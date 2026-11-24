@@ -1012,7 +1012,7 @@ describe("OrchestratorMcpService", () => {
           }) as unknown as OrchestrationV2ThreadProjection;
         // A finished run whose binding to the follow-up was lost.
         const childProjection = {
-          thread: { id: childThreadId, title: "Child" },
+          thread: { id: childThreadId, title: "Child", lineage: { parentThreadId } },
           runs:
             childState === "no runs"
               ? []
@@ -1121,7 +1121,7 @@ describe("OrchestratorMcpService", () => {
         ],
       } as unknown as OrchestrationV2ThreadProjection;
       const childProjection = {
-        thread: { id: childThreadId, title: "Child" },
+        thread: { id: childThreadId, title: "Child", lineage: { parentThreadId } },
         runs: [{ id: childRunId, status: "running" }],
         contextTransfers: [],
         messages: [],
@@ -1223,7 +1223,7 @@ describe("OrchestratorMcpService", () => {
         ],
       } as unknown as OrchestrationV2ThreadProjection;
       const childProjection = {
-        thread: { id: childThreadId, title: "Child" },
+        thread: { id: childThreadId, title: "Child", lineage: { parentThreadId } },
         runs: [{ id: childRunId, status: "running" }],
         contextTransfers: [],
         messages: [],
@@ -1318,7 +1318,7 @@ describe("OrchestratorMcpService", () => {
           ],
         } as unknown as OrchestrationV2ThreadProjection;
         const childProjection = {
-          thread: { id: childThreadId, title: "Child" },
+          thread: { id: childThreadId, title: "Child", lineage: { parentThreadId } },
           runs: [],
           contextTransfers: [],
           messages: [],

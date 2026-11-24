@@ -3762,6 +3762,8 @@ const make = Effect.gen(function* () {
         const stopped = yield* threadManagement
           .getThreadRecords(childThreadId, ["runs"])
           .pipe(Effect.mapError(threadManagementFailure));
+        // Fork: a child moved since its cancel committed keeps its queue for its new parent.
+        if (stopped.thread.lineage.parentThreadId !== scope.thread.threadId) return;
         for (const run of stopped.runs) {
           if (
             run.status !== "queued" ||
