@@ -193,6 +193,12 @@ import {
   reportToDeliveryFailureEvent,
 } from "./ReportToDeliveryFailure.ts";
 import {
+  makeSubagentReparent,
+  type SubagentReparentError,
+  type SubagentReparentInput,
+  type SubagentReparentResult,
+} from "./SubagentReparent.ts";
+import {
   decideGuestMessageSend,
   guestShareAfterCancelledSend,
   releasedGuestAttachmentIds,
@@ -525,6 +531,10 @@ export interface OrchestratorV2Shape {
     { readonly run: OrchestrationV2Run; readonly dispatch?: OrchestratorV2DispatchResult },
     OrchestratorV2Error
   >;
+  /** Fork: moves a delegated task's child thread, with its tasks, under another parent. */
+  readonly reparentSubagent: (
+    input: SubagentReparentInput,
+  ) => Effect.Effect<SubagentReparentResult, SubagentReparentError>;
   readonly restartContinuationPending: (run: OrchestrationV2Run) => Effect.Effect<boolean>;
   /** Declined continuations emit no thread event; this still wakes waiters. */
   readonly awaitRestartContinuation: (run: OrchestrationV2Run) => Effect.Effect<void>;
@@ -17840,6 +17850,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
     if (projection.thread.deletedAt !== null) return undefined;
+    // Fork: a parent's Stop walk read its tasks before taking this lock; a moved child is not its.
+    if (
+      command.expectedParentThreadId !== undefined &&
+      projection.thread.lineage.parentThreadId !== command.expectedParentThreadId
+    ) {
+      return undefined;
+    }
     // Queued after the interrupt, since a thread's effects run in order.
     const stopDelegatedTasks =
       command.stopDelegatedTasks === false ||
@@ -18267,8 +18284,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   /**
-   * Thread lineage and fork origin are immutable, so this
-   * is safe to read without holding either thread's dispatch lock.
+   * Fork origin is immutable, but a subagent's parent can change (reparentSubagent), so a caller
+   * that locks the parent it read uses withAppOwnedParentLock, which reads it again once locked.
    */
   const appOwnedSubagentParentThreadId = Effect.fn("Orchestrator.appOwnedSubagentParentThreadId")(
     function* (childThreadId: ThreadId) {
@@ -18287,6 +18304,41 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const isPendingRestartContinuation = (effect: EffectOutbox.OrchestrationEffectV2) =>
     effect.status === "pending" || effect.status === "running";
+
+  const withAppOwnedParentLock = <A, E, R>(
+    childThreadId: ThreadId,
+    use: (parentThreadId: ThreadId | undefined) => Effect.Effect<A, E, R>,
+  ): Effect.Effect<A, E | OrchestratorProjectionError, R> => {
+    const read = appOwnedSubagentParentThreadId(childThreadId).pipe(
+      Effect.mapError(
+        (cause) => new OrchestratorProjectionError({ threadId: childThreadId, cause }),
+      ),
+    );
+    return read.pipe(
+      Effect.flatMap((parentThreadId) =>
+        parentThreadId === undefined
+          ? use(undefined)
+          : threadDispatch
+              .withLock(
+                parentThreadId,
+                read.pipe(
+                  Effect.flatMap((current) =>
+                    current === parentThreadId
+                      ? Effect.asSome(use(parentThreadId))
+                      : Effect.succeed(Option.none<A>()),
+                  ),
+                ),
+              )
+              .pipe(
+                Effect.flatMap((result) =>
+                  Option.isSome(result)
+                    ? Effect.succeed(result.value)
+                    : withAppOwnedParentLock(childThreadId, use),
+                ),
+              ),
+      ),
+    );
+  };
 
   const awaitsRestartContinuation = (run: OrchestrationV2Run) =>
     getRestartContinuation(run).pipe(Effect.map(Option.exists(isPendingRestartContinuation)));
@@ -18787,11 +18839,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const childTransfers = yield* projectionStore.getThreadRecords(childThreadId, [
         "contextTransfers",
       ]);
+      // Fork: any parent's, since a result sent before reparentSubagent moved the task was its.
       const existingResultTransfer = childTransfers.contextTransfers.find(
         (transfer) =>
           transfer.type === "subagent_result" &&
           transfer.sourceThreadId === childThreadId &&
-          transfer.targetThreadId === parentThreadId &&
           (transfer.sourcePoint.runId === childRun.id ||
             (options.task.id === forkedFrom.nodeId && transfer.sourcePoint.runId === undefined)),
       );
@@ -18967,11 +19019,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const parent = yield* projectionStore.getThreadRecords(parentThreadId, ["subagents"], {
       subagentChildThreadIds: [childThreadId],
     });
+    // Fork: to any parent, since reparentSubagent moves finished tasks with their child.
     const resultSent = child.contextTransfers.some(
       (transfer) =>
-        transfer.type === "subagent_result" &&
-        transfer.sourceThreadId === childThreadId &&
-        transfer.targetThreadId === parentThreadId,
+        transfer.type === "subagent_result" && transfer.sourceThreadId === childThreadId,
     );
     const openTasks = parent.subagents.filter(
       (task) =>
@@ -20763,12 +20814,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   // Follow-up intake and Stop serialize on the parent before taking the child lock.
   const withSubagentParentLock = <A, E, R>(threadId: ThreadId, dispatch: Effect.Effect<A, E, R>) =>
-    appOwnedSubagentParentThreadId(threadId).pipe(
-      Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
-      Effect.flatMap((parentThreadId) =>
-        parentThreadId === undefined ? dispatch : threadDispatch.withLock(parentThreadId, dispatch),
-      ),
-    );
+    withAppOwnedParentLock(threadId, () => dispatch);
 
   // dispatchCommandWithReceipt owns the dispatch span; this wrapper selects the thread locks.
   const dispatchWithReceipt = Effect.fnUntraced(function* (command: OrchestrationV2ServerCommand) {
@@ -21000,18 +21046,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     childThreadId: ThreadId,
     options: { readonly syncRunId: RunId | undefined; readonly retry: boolean },
   ) {
-    const parentThreadId = yield* appOwnedSubagentParentThreadId(childThreadId);
-    if (parentThreadId === undefined) return;
     const finalize = finalizeAppOwnedSubagent(
       childThreadId,
       options.syncRunId === undefined ? undefined : { syncRunId: options.syncRunId },
     );
-    yield* threadDispatch.withLock(
-      parentThreadId,
-      // A failed attempt may have committed the result before offering its wake.
-      options.retry
-        ? offerChildTaskDeliveries(parentThreadId, childThreadId).pipe(Effect.andThen(finalize))
-        : finalize,
+    yield* withAppOwnedParentLock(childThreadId, (parentThreadId) =>
+      parentThreadId === undefined
+        ? Effect.void
+        : // A failed attempt may have committed the result before offering its wake.
+          options.retry
+          ? offerChildTaskDeliveries(parentThreadId, childThreadId).pipe(Effect.andThen(finalize))
+          : finalize,
     );
   });
   // Only these reactions tell a parent about its child before a restart; a dropped one leaves its task running.
@@ -21330,12 +21375,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         Effect.forEach(
           threadIds,
           (threadId) =>
-            Effect.gen(function* () {
-              const thread = yield* projectionStore.getThreadShell(threadId);
-              const parentThreadId = thread?.lineage.parentThreadId;
-              if (parentThreadId === undefined || parentThreadId === null) return;
-              yield* threadDispatch.withLock(parentThreadId, finalizeAppOwnedSubagent(threadId));
-            }).pipe(
+            // Fork: the parent is read again under its lock, as reparentSubagent can change it.
+            withAppOwnedParentLock(threadId, (parentThreadId) =>
+              parentThreadId === undefined ? Effect.void : finalizeAppOwnedSubagent(threadId),
+            ).pipe(
               Effect.catchCause((cause) =>
                 Effect.logWarning("Failed to recover terminal app-owned subagent", {
                   childThreadId: threadId,
@@ -21505,23 +21548,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
       }
       const sourceRunId = options?.sourceRunId;
-      const parentThreadId = yield* appOwnedSubagentParentThreadId(threadId);
-      if (parentThreadId === undefined) return;
+      if ((yield* appOwnedSubagentParentThreadId(threadId)) === undefined) return;
       if (
         sourceRunId === undefined &&
         !(yield* projectionStore.hasPendingDelegatedCompletion(threadId))
       )
         return;
-      yield* threadDispatch.withLock(
-        parentThreadId,
-        offerChildTaskDeliveries(parentThreadId, threadId).pipe(
-          Effect.andThen(
-            finalizeAppOwnedSubagent(
-              threadId,
-              sourceRunId === undefined ? undefined : { settledContinuationOf: sourceRunId },
+      yield* withAppOwnedParentLock(threadId, (parentThreadId) =>
+        parentThreadId === undefined
+          ? Effect.void
+          : offerChildTaskDeliveries(parentThreadId, threadId).pipe(
+              Effect.andThen(
+                finalizeAppOwnedSubagent(
+                  threadId,
+                  sourceRunId === undefined ? undefined : { settledContinuationOf: sourceRunId },
+                ),
+              ),
             ),
-          ),
-        ),
       );
     },
     (effect, threadId, _options) =>
@@ -21545,6 +21588,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             candidate.childThreadId === command.threadId &&
             (isOrchestrationV2WorkActive(candidate.status) || candidate.status === "idle"),
         );
+        const child = yield* projectionStore.findThread(command.threadId).pipe(mapDispatchError(command));
+        if (child?.lineage.parentThreadId !== input.parentThreadId) {
+          return yield* new OrchestratorCommandRejectedError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "The subagent moved to another parent thread, which now owns its tasks.",
+          });
+        }
         yield* threadDispatch.withLock(
           command.threadId,
           Effect.gen(function* () {
@@ -21618,6 +21669,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     delegatedTaskResultPending,
     readDelegatedTaskResult,
     interruptRunFollowingRestart,
+    reparentSubagent: makeSubagentReparent({
+      projections: projectionStore,
+      eventSink,
+      idAllocator,
+      threadDispatch,
+      afterMove: (previousParentThreadId) => updateDelegatedParentTask(previousParentThreadId),
+    }),
     restartContinuationPending: Effect.fn("OrchestratorV2.restartContinuationPending")(
       function (run) {
         return awaitsRestartContinuation(run).pipe(Effect.orElseSucceed(() => false));

@@ -4450,6 +4450,8 @@ const make = Effect.gen(function* () {
         const stopped = yield* threadManagement
           .getThreadRecords(childThreadId, ["runs", "messages"], { messageRoles: ["user"] })
           .pipe(Effect.mapError(threadManagementFailure));
+        // Fork: a child moved since its cancel committed keeps its queue for its new parent.
+        if (stopped.thread.lineage.parentThreadId !== scope.thread.threadId) return;
         const parentMessageIds = new Set(
           stopped.messages
             .filter((message) => message.senderThreadId === scope.thread.threadId)
