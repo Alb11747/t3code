@@ -6565,15 +6565,25 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   // The dispatch probe belongs to one maintenance message, on one endpoint.
   // Its scheduler begins this close to the deadline, so discard unused proof after this window.
   const idleCompactionProofs = new Map<MessageId, { origin: string; untilMs: number }>();
-  // Fork: a keep-warm hold the user released lasts until its reset, past the turn that showed it
-  // and past an idle close of the thread's Claude session; each later turn shows it again so
-  // "Stall again" stays until then. Adapter-wide, so a server restart still forgets it.
-  const releasedKeepWarmByThread = new Map<ThreadId, ClaudeKeepWarmHold>();
-  const rememberKeepWarmRelease = (threadId: ThreadId, hold: ClaudeKeepWarmHold, nowMs: number) => {
+  // Fork: a released keep-warm hold lasts until its reset, so later turns of the same native
+  // conversation show it again for "Stall again", also after an idle session close (adapter-wide;
+  // a server restart forgets it). Other conversations never had the hold, so they skip it.
+  const releasedKeepWarmByThread = new Map<
+    ThreadId,
+    { readonly nativeThreadId: string; readonly hold: ClaudeKeepWarmHold }
+  >();
+  const rememberKeepWarmRelease = (
+    context: ActiveClaudeTurnContext,
+    hold: ClaudeKeepWarmHold,
+    nowMs: number,
+  ) => {
     for (const [id, released] of releasedKeepWarmByThread) {
-      if (Date.parse(released.resetAt) <= nowMs) releasedKeepWarmByThread.delete(id);
+      if (Date.parse(released.hold.resetAt) <= nowMs) releasedKeepWarmByThread.delete(id);
     }
-    releasedKeepWarmByThread.set(threadId, hold);
+    releasedKeepWarmByThread.set(context.input.threadId, {
+      nativeThreadId: context.nativeThreadId,
+      hold,
+    });
   };
   const supportsIdleCompaction = (baseUrl: string) =>
     keepWarm.supportsIdleCompaction?.(baseUrl) ?? Effect.succeed(false);
@@ -10480,8 +10490,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const carryKeepWarmRelease = Effect.fnUntraced(function* (
           context: ActiveClaudeTurnContext,
         ) {
-          const hold = releasedKeepWarmByThread.get(context.input.threadId);
-          if (hold === undefined || context.keepWarm !== undefined) return;
+          const remembered = releasedKeepWarmByThread.get(context.input.threadId);
+          // Another native session never had the hold; a later turn of the released one still does.
+          if (
+            remembered === undefined ||
+            remembered.nativeThreadId !== context.nativeThreadId ||
+            context.keepWarm !== undefined
+          ) {
+            return;
+          }
+          const hold = remembered.hold;
           const now = yield* DateTime.now;
           if (Date.parse(hold.resetAt) <= DateTime.toEpochMillis(now)) {
             releasedKeepWarmByThread.delete(context.input.threadId);
@@ -10533,7 +10551,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const completedAt = yield* emitKeepWarmNotice(context, ended, "completed");
             if (hold !== null) {
               state.released = { ...ended, completedAt };
-              rememberKeepWarmRelease(context.input.threadId, state.released.hold, nowMs);
+              rememberKeepWarmRelease(context, state.released.hold, nowMs);
             }
             return;
           }

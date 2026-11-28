@@ -13,6 +13,7 @@ import {
   type ClaudeSettings,
   MessageId,
   type ModelSelection,
+  ProviderSessionId,
   type OrchestrationV2ProviderThread,
   type ResolvedProviderInstanceEnvironment,
   RunAttemptId,
@@ -39,6 +40,7 @@ import * as Queue from "effect/Queue";
 import * as Random from "effect/Random";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import { attachmentRelativePath } from "../../attachmentStore.ts";
@@ -57,6 +59,7 @@ const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 type Terminal = Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }>;
 
 interface WakeHarness {
+  readonly adapter: Pick<ProviderAdapter.ProviderAdapterV2["Service"], "openSession">;
   readonly attachmentsDir: string;
   readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
   readonly providerThread: OrchestrationV2ProviderThread;
@@ -87,6 +90,7 @@ export interface ClaudeAdapterForkSuiteInput<HarnessError, CaptureError> {
     readonly environment?: NodeJS.ProcessEnv;
     readonly settings?: ClaudeSettings;
     readonly freshQueueOnReopen?: boolean;
+    readonly allocateSessionId?: Effect.Effect<string>;
     readonly claimAgentMessages?: ProviderContinuationRequests.ClaimAgentMessages;
     readonly queryFailure?: Effect.Effect<never, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>;
     readonly reopenFailure?: Effect.Effect<void, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>;
@@ -1479,29 +1483,37 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
   it.effect("shows a released keep-warm hold again in later turns until its reset", () => {
     const sessions: Array<ClaudeKeepWarm.ClaudeKeepWarmSession> = [];
     return Effect.gen(function* () {
-      const harness = yield* makeWakeHarnessWithOptions({ close: Queue.shutdown });
+      let nativeSessions = 0;
+      const harness = yield* makeWakeHarnessWithOptions({
+        close: Queue.shutdown,
+        freshQueueOnReopen: true,
+        allocateSessionId: Effect.sync(() => `native-keep-warm-carry-${++nativeSessions}`),
+      });
       const now = yield* DateTime.now;
-      const startTurn = (ordinal: number) =>
-        harness.runtime.startTurn(
-          makeClaudeTestTurnInput({
-            threadId: harness.threadId,
-            providerThread: harness.providerThread,
-            now,
-            attemptId: RunAttemptId.make(`attempt-claude-keep-warm-carry-${ordinal}`),
-            providerTurnOrdinal: ordinal,
-            text: "Continue.",
-            attachments: [],
-          }),
-        );
-      const finishTurn = (ordinal: number) =>
+      const turnInput = (providerThread: OrchestrationV2ProviderThread, ordinal: number) =>
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread,
+          now,
+          attemptId: RunAttemptId.make(`attempt-claude-keep-warm-carry-${ordinal}`),
+          providerTurnOrdinal: ordinal,
+          text: "Continue.",
+          attachments: [],
+        });
+      const runTurn = (
+        runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+        providerThread: OrchestrationV2ProviderThread,
+        ordinal: number,
+      ) =>
         Effect.gen(function* () {
+          yield* runtime.startTurn(turnInput(providerThread, ordinal));
           yield* Queue.offer(
-            harness.sdkMessages,
+            harness.processQueues.at(-1)!,
             makeResultFrame({ uuid: `00000000-0000-4000-8000-00000000090${ordinal}`, result: "" }),
           );
           yield* Queue.take(harness.terminalReceipts);
         });
-      yield* startTurn(1);
+      yield* harness.runtime.startTurn(turnInput(harness.providerThread, 1));
       const session = sessions[0]!;
       const turn = (yield* session.turn)!;
       const hold = {
@@ -1512,11 +1524,33 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       const running = (yield* Queue.take(harness.systemNoticeReceipts)).turnItem;
       yield* session.show(turn, { ...hold, released: true });
       yield* Queue.take(harness.systemNoticeReceipts);
-      yield* finishTurn(1);
+      yield* Queue.offer(
+        harness.sdkMessages,
+        makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000901", result: "" }),
+      );
+      yield* Queue.take(harness.terminalReceipts);
+
+      // An idle close ends the adapter session; the thread resumes its conversation in a new one.
+      const reopened = yield* harness.adapter.openSession({
+        threadId: harness.threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-claude-keep-warm-carry-2"),
+        modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+        runtimePolicy: turnInput(harness.providerThread, 1).runtimePolicy,
+      });
+      yield* reopened.events.pipe(
+        Stream.runForEach((event) =>
+          event.type === "turn.terminal"
+            ? Queue.offer(harness.terminalReceipts, event)
+            : event.type === "turn_item.updated" && event.turnItem.type === "system_notice"
+              ? Queue.offer(harness.systemNoticeReceipts, event)
+              : Effect.void,
+        ),
+        Effect.forkScoped,
+      );
+      const resumed = yield* reopened.resumeThread({ providerThread: harness.providerThread });
 
       // The next turn shows the release, so its banner still offers Stall again.
-      yield* startTurn(2);
-      yield* finishTurn(2);
+      yield* runTurn(reopened, resumed, 2);
       // Polled after the turn ended, so a missing notice fails instead of waiting.
       const shown = yield* Queue.poll(harness.systemNoticeReceipts);
       assert.isTrue(Option.isSome(shown));
@@ -1527,10 +1561,18 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         keepWarm: { ...hold, released: true },
       });
 
+      // A fresh conversation in the thread never had the hold, so it offers no Stall again.
+      const fresh = yield* reopened.ensureThread({
+        threadId: harness.threadId,
+        modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+        runtimePolicy: turnInput(harness.providerThread, 1).runtimePolicy,
+      });
+      yield* runTurn(reopened, fresh, 3);
+      assert.equal(Queue.sizeUnsafe(harness.systemNoticeReceipts), 0);
+
       // Past the reset the release is over, and a later turn starts without it.
       yield* TestClock.adjust("3 hours");
-      yield* startTurn(3);
-      yield* finishTurn(3);
+      yield* runTurn(reopened, resumed, 4);
       assert.equal(Queue.sizeUnsafe(harness.systemNoticeReceipts), 0);
     }).pipe(
       Effect.provideService(ClaudeKeepWarm.ClaudeKeepWarm, {
