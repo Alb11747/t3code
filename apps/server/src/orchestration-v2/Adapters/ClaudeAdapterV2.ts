@@ -6802,7 +6802,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
     ),
     checkEndpointReachable: Effect.fn("ClaudeAdapterV2.checkEndpointReachable")(
       function* ({ cwd }) {
-        if (keepWarm.endpointReachable === undefined) return true;
+        if (keepWarm.endpointReachable === undefined) return null;
         const baseUrl = (yield* configuredBaseUrl(cwd)) ?? "https://api.anthropic.com";
         return yield* keepWarm.endpointReachable(baseUrl);
       },

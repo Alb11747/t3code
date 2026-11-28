@@ -962,12 +962,12 @@ export class ProviderAdapterV2 extends Context.Service<
       readonly messageId: MessageId;
     }) => Effect.Effect<boolean, ProviderAdapterV2Error>;
     /**
-     * Fork: whether the provider's endpoint answers at all, without a model call. Outage recovery
-     * waits for it before resuming a thread whose turn failed to reach the provider.
+     * Fork: whether the provider's endpoint answers, without a model call; null when it cannot
+     * tell. Outage recovery waits for it before resuming a thread that failed to reach it.
      */
     readonly checkEndpointReachable?: (input: {
       readonly cwd: string | null;
-    }) => Effect.Effect<boolean, ProviderAdapterV2Error>;
+    }) => Effect.Effect<boolean | null, ProviderAdapterV2Error>;
     readonly planSelectionTransition: (
       input: ProviderSelectionTransitionInput,
     ) => Effect.Effect<ProviderSelectionTransitionPlan, ProviderAdapterV2Error>;

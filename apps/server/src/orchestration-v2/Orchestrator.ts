@@ -480,6 +480,16 @@ export interface OrchestratorV2Shape {
    * its adapter has no probe. A failure to resolve or probe counts as unreachable.
    */
   readonly providerEndpointReachable: (threadId: ThreadId) => Effect.Effect<boolean | null>;
+  /**
+   * Fork: continues a thread whose run `runId` failed to reach its provider, then releases the
+   * queue that failure held, as the composer's Resume does. Checked under the thread lock, so a
+   * Stop, a person's own Resume or send, or any later run since makes it skip.
+   */
+  readonly resumeAfterOutage: (input: {
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
+    readonly messageId: MessageId;
+  }) => Effect.Effect<"resumed" | "skipped", OrchestratorV2Error>;
   readonly searchThreadStream: (
     input: OrchestrationV2SearchThreadInput,
   ) => Stream.Stream<OrchestrationV2SearchThreadResult, OrchestratorV2Error>;
@@ -19903,6 +19913,54 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
         ),
     ),
+    resumeAfterOutage: Effect.fn("OrchestratorV2.resumeAfterOutage")(function (input) {
+      return threadDispatch.withLock(
+        input.threadId,
+        Effect.gen(function* () {
+          const continuation = {
+            type: "message.dispatch",
+            commandId: CommandId.make(`command:${input.messageId}`),
+            messageId: input.messageId,
+            threadId: input.threadId,
+            text: "Continue where you left off.",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "agent",
+            creationSource: "server",
+          } as const;
+          const { thread, runs, turnItems, runtimeRequests } = yield* projectionStore
+            .getThreadRecords(input.threadId, ["runs", "turnItems", "runtimeRequests"], {
+              turnItemTypes: ["error"],
+            })
+            .pipe(mapDispatchError(continuation));
+          const failed = latestExecutedRun(runs);
+          if (
+            failed?.id !== input.runId ||
+            failed.status !== "failed" ||
+            latestRootProviderFailure(failed, turnItems)?.class !== "transport_error" ||
+            thread.archivedAt !== null ||
+            thread.deletedAt !== null ||
+            thread.settledOverride === "settled" ||
+            thread.settledAt !== null ||
+            runs.some(isActiveRun) ||
+            runtimeRequests.some((request) => request.status === "pending") ||
+            (yield* stopReachedRun(continuation, input.threadId, input.runId))
+          ) {
+            return "skipped" as const;
+          }
+          yield* dispatchWithReceiptEffect(continuation);
+          // The continuation is active now, so the released queue follows it.
+          if (runs.some((run) => run.status === "queued" && run.queueHeld === true)) {
+            yield* dispatchWithReceiptEffect({
+              type: "queue.resume",
+              commandId: CommandId.make(`command:${input.messageId}:queue`),
+              threadId: input.threadId,
+            });
+          }
+          return "resumed" as const;
+        }),
+      );
+    }),
     searchThreadStream: (input) =>
       projectionStore
         .searchThreadStream(input)

@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { RunId, ThreadId, type OrchestrationV2ServerCommand } from "@t3tools/contracts";
+import { MessageId, RunId, ThreadId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -11,39 +11,27 @@ import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderOutageRecoveryWorker from "./ProviderOutageRecoveryWorker.ts";
-import * as ThreadManagement from "./ThreadManagementService.ts";
 
-it.effect("waits for the endpoint, then resumes a thread its outage failed once", () =>
+it.effect("waits for the endpoint, resumes, and stops after three failed continuations", () =>
   Effect.gen(function* () {
     const startMs = Date.parse("2026-11-28T07:06:00.000Z");
     yield* TestClock.setTime(startMs);
+    const threadId = ThreadId.make("thread:outage");
     const probes: Array<number> = [];
-    const dispatched: Array<OrchestrationV2ServerCommand> = [];
-    let resumedAtMs: number | null = null;
-    const candidate = {
-      id: ThreadId.make("thread:outage"),
-      latestRunId: RunId.make("run:outage"),
+    const resumes: Array<{ readonly atMs: number; readonly runId: RunId }> = [];
+    let candidate: ProjectionStore.ProjectionOutageRecoveryCandidate | null = {
+      id: threadId,
+      latestRunId: RunId.make("run:outage:0"),
       failedAt: DateTime.makeUnsafe(startMs),
-      hasQueuedRuns: false,
+      failedRunMessageId: MessageId.make("message:user"),
     };
     const layer = ProviderOutageRecoveryWorker.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
           Scheduler.layer,
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
-            // The resumed turn starts, so the thread stops being a candidate.
             getOutageRecoveryCandidates: () =>
-              Effect.succeed(resumedAtMs === null ? [candidate] : []),
-          }),
-          Layer.mock(ThreadManagement.ThreadManagementService)({
-            dispatch: (command) =>
-              Clock.currentTimeMillis.pipe(
-                Effect.map((nowMs) => {
-                  dispatched.push(command);
-                  resumedAtMs = nowMs;
-                  return {} as never;
-                }),
-              ),
+              Effect.sync(() => (candidate === null ? [] : [candidate])),
           }),
           Layer.mock(Orchestrator.OrchestratorV2)({
             streamDomainEvents: Stream.never,
@@ -55,21 +43,36 @@ it.effect("waits for the endpoint, then resumes a thread its outage failed once"
                   return probes.length > 2;
                 }),
               ),
+            resumeAfterOutage: (input) =>
+              Clock.currentTimeMillis.pipe(
+                Effect.map((nowMs) => {
+                  resumes.push({ atMs: nowMs - startMs, runId: input.runId });
+                  // The continuation starts, then fails to reach the provider again.
+                  candidate = {
+                    id: threadId,
+                    latestRunId: RunId.make(`run:outage:${resumes.length}`),
+                    failedAt: DateTime.makeUnsafe(nowMs),
+                    failedRunMessageId: input.messageId,
+                  };
+                  return "resumed" as const;
+                }),
+              ),
           }),
         ),
       ),
     );
     yield* Effect.gen(function* () {
-      yield* TestClock.adjust("10 minutes");
+      yield* TestClock.adjust("4 minutes");
       // 30 s after the failure, then 1 and 2 minutes after each failed probe.
       assert.deepEqual(probes, [30_000, 90_000, 210_000]);
-      assert.equal(resumedAtMs, startMs + 210_000);
-      assert.lengthOf(dispatched, 1);
-      assert.deepInclude(dispatched[0], {
-        type: "message.dispatch",
-        threadId: candidate.id,
-        text: "Continue where you left off.",
-      });
+      assert.deepEqual(resumes, [{ atMs: 210_000, runId: RunId.make("run:outage:0") }]);
+      yield* TestClock.adjust("2 hours");
+      // Each failed continuation waits on in the same cycle, and the third resume is the last.
+      assert.deepEqual(
+        resumes.map((resume) => resume.runId),
+        ["run:outage:0", "run:outage:1", "run:outage:2"].map((id) => RunId.make(id)),
+      );
+      assert.isAbove(resumes[1]!.atMs - resumes[0]!.atMs, 4 * 60_000);
     }).pipe(Effect.provide(layer));
   }),
 );

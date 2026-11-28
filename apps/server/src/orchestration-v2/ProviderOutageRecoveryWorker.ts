@@ -1,15 +1,9 @@
 /**
  * Fork: once the endpoint answers a probe again, resumes threads a transport failure left holding
- * their queue. Stops after MAX_OUTAGE_RESUMES or OUTAGE_RECOVERY_WINDOW_MS so a provider that
- * answers probes but fails turns cannot loop; backoff state is in memory, so a restart resets it.
+ * their queue. A cycle of failures stops after MAX_OUTAGE_RESUMES or OUTAGE_RECOVERY_WINDOW_MS, so
+ * a provider that answers probes but fails turns cannot loop; state is in memory per server run.
  */
-import {
-  CommandId,
-  MessageId,
-  type OrchestrationV2Command,
-  type OrchestrationV2DomainEvent,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { MessageId, type OrchestrationV2DomainEvent, type ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -20,14 +14,15 @@ import * as Scheduler from "../scheduling/Scheduler.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import * as ThreadManagement from "./ThreadManagementService.ts";
 
 const OUTAGE_RECOVERY_WINDOW_MS = 24 * 60 * 60 * 1000;
 const MAX_OUTAGE_RESUMES = 3;
 /** Waits before each probe, from the failure on; the last one repeats. */
 const OUTAGE_BACKOFF_MS = [30, 60, 120, 240, 480, 900].map((seconds) => seconds * 1000);
+const CONTINUATION_PREFIX = "outage-resume:";
 
-interface OutageState {
+/** One cycle: a failure and the failures of the continuations recovery sent after it. */
+interface OutageCycle {
   readonly since: number;
   runId: string;
   attempt: number;
@@ -37,31 +32,6 @@ interface OutageState {
 
 const backoff = (attempt: number) =>
   OUTAGE_BACKOFF_MS[Math.min(attempt, OUTAGE_BACKOFF_MS.length - 1)]!;
-
-function outageResumeCommand(
-  thread: ProjectionStore.ProjectionOutageRecoveryCandidate,
-): OrchestrationV2Command {
-  const identity = `${thread.id}:${thread.latestRunId}`;
-  // The failure holds queued messages; resuming them goes on with the work.
-  if (thread.hasQueuedRuns) {
-    return {
-      type: "queue.resume",
-      commandId: CommandId.make(`outage-resume-queue:${identity}`),
-      threadId: thread.id,
-    };
-  }
-  return {
-    type: "message.dispatch",
-    commandId: CommandId.make(`outage-resume:${identity}`),
-    messageId: MessageId.make(`outage-resume:${identity}`),
-    threadId: thread.id,
-    text: "Continue where you left off.",
-    attachments: [],
-    dispatchMode: { type: "start_immediately" },
-    createdBy: "agent",
-    creationSource: "server",
-  };
-}
 
 // Events that can make a thread a candidate or stop it being one; streaming items cannot.
 const affectsOutageRecovery = (event: OrchestrationV2DomainEvent) =>
@@ -73,10 +43,9 @@ const affectsOutageRecovery = (event: OrchestrationV2DomainEvent) =>
 
 const makeSweep = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
-  const threads = yield* ThreadManagement.ThreadManagementService;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const due = DueHint.make();
-  const states = new Map<ThreadId, OutageState>();
+  const cycles = new Map<ThreadId, OutageCycle>();
   yield* forkParked(
     Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
       affectsOutageRecovery(event) ? due.invalidate : Effect.void,
@@ -88,49 +57,57 @@ const makeSweep = Effect.gen(function* () {
     nowMs: number,
   ) {
     const failedAtMs = DateTime.toEpochMillis(thread.failedAt);
-    let state = states.get(thread.id);
-    if (state === undefined) {
-      state = {
+    let cycle = cycles.get(thread.id);
+    if (cycle !== undefined && cycle.runId !== thread.latestRunId) {
+      // A failed continuation of ours carries its cycle on; any other run starts a new one.
+      if (thread.failedRunMessageId.startsWith(CONTINUATION_PREFIX)) {
+        cycle.runId = thread.latestRunId;
+        cycle.nextAtMs = failedAtMs + backoff(cycle.attempt);
+      } else cycle = undefined;
+    }
+    if (cycle === undefined) {
+      cycle = {
         since: failedAtMs,
         runId: thread.latestRunId,
         attempt: 0,
         resumes: 0,
         nextAtMs: failedAtMs + backoff(0),
       };
-      states.set(thread.id, state);
-    } else if (state.runId !== thread.latestRunId) {
-      // A later failure within the window, often of the turn a resume started, keeps the backoff.
-      state.runId = thread.latestRunId;
-      state.nextAtMs = failedAtMs + backoff(state.attempt);
+      cycles.set(thread.id, cycle);
     }
-    if (state.resumes >= MAX_OUTAGE_RESUMES || nowMs - state.since > OUTAGE_RECOVERY_WINDOW_MS) {
+    const current = cycle;
+    if (
+      current.resumes >= MAX_OUTAGE_RESUMES ||
+      nowMs - current.since > OUTAGE_RECOVERY_WINDOW_MS
+    ) {
       return Infinity;
     }
-    if (state.nextAtMs > nowMs) return state.nextAtMs;
+    if (current.nextAtMs > nowMs) return current.nextAtMs;
     const reachable = yield* orchestrator.providerEndpointReachable(thread.id);
-    if (reachable === null) {
-      // The adapter cannot tell, so a person decides, as before.
-      state.nextAtMs = Infinity;
-      return Infinity;
-    }
-    state.attempt += 1;
-    if (!reachable) {
-      state.nextAtMs = nowMs + backoff(state.attempt);
-      return state.nextAtMs;
-    }
-    state.resumes += 1;
-    const current = state;
-    // After a resume only a new failure of the thread makes it due again; a refused one retries.
-    return yield* threads.dispatch(outageResumeCommand(thread)).pipe(
-      Effect.as(Infinity),
-      Effect.catchCause((cause) =>
-        Effect.logWarning("orchestration-v2.outage-recovery.dispatch-failed", {
+    current.attempt += 1;
+    // Unknown (no probe) leaves the thread to a person, as before.
+    if (reachable === null) current.nextAtMs = Infinity;
+    else if (!reachable) current.nextAtMs = nowMs + backoff(current.attempt);
+    else {
+      current.resumes += 1;
+      // After a resume only a new failure makes the thread due again; a refused one retries.
+      current.nextAtMs = yield* orchestrator
+        .resumeAfterOutage({
           threadId: thread.id,
-          cause,
-        }).pipe(Effect.as(nowMs + backoff(current.attempt))),
-      ),
-      Effect.tap((nextAtMs) => Effect.sync(() => (current.nextAtMs = nextAtMs))),
-    );
+          runId: thread.latestRunId,
+          messageId: MessageId.make(`${CONTINUATION_PREFIX}${thread.id}:${thread.latestRunId}`),
+        })
+        .pipe(
+          Effect.as(Infinity),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("orchestration-v2.outage-recovery.resume-failed", {
+              threadId: thread.id,
+              cause,
+            }).pipe(Effect.as(nowMs + backoff(current.attempt))),
+          ),
+        );
+    }
+    return current.nextAtMs;
   });
 
   return Effect.fn("ProviderOutageRecoveryWorker.sweep")(function* () {
@@ -138,8 +115,9 @@ const makeSweep = Effect.gen(function* () {
     const nowMs = DateTime.toEpochMillis(now);
     if (yield* due.isIdle(nowMs)) return;
     const readVersion = yield* due.version;
-    for (const [threadId, state] of states) {
-      if (nowMs - state.since > OUTAGE_RECOVERY_WINDOW_MS) states.delete(threadId);
+    // A spent cycle stays until a later run replaces it; old ones only free memory.
+    for (const [threadId, cycle] of cycles) {
+      if (nowMs - cycle.since > 7 * OUTAGE_RECOVERY_WINDOW_MS) cycles.delete(threadId);
     }
     const candidates = yield* projections.getOutageRecoveryCandidates(
       DateTime.subtract(now, { milliseconds: OUTAGE_RECOVERY_WINDOW_MS }),

@@ -9555,7 +9555,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         id: threadId,
         latestRunId: original.id,
         failedAt: now,
-        hasQueuedRuns: false,
+        failedRunMessageId: original.userMessageId,
       });
       // A failure before the window is left to a person.
       assert.isUndefined(
@@ -9563,28 +9563,15 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           (row) => row.id === threadId,
         ),
       );
-      const queuedRunId = RunId.make("run:outage:queued");
+      // A settled thread is done, so its failure waits for a person.
       yield* store.apply({
-        id: EventId.make("event:outage:queued"),
-        type: "run.created",
+        id: EventId.make("event:outage:settled"),
+        type: "thread.metadata-updated",
         threadId,
-        runId: queuedRunId,
-        nodeId: NodeId.make("node:outage:queued"),
-        driver,
-        providerInstanceId,
         occurredAt: now,
-        payload: {
-          ...original,
-          id: queuedRunId,
-          ordinal: original.ordinal + 1,
-          rootNodeId: NodeId.make("node:outage:queued"),
-          userMessageId: MessageId.make("message:outage:queued"),
-          status: "queued",
-          startedAt: null,
-          completedAt: null,
-        },
+        payload: { ...(yield* store.getThread(threadId)), settledAt: now },
       });
-      assert.isTrue((yield* listed)?.hasQueuedRuns);
+      assert.isUndefined(yield* listed);
     }),
   );
 

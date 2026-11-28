@@ -123,8 +123,9 @@ export class ClaudeKeepWarm extends Context.Reference<{
   /** Whether the actual inference endpoint advertises warm-only idle compaction. */
   readonly supportsIdleCompaction?: (baseUrl: string) => Effect.Effect<boolean>;
   /**
-   * Whether the inference endpoint answers HTTP at all: a GET of its origin that gets any status
-   * within 10 seconds. It makes no model call, so outage recovery can poll it for free.
+   * Whether the inference endpoint's API route answers: a GET of its model list (no model call,
+   * so outage recovery can poll it for free) that returns a status below 500 within 10 seconds.
+   * A proxy that hangs or fails its routes counts as down, though its root may still answer.
    */
   readonly endpointReachable?: (baseUrl: string) => Effect.Effect<boolean>;
   /** Reads the router's proof for the exact response, if this launch uses a configured hub. */
@@ -388,13 +389,17 @@ export const make = Effect.gen(function* () {
     );
 
   const endpointReachable = (baseUrl: string) => {
-    const origin = URL.parse(baseUrl.trim())?.origin;
-    if (origin === undefined || origin === "null") return Effect.succeed(false);
-    // Reading the body frees the connection; any status counts as an answer.
-    return httpClient.get(origin).pipe(
-      Effect.flatMap((response) => Effect.ignore(response.text)),
+    const base = URL.parse(baseUrl.trim());
+    if (base === null || !["http:", "https:"].includes(base.protocol)) {
+      return Effect.succeed(false);
+    }
+    // Claude appends /v1/messages to the base URL; without a key the list answers 401.
+    const models = `${base.href.replace(/\/+$/, "")}/v1/models`;
+    return httpClient.get(models).pipe(
+      // Reading the body frees the connection.
+      Effect.tap((response) => Effect.ignore(response.text)),
+      Effect.map((response) => response.status < 500),
       Effect.timeout("10 seconds"),
-      Effect.as(true),
       Effect.orElseSucceed(() => false),
     );
   };

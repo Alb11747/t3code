@@ -221,8 +221,8 @@ export interface ProjectionOutageRecoveryCandidate {
   readonly id: ThreadId;
   readonly latestRunId: RunId;
   readonly failedAt: DateTime.Utc;
-  /** Whether messages wait in its queue, which the failure held. */
-  readonly hasQueuedRuns: boolean;
+  /** The message the failed run answered, so recovery can tell its own continuations apart. */
+  readonly failedRunMessageId: MessageId;
 }
 
 export type ProjectionThreadPullRequests = Pick<
@@ -5297,14 +5297,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           readonly completed_at: string;
           readonly failure_payload_json: string;
           readonly last_error: string | null;
-          readonly has_queued: number;
+          readonly user_message_id: string;
         }>`
           SELECT t.thread_id, r.run_id, r.completed_at,
             item.payload_json AS failure_payload_json,
-            EXISTS (
-              SELECT 1 FROM orchestration_v2_projection_runs queued
-              WHERE queued.thread_id = t.thread_id AND queued.status = 'queued'
-            ) AS has_queued,
+            json_extract(r.payload_json, '$.userMessageId') AS user_message_id,
             (
               SELECT json_extract(session.payload_json, '$.lastError')
               FROM orchestration_v2_projection_provider_session_bindings binding
@@ -5347,6 +5344,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             )
             AND t.archived_at IS NULL
             AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
+            AND json_extract(t.payload_json, '$.settledAt') IS NULL
             AND json_valid(item.payload_json)
             AND json_extract(item.payload_json, '$.failure.class') = 'transport_error'
             AND r.completed_at IS NOT NULL
@@ -5358,6 +5356,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 AND parent.thread_id = json_extract(t.payload_json, '$.lineage.parentThreadId')
                 AND (
                   json_extract(parent.payload_json, '$.settledOverride') = 'settled'
+                  OR json_extract(parent.payload_json, '$.settledAt') IS NOT NULL
                   OR json_extract(parent.payload_json, '$.archivedAt') IS NOT NULL
                   OR parent.deleted_at IS NOT NULL
                 )
@@ -5380,7 +5379,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             id: ThreadId.make(row.thread_id),
             latestRunId: RunId.make(row.run_id),
             failedAt: DateTime.makeUnsafe(row.completed_at),
-            hasQueuedRuns: row.has_queued === 1,
+            failedRunMessageId: MessageId.make(row.user_message_id),
           });
         }
         return candidates;
