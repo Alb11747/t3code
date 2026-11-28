@@ -6565,6 +6565,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   // The dispatch probe belongs to one maintenance message, on one endpoint.
   // Its scheduler begins this close to the deadline, so discard unused proof after this window.
   const idleCompactionProofs = new Map<MessageId, { origin: string; untilMs: number }>();
+  // Fork: a keep-warm hold the user released lasts until its reset, past the turn that showed it
+  // and past an idle close of the thread's Claude session; each later turn shows it again so
+  // "Stall again" stays until then. Adapter-wide, so a server restart still forgets it.
+  const releasedKeepWarmByThread = new Map<ThreadId, ClaudeKeepWarmHold>();
+  const rememberKeepWarmRelease = (threadId: ThreadId, hold: ClaudeKeepWarmHold, nowMs: number) => {
+    for (const [id, released] of releasedKeepWarmByThread) {
+      if (Date.parse(released.resetAt) <= nowMs) releasedKeepWarmByThread.delete(id);
+    }
+    releasedKeepWarmByThread.set(threadId, hold);
+  };
   const supportsIdleCompaction = (baseUrl: string) =>
     keepWarm.supportsIdleCompaction?.(baseUrl) ?? Effect.succeed(false);
 
@@ -6860,9 +6870,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const interruptedTurns = yield* Ref.make(new Set<OrchestrationV2ProviderTurn["id"]>());
         const steeredTurns = yield* Ref.make(new Set<OrchestrationV2ProviderTurn["id"]>());
         const queryContext = yield* Ref.make<ClaudeLiveQueryContext | null>(null);
-        // Fork: a keep-warm hold the user released lasts until its reset, past the turn that
-        // showed it; each later turn shows it again so "Stall again" stays until then.
-        const releasedKeepWarmByThread = new Map<ThreadId, ClaudeKeepWarmHold>();
         // Generic 429 retries can omit the window metadata from the preceding turn.
         const usageLimitResetsByNativeThread = new Map<
           string,
@@ -10526,7 +10533,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const completedAt = yield* emitKeepWarmNotice(context, ended, "completed");
             if (hold !== null) {
               state.released = { ...ended, completedAt };
-              releasedKeepWarmByThread.set(context.input.threadId, state.released.hold);
+              rememberKeepWarmRelease(context.input.threadId, state.released.hold, nowMs);
             }
             return;
           }

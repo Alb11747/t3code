@@ -34,6 +34,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Random from "effect/Random";
 import * as Schema from "effect/Schema";
@@ -1457,6 +1458,80 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         ),
         8,
       );
+    }).pipe(
+      Effect.provideService(ClaudeKeepWarm.ClaudeKeepWarm, {
+        register: (session) => Effect.sync(() => void sessions.push(session)),
+        find: () => Effect.succeed(null),
+        release: () => Effect.void,
+        forget: Effect.void,
+      }),
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    );
+  });
+
+  it.effect("shows a released keep-warm hold again in later turns until its reset", () => {
+    const sessions: Array<ClaudeKeepWarm.ClaudeKeepWarmSession> = [];
+    return Effect.gen(function* () {
+      const harness = yield* makeWakeHarnessWithOptions({ close: Queue.shutdown });
+      const now = yield* DateTime.now;
+      const startTurn = (ordinal: number) =>
+        harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now,
+            attemptId: RunAttemptId.make(`attempt-claude-keep-warm-carry-${ordinal}`),
+            providerTurnOrdinal: ordinal,
+            text: "Continue.",
+            attachments: [],
+          }),
+        );
+      const finishTurn = (ordinal: number) =>
+        Effect.gen(function* () {
+          yield* Queue.offer(
+            harness.sdkMessages,
+            makeResultFrame({ uuid: `00000000-0000-4000-8000-00000000090${ordinal}`, result: "" }),
+          );
+          yield* Queue.take(harness.terminalReceipts);
+        });
+      yield* startTurn(1);
+      const session = sessions[0]!;
+      const turn = (yield* session.turn)!;
+      const hold = {
+        resetAt: DateTime.formatIso(DateTime.add(now, { hours: 2 })),
+        releaseAt: DateTime.formatIso(DateTime.add(now, { minutes: 59 })),
+      };
+      yield* session.show(turn, hold);
+      const running = (yield* Queue.take(harness.systemNoticeReceipts)).turnItem;
+      yield* session.show(turn, { ...hold, released: true });
+      yield* Queue.take(harness.systemNoticeReceipts);
+      yield* finishTurn(1);
+
+      // The next turn shows the release, so its banner still offers Stall again.
+      yield* startTurn(2);
+      yield* finishTurn(2);
+      // Polled after the turn ended, so a missing notice fails instead of waiting.
+      const shown = yield* Queue.poll(harness.systemNoticeReceipts);
+      assert.isTrue(Option.isSome(shown));
+      const carried = Option.getOrThrow(shown).turnItem;
+      assert.notEqual(carried.id, running.id);
+      assert.deepInclude(carried, {
+        status: "completed",
+        keepWarm: { ...hold, released: true },
+      });
+
+      // Past the reset the release is over, and a later turn starts without it.
+      yield* TestClock.adjust("3 hours");
+      yield* startTurn(3);
+      yield* finishTurn(3);
+      assert.equal(Queue.sizeUnsafe(harness.systemNoticeReceipts), 0);
     }).pipe(
       Effect.provideService(ClaudeKeepWarm.ClaudeKeepWarm, {
         register: (session) => Effect.sync(() => void sessions.push(session)),
