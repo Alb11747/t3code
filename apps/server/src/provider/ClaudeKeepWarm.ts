@@ -11,6 +11,7 @@ import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretReso
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import { HttpClient } from "effect/http";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 
@@ -121,6 +122,11 @@ export class ClaudeKeepWarm extends Context.Reference<{
   readonly forget: Effect.Effect<void>;
   /** Whether the actual inference endpoint advertises warm-only idle compaction. */
   readonly supportsIdleCompaction?: (baseUrl: string) => Effect.Effect<boolean>;
+  /**
+   * Whether the inference endpoint answers HTTP at all: a GET of its origin that gets any status
+   * within 10 seconds. It makes no model call, so outage recovery can poll it for free.
+   */
+  readonly endpointReachable?: (baseUrl: string) => Effect.Effect<boolean>;
   /** Reads the router's proof for the exact response, if this launch uses a configured hub. */
   readonly readCacheExpiry?: (
     baseUrl: string,
@@ -152,6 +158,7 @@ export class ClaudeKeepWarm extends Context.Reference<{
 /** @public */
 export const make = Effect.gen(function* () {
   const api = yield* makeCliproxyApi;
+  const httpClient = yield* HttpClient.HttpClient;
   const settingsService = yield* Settings.ServerSettingsService;
   const secrets = yield* SecretResolver.SecretResolver;
   const sessions = new Set<ClaudeKeepWarmSession>();
@@ -380,6 +387,18 @@ export const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     );
 
+  const endpointReachable = (baseUrl: string) => {
+    const origin = URL.parse(baseUrl.trim())?.origin;
+    if (origin === undefined || origin === "null") return Effect.succeed(false);
+    // Reading the body frees the connection; any status counts as an answer.
+    return httpClient.get(origin).pipe(
+      Effect.flatMap((response) => Effect.ignore(response.text)),
+      Effect.timeout("10 seconds"),
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    );
+  };
+
   const readCacheExpiry = Effect.fn("ClaudeKeepWarm.readCacheExpiry")(function* (
     baseUrl: string,
     session: string,
@@ -395,6 +414,7 @@ export const make = Effect.gen(function* () {
     forget,
     release,
     supportsIdleCompaction,
+    endpointReachable,
     readCacheExpiry,
   } satisfies (typeof ClaudeKeepWarm)["Service"];
 });

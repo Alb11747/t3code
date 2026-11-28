@@ -9505,6 +9505,89 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
+  it.effect("lists a thread whose latest turn failed to reach its provider", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = yield* addRolledBackRecoveryCandidate("outage");
+      const original = (yield* store.getThreadProjection(threadId)).runs[0]!;
+      const now = yield* DateTime.now;
+      const listed = Effect.map(store.getOutageRecoveryCandidates(now), (rows) =>
+        rows.find((row) => row.id === threadId),
+      );
+      yield* store.apply({
+        id: EventId.make("event:outage:error"),
+        type: "turn-item.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make("outage:error"),
+          threadId,
+          runId: original.id,
+          nodeId: original.rootNodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 2,
+          status: "failed",
+          title: "Provider error",
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "error",
+          failure: {
+            class: "transport_error",
+            message: "Could not reach the Claude API (connection error, no HTTP response).",
+            code: "unknown",
+            retryable: true,
+          },
+        },
+      });
+      assert.isUndefined(yield* listed);
+      yield* store.apply({
+        id: EventId.make("event:outage:run-failed"),
+        type: "run.updated",
+        threadId,
+        occurredAt: now,
+        payload: { ...original, status: "failed", completedAt: now },
+      });
+      assert.deepEqual(yield* listed, {
+        id: threadId,
+        latestRunId: original.id,
+        failedAt: now,
+        hasQueuedRuns: false,
+      });
+      // A failure before the window is left to a person.
+      assert.isUndefined(
+        (yield* store.getOutageRecoveryCandidates(DateTime.add(now, { seconds: 1 }))).find(
+          (row) => row.id === threadId,
+        ),
+      );
+      const queuedRunId = RunId.make("run:outage:queued");
+      yield* store.apply({
+        id: EventId.make("event:outage:queued"),
+        type: "run.created",
+        threadId,
+        runId: queuedRunId,
+        nodeId: NodeId.make("node:outage:queued"),
+        driver,
+        providerInstanceId,
+        occurredAt: now,
+        payload: {
+          ...original,
+          id: queuedRunId,
+          ordinal: original.ordinal + 1,
+          rootNodeId: NodeId.make("node:outage:queued"),
+          userMessageId: MessageId.make("message:outage:queued"),
+          status: "queued",
+          startedAt: null,
+          completedAt: null,
+        },
+      });
+      assert.isTrue((yield* listed)?.hasQueuedRuns);
+    }),
+  );
+
   it.effect("does not freshly arm limit recovery for a subagent of a put-away parent", () =>
     Effect.gen(function* () {
       const store = yield* ProjectionStore.ProjectionStoreV2;

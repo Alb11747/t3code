@@ -475,6 +475,11 @@ export interface OrchestratorV2Shape {
     readonly threadId: ThreadId;
     readonly limitRecovery: OrchestrationV2LimitRecoveryUpdate;
   }) => Effect.Effect<void, OrchestratorV2Error>;
+  /**
+   * Fork: whether the thread's provider endpoint answers, probed without a model call; null when
+   * its adapter has no probe. A failure to resolve or probe counts as unreachable.
+   */
+  readonly providerEndpointReachable: (threadId: ThreadId) => Effect.Effect<boolean | null>;
   readonly searchThreadStream: (
     input: OrchestrationV2SearchThreadInput,
   ) => Stream.Stream<OrchestrationV2SearchThreadResult, OrchestratorV2Error>;
@@ -19877,6 +19882,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
       );
     }),
+    providerEndpointReachable: Effect.fn("OrchestratorV2.providerEndpointReachable")(
+      function* (threadId) {
+        const thread = yield* projectionStore.getThread(threadId);
+        const adapter = yield* providerAdapters.get(thread.modelSelection.instanceId);
+        if (adapter.checkEndpointReachable === undefined) return null;
+        const policy = yield* runtimePolicy.resolve({
+          thread,
+          modelSelection: thread.modelSelection,
+        });
+        return yield* adapter.checkEndpointReachable({ cwd: policy.cwd });
+      },
+      (effect, threadId) =>
+        effect.pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("orchestration-v2.outage-recovery.probe-failed", {
+              threadId,
+              cause,
+            }).pipe(Effect.as(false)),
+          ),
+        ),
+    ),
     searchThreadStream: (input) =>
       projectionStore
         .searchThreadStream(input)
