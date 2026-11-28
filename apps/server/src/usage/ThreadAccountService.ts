@@ -857,10 +857,15 @@ export const make = Effect.gen(function* () {
       { concurrency: "unbounded" },
     );
     const owned = new Map(
-      yield* Effect.forEach(threads, (thread) =>
-        sessionOf(thread.id, thread.modelSelection).pipe(
-          Effect.map((session) => [session ?? `thread:${thread.id}`, thread] as const),
-        ),
+      // Each lookup reads the thread's provider records; one at a time, a busy database made
+      // the routing read take seconds. The reader pool runs a few at once.
+      yield* Effect.forEach(
+        threads,
+        (thread) =>
+          sessionOf(thread.id, thread.modelSelection).pipe(
+            Effect.map((session) => [session ?? `thread:${thread.id}`, thread] as const),
+          ),
+        { concurrency: 4 },
       ),
     );
     // Pins set outside T3, holds and margins can still name a T3 thread's session.

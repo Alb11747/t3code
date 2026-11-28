@@ -353,6 +353,11 @@ const endsReadTransaction = (sql: string) => /^\s*ROLLBACK\b|^\s*COMMIT\b/i.test
 
 // WAL readers run concurrently; one worker serialized every read behind the slowest transaction.
 const READER_POOL_SIZE = 4;
+/**
+ * A statement whose wait and run together take longer logs a warning naming its caller's span, so
+ * a stall leaves evidence in the server log after the trace file has rotated. Log only.
+ */
+const SLOW_STATEMENT_MS = 1000;
 const READER_STARTUP_TIMEOUT = Duration.seconds(10);
 const READER_RETRY_DELAY = Duration.seconds(1);
 const READER_RETRY_MAX_DELAY = Duration.minutes(1);
@@ -1062,7 +1067,21 @@ const make = Effect.fn("makeWithDatabase")(function* (
         ) {
           annotateAcquired(fiber, acquired(target, clock, start), ownerAtWaitStart);
         }
-        return use(target.connection);
+        const lockWaitMs = acquired(target, clock, start).lockWaitMs;
+        return Effect.onExit(use(target.connection), () =>
+          Effect.suspend(() => {
+            const totalMs = acquired(target, clock, start).lockWaitMs;
+            if (totalMs < SLOW_STATEMENT_MS) return Effect.void;
+            return Effect.logWarning("Slow SQLite statement").pipe(
+              Effect.annotateLogs({
+                "db.caller": connectionOwner(fiber).name,
+                "db.connection": target.name,
+                "db.lock_wait_ms": Math.round(lockWaitMs),
+                "db.total_ms": Math.round(totalMs),
+              }),
+            );
+          }),
+        );
       });
       const useOwnedConnection =
         target.name === "writer"
