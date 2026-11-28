@@ -19948,7 +19948,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ) {
             return "skipped" as const;
           }
-          yield* dispatchWithReceiptEffect(continuation);
+          // A subagent whose parent was put away is abandoned work. The parent's own lock is not
+          // taken, so a put-away landing during this dispatch still loses; a person can Stop it.
+          const parentThreadId = thread.lineage.parentThreadId;
+          if (thread.lineage.relationshipToParent === "subagent" && parentThreadId !== null) {
+            const parent = yield* projectionStore
+              .findThread(parentThreadId)
+              .pipe(mapDispatchError(continuation));
+            if (
+              parent === null ||
+              parent.archivedAt !== null ||
+              parent.deletedAt !== null ||
+              parent.settledOverride === "settled" ||
+              parent.settledAt !== null
+            ) {
+              return "skipped" as const;
+            }
+          }
+          // The failed turn's result contract carries over, as a linked continuation's does.
+          yield* dispatchWithReceiptEffect(
+            failed.outputSchema === undefined
+              ? continuation
+              : { ...continuation, outputSchema: failed.outputSchema },
+          );
           // The continuation is active now, so the released queue follows it.
           if (runs.some((run) => run.status === "queued" && run.queueHeld === true)) {
             yield* dispatchWithReceiptEffect({
