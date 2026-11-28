@@ -1066,16 +1066,18 @@ const make = Effect.fn("makeWithDatabase")(function* (
         );
       });
     });
-  const borrower: Borrower = (use) => {
-    let wait: Acquired | undefined;
-    return warnIfSlow(
-      "statement",
-      () => wait,
-      borrowWith(use, (acquired) => {
-        wait = acquired;
-      }),
-    );
-  };
+  // Per run: an effect may run again, on another connection.
+  const borrower: Borrower = (use) =>
+    Effect.suspend(() => {
+      let wait: Acquired | undefined;
+      return warnIfSlow(
+        "statement",
+        () => wait,
+        borrowWith(use, (acquired) => {
+          wait = acquired;
+        }),
+      );
+    });
   const borrowWith = <A, E, R>(
     use: (connection: Connection) => Effect.Effect<A, E, R>,
     waited: (acquired: Acquired) => void,
@@ -1178,10 +1180,8 @@ const make = Effect.fn("makeWithDatabase")(function* (
   const withTransaction = client.withTransaction;
   return Object.assign(client, {
     withTransaction: <A, E, R>(effect: Effect.Effect<A, E, R>) => {
-      let wait: Acquired | undefined;
-      return warnIfSlow(
-        "transaction",
-        () => wait,
+      type Run = { pending?: { acquired?: Acquired } };
+      const transaction = (run: Run) =>
         Effect.uninterruptibleMask((restore) => {
           // SqlClient masks setup; acquisition must preserve the caller's interruptibility.
           const pending: {
@@ -1192,8 +1192,8 @@ const make = Effect.fn("makeWithDatabase")(function* (
             ownerAtWaitStart: undefined,
             restore,
           };
+          run.pending = pending;
           const body = Effect.withFiber<A, E, R>((fiber) => {
-            wait ??= pending.acquired;
             annotateAcquired(fiber, pending.acquired, pending.ownerAtWaitStart);
             pending.restore = undefined;
             return effect;
@@ -1201,8 +1201,17 @@ const make = Effect.fn("makeWithDatabase")(function* (
           return restore(
             withTransaction(body).pipe(Effect.provideService(TransactionAcquire, pending)),
           );
-        }),
-      );
+        });
+      return Effect.withFiber((fiber) => {
+        // A nested call is a savepoint on the outer transaction's connection, which the outer
+        // call measures and still holds when the nested call returns.
+        if (Context.getOrUndefined(fiber.context, client.transactionService) !== undefined) {
+          return transaction({});
+        }
+        // Per run, and read once it settles, so a failed BEGIN still reports its wait.
+        const run: Run = {};
+        return warnIfSlow("transaction", () => run.pending?.acquired, transaction(run));
+      });
     },
   });
 });
