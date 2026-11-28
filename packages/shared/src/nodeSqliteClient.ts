@@ -354,8 +354,9 @@ const endsReadTransaction = (sql: string) => /^\s*ROLLBACK\b|^\s*COMMIT\b/i.test
 // WAL readers run concurrently; one worker serialized every read behind the slowest transaction.
 const READER_POOL_SIZE = 4;
 /**
- * A statement whose wait and run together take longer logs a warning naming its caller's span, so
- * a stall leaves evidence in the server log after the trace file has rotated. Log only.
+ * A statement or transaction whose wait and run together take longer logs a warning naming its
+ * caller's span, so a stall leaves evidence in the server log after the trace file has rotated.
+ * Log only. Statements inside a transaction count toward the transaction's time.
  */
 const SLOW_STATEMENT_MS = 1000;
 const READER_STARTUP_TIMEOUT = Duration.seconds(10);
@@ -1035,7 +1036,50 @@ const make = Effect.fn("makeWithDatabase")(function* (
     lockWaitMs: Number((clock.monotonicTimeNanosUnsafe() - start) / 1000n) / 1000,
   });
 
-  const borrower: Borrower = (use) =>
+  // Measured around the whole borrow or transaction and logged after it has released its
+  // connection and reader slot; a failing log sink cannot change the statement's result.
+  const warnIfSlow = <A, E, R>(
+    kind: "statement" | "transaction",
+    waited: () => Acquired | undefined,
+    effect: Effect.Effect<A, E, R>,
+  ): Effect.Effect<A, E, R> =>
+    Effect.withFiber((fiber) => {
+      const clock = fiber.getRef(Clock.Clock);
+      const start = clock.monotonicTimeNanosUnsafe();
+      return Effect.flatMap(Effect.exit(effect), (exit) => {
+        const totalMs = Number((clock.monotonicTimeNanosUnsafe() - start) / 1000n) / 1000;
+        if (totalMs <= SLOW_STATEMENT_MS) return exit;
+        const wait = waited();
+        return Effect.logWarning(`Slow SQLite ${kind}`).pipe(
+          Effect.annotateLogs({
+            "db.caller": connectionOwner(fiber).name,
+            ...(wait === undefined
+              ? {}
+              : {
+                  "db.connection": wait.connection,
+                  "db.lock_wait_ms": Math.round(wait.lockWaitMs),
+                }),
+            "db.total_ms": Math.round(totalMs),
+          }),
+          Effect.ignoreCause,
+          Effect.andThen(exit),
+        );
+      });
+    });
+  const borrower: Borrower = (use) => {
+    let wait: Acquired | undefined;
+    return warnIfSlow(
+      "statement",
+      () => wait,
+      borrowWith(use, (acquired) => {
+        wait = acquired;
+      }),
+    );
+  };
+  const borrowWith = <A, E, R>(
+    use: (connection: Connection) => Effect.Effect<A, E, R>,
+    waited: (acquired: Acquired) => void,
+  ) =>
     Effect.uninterruptibleMask((restore) => {
       let release: Effect.Effect<void> = Effect.void;
       const claimed = (next: Effect.Effect<void>) =>
@@ -1046,7 +1090,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
       return Effect.withFiber((fiber) => {
         const start = fiber.getRef(Clock.Clock).monotonicTimeNanosUnsafe();
         return Effect.flatMap(route(claimed, restore), (target) =>
-          restore(borrowTarget(target, use, start)),
+          restore(borrowTarget(target, use, start, waited)),
         );
       }).pipe(Effect.ensuring(Effect.suspend(() => release)));
     });
@@ -1054,6 +1098,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
     target: Target,
     use: (connection: Connection) => Effect.Effect<A, E, R>,
     start: bigint,
+    waited?: (acquired: Acquired) => void,
   ): Effect.Effect<A, E, R> =>
     Effect.withFiber((fiber) => {
       const clock = fiber.getRef(Clock.Clock);
@@ -1067,21 +1112,8 @@ const make = Effect.fn("makeWithDatabase")(function* (
         ) {
           annotateAcquired(fiber, acquired(target, clock, start), ownerAtWaitStart);
         }
-        const lockWaitMs = acquired(target, clock, start).lockWaitMs;
-        return Effect.onExit(use(target.connection), () =>
-          Effect.suspend(() => {
-            const totalMs = acquired(target, clock, start).lockWaitMs;
-            if (totalMs < SLOW_STATEMENT_MS) return Effect.void;
-            return Effect.logWarning("Slow SQLite statement").pipe(
-              Effect.annotateLogs({
-                "db.caller": connectionOwner(fiber).name,
-                "db.connection": target.name,
-                "db.lock_wait_ms": Math.round(lockWaitMs),
-                "db.total_ms": Math.round(totalMs),
-              }),
-            );
-          }),
-        );
+        waited?.(acquired(target, clock, start));
+        return use(target.connection);
       });
       const useOwnedConnection =
         target.name === "writer"
@@ -1145,26 +1177,33 @@ const make = Effect.fn("makeWithDatabase")(function* (
   });
   const withTransaction = client.withTransaction;
   return Object.assign(client, {
-    withTransaction: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-      Effect.uninterruptibleMask((restore) => {
-        // SqlClient masks setup; acquisition must preserve the caller's interruptibility.
-        const pending: {
-          acquired?: Acquired;
-          ownerAtWaitStart: ConnectionOwner | undefined;
-          restore: typeof Effect.interruptible | undefined;
-        } = {
-          ownerAtWaitStart: undefined,
-          restore,
-        };
-        const body = Effect.withFiber<A, E, R>((fiber) => {
-          annotateAcquired(fiber, pending.acquired, pending.ownerAtWaitStart);
-          pending.restore = undefined;
-          return effect;
-        });
-        return restore(
-          withTransaction(body).pipe(Effect.provideService(TransactionAcquire, pending)),
-        );
-      }),
+    withTransaction: <A, E, R>(effect: Effect.Effect<A, E, R>) => {
+      let wait: Acquired | undefined;
+      return warnIfSlow(
+        "transaction",
+        () => wait,
+        Effect.uninterruptibleMask((restore) => {
+          // SqlClient masks setup; acquisition must preserve the caller's interruptibility.
+          const pending: {
+            acquired?: Acquired;
+            ownerAtWaitStart: ConnectionOwner | undefined;
+            restore: typeof Effect.interruptible | undefined;
+          } = {
+            ownerAtWaitStart: undefined,
+            restore,
+          };
+          const body = Effect.withFiber<A, E, R>((fiber) => {
+            wait ??= pending.acquired;
+            annotateAcquired(fiber, pending.acquired, pending.ownerAtWaitStart);
+            pending.restore = undefined;
+            return effect;
+          });
+          return restore(
+            withTransaction(body).pipe(Effect.provideService(TransactionAcquire, pending)),
+          );
+        }),
+      );
+    },
   });
 });
 
