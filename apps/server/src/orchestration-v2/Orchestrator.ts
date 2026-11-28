@@ -19938,8 +19938,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             failed?.id !== input.runId ||
             failed.status !== "failed" ||
             // A delegated task's failure is its delegator's to handle: task_status reports it, and
-            // a plain continuation would not answer that task.
-            failed.delegatedTaskId !== undefined ||
+            // a plain continuation would answer no task. Subagent threads are all such tasks.
+            thread.lineage.relationshipToParent === "subagent" ||
             latestRootProviderFailure(failed, turnItems)?.class !== "transport_error" ||
             thread.archivedAt !== null ||
             thread.deletedAt !== null ||
@@ -19950,23 +19950,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (yield* stopReachedRun(continuation, input.threadId, input.runId))
           ) {
             return "skipped" as const;
-          }
-          // A subagent whose parent was put away is abandoned work. The parent's own lock is not
-          // taken, so a put-away landing during this dispatch still loses; a person can Stop it.
-          const parentThreadId = thread.lineage.parentThreadId;
-          if (thread.lineage.relationshipToParent === "subagent" && parentThreadId !== null) {
-            const parent = yield* projectionStore
-              .findThread(parentThreadId)
-              .pipe(mapDispatchError(continuation));
-            if (
-              parent === null ||
-              parent.archivedAt !== null ||
-              parent.deletedAt !== null ||
-              parent.settledOverride === "settled" ||
-              parent.settledAt !== null
-            ) {
-              return "skipped" as const;
-            }
           }
           // The failed turn's result contract carries over, as a linked continuation's does.
           yield* dispatchWithReceiptEffect(
