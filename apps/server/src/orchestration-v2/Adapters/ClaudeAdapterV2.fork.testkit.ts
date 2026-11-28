@@ -1567,12 +1567,31 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         modelSelection: CLAUDE_TEST_MODEL_SELECTION,
         runtimePolicy: turnInput(harness.providerThread, 1).runtimePolicy,
       });
-      yield* runTurn(reopened, fresh, 3);
+      yield* reopened.startTurn(turnInput(fresh, 3));
       assert.equal(Queue.sizeUnsafe(harness.systemNoticeReceipts), 0);
+      // A hold of its own there leaves the first conversation's release alone.
+      const freshSession = sessions.at(-1)!;
+      yield* freshSession.show((yield* freshSession.turn)!, {
+        ...hold,
+        releaseAt: DateTime.formatIso(DateTime.add(now, { minutes: 30 })),
+      });
+      yield* Queue.offer(
+        harness.processQueues.at(-1)!,
+        makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000903", result: "" }),
+      );
+      yield* Queue.take(harness.terminalReceipts);
+      while (Option.isSome(yield* Queue.poll(harness.systemNoticeReceipts))) {
+        // Drop the fresh conversation's own notices.
+      }
+      yield* runTurn(reopened, resumed, 4);
+      const again = yield* Queue.poll(harness.systemNoticeReceipts);
+      assert.deepInclude(Option.getOrThrow(again).turnItem, {
+        keepWarm: { ...hold, released: true },
+      });
 
       // Past the reset the release is over, and a later turn starts without it.
       yield* TestClock.adjust("3 hours");
-      yield* runTurn(reopened, resumed, 4);
+      yield* runTurn(reopened, resumed, 5);
       assert.equal(Queue.sizeUnsafe(harness.systemNoticeReceipts), 0);
     }).pipe(
       Effect.provideService(ClaudeKeepWarm.ClaudeKeepWarm, {

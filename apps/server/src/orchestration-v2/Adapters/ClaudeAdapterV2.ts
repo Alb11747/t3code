@@ -6567,23 +6567,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   const idleCompactionProofs = new Map<MessageId, { origin: string; untilMs: number }>();
   // Fork: a released keep-warm hold lasts until its reset, so later turns of the same native
   // conversation show it again for "Stall again", also after an idle session close (adapter-wide;
-  // a server restart forgets it). Other conversations never had the hold, so they skip it.
-  const releasedKeepWarmByThread = new Map<
-    ThreadId,
-    { readonly nativeThreadId: string; readonly hold: ClaudeKeepWarmHold }
-  >();
+  // a server restart forgets it). Keyed by native conversation: holds belong to one.
+  const releasedKeepWarmByConversation = new Map<string, ClaudeKeepWarmHold>();
   const rememberKeepWarmRelease = (
-    context: ActiveClaudeTurnContext,
+    nativeThreadId: string,
     hold: ClaudeKeepWarmHold,
     nowMs: number,
   ) => {
-    for (const [id, released] of releasedKeepWarmByThread) {
-      if (Date.parse(released.hold.resetAt) <= nowMs) releasedKeepWarmByThread.delete(id);
+    for (const [id, released] of releasedKeepWarmByConversation) {
+      if (Date.parse(released.resetAt) <= nowMs) releasedKeepWarmByConversation.delete(id);
     }
-    releasedKeepWarmByThread.set(context.input.threadId, {
-      nativeThreadId: context.nativeThreadId,
-      hold,
-    });
+    releasedKeepWarmByConversation.set(nativeThreadId, hold);
   };
   const supportsIdleCompaction = (baseUrl: string) =>
     keepWarm.supportsIdleCompaction?.(baseUrl) ?? Effect.succeed(false);
@@ -10476,7 +10470,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const released = context.keepWarm?.released;
           if (!context.keepWarm || !released) return;
           context.keepWarm.released = null;
-          releasedKeepWarmByThread.delete(context.input.threadId);
+          releasedKeepWarmByConversation.delete(context.nativeThreadId);
           const { released: _mark, ...hold } = released.hold;
           yield* emitKeepWarmNotice(
             context,
@@ -10490,19 +10484,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const carryKeepWarmRelease = Effect.fnUntraced(function* (
           context: ActiveClaudeTurnContext,
         ) {
-          const remembered = releasedKeepWarmByThread.get(context.input.threadId);
-          // Another native session never had the hold; a later turn of the released one still does.
-          if (
-            remembered === undefined ||
-            remembered.nativeThreadId !== context.nativeThreadId ||
-            context.keepWarm !== undefined
-          ) {
-            return;
-          }
-          const hold = remembered.hold;
+          const hold = releasedKeepWarmByConversation.get(context.nativeThreadId);
+          if (hold === undefined || context.keepWarm !== undefined) return;
           const now = yield* DateTime.now;
           if (Date.parse(hold.resetAt) <= DateTime.toEpochMillis(now)) {
-            releasedKeepWarmByThread.delete(context.input.threadId);
+            releasedKeepWarmByConversation.delete(context.nativeThreadId);
             return;
           }
           const released = {
@@ -10551,7 +10537,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const completedAt = yield* emitKeepWarmNotice(context, ended, "completed");
             if (hold !== null) {
               state.released = { ...ended, completedAt };
-              rememberKeepWarmRelease(context, state.released.hold, nowMs);
+              rememberKeepWarmRelease(context.nativeThreadId, state.released.hold, nowMs);
             }
             return;
           }
@@ -10576,7 +10562,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           context.routerHoldIsPin = hold.kind === "pin";
           // Clients read the newest notice, so the older one's mark needs no rewrite.
           state.released = null;
-          releasedKeepWarmByThread.delete(context.input.threadId);
+          releasedKeepWarmByConversation.delete(context.nativeThreadId);
           // A hold of another kind or reason is a new wait, so its duration starts again.
           state.notice = {
             nativeItemId:
