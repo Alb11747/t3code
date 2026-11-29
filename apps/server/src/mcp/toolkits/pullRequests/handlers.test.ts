@@ -31,6 +31,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 
 import * as GitManager from "../../../git/GitManager.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import {
   type PullRequestTestThread,
   v2PullRequestThread,
@@ -220,7 +221,15 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
     Layer.mock(GitManager.GitManager)(options.git ?? {}),
     Layer.succeed(SecureRandom.SecureRandom, testCrypto),
     ServerSettings.layerTest({}, options.managedPolicy),
-    McpToolAccessTestkit.liveThreadsLayer,
+    Layer.mock(ThreadManagement.ThreadManagementService)({
+      getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
+      findThreadIdsContaining: (prefix) =>
+        Effect.succeed(
+          thread !== null && thread.id.toLowerCase().includes(prefix)
+            ? [{ threadId: thread.id, deleted: false }]
+            : [],
+        ),
+    }),
   );
   const toolkit = yield* PullRequestsToolkit.pipe(
     Effect.provide(
@@ -262,20 +271,20 @@ describe("pull request toolkit handlers", () => {
     }),
   );
 
-  it.effect("points a bare thread uuid at the mcp: thread it belongs to", () =>
+  it.effect("links through a bare UUID using the canonical MCP thread ID", () =>
     Effect.gen(function* () {
       const bareId = ThreadId.make("5d0b4a3e-8c1f-4a52-9d37-2f6c7e1b9a04");
-      const harness = yield* makeHarness({
-        thread: { ...makeThread([]), id: ThreadId.make(`mcp:${bareId}`) },
+      const threadId = ThreadId.make(`mcp:${bareId}`);
+      const harness = yield* makeHarness({ thread: { ...makeThread([]), id: threadId } });
+
+      const result = yield* harness.call("link_pull_request", {
+        threadId: bareId,
+        url: "https://github.com/t3tools/t3code/pull/123",
       });
-      const error = yield* harness
-        .call("link_pull_request", { threadId: bareId, number: 123 })
-        .pipe(Effect.flip);
-      expect(error.message).toBe(
-        `Thread ${bareId} was not found. Did you mean \`mcp:${bareId}\`? Thread ids belong to one environment: for a thread on a linked one, find it with \`t3_environment_links\` and pass its \`environmentId\` to a tool that takes one.`,
-      );
-      expect(error).toMatchObject({ _tag: "OrchestratorMcpFailure", code: "thread_not_found" });
-      expect(yield* Ref.get(harness.commands)).toEqual([]);
+      expect(result).toMatchObject({ number: 123, alreadyLinked: false });
+      expect(yield* Ref.get(harness.commands)).toMatchObject([
+        { type: "thread.pull-request.link", threadId, number: 123 },
+      ]);
     }),
   );
 

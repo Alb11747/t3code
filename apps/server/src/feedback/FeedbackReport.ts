@@ -128,6 +128,8 @@ export const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3",
   "t3 help",
   "t3 serve",
+  "t3 server",
+  "t3 server prepare-restart",
   "t3 app",
   "t3 pair",
   "t3 auth",
