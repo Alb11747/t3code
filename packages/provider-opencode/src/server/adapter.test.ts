@@ -143,16 +143,21 @@ function skillAction(rules: ReturnType<typeof openCodePermissionRules>, skill: s
   )?.action;
 }
 
+const openCodeRuntimeIds = (suffix: string) => ({
+  instanceId: ProviderInstanceId.make(`opencode-${suffix}`),
+  threadId: ThreadId.make(`thread-opencode-${suffix}`),
+});
+
 const setUserTools = Effect.fn("setUserTools")(function* (
-  threadId: ThreadId,
+  ids: ReturnType<typeof openCodeRuntimeIds>,
   tools: Partial<McpProviderSessionTools>,
 ) {
   const sessions = yield* McpProviderSessions.McpProviderSessions;
   yield* sessions.set({
     environmentId: EnvironmentId.make("environment-opencode-test"),
-    threadId,
-    providerSessionId: `mcp-${threadId}`,
-    providerInstanceId: ProviderInstanceId.make("opencode-test"),
+    threadId: ids.threadId,
+    providerSessionId: `mcp-${ids.threadId}-${ids.instanceId}`,
+    providerInstanceId: ids.instanceId,
     endpoint: "http://t3.invalid/mcp",
     authorizationHeader: "Bearer test",
     browserToolsAvailable: false,
@@ -229,8 +234,8 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
     readonly attachments?: ProviderAdapter.ProviderAdapterV2TurnInput["message"]["attachments"];
   } = {},
 ) {
-  const instanceId = ProviderInstanceId.make(`opencode-${suffix}`);
-  const threadId = ThreadId.make(`thread-opencode-${suffix}`);
+  const ids = openCodeRuntimeIds(suffix);
+  const { instanceId, threadId } = ids;
   const modelSelection = {
     instanceId,
     model: turnSettings.model ?? "anthropic/claude-sonnet",
@@ -327,6 +332,7 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
     });
   return {
     ...trackProviderTurns(runtime),
+    ...ids,
     nativeSessionId,
     now,
     policy,
@@ -334,7 +340,6 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
     runId: RunId.make(`run-opencode-${suffix}`),
     runtime,
     startTurn,
-    threadId,
   };
 });
 
@@ -902,7 +907,7 @@ describe("OpenCodeAdapterV2", () => {
           children: async () => ({ data: [] }),
         },
       });
-      yield* setUserTools(harness.threadId, { disabledSkills: ["grill-me"] });
+      yield* setUserTools(harness, { disabledSkills: ["grill-me"] });
 
       yield* harness.startTurn("hello", harness.providerThread, fullAccess);
       yield* push({
@@ -969,9 +974,17 @@ describe("OpenCodeAdapterV2", () => {
 
   it.effect("adds the user's MCP servers only to an OpenCode server T3 started", () =>
     Effect.gen(function* () {
-      const register = Effect.fn("register")(function* (suffix: string, owned: boolean) {
+      const register = Effect.fn("register")(function* (
+        suffix: string,
+        owned: boolean,
+        matchingInstance = true,
+      ) {
         const added: string[] = [];
-        yield* setUserTools(ThreadId.make(`thread-opencode-${suffix}`), {
+        const ids = openCodeRuntimeIds(suffix);
+        const sessionIds = matchingInstance
+          ? ids
+          : { ...ids, instanceId: ProviderInstanceId.make("opencode-other") };
+        yield* setUserTools(sessionIds, {
           servers: [
             {
               name: "reports",
@@ -1002,6 +1015,7 @@ describe("OpenCodeAdapterV2", () => {
       assert.deepEqual(yield* register("user-mcp-owned", true), ["t3-code", "reports"]);
       // Another thread in the same directory would reach a server added to a shared one.
       assert.deepEqual(yield* register("user-mcp-external", false), []);
+      assert.deepEqual(yield* register("user-mcp-other-instance", true, false), []);
     }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
   );
 
