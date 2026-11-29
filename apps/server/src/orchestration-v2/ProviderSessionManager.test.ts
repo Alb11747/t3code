@@ -2308,6 +2308,9 @@ it.effect.each([
 it.effect("ProviderSessionManagerV2 releases the longest idle session beyond the idle limit", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
+    // Only the first probe, the oldest session's, finds pending work, so the next oldest goes.
+    let probes = 0;
+    const hasPendingBackgroundWork = Effect.sync(() => probes++ === 0);
     yield* Effect.gen(function* () {
       const eventSink = yield* EventSink.EventSinkV2;
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
@@ -2329,11 +2332,12 @@ it.effect("ProviderSessionManagerV2 releases the longest idle session beyond the
         sessions.push(providerSessionId);
         yield* TestClock.adjust("1 second");
       }
-      assert.isFalse(yield* manager.isLive(sessions[0]!));
-      for (const providerSessionId of sessions.slice(1)) {
+      assert.isTrue(yield* manager.isLive(sessions[0]!));
+      assert.isFalse(yield* manager.isLive(sessions[1]!));
+      for (const providerSessionId of sessions.slice(2)) {
         assert.isTrue(yield* manager.isLive(providerSessionId));
       }
-    }).pipe(Effect.provide(layerTest({ state })));
+    }).pipe(Effect.provide(layerTest({ state, hasPendingBackgroundWork })));
   }),
 );
 

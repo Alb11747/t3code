@@ -1666,16 +1666,22 @@ export const layerWithOptions = (
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
           readonly generation: number;
-        }): Effect.fn.Return<void> {
+          /**
+           * Fork: a one-shot release for the idle limit, only of this runtime. Pending work skips
+           * it (false) rather than pinning; the session's own timer keeps the pin.
+           */
+          readonly forIdleLimit?: ProviderAdapter.ProviderAdapterV2SessionRuntime;
+        }): Effect.fn.Return<boolean> {
           const current = yield* Ref.get(sessions);
           const key = sessionKey(input.providerSessionId);
           const entry = current.get(key);
           if (
             entry === undefined ||
             entry.busyTurns.size > 0 ||
-            entry.idleGeneration !== input.generation
+            entry.idleGeneration !== input.generation ||
+            (input.forIdleLimit !== undefined && entry.runtime !== input.forIdleLimit)
           ) {
-            return;
+            return false;
           }
           // Capture runtime identity before yielding; replacements can reuse the session id.
           const probedRuntime = entry.runtime;
@@ -1693,6 +1699,7 @@ export const layerWithOptions = (
                 ),
               ),
             );
+          if (hasPendingWork && input.forIdleLimit !== undefined) return false;
           if (hasPendingWork) {
             const now = yield* Clock.currentTimeMillis;
             const pinnedSinceMs = entry.pinnedSinceMs ?? now;
@@ -1712,7 +1719,7 @@ export const layerWithOptions = (
                 return [true, updated] as const;
               });
               if (!shouldContinuePin) {
-                return;
+                return false;
               }
               yield* Effect.logInfo("orchestration-v2.driver-session.idle-release-deferred", {
                 providerSessionId: input.providerSessionId,
@@ -1747,11 +1754,20 @@ export const layerWithOptions = (
             idleTimeoutMs: idleTimeoutFor(probedRuntime),
           });
           // Adapter probes yield; guard busyTurns and idleGeneration atomically when removing the entry.
+          const limitRuntime = input.forIdleLimit;
           yield* releaseEntry({
             providerSessionId: input.providerSessionId,
             reason: "idle_timeout",
             cancelIdleFiber: false,
             onlyIfIdleGeneration: input.generation,
+            // A replacement under the same session id starts its generations again.
+            ...(limitRuntime === undefined
+              ? {}
+              : {
+                  keepIf: Ref.get(sessions).pipe(
+                    Effect.map((latest) => latest.get(key)?.runtime !== limitRuntime),
+                  ),
+                }),
           }).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("orchestration-v2.driver-session.idle-release-failed", {
@@ -1760,6 +1776,7 @@ export const layerWithOptions = (
               }),
             ),
           );
+          return true;
         },
       );
 
@@ -1778,8 +1795,9 @@ export const layerWithOptions = (
           ),
         );
 
-      // Fork: sessions stay idle for an hour, so past the configured count the longest idle goes
-      // now, through the same checks as its timer. Pinned sessions (pending work) are left alone.
+      // Fork: sessions stay idle for an hour, so past the configured count the longest idle go now.
+      // One sweep at a time walks oldest first and skips sessions with pending work.
+      const idleLimitPermit = yield* Semaphore.make(1);
       const releaseBeyondIdleLimit = Effect.gen(function* () {
         const limit = Option.isNone(serverSettings)
           ? DEFAULT_IDLE_PROVIDER_SESSION_LIMIT
@@ -1796,22 +1814,22 @@ export const layerWithOptions = (
               entry.idleSinceMs !== undefined,
           )
           .toSorted(([, a], [, b]) => a.idleSinceMs! - b.idleSinceMs!);
-        const excess = idle.slice(0, Math.max(0, idle.length - limit));
-        if (excess.length === 0) return;
+        let excess = idle.length - limit;
+        if (excess <= 0) return;
         yield* Effect.logInfo("orchestration-v2.driver-session.idle-limit", {
           limit,
           idle: idle.length,
         });
-        yield* Effect.forEach(
-          excess,
-          ([key, entry]) =>
-            releaseIfStillIdle({
-              providerSessionId: key as ProviderSessionId,
-              generation: entry.idleGeneration,
-            }).pipe(Effect.forkIn(layerScope)),
-          { discard: true },
-        );
-      });
+        for (const [key, entry] of idle) {
+          if (excess <= 0) break;
+          const released = yield* releaseIfStillIdle({
+            providerSessionId: key as ProviderSessionId,
+            generation: entry.idleGeneration,
+            forIdleLimit: entry.runtime,
+          });
+          if (released) excess--;
+        }
+      }).pipe(idleLimitPermit.withPermits(1));
 
       // Provider activity restarts the pin budget, so background work that keeps
       // reporting progress (a long Claude workflow) is never cut off; only work
@@ -1833,6 +1851,7 @@ export const layerWithOptions = (
         const idleSinceMs = yield* Clock.currentTimeMillis;
         const idleFiber = yield* Effect.sleep(Duration.millis(idleTimeoutFor(entry.runtime))).pipe(
           Effect.andThen(releaseIfStillIdle({ providerSessionId, generation })),
+          Effect.asVoid,
           Effect.forkIn(layerScope),
         );
         yield* Ref.update(sessions, (latest) => {
@@ -1850,7 +1869,7 @@ export const layerWithOptions = (
           });
           return updated;
         });
-        yield* releaseBeyondIdleLimit;
+        yield* releaseBeyondIdleLimit.pipe(Effect.forkIn(layerScope));
       });
 
       const scheduleIdleRelease = (providerSessionId: ProviderSessionId) =>
