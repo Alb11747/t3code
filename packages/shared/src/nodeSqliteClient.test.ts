@@ -745,6 +745,8 @@ const withWorkers = <A, E, R>(
 
 const unavailableWarning = "SQLite reader worker unavailable; reads use the writer";
 
+const slowStatementWarning = "Slow SQLite statement";
+
 const notWal = "database uses journal_mode delete, not wal";
 
 it.effect.each([
@@ -781,6 +783,10 @@ it.effect.each([
           assert.deepEqual(yield* readConnection(sql), { count: 1, connection: ["writer"] });
           assert.equal(startedWorkers.length, startedBefore);
           assert.deepEqual(yield* Queue.take(lines), ["Warn", unavailableWarning, { reason }]);
+          // The read that waited out a reader's startup is itself slow.
+          if (Duration.isGreaterThan(startup, Duration.seconds(1))) {
+            assert.deepEqual(yield* Queue.take(lines), ["Warn", slowStatementWarning]);
+          }
 
           yield* TestClock.adjust("1 second");
           assert.equal(startedWorkers.length, startedBefore + 1);
@@ -809,7 +815,8 @@ it.effect("backs off a reader that never starts without logging each retry", () 
           // Each retry waits 10 s for startup; the gaps between them double from 1 s up to a minute.
           yield* TestClock.adjust("10 minutes");
           assert.equal(startedWorkers.length - startedBefore, 12);
-          assert.equal(Queue.sizeUnsafe(lines), 1);
+          // The unavailable warning and the first read's slow-statement warning.
+          assert.equal(Queue.sizeUnsafe(lines), 2);
         }),
       ),
     ),

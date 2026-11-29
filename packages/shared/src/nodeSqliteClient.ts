@@ -353,6 +353,12 @@ const endsReadTransaction = (sql: string) => /^\s*ROLLBACK\b|^\s*COMMIT\b/i.test
 
 // WAL readers run concurrently; one worker serialized every read behind the slowest transaction.
 const READER_POOL_SIZE = 4;
+/**
+ * A statement or transaction whose wait and run together take longer logs a warning naming its
+ * caller's span, so a stall leaves evidence in the server log after the trace file has rotated.
+ * Log only. Statements inside a transaction count toward the transaction's time.
+ */
+const SLOW_STATEMENT_MS = 1000;
 const READER_STARTUP_TIMEOUT = Duration.seconds(10);
 const READER_RETRY_DELAY = Duration.seconds(1);
 const READER_RETRY_MAX_DELAY = Duration.minutes(1);
@@ -1030,7 +1036,52 @@ const make = Effect.fn("makeWithDatabase")(function* (
     lockWaitMs: Number((clock.monotonicTimeNanosUnsafe() - start) / 1000n) / 1000,
   });
 
+  // Measured around the whole borrow or transaction and logged after it has released its
+  // connection and reader slot; a failing log sink cannot change the statement's result.
+  const warnIfSlow = <A, E, R>(
+    kind: "statement" | "transaction",
+    waited: () => Acquired | undefined,
+    effect: Effect.Effect<A, E, R>,
+  ): Effect.Effect<A, E, R> =>
+    Effect.withFiber((fiber) => {
+      const clock = fiber.getRef(Clock.Clock);
+      const start = clock.monotonicTimeNanosUnsafe();
+      return Effect.flatMap(Effect.exit(effect), (exit) => {
+        const totalMs = Number((clock.monotonicTimeNanosUnsafe() - start) / 1000n) / 1000;
+        if (totalMs <= SLOW_STATEMENT_MS) return exit;
+        const wait = waited();
+        return Effect.logWarning(`Slow SQLite ${kind}`).pipe(
+          Effect.annotateLogs({
+            "db.caller": connectionOwner(fiber).name,
+            ...(wait === undefined
+              ? {}
+              : {
+                  "db.connection": wait.connection,
+                  "db.lock_wait_ms": Math.round(wait.lockWaitMs),
+                }),
+            "db.total_ms": Math.round(totalMs),
+          }),
+          Effect.ignoreCause,
+          Effect.andThen(exit),
+        );
+      });
+    });
+  // Per run: an effect may run again, on another connection.
   const borrower: Borrower = (use) =>
+    Effect.suspend(() => {
+      let wait: Acquired | undefined;
+      return warnIfSlow(
+        "statement",
+        () => wait,
+        borrowWith(use, (acquired) => {
+          wait = acquired;
+        }),
+      );
+    });
+  const borrowWith = <A, E, R>(
+    use: (connection: Connection) => Effect.Effect<A, E, R>,
+    waited: (acquired: Acquired) => void,
+  ) =>
     Effect.uninterruptibleMask((restore) => {
       let release: Effect.Effect<void> = Effect.void;
       const claimed = (next: Effect.Effect<void>) =>
@@ -1041,7 +1092,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
       return Effect.withFiber((fiber) => {
         const start = fiber.getRef(Clock.Clock).monotonicTimeNanosUnsafe();
         return Effect.flatMap(route(claimed, restore), (target) =>
-          restore(borrowTarget(target, use, start)),
+          restore(borrowTarget(target, use, start, waited)),
         );
       }).pipe(Effect.ensuring(Effect.suspend(() => release)));
     });
@@ -1049,6 +1100,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
     target: Target,
     use: (connection: Connection) => Effect.Effect<A, E, R>,
     start: bigint,
+    waited?: (acquired: Acquired) => void,
   ): Effect.Effect<A, E, R> =>
     Effect.withFiber((fiber) => {
       const clock = fiber.getRef(Clock.Clock);
@@ -1062,6 +1114,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
         ) {
           annotateAcquired(fiber, acquired(target, clock, start), ownerAtWaitStart);
         }
+        waited?.(acquired(target, clock, start));
         return use(target.connection);
       });
       const useOwnedConnection =
@@ -1126,26 +1179,40 @@ const make = Effect.fn("makeWithDatabase")(function* (
   });
   const withTransaction = client.withTransaction;
   return Object.assign(client, {
-    withTransaction: <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-      Effect.uninterruptibleMask((restore) => {
-        // SqlClient masks setup; acquisition must preserve the caller's interruptibility.
-        const pending: {
-          acquired?: Acquired;
-          ownerAtWaitStart: ConnectionOwner | undefined;
-          restore: typeof Effect.interruptible | undefined;
-        } = {
-          ownerAtWaitStart: undefined,
-          restore,
-        };
-        const body = Effect.withFiber<A, E, R>((fiber) => {
-          annotateAcquired(fiber, pending.acquired, pending.ownerAtWaitStart);
-          pending.restore = undefined;
-          return effect;
+    withTransaction: <A, E, R>(effect: Effect.Effect<A, E, R>) => {
+      type Run = { pending?: { acquired?: Acquired } };
+      const transaction = (run: Run) =>
+        Effect.uninterruptibleMask((restore) => {
+          // SqlClient masks setup; acquisition must preserve the caller's interruptibility.
+          const pending: {
+            acquired?: Acquired;
+            ownerAtWaitStart: ConnectionOwner | undefined;
+            restore: typeof Effect.interruptible | undefined;
+          } = {
+            ownerAtWaitStart: undefined,
+            restore,
+          };
+          run.pending = pending;
+          const body = Effect.withFiber<A, E, R>((fiber) => {
+            annotateAcquired(fiber, pending.acquired, pending.ownerAtWaitStart);
+            pending.restore = undefined;
+            return effect;
+          });
+          return restore(
+            withTransaction(body).pipe(Effect.provideService(TransactionAcquire, pending)),
+          );
         });
-        return restore(
-          withTransaction(body).pipe(Effect.provideService(TransactionAcquire, pending)),
-        );
-      }),
+      return Effect.withFiber((fiber) => {
+        // A nested call is a savepoint on the outer transaction's connection, which the outer
+        // call measures and still holds when the nested call returns.
+        if (Context.getOrUndefined(fiber.context, client.transactionService) !== undefined) {
+          return transaction({});
+        }
+        // Per run, and read once it settles, so a failed BEGIN still reports its wait.
+        const run: Run = {};
+        return warnIfSlow("transaction", () => run.pending?.acquired, transaction(run));
+      });
+    },
   });
 });
 
