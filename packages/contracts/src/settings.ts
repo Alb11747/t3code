@@ -1634,6 +1634,8 @@ export const ServerSettings = Schema.Struct({
   idleCompactionSettled: Schema.optionalKey(makeIdleCompactionTier("settled")),
   /** Lets idle compaction include snoozed threads; read through `compactSnoozedThreadsOf`. */
   compactSnoozedThreads: Schema.optionalKey(Schema.Boolean),
+  /** Fork: idle provider sessions kept running; read through `idleProviderSessionLimitOf`. */
+  idleProviderSessionLimit: Schema.optionalKey(PositiveInt),
   snoozeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   snoozePresets: SnoozePresetSettings.pipe(
@@ -1901,6 +1903,15 @@ export const idleCompactionTiersOf = (
 export const compactSnoozedThreadsOf = (settings: Pick<ServerSettings, "compactSnoozedThreads">) =>
   settings.compactSnoozedThreads ?? true;
 
+/**
+ * Fork: an idle Claude session holds about 430 MB (CLI plus launcher, measured 2026-11-29), and
+ * sessions stay an hour, so beyond this many idle ones the longest idle is released first.
+ */
+export const DEFAULT_IDLE_PROVIDER_SESSION_LIMIT = 8;
+export const idleProviderSessionLimitOf = (
+  settings: Pick<ServerSettings, "idleProviderSessionLimit">,
+) => settings.idleProviderSessionLimit ?? DEFAULT_IDLE_PROVIDER_SESSION_LIMIT;
+
 /** Advertise the idle compaction options supported by this server, even at their defaults. */
 export const withSmartIdleCompaction = <S extends ServerSettings>(settings: S): S => {
   const tiers = idleCompactionTiersOf(settings);
@@ -2143,6 +2154,7 @@ export const ServerSettingsPatch = Schema.Struct({
   idleCompactionOpen: Schema.optionalKey(IdleCompactionTierPatch),
   idleCompactionSettled: Schema.optionalKey(IdleCompactionTierPatch),
   compactSnoozedThreads: Schema.optionalKey(Schema.Boolean),
+  idleProviderSessionLimit: Schema.optionalKey(PositiveInt),
   sidebarAutoSettleKeepPullRequests: Schema.optionalKey(Schema.Boolean),
   sidebarAutoSettleOnMerge: Schema.optionalKey(Schema.Boolean),
   autoResumeLimitedThreads: Schema.optionalKey(Schema.Boolean),

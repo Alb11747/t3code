@@ -21,6 +21,8 @@ import {
   type OrchestrationV2TurnItem,
   type ProviderThreadId,
   type ProviderTurnId,
+  DEFAULT_IDLE_PROVIDER_SESSION_LIMIT,
+  idleProviderSessionLimitOf,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -357,6 +359,8 @@ interface LiveSessionEntry {
   readonly busyTurns: ReadonlySet<string>;
   readonly idleFiber: Fiber.Fiber<void, never> | null;
   readonly pinnedSinceMs: number | null;
+  /** Fork: when the idle timer last started, which orders releases beyond the idle limit. */
+  readonly idleSinceMs?: number;
   /** Keyed by native thread: a fresh session leaves the replaced one to unload on its own timer. */
   readonly idleThreadUnloads: ReadonlyMap<ProviderThreadId, IdleThreadUnload>;
 }
@@ -1774,6 +1778,41 @@ export const layerWithOptions = (
           ),
         );
 
+      // Fork: sessions stay idle for an hour, so past the configured count the longest idle goes
+      // now, through the same checks as its timer. Pinned sessions (pending work) are left alone.
+      const releaseBeyondIdleLimit = Effect.gen(function* () {
+        const limit = Option.isNone(serverSettings)
+          ? DEFAULT_IDLE_PROVIDER_SESSION_LIMIT
+          : yield* serverSettings.value.getSettings.pipe(
+              Effect.map(idleProviderSessionLimitOf),
+              Effect.orElseSucceed(() => DEFAULT_IDLE_PROVIDER_SESSION_LIMIT),
+            );
+        const idle = [...(yield* Ref.get(sessions)).entries()]
+          .filter(
+            ([, entry]) =>
+              entry.busyTurns.size === 0 &&
+              entry.idleFiber !== null &&
+              entry.pinnedSinceMs === null &&
+              entry.idleSinceMs !== undefined,
+          )
+          .toSorted(([, a], [, b]) => a.idleSinceMs! - b.idleSinceMs!);
+        const excess = idle.slice(0, Math.max(0, idle.length - limit));
+        if (excess.length === 0) return;
+        yield* Effect.logInfo("orchestration-v2.driver-session.idle-limit", {
+          limit,
+          idle: idle.length,
+        });
+        yield* Effect.forEach(
+          excess,
+          ([key, entry]) =>
+            releaseIfStillIdle({
+              providerSessionId: key as ProviderSessionId,
+              generation: entry.idleGeneration,
+            }).pipe(Effect.forkIn(layerScope)),
+          { discard: true },
+        );
+      });
+
       // Provider activity restarts the pin budget, so background work that keeps
       // reporting progress (a long Claude workflow) is never cut off; only work
       // that went silent for maxIdlePinMs is released. Progress events can be
@@ -1791,6 +1830,7 @@ export const layerWithOptions = (
 
         yield* cancelIdleFiber(entry.idleFiber);
         const generation = entry.idleGeneration + 1;
+        const idleSinceMs = yield* Clock.currentTimeMillis;
         const idleFiber = yield* Effect.sleep(Duration.millis(idleTimeoutFor(entry.runtime))).pipe(
           Effect.andThen(releaseIfStillIdle({ providerSessionId, generation })),
           Effect.forkIn(layerScope),
@@ -1805,10 +1845,12 @@ export const layerWithOptions = (
             ...latestEntry,
             idleGeneration: generation,
             idleFiber,
+            idleSinceMs,
             ...(options?.providerActivity === true ? { pinnedSinceMs: null } : {}),
           });
           return updated;
         });
+        yield* releaseBeyondIdleLimit;
       });
 
       const scheduleIdleRelease = (providerSessionId: ProviderSessionId) =>
