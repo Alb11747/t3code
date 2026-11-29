@@ -265,11 +265,11 @@ function UpdateEverythingDialogContent({
       </ScrollArea>
       <AlertDialogFooter>
         {disabledReason !== null ? (
-          <p className="self-center text-sm max-sm:order-1 max-sm:text-center sm:mr-auto">
+          <p className="self-center text-sm max-sm:order-1 max-sm:text-center sm:flex-1">
             {disabledReason}
           </p>
         ) : running > 0 || pacedOrStalled > 0 ? (
-          <p className="self-center text-muted-foreground text-sm max-sm:order-1 max-sm:text-center sm:mr-auto">
+          <p className="self-center text-muted-foreground text-sm max-sm:order-1 max-sm:text-center sm:flex-1">
             {[
               running > 0
                 ? stopped === 0

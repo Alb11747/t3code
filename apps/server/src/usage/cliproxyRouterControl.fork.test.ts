@@ -209,7 +209,7 @@ describe("quota-router account controls", () => {
             }
           : { status_code: 500, body: "" },
       );
-      const accounts = yield* (yield* test.api).readAccounts(hub, Effect.succeed(listing));
+      const { accounts } = yield* (yield* test.api).readAccounts(hub, Effect.succeed(listing));
       expect(accounts.map((account) => account.routerAlias)).toEqual(aliases);
     }),
   );

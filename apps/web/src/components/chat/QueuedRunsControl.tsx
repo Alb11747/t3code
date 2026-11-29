@@ -48,7 +48,7 @@ import { cn } from "~/lib/utils";
 import { Button, InlineButton } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { m } from "../../i18n/messages";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { GuestMessageName } from "./guestMessageStyle";
 import { TimelineRowTimestamp } from "./TimelineRowParts";
@@ -127,10 +127,11 @@ export function QueuedRunsControl({
   const queued = workflow?.queuedRuns ?? [];
   const activeRun = workflow?.activeRun ?? null;
   // A fresh message starts its own turn: it may skip compaction, but not steer into a turn.
-  const canSendRun = (freshContext: boolean, delivering: boolean) =>
+  const canSendRun = (freshContext: boolean, delivering: boolean, stopBlocksPromotion = false) =>
     !delivering &&
     (workflow?.canSendNow === true ||
       (workflow?.canPromoteToSteer === true &&
+        !stopBlocksPromotion &&
         (!freshContext || workflow.promoteSkipsCompaction === true)));
   const queuedImageUrlById = new Map(
     queuedImageAttachmentUrls.flatMap((url, index) => {
@@ -151,6 +152,7 @@ export function QueuedRunsControl({
       delivery: entry.delivery,
       deliveryLabel: entry.deliveryLabel,
       editBlockedReason: entry.editBlockedReason,
+      stopBlocksPromotion: entry.stopBlocksPromotion,
       serverIndex,
       text: entry.text,
       // A guest's message keeps the guest's words; the owner can cancel it, not rewrite it.
@@ -177,6 +179,7 @@ export function QueuedRunsControl({
       delivery: "queued" as const,
       deliveryLabel: gt("Queued"),
       editBlockedReason: null,
+      stopBlocksPromotion: false,
       serverIndex: null,
       text: message.text,
       editable: true,
@@ -190,7 +193,11 @@ export function QueuedRunsControl({
     const entry = queued.find(({ run }) => run.id === queuedRunId);
     if (
       !entry ||
-      !canSendRun(entry.run.freshContext === true, entry.delivery === "delivering") ||
+      !canSendRun(
+        entry.run.freshContext === true,
+        entry.delivery === "delivering",
+        entry.stopBlocksPromotion,
+      ) ||
       steerInFlightRef.current
     )
       return;
@@ -233,6 +240,8 @@ export function QueuedRunsControl({
         canSendRun(entry.run.freshContext === true, entry.delivery === "delivering"),
       );
       if (!next) return false;
+      // Keep the chord while Stop settles, or the composer takes it as a line break.
+      if (!canSendRun(next.run.freshContext === true, false, next.stopBlocksPromotion)) return true;
       if (!repeat && busyRunId === null) void sendQueuedMessage(next.run.id);
       return true;
     },
@@ -299,16 +308,20 @@ export function QueuedRunsControl({
         )}
       </span>
       <h3 className="self-end pe-1 text-xs">
-        <Tooltip>
-          <TooltipTrigger render={<InlineButton tone="muted" />}>{heading}</TooltipTrigger>
-          <TooltipPopup>
-            {hasPending ? (
-              <T>Messages are delivered when the agent can safely receive them.</T>
-            ) : null}
-            {hasPending && hasQueued ? <br /> : null}
-            {hasQueued ? <T>Queued messages wait for a later turn.</T> : null}
-          </TooltipPopup>
-        </Tooltip>
+        <SharedTooltipTrigger
+          render={<InlineButton tone="muted" />}
+          label={
+            <>
+              {hasPending ? (
+                <T>Messages are delivered when the agent can safely receive them.</T>
+              ) : null}
+              {hasPending && hasQueued ? <br /> : null}
+              {hasQueued ? <T>Queued messages wait for a later turn.</T> : null}
+            </>
+          }
+        >
+          {heading}
+        </SharedTooltipTrigger>
       </h3>
       <ol className="flex flex-col items-end gap-3" id={queueListId}>
         {visibleItems.map((item, position) => {
@@ -359,33 +372,37 @@ export function QueuedRunsControl({
                 onOpenThread={props.onOpenThread}
                 onImageExpand={props.onImageExpand}
               >
-                {canSendRun(item.freshContext, item.delivery === "delivering") && !isEditing ? (
+                {canSendRun(
+                  item.freshContext,
+                  item.delivery === "delivering",
+                  item.stopBlocksPromotion,
+                ) && !isEditing ? (
                   <>
-                    <Tooltip>
-                      <TooltipTrigger render={<span className="flex shrink-0" />}>
-                        <Button
-                          size="xs"
-                          variant="ghost-muted"
-                          disabled={item.runId === null || busyRunId !== null}
-                          onClick={() => {
-                            if (item.runId !== null) {
-                              void sendQueuedMessage(item.runId);
-                            }
-                          }}
-                        >
-                          <ArrowUpIcon />
-                          <T>Send now</T>
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipPopup>
-                        {sendShortcut
+                    <SharedTooltipTrigger
+                      render={<span className="flex shrink-0" />}
+                      label={
+                        sendShortcut
                           ? gt("{description} ({shortcut})", {
                               description: sendDescription,
                               shortcut: sendShortcut,
                             })
-                          : sendDescription}
-                      </TooltipPopup>
-                    </Tooltip>
+                          : sendDescription
+                      }
+                    >
+                      <Button
+                        size="xs"
+                        variant="ghost-muted"
+                        disabled={item.runId === null || busyRunId !== null}
+                        onClick={() => {
+                          if (item.runId !== null) {
+                            void sendQueuedMessage(item.runId);
+                          }
+                        }}
+                      >
+                        <ArrowUpIcon />
+                        <T>Send now</T>
+                      </Button>
+                    </SharedTooltipTrigger>
                   </>
                 ) : null}
                 {item.pending ? (
@@ -395,16 +412,16 @@ export function QueuedRunsControl({
                   </span>
                 ) : null}
                 {item.delivery !== "queued" ? (
-                  <Tooltip>
-                    <TooltipTrigger render={<span className="px-1" />}>
-                      {item.deliveryLabel}
-                    </TooltipTrigger>
-                    <TooltipPopup>
-                      {item.delivery === "delivering"
+                  <SharedTooltipTrigger
+                    render={<span className="px-1" />}
+                    label={
+                      item.delivery === "delivering"
                         ? gt("Handing this message to the agent")
-                        : gt("Waiting for the next tool boundary or turn")}
-                    </TooltipPopup>
-                  </Tooltip>
+                        : gt("Waiting for the next tool boundary or turn")
+                    }
+                  >
+                    {item.deliveryLabel}
+                  </SharedTooltipTrigger>
                 ) : null}
                 {isEditing ? (
                   <>
@@ -424,68 +441,66 @@ export function QueuedRunsControl({
                   </>
                 ) : (
                   <>
-                    <Tooltip>
-                      {/* The span keeps the tooltip, and its reason, on a disabled button. */}
-                      <TooltipTrigger render={<span className="flex shrink-0" />}>
+                    {/* The span keeps the tooltip, and its reason, on a disabled button. */}
+                    <SharedTooltipTrigger
+                      render={<span className="flex shrink-0" />}
+                      label={
+                        props.editBlockedReason ??
+                        item.editBlockedReason ??
+                        (item.serverIndex === queued.length - 1 && props.editShortcutLabel
+                          ? gt("Edit in the composer ({shortcut})", {
+                              shortcut: props.editShortcutLabel,
+                            })
+                          : gt("Edit in the composer"))
+                      }
+                    >
+                      <Button
+                        size="icon-xs"
+                        variant="ghost-muted"
+                        aria-label={gt("Edit {delivery} message", {
+                          delivery: deliveryLabel.toLowerCase(),
+                        })}
+                        disabled={
+                          item.runId === null ||
+                          !item.editable ||
+                          item.editBlockedReason !== null ||
+                          busyRunId !== null ||
+                          props.editBlockedReason !== null
+                        }
+                        onClick={() => {
+                          if (item.runId !== null && item.messageId !== null) {
+                            props.onEditQueuedRun({
+                              runId: item.runId,
+                              messageId: item.messageId,
+                              text: item.text,
+                              attachments: item.attachments,
+                            });
+                          }
+                        }}
+                      >
+                        <PencilIcon />
+                      </Button>
+                    </SharedTooltipTrigger>
+                    <SharedTooltipTrigger
+                      render={
                         <Button
                           size="icon-xs"
                           variant="ghost-muted"
-                          aria-label={gt("Edit {delivery} message", {
+                          aria-label={gt("Remove {delivery} message", {
                             delivery: deliveryLabel.toLowerCase(),
                           })}
-                          disabled={
-                            item.runId === null ||
-                            !item.editable ||
-                            item.editBlockedReason !== null ||
-                            busyRunId !== null ||
-                            props.editBlockedReason !== null
-                          }
+                          disabled={item.runId === null || busyRunId !== null}
                           onClick={() => {
-                            if (item.runId !== null && item.messageId !== null) {
-                              props.onEditQueuedRun({
-                                runId: item.runId,
-                                messageId: item.messageId,
-                                text: item.text,
-                                attachments: item.attachments,
-                              });
-                            }
+                            if (item.runId !== null) void remove(item.runId);
                           }}
-                        >
-                          <PencilIcon />
-                        </Button>
-                      </TooltipTrigger>
-                      <TooltipPopup>
-                        {props.editBlockedReason ??
-                          item.editBlockedReason ??
-                          (item.serverIndex === queued.length - 1 && props.editShortcutLabel
-                            ? gt("Edit in the composer ({shortcut})", {
-                                shortcut: props.editShortcutLabel,
-                              })
-                            : gt("Edit in the composer"))}
-                      </TooltipPopup>
-                    </Tooltip>
-                    <Tooltip>
-                      <TooltipTrigger
-                        render={
-                          <Button
-                            size="icon-xs"
-                            variant="ghost-muted"
-                            aria-label={gt("Remove {delivery} message", {
-                              delivery: deliveryLabel.toLowerCase(),
-                            })}
-                            disabled={item.runId === null || busyRunId !== null}
-                            onClick={() => {
-                              if (item.runId !== null) void remove(item.runId);
-                            }}
-                          />
-                        }
-                      >
-                        <XIcon />
-                      </TooltipTrigger>
-                      <TooltipPopup>
-                        {gt("Remove {delivery} message", { delivery: deliveryLabel.toLowerCase() })}
-                      </TooltipPopup>
-                    </Tooltip>
+                        />
+                      }
+                      label={gt("Remove {delivery} message", {
+                        delivery: deliveryLabel.toLowerCase(),
+                      })}
+                    >
+                      <XIcon />
+                    </SharedTooltipTrigger>
                   </>
                 )}
               </QueuedMessage>

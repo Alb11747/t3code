@@ -16,6 +16,8 @@ import { randomUuidV4 } from "./randomUuid.ts";
 // Other providers may never consume these references.
 const MAX_KEPT_HTML_RENDERS = 64;
 const MAX_KEPT_TOOL_RESULTS = 64;
+// Screenshots make kept results large; a thread keeps at most this much until its turn ends.
+const MAX_KEPT_TOOL_RESULT_BYTES = 32 * 1024 * 1024;
 // A request whose call never comes back for its answer stays until the session ends.
 const MAX_KEPT_APPROVAL_REQUESTS = 8;
 
@@ -34,6 +36,7 @@ interface KeptHtmlRender {
 }
 
 interface KeptToolResult {
+  readonly ordinal: number;
   readonly toolName: string;
   readonly inputHash: string;
   readonly outputJson: string;
@@ -146,6 +149,14 @@ export class McpProviderSessions extends Context.Service<
     // counts for every request of that session asking `message` that has none yet. For those
     // instances that answer, not the client's reply, is what T3 goes by.
     readonly showsApprovalRequests: (providerInstanceId: ProviderInstanceId) => Effect.Effect<void>;
+    // An adapter that recovers T3 tool results says so for its provider instance, so screenshot
+    // results are kept only where something will take them back out.
+    readonly recoversToolResultImages: (
+      providerInstanceId: ProviderInstanceId,
+    ) => Effect.Effect<void>;
+    readonly areToolResultImagesRecovered: (
+      providerInstanceId: ProviderInstanceId,
+    ) => Effect.Effect<boolean>;
     readonly areApprovalRequestsShown: (
       providerInstanceId: ProviderInstanceId,
     ) => Effect.Effect<boolean>;
@@ -255,6 +266,34 @@ const updateToolResultScope = (
   return next;
 };
 
+/**
+ * Evict oldest call inputs across the thread. Identical inputs in one session must go together
+ * so a later input-only lookup cannot return an evicted call's sibling output.
+ */
+const withinByteLimit = (scopes: ReadonlyMap<string | undefined, ToolResultScope>) => {
+  let bytes = 0;
+  for (const scope of scopes.values()) {
+    for (const entry of scope.entries) bytes += entry.outputJson.length;
+  }
+  if (bytes <= MAX_KEPT_TOOL_RESULT_BYTES) return scopes;
+
+  const entries = Array.from(scopes, ([sessionId, scope]) =>
+    scope.entries.map((entry) => ({ sessionId, entry })),
+  ).flat();
+  const remaining = new Map(scopes);
+  for (const { sessionId, entry } of entries.sort((a, b) => a.entry.ordinal - b.entry.ordinal)) {
+    if (bytes <= MAX_KEPT_TOOL_RESULT_BYTES) break;
+    const scope = remaining.get(sessionId)!;
+    const kept = scope.entries.filter((other) => {
+      if (other.toolName !== entry.toolName || other.inputHash !== entry.inputHash) return true;
+      bytes -= other.outputJson.length;
+      return false;
+    });
+    remaining.set(sessionId, { ...scope, entries: kept });
+  }
+  return remaining;
+};
+
 const make = Effect.gen(function* () {
   const sessions = yield* Ref.make(
     new Map<ThreadId, ReadonlyMap<ProviderInstanceId, McpProviderSessionConfig>>(),
@@ -263,8 +302,10 @@ const make = Effect.gen(function* () {
   const toolResultState = yield* Ref.make<ToolResultState>(new Map());
   // Epochs remain unique after a credential or turn clears its bucket.
   let nextToolResultEpoch = 0;
+  let nextToolResultOrdinal = 0;
   const approvalRequests = yield* Ref.make(new Map<ThreadId, ReadonlyArray<KeptApprovalRequest>>());
   const approvalRequestsShownBy = yield* Ref.make<ReadonlySet<ProviderInstanceId>>(new Set());
+  const toolResultImagesRecoveredBy = yield* Ref.make<ReadonlySet<ProviderInstanceId>>(new Set());
   const withoutThread = <A>(kept: ReadonlyMap<ThreadId, A>, threadId: ThreadId) => {
     const next = new Map(kept);
     next.delete(threadId);
@@ -454,21 +495,26 @@ const make = Effect.gen(function* () {
           }
         }
         const canonicalTool = resolveT3McpToolId(toolName) ?? toolName;
-        const entry: KeptToolResult = {
-          toolName: canonicalTool,
-          inputHash: hashToolInput(input),
-          outputJson: stableStringify(output),
-          output,
-        };
+        const inputHash = hashToolInput(input);
+        const outputJson = stableStringify(output);
         const expectedEpoch = options?.epoch;
         yield* Ref.update(toolResultState, (state) => {
           const scope = state.get(threadId)?.get(providerSessionId);
           // A handler finishing after its turn closed must not populate the next turn.
           if (expectedEpoch !== undefined && scope?.epoch !== expectedEpoch) return state;
-          return updateToolResultScope(state, threadId, providerSessionId, {
+          const entry: KeptToolResult = {
+            ordinal: nextToolResultOrdinal++,
+            toolName: canonicalTool,
+            inputHash,
+            outputJson,
+            output,
+          };
+          const scopes = new Map(state.get(threadId));
+          scopes.set(providerSessionId, {
             epoch: scope?.epoch ?? nextToolResultEpoch++,
             entries: [...(scope?.entries ?? []), entry].slice(-MAX_KEPT_TOOL_RESULTS),
           });
+          return new Map(state).set(threadId, withinByteLimit(scopes));
         });
       },
     ),
@@ -527,6 +573,20 @@ const make = Effect.gen(function* () {
     forgetApprovalRequest: Effect.fn("McpProviderSessions.forgetApprovalRequest")(
       function (threadId, id, providerSessionId) {
         return Effect.asVoid(takeApprovalRequest(threadId, id, providerSessionId));
+      },
+    ),
+    recoversToolResultImages: Effect.fn("McpProviderSessions.recoversToolResultImages")(
+      function (providerInstanceId) {
+        return Ref.update(toolResultImagesRecoveredBy, (current) =>
+          new Set(current).add(providerInstanceId),
+        );
+      },
+    ),
+    areToolResultImagesRecovered: Effect.fn("McpProviderSessions.areToolResultImagesRecovered")(
+      function (providerInstanceId) {
+        return Ref.get(toolResultImagesRecoveredBy).pipe(
+          Effect.map((current) => current.has(providerInstanceId)),
+        );
       },
     ),
     showsApprovalRequests: Effect.fn("McpProviderSessions.showsApprovalRequests")(

@@ -308,6 +308,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           canPromoteToSteer:
             entry.delivery !== "delivering" &&
             (workflow?.canPromoteToSteer ?? false) &&
+            !queuedRuns[index]!.stopBlocksPromotion &&
             (run.freshContext !== true || workflow?.promoteSkipsCompaction === true),
           canSendNow: entry.delivery !== "delivering" && (workflow?.canSendNow ?? false),
           editBlocked: rowEditBlockedReason !== null,

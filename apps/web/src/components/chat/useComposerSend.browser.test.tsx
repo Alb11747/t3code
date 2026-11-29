@@ -249,6 +249,8 @@ function setup(
       removedEditingAttachments: [],
       beginEdit: vi.fn(),
       cancelEdit: vi.fn(),
+      canMoveEditToStash: false,
+      removeEditedRun: vi.fn(),
       removeEditingAttachment: vi.fn(),
       restoreEditingAttachment: vi.fn(),
       saveEdit: vi.fn(),

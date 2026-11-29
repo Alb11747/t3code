@@ -134,6 +134,7 @@ const makeSupervisor = Effect.fn("TestEnvironmentCommands.makeSupervisor")(funct
     ready: Effect.void,
     probe: Effect.void,
     inboundFrames: Effect.succeed(0),
+    awaitingReply: Effect.succeed(false),
     closed: Effect.never,
   };
   return EnvironmentSupervisor.EnvironmentSupervisor.of({
@@ -308,7 +309,7 @@ describe("V2 environment commands", () => {
   );
 
   it.effect.each(["web", "mobile"] as const)(
-    "preserves user-authored %s delivery intent without fetching the full projection",
+    "sends title seed and user-authored %s delivery intent without fetching the full projection",
     (creationSource) =>
       Effect.gen(function* () {
         const commands: OrchestrationV2Command[] = [];
@@ -316,6 +317,7 @@ describe("V2 environment commands", () => {
         const supervisor = yield* makeSupervisor({ commands, projects: [], projectionRequests });
 
         for (const [mode, expectedType] of [
+          ["start", "start_immediately"],
           ["queue", "queue_after_active"],
           ["auto", "start_immediately"],
           ["steer", "start_immediately"],
@@ -332,6 +334,7 @@ describe("V2 environment commands", () => {
             },
             runtimeMode: "full-access",
             interactionMode: "default",
+            titleSeed: mode,
             dispatchMode: mode,
             creationSource,
           }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
@@ -340,9 +343,14 @@ describe("V2 environment commands", () => {
             type: "message.dispatch",
             createdBy: "user",
             creationSource,
+            titleSeed: mode,
             dispatchMode: { type: expectedType },
-            ...(mode === "queue" ? {} : { deliveryIntent: mode }),
           });
+          if (mode === "queue" || mode === "start") {
+            expect(commands.at(-1)).not.toHaveProperty("deliveryIntent");
+          } else {
+            expect(commands.at(-1)).toHaveProperty("deliveryIntent", mode);
+          }
         }
         expect(projectionRequests).toEqual([]);
       }).pipe(Effect.provide(layerTestRandom)),

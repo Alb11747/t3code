@@ -31,6 +31,7 @@ import {
 } from "../components/usageResetSnooze";
 import {
   buildThreadActionMenuItems,
+  canMarkLatestRunUnread,
   compactBeforeCacheExpiresChoice,
   isThreadTriageAction,
   pacedChoiceAction,
@@ -180,7 +181,7 @@ export function useThreadActionMenu(input: {
       usageResetSnoozeOptions: usageResetOptions,
       isRegeneratingTitle,
       isRunning: !threadRuntimeCanArchive(thread.runtime),
-      hasCompletedRun: thread.latestRun?.completedAt != null,
+      hasCompletedRun: canMarkLatestRunUnread(thread.latestRun),
       supports,
       snoozePresets,
       canShareWithGuest,

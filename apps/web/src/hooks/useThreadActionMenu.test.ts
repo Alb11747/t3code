@@ -20,6 +20,7 @@ function deferred<T>() {
 const state = vi.hoisted(() => ({
   granted: new Set<string>(),
   effects: [] as string[],
+  latestRun: null as { readonly status: string; readonly completedAt: string | null } | null,
   completed: deferred<void>(),
   usageResetOptions: vi.fn<() => Promise<ReadonlyArray<ReadonlyArray<unknown>>>>(),
   show: vi.fn<
@@ -60,7 +61,7 @@ vi.mock("../state/entities", () => ({
     branch: "main",
     worktreePath: null,
     runtime: null,
-    latestRun: null,
+    latestRun: state.latestRun,
   }),
   useProjects: () => [{ id: "project", environmentId: "secondary" }],
 }));
@@ -168,6 +169,7 @@ const createMenu = (options: { readonly onFind?: (threadRef: typeof target) => v
 beforeEach(() => {
   state.granted = new Set(["primary"]);
   state.effects = [];
+  state.latestRun = null;
   state.completed = deferred<void>();
   state.show.mockReset().mockResolvedValue(null);
   state.usageResetOptions.mockReset().mockResolvedValue([]);
@@ -228,5 +230,19 @@ describe("thread menu permissions", () => {
     await older.promise;
     await Promise.resolve();
     expect(state.show.mock.calls).toEqual([[expect.anything(), { x: 30, y: 40 }, "keyboard"]]);
+  });
+});
+
+describe("thread menu mark unread", () => {
+  it.each([
+    ["completed", true],
+    ["interrupted", false],
+    ["cancelled", false],
+  ] as const)("a %s latest run offers Mark unread: %s", (status, offered) => {
+    // A stopped run never shows Done, so marking it unread would change nothing.
+    state.latestRun = { status, completedAt: "2026-01-01T00:00:00.000Z" };
+    createMenu().openMenu(position);
+    const items = state.show.mock.calls[0]![0];
+    expect(items.some((item) => item.id === "mark-unread")).toBe(offered);
   });
 });
