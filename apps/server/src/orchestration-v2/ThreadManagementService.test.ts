@@ -698,10 +698,9 @@ it.effect("a settled wait names the last answer, not a later compaction, as the 
                 ({
                   thread: { id: threadId, projectId, deletedAt: null },
                   runs,
-                  messages:
-                    filter?.messageIds === undefined
-                      ? messages
-                      : messages.filter((entry) => filter.messageIds!.includes(entry.id as never)),
+                  messages: filter?.monitorNotificationsOnly
+                    ? messages.filter((entry) => entry.notification !== undefined)
+                    : [],
                   subagents: [],
                   providerThreads: [],
                 }) as unknown as OrchestrationV2ThreadProjection,
