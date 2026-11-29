@@ -1323,25 +1323,18 @@ const make = Effect.gen(function* () {
         return latestRun(records);
       }
       if (progress.state !== "result_available") return undefined;
-      const pending = yield* orchestrator
-        .delegatedTaskResultPending(input.threadId)
+      const { pending, messages } = yield* orchestrator
+        .readDelegatedTaskResult(input.threadId)
         .pipe(Effect.mapError(loadError));
-      return pending ? undefined : yield* answerRun(records, progress.resultRun);
-    });
-    // Fork: a compaction is upkeep, not an answer, so the result stays the run before it. A remote
-    // task's follower reads this, and would otherwise report every idle compaction there as a turn.
-    const isCompactionRun = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
-      const { messages } = yield* getProjectThreadRecords(input, ["messages"], {
-        messageIds: [run.userMessageId],
-      });
-      return messages.some(isCompactionCommandMessage);
-    });
-    const answerRun = Effect.fnUntraced(function* (
-      records: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
-      resultRun: OrchestrationV2Run | undefined,
-    ) {
-      if (resultRun === undefined || !(yield* isCompactionRun(resultRun))) return resultRun;
-      // Monitor updates are not answers either, as for the result run itself.
+      const { resultRun } = progress;
+      if (pending || resultRun === undefined) return undefined;
+      // Reuse the messages loaded for the continuation check. Compaction is not a new answer.
+      const resultMessage = messages.findLast((message) => message.id === resultRun.userMessageId);
+      if (resultMessage === undefined || !isCompactionCommandMessage(resultMessage))
+        return resultRun;
+      const compactions = new Set(
+        messages.filter(isCompactionCommandMessage).map((message) => message.id),
+      );
       const monitorRuns = monitorUpdateRunIds(records.messages, records.runs);
       const earlier = records.runs
         .filter(
@@ -1350,14 +1343,12 @@ const make = Effect.gen(function* () {
             isTerminalRunStatus(run.status) &&
             run.status !== "rolled_back" &&
             !monitorRuns.has(run.id) &&
+            !compactions.has(run.userMessageId) &&
             (run.startedAt !== null || run.ordinal === 1) &&
             runRanAfter(resultRun, run),
         )
         .toSorted((a, b) => (runRanAfter(a, b) ? -1 : runRanAfter(b, a) ? 1 : 0));
-      for (const run of earlier) {
-        if (!(yield* isCompactionRun(run))) return run;
-      }
-      return resultRun;
+      return earlier[0] ?? resultRun;
     });
     const evaluate = Effect.fn("orchestrationV2.threadManagement.evaluate")(function* (
       runs: ReadonlyArray<OrchestrationV2Run>,

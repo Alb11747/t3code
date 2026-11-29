@@ -471,6 +471,12 @@ export interface OrchestratorV2Shape {
     childThreadId: ThreadId,
     taskId?: NodeId,
   ) => Effect.Effect<boolean, OrchestratorProjectionError>;
+  readonly readDelegatedTaskResult: (
+    threadId: ThreadId,
+  ) => Effect.Effect<
+    { readonly pending: boolean; readonly messages: OrchestrationV2ThreadProjection["messages"] },
+    OrchestratorProjectionError
+  >;
   readonly restartContinuationPending: (run: OrchestrationV2Run) => Effect.Effect<boolean>;
   /** Declined continuations emit no thread event; this still wakes waiters. */
   readonly awaitRestartContinuation: (run: OrchestrationV2Run) => Effect.Effect<void>;
@@ -19983,28 +19989,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
-  const delegatedTaskResultPending = Effect.fn("Orchestrator.delegatedTaskResultPending")(
+  const readDelegatedTaskResult = Effect.fn("Orchestrator.readDelegatedTaskResult")(
     function* (childThreadId: ThreadId, taskId?: NodeId) {
       const child = yield* projectionStore.getThreadRecords(
         childThreadId,
         ["runs", "messages", "subagents", "providerThreads", "providerTurns", "attempts"],
         { messageRoles: ["user"] },
       );
-      if (taskId !== undefined) {
-        const runs = delegatedTaskRuns(child, taskId);
-        const run = delegatedTaskResultRun(runs);
+      const runs = taskId === undefined ? child.runs : delegatedTaskRuns(child, taskId);
+      let resultRun: OrchestrationV2Run | undefined;
+      if (taskId === undefined) {
+        const progress = delegatedTaskProgress(child);
+        if (progress.state !== "result_available")
+          return { messages: child.messages, pending: true };
+        resultRun = progress.resultRun;
+      } else {
+        resultRun = delegatedTaskResultRun(runs);
         if (
-          run === undefined ||
-          delegatedTaskTerminalStatus(run.status) === null ||
+          resultRun === undefined ||
+          delegatedTaskTerminalStatus(resultRun.status) === null ||
           delegatedTaskAwaitsWork(runs, child)
         )
-          return true;
-        return yield* childAwaitsRestartContinuation(runs, run);
+          return { messages: child.messages, pending: true };
       }
-      const progress = delegatedTaskProgress(child);
-      if (progress.state !== "result_available") return true;
-      if (progress.resultRun === undefined) return false;
-      return yield* childAwaitsRestartContinuation(child.runs, progress.resultRun);
+      const pending =
+        resultRun !== undefined && (yield* childAwaitsRestartContinuation(runs, resultRun));
+      return { messages: child.messages, pending };
     },
     (effect, childThreadId, _taskId?) =>
       effect.pipe(
@@ -20013,6 +20023,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       ),
   );
+
+  const delegatedTaskResultPending = (childThreadId: ThreadId, taskId?: NodeId) =>
+    readDelegatedTaskResult(childThreadId, taskId).pipe(Effect.map(({ pending }) => pending));
 
   const recoverDelegatedTask = Effect.fn("Orchestrator.recoverDelegatedTask")(
     function* (
@@ -20135,6 +20148,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     recoverDelegatedTask,
     cancelDelegatedTask,
     delegatedTaskResultPending,
+    readDelegatedTaskResult,
     restartContinuationPending: Effect.fn("OrchestratorV2.restartContinuationPending")(
       function (run) {
         return awaitsRestartContinuation(run).pipe(Effect.orElseSucceed(() => false));

@@ -590,7 +590,7 @@ it.effect("waitForThread can wait past an ended run for the thread's delegated w
         Layer.mock(Orchestrator.OrchestratorV2)({
           getThreadEventSequence: () => Effect.succeed(0),
           restartContinuationPending: () => Effect.succeed(false),
-          delegatedTaskResultPending: () => Effect.succeed(false),
+          readDelegatedTaskResult: () => Effect.succeed({ pending: false, messages: [] }),
           streamStoredEventsFrom: (input) =>
             input?.eventType === "subagent.updated"
               ? Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
@@ -686,7 +686,11 @@ it.effect("a settled wait names the last answer, not a later compaction, as the 
         Layer.mock(Orchestrator.OrchestratorV2)({
           getThreadEventSequence: () => Effect.succeed(0),
           restartContinuationPending: () => Effect.succeed(false),
-          delegatedTaskResultPending: () => Effect.succeed(false),
+          readDelegatedTaskResult: () =>
+            Effect.succeed({
+              pending: false,
+              messages: messages as unknown as OrchestrationV2ThreadProjection["messages"],
+            }),
           streamStoredEventsFrom: () => Stream.never,
           getThreadRecords: (_threadId, _fields, filter) =>
             Effect.sync(

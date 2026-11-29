@@ -1561,16 +1561,16 @@ describe("orchestrator MCP toolkit", () => {
               latestTerminalRunId: childFollowup.runId,
               latestTerminalStatus: "completed",
             });
-            const heldFollowupCall = yield* invoke("t3_thread_send", {
+            const queuedFollowupCall = yield* invoke("t3_thread_send", {
               threadId: delegated.childThreadId,
-              message: "This queued follow-up must remain stopped until resumed.",
+              message: "This queued follow-up must be cancelled without running.",
               mode: "queue",
-              clientRequestId: "delegated-child-held-followup",
+              clientRequestId: "delegated-child-queued-followup",
             });
-            const heldFollowup = yield* decodeThreadSendResult(
-              heldFollowupCall.structuredContent,
+            const queuedFollowup = yield* decodeThreadSendResult(
+              queuedFollowupCall.structuredContent,
             ).pipe(Effect.orDie);
-            expect(heldFollowup.taskId).toBeDefined();
+            expect(queuedFollowup).toMatchObject({ status: "queued", taskId: expect.any(String) });
             const completedTaskCancelCall = yield* invoke("task_cancel", {
               taskId: delegated.taskId,
               reason: "Stop the child's later work too.",
@@ -1589,7 +1589,7 @@ describe("orchestrator MCP toolkit", () => {
               ),
             ).toMatchObject({
               result: delegatedResult,
-              completionDelivery: { state: "disposed" },
+              completionDelivery: { state: "acknowledged" },
             });
             yield* waitForProjection(orchestrator, delegated.childThreadId, (projection) =>
               projection.runs.some(
@@ -1611,44 +1611,26 @@ describe("orchestrator MCP toolkit", () => {
               latestTerminalStatus: "interrupted",
             });
 
-            yield* waitForProjection(orchestrator, parentThreadId, (projection) =>
-              projection.subagents.some(
-                (task) => task.id === heldFollowup.taskId && task.status === "idle",
-              ),
-            );
+            // The completed task's cancellation also removes follow-ups queued by its owner.
             expect(
               (yield* orchestrator.getThreadProjection(delegated.childThreadId)).runs.find(
-                (run) => run.id === heldFollowup.runId,
-              ),
-            ).toMatchObject({ status: "queued", queueHeld: true, startedAt: null });
-            const cancelHeldCall = yield* invoke("task_cancel", {
-              taskId: heldFollowup.taskId,
-              clientRequestId: "cancel-held-delegated-followup",
-            });
-            expect(
-              (yield* decodeTaskCancelResult(cancelHeldCall.structuredContent).pipe(Effect.orDie))
-                .status,
-            ).toBe("cancel_requested");
-            yield* waitForProjection(orchestrator, parentThreadId, (projection) =>
-              projection.subagents.some(
-                (task) => task.id === heldFollowup.taskId && task.status === "cancelled",
-              ),
-            );
-            expect(
-              (yield* orchestrator.getThreadProjection(delegated.childThreadId)).runs.find(
-                (run) => run.id === heldFollowup.runId,
+                (run) => run.id === queuedFollowup.runId,
               ),
             ).toMatchObject({ status: "cancelled", startedAt: null });
-
+            const parentAfterQueuedCancel = yield* waitForProjection(
+              orchestrator,
+              parentThreadId,
+              (projection) =>
+                projection.subagents.some(
+                  (task) => task.id === queuedFollowup.taskId && task.status === "cancelled",
+                ),
+            );
             expect(childFollowup.taskId).toBeDefined();
             expect(activeChildFollowup.taskId).toBeDefined();
             expect(
-              (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
-                (task) => task.id === heldFollowup.taskId,
-              ),
+              parentAfterQueuedCancel.subagents.find((task) => task.id === queuedFollowup.taskId),
             ).toMatchObject({
-              cancelledRunId: heldFollowup.runId,
-              completionDelivery: { state: "disposed" },
+              result: expect.stringContaining("The child never read this message"),
             });
             // Recovery can retry the open cohort while task_status observes it.
             const followupOffers = yield* waitForContinuationOffers(1, true);
@@ -1669,11 +1651,25 @@ describe("orchestrator MCP toolkit", () => {
             ).toMatchObject({
               generation: followupOffers[0]?.delegatedCompletion?.generation,
               messageId: followupOffers[0]?.delegatedCompletion?.messageId,
-              taskIds: expect.arrayContaining([childFollowup.taskId, activeChildFollowup.taskId]),
+              taskIds: expect.arrayContaining([
+                childFollowup.taskId,
+                activeChildFollowup.taskId,
+                queuedFollowup.taskId,
+              ]),
             });
             yield* expectDeliveryReservationsToStay(1);
             yield* invoke("task_status", { taskId: childFollowup.taskId });
             yield* invoke("task_status", { taskId: activeChildFollowup.taskId });
+            const queuedFollowupStatusCall = yield* invoke("task_status", {
+              taskId: queuedFollowup.taskId,
+            });
+            const queuedFollowupStatus = yield* decodeDelegateTaskResult(
+              queuedFollowupStatusCall.structuredContent,
+            ).pipe(Effect.orDie);
+            expect(queuedFollowupStatus).toMatchObject({
+              status: "cancelled",
+              summary: expect.stringContaining("The child never read this message"),
+            });
             yield* Ref.set(continuationOffers, []);
 
             // A send into a child run the server started has no task to join.
