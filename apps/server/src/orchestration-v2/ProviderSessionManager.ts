@@ -1736,8 +1736,9 @@ export const layerWithOptions = (
               }),
             { discard: true },
           );
-          // Fork: logged so a provider restart after an idle gap can be traced to this release.
-          yield* Effect.logInfo("orchestration-v2.driver-session.idle-release", {
+          // Fork: logged so a provider restart after an idle gap can be traced to this release; a
+          // turn that starts meanwhile can still keep the session.
+          yield* Effect.logInfo("orchestration-v2.driver-session.idle-release-attempt", {
             providerSessionId: input.providerSessionId,
             idleTimeoutMs: idleTimeoutFor(probedRuntime),
           });

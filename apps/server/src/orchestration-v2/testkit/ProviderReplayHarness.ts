@@ -448,6 +448,8 @@ export function layerWithRegistry<Error>(
   );
   const layerProviderSessionManagerProvided = ProviderSessionManager.layerWithOptions({
     configureMcp: false,
+    // Fork: the fixtures advance 31 minutes to release a session; the fork's default is an hour.
+    idleTimeoutMs: 30 * 60 * 1000,
   }).pipe(
     Layer.provide(
       Layer.mergeAll(
