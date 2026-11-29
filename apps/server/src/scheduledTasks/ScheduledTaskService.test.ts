@@ -5,6 +5,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it, vi } from "@effect/vitest";
 import {
   CommandId,
+  DEFAULT_SERVER_SETTINGS,
   ProjectId,
   ProviderInstanceId,
   ScheduledTaskError,
@@ -35,6 +36,7 @@ import { OrchestratorDispatchError } from "../orchestration-v2/Orchestrator.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 
@@ -657,6 +659,97 @@ it.effect("a paused one-time task run by hand before its time is kept", () =>
       const resumed = yield* service.setEnabled({ id: task.id, enabled: true });
       assert.equal(resumed.task.nextRunAt, "2026-11-01T08:00:00.000Z");
     }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a scheduled alias resolves again at delivery and honors the task ceiling", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:alias");
+    const first = ThreadId.make("thread:alias-first");
+    const second = ThreadId.make("thread:alias-second");
+    const target = yield* Ref.make(first);
+    const partialDelivery = yield* Ref.make<ThreadId | null>(null);
+    const sends: Array<ThreadId> = [];
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ManagedPolicy.layerTest(),
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            acceptedThreadForCommand: (commandId) =>
+              commandId.endsWith(":compact") ? Ref.get(partialDelivery) : Effect.succeed(null),
+            getThreadShell: (threadId) =>
+              Effect.succeed({
+                projectId,
+                archivedAt: null,
+                deletedAt: null,
+                runtimeMode: threadId === first || threadId === second ? "auto" : "full-access",
+                interactionMode: "default",
+              } as never),
+            sendToThread: ({ threadId }) =>
+              Effect.sync(() => {
+                sends.push(threadId);
+                return {} as never;
+              }),
+          }),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          NodeCrypto.layer,
+          Scheduler.layer,
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const alias = ThreadId.make("@coordinator");
+      const { task } = yield* service.upsert({
+        id: ScheduledTaskId.make("task:alias"),
+        title: "Check in",
+        prompt: "Check progress",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId,
+        threadId: alias,
+        threadMode: "continue",
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "auto",
+        interactionMode: "default",
+      });
+      assert.equal(task.threadId, alias);
+      yield* Ref.set(target, second);
+      assert.equal((yield* service.runNow({ id: task.id })).threadId, second);
+      assert.deepEqual(sends, [second]);
+      yield* TestClock.adjust(1);
+      yield* Ref.set(partialDelivery, first);
+      assert.equal((yield* service.runNow({ id: task.id })).threadId, first);
+      yield* TestClock.adjust(1);
+      yield* Ref.set(partialDelivery, null);
+      yield* Ref.set(target, ThreadId.make("thread:above-ceiling"));
+      const failed = yield* service.runNow({ id: task.id });
+      assert.equal(failed.threadId, null);
+      assert.equal(failed.task.lastRunStatus, "failed");
+      assert.include(failed.task.lastRunError ?? "", "above this task's limits");
+      assert.deepEqual(sends, [second, first]);
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          layer,
+          Layer.mock(ServerSettingsService)({
+            getSettings: Ref.get(target).pipe(
+              Effect.map((threadId) => ({
+                ...DEFAULT_SERVER_SETTINGS,
+                threadAliases: { "@coordinator": threadId },
+              })),
+            ),
+          }),
+        ),
+      ),
+    );
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 

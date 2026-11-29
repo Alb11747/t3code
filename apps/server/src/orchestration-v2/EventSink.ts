@@ -55,6 +55,13 @@ export class EventSinkWriteError extends Schema.TaggedError<EventSinkWriteError>
   }
 }
 
+class EventSinkPlanStaleError extends Schema.TaggedError<EventSinkPlanStaleError>()(
+  "EventSinkPlanStaleError",
+  {},
+) {}
+
+const isStalePlanError = Schema.is(EventSinkPlanStaleError);
+
 export class EventSinkStreamError extends Schema.TaggedError<EventSinkStreamError>()(
   "EventSinkStreamError",
   {
@@ -224,6 +231,8 @@ export interface EventSinkV2Shape {
       readonly effectTypes: ReadonlyArray<EffectOutbox.OrchestrationEffectRequestV2["type"]>;
       readonly reason: string;
     };
+    /** Rechecks the plan against the write transaction before recording any changes. */
+    readonly validatePlan?: Effect.Effect<boolean, ProjectionStore.ProjectionStoreV2Error>;
     /** Like writeWithEffects' updateDelegatedCompletionOnly, for this run's run.updated only. */
     readonly updateDelegatedCompletionOnlyRunId?: RunId;
   }) => Effect.Effect<
@@ -233,7 +242,7 @@ export interface EventSinkV2Shape {
       readonly committed: boolean;
       readonly cancelledEffectCount: number;
     },
-    EventSinkV2Error
+    EventSinkV2Error | EventSinkPlanStaleError
   >;
   readonly commitRejectedCommand: (input: {
     readonly commandId: CommandId;
@@ -846,6 +855,9 @@ const layerBase: Layer.Layer<
             const existing = yield* existingCommandResult(input.commandId);
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
           }
+          if (input.validatePlan !== undefined && !(yield* input.validatePlan)) {
+            return yield* new EventSinkPlanStaleError();
+          }
 
           const reject = Effect.fn("EventSink.rejectCommandCommit")(function* (error: string) {
             const receipt: CommandReceiptStore.CommandReceiptV2 = {
@@ -1304,13 +1316,14 @@ const layerBase: Layer.Layer<
         ),
       commitCommand: (input) =>
         commitCommandEffect(input).pipe(
-          Effect.mapError(
-            (cause) =>
-              new EventSinkWriteError({
-                commandId: input.commandId,
-                eventCount: input.events.length,
-                cause,
-              }),
+          Effect.mapError((cause) =>
+            isStalePlanError(cause)
+              ? cause
+              : new EventSinkWriteError({
+                  commandId: input.commandId,
+                  eventCount: input.events.length,
+                  cause,
+                }),
           ),
         ),
       commitRejectedCommand: (input) =>

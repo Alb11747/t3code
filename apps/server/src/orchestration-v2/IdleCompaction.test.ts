@@ -715,6 +715,7 @@ describe("IdleCompactionService", () => {
                 }),
             }),
             Layer.mock(ServerSettings.ServerSettingsService)({
+              streamChanges: Stream.never,
               getSettings: Effect.succeed({
                 ...DEFAULT_SERVER_SETTINGS,
                 idleCompaction: test.mode,
@@ -844,6 +845,7 @@ describe("IdleCompactionService", () => {
                 }),
             }),
             Layer.mock(ServerSettings.ServerSettingsService)({
+              streamChanges: Stream.never,
               getSettings: Effect.succeed({
                 ...DEFAULT_SERVER_SETTINGS,
                 providerInstances: {
@@ -892,6 +894,7 @@ describe("IdleCompactionService", () => {
       snoozedUntil: at(90 * MINUTE_MS),
     },
     recentThreadIds: ReadonlyArray<ThreadId> = [],
+    settingsOverrides: Partial<ServerSettings.ServerSettingsService["Service"]> = {},
   ) =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MS);
@@ -939,6 +942,7 @@ describe("IdleCompactionService", () => {
             ),
         }),
         Layer.mock(ServerSettings.ServerSettingsService)({
+          streamChanges: Stream.never,
           // Only waiting threads compact, so each dispatch needs the wake under test.
           getSettings: Effect.succeed({
             ...DEFAULT_SERVER_SETTINGS,
@@ -946,6 +950,7 @@ describe("IdleCompactionService", () => {
             idleCompactionOpen: { enabled: false, minTokens: 150_000 },
             idleCompactionSettled: { enabled: false, minTokens: 300_000 },
           }),
+          ...settingsOverrides,
         }),
       );
       yield* Effect.gen(function* () {
@@ -1115,45 +1120,91 @@ describe("IdleCompactionService", () => {
     runCount: 0,
   };
 
-  it.effect.each(["deleted", "retargeted", "subscription failed"] as const)(
-    "rechecks a task's former thread when %s",
-    (change) =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          // An earlier scheduled wake suppresses compaction until the task moves or disappears.
-          const deletedAtMs = NOW_MS + MINUTE_MS;
-          const tasksNow = Clock.currentTimeMillis.pipe(
-            Effect.map((nowMs) => ({
-              tasks:
-                nowMs < deletedAtMs
-                  ? [intervalTask]
-                  : change === "retargeted"
-                    ? [{ ...intervalTask, threadId: ThreadId.make("other-thread") }]
-                    : [],
-            })),
-          );
-          const dispatched = yield* serviceDispatches(
-            Stream.empty,
-            Layer.mock(ScheduledTaskService)({
-              list: () => tasksNow,
-              subscribeList: () =>
-                Stream.concat(
-                  Stream.fromEffect(tasksNow),
-                  Stream.fromEffect(
-                    Effect.sleep(Duration.minutes(1)).pipe(
-                      Effect.andThen(
-                        change === "subscription failed"
-                          ? Effect.fail(new ScheduledTaskError({ message: "database locked" }))
-                          : tasksNow,
+  it.effect.each([
+    "deleted",
+    "retargeted",
+    "alias retargeted",
+    "rapid alias retargets",
+    "subscription failed",
+  ] as const)("rechecks a task's former thread when %s", (change) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        // An earlier scheduled wake suppresses compaction until the task moves or disappears.
+        const deletedAtMs = NOW_MS + MINUTE_MS;
+        const rapid = change === "rapid alias retargets";
+        const useAlias = change === "alias retargeted" || rapid;
+        const alias = ThreadId.make("@wake");
+        const otherThread = ThreadId.make("other-thread");
+        const settingsNow = Clock.currentTimeMillis.pipe(
+          Effect.map((nowMs) => ({
+            ...DEFAULT_SERVER_SETTINGS,
+            idleCompaction: "beforeCacheExpires" as const,
+            idleCompactionOpen: { enabled: false, minTokens: 150_000 },
+            idleCompactionSettled: { enabled: false, minTokens: 300_000 },
+            threadAliases: { [alias]: nowMs < deletedAtMs ? threadId : otherThread },
+          })),
+        );
+        const tasksNow = Clock.currentTimeMillis.pipe(
+          Effect.map((nowMs) => ({
+            tasks: useAlias
+              ? [{ ...intervalTask, threadId: alias }]
+              : nowMs < deletedAtMs
+                ? [intervalTask]
+                : change === "retargeted"
+                  ? [{ ...intervalTask, threadId: ThreadId.make("other-thread") }]
+                  : [],
+          })),
+        );
+        const dispatched = yield* serviceDispatches(
+          rapid
+            ? Stream.make({
+                id: EventId.make("check-before-alias-stream-catches-up"),
+                type: "thread.snoozed" as const,
+                threadId,
+                occurredAt: at(),
+                payload: { ...records().thread, snoozedUntil: at(90 * MINUTE_MS) },
+              })
+            : Stream.empty,
+          Layer.mock(ScheduledTaskService)({
+            list: () => tasksNow,
+            subscribeList: () =>
+              rapid
+                ? Stream.never
+                : useAlias
+                  ? Stream.fromEffect(tasksNow).pipe(Stream.concat(Stream.never))
+                  : Stream.concat(
+                      Stream.fromEffect(tasksNow),
+                      Stream.fromEffect(
+                        Effect.sleep(Duration.minutes(1)).pipe(
+                          Effect.andThen(
+                            change === "subscription failed"
+                              ? Effect.fail(new ScheduledTaskError({ message: "database locked" }))
+                              : tasksNow,
+                          ),
+                        ),
                       ),
+                    ).pipe(Stream.concat(Stream.never)),
+          }),
+          undefined,
+          undefined,
+          undefined,
+          useAlias
+            ? {
+                getSettings: settingsNow,
+                streamChanges: Stream.fromEffect(
+                  Effect.sleep(Duration.minutes(1)).pipe(
+                    Effect.andThen(settingsNow),
+                    Effect.map((current) =>
+                      rapid ? { ...current, threadAliases: { [alias]: threadId } } : current,
                     ),
                   ),
-                ).pipe(Stream.concat(Stream.never)),
-            }),
-          );
-          expect(dispatched).toEqual(["server:idle-compact:idle-thread:run-1"]);
-        }),
-      ),
+                ),
+              }
+            : undefined,
+        );
+        expect(dispatched).toEqual(["server:idle-compact:idle-thread:run-1"]);
+      }),
+    ),
   );
 
   it.effect.each(["enabled", "disabled", "blocked", "other thread", "earlier task"] as const)(
@@ -1274,6 +1325,7 @@ describe("IdleCompactionService", () => {
               }),
           }),
           Layer.mock(ServerSettings.ServerSettingsService)({
+            streamChanges: Stream.never,
             getSettings: Effect.succeed({
               ...DEFAULT_SERVER_SETTINGS,
               idleCompaction: "beforeCacheExpires",

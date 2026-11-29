@@ -502,6 +502,9 @@ export interface ThreadManagementServiceShape {
     Orchestrator.OrchestratorV2Error
   >;
   readonly getThreadShell: Orchestrator.OrchestratorV2["Service"]["getThreadShell"];
+  readonly acceptedThreadForCommand: (
+    commandId: CommandId,
+  ) => Effect.Effect<ThreadId | null, CommandReceiptStore.CommandReceiptStoreV2Error>;
   readonly findThreadIdsContaining: Orchestrator.OrchestratorV2["Service"]["findThreadIdsContaining"];
   readonly listAppOwnedChildThreadIds: Orchestrator.OrchestratorV2["Service"]["listAppOwnedChildThreadIds"];
   readonly getThreadLinkMetadata: Orchestrator.OrchestratorV2["Service"]["getThreadLinkMetadata"];
@@ -2092,6 +2095,18 @@ const make = Effect.gen(function* () {
   });
 
   return ThreadManagementService.of({
+    acceptedThreadForCommand: Effect.fn("ThreadManagementService.acceptedThreadForCommand")(
+      (commandId) =>
+        receipts
+          .getByCommandId(commandId)
+          .pipe(
+            Effect.map((receipt) =>
+              Option.isSome(receipt) && receipt.value.status === "accepted"
+                ? receipt.value.threadId
+                : null,
+            ),
+          ),
+    ),
     ensureLegacyTranscript,
     searchThreadStream: (input) =>
       Stream.unwrap(

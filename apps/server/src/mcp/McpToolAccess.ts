@@ -33,6 +33,9 @@ import {
 } from "./linkOrigin.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { resolveShortThreadIds } from "./shortThreadIds.ts";
+import { stableCommandId, threadSendOperation } from "./OrchestratorMcpService.ts";
+import { isThreadAlias, resolveThreadAlias } from "../orchestration-v2/ThreadAlias.ts";
+import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import {
   assertBroadestAccess,
@@ -491,7 +494,39 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
       (params: object) => Effect.Effect<unknown, OrchestratorMcpFailure>
     >,
   )) {
-    handlers[name] = (params: object) => resolveShortThreadIds(params).pipe(Effect.flatMap(handle));
+    handlers[name] = (params: object) => {
+      if (
+        name !== "t3_thread_send" ||
+        !("threadId" in params) ||
+        typeof params.threadId !== "string" ||
+        !isThreadAlias(params.threadId)
+      ) {
+        return resolveShortThreadIds(params).pipe(Effect.flatMap(handle));
+      }
+      const { threadId: alias, clientRequestId } = params as OrchestratorMcpThreadSendInput;
+      return Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const commandId =
+          clientRequestId === undefined
+            ? undefined
+            : stableCommandId({
+                scope,
+                requestKey: clientRequestId,
+                operation: threadSendOperation(alias),
+              });
+        const threads = yield* ThreadManagementService;
+        const threadId = yield* resolveThreadAlias(
+          alias,
+          commandId === undefined ? undefined : threads.acceptedThreadForCommand(commandId),
+        ).pipe(
+          Effect.mapError(
+            (cause) =>
+              new OrchestratorMcpFailure({ code: "thread_not_found", message: cause.message }),
+          ),
+        );
+        return yield* handle({ ...params, threadId, alias });
+      });
+    };
   }
   for (const [name, declaration] of Object.entries<Declaration<unknown>>(declarations)) {
     const tool = toolkit.tools[name];

@@ -371,6 +371,20 @@ To choose what the thread details card shows, right-click the card or open
 shortcuts, such as Open in editor and project scripts. **Reset to default** brings
 back the standard rows.
 
+## Give a thread a stable name
+
+In the fork, a host owner can add `threadAliases` to the server's `settings.json`, for example:
+
+```json
+{
+  "threadAliases": {
+    "@coordinator": "<full thread ID>"
+  }
+}
+```
+
+An agent can use `@coordinator` as the `threadId` in `t3_thread_send`, or set `bindToAlias` on a scheduled task. Update the mapping when another thread takes over. Each scheduled occurrence resolves the current target and requires a thread in the task's project that runs within its permission limits. A message that already has a delivery receipt keeps its original target on retry.
+
 ## Open a thread beside the one you are in
 
 On web and desktop, a subagent, a side chat, and a

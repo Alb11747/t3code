@@ -204,6 +204,7 @@ import {
   emptyProjection,
   threadShellFromProjection,
   ProjectionStoreV2,
+  type ProjectionStoreV2Error,
   type ProjectionRecordField,
   type ProjectionTimelinePage,
   type ProjectionTimelinePageOptions,
@@ -16581,17 +16582,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: Extract<OrchestrationV2ServerCommand, { readonly type: "thread.stop" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+    cancellingTask?: OrchestrationV2Subagent,
   ) {
-    const projection = yield* projectionStore
-      .getThreadRecords(command.threadId, ["runs", "providerThreads", "turnItems", "subagents"], {
+    const readProjection = projectionStore.getThreadRecords(
+      command.threadId,
+      [
+        "runs",
+        "providerThreads",
+        "turnItems",
+        "subagents",
+        ...(cancellingTask === undefined ? [] : (["messages"] as const)),
+      ],
+      {
+        messageRoles: ["user"],
         turnItemTypes: ["command_execution", "dynamic_tool", "subagent"],
         turnItemStatuses: ["pending", "running", "waiting"],
-      })
-      .pipe(
-        Effect.mapError(
-          (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
-        ),
-      );
+      },
+    );
+    const projection = yield* readProjection.pipe(
+      Effect.mapError(
+        (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+      ),
+    );
     if (projection.thread.deletedAt !== null) return undefined;
     // Queued after the interrupt, since a thread's effects run in order.
     const stopDelegatedTasks =
@@ -16618,6 +16630,55 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }).length > 0
         ? latestRun
         : undefined);
+    const cancellationRun = (projection: Effect.Success<typeof readProjection>, taskId: NodeId) => {
+      if (projection.thread.deletedAt !== null) return undefined;
+      const followUpRun = projection.runs.findLast((run) => run.delegatedTaskId === taskId);
+      const progress = progressAfterTurn(projection);
+      const unsettled =
+        followUpRun === undefined
+          ? projection.thread.forkedFrom?.type === "node" &&
+            projection.thread.forkedFrom.nodeId === taskId &&
+            progress.state !== "result_available"
+          : delegatedTaskTerminalStatus(runOutcome(followUpRun)) === null ||
+            delegatedTaskAwaitsWork(delegatedTaskRuns(projection, taskId), projection);
+      const monitorRunIds = new Set(
+        projection.messages
+          .filter((message) => message.notification?.source.kind === "monitor")
+          .map((message) => message.runId),
+      );
+      const activeRun = projection.runs.findLast(
+        (run) => isLiveRun(run) && !monitorRunIds.has(run.id),
+      );
+      return unsettled ? (followUpRun ?? activeRun ?? progress.resultRun) : undefined;
+    };
+    let validatePlan: Effect.Effect<boolean, ProjectionStoreV2Error> | undefined;
+    if (cancellingTask !== undefined) {
+      const cancelledRun = cancellationRun(projection, cancellingTask.id);
+      if (cancelledRun !== undefined) {
+        // Provider finalization can commit while Stop holds the thread command lock.
+        validatePlan = readProjection.pipe(
+          Effect.map((snapshot) => {
+            const current = cancellationRun(snapshot, cancellingTask.id);
+            return (
+              current?.id === cancelledRun.id &&
+              current.status === cancelledRun.status &&
+              current.activeAttemptId === cancelledRun.activeAttemptId
+            );
+          }),
+        );
+        const now = yield* DateTime.now;
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "subagent.updated",
+          threadId: cancellingTask.threadId,
+          nodeId: cancellingTask.id,
+          occurredAt: now,
+          payload: { ...cancellingTask, cancelledRunId: cancelledRun.id, updatedAt: now },
+        });
+      }
+    }
     if (target !== undefined) {
       const interruptEvents = yield* Ref.make<Array<OrchestrationV2DomainEvent>>([]);
       const interruptEffects = yield* Ref.make<Array<PendingOrchestrationEffectV2>>([]);
@@ -16643,7 +16704,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* Ref.update(effects, (existing) => [...existing, ...enqueued]);
         yield* cancelIdleOrphans({ command, events, projection });
         yield* stopDelegatedTasks;
-        return interrupted.value;
+        return { cancelUnsettledEffects: interrupted.value, validatePlan };
       }
       yield* Effect.logWarning("thread.stop could not interrupt the running turn", {
         threadId: command.threadId,
@@ -16694,7 +16755,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* holdStoppedThread({ command, events, projection, cohortRunIds: [], now });
     yield* cancelIdleOrphans({ command, events, projection });
     yield* stopDelegatedTasks;
-    return undefined;
+    return { cancelUnsettledEffects: undefined, validatePlan };
   });
 
   const dispatchCheckpointRollback = Effect.fn("Orchestrator.dispatchCheckpointRollback")(
@@ -17964,6 +18025,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const dispatchOnce = Effect.fn("orchestrationV2.dispatch.once")(function* (
     command: OrchestrationV2ServerCommand,
     sideChatIds: ReadonlyArray<ThreadId>,
+    cancellingTask?: OrchestrationV2Subagent,
   ): Effect.fn.Return<
     {
       readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -17974,6 +18036,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       };
       readonly updateDelegatedCompletionOnlyRunId?: RunId;
       readonly startQueuedRunId?: RunId;
+      readonly validatePlan?: Effect.Effect<boolean, ProjectionStoreV2Error>;
     },
     OrchestratorV2Error
   > {
@@ -17993,6 +18056,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       | undefined;
     let updateDelegatedCompletionOnlyRunId: RunId | undefined;
     let startQueuedRunId: RunId | undefined;
+    let validatePlan: Effect.Effect<boolean, ProjectionStoreV2Error> | undefined;
     switch (command.type) {
       case "thread.create": {
         yield* dispatchThreadCreate(command, events);
@@ -18541,9 +18605,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ]);
         break;
       }
-      case "thread.stop":
-        cancelUnsettledEffects = yield* dispatchThreadStop(command, events, effects);
+      case "thread.stop": {
+        const stop = yield* dispatchThreadStop(command, events, effects, cancellingTask);
+        cancelUnsettledEffects = stop?.cancelUnsettledEffects;
+        validatePlan = stop?.validatePlan;
         break;
+      }
       case "boundary-offers.withdraw": {
         const projection = yield* loadProjectionForCommand(command, ["runs"], {
           runIds: command.offers.map((offer) => offer.queuedRunId),
@@ -18777,6 +18844,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? {}
         : { updateDelegatedCompletionOnlyRunId }),
       ...(startQueuedRunId === undefined ? {} : { startQueuedRunId }),
+      ...(validatePlan === undefined ? {} : { validatePlan }),
     };
   });
 
@@ -18832,7 +18900,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const dispatchWithReceiptEffect = Effect.fn("orchestrationV2.dispatch.withReceipt")(function* (
     command: OrchestrationV2ServerCommand,
     sideChatIds: ReadonlyArray<ThreadId> = [],
-    cancelledTask?: OrchestrationV2Subagent,
+    cancellingTask?: OrchestrationV2Subagent,
   ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
     yield* Effect.annotateCurrentSpan({
       "orchestration_v2.command_id": command.commandId,
@@ -18885,7 +18953,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }
 
-    const plan = yield* dispatchOnce(command, sideChatIds).pipe(
+    const plan = yield* dispatchOnce(command, sideChatIds, cancellingTask).pipe(
       Effect.tap((planned) => refuseAboveRuntimeModeCeiling(command, planned.events)),
       Effect.filterOrFail(
         (planned) =>
@@ -18970,7 +19038,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
-    if (plan.events.length === 0 && plan.effects.length === 0 && cancelledTask === undefined) {
+    if (plan.events.length === 0 && plan.effects.length === 0) {
       // A settle that ended nothing still records its receipt: a replayed Stop
       // effect then finds it instead of settling work that appeared since.
       const { resultSequence, inserted } = yield* Effect.gen(function* () {
@@ -19020,20 +19088,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: commandThreadId(command),
         commandType: command.type,
         acceptedAt,
-        events:
-          cancelledTask === undefined
-            ? plan.events
-            : [
-                ...plan.events,
-                yield* makeSystemEvent({
-                  type: "subagent.updated",
-                  threadId: cancelledTask.threadId,
-                  nodeId: cancelledTask.id,
-                  occurredAt: cancelledTask.updatedAt,
-                  payload: cancelledTask,
-                }).pipe(mapDispatchError(command)),
-              ],
+        events: plan.events,
         effects: plan.effects,
+        ...(plan.validatePlan === undefined ? {} : { validatePlan: plan.validatePlan }),
         ...(plan.cancelUnsettledEffects === undefined
           ? {}
           : { cancelUnsettledEffects: plan.cancelUnsettledEffects }),
@@ -19042,6 +19099,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : { updateDelegatedCompletionOnlyRunId: plan.updateDelegatedCompletionOnlyRunId }),
       })
       .pipe(
+        Effect.catchTags({ EventSinkPlanStaleError: () => Effect.succeed(null) }),
         Effect.mapError(
           (cause) =>
             new OrchestratorDispatchError({
@@ -19052,6 +19110,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
 
+    // A provider update invalidated the plan. The transaction left no receipt to replay.
+    if (committed === null) {
+      return yield* dispatchWithReceiptEffect(command, sideChatIds, cancellingTask);
+    }
     if (committed.receipt.status === "rejected") {
       return yield* new OrchestratorCommandPreviouslyRejectedError({
         commandId: command.commandId,
@@ -19799,23 +19861,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             candidate.childThreadId === command.threadId &&
             (isOrchestrationV2WorkActive(candidate.status) || candidate.status === "idle"),
         );
-        const child = yield* projectionStore
-          .getThreadRecords(
-            command.threadId,
-            ["runs", "messages", "subagents", "providerThreads"],
-            { messageRoles: ["user"] },
-          )
-          .pipe(mapDispatchError(command));
-        const followUpRun = child.runs
-          .filter((run) => run.delegatedTaskId === input.taskId)
-          .toSorted((a, b) => b.ordinal - a.ordinal)[0];
-        const unsettled =
-          followUpRun === undefined
-            ? child.thread.forkedFrom?.type === "node" &&
-              child.thread.forkedFrom.nodeId === input.taskId &&
-              progressAfterTurn(child).state !== "result_available"
-            : delegatedTaskTerminalStatus(runOutcome(followUpRun)) === null ||
-              delegatedTaskAwaitsWork(delegatedTaskRuns(child, input.taskId), child);
         yield* threadDispatch.withLock(
           command.threadId,
           Effect.gen(function* () {
@@ -19825,35 +19870,41 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ? dispatchWithReceiptEffect(command)
                 : dispatchWithReceipt(command),
             );
-            const child = yield* projectionStore
-              .getThreadRecords(
-                command.threadId,
-                ["runs", "messages", "subagents", "providerThreads"],
-                { messageRoles: ["user"] },
-              )
-              .pipe(mapDispatchError(command));
-            const followUpRun = child.runs
-              .filter((run) => run.delegatedTaskId === input.taskId)
-              .toSorted((a, b) => b.ordinal - a.ordinal)[0];
-            const monitorRunIds = new Set(
-              child.messages
-                .filter((message) => message.notification?.source.kind === "monitor")
-                .map((message) => message.runId),
-            );
-            const activeRun = child.runs
-              .filter((run) => isLiveRun(run) && !monitorRunIds.has(run.id))
-              .toSorted((a, b) => b.ordinal - a.ordinal)[0];
-            const cancelledRun = followUpRun ?? activeRun ?? progressAfterTurn(child).resultRun;
-            const now = yield* DateTime.now;
-            const cancelledTask =
-              task !== undefined && unsettled && cancelledRun !== undefined
-                ? { ...task, cancelledRunId: cancelledRun.id, updatedAt: now }
-                : undefined;
-            // The marker, Stop receipt and interrupt outbox commit together under both locks.
-            yield* dispatchWithReceiptEffect(command, [], cancelledTask);
+            // Plan the marker and the Stop from the same child snapshot and commit them together.
+            yield* dispatchWithReceiptEffect(command, [], task);
           }),
         );
         yield* finalizeAppOwnedSubagent(command.threadId).pipe(mapDispatchError(command));
+        // A child can have several finished follow-ups queued to wake the parent.
+        // Keep its latest undelivered result and let task_status read the earlier results.
+        const { subagents: reports } = yield* projectionStore
+          .getThreadRecords(input.parentThreadId, ["subagents"], {
+            subagentChildThreadIds: [command.threadId],
+          })
+          .pipe(mapDispatchError(command));
+        const olderReports = reports
+          .filter(
+            (report) =>
+              report.childThreadId === command.threadId &&
+              report.origin === "app_owned" &&
+              report.status === "completed" &&
+              (report.completionDelivery?.state === "claimed" ||
+                report.completionDelivery?.state === "pending"),
+          )
+          .toSorted(
+            (a, b) =>
+              DateTime.toEpochMillis(b.completedAt ?? b.updatedAt) -
+              DateTime.toEpochMillis(a.completedAt ?? a.updatedAt),
+          )
+          .slice(1);
+        for (const report of olderReports) {
+          yield* dispatchWithReceiptEffect({
+            type: "delegated_task.completion-delivery.dispose",
+            commandId: CommandId.make(`${command.commandId}:superseded-report:${report.id}`),
+            parentThreadId: input.parentThreadId,
+            taskId: report.id,
+          });
+        }
       }),
     );
   });

@@ -588,7 +588,10 @@ export const make = Effect.gen(function* () {
     const source = matching.length === 1 ? matching[0]! : null;
     // A hub turned off or without a key since its last reading routes nothing.
     const hub = source === null ? null : yield* sources.hub(source.id);
-    if (source === null || hub === null) return null;
+    // A source id can be repointed while its earlier snapshot is still published.
+    if (source === null || hub === null || URL.parse(hub.url)?.origin !== source.origin) {
+      return null;
+    }
     const accounts = (yield* accountsOf(source)).filter(
       (account) => account.driver === provider.driver,
     );

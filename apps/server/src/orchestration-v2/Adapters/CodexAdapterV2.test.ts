@@ -8200,14 +8200,26 @@ describe("CodexAdapterV2 post-settle continuation", () => {
 
   it.effect("marks a root command it wakes the agent for once the command finishes", () =>
     Effect.gen(function* () {
-      const harness = yield* makeCodexReplayHarness({
-        ...backgroundExecTranscript,
-        entries: backgroundExecTranscript.entries.map((entry) =>
-          entry.type === "emit_inbound" && entry.label === "item/completed/command-late"
-            ? { ...entry, afterMs: 0 }
-            : entry,
-        ),
-      });
+      const commandMayFinish = yield* Deferred.make<void>();
+      const harness = yield* makeCodexReplayHarness(
+        {
+          ...backgroundExecTranscript,
+          entries: backgroundExecTranscript.entries.map((entry) =>
+            entry.type === "emit_inbound" && entry.label === "item/completed/command-late"
+              ? { ...entry, afterMs: 0 }
+              : entry,
+          ),
+        },
+        undefined,
+        undefined,
+        undefined,
+        {},
+        undefined,
+        (entry) =>
+          entry.label === "item/completed/command-late"
+            ? Deferred.await(commandMayFinish)
+            : Effect.void,
+      );
       yield* harness.runtime.startTurn(
         makeCodexTestTurnInput({
           threadId: harness.threadId,
@@ -8223,8 +8235,31 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             ? [[event.turnItem.status, event.turnItem.completionWake]]
             : [],
         );
+      yield* harness.firstTerminal;
+      const providerThread = {
+        ...harness.providerThread,
+        nativeThreadRef: {
+          driver: harness.providerThread.driver,
+          nativeId: BG_NATIVE_THREAD,
+          strength: "strong" as const,
+        },
+      };
+      const roster = () =>
+        harness.events.filter((event) => event.type === "provider_thread.updated").at(-1)
+          ?.providerThread.pendingBackgroundTasks ?? [];
+      const marked = yield* harness.runtime.awaitBackgroundTasks!({
+        providerThread,
+        taskIds: ["4242", "other-session"],
+        awaited: true,
+      });
+      assert.deepEqual(marked.matched, ["4242"]);
+      yield* harness.until(() => roster().some((work) => work.taskId === "4242" && work.awaited));
+      yield* Deferred.succeed(commandMayFinish, undefined);
       yield* harness.until(
-        () => harness.continuationRequests.length === 1 && commands().length === 2,
+        () =>
+          harness.continuationRequests.length === 1 &&
+          commands().length === 2 &&
+          roster().length === 0,
       );
       // Restart recovery reads this to keep the wake the restart cut.
       assert.deepEqual(commands(), [

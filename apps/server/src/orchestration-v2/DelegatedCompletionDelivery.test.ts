@@ -1423,7 +1423,7 @@ const seedRestartCancelledChild = (input: {
   readonly completionWake: "always" | "settled_only";
   readonly notifyParent?: "every_turn" | "settled";
   readonly continuationPending: boolean;
-  readonly runStatus?: "cancelled" | "completed" | "interrupted";
+  readonly runStatus?: "cancelled" | "completed" | "interrupted" | "running";
   readonly lostWork?: OrchestrationV2Run["restartCancelledBackgroundWork"];
   readonly now: DateTime.Utc;
 }) =>
@@ -2253,28 +2253,30 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
                   captured = true;
                   // Commit capture after finalize planned its stale waiting snapshot.
                   const { delegatedCompletion: _cohort, ...captureRun } = waiting;
-                  yield* sink.commitCommand({
-                    commandId: CommandId.make("command:completion-capture-race"),
-                    threadId,
-                    commandType: "checkpoint.capture",
-                    acceptedAt: now,
-                    effects: [],
-                    events: [
-                      {
-                        id: EventId.make("event:completion-capture-completed"),
-                        type: "run.updated",
-                        threadId,
-                        runId,
-                        occurredAt: now,
-                        payload: {
-                          ...captureRun,
-                          status: "completed",
-                          completedAt: now,
-                          checkpointId,
+                  yield* sink
+                    .commitCommand({
+                      commandId: CommandId.make("command:completion-capture-race"),
+                      threadId,
+                      commandType: "checkpoint.capture",
+                      acceptedAt: now,
+                      effects: [],
+                      events: [
+                        {
+                          id: EventId.make("event:completion-capture-completed"),
+                          type: "run.updated",
+                          threadId,
+                          runId,
+                          occurredAt: now,
+                          payload: {
+                            ...captureRun,
+                            status: "completed",
+                            completedAt: now,
+                            checkpointId,
+                          },
                         },
-                      },
-                    ],
-                  });
+                      ],
+                    })
+                    .pipe(Effect.catchTags({ EventSinkPlanStaleError: Effect.die }));
                 }
                 const stored = yield* write(input);
                 for (const { event } of stored) {
@@ -6139,7 +6141,7 @@ it.layer(layerRestartTest)("delegated tasks across a server restart", (it) => {
     }),
   );
 
-  it.effect("cancelling a task whose child already finished keeps its completed result", () =>
+  it.effect("cancelling a task as its child finishes keeps the newest completed result", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
@@ -6157,7 +6159,6 @@ it.layer(layerRestartTest)("delegated tasks across a server restart", (it) => {
         deliveryState: "delivered",
         now,
       });
-      // The child run finished, but its parent row has not been finalized yet.
       const child = yield* seedRestartCancelledChild({
         parentThreadId: threadId,
         projectId,
@@ -6166,7 +6167,7 @@ it.layer(layerRestartTest)("delegated tasks across a server restart", (it) => {
         name: "cancel-finished-child",
         completionWake: "always",
         continuationPending: false,
-        runStatus: "completed",
+        runStatus: "running",
         now,
       });
       const stopReason = "sessionStart hook (user): Plugin guard blocked this session.";
@@ -6206,21 +6207,82 @@ it.layer(layerRestartTest)("delegated tasks across a server restart", (it) => {
           },
         ],
       });
-      yield* orchestrator.cancelDelegatedTask({
-        parentThreadId: threadId,
-        taskId: child.taskId,
-        command: {
-          type: "thread.stop",
-          commandId: CommandId.make("cancel-finished-child"),
-          threadId: child.childThreadId,
-          stopDelegatedTasks: false,
-        },
-        stopDescendants: () => Effect.void,
+      const parent = yield* orchestrator.getThreadProjection(threadId);
+      const prototype = parent.subagents.find(
+        (row) => row.id === NodeId.make("node:cancel-finished-parent-settled"),
+      )!;
+      const older = NodeId.make("node:cancel-finished-older");
+      const latest = NodeId.make("node:cancel-finished-latest");
+      yield* eventSink.write({
+        events: [older, latest].map((id, index) => ({
+          id: EventId.make(`event:${id}`),
+          type: "subagent.updated" as const,
+          threadId,
+          runId,
+          nodeId: id,
+          occurredAt: now,
+          payload: {
+            ...prototype,
+            id,
+            childThreadId: child.childThreadId,
+            result: `Prior report ${index}`,
+            completedAt: DateTime.subtract(now, { seconds: 2 - index }),
+            completionDelivery: { state: "pending" as const, observedByRunId: null },
+          },
+        })),
       });
-      const task = (yield* orchestrator.getThreadProjection(threadId)).subagents.find(
-        (row) => row.id === child.taskId,
+      const childRun = (yield* orchestrator.getThreadProjection(child.childThreadId)).runs.find(
+        (run) => run.id === child.childRunId,
+      )!;
+      const commandId = CommandId.make("cancel-finished-child");
+      const commitCommand = eventSink.commitCommand;
+      let providerFinished = false;
+      const spy = vi.spyOn(eventSink, "commitCommand").mockImplementation((input) =>
+        Effect.gen(function* () {
+          if (input.commandId === commandId && !providerFinished) {
+            // The provider commits without the child command lock after Stop planned its write.
+            assert.isDefined(input.validatePlan);
+            providerFinished = true;
+            yield* eventSink.write({
+              events: [
+                {
+                  id: EventId.make("event:child-finishes-before-stop-commits"),
+                  type: "run.updated",
+                  threadId: child.childThreadId,
+                  runId: childRun.id,
+                  occurredAt: now,
+                  payload: { ...childRun, status: "completed", completedAt: now },
+                },
+              ],
+            });
+          }
+          return yield* commitCommand(input);
+        }),
       );
+      yield* orchestrator
+        .cancelDelegatedTask({
+          parentThreadId: threadId,
+          taskId: child.taskId,
+          command: {
+            type: "thread.stop",
+            commandId,
+            threadId: child.childThreadId,
+            stopDelegatedTasks: false,
+          },
+          stopDescendants: () => Effect.void,
+        })
+        .pipe(Effect.ensuring(Effect.sync(() => spy.mockRestore())));
+      assert.isTrue(providerFinished);
+      const { subagents } = yield* orchestrator.getThreadProjection(threadId);
+      const earlierReport = subagents.find((row) => row.id === older);
+      assert.equal(earlierReport?.completionDelivery?.state, "disposed");
+      assert.equal(earlierReport?.result, "Prior report 0");
+      const lastReport = subagents.find((row) => row.id === latest);
+      assert.isDefined(lastReport);
+      assert.equal(lastReport?.completionDelivery?.state, "disposed");
+      const task = subagents.find((row) => row.id === child.taskId);
       assert.equal(task?.status, "completed");
+      assert.notEqual(task?.completionDelivery?.state, "disposed");
       assert.equal(
         task?.result,
         `Child task completed without an assistant result.\n\n${stopReason}`,

@@ -1292,9 +1292,9 @@ describe("OrchestratorMcpService", () => {
     }),
   );
 
-  it.effect(
-    "reports the dispatch cause instead of the generic wrapper when disposing a finished task's completion delivery fails",
-    () =>
+  it.effect.each(["completed", "failed"] as const)(
+    "preserves a successful completion and reports failed disposal for an unsuccessful task (%s)",
+    (status) =>
       Effect.gen(function* () {
         const parentThreadId = ThreadId.make("thread:mcp-cancel-dispose-cause-parent");
         const childThreadId = ThreadId.make("thread:mcp-cancel-dispose-cause-child");
@@ -1311,7 +1311,7 @@ describe("OrchestratorMcpService", () => {
               childThreadId,
               driver: "codex",
               model: "gpt-5.6-terra",
-              status: "completed",
+              status,
               result: "Done.",
               completionDelivery: { state: "pending" },
             },
@@ -1370,17 +1370,25 @@ describe("OrchestratorMcpService", () => {
           capabilities: new Set(["orchestration"]),
           issuedAt: 1,
         };
-        const error = yield* Effect.gen(function* () {
+        const result = yield* Effect.gen(function* () {
           const service = yield* OrchestratorMcpService.OrchestratorMcpService;
           return yield* service
             .cancelTask(scope, { taskId, clientRequestId: "cancel-dispose-dispatch-cause" })
-            .pipe(Effect.flip);
+            .pipe(Effect.result);
         }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
-        assert.equal(error.code, "orchestration_error");
-        assert.equal(
-          error.message,
-          `Unable to dispose delegated task ${taskId} completion delivery: refused by the orchestrator`,
-        );
+        if (status === "completed") {
+          assert.equal(result._tag, "Success");
+          if (result._tag === "Success") assert.equal(result.success.status, "completed");
+        } else {
+          assert.equal(result._tag, "Failure");
+          if (result._tag === "Failure") {
+            assert.equal(result.failure.code, "orchestration_error");
+            assert.equal(
+              result.failure.message,
+              `Unable to dispose delegated task ${taskId} completion delivery: refused by the orchestrator`,
+            );
+          }
+        }
       }),
   );
 

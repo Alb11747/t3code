@@ -290,6 +290,8 @@ const makeEntityId = <Brand extends string>(brand: Parameters<typeof Schema.bran
 
 export const ThreadId = makeEntityId("ThreadId");
 export type ThreadId = typeof ThreadId.Type;
+
+export const ThreadAlias = TrimmedNonEmptyString.check(Schema.isPattern(/^@[a-z][a-z0-9-]{0,39}$/));
 export const ProjectId = makeEntityId("ProjectId");
 export type ProjectId = typeof ProjectId.Type;
 export const EnvironmentId = makeEntityId("EnvironmentId");

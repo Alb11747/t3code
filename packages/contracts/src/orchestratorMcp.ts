@@ -18,6 +18,7 @@ import {
   RuntimeRequestId,
   ScheduledTaskId,
   SecretRef,
+  ThreadAlias,
   ThreadId,
   TrimmedNonEmptyString,
   TurnItemId,
@@ -749,6 +750,7 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
 export type OrchestratorMcpThreadSendInput = typeof OrchestratorMcpThreadSendInput.Type;
 
 export const OrchestratorMcpThreadSendResult = Schema.Struct({
+  alias: Schema.optional(ThreadAlias),
   queueHeld: Schema.optional(Schema.Boolean),
   threadId: ThreadId,
   link: Schema.optional(Schema.String),
@@ -929,6 +931,11 @@ export const OrchestratorMcpScheduleTaskInput = Schema.Struct({
   schedule: OrchestratorMcpSchedule,
   title: Schema.optional(OrchestratorMcpTitle),
   enabled: Schema.optional(Schema.Boolean.annotate({ description: "Default true." })),
+  bindToAlias: Schema.optional(
+    Schema.NullOr(ThreadAlias).annotate({
+      description: "Resolve this @alias each time the task fires. Null unbinds on update.",
+    }),
+  ),
   bindToCurrentThread: Schema.optional(
     Schema.Boolean.annotate({
       description:
@@ -1029,6 +1036,7 @@ export const OrchestratorMcpUpdateScheduledTaskInput = Schema.Struct({
   title: Schema.optional(OrchestratorMcpTitle),
   schedule: Schema.optional(OrchestratorMcpSchedule),
   enabled: Schema.optional(Schema.Boolean),
+  bindToAlias: Schema.optional(Schema.NullOr(ThreadAlias)),
   bindToCurrentThread: Schema.optional(Schema.Boolean),
   freshSession: Schema.optional(Schema.Boolean),
   followLatestModel: Schema.optional(Schema.Boolean),

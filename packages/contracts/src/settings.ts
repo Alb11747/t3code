@@ -20,6 +20,7 @@ import {
   OmittedWhenNull,
   PositiveInt,
   ProjectId,
+  ThreadAlias,
   ThreadId,
   TrimmedNonEmptyString,
   TrimmedString,
@@ -1875,6 +1876,11 @@ export const ServerSettings = Schema.Struct({
   ),
 
   usagePriceOverrides: Schema.Record(TrimmedNonEmptyString, UsageModelPriceOverride).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
+
+  /** Fork: stable aliases in this server's settings.json. */
+  threadAliases: Schema.Record(ThreadAlias, ThreadId).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
 

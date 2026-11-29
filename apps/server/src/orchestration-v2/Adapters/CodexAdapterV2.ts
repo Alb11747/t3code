@@ -393,6 +393,7 @@ export const CodexProviderCapabilitiesV2 = {
     emitsToolOutput: true,
     supportsMcpTools: true,
     supportsDynamicToolCallbacks: true,
+    supportsBackgroundWait: true,
   },
   approvals: {
     supportsCommandApproval: true,
@@ -1530,6 +1531,7 @@ interface TrackedRunningCommandItem {
   readonly command: string;
   readonly aggregatedOutput?: string;
   readonly processId?: string;
+  readonly awaitedTaskId?: string;
 }
 
 function isPersistentCodexDynamicTool(item: CodexDynamicToolItem): boolean {
@@ -3244,6 +3246,67 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             return updated;
           });
 
+        const backgroundRosterPermit = yield* Semaphore.make(1);
+        const commandTurnsFor = Effect.fnUntraced(function* (
+          providerThread: OrchestrationV2ProviderThread,
+        ) {
+          // Settlement inserts into the settled map before deleting from the active one.
+          const active = yield* Ref.get(activeTurns);
+          const settled = yield* Ref.get(settledTurns);
+          return [...new Map([...settled, ...active])].filter(
+            ([, turn]) => turn.providerThread.id === providerThread.id,
+          );
+        });
+
+        const publishBackgroundWait = Effect.fnUntraced(function* (
+          providerThread: OrchestrationV2ProviderThread,
+        ) {
+          const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
+          if (nativeThreadId == null) return;
+          const current = rootProviderThreads.get(nativeThreadId);
+          if (current === undefined || current.id !== providerThread.id) return;
+          const turns = yield* commandTurnsFor(providerThread);
+          const running = yield* Ref.get(runningCommandItemsByTurn);
+          const pendingBackgroundTasks = turns.flatMap(([turnId, turn]) =>
+            [...(running.get(turnId)?.values() ?? [])].flatMap((item) =>
+              item.awaitedTaskId === undefined
+                ? []
+                : [
+                    {
+                      taskId: item.awaitedTaskId,
+                      kind: "command" as const,
+                      command: item.command,
+                      awaited: true as const,
+                      runId: turn.input.runId,
+                      itemId: idAllocator.derive.turnItemFromProviderItem({
+                        driver: CODEX_PROVIDER,
+                        nativeItemId: item.id,
+                      }),
+                      sourceThreadId: turn.projectionThreadId,
+                    },
+                  ],
+            ),
+          );
+          const previous = current.pendingBackgroundTasks ?? [];
+          if (
+            previous.length === pendingBackgroundTasks.length &&
+            previous.every((task, index) => {
+              const next = pendingBackgroundTasks[index];
+              return task.taskId === next?.taskId && task.runId === next.runId;
+            })
+          )
+            return;
+          const updated = { ...current, pendingBackgroundTasks, updatedAt: yield* DateTime.now };
+          rootProviderThreads.set(nativeThreadId, updated);
+          yield* emitProviderEvent({
+            type: "provider_thread.updated",
+            driver: CODEX_PROVIDER,
+            providerThread: updated,
+          });
+        });
+        const syncBackgroundWait = (providerThread: OrchestrationV2ProviderThread) =>
+          backgroundRosterPermit.withPermits(1)(publishBackgroundWait(providerThread));
+
         const clearRunningCommandItem = (nativeTurnId: string, nativeItemId: string) =>
           Ref.modify(runningCommandItemsByTurn, (current) => {
             const items = current.get(nativeTurnId);
@@ -3557,6 +3620,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 );
                 // Keep the settled context: a late item/completed still routes its result and wake.
                 for (const itemId of exited) yield* clearRunningCommandItem(nativeTurnId, itemId);
+                yield* syncBackgroundWait(context.providerThread);
                 yield* Ref.update(unknownOutcomeCommandItemsByTurn, (current) =>
                   new Map(current).set(
                     nativeTurnId,
@@ -6226,6 +6290,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 updated.delete(context.nativeTurnId);
                 return updated;
               });
+              yield* syncBackgroundWait(context.providerThread);
               yield* releaseSettledTurnIfIdle(context.nativeTurnId);
             }
           }).pipe(Effect.orDie, turnTerminalizationPermit.withPermits(1)),
@@ -6525,9 +6590,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     });
                   }
                 }
-                if (turnDrained) {
-                  yield* releaseSettledTurnIfIdle(payload.turnId);
-                }
+              }
+              yield* syncBackgroundWait(context.providerThread);
+              if (settled && turnDrained) {
+                yield* releaseSettledTurnIfIdle(payload.turnId);
               }
               return;
             }
@@ -8167,6 +8233,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   updated.delete(input.nativeTurnId);
                   return updated;
                 });
+                yield* syncBackgroundWait(input.context.providerThread);
                 yield* Ref.update(runningDynamicToolsByTurn, (current) => {
                   if (!current.has(input.nativeTurnId)) {
                     return current;
@@ -8913,6 +8980,38 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           normalizeThreadLoadModelSelection: normalizeCodexThreadLoadModelSelection,
           // Exec sessions, background terminals and subagents all live in the app-server process.
           backgroundTasksEndWithProcess: true,
+          awaitBackgroundTasks: Effect.fn("CodexAdapterV2.awaitBackgroundTasks")(
+            function* ({ providerThread, taskIds, awaited }) {
+              const turns = yield* commandTurnsFor(providerThread);
+              const requested = new Set(taskIds);
+              const matched = yield* Ref.modify(runningCommandItemsByTurn, (current) => {
+                const updated = new Map(current);
+                const matches = new Set<string>();
+                for (const [turnId] of turns) {
+                  const items = current.get(turnId);
+                  if (items === undefined) continue;
+                  const next = new Map(items);
+                  for (const item of items.values()) {
+                    const taskId =
+                      item.processId !== undefined && requested.has(item.processId)
+                        ? item.processId
+                        : requested.has(item.id)
+                          ? item.id
+                          : undefined;
+                    if (taskId === undefined) continue;
+                    matches.add(taskId);
+                    const { awaitedTaskId: _previous, ...command } = item;
+                    next.set(item.id, awaited ? { ...command, awaitedTaskId: taskId } : command);
+                  }
+                  updated.set(turnId, next);
+                }
+                return [[...matches], updated] as const;
+              });
+              if (matched.length > 0) yield* publishBackgroundWait(providerThread);
+              return { matched };
+            },
+            (effect) => backgroundRosterPermit.withPermits(1)(effect),
+          ),
           // Idle release can beat delayed subagent resumes: Codex reports them completed between turns with no resume-expected signal.
           hasPendingBackgroundWork: Effect.gen(function* () {
             if (nativeTurnAcceptances.size > 0) return true;
@@ -9484,6 +9583,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   }
                   return updated;
                 });
+                for (const target of interruptTargets) {
+                  yield* syncBackgroundWait(target.context.providerThread);
+                }
               });
 
               const finalizeRemainingInterruptLineage = Effect.gen(function* () {
@@ -9672,6 +9774,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                         updated.delete(context.nativeTurnId);
                         return updated;
                       });
+                      yield* syncBackgroundWait(context.providerThread);
                       yield* clearImageWork(context);
                       yield* releaseSettledTurnIfIdle(context.nativeTurnId);
                     }

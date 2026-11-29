@@ -252,7 +252,7 @@ export interface OrchestratorMcpServiceShape {
   ) => Effect.Effect<OrchestratorMcpThreadReadResult, OrchestratorMcpFailure>;
   readonly sendToThread: (
     scope: McpInvocationScope,
-    input: OrchestratorMcpThreadSendInput,
+    input: OrchestratorMcpThreadSendInput & { readonly alias?: string },
   ) => Effect.Effect<OrchestratorMcpThreadSendResult, OrchestratorMcpFailure>;
   readonly waitForThread: (
     scope: McpInvocationScope,
@@ -923,7 +923,10 @@ function stablePart(value: string): string {
   return encodeURIComponent(value);
 }
 
-function stableCommandId(input: {
+export const threadSendOperation = (alias?: string) =>
+  alias === undefined ? "thread-send" : `thread-send:${alias}`;
+
+export function stableCommandId(input: {
   readonly scope: McpInvocationScope;
   readonly requestKey: string;
   readonly operation: string;
@@ -3063,9 +3066,14 @@ const make = Effect.gen(function* () {
       if (accepted !== null)
         return yield* summarizeScheduledTask(scope, { parent, limits }, accepted);
       const project = yield* requireProject(projectId);
+      if (input.bindToAlias != null && input.bindToCurrentThread !== undefined) {
+        return yield* failure("invalid_request", "Choose bindToAlias or bindToCurrentThread.");
+      }
       const bindToCurrentThread =
-        input.bindToCurrentThread ??
-        (!familyAlias && parent !== undefined && parent.thread.projectId === projectId);
+        input.bindToAlias === undefined &&
+        (input.bindToCurrentThread ??
+          (!familyAlias && parent !== undefined && parent.thread.projectId === projectId));
+      const hasBinding = input.bindToAlias != null || bindToCurrentThread;
       if (bindToCurrentThread && (parent === undefined || parent.thread.projectId !== projectId)) {
         return yield* failure(
           "invalid_request",
@@ -3074,8 +3082,7 @@ const make = Effect.gen(function* () {
             : "bindToCurrentThread binds to this thread, which belongs to a different project.",
         );
       }
-      if (bindToCurrentThread && familyAlias)
-        return yield* FamilyAliases.boundScheduledFamilyAliasFailure();
+      if (hasBinding && familyAlias) return yield* FamilyAliases.boundScheduledFamilyAliasFailure();
       const modelSelection = yield* scheduledTaskModel(
         projectId,
         parent?.thread.modelSelection ??
@@ -3094,13 +3101,14 @@ const make = Effect.gen(function* () {
         enabled: input.enabled ?? true,
         schedule: input.schedule,
         projectId,
-        threadId: bindToCurrentThread && parent !== undefined ? parent.thread.id : null,
-        threadMode: input.freshSession
-          ? "fresh_session"
-          : bindToCurrentThread
-            ? "continue"
-            : "new_thread",
-        workspaceStrategy: yield* scheduledTaskWorkspaceStrategy(bindToCurrentThread, projectId),
+        threadId:
+          input.bindToAlias != null
+            ? ThreadId.make(input.bindToAlias)
+            : bindToCurrentThread && parent !== undefined
+              ? parent.thread.id
+              : null,
+        threadMode: input.freshSession ? "fresh_session" : hasBinding ? "continue" : "new_thread",
+        workspaceStrategy: yield* scheduledTaskWorkspaceStrategy(hasBinding, projectId),
         modelSelection,
         ...FamilyAliases.scheduledTaskFollowLatestModel(input.followLatestModel, familyAlias),
         runtimeMode: limits.runtimeMode,
@@ -3174,7 +3182,7 @@ const make = Effect.gen(function* () {
         // A save keeps a bound thread unless the task goes back to new threads, so this pair
         // would leave runs in the old thread.
         if (
-          input.bindToCurrentThread === false &&
+          (input.bindToCurrentThread === false || input.bindToAlias === null) &&
           input.freshSession === true &&
           existing.threadId !== null
         ) {
@@ -3183,9 +3191,16 @@ const make = Effect.gen(function* () {
             "To move this task to a new thread with fresh sessions, first unbind it with bindToCurrentThread: false, then set freshSession: true in a second call.",
           );
         }
-        const threadId =
-          input.bindToCurrentThread === undefined
-            ? existing.threadId
+        if (input.bindToAlias !== undefined && input.bindToCurrentThread !== undefined) {
+          return yield* failure("invalid_request", "Choose bindToAlias or bindToCurrentThread.");
+        }
+        const bindingUnchanged =
+          input.bindToAlias === undefined && input.bindToCurrentThread === undefined;
+        const unbind = input.bindToAlias === null || input.bindToCurrentThread === false;
+        const threadId = bindingUnchanged
+          ? existing.threadId
+          : input.bindToAlias != null
+            ? ThreadId.make(input.bindToAlias)
             : input.bindToCurrentThread && parent !== undefined
               ? parent.thread.id
               : null;
@@ -3207,16 +3222,15 @@ const make = Effect.gen(function* () {
           schedule: input.schedule ?? existing.schedule,
           projectId: existing.projectId,
           threadId,
+          ...(input.bindToAlias === null ? { unbindThread: true } : {}),
           threadMode:
-            input.freshSession === undefined && input.bindToCurrentThread === undefined
+            input.freshSession === undefined && bindingUnchanged
               ? scheduledTaskThreadMode(existing)
               : (input.freshSession ??
-                  (input.bindToCurrentThread !== false &&
-                    scheduledTaskThreadMode(existing) === "fresh_session"))
+                  (!unbind && scheduledTaskThreadMode(existing) === "fresh_session"))
                 ? "fresh_session"
                 : threadId === null &&
-                    (input.bindToCurrentThread === false ||
-                      scheduledTaskThreadMode(existing) === "new_thread")
+                    (unbind || scheduledTaskThreadMode(existing) === "new_thread")
                   ? "new_thread"
                   : "continue",
           workspaceStrategy,
@@ -3726,29 +3740,33 @@ const make = Effect.gen(function* () {
       const parentTask = (yield* loadTasks(scope.thread.threadId, [input.taskId])).find(
         (task) => task.id === input.taskId && task.origin === "app_owned",
       );
-      const disposeCompletionDelivery =
-        parentTask?.completionDelivery?.state === "disposed"
-          ? Effect.void
-          : threadManagement
-              .dispatch({
-                type: "delegated_task.completion-delivery.dispose",
-                commandId: stableCommandId({
-                  scope,
-                  requestKey: key,
-                  operation: "cancel-task-completion-delivery",
-                }),
-                parentThreadId: scope.thread.threadId,
-                taskId: input.taskId,
-              })
-              .pipe(
-                Effect.asVoid,
-                Effect.mapError((error) =>
-                  failure(
-                    "orchestration_error",
-                    `Unable to dispose delegated task ${input.taskId} completion delivery: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
-                  ),
-                ),
-              );
+      const disposeCompletionDelivery = Effect.gen(function* () {
+        // The child can finish successfully before Stop takes its lock. The orchestrator
+        // has already pruned that child's stale reports, so leave a successful result alone.
+        const [latest] = yield* loadTasks(scope.thread.threadId, [input.taskId]);
+        if (latest?.status === "completed" || latest?.completionDelivery?.state === "disposed")
+          return;
+        yield* threadManagement
+          .dispatch({
+            type: "delegated_task.completion-delivery.dispose",
+            commandId: stableCommandId({
+              scope,
+              requestKey: key,
+              operation: "cancel-task-completion-delivery",
+            }),
+            parentThreadId: scope.thread.threadId,
+            taskId: input.taskId,
+          })
+          .pipe(
+            Effect.asVoid,
+            Effect.mapError((error) =>
+              failure(
+                "orchestration_error",
+                `Unable to dispose delegated task ${input.taskId} completion delivery: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+              ),
+            ),
+          );
+      });
       const stopChild = Effect.gen(function* () {
         const commandId = stableCommandId({ scope, requestKey: key, operation: "cancel-task" });
         const reason = agentStopReason(input.reason);
@@ -4415,19 +4433,17 @@ const make = Effect.gen(function* () {
 
       const mode = input.mode ?? "auto";
       const key = yield* requestKey(input.clientRequestId);
+      const operation = threadSendOperation(input.alias);
+      const commandId = stableCommandId({ scope, requestKey: key, operation });
       const messageId = stableOperationMessageId({
         scope,
         requestKey: key,
-        operation: "thread-send",
+        operation,
       });
       const result = yield* threadManagement
         .sendToThread({
           projectId: target.thread.projectId,
-          commandId: stableCommandId({
-            scope,
-            requestKey: key,
-            operation: "thread-send",
-          }),
+          commandId,
           threadId: input.threadId,
           ...(parent === undefined ? {} : { senderThreadId: parent.thread.id }),
           // A linked environment's agent has no thread here; the link names it.
@@ -4454,7 +4470,15 @@ const make = Effect.gen(function* () {
                 ),
           ),
         );
+      if (input.alias !== undefined) {
+        yield* Effect.logInfo("Thread alias dispatched", {
+          alias: input.alias,
+          threadId: input.threadId,
+          commandId,
+        });
+      }
       return {
+        ...(input.alias === undefined ? {} : { alias: input.alias }),
         threadId: input.threadId,
         link: threadLinkFor(scope, input.threadId, target.thread.title),
         messageId,

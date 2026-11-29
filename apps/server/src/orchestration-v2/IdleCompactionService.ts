@@ -47,6 +47,8 @@ import {
   isPendingMessageUserInput,
   lastStartedOrPendingRun,
 } from "./IdleCompaction.ts";
+import { exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
+import { isThreadAlias, threadForBinding } from "./ThreadAlias.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import {
   makePrepareRestart,
@@ -261,7 +263,14 @@ export const make = Effect.gen(function* () {
 
       const tasks = options?.tasks ?? (yield* scheduledTasks.list()).tasks;
       const wakes = tasks.filter(
-        (task) => task.threadId === threadId && task.enabled && task.blockedByPolicy === undefined,
+        (task) =>
+          task.enabled &&
+          task.blockedByPolicy === undefined &&
+          threadForBinding(current.threadAliases, task.threadId) === threadId &&
+          (task.threadId === null ||
+            !isThreadAlias(task.threadId) ||
+            (task.projectId === records.thread.projectId &&
+              exceededDispatchModeLimit(task, records.thread) === undefined)),
       );
       const window = idleCompactionWindow(records, nowMs, {
         compactSnoozed,
@@ -455,16 +464,31 @@ export const make = Effect.gen(function* () {
     );
     // Removing or retargeting a task can make its former thread eligible, so recheck both lists.
     let boundThreadIds = new Set<ThreadId>();
+    let taskBindings: ReadonlyArray<ThreadId> = [];
+    const recheckBindings = (
+      aliases: ServerSettings["threadAliases"],
+      emittedTargets: ReadonlyArray<ThreadId> = [],
+    ) => {
+      const previous = boundThreadIds;
+      boundThreadIds = new Set(
+        taskBindings.flatMap((binding) => {
+          const target = threadForBinding(aliases, binding);
+          return target === null ? [] : [target];
+        }),
+      );
+      return Effect.forEach(new Set([...previous, ...boundThreadIds, ...emittedTargets]), recheck, {
+        discard: true,
+      });
+    };
     yield* forkParked(
-      Stream.runForEach(scheduledTasks.subscribeList(), ({ tasks }) => {
-        const previous = boundThreadIds;
-        boundThreadIds = new Set(
-          tasks.flatMap((task) => (task.threadId === null ? [] : [task.threadId])),
-        );
-        return Effect.forEach(new Set([...previous, ...boundThreadIds]), recheck, {
-          discard: true,
-        });
-      }).pipe(
+      Stream.runForEach(
+        scheduledTasks.subscribeList(),
+        Effect.fnUntraced(function* ({ tasks }) {
+          const { threadAliases } = yield* settings.getSettings;
+          taskBindings = tasks.flatMap(({ threadId }) => (threadId === null ? [] : [threadId]));
+          yield* recheckBindings(threadAliases);
+        }),
+      ).pipe(
         Effect.catch((cause) =>
           Effect.logWarning("idle compaction lost scheduled task updates; resubscribing", {
             cause,
@@ -472,6 +496,12 @@ export const make = Effect.gen(function* () {
         ),
         Effect.andThen(Effect.sleep(Duration.minutes(1))),
         Effect.forever,
+      ),
+    );
+    yield* forkParked(
+      Stream.runForEach(settings.streamChanges, ({ threadAliases }) =>
+        // Recheck transient targets even if the active alias map advanced or the task list moved.
+        recheckBindings(threadAliases, Object.values(threadAliases)),
       ),
     );
   });

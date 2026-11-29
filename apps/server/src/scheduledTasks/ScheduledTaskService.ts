@@ -58,6 +58,12 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { OrchestratorDispatchError } from "../orchestration-v2/Orchestrator.ts";
+import {
+  DispatchModeLimit,
+  exceededDispatchModeLimit,
+  type DispatchModes,
+} from "../orchestration-v2/DispatchModeLimit.ts";
+import { isThreadAlias, resolveThreadAlias } from "../orchestration-v2/ThreadAlias.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -1055,17 +1061,47 @@ export const layer = Layer.effect(
         ) {
           return { task: active, threadId: null, dispatchFailed: false };
         }
+        const fireKey =
+          webhook === undefined
+            ? `${active.id}:${DateTime.toEpochMillis(startedAt)}:${trigger}`
+            : `${active.id}:webhook:${webhook.deliveryId}`;
+        const commandId = CommandId.make(`scheduled-task:${fireKey}`);
+        const alias =
+          active.threadId !== null && isThreadAlias(active.threadId) ? active.threadId : null;
+        const aliasDelivery =
+          alias === null
+            ? null
+            : yield* Effect.exit(
+                resolveThreadAlias(
+                  alias,
+                  threadManagement.acceptedThreadForCommand(commandId).pipe(
+                    Effect.filterOrElse(
+                      (threadId) => threadId !== null,
+                      () =>
+                        threadManagement.acceptedThreadForCommand(
+                          CommandId.make(`${commandId}:compact`),
+                        ),
+                    ),
+                  ),
+                ).pipe(
+                  Effect.mapError((cause) => taskError(cause.message, { taskId: active.id })),
+                  Effect.tap((target) =>
+                    requireDestinationThread(target, active.projectId, active.id, active),
+                  ),
+                ),
+              );
+        const boundThreadId =
+          aliasDelivery === null
+            ? active.threadId
+            : Exit.isSuccess(aliasDelivery)
+              ? aliasDelivery.value
+              : null;
         // A thread that stays busy would otherwise collect one copy of the
         // prompt per interval. A failed read falls through to the normal send.
-        if (
-          trigger === "scheduled" &&
-          active.schedule.type !== "once" &&
-          active.threadId !== null
-        ) {
-          const occurrence = yield* queuedOccurrence(
-            active.id,
-            ThreadId.make(active.threadId),
-          ).pipe(Effect.orElseSucceed(() => null));
+        if (trigger === "scheduled" && active.schedule.type !== "once" && boundThreadId !== null) {
+          const occurrence = yield* queuedOccurrence(active.id, ThreadId.make(boundThreadId)).pipe(
+            Effect.orElseSucceed(() => null),
+          );
           if (occurrence !== null) {
             yield* rescheduleMissedRun(
               active,
@@ -1227,9 +1263,9 @@ export const layer = Layer.effect(
           active.followLatestModel &&
           scriptFailure === null &&
           scriptModel === null &&
-          active.threadId !== null
+          boundThreadId !== null
             ? (yield* threadManagement
-                .getThreadShell(ThreadId.make(active.threadId))
+                .getThreadShell(ThreadId.make(boundThreadId))
                 .pipe(Effect.orElseSucceed(() => null)))?.modelSelection
             : undefined;
         const boundFollowed =
@@ -1255,11 +1291,6 @@ export const layer = Layer.effect(
 
         yield* notifyChanged;
 
-        const fireKey =
-          webhook === undefined
-            ? `${active.id}:${DateTime.toEpochMillis(startedAt)}:${trigger}`
-            : `${active.id}:webhook:${webhook.deliveryId}`;
-        const commandId = CommandId.make(`scheduled-task:${fireKey}`);
         const messageId = MessageId.make(`scheduled-task-message:${fireKey}`);
         const prompt = evaluation?.decision?.prompt ?? webhook?.prompt ?? active.prompt;
         const threadMode = scheduledTaskThreadMode(active);
@@ -1296,8 +1327,8 @@ export const layer = Layer.effect(
           projectId: ProjectId,
           retries: number,
         ): ReturnType<typeof threadManagement.sendToThread> => {
-          const send = (text: string, suffix: string) =>
-            threadManagement.sendToThread({
+          const send = (text: string, suffix: string) => {
+            const sendMessage = threadManagement.sendToThread({
               projectId,
               commandId: CommandId.make(`${commandId}${suffix}`),
               threadId,
@@ -1311,6 +1342,10 @@ export const layer = Layer.effect(
               createdBy: active.createdBy,
               creationSource: active.creationSource,
             });
+            return alias === null
+              ? sendMessage
+              : sendMessage.pipe(Effect.provideService(DispatchModeLimit, active));
+          };
           // Its own queued turn rather than a prerequisite: a compaction that does nothing
           // ("Not enough messages") must not hold the prompt and every later occurrence.
           const compact = compactFirst
@@ -1340,40 +1375,44 @@ export const layer = Layer.effect(
         const result =
           scriptFailure !== null
             ? Exit.fail(taskError(scriptFailure, { taskId: active.id }))
-            : active.threadId === null
-              ? yield* Effect.exit(
-                  threadLaunch
-                    .launch({
-                      commandId,
-                      projectId: active.projectId,
-                      title: active.title,
-                      modelSelection: scriptModel ?? followed,
-                      runtimeMode: active.runtimeMode,
-                      interactionMode: active.interactionMode,
-                      workspaceStrategy: active.workspaceStrategy,
-                      initialMessage: {
-                        messageId,
-                        scheduledTaskId: active.id,
-                        text: prompt,
-                        attachments: [],
-                      },
-                      createdBy: active.createdBy,
-                      creationSource: active.creationSource,
-                    })
-                    .pipe(
-                      Effect.map((launched) => launched.threadId),
-                      Effect.tap((threadId) =>
-                        threadMode === "new_thread"
-                          ? Effect.void
-                          : bindThread(active, threadId, followed),
+            : aliasDelivery !== null && Exit.isFailure(aliasDelivery)
+              ? aliasDelivery
+              : boundThreadId === null
+                ? yield* Effect.exit(
+                    threadLaunch
+                      .launch({
+                        commandId,
+                        projectId: active.projectId,
+                        title: active.title,
+                        modelSelection: scriptModel ?? followed,
+                        runtimeMode: active.runtimeMode,
+                        interactionMode: active.interactionMode,
+                        workspaceStrategy: active.workspaceStrategy,
+                        initialMessage: {
+                          messageId,
+                          scheduledTaskId: active.id,
+                          text: prompt,
+                          attachments: [],
+                        },
+                        createdBy: active.createdBy,
+                        creationSource: active.creationSource,
+                      })
+                      .pipe(
+                        Effect.map((launched) => launched.threadId),
+                        Effect.tap((threadId) =>
+                          threadMode === "new_thread"
+                            ? Effect.void
+                            : bindThread(active, threadId, followed),
+                        ),
                       ),
-                    ),
-                )
-              : yield* Effect.exit(
-                  sendBound(ThreadId.make(active.threadId), active.projectId, 2).pipe(
-                    Effect.as(ThreadId.make(active.threadId)),
-                  ),
-                );
+                  )
+                : yield* Effect.exit(
+                    sendBound(
+                      ThreadId.make(boundThreadId),
+                      active.projectId,
+                      alias === null ? 2 : 0,
+                    ).pipe(Effect.as(ThreadId.make(boundThreadId))),
+                  );
 
         const runSucceeded = result._tag === "Success";
         if (webhook !== undefined && runSucceeded) yield* Ref.set(webhook.dispatched, true);
@@ -1381,6 +1420,14 @@ export const layer = Layer.effect(
         const lastRunStatus = runSucceeded ? ("succeeded" as const) : ("failed" as const);
         const lastRunError = runSucceeded ? null : dispatchErrorMessage(result.cause);
         const threadId = runSucceeded ? result.value : null;
+        if (alias !== null && threadId !== null) {
+          yield* Effect.logInfo("Scheduled thread alias dispatched", {
+            alias,
+            threadId,
+            commandId,
+            taskId: active.id,
+          });
+        }
         // One transaction, so an edit cannot land between reading the schedule and
         // writing the next run computed from it. The origin is read first: it reads
         // files, and the transaction holds SQLite's writer lock.
@@ -1662,7 +1709,12 @@ export const layer = Layer.effect(
       );
 
     const requireDestinationThread = Effect.fn("ScheduledTaskService.requireDestinationThread")(
-      function* (threadId: ThreadId, projectId: ProjectId, taskId: ScheduledTaskId) {
+      function* (
+        threadId: ThreadId,
+        projectId: ProjectId,
+        taskId: ScheduledTaskId,
+        limits?: DispatchModes,
+      ) {
         const thread = yield* threadManagement
           .getThreadShell(threadId)
           .pipe(
@@ -1681,6 +1733,11 @@ export const layer = Layer.effect(
         }
         if (thread.projectId !== projectId) {
           return yield* taskError("That thread belongs to a different project.", { taskId });
+        }
+        if (limits !== undefined && exceededDispatchModeLimit(limits, thread) !== undefined) {
+          return yield* taskError("The alias target runs in a mode above this task's limits.", {
+            taskId,
+          });
         }
       },
     );
@@ -1743,7 +1800,14 @@ export const layer = Layer.effect(
         });
       // An unchanged destination is not rechecked, so a task on an archived thread stays editable.
       if (threadId !== null && threadId !== existingTask?.threadId) {
-        yield* requireDestinationThread(threadId, input.projectId, id);
+        if (isThreadAlias(threadId)) {
+          const target = yield* resolveThreadAlias(threadId).pipe(
+            Effect.mapError((cause) => taskError(cause.message, { taskId: id })),
+          );
+          yield* requireDestinationThread(target, input.projectId, id, input);
+        } else {
+          yield* requireDestinationThread(threadId, input.projectId, id);
+        }
       }
       // Refused on save rather than at run time; a disabled task can still be saved, so one
       // stored above the ceiling can be turned off before its mode is lowered. A task bound to a

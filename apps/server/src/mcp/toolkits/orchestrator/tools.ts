@@ -53,6 +53,8 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
 import * as ThreadMetadataMcpService from "../../ThreadMetadataMcpService.ts";
 
+import { ServerSettingsService } from "../../../serverSettings.ts";
+
 const dependencies = [
   McpInvocationContext.McpInvocationContext,
   ThreadManagementService.ThreadManagementService,
@@ -67,7 +69,11 @@ const linkingDependencies = [
   PeerLinks.PeerLinks,
 ];
 /** A send there may record a follow-up to a remote task. */
-const sendDependencies = [...dependencies, RemoteDelegation.RemoteDelegation];
+const sendDependencies = [
+  ...dependencies,
+  RemoteDelegation.RemoteDelegation,
+  ServerSettingsService,
+];
 const threadMetadataDependencies = [
   McpInvocationContext.McpInvocationContext,
   ThreadManagementService.ThreadManagementService,
@@ -161,7 +167,7 @@ const WorkflowStopTool = Tool.make("t3_workflow_stop", {
 
 const BackgroundWaitTool = Tool.make("t3_background_wait", {
   description:
-    "Keep this thread in Working while background work runs. Pass its task ID once started. Not for work left running (dev server, watcher). `waiting=false` clears. Doesn't stop tasks.",
+    "Keep this thread in Working while background work runs. Pass its task ID once started (Codex: the command's session ID). Not for work left running (dev server, watcher). `waiting=false` clears. Doesn't stop tasks.",
   parameters: Schema.Struct({
     taskIds: Schema.Array(TrimmedNonEmptyString).check(
       Schema.isMinLength(1),
@@ -299,7 +305,7 @@ const ThreadUpdateTool = Tool.make("t3_thread_update", {
 
 const ThreadSendTool = Tool.make("t3_thread_send", {
   description:
-    "Send a message to any thread. `contextPolicy:'compact'` compacts Claude or Codex before delivery; another thread must be idle, your own thread compacts after your turn. Large cold Claude conversations require a context policy: compact or keep (retains full history). The target cannot run with broader modes than yours. `mode:'auto'` starts an idle thread, steers a running turn, or queues. Claude reads steers between steps. At tool boundary keeps them in T3 until the tools finish or a new turn starts. `queue`: new turn. `steer`: mid-turn update. For `delivery:'queued'`, `deliveryNote` distinguishes a pending update eligible for a tool boundary from a message queued for a later turn. Neither confirms the message was read. `restart`: interrupt and restart. A send to a finished child thread starts a fresh task and returns its `taskId`. In your reply, name it as its `link` verbatim.",
+    "Send a message to a thread by id or a configured @alias. `contextPolicy:'compact'` compacts Claude or Codex before delivery; another thread must be idle, your own thread compacts after your turn. Large cold Claude conversations require a context policy: compact or keep (retains full history). The target cannot run with broader modes than yours. `mode:'auto'` starts an idle thread, steers a running turn, or queues. Claude reads steers between steps. At tool boundary keeps them in T3 until the tools finish or a new turn starts. `queue`: new turn. `steer`: mid-turn update. For `delivery:'queued'`, `deliveryNote` distinguishes a pending update eligible for a tool boundary from a message queued for a later turn. Neither confirms the message was read. `restart`: interrupt and restart. A send to a finished child thread starts a fresh task and returns its `taskId`. In your reply, name it as its `link` verbatim.",
   parameters: OrchestratorMcpThreadSendInput,
   success: OrchestratorMcpThreadSendResult,
   failure: OrchestratorMcpFailure,
