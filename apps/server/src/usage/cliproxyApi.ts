@@ -308,6 +308,39 @@ const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeApiResponse = Schema.decodeUnknownEffect(ApiResponse);
 const decodeCreditList = Schema.decodeUnknownEffect(Schema.fromJsonString(CreditList));
 const decodeClaudeUsage = Schema.decodeUnknownEffect(Schema.fromJsonString(ClaudeUsage));
+// Fork: the OAuth profile names the account's plan, which idle compaction weighs its costs by.
+const ClaudeProfile = Schema.Struct({
+  organization: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        organization_type: Schema.optional(Schema.NullOr(Schema.String)),
+        rate_limit_tier: Schema.optional(Schema.NullOr(Schema.String)),
+      }),
+    ),
+  ),
+});
+const decodeClaudeProfile = Schema.decodeUnknownEffect(Schema.fromJsonString(ClaudeProfile));
+const CLAUDE_PLAN_NAMES: Record<string, string> = {
+  claude_pro: "Claude Pro",
+  claude_max: "Claude Max",
+  claude_team: "Claude Team",
+  claude_enterprise: "Claude Enterprise",
+};
+const CLAUDE_MAX_TIERS: Record<string, string> = {
+  default_claude_max_5x: "5x",
+  default_claude_max_20x: "20x",
+};
+/** "Claude Max 5x" from a profile; the generic name when the profile is unreadable or unknown. */
+const claudePlanName = (profile: typeof ClaudeProfile.Type | undefined) => {
+  const organization = profile?.organization;
+  const plan = CLAUDE_PLAN_NAMES[organization?.organization_type ?? ""];
+  if (plan === undefined) return "Claude Subscription";
+  const tier =
+    organization?.organization_type === "claude_max"
+      ? CLAUDE_MAX_TIERS[organization.rate_limit_tier ?? ""]
+      : undefined;
+  return tier === undefined ? plan : `${plan} ${tier}`;
+};
 const decodeCodexUsage = Schema.decodeUnknownEffect(Schema.fromJsonString(CodexUsage));
 const decodeGrokUsage = Schema.decodeUnknownEffect(Schema.fromJsonString(GrokUsageResponse));
 const encodeAliasInput = Schema.encodeEffect(
@@ -505,8 +538,19 @@ const HUB_PROVIDERS = new Map<string, HubProvider>([
         "User-Agent": "claude-code/2.1.273",
       }),
       read: Effect.fnUntraced(function* ({ account, call, checkedAt }) {
-        const usage = yield* decodeClaudeUsage(
-          yield* call("https://api.anthropic.com/api/oauth/usage"),
+        const [usage, profile] = yield* Effect.all(
+          [
+            call("https://api.anthropic.com/api/oauth/usage").pipe(
+              Effect.flatMap(decodeClaudeUsage),
+            ),
+            // The plan is a label: a slow or failed profile read must not cost the quota reading.
+            call("https://api.anthropic.com/api/oauth/profile").pipe(
+              Effect.flatMap(decodeClaudeProfile),
+              Effect.timeout("3 seconds"),
+              Effect.option,
+            ),
+          ],
+          { concurrency: "unbounded" },
         );
         const model_scoped = (usage.limits ?? []).flatMap((limit) =>
           limit.kind === "weekly_scoped" && limit.scope?.model && typeof limit.percent === "number"
@@ -528,7 +572,7 @@ const HUB_PROVIDERS = new Map<string, HubProvider>([
         };
         return {
           ...listedIdentity(account),
-          plan: "Claude Subscription",
+          plan: claudePlanName(Option.getOrUndefined(profile)),
           usageLimits: claudeUsageResponseToLimits({
             checkedAt,
             response: { rate_limits_available: true, rate_limits: rateLimits },

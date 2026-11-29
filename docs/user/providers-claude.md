@@ -81,17 +81,17 @@ Before the cache expires, how large a thread must be depends on how likely you a
 to come back to it. Each group has its own switch and minimum context size. Left
 empty, the minimum is the size from which compacting saves weekly usage on the
 plan of the account the thread's cache is on (Pro when T3 Code cannot tell); the
-field shows it, such as "Auto: 128k (Max 268k)". Type a number to fix it, or clear
+field shows it, such as "Auto: 168k (Max 308k)". Type a number to fix it, or clear
 the field to go back to the computed one.
 
-- **Compact waiting threads** (about 91,000 tokens on Pro) covers threads something will wake:
+- **Compact waiting threads** (about 130,000 tokens on Pro) covers threads something will wake:
   a watched pull request or issue, awaited subagents or background work, or a
   scheduled task targeting the thread, including enabled webhooks. It also covers
   threads waiting on a machine link, a question you can answer in a new message, a
   guest message, or approval to implement a proposed plan. This holds even when
   the thread is settled.
-- **Compact open threads** (about 128,000 tokens on Pro) covers other unsettled threads.
-- **Compact settled threads** (about 619,000 tokens on Pro) covers settled threads. It is off
+- **Compact open threads** (about 168,000 tokens on Pro) covers other unsettled threads.
+- **Compact settled threads** (about 667,000 tokens on Pro) covers settled threads. It is off
   by default; turn it on if you often reopen settled threads. Compacting one keeps
   it settled.
 

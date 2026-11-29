@@ -25,6 +25,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
@@ -106,6 +107,8 @@ export const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const settings = yield* ServerSettingsService.ServerSettingsService;
+  // Fork: provided by server.ts beside the other ThreadAccounts users; tests get its default (Pro).
+  const accounts = yield* ThreadAccountService.ThreadAccounts;
   const scheduledTasks = yield* ScheduledTaskService;
   // A null clock keeps a blocked candidate subscribed until its pending work changes.
   const codexClocks = new Map<
@@ -133,13 +136,13 @@ export const make = Effect.gen(function* () {
     );
 
   // Fork: compaction pays differently per plan, so the account the thread's cache is on decides.
-  // An account the router does not report, or a native one, counts as Pro.
+  // An account the router does not report, a native one, or a router slower than 3 s counts as
+  // Pro, so the read cannot use up the cache window it decides for. The read runs detached: the
+  // timeout ends only this wait, not a router pick that account previews share.
   const costPlanOf = Effect.fn("IdleCompactionService.costPlanOf")(
     function* (threadId: ThreadId, modelSelection: ModelSelection) {
-      const accounts = yield* ThreadAccountService.ThreadAccounts;
-      const state = yield* accounts.state({ threadId, modelSelection });
-      const alias = state?.owner ?? state?.next ?? null;
-      const account = state?.accounts.find((candidate) => candidate.routerAlias === alias);
+      const read = yield* Effect.forkDetach(accounts.cacheAccount({ threadId, modelSelection }));
+      const account = yield* Fiber.join(read).pipe(Effect.timeout("3 seconds"));
       return idleCompactionCostPlanOf(account?.plan);
     },
     Effect.orElseSucceed((): IdleCompactionCostPlan => "pro"),
@@ -280,8 +283,11 @@ export const make = Effect.gen(function* () {
         costPlanOf(threadId, records.thread.modelSelection),
       );
       if (!compacts) return skip("not_eligible");
+      // The plan read above can take seconds; a window that closed meanwhile has no cache to use.
+      const decidedMs = DateTime.toEpochMillis(yield* DateTime.now);
+      if (decidedMs >= window.endMs) return skip("outside_window");
 
-      if (nowMs >= window.startMs) {
+      if (decidedMs >= window.startMs) {
         return { kind: "dispatch" as const, runId, endMs: window.endMs };
       }
       if (options?.horizonMs !== undefined) {
@@ -289,7 +295,7 @@ export const make = Effect.gen(function* () {
           ? { kind: "dispatch" as const, runId, endMs: window.endMs }
           : skip("outside_window");
       }
-      return { kind: "sleep" as const, runId, sleepMs: window.startMs - nowMs };
+      return { kind: "sleep" as const, runId, sleepMs: window.startMs - decidedMs };
     }
   });
 

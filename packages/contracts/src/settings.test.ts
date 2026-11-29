@@ -316,17 +316,18 @@ describe("resolveIdleCompaction", () => {
     });
     // Break-even sizes from the 2026-11-29 fit: output costs Max relatively more, so it waits longer.
     expect(idleCompactionTiersOf(settings)).toEqual({
-      waiting: { enabled: true, minTokens: 91_000 },
-      open: { enabled: false, minTokens: 128_000 },
+      waiting: { enabled: true, minTokens: 130_000 },
+      open: { enabled: false, minTokens: 168_000 },
       settled: { enabled: false, minTokens: 700_000 },
     });
-    expect(idleCompactionTiersOf(settings, "max").open.minTokens).toBe(268_000);
+    expect(idleCompactionTiersOf(settings, "max").open.minTokens).toBe(308_000);
     // Refitted rates in settings.json replace the defaults.
     const refitted = decodeServerSettings({
       idleCompactionCosts: { plans: { pro: { cacheWrite: 4, cacheRead: 0.04, output: 10 } } },
     });
-    expect(idleCompactionTiersOf(refitted).open.minTokens).toBe(82_000);
-    expect(idleCompactionCostPlanOf("Max 5x")).toBe("max");
+    expect(idleCompactionTiersOf(refitted).open.minTokens).toBe(121_000);
+    expect(idleCompactionCostPlanOf("Claude Max 5x")).toBe("max");
+    expect(idleCompactionCostPlanOf("Claude Subscription")).toBe("pro");
     expect(idleCompactionCostPlanOf(undefined)).toBe("pro");
     expect(DEFAULT_SERVER_SETTINGS.idleCompactionWaiting).toEqual(
       DEFAULT_IDLE_COMPACTION_TIERS.waiting,

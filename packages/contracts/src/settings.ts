@@ -919,10 +919,9 @@ export const IdleCompactionCosts = Schema.Struct({
 export type IdleCompactionCosts = typeof IdleCompactionCosts.Type;
 
 /**
- * Plan rates: the per-account medians of the fit on 2026-11-29 (3 Pro accounts, 1 Max 5x). The
- * open rate is the measured ~50% human return to unsettled threads idle past an hour at 150K and
- * up; waiting threads have something that wakes them; settled returns were near 10%. The summary
- * and compacted sizes are estimates.
+ * The 2026-11-29 fit's per-account medians (3 Pro, 1 Max 5x). Return rates: open ~50% measured,
+ * settled ~10%, waiting threads have a wake. Compacted size: the 62K median context after a
+ * Claude compaction plus ~6.5K read back (compaction-threshold study, 2026-11-26).
  */
 const DEFAULT_IDLE_COMPACTION_COSTS = {
   plans: {
@@ -930,7 +929,7 @@ const DEFAULT_IDLE_COMPACTION_COSTS = {
     max: { cacheWrite: 0.348, cacheRead: 0.00765, output: 3.93 },
   },
   summaryTokens: 10_000,
-  compactedContextTokens: 30_000,
+  compactedContextTokens: 68_000,
   returnRates: { waiting: 0.8, open: 0.5, settled: 0.1 },
 } as const;
 
@@ -957,9 +956,12 @@ function idleCompactionBreakEvenTokens(
   return Math.ceil(tokens / 1_000) * 1_000;
 }
 
-/** The plan whose rates apply to an account plan name, such as "Max 5x"; unknown counts as Pro. */
+/**
+ * The plan whose rates apply to an account plan name, such as "Claude Max 5x" or the native
+ * "Ultra" (Max 20x); unknown counts as Pro.
+ */
 export const idleCompactionCostPlanOf = (plan: string | null | undefined): IdleCompactionCostPlan =>
-  plan?.trim().toLowerCase().startsWith("max") === true ? "max" : "pro";
+  plan !== null && plan !== undefined && /\b(max|ultra)\b/i.test(plan) ? "max" : "pro";
 
 const InstanceIdleCompaction = Schema.Literals(
   INSTANCE_IDLE_COMPACTION_MODES.map((mode) => mode.value),

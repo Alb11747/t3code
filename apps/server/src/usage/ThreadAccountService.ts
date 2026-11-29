@@ -247,6 +247,14 @@ export class ThreadAccounts extends Context.Reference<{
   readonly state: (
     input: ThreadAccountStateInput,
   ) => Effect.Effect<ThreadAccountState, ThreadAccountError>;
+  /**
+   * The hub account whose prompt cache the thread's next request reads: a single-account hub's
+   * only account, else the router's owner or next pick. Null off a hub or when the router says
+   * nothing; one router read, which callers bound.
+   */
+  readonly cacheAccount: (
+    input: ThreadAccountStateInput,
+  ) => Effect.Effect<UsageLimitSourceAccount | null, ThreadAccountError>;
   /** Where the thread's next request, or the one after a compaction, would go. */
   readonly preview: (
     input: ThreadAccountPreviewInput,
@@ -290,6 +298,7 @@ export class ThreadAccounts extends Context.Reference<{
 }>("t3/usage/ThreadAccounts", {
   defaultValue: () => ({
     state: () => Effect.succeed(null),
+    cacheAccount: () => Effect.succeed(null),
     preview: () => Effect.succeed(null),
     routing: () => Effect.succeed(null),
     usage: () => Effect.succeed({ agentsCanRedeemResetCredits: false, native: [], hubs: [] }),
@@ -509,6 +518,36 @@ export const make = Effect.gen(function* () {
       steer: alias(routerSteer),
       owner: alias(pick?.owner),
     } as ThreadAccountState;
+  });
+
+  const cacheAccount = Effect.fn("ThreadAccounts.cacheAccount")(function* (
+    input: ThreadAccountStateInput,
+  ) {
+    const provider = (yield* providers.getProviders).find(
+      (candidate) => candidate.instanceId === input.modelSelection.instanceId,
+    );
+    if (!provider || !routerProviderOf(provider.driver)) return null;
+    const source = hubSourceOf(provider, yield* sources.current);
+    if (!source) return null;
+    const accounts = (yield* accountsOf(source)).filter(
+      (account) => account.driver === provider.driver,
+    );
+    // Every request on a single-account hub goes to that account; state() has no target for it.
+    if (accounts.length === 1) return accounts[0]!;
+    const target = yield* resolveTarget(input.modelSelection.instanceId);
+    if (target === null) return null;
+    const session = input.threadId
+      ? yield* sessionOf(input.threadId, input.modelSelection)
+      : undefined;
+    const pick = yield* sharedPick(
+      target,
+      { session, model: input.modelSelection.model },
+      "next",
+      false,
+    );
+    const alias = yield* aliasIn(target);
+    const chosen = alias(pick?.owner) ?? alias(pick?.account);
+    return target.accounts.find((account) => account.routerAlias === chosen) ?? null;
   });
 
   // A pin listed for an older provider thread still names this thread.
@@ -1266,6 +1305,7 @@ export const make = Effect.gen(function* () {
 
   return {
     state: (input: ThreadAccountStateInput) => asThreadAccountError(state(input)),
+    cacheAccount: (input: ThreadAccountStateInput) => asThreadAccountError(cacheAccount(input)),
     preview: (input: ThreadAccountPreviewInput) => asThreadAccountError(preview(input)),
     // Pins, steers and margins change the pick, so the next preview reads the router again.
     set: (input: ThreadAccountSetInput) =>

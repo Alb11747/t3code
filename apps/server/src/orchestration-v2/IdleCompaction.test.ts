@@ -325,11 +325,11 @@ describe("idleCompactionWindow", () => {
             return plan;
           }),
         );
-      // Open threads break even from 128K on Pro and 268K on Max.
+      // Open threads break even from 168K on Pro and 308K on Max.
       expect(yield* compacts(200_000, "pro")).toBe(true);
       expect(yield* compacts(200_000, "max")).toBe(false);
       expect(planReads).toBe(2);
-      expect(yield* compacts(300_000, "max")).toBe(true);
+      expect(yield* compacts(320_000, "max")).toBe(true);
       expect(yield* compacts(100_000, "pro")).toBe(false);
       expect(planReads).toBe(2);
     }),

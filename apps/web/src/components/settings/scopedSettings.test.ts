@@ -258,7 +258,7 @@ describe("scoped settings writes", () => {
     expect(scopedIdleCompactionTier([target()], "settled")).toEqual({
       enabled: false,
       minTokens: undefined,
-      computed: { pro: 619_000, max: 1_486_000 },
+      computed: { pro: 667_000, max: 1_535_000 },
     });
     expect(scopedIdleCompactionTier([on, off], "settled")).toMatchObject({
       enabled: null,
