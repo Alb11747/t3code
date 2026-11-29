@@ -83,9 +83,12 @@ import {
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
-const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
-// Without native resume, a released session comes back as a summary of the thread, so it stays longer.
-const NO_NATIVE_RESUME_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+// Fork: upstream 1d61429c cut this to 2 minutes, which restarted the provider on most
+// messages. An hour matches the 1-hour prompt cache TTL.
+const DEFAULT_IDLE_TIMEOUT_MS = 60 * 60 * 1000;
+// Without native resume, a released session comes back as a summary of the thread, so it stays
+// at least as long (fork: upstream's 30 minutes was longer than its 2-minute default).
+const NO_NATIVE_RESUME_IDLE_TIMEOUT_MS = DEFAULT_IDLE_TIMEOUT_MS;
 const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
 const RELEASE_SCOPE_CLOSE_TIMEOUT_MS = 30 * 1000;
 /**
@@ -1733,6 +1736,11 @@ export const layerWithOptions = (
               }),
             { discard: true },
           );
+          // Fork: logged so a provider restart after an idle gap can be traced to this release.
+          yield* Effect.logInfo("orchestration-v2.driver-session.idle-release", {
+            providerSessionId: input.providerSessionId,
+            idleTimeoutMs: idleTimeoutFor(probedRuntime),
+          });
           // Adapter probes yield; guard busyTurns and idleGeneration atomically when removing the entry.
           yield* releaseEntry({
             providerSessionId: input.providerSessionId,
