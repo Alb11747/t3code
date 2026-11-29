@@ -1,4 +1,6 @@
 import {
+  type IdleCompactionCostPlan,
+  idleCompactionTiersOf,
   CodexSettings,
   isCompactionCommandMessage,
   MessageId,
@@ -98,6 +100,25 @@ export function idleCompactionCompacts<E, R>(
   if (waiting === rest) return Effect.succeed(rest);
   return Effect.map(isWaiting, (isWaitingThread) => (isWaitingThread ? waiting : rest));
 }
+
+/**
+ * Fork: whether the window's thread compacts on its account's plan, whose costs set the tiers'
+ * computed minimums. `costPlan` (a router read) and `isWaiting` run only when they change the outcome.
+ */
+export const idleCompactionCompactsByPlan = Effect.fnUntraced(function* <E, R, E2, R2>(
+  scope: "forced" | "tiers",
+  settings: Parameters<typeof idleCompactionTiersOf>[0],
+  window: Parameters<typeof idleCompactionCompacts>[2],
+  isWaiting: Effect.Effect<boolean, E, R>,
+  costPlan: Effect.Effect<IdleCompactionCostPlan, E2, R2>,
+) {
+  const waiting = yield* Effect.cached(isWaiting);
+  const decide = (plan: IdleCompactionCostPlan) =>
+    idleCompactionCompacts(scope, idleCompactionTiersOf(settings, plan), window, waiting);
+  const onPro = yield* decide("pro");
+  if (onPro === (yield* decide("max"))) return onPro;
+  return (yield* costPlan) === "max" ? !onPro : onPro;
+});
 
 export interface IdleCompactionPolicy {
   readonly compactSnoozed: boolean;

@@ -5,7 +5,7 @@ import {
   DEFAULT_IDLE_COMPACTION_TIERS,
   DEFAULT_SERVER_SETTINGS,
   globalIdleCompaction,
-  idleCompactionTiersOf,
+  storedIdleCompactionTiersOf,
   type ManagedPolicyDocument,
   ModelSelection,
   ProjectId,
@@ -315,7 +315,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       // Fork: compacting before the cache expires is the default.
       assert.equal(settings.idleCompaction, "beforeCacheExpires");
       assert.strictEqual(settings.compactIdleThreads, true);
-      assert.deepEqual(idleCompactionTiersOf(settings), DEFAULT_IDLE_COMPACTION_TIERS);
+      assert.deepEqual(storedIdleCompactionTiersOf(settings), DEFAULT_IDLE_COMPACTION_TIERS);
       assert.deepEqual(settings.idleCompactionSettled, DEFAULT_IDLE_COMPACTION_TIERS.settled);
     }).pipe(Effect.provide(layerServerSettings())),
   );
@@ -343,7 +343,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         enabled: true,
         minTokens: 700_000,
       });
-      yield* service.updateSettings({ idleCompactionSettled: { minTokens: 500_000 } });
+      // A null minimum returns the tier to the computed one.
+      yield* service.updateSettings({ idleCompactionSettled: { minTokens: null } });
       assert.deepEqual((yield* persisted()).idleCompactionSettled, { enabled: true });
 
       yield* service.updateSettings({

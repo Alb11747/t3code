@@ -2,7 +2,10 @@ import {
   CommandId,
   compactSnoozedThreadsOf,
   IDLE_COMPACTION_TEXT,
+  idleCompactionCostPlanOf,
   idleCompactionTiersOf,
+  type IdleCompactionCostPlan,
+  type ModelSelection,
   MessageId,
   pendingGuestMessageCount,
   resolveIdleCompaction,
@@ -30,12 +33,13 @@ import * as Stream from "effect/Stream";
 import { forkParked } from "../serverActivation.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
+import * as ThreadAccountService from "../usage/ThreadAccountService.ts";
 import {
   codexIdleCompactionPolicy,
   codexIdleCompactionWindow,
   compactOnceApplies,
   hasBlockingIdleCompactionWork,
-  idleCompactionCompacts,
+  idleCompactionCompactsByPlan,
   idleCompactionMessageId,
   idleCompactionScope,
   idleCompactionWindow,
@@ -127,6 +131,19 @@ export const make = Effect.gen(function* () {
       selected.compactBeforeCacheExpires,
       compactOnce,
     );
+
+  // Fork: compaction pays differently per plan, so the account the thread's cache is on decides.
+  // An account the router does not report, or a native one, counts as Pro.
+  const costPlanOf = Effect.fn("IdleCompactionService.costPlanOf")(
+    function* (threadId: ThreadId, modelSelection: ModelSelection) {
+      const accounts = yield* ThreadAccountService.ThreadAccounts;
+      const state = yield* accounts.state({ threadId, modelSelection });
+      const alias = state?.owner ?? state?.next ?? null;
+      const account = state?.accounts.find((candidate) => candidate.routerAlias === alias);
+      return idleCompactionCostPlanOf(account?.plan);
+    },
+    Effect.orElseSucceed((): IdleCompactionCostPlan => "pro"),
+  );
 
   const loadRecords = Effect.fn("IdleCompactionService.loadRecords")(function* (
     threadId: ThreadId,
@@ -251,15 +268,16 @@ export const make = Effect.gen(function* () {
       });
       if (window === null || window.runId !== runId) return skip("not_eligible");
 
-      const compacts = yield* idleCompactionCompacts(
+      const compacts = yield* idleCompactionCompactsByPlan(
         scope,
-        idleCompactionTiersOf(current),
+        current,
         {
           ...window,
           hasWakeSignal:
             window.hasWakeSignal || wakes.some((task) => task.schedule.type === "webhook"),
         },
         projections.hasIdleCompactionWait(threadId),
+        costPlanOf(threadId, records.thread.modelSelection),
       );
       if (!compacts) return skip("not_eligible");
 

@@ -87,6 +87,7 @@ import {
 } from "../../modelSelection";
 import { useTextGenerationTargets } from "../../textGenerators";
 import { ensureLocalApi, readLocalApi } from "../../localApi";
+import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { isMacPlatform, isWindowsPlatform } from "../../lib/utils";
 import {
   useEnvironmentProviders,
@@ -1963,7 +1964,7 @@ function IdleCompactionTierRow({ tier }: { readonly tier: IdleCompactionTierName
   const row = IDLE_COMPACTION_TIER_ROWS[tier];
   const key = IDLE_COMPACTION_TIER_SETTING_KEYS[tier];
   const fallback = DEFAULT_IDLE_COMPACTION_TIERS[tier];
-  const { enabled, minTokens } = scopedIdleCompactionTier(targets, tier);
+  const { enabled, minTokens, computed } = scopedIdleCompactionTier(targets, tier);
   const searchable = setting(row.searchId);
   const canReset = scope.kind === "environment" || scope.kind === "all";
   const minTokensLabel = messages(row.minTokensLabel);
@@ -1975,10 +1976,14 @@ function IdleCompactionTierRow({ tier }: { readonly tier: IdleCompactionTierName
       description={messages(row.description)}
       settingKeys={[key]}
       resetAction={
-        canReset && (enabled !== fallback.enabled || minTokens !== fallback.minTokens) ? (
+        canReset && (enabled !== fallback.enabled || minTokens !== undefined) ? (
           <SettingResetButton
             ariaLabel={messages(row.resetLabel)}
-            onClick={() => updateSettings(idleCompactionTierPatch(tier, fallback))}
+            onClick={() =>
+              updateSettings(
+                idleCompactionTierPatch(tier, { enabled: fallback.enabled, minTokens: null }),
+              )
+            }
           />
         ) : null
       }
@@ -1994,9 +1999,23 @@ function IdleCompactionTierRow({ tier }: { readonly tier: IdleCompactionTierName
               aria-label={minTokensLabel}
               // Always and This time only still use the waiting minimum with its tier off.
               disabled={enabled === false && tier !== "waiting"}
-              value={minTokens === null ? "" : String(minTokens)}
-              placeholder={minTokens === null ? gt("Mixed") : undefined}
+              value={minTokens == null ? "" : String(minTokens)}
+              // Unset, the minimum is where compacting saves weekly usage on the account's plan.
+              placeholder={
+                minTokens === null
+                  ? gt("Mixed")
+                  : computed === null
+                    ? undefined
+                    : gt("Auto: {pro} (Max {max})", {
+                        pro: formatContextWindowTokens(computed.pro),
+                        max: formatContextWindowTokens(computed.max),
+                      })
+              }
               onCommit={(next) => {
+                if (next.trim() === "") {
+                  updateSettings(idleCompactionTierPatch(tier, { minTokens: null }));
+                  return;
+                }
                 const tokens = Number(next);
                 if (Number.isSafeInteger(tokens) && tokens > 0) {
                   updateSettings(idleCompactionTierPatch(tier, { minTokens: tokens }));

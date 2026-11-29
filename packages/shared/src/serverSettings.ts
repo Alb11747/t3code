@@ -1,5 +1,6 @@
 import type { ModelPreferences } from "@t3tools/contracts/settings";
 import {
+  DEFAULT_IDLE_COMPACTION_TIERS,
   DEFAULT_MODEL_BY_PROVIDER,
   DEFAULT_TEXT_GENERATION_MODEL,
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
@@ -383,6 +384,33 @@ function patchedIdleCompaction(
   return globalIdleCompaction(current) === "off" ? "off" : "onReturn";
 }
 
+type IdleCompactionTierKey =
+  | "idleCompactionWaiting"
+  | "idleCompactionOpen"
+  | "idleCompactionSettled";
+
+/** Fork: merges a tier patch into the saved tier; a null minimum returns it to the computed one. */
+function patchedIdleCompactionTier(
+  key: IdleCompactionTierKey,
+  current: ServerSettings,
+  patch: ServerSettingsPatch[IdleCompactionTierKey],
+): Partial<Pick<ServerSettings, IdleCompactionTierKey>> {
+  if (patch === undefined) return {};
+  const { minTokens, ...rest } = { ...current[key], ...patch };
+  const tier = {
+    enabled:
+      rest.enabled ?? DEFAULT_IDLE_COMPACTION_TIERS[IDLE_COMPACTION_TIER_OF_KEY[key]].enabled,
+    ...(minTokens == null ? {} : { minTokens }),
+  };
+  return { [key]: tier };
+}
+
+const IDLE_COMPACTION_TIER_OF_KEY = {
+  idleCompactionWaiting: "waiting",
+  idleCompactionOpen: "open",
+  idleCompactionSettled: "settled",
+} as const;
+
 export function applyServerSettingsPatch(
   current: ServerSettings,
   rawPatch: ServerSettingsPatch,
@@ -407,6 +435,11 @@ export function applyServerSettingsPatch(
     sourceControlHosts: sourceControlHostsPatch,
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
+    // Fork: a null minimum or cost table clears it, so these never reach deepMerge as null.
+    idleCompactionWaiting: idleCompactionWaitingPatch,
+    idleCompactionOpen: idleCompactionOpenPatch,
+    idleCompactionSettled: idleCompactionSettledPatch,
+    idleCompactionCosts: idleCompactionCostsPatch,
     // Entry replacement: deepMerge would keep keys the client meant to clear.
     projectSettingsOverrides: projectSettingsOverridesPatch,
     projectAgentBrowserAccessOverrides: _legacyBrowserAccess,
@@ -650,7 +683,13 @@ export function applyServerSettingsPatch(
       : {}),
     ...(automaticGitFetchInterval !== undefined ? { automaticGitFetchInterval } : {}),
     ...(providerHealthRefreshInterval !== undefined ? { providerHealthRefreshInterval } : {}),
+    ...patchedIdleCompactionTier("idleCompactionWaiting", current, idleCompactionWaitingPatch),
+    ...patchedIdleCompactionTier("idleCompactionOpen", current, idleCompactionOpenPatch),
+    ...patchedIdleCompactionTier("idleCompactionSettled", current, idleCompactionSettledPatch),
+    // The table replaces the saved one whole, so a rate the user removed falls back to its default.
+    ...(idleCompactionCostsPatch == null ? {} : { idleCompactionCosts: idleCompactionCostsPatch }),
   };
+  if (idleCompactionCostsPatch === null) delete nextWithReplacementsBase.idleCompactionCosts;
   const normalizedBackgroundActivity = normalizeBackgroundActivitySettings(
     nextWithReplacementsBase.backgroundActivity,
   );
