@@ -140,7 +140,7 @@ export const OrchestratorMcpBooleanOrOnce = Schema.Union([
 export const OrchestratorMcpCompactAfterIdle = Schema.optional(
   OrchestratorMcpBooleanOrOnce.annotate({
     description:
-      'Codex defaults to once per thread if enabled for the provider. "once" arms one, true repeats, false disables, null restores the default. Omit on configure to keep the current setting.',
+      'Codex requires a per-thread opt-in. "once" arms one, true repeats, false or null disables. Omit on configure to keep the current setting.',
   }),
 );
 

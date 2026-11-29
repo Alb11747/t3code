@@ -323,7 +323,7 @@ export const DEFAULT_BROWSER_LINK_TARGET: BrowserLinkTarget = "system";
  */
 export const SideThreadOpenTarget = Schema.Literals(["panel", "main"]);
 export type SideThreadOpenTarget = typeof SideThreadOpenTarget.Type;
-const DEFAULT_SIDE_THREAD_OPEN_TARGET: SideThreadOpenTarget = "panel";
+const DEFAULT_SIDE_THREAD_OPEN_TARGET: SideThreadOpenTarget = "main";
 /**
  * What the address bar searches with when the input is not an address.
  * "custom" uses `browserCustomSearchUrl`, a template with `%s` for the query.
@@ -790,12 +790,9 @@ export const CodexSettings = makeProviderSettingsSchema(
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
     autoCompactLimits: AutoCompactLimits,
+    // Legacy provider preference. Preserve saved configs while requiring a per-thread opt-in.
     idleCompactionEnabled: Schema.optionalKey(Schema.Boolean).pipe(
-      Schema.annotateKey({
-        title: "Compact idle threads",
-        description: "Compact Codex threads after the configured idle period.",
-        providerSettingsForm: { control: "switch", clearWhenEmpty: "omit" },
-      }),
+      Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
     idleCompactionMinutes: Schema.optionalKey(PositiveInt).pipe(
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
@@ -805,7 +802,7 @@ export const CodexSettings = makeProviderSettingsSchema(
     ),
   },
   {
-    order: ["binaryPath", "homePath", "shadowHomePath", "launchArgs", "idleCompactionEnabled"],
+    order: ["binaryPath", "homePath", "shadowHomePath", "launchArgs"],
   },
 );
 export type CodexSettings = typeof CodexSettings.Type;

@@ -375,15 +375,9 @@ back the standard rows.
 
 On web and desktop, a subagent, a side chat, and a
 [thread on a linked machine](remote-access.md#read-a-linked-machines-threads)
-all open the same way. Click one to open it as a tab in the right panel, so the
-thread you are in stays in view. Hold ⌘ (Ctrl on Windows and Linux) while you
-click, or middle-click, to open it in the main view instead. With the keyboard,
-Enter and ⌘/Ctrl + Enter do the same. Right-click for **Open in side panel** and
-**Open in main view**.
+all open the same way. Click one to open it in the main view. Hold ⌘ (Ctrl on Windows and Linux) while you click, or middle-click, to open it in the side panel. With the keyboard, Enter and ⌘/Ctrl + Enter do the same. Right-click for **Open in side panel** and **Open in main view**.
 
-To make the main view the place a plain click opens them, set **Settings → Chat →
-Open subagents and side chats in** to **Main view**. The modifier then opens
-the side panel.
+To open these threads beside the one you are in with a plain click, set **Settings → Chat → Open subagents and side chats in** to **Side panel**. The modifier then opens the main view.
 
 From a tab, **Open in main view** at the top of the tab, or in the tab's
 right-click menu, moves it to the main view. The bottom of the view depends on

@@ -40,6 +40,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 import {
+  codexIdleCompactionPolicy,
   compactOnceApplies,
   idleCompactionScope,
   idleCompactionWindow,
@@ -731,8 +732,23 @@ describe("IdleCompactionService", () => {
     },
   );
 
+  it("requires a Codex thread opt-in even with a saved provider-wide setting", () => {
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: {
+        [codexInstanceId]: { driver: codexDriver, config: { idleCompactionEnabled: true } },
+      },
+    };
+    const { thread } = codexRecords();
+    expect(codexIdleCompactionPolicy(settings, thread)).toBeNull();
+    expect(codexIdleCompactionPolicy(settings, { ...thread, compactAfterIdle: "once" })).toEqual({
+      delayMs: 20 * MINUTE_MS,
+      minTokens: 120_000,
+    });
+  });
+
   it.effect.each(["completed", "interrupted"] as const)(
-    "starts the default Codex idle period after pending work ends for a run marked %s",
+    "starts the opted-in Codex idle period after pending work ends for a run marked %s",
     (status) =>
       Effect.scoped(
         Effect.gen(function* () {
@@ -741,6 +757,7 @@ describe("IdleCompactionService", () => {
           data.runs = [{ ...data.runs[0]!, status }];
           data.thread = {
             ...data.thread,
+            compactAfterIdle: "once",
             issueWatches: [
               {
                 host: "github.com",
@@ -808,7 +825,6 @@ describe("IdleCompactionService", () => {
                   [codexInstanceId]: {
                     driver: codexDriver,
                     config: {
-                      idleCompactionEnabled: true,
                       idleCompactionMinutes: 12,
                       idleCompactionMinTokens: 130_000,
                     },

@@ -260,8 +260,7 @@ export function codexIdleCompactionPolicy(
     return null;
   const config = Option.getOrUndefined(decodeCodexSettings(instance?.config ?? {}));
   if (config === undefined) return null;
-  const enabled = thread.compactAfterIdle ?? config.idleCompactionEnabled ?? false;
-  return enabled
+  return thread.compactAfterIdle
     ? {
         delayMs: (config.idleCompactionMinutes ?? 20) * 60_000,
         minTokens: config.idleCompactionMinTokens ?? 120_000,
