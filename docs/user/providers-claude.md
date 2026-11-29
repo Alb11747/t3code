@@ -99,7 +99,8 @@ The computed minimums come from `idleCompactionCosts` in `settings.json`: weekly
 usage percent per million tokens of 1-hour cache writes, cache reads and output for
 each plan (`plans.pro`, `plans.max`), the summary size (`summaryTokens`), the size a
 thread resumes with after compacting (`compactedContextTokens`), and how likely each
-group's threads are used again (`returnRates`). Every field is optional. The
+group's threads are used again (`returnRates`). Every field is optional, but a plan you
+override needs all three of its rates (`cacheWrite`, `cacheRead`, `output`). The
 defaults are a 2026-11-29 fit by CLIProxyQuotaRouter; refresh them with
 `python scripts/usage_cost.py --fit --json` in that repository, taking each plan's
 median of the accounts' `write_1h`, `cache_read` and `output` `pct_per_mtok`.
