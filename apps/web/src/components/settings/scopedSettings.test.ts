@@ -253,12 +253,22 @@ describe("scoped settings writes", () => {
       beforeCacheExpires: true,
     });
     const on = target({ enabled: true, minTokens: 500_000 });
-    const larger = target({ enabled: false, minTokens: 700_000 });
-    expect(scopedIdleCompactionTier([target(), on], "settled")).toEqual({
+    const off = target({ enabled: false, minTokens: 500_000 });
+    // Unset, the minimum is computed per plan; a set one differs from it.
+    expect(scopedIdleCompactionTier([target()], "settled")).toEqual({
+      enabled: false,
+      minTokens: undefined,
+      computed: { pro: 667_000, max: 1_535_000 },
+    });
+    const refitted = {
+      settings: { ...target().settings, idleCompactionCosts: { returnRates: { settled: 0.2 } } },
+    };
+    expect(scopedIdleCompactionTier([target(), refitted], "settled").computed).toBe("mixed");
+    expect(scopedIdleCompactionTier([on, off], "settled")).toMatchObject({
       enabled: null,
       minTokens: 500_000,
     });
-    expect(scopedIdleCompactionTier([target(), larger], "settled")).toEqual({
+    expect(scopedIdleCompactionTier([target(), off], "settled")).toMatchObject({
       enabled: false,
       minTokens: null,
     });

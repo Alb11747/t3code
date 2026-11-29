@@ -11,6 +11,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as Mac from "effect/crypto/Mac";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Hex from "effect/encoding/Hex";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -308,6 +309,42 @@ const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeApiResponse = Schema.decodeUnknownEffect(ApiResponse);
 const decodeCreditList = Schema.decodeUnknownEffect(Schema.fromJsonString(CreditList));
 const decodeClaudeUsage = Schema.decodeUnknownEffect(Schema.fromJsonString(ClaudeUsage));
+// Fork: the OAuth profile names the account's plan, which idle compaction weighs its costs by.
+const ClaudeProfile = Schema.Struct({
+  organization: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        organization_type: Schema.optional(Schema.NullOr(Schema.String)),
+        rate_limit_tier: Schema.optional(Schema.NullOr(Schema.String)),
+      }),
+    ),
+  ),
+});
+const decodeClaudeProfile = Schema.decodeUnknownEffect(Schema.fromJsonString(ClaudeProfile));
+// Plans change rarely; this bounds how long a changed one shows the old name.
+const PLAN_REREAD_MS = 6 * 60 * 60 * 1000;
+const PLAN_RETRY_MS = 30 * 60 * 1000;
+const CLAUDE_PLAN_NAMES: Record<string, string> = {
+  claude_pro: "Claude Pro",
+  claude_max: "Claude Max",
+  claude_team: "Claude Team",
+  claude_enterprise: "Claude Enterprise",
+};
+const CLAUDE_MAX_TIERS: Record<string, string> = {
+  default_claude_max_5x: "5x",
+  default_claude_max_20x: "20x",
+};
+/** "Claude Max 5x" from a profile; undefined for a plan it does not name. */
+const claudePlanName = (profile: typeof ClaudeProfile.Type) => {
+  const organization = profile.organization;
+  const plan = CLAUDE_PLAN_NAMES[organization?.organization_type ?? ""];
+  if (plan === undefined) return undefined;
+  const tier =
+    organization?.organization_type === "claude_max"
+      ? CLAUDE_MAX_TIERS[organization.rate_limit_tier ?? ""]
+      : undefined;
+  return tier === undefined ? plan : `${plan} ${tier}`;
+};
 const decodeCodexUsage = Schema.decodeUnknownEffect(Schema.fromJsonString(CodexUsage));
 const decodeGrokUsage = Schema.decodeUnknownEffect(Schema.fromJsonString(GrokUsageResponse));
 const encodeAliasInput = Schema.encodeEffect(
@@ -391,6 +428,10 @@ type HubReading = Omit<UsageLimitSourceAccount, "id" | "driver">;
 interface HubProvider {
   readonly driver: ProviderDriverKind;
   readonly header: (account: AuthFile) => Record<string, string>;
+  /** Fork: a plan name the usage reading lacks, read apart from it (see `planNames`). */
+  readonly readPlan?: (
+    call: HubCall,
+  ) => Effect.Effect<string | undefined, UsageLimitSourceError | Schema.SchemaError>;
   readonly read: (input: {
     readonly account: AuthFile;
     readonly call: HubCall;
@@ -504,6 +545,11 @@ const HUB_PROVIDERS = new Map<string, HubProvider>([
         // The OAuth usage endpoint can return 429 without a Claude Code user agent.
         "User-Agent": "claude-code/2.1.273",
       }),
+      readPlan: (call) =>
+        call("https://api.anthropic.com/api/oauth/profile").pipe(
+          Effect.flatMap(decodeClaudeProfile),
+          Effect.map(claudePlanName),
+        ),
       read: Effect.fnUntraced(function* ({ account, call, checkedAt }) {
         const usage = yield* decodeClaudeUsage(
           yield* call("https://api.anthropic.com/api/oauth/usage"),
@@ -570,6 +616,14 @@ export const makeCliproxyApi = Effect.gen(function* () {
   const client = yield* HttpClient.HttpClient;
   const digest = yield* Digest.Digest;
   const mac = yield* Mac.Mac;
+  // Fork: plan names by hub, provider, auth index and email. Read off the quota path, so a slow
+  // profile cannot delay a reading that reset detection waits for; a failed read keeps the last.
+  // An attempt is recorded before it starts, so each account reads at most once per interval.
+  const planNames = new Map<
+    string,
+    { readonly plan?: string; readonly attemptMs: number; readonly ok: boolean }
+  >();
+  const planReadFibers = new Set<Fiber.Fiber<void>>();
 
   const management = Effect.fn("CliproxyApi.management")(function* (
     hub: CliproxyHub,
@@ -682,6 +736,36 @@ export const makeCliproxyApi = Effect.gen(function* () {
   ) {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     const call: HubCall = (url, data) => apiCall(hub, account, provider.header(account), url, data);
+    const planKey = [hub.url, account.provider, account.auth_index, account.email ?? ""].join("\n");
+    const known = planNames.get(planKey);
+    const nowMs = Date.parse(checkedAt);
+    if (
+      provider.readPlan !== undefined &&
+      (known === undefined ||
+        nowMs - known.attemptMs >= (known.ok ? PLAN_REREAD_MS : PLAN_RETRY_MS))
+    ) {
+      const attempt = {
+        ...(known?.plan === undefined ? {} : { plan: known.plan }),
+        attemptMs: nowMs,
+        ok: false,
+      };
+      planNames.set(planKey, attempt);
+      const read = yield* Effect.forkDetach(
+        provider.readPlan(call).pipe(
+          Effect.timeout("10 seconds"),
+          Effect.tap((plan) =>
+            Effect.sync(() => {
+              if (plan !== undefined && planNames.get(planKey) === attempt) {
+                planNames.set(planKey, { plan, attemptMs: nowMs, ok: true });
+              }
+            }),
+          ),
+          Effect.ignore,
+        ),
+      );
+      planReadFibers.add(read);
+      read.addObserver(() => planReadFibers.delete(read));
+    }
     const [reading, routerAlias] = yield* Effect.all(
       [
         provider.read({ account, call, checkedAt }).pipe(
@@ -711,6 +795,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
       driver: provider.driver,
       ...(routerAlias === undefined ? {} : { routerAlias }),
       ...reading,
+      ...(known?.plan === undefined ? {} : { plan: known.plan }),
     };
   });
 
@@ -1159,6 +1244,10 @@ export const makeCliproxyApi = Effect.gen(function* () {
 
   return {
     readAccounts,
+    /** Waits for the plan reads that readAccounts started; for tests. */
+    planReadsSettled: Effect.suspend(() =>
+      Effect.forEach([...planReadFibers], Fiber.await, { discard: true }),
+    ),
     routerAliasOf,
     modelAliases,
     consume,

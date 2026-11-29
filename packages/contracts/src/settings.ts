@@ -837,13 +837,16 @@ export const IDLE_COMPACTION_TIER_SETTING_KEYS = {
   open: "idleCompactionOpen",
   settled: "idleCompactionSettled",
 } as const satisfies Record<IdleCompactionTierName, string>;
+/**
+ * A tier's minimum context size is the size from which compacting saves weekly usage, computed
+ * by `idleCompactionBreakEvenTokens` from `idleCompactionCosts`, unless the user set `minTokens`.
+ * Settled threads are rarely reopened, so their tier is off by default.
+ */
 export const DEFAULT_IDLE_COMPACTION_TIERS = {
-  waiting: { enabled: true, minTokens: 60_000 },
-  open: { enabled: true, minTokens: 150_000 },
-  // Off by default: settled threads are rarely reopened, so compacting them seldom pays. Even
-  // when on, a return probability near 10% breaks even only from about 500K.
-  settled: { enabled: false, minTokens: 500_000 },
-} as const satisfies Record<IdleCompactionTierName, IdleCompactionTier>;
+  waiting: { enabled: true },
+  open: { enabled: true },
+  settled: { enabled: false },
+} as const satisfies Record<IdleCompactionTierName, StoredIdleCompactionTier>;
 
 // Persisted settings drop fields equal to their default, so each field decodes its own.
 const makeIdleCompactionTier = (tier: IdleCompactionTierName) =>
@@ -851,19 +854,111 @@ const makeIdleCompactionTier = (tier: IdleCompactionTierName) =>
     enabled: Schema.Boolean.pipe(
       Schema.withDecodingDefault(Effect.succeed(DEFAULT_IDLE_COMPACTION_TIERS[tier].enabled)),
     ),
-    minTokens: PositiveInt.pipe(
-      Schema.withDecodingDefault(Effect.succeed(DEFAULT_IDLE_COMPACTION_TIERS[tier].minTokens)),
-    ),
+    /** Absent: computed from the measured costs. */
+    minTokens: Schema.optionalKey(PositiveInt),
   });
+export interface StoredIdleCompactionTier {
+  readonly enabled: boolean;
+  readonly minTokens?: number;
+}
+/** A tier with its minimum resolved for one plan. */
 export interface IdleCompactionTier {
   readonly enabled: boolean;
   readonly minTokens: number;
 }
-// Patches merge into the stored tier, so changing one field keeps the other.
+// Patches merge into the stored tier, so changing one field keeps the other; a null minimum
+// returns the tier to the computed one.
 const IdleCompactionTierPatch = Schema.Struct({
   enabled: Schema.optionalKey(Schema.Boolean),
-  minTokens: Schema.optionalKey(PositiveInt),
+  minTokens: Schema.optionalKey(Schema.NullOr(PositiveInt)),
 });
+
+const IdleCompactionCostRate = Schema.Number.check(Schema.isFinite(), Schema.isGreaterThan(0));
+/** Weekly usage percent per million tokens of each kind, on one subscription plan. */
+const IdleCompactionPlanCosts = Schema.Struct({
+  cacheWrite: IdleCompactionCostRate,
+  cacheRead: IdleCompactionCostRate,
+  output: IdleCompactionCostRate,
+});
+export type IdleCompactionPlanCosts = typeof IdleCompactionPlanCosts.Type;
+export type IdleCompactionCostPlan = "pro" | "max";
+const IdleCompactionReturnRate = Schema.Number.check(
+  Schema.isFinite(),
+  Schema.isGreaterThan(0),
+  Schema.isLessThanOrEqualTo(1),
+);
+/**
+ * Fork: what idle compaction weighs, edited in settings.json. Every field is optional and falls
+ * back to DEFAULT_IDLE_COMPACTION_COSTS. Refresh the plan rates from CLIProxyQuotaRouter's fit of
+ * weekly readings against routed tokens: `python scripts/usage_cost.py --fit --json` in that repo,
+ * taking each plan's per-account median of `write_1h`, `cache_read` and `output` `pct_per_mtok`.
+ */
+export const IdleCompactionCosts = Schema.Struct({
+  plans: Schema.optionalKey(
+    Schema.Struct({
+      pro: Schema.optionalKey(IdleCompactionPlanCosts),
+      max: Schema.optionalKey(IdleCompactionPlanCosts),
+    }),
+  ),
+  /** Tokens a compaction writes as its summary. */
+  summaryTokens: Schema.optionalKey(PositiveInt),
+  /** Context a thread resumes with after compacting: the summary plus system prompt and tools. */
+  compactedContextTokens: Schema.optionalKey(PositiveInt),
+  /** How likely a thread of each tier is used again after its cache expired. */
+  returnRates: Schema.optionalKey(
+    Schema.Struct({
+      waiting: Schema.optionalKey(IdleCompactionReturnRate),
+      open: Schema.optionalKey(IdleCompactionReturnRate),
+      settled: Schema.optionalKey(IdleCompactionReturnRate),
+    }),
+  ),
+});
+export type IdleCompactionCosts = typeof IdleCompactionCosts.Type;
+
+/**
+ * The 2026-11-29 fit's per-account medians (3 Pro, 1 Max 5x). Return rates: open ~50% measured,
+ * settled ~10%, waiting threads have a wake. Compacted size: the 62K median context after a
+ * Claude compaction plus ~6.5K read back (compaction-threshold study, 2026-11-26).
+ */
+const DEFAULT_IDLE_COMPACTION_COSTS = {
+  plans: {
+    pro: { cacheWrite: 2.275, cacheRead: 0.0458, output: 10.56 },
+    max: { cacheWrite: 0.348, cacheRead: 0.00765, output: 3.93 },
+  },
+  summaryTokens: 10_000,
+  compactedContextTokens: 68_000,
+  returnRates: { waiting: 0.8, open: 0.5, settled: 0.1 },
+} as const;
+
+/**
+ * The context size from which compacting an idle thread before its cache expires saves weekly
+ * usage on `plan`. Compacting now reads the context from cache and writes the summary; a return
+ * after expiry, with probability p, then writes the compacted context instead of the whole one.
+ * So it pays when p * (N - compacted) * write > N * read + summary * output.
+ */
+function idleCompactionBreakEvenTokens(
+  costs: IdleCompactionCosts | undefined,
+  tier: IdleCompactionTierName,
+  plan: IdleCompactionCostPlan,
+): number {
+  const defaults = DEFAULT_IDLE_COMPACTION_COSTS;
+  const rates = costs?.plans?.[plan] ?? defaults.plans[plan];
+  const p = costs?.returnRates?.[tier] ?? defaults.returnRates[tier];
+  const summary = costs?.summaryTokens ?? defaults.summaryTokens;
+  const compacted = costs?.compactedContextTokens ?? defaults.compactedContextTokens;
+  const perToken = p * rates.cacheWrite - rates.cacheRead;
+  // A return too unlikely to repay even the cached read never pays.
+  if (perToken <= 0) return Number.MAX_SAFE_INTEGER;
+  const tokens = (summary * rates.output + p * compacted * rates.cacheWrite) / perToken;
+  return Math.ceil(tokens / 1_000) * 1_000;
+}
+
+/**
+ * The plan whose rates apply to an account plan name, such as "Claude Max 5x" or the native
+ * "Ultra" (Max 20x); unknown counts as Pro.
+ */
+export const idleCompactionCostPlanOf = (plan: string | null | undefined): IdleCompactionCostPlan =>
+  plan !== null && plan !== undefined && /\b(max|ultra)\b/i.test(plan) ? "max" : "pro";
 
 const InstanceIdleCompaction = Schema.Literals(
   INSTANCE_IDLE_COMPACTION_MODES.map((mode) => mode.value),
@@ -1629,6 +1724,8 @@ export const ServerSettings = Schema.Struct({
   idleCompactionWaiting: Schema.optionalKey(makeIdleCompactionTier("waiting")),
   idleCompactionOpen: Schema.optionalKey(makeIdleCompactionTier("open")),
   idleCompactionSettled: Schema.optionalKey(makeIdleCompactionTier("settled")),
+  /** Fork: the measured costs that set each tier's computed minimum; edit in settings.json. */
+  idleCompactionCosts: Schema.optionalKey(IdleCompactionCosts),
   /** Lets idle compaction include snoozed threads; read through `compactSnoozedThreadsOf`. */
   compactSnoozedThreads: Schema.optionalKey(Schema.Boolean),
   snoozeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
@@ -1885,22 +1982,38 @@ export const globalIdleCompaction = (settings: IdleCompactionSettings): IdleComp
 
 type IdleCompactionTierSettings = Pick<
   ServerSettings,
-  (typeof IDLE_COMPACTION_TIER_SETTING_KEYS)[IdleCompactionTierName]
+  (typeof IDLE_COMPACTION_TIER_SETTING_KEYS)[IdleCompactionTierName] | "idleCompactionCosts"
 >;
 
-export const idleCompactionTiersOf = (
+/** The tiers as stored: a minimum only where the user set one. */
+export const storedIdleCompactionTiersOf = (
   settings: IdleCompactionTierSettings,
-): Record<IdleCompactionTierName, IdleCompactionTier> => ({
+): Record<IdleCompactionTierName, StoredIdleCompactionTier> => ({
   waiting: settings.idleCompactionWaiting ?? DEFAULT_IDLE_COMPACTION_TIERS.waiting,
   open: settings.idleCompactionOpen ?? DEFAULT_IDLE_COMPACTION_TIERS.open,
   settled: settings.idleCompactionSettled ?? DEFAULT_IDLE_COMPACTION_TIERS.settled,
 });
+
+/** The tiers with each minimum resolved for `plan`: the user's, else the computed break-even. */
+export const idleCompactionTiersOf = (
+  settings: IdleCompactionTierSettings,
+  plan: IdleCompactionCostPlan = "pro",
+): Record<IdleCompactionTierName, IdleCompactionTier> => {
+  const stored = storedIdleCompactionTiersOf(settings);
+  const resolve = (tier: IdleCompactionTierName): IdleCompactionTier => ({
+    enabled: stored[tier].enabled,
+    minTokens:
+      stored[tier].minTokens ??
+      idleCompactionBreakEvenTokens(settings.idleCompactionCosts, tier, plan),
+  });
+  return { waiting: resolve("waiting"), open: resolve("open"), settled: resolve("settled") };
+};
 export const compactSnoozedThreadsOf = (settings: Pick<ServerSettings, "compactSnoozedThreads">) =>
   settings.compactSnoozedThreads ?? true;
 
 /** Advertise the idle compaction options supported by this server, even at their defaults. */
 export const withSmartIdleCompaction = <S extends ServerSettings>(settings: S): S => {
-  const tiers = idleCompactionTiersOf(settings);
+  const tiers = storedIdleCompactionTiersOf(settings);
   return {
     ...settings,
     idleCompactionWaiting: tiers.waiting,
@@ -2139,6 +2252,7 @@ export const ServerSettingsPatch = Schema.Struct({
   idleCompactionWaiting: Schema.optionalKey(IdleCompactionTierPatch),
   idleCompactionOpen: Schema.optionalKey(IdleCompactionTierPatch),
   idleCompactionSettled: Schema.optionalKey(IdleCompactionTierPatch),
+  idleCompactionCosts: Schema.optionalKey(Schema.NullOr(IdleCompactionCosts)),
   compactSnoozedThreads: Schema.optionalKey(Schema.Boolean),
   sidebarAutoSettleKeepPullRequests: Schema.optionalKey(Schema.Boolean),
   sidebarAutoSettleOnMerge: Schema.optionalKey(Schema.Boolean),

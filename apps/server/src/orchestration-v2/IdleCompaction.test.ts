@@ -42,6 +42,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import {
   codexIdleCompactionPolicy,
   compactOnceApplies,
+  idleCompactionCompactsByPlan,
   idleCompactionScope,
   idleCompactionWindow,
   type IdleCompactionPolicy,
@@ -310,6 +311,30 @@ describe("idleCompactionWindow", () => {
     expect(idleCompactionScope("beforeCacheExpires", false, true)).toBeNull();
     expect(idleCompactionScope("off", null, true)).toBeNull();
   });
+
+  it.effect("asks for the account's plan only where Pro and Max break-evens disagree", () =>
+    Effect.gen(function* () {
+      let planReads = 0;
+      const compacts = (usedTokens: number, plan: "pro" | "max") =>
+        idleCompactionCompactsByPlan(
+          "tiers",
+          DEFAULT_SERVER_SETTINGS,
+          { usedTokens, settled: false, hasWakeSignal: false },
+          Effect.succeed(false),
+          Effect.sync(() => {
+            planReads++;
+            return plan;
+          }),
+        );
+      // Open threads break even from 168K on Pro and 308K on Max.
+      expect(yield* compacts(200_000, "pro")).toBe(true);
+      expect(yield* compacts(200_000, "max")).toBe(false);
+      expect(planReads).toBe(2);
+      expect(yield* compacts(320_000, "max")).toBe(true);
+      expect(yield* compacts(100_000, "pro")).toBe(false);
+      expect(planReads).toBe(2);
+    }),
+  );
 
   it("keeps a one-shot mark until a run starts after it", () => {
     const { runs } = records();
@@ -1236,6 +1261,8 @@ describe("IdleCompactionService", () => {
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
             getRecoveryThreadIds: () => Effect.succeed([]),
             getThread: () => Effect.succeed(data.thread),
+            // The plans' tiers disagree at this size, so the Max decision asks.
+            hasIdleCompactionWait: () => Effect.succeed(false),
             getThreadRecords: (_threadId, _keys, options) =>
               Effect.succeed({
                 ...data,

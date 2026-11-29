@@ -5,9 +5,9 @@ import {
   DEFAULT_IDLE_COMPACTION_TIERS,
   type EnvironmentId,
   globalIdleCompaction,
-  type IdleCompactionTier,
   type IdleCompactionTierName,
   idleCompactionTiersOf,
+  storedIdleCompactionTiersOf,
   type ProviderInstanceId,
   idleCompactionPatch,
   isNullableProjectSettingsOverride,
@@ -252,23 +252,56 @@ export function scopedIdleCompaction(targets: readonly Pick<ScopedSettingsTarget
   };
 }
 
-/** A reuse tier's switch and minimum across targets, each null where targets differ. */
+/**
+ * A reuse tier's switch and the minimum the user set across targets, each null where targets
+ * differ; an unset minimum is undefined. `computed` is the break-even per plan, "mixed" where
+ * targets' cost tables give different ones.
+ */
 export function scopedIdleCompactionTier(
   targets: readonly Pick<ScopedSettingsTarget, "settings">[],
   tier: IdleCompactionTierName,
 ) {
-  const values = targets.map(({ settings }) => idleCompactionTiersOf(settings)[tier]);
-  const shared = <Key extends keyof IdleCompactionTier>(key: Key) => {
-    const first = values[0]?.[key] ?? DEFAULT_IDLE_COMPACTION_TIERS[tier][key];
-    return values.every((value) => value[key] === first) ? first : null;
+  const values = targets.map(({ settings }) => storedIdleCompactionTiersOf(settings)[tier]);
+  const first = values[0];
+  const enabled = first?.enabled ?? DEFAULT_IDLE_COMPACTION_TIERS[tier].enabled;
+  const computedOf = (settings: ScopedSettingsTarget["settings"]) => {
+    const unset = { ...settings, [tierKey(tier)]: undefined };
+    return {
+      pro: idleCompactionTiersOf(unset, "pro")[tier].minTokens,
+      max: idleCompactionTiersOf(unset, "max")[tier].minTokens,
+    };
   };
-  return { enabled: shared("enabled"), minTokens: shared("minTokens") };
+  const computed = targets.map(({ settings }) => computedOf(settings));
+  const firstComputed = computed[0];
+  return {
+    enabled: values.every((value) => value.enabled === enabled) ? enabled : null,
+    minTokens: values.every((value) => value.minTokens === first?.minTokens)
+      ? first?.minTokens
+      : null,
+    computed:
+      firstComputed === undefined
+        ? null
+        : computed.every(
+              (value) => value.pro === firstComputed.pro && value.max === firstComputed.max,
+            )
+          ? firstComputed
+          : ("mixed" as const),
+  };
 }
 
-/** Patches only the given fields; the server merges them into the stored tier. */
+const tierKey = (tier: IdleCompactionTierName) =>
+  (
+    {
+      waiting: "idleCompactionWaiting",
+      open: "idleCompactionOpen",
+      settled: "idleCompactionSettled",
+    } as const
+  )[tier];
+
+/** Patches only the given fields; the server merges them; a null minimum is the computed one. */
 export const idleCompactionTierPatch = (
   tier: IdleCompactionTierName,
-  value: Partial<IdleCompactionTier>,
+  value: { readonly enabled?: boolean; readonly minTokens?: number | null },
 ): ServerSettingsPatch =>
   ({
     waiting: { idleCompactionWaiting: value },
