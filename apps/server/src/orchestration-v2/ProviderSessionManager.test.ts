@@ -3586,6 +3586,28 @@ it.effect("ProviderSessionManagerV2 duplicate detach preserves replacement MCP c
 it.effect("ProviderSessionManagerV2 keeps each provider's MCP credential across switches", () =>
   Effect.gen(function* () {
     const state = yield* Ref.make(emptyState);
+    const settingsUnavailable = yield* Ref.make(false);
+    const serverSettingsLayer = Layer.effect(
+      ServerSettings.ServerSettingsService,
+      Effect.gen(function* () {
+        const service = yield* ServerSettings.ServerSettingsService;
+        return ServerSettings.ServerSettingsService.of({
+          ...service,
+          getSettings: Ref.get(settingsUnavailable).pipe(
+            Effect.flatMap((unavailable) =>
+              unavailable
+                ? Effect.fail(
+                    new ServerSettingsError({
+                      settingsPath: "settings.json",
+                      operation: "read-secret",
+                    }),
+                  )
+                : service.getSettings,
+            ),
+          ),
+        });
+      }),
+    ).pipe(Layer.provide(ServerSettings.layerTest({ disabledSkills: ["legacy-review"] })));
     const otherSelection = {
       instanceId: ProviderInstanceId.make("claudeAgent"),
       model: "claude-sonnet-5-5",
@@ -3623,6 +3645,7 @@ it.effect("ProviderSessionManagerV2 keeps each provider's MCP credential across 
         runtimePolicy,
       });
       const firstToken = yield* tokenFor(modelSelection);
+      yield* Ref.set(settingsUnavailable, true);
       // Switching providers leaves the first session attached, with its MCP
       // client already configured around the first credential.
       yield* manager.open({
@@ -3632,6 +3655,10 @@ it.effect("ProviderSessionManagerV2 keeps each provider's MCP credential across 
         runtimePolicy,
       });
       const otherToken = yield* tokenFor(otherSelection);
+      assert.deepEqual(
+        (yield* mcpSessions.read(threadId, otherSelection.instanceId))?.tools?.disabledSkills,
+        ["legacy-review"],
+      );
 
       assert.equal(yield* tokenFor(modelSelection), firstToken);
       assert.equal(
@@ -3660,7 +3687,8 @@ it.effect("ProviderSessionManagerV2 keeps each provider's MCP credential across 
           state,
           idleTimeoutMs: 1_000,
           capabilities: ExclusiveCapabilities,
-          secondInstanceId: ProviderInstanceId.make("claudeAgent"),
+          secondInstanceId: otherSelection.instanceId,
+          serverSettingsLayer,
         }),
       ),
     );

@@ -635,47 +635,52 @@ it.effect(
 it.effect("only a full-access client may pick the agent's own mode at launch", () =>
   Effect.gen(function* () {
     const agent = ProviderInstanceId.make("acp-agent");
-    const launchAs = (runtimeModeCeiling: "approval-required" | "full-access") =>
+    const launchAs = (
+      runtimeModeCeiling: "approval-required" | "full-access",
+      snapshotAvailable = true,
+    ) =>
       Effect.gen(function* () {
         const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
         const { projectId, dependencies } = clientLaunchHarness({
           runtimeModeCeiling,
           launched,
-          providers: [
-            {
-              instanceId: agent,
-              driver: ProviderDriverKind.make("acpRegistry"),
-              enabled: true,
-              installed: true,
-              status: "ready",
-              version: null,
-              auth: { status: "authenticated" },
-              checkedAt: "2026-01-01T00:00:00Z",
-              models: [
+          providers: snapshotAvailable
+            ? [
                 {
-                  slug: "default",
-                  name: "Default",
-                  isCustom: false,
-                  capabilities: {
-                    optionDescriptors: [
-                      {
-                        id: "_t3/session-mode",
-                        label: "Mode",
-                        type: "select",
-                        options: [
-                          { id: "default", label: "Default" },
-                          { id: "yolo", label: "YOLO" },
+                  instanceId: agent,
+                  driver: ProviderDriverKind.make("acpRegistry"),
+                  enabled: true,
+                  installed: true,
+                  status: "ready",
+                  version: null,
+                  auth: { status: "authenticated" },
+                  checkedAt: "2026-01-01T00:00:00Z",
+                  models: [
+                    {
+                      slug: "default",
+                      name: "Default",
+                      isCustom: false,
+                      capabilities: {
+                        optionDescriptors: [
+                          {
+                            id: "_t3/session-mode",
+                            label: "Mode",
+                            type: "select",
+                            options: [
+                              { id: "default", label: "Default" },
+                              { id: "yolo", label: "YOLO" },
+                            ],
+                            currentValue: "default",
+                          },
                         ],
-                        currentValue: "default",
                       },
-                    ],
-                  },
+                    },
+                  ],
+                  slashCommands: [],
+                  skills: [],
                 },
-              ],
-              slashCommands: [],
-              skills: [],
-            },
-          ],
+              ]
+            : [],
         });
         const toolkit = yield* ProjectToolkit.pipe(
           Effect.provide(
@@ -707,6 +712,10 @@ it.effect("only a full-access client may pick the agent's own mode at launch", (
     const supervised = yield* launchAs("approval-required");
     expect(supervised.result).toMatchObject({ code: "runtime_mode_escalation_denied" });
     expect(supervised.launched).toHaveLength(0);
+
+    const missingSnapshot = yield* launchAs("approval-required", false);
+    expect(missingSnapshot.result).toMatchObject({ code: "runtime_mode_escalation_denied" });
+    expect(missingSnapshot.launched).toHaveLength(0);
 
     const fullAccess = yield* launchAs("full-access");
     expect(fullAccess.launched.map((launch) => launch.modelSelection.options)).toEqual([

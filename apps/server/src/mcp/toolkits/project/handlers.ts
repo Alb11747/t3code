@@ -330,14 +330,15 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
               }
             : input.workspaceStrategy;
         let explicitModel = launchedModel;
-        if (!replaying && input.modelSelection !== undefined) {
+        const requestedSelection = input.modelSelection;
+        if (!replaying && requestedSelection !== undefined) {
           // The thread runs in this folder, whose own provider config can add models.
           const cwd =
             workspaceStrategy?.type === "existing_worktree"
               ? workspaceStrategy.worktreePath
               : project?.workspaceRoot;
           explicitModel = yield* OrchestrationMcp.resolveAdvertisedModelSelection(
-            input.modelSelection,
+            requestedSelection,
             cwd,
             (provider, model, options) =>
               refuseAgentModePick({
@@ -345,11 +346,15 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 picked: options,
                 descriptors: providerOptionDescriptors(provider),
                 held:
-                  caller?.modelSelection.instanceId === provider.instanceId
+                  caller?.modelSelection.instanceId === requestedSelection.instanceId
                     ? caller.modelSelection.options
                     : undefined,
               }).pipe(
-                Effect.andThen(OrchestrationMcp.validateModelOptions(provider, model, options)),
+                Effect.andThen(
+                  provider === undefined
+                    ? Effect.succeed(options)
+                    : OrchestrationMcp.validateModelOptions(provider, model, options),
+                ),
               ),
           );
         }

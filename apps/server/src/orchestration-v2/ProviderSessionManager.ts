@@ -559,7 +559,7 @@ export const layerWithOptions = (
             Effect.orElseSucceed(() => "off" as const),
           );
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
-        function* (threadId: ThreadId, providerInstanceId: ProviderInstanceId) {
+        function* (threadId: ThreadId) {
           if (Option.isNone(serverSettings))
             return {
               browser: true,
@@ -612,9 +612,7 @@ export const layerWithOptions = (
                 );
                 // Servers can be withheld, but skills belong to the provider: every skill still
                 // known to be off stays off.
-                const lastKnown =
-                  (yield* mcpSessions.read(threadId, providerInstanceId))?.tools?.disabledSkills ??
-                  [];
+                const lastKnown = yield* mcpSessions.readDisabledSkills(threadId);
                 const threadOff = yield* projectionStore.getThread(threadId).pipe(
                   Effect.map((thread) =>
                     Object.entries(thread.toolOverrides?.skills ?? {}).flatMap(([name, on]) =>
@@ -717,7 +715,7 @@ export const layerWithOptions = (
                   browser: browserToolsAvailable,
                   device: deviceToolsAvailable,
                   tools,
-                } = yield* agentAccessSettings(threadId, providerInstanceId);
+                } = yield* agentAccessSettings(threadId);
                 const capabilities = new Set<
                   import("../mcp/McpInvocationContext.ts").McpCapability
                 >(["orchestration", "worktree", "pull-requests", "issues"]);

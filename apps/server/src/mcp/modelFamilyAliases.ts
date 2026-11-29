@@ -29,7 +29,7 @@ export const makeResolveAdvertisedModelSelection = (
     selection: ModelSelection,
     cwd?: string,
     validateOptions?: (
-      provider: ServerProvider,
+      provider: ServerProvider | undefined,
       model: string,
       options: ModelSelection["options"],
     ) => Effect.Effect<ModelSelection["options"], OrchestratorMcpFailure>,
@@ -42,26 +42,25 @@ export const makeResolveAdvertisedModelSelection = (
       const provider = withWorkspaceModels(providers, cwd).find(
         (candidate) => candidate.instanceId === instanceId,
       );
-      if (provider !== undefined) {
-        return Effect.gen(function* () {
-          const resolved = yield* requireAdvertisedModel(provider, model);
-          const options =
-            validateOptions === undefined
-              ? selection.options
-              : yield* validateOptions(provider, resolved, selection.options);
-          return resolved === model && options === selection.options
-            ? selection
-            : { ...selection, model: resolved, ...(options === undefined ? {} : { options }) };
-        });
+      if (provider === undefined && isModelFamilyAlias(model)) {
+        return Effect.fail(
+          new OrchestratorMcpFailure({
+            code: "provider_unavailable",
+            message: `Provider instance ${instanceId} is not registered.`,
+          }),
+        );
       }
-      return isModelFamilyAlias(model)
-        ? Effect.fail(
-            new OrchestratorMcpFailure({
-              code: "provider_unavailable",
-              message: `Provider instance ${instanceId} is not registered.`,
-            }),
-          )
-        : Effect.succeed(selection);
+      return Effect.gen(function* () {
+        const resolved =
+          provider === undefined ? model : yield* requireAdvertisedModel(provider, model);
+        const options =
+          validateOptions === undefined
+            ? selection.options
+            : yield* validateOptions(provider, resolved, selection.options);
+        return resolved === model && options === selection.options
+          ? selection
+          : { ...selection, model: resolved, ...(options === undefined ? {} : { options }) };
+      });
     };
     const initial = resolve(yield* registry.getProviders);
     return yield* cwd === undefined

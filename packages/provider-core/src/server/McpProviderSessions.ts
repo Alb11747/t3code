@@ -81,6 +81,8 @@ export class McpProviderSessions extends Context.Service<
       threadId: ThreadId,
       providerInstanceId: ProviderInstanceId,
     ) => Effect.Effect<McpProviderSessionConfig | undefined>;
+    /** Disabled skills remain thread-scoped across live provider credentials. */
+    readonly readDisabledSkills: (threadId: ThreadId) => Effect.Effect<ReadonlyArray<string>>;
     readonly clear: (threadId: ThreadId, providerSessionId?: string) => Effect.Effect<void>;
     readonly recordHtmlRender: (
       threadId: ThreadId,
@@ -374,6 +376,15 @@ const make = Effect.gen(function* () {
     read: Effect.fn("McpProviderSessions.read")(function (threadId, providerInstanceId) {
       return Ref.get(sessions).pipe(
         Effect.map((current) => current.get(threadId)?.get(providerInstanceId)),
+      );
+    }),
+    readDisabledSkills: Effect.fn("McpProviderSessions.readDisabledSkills")(function (threadId) {
+      return Ref.get(sessions).pipe(
+        Effect.map((current) =>
+          Array.from(current.get(threadId)?.values() ?? []).flatMap(
+            ({ tools }) => tools?.disabledSkills ?? [],
+          ),
+        ),
       );
     }),
     clear: Effect.fn("McpProviderSessions.clear")(function (threadId, providerSessionId) {
