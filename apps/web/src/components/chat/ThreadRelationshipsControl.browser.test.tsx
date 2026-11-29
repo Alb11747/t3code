@@ -9,6 +9,7 @@ import {
   type OrchestrationV2ThreadFamily,
   type OrchestrationV2ThreadProjection,
   type ServerProvider,
+  type SideThreadOpenTarget,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
@@ -104,6 +105,7 @@ vi.mock(import("../../state/use-atom-command"), () => ({
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 
 import { act, fakeTimers, render } from "../../../test/render";
+import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
 import { isMacPlatform } from "../../lib/utils";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import { makeThreadFixture, makeThreadProjectionFixture } from "../../test-fixtures";
@@ -113,6 +115,16 @@ import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 
 const environmentId = EnvironmentId.make("environment");
 const threadId = ThreadId.make("fork");
+
+function withSideThreadOpenTarget(sideThreadOpenTarget: SideThreadOpenTarget) {
+  const previous = getClientSettings();
+  __setClientSettingsForTests({ ...previous, sideThreadOpenTarget });
+  return {
+    [Symbol.dispose]() {
+      __setClientSettingsForTests(previous);
+    },
+  };
+}
 
 function setup() {
   useRightPanelStore.setState(useRightPanelStore.getInitialState());
@@ -217,65 +229,70 @@ it.each([
   }
 });
 
-it("opens an idle child beside the thread, and in its place with the modifier", async () => {
-  setup();
-  const projection = makeThreadProjectionFixture();
-  const childId = ThreadId.make("omitted-child");
-  const environmentId = EnvironmentId.make("local");
-  state.projection = {
-    ...projection,
-    subagents: [
-      {
-        id: NodeId.make("agent"),
-        threadId: projection.thread.id,
-        runId: null,
-        parentNodeId: NodeId.make("parent"),
-        origin: "app_owned",
-        createdBy: "agent",
-        driver: "codex",
-        providerInstanceId: projection.thread.providerInstanceId,
-        providerThreadId: null,
-        childThreadId: childId,
-        nativeTaskRef: null,
-        prompt: "Inspect the change",
-        title: "Idle child",
-        model: null,
-        status: "completed",
-        result: null,
-        startedAt: null,
-        completedAt: projection.thread.updatedAt,
-        updatedAt: projection.thread.updatedAt,
-      },
-    ],
-  };
-  await using screen = await render(
-    <ThreadRelationshipsPanel
-      environmentId={environmentId}
-      threadId={projection.thread.id}
-      showLineage
-      showSideChats
-    />,
-  );
-  await screen.getByRole("button", { name: /Previous agents/ }).click();
-  const child = screen.getByRole("button", { name: /Idle child/ });
-  await expect.element(child).toBeEnabled();
-  const panelRef = scopeThreadRef(environmentId, projection.thread.id);
-  const panel = () =>
-    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, panelRef);
-  await child.click();
-  expect(panel()).toMatchObject({
-    isOpen: true,
-    activeSurfaceId: "thread:omitted-child",
-    surfaces: [{ kind: "thread", threadId: childId }],
-  });
-  expect(screen.router?.state.location.pathname).toBe("/");
-  // Idle children can be omitted from the shell; the route loads the child's own detail.
-  await child.click({ modifiers: [isMacPlatform(navigator.platform) ? "Meta" : "Control"] });
-  await vi.waitFor(() =>
-    expect(screen.router?.state.location.pathname).toBe("/local/omitted-child"),
-  );
-  expect(panel().surfaces).toHaveLength(1);
-});
+it.each(["panel", "main"] as const)(
+  "opens an idle child beside the thread or in its place with the %s preference",
+  async (target) => {
+    setup();
+    using _settings = withSideThreadOpenTarget(target);
+    const projection = makeThreadProjectionFixture();
+    const childId = ThreadId.make("omitted-child");
+    const environmentId = EnvironmentId.make("local");
+    state.projection = {
+      ...projection,
+      subagents: [
+        {
+          id: NodeId.make("agent"),
+          threadId: projection.thread.id,
+          runId: null,
+          parentNodeId: NodeId.make("parent"),
+          origin: "app_owned",
+          createdBy: "agent",
+          driver: "codex",
+          providerInstanceId: projection.thread.providerInstanceId,
+          providerThreadId: null,
+          childThreadId: childId,
+          nativeTaskRef: null,
+          prompt: "Inspect the change",
+          title: "Idle child",
+          model: null,
+          status: "completed",
+          result: null,
+          startedAt: null,
+          completedAt: projection.thread.updatedAt,
+          updatedAt: projection.thread.updatedAt,
+        },
+      ],
+    };
+    await using screen = await render(
+      <ThreadRelationshipsPanel
+        environmentId={environmentId}
+        threadId={projection.thread.id}
+        showLineage
+        showSideChats
+      />,
+    );
+    await screen.getByRole("button", { name: /Previous agents/ }).click();
+    const child = screen.getByRole("button", { name: /Idle child/ });
+    await expect.element(child).toBeEnabled();
+    const panelRef = scopeThreadRef(environmentId, projection.thread.id);
+    const panel = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, panelRef);
+    const modifier = isMacPlatform(navigator.platform) ? "Meta" : "Control";
+    await child.click(target === "panel" ? undefined : { modifiers: [modifier] });
+    expect(panel()).toMatchObject({
+      isOpen: true,
+      activeSurfaceId: "thread:omitted-child",
+      surfaces: [{ kind: "thread", threadId: childId }],
+    });
+    expect(screen.router?.state.location.pathname).toBe("/");
+    // Idle children can be omitted from the shell; the route loads the child's own detail.
+    await child.click(target === "main" ? undefined : { modifiers: [modifier] });
+    await vi.waitFor(() =>
+      expect(screen.router?.state.location.pathname).toBe("/local/omitted-child"),
+    );
+    expect(panel().surfaces).toHaveLength(1);
+  },
+);
 
 it("keeps focus on the list when Show more pages reveal the last rows", async () => {
   setup();
@@ -492,6 +509,7 @@ it("shows a side chat's full title in its tooltip", async () => {
 
 it("shows a remote subagent's current title and falls back when disconnected", async () => {
   setup();
+  using _settings = withSideThreadOpenTarget("panel");
   const longTitle = "Investigate a remote subagent issue across linked environments";
   const remoteEnvId = EnvironmentId.make("remote-env");
   const remoteThreadId = ThreadId.make("remote-thread");
@@ -567,8 +585,27 @@ it("shows a remote subagent's current title and falls back when disconnected", a
     "Read the thread on Remote VM with a long machine name in the office",
   );
 
+  await expect.element(row).toBeEnabled();
   await row.click({ force: true });
   expect(screen.router?.state.location.pathname).toBe("/environment/fork");
+  expect(
+    selectThreadRightPanelState(
+      useRightPanelStore.getState().byThreadKey,
+      scopeThreadRef(environmentId, threadId),
+    ),
+  ).toMatchObject({
+    isOpen: true,
+    activeSurfaceId: "linked-thread:environment:remote-env:remote-thread",
+    surfaces: [
+      {
+        kind: "linked-thread",
+        viaEnvironmentId: environmentId,
+        environmentId: remoteEnvId,
+        threadId: remoteThreadId,
+        title: longTitle,
+      },
+    ],
+  });
 
   const renamed = "Renamed remote child";
   state.connectedEnvironment = remoteEnvId;
