@@ -5350,7 +5350,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             AND r.completed_at IS NOT NULL
             AND julianday(r.completed_at) >= julianday(${DateTime.formatIso(since)})
             -- A delegated task's failure is its delegator's to handle.
+            -- As isDelegatedAppThread: a local subagent or a task from a linked environment.
             AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
+            AND json_extract(t.payload_json, '$.delegatedFrom') IS NULL
             AND NOT EXISTS (
               SELECT 1 FROM orchestration_v2_projection_runtime_requests request
               WHERE request.thread_id = t.thread_id AND request.status = 'pending'

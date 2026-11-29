@@ -30,6 +30,7 @@ import {
   CommandId,
   type GuestMessageId,
   isCompactionCommandMessage,
+  isDelegatedAppThread,
   isDeliveredProviderTurn,
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
@@ -19938,8 +19939,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             failed?.id !== input.runId ||
             failed.status !== "failed" ||
             // A delegated task's failure is its delegator's to handle: task_status reports it, and
-            // a plain continuation would answer no task. Subagent threads are all such tasks.
-            thread.lineage.relationshipToParent === "subagent" ||
+            // a plain continuation would answer no task. Local or linked, all such threads count.
+            isDelegatedAppThread(thread) ||
             latestRootProviderFailure(failed, turnItems)?.class !== "transport_error" ||
             thread.archivedAt !== null ||
             thread.deletedAt !== null ||
