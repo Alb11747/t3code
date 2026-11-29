@@ -2002,7 +2002,7 @@ function IdleCompactionTierRow({ tier }: { readonly tier: IdleCompactionTierName
               value={minTokens == null ? "" : String(minTokens)}
               // Unset, the minimum is where compacting saves weekly usage on the account's plan.
               placeholder={
-                minTokens === null
+                minTokens === null || computed === "mixed"
                   ? gt("Mixed")
                   : computed === null
                     ? undefined

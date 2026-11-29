@@ -254,7 +254,8 @@ export function scopedIdleCompaction(targets: readonly Pick<ScopedSettingsTarget
 
 /**
  * A reuse tier's switch and the minimum the user set across targets, each null where targets
- * differ; an unset minimum is undefined. `computed` is the first target's break-even per plan.
+ * differ; an unset minimum is undefined. `computed` is the break-even per plan, "mixed" where
+ * targets' cost tables give different ones.
  */
 export function scopedIdleCompactionTier(
   targets: readonly Pick<ScopedSettingsTarget, "settings">[],
@@ -263,23 +264,28 @@ export function scopedIdleCompactionTier(
   const values = targets.map(({ settings }) => storedIdleCompactionTiersOf(settings)[tier]);
   const first = values[0];
   const enabled = first?.enabled ?? DEFAULT_IDLE_COMPACTION_TIERS[tier].enabled;
-  const firstSettings = targets[0]?.settings;
+  const computedOf = (settings: ScopedSettingsTarget["settings"]) => {
+    const unset = { ...settings, [tierKey(tier)]: undefined };
+    return {
+      pro: idleCompactionTiersOf(unset, "pro")[tier].minTokens,
+      max: idleCompactionTiersOf(unset, "max")[tier].minTokens,
+    };
+  };
+  const computed = targets.map(({ settings }) => computedOf(settings));
+  const firstComputed = computed[0];
   return {
     enabled: values.every((value) => value.enabled === enabled) ? enabled : null,
     minTokens: values.every((value) => value.minTokens === first?.minTokens)
       ? first?.minTokens
       : null,
     computed:
-      firstSettings === undefined
+      firstComputed === undefined
         ? null
-        : {
-            pro: idleCompactionTiersOf({ ...firstSettings, [tierKey(tier)]: undefined }, "pro")[
-              tier
-            ].minTokens,
-            max: idleCompactionTiersOf({ ...firstSettings, [tierKey(tier)]: undefined }, "max")[
-              tier
-            ].minTokens,
-          },
+        : computed.every(
+              (value) => value.pro === firstComputed.pro && value.max === firstComputed.max,
+            )
+          ? firstComputed
+          : ("mixed" as const),
   };
 }
 

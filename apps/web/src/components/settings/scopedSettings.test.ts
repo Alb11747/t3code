@@ -260,6 +260,10 @@ describe("scoped settings writes", () => {
       minTokens: undefined,
       computed: { pro: 667_000, max: 1_535_000 },
     });
+    const refitted = {
+      settings: { ...target().settings, idleCompactionCosts: { returnRates: { settled: 0.2 } } },
+    };
+    expect(scopedIdleCompactionTier([target(), refitted], "settled").computed).toBe("mixed");
     expect(scopedIdleCompactionTier([on, off], "settled")).toMatchObject({
       enabled: null,
       minTokens: 500_000,

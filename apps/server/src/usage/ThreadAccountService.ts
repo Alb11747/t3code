@@ -526,17 +526,34 @@ export const make = Effect.gen(function* () {
     const provider = (yield* providers.getProviders).find(
       (candidate) => candidate.instanceId === input.modelSelection.instanceId,
     );
-    if (!provider || !routerProviderOf(provider.driver)) return null;
-    const source = hubSourceOf(provider, yield* sources.current);
+    const routerProvider = provider ? routerProviderOf(provider.driver) : undefined;
+    if (!provider || !routerProvider || !behindHub(provider)) return null;
+    // The hub at the instance's own endpoint holds its cache, even when another hub also lists
+    // accounts for the driver.
+    const matching = (yield* sources.current).filter(
+      (source) =>
+        source.origin !== undefined &&
+        source.origin === provider.auth.endpoint &&
+        source.accounts.some((account) => account.driver === provider.driver),
+    );
+    const source = matching.length === 1 ? matching[0]! : null;
     // A hub turned off or without a key since its last reading routes nothing.
-    if (!source || (yield* sources.hub(source.id)) === null) return null;
+    const hub = source === null ? null : yield* sources.hub(source.id);
+    if (source === null || hub === null) return null;
     const accounts = (yield* accountsOf(source)).filter(
       (account) => account.driver === provider.driver,
     );
     // Every request on a single-account hub goes to that account; state() has no target for it.
     if (accounts.length === 1) return accounts[0]!;
-    const target = yield* resolveTarget(input.modelSelection.instanceId);
-    if (target === null) return null;
+    const routed = accounts.filter((account) => account.routerAlias !== undefined);
+    if (routed.length < 2) return null;
+    const target: Target = {
+      source,
+      accounts: routed,
+      routerProvider,
+      hub,
+      instanceId: provider.instanceId,
+    };
     const session = input.threadId
       ? yield* sessionOf(input.threadId, input.modelSelection)
       : undefined;

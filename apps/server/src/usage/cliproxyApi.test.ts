@@ -424,7 +424,7 @@ describe("CLIProxyAPI built-in management API", () => {
       const first = yield* api.readAccounts(config);
       // The plan is read beside the quota reading, so the next reading names it.
       expect(first[0]?.plan).toBe("Claude Subscription");
-      yield* Effect.yieldNow;
+      yield* api.planReadsSettled;
       const result = yield* api.readAccounts(config);
       expect(result[0]?.plan).toBe("Claude Max 5x");
       expect(result[0]?.subscriptionEndsAt).toBe(expected);

@@ -11,6 +11,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as Mac from "effect/crypto/Mac";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Hex from "effect/encoding/Hex";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -322,6 +323,7 @@ const ClaudeProfile = Schema.Struct({
 const decodeClaudeProfile = Schema.decodeUnknownEffect(Schema.fromJsonString(ClaudeProfile));
 // Plans change rarely; this bounds how long a changed one shows the old name.
 const PLAN_REREAD_MS = 6 * 60 * 60 * 1000;
+const PLAN_RETRY_MS = 30 * 60 * 1000;
 const CLAUDE_PLAN_NAMES: Record<string, string> = {
   claude_pro: "Claude Pro",
   claude_max: "Claude Max",
@@ -616,8 +618,12 @@ export const makeCliproxyApi = Effect.gen(function* () {
   const mac = yield* Mac.Mac;
   // Fork: plan names by hub, provider, auth index and email. Read off the quota path, so a slow
   // profile cannot delay a reading that reset detection waits for; a failed read keeps the last.
-  const planNames = new Map<string, { readonly plan: string; readonly readAtMs: number }>();
-  const planReads = new Set<string>();
+  // An attempt is recorded before it starts, so each account reads at most once per interval.
+  const planNames = new Map<
+    string,
+    { readonly plan?: string; readonly attemptMs: number; readonly ok: boolean }
+  >();
+  const planReadFibers = new Set<Fiber.Fiber<void>>();
 
   const management = Effect.fn("CliproxyApi.management")(function* (
     hub: CliproxyHub,
@@ -735,22 +741,30 @@ export const makeCliproxyApi = Effect.gen(function* () {
     const nowMs = Date.parse(checkedAt);
     if (
       provider.readPlan !== undefined &&
-      !planReads.has(planKey) &&
-      (known === undefined || nowMs - known.readAtMs >= PLAN_REREAD_MS)
+      (known === undefined ||
+        nowMs - known.attemptMs >= (known.ok ? PLAN_REREAD_MS : PLAN_RETRY_MS))
     ) {
-      planReads.add(planKey);
-      yield* Effect.forkDetach(
+      const attempt = {
+        ...(known?.plan === undefined ? {} : { plan: known.plan }),
+        attemptMs: nowMs,
+        ok: false,
+      };
+      planNames.set(planKey, attempt);
+      const read = yield* Effect.forkDetach(
         provider.readPlan(call).pipe(
           Effect.timeout("10 seconds"),
           Effect.tap((plan) =>
             Effect.sync(() => {
-              if (plan !== undefined) planNames.set(planKey, { plan, readAtMs: nowMs });
+              if (plan !== undefined && planNames.get(planKey) === attempt) {
+                planNames.set(planKey, { plan, attemptMs: nowMs, ok: true });
+              }
             }),
           ),
           Effect.ignore,
-          Effect.ensuring(Effect.sync(() => planReads.delete(planKey))),
         ),
       );
+      planReadFibers.add(read);
+      read.addObserver(() => planReadFibers.delete(read));
     }
     const [reading, routerAlias] = yield* Effect.all(
       [
@@ -781,7 +795,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
       driver: provider.driver,
       ...(routerAlias === undefined ? {} : { routerAlias }),
       ...reading,
-      ...(known === undefined ? {} : { plan: known.plan }),
+      ...(known?.plan === undefined ? {} : { plan: known.plan }),
     };
   });
 
@@ -1230,6 +1244,10 @@ export const makeCliproxyApi = Effect.gen(function* () {
 
   return {
     readAccounts,
+    /** Waits for the plan reads that readAccounts started; for tests. */
+    planReadsSettled: Effect.suspend(() =>
+      Effect.forEach([...planReadFibers], Fiber.await, { discard: true }),
+    ),
     routerAliasOf,
     modelAliases,
     consume,
