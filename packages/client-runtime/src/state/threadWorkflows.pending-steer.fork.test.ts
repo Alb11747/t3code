@@ -25,6 +25,7 @@ it.each(["auto", "steer"])(
       providerThreads: [],
       providerTurns: [],
       providerSessions: [],
+      turnItems: [],
     } as never);
 
     expect(state.queuedRuns.map(({ text, deliveryLabel }) => ({ text, deliveryLabel }))).toEqual([
