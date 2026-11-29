@@ -238,11 +238,16 @@ describe("thread menu mark unread", () => {
     ["completed", true],
     ["interrupted", false],
     ["cancelled", false],
-  ] as const)("a %s latest run offers Mark unread: %s", (status, offered) => {
+  ] as const)("a %s latest run offers Mark unread: %s", async (status, offered) => {
     // A stopped run never shows Done, so marking it unread would change nothing.
     state.latestRun = { status, completedAt: "2026-01-01T00:00:00.000Z" };
+    const shown = deferred<ReadonlyArray<ContextMenuItem<ThreadActionMenuId>>>();
+    state.show.mockImplementationOnce(async (items) => {
+      shown.resolve(items);
+      return null;
+    });
     createMenu().openMenu(position);
-    const items = state.show.mock.calls[0]![0];
+    const items = await shown.promise;
     expect(items.some((item) => item.id === "mark-unread")).toBe(offered);
   });
 });

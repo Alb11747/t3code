@@ -1,7 +1,8 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 
+import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "../rightPanelStore";
 import { selectThreadRightPanelState } from "../rightPanelStore";
 import { openSideThread, resolveThreadOpenRoute } from "./sideChatPane";
@@ -27,7 +28,10 @@ it("routes a side chat to its parent with the side chat tab active", () => {
   ).toBe(mainRef);
 });
 
-it("opens a side thread beside the thread the click was in, or in its place", () => {
+it("opens a side thread in the main view by default and beside the thread with the modifier", () => {
+  const previous = getClientSettings();
+  __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+  using _settings = { [Symbol.dispose]: () => __setClientSettingsForTests(previous) };
   useRightPanelStore.setState(useRightPanelStore.getInitialState());
   const navigated: unknown[] = [];
   const open = (
@@ -36,11 +40,12 @@ it("opens a side thread beside the thread the click was in, or in its place", ()
   const surfaces = () =>
     selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, mainRef).surfaces;
 
-  expect(open({ threadRef: sideChatRef, panelRef: mainRef, intent: "primary" })).toBe("panel");
-  expect(surfaces().map((surface) => surface.id)).toEqual(["thread:side-chat"]);
-  expect(navigated).toEqual([]);
+  expect(open({ threadRef: sideChatRef, panelRef: mainRef, intent: "primary" })).toBe("main");
+  expect(navigated).toEqual([sideChatRef]);
+  expect(surfaces()).toEqual([]);
 
-  expect(open({ threadRef: sideChatRef, panelRef: mainRef, intent: "alternate" })).toBe("main");
+  expect(open({ threadRef: sideChatRef, panelRef: mainRef, intent: "alternate" })).toBe("panel");
+  expect(surfaces().map((surface) => surface.id)).toEqual(["thread:side-chat"]);
   expect(navigated).toEqual([sideChatRef]);
 
   // No panel shows a thread beside itself, of another environment, or where there is none.

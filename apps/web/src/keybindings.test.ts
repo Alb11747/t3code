@@ -660,16 +660,28 @@ describe("resolveShortcutCommand", () => {
     );
   });
 
-  it("maximizes the right panel with mod+alt+e by default", () => {
+  it.each(["MacIntel", "Linux"])("routes mod+alt+e by terminal focus on %s", (platform) => {
     // macOS reports Option+E as the dead key "´", so the physical key decides.
-    const mac = event({ key: "´", code: "KeyE", metaKey: true, altKey: true });
-    const linux = event({ key: "e", code: "KeyE", ctrlKey: true, altKey: true });
+    const mac = platform === "MacIntel";
+    const shortcut = event({
+      key: mac ? "´" : "e",
+      code: "KeyE",
+      metaKey: mac,
+      ctrlKey: !mac,
+      altKey: true,
+    });
     assert.strictEqual(
-      resolveShortcutCommand(mac, DEFAULT_RESOLVED_KEYBINDINGS, { platform: "MacIntel" }),
-      "rightPanel.toggleMaximized",
+      resolveShortcutCommand(shortcut, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform,
+        context: { terminalFocus: false },
+      }),
+      "composer.increaseEffort",
     );
     assert.strictEqual(
-      resolveShortcutCommand(linux, DEFAULT_RESOLVED_KEYBINDINGS, { platform: "Linux" }),
+      resolveShortcutCommand(shortcut, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform,
+        context: { terminalFocus: true },
+      }),
       "rightPanel.toggleMaximized",
     );
   });

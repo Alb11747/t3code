@@ -6,6 +6,7 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
+import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
 import { isMacPlatform } from "../../lib/utils";
 import { linkedThreadSurface } from "../../linkedThreadSurface";
 import {
@@ -69,6 +70,16 @@ vi.mock(import("../contextChipParts"), () => ({
 vi.mock(import("../../state/orchestration"), () => ({
   orchestrationEnvironment: { threadLinkMetadata: () => state.reply } as never,
 }));
+
+function openLinkedThreadsInPanel() {
+  const previous = getClientSettings();
+  __setClientSettingsForTests({ ...previous, sideThreadOpenTarget: "panel" });
+  return {
+    [Symbol.dispose]() {
+      __setClientSettingsForTests(previous);
+    },
+  };
+}
 
 function setup() {
   const reply = Atom.make<
@@ -199,6 +210,7 @@ it.for([
   { name: "a machine only this environment links to", linkedId: "linked-vm" },
   { name: "a saved machine this client is not connected to", linkedId: "saved-vm" },
 ])("opens a thread on $name as a read through the link", async ({ linkedId }) => {
+  using _settings = openLinkedThreadsInPanel();
   const { registry } = setup();
   using _registry = { [Symbol.dispose]: () => registry.dispose() };
   state.linked = new Map([[linkedId, "fs-17"]]);
@@ -230,6 +242,7 @@ it.for([
 });
 
 it("reads through the link when a disconnected machine's thread is only cached here", async () => {
+  using _settings = openLinkedThreadsInPanel();
   const { registry } = setup();
   using _registry = { [Symbol.dispose]: () => registry.dispose() };
   state.linked = new Map([["saved-vm", "fs-17"]]);

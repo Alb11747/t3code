@@ -1,4 +1,5 @@
 import { RegistryContext } from "@effect/atom-react";
+import type { QueuedThreadRun } from "@t3tools/client-runtime/state/thread-workflows";
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
 import {
   CommandId,
@@ -121,6 +122,16 @@ async function renderQueue(props: Partial<ComponentProps<typeof QueuedRunsContro
   return renderUi(<QueuedRunsControl {...baseProps} {...props} />);
 }
 
+const queuedDelivery = {
+  delivery: "queued",
+  deliveryLabel: "Queued",
+  editBlockedReason: null,
+  stopBlocksPromotion: false,
+} satisfies Pick<
+  QueuedThreadRun,
+  "delivery" | "deliveryLabel" | "editBlockedReason" | "stopBlocksPromotion"
+>;
+
 it("lists pending and delivering messages before messages queued for a later turn", async () => {
   setup();
   state.workflow = {
@@ -130,6 +141,7 @@ it("lists pending and delivering messages before messages queued for a later tur
       { text: "Correction", delivery: "pending", deliveryLabel: "Pending" },
       { text: "One more thing", delivery: "delivering", deliveryLabel: "Delivering" },
     ].map((entry, index) => ({
+      ...queuedDelivery,
       ...entry,
       run: { id: `run:${index}`, userMessageId: `message:${index}` },
       attachments: [],
@@ -161,8 +173,7 @@ it.each([false, true])(
         : [
             {
               run: { id: "run:queued", userMessageId: "message:queued" },
-              delivery: "queued",
-              deliveryLabel: "Queued",
+              ...queuedDelivery,
               text: "Later",
               attachments,
             },
@@ -404,8 +415,7 @@ it("does not re-render while assistant text streams into the thread", async () =
     queuedRuns: [
       {
         run: { id: "run:queued", userMessageId: "message:queued" },
-        delivery: "queued",
-        deliveryLabel: "Queued",
+        ...queuedDelivery,
         text: "Run the tests next",
         attachments: [],
       },
@@ -466,8 +476,7 @@ it("tells the user why Send now was rejected", async () => {
     queuedRuns: [
       {
         run: { id: "run:queued", userMessageId: "message:queued" },
-        delivery: "queued",
-        deliveryLabel: "Queued",
+        ...queuedDelivery,
         text: "Follow up",
         attachments: [],
       },
@@ -501,6 +510,7 @@ it("keeps the send shortcut from the composer while Stop blocks the queued messa
     queuedRuns: [
       {
         run: { id: "run:queued", userMessageId: "message:queued" },
+        ...queuedDelivery,
         text: "Follow up",
         attachments: [],
         stopBlocksPromotion: true,
@@ -524,6 +534,7 @@ it("shares the hover tooltip between Remove and Edit and keeps it when Edit is d
     queuedRuns: [
       {
         run: { id: "run:queued", userMessageId: "message:queued" },
+        ...queuedDelivery,
         text: "Follow up",
         attachments: [],
       },
@@ -546,7 +557,7 @@ it("shares the hover tooltip between Remove and Edit and keeps it when Edit is d
 
   await userEvent.hover(removeButton);
   await act(() => vi.advanceTimersByTime(1));
-  expect(page.getByText("Remove from queue").element()).toBeVisible();
+  expect(page.getByText("Remove queued message").element()).toBeVisible();
   expect(page.getByText(reason).query()).toBeNull();
 
   await screen.rerender(
@@ -557,5 +568,5 @@ it("shares the hover tooltip between Remove and Edit and keeps it when Edit is d
   await userEvent.hover(editButton);
   await act(() => vi.advanceTimersByTime(1));
   expect(page.getByText("Edit in the composer").element()).toBeVisible();
-  expect(page.getByText("Remove from queue").query()).toBeNull();
+  expect(page.getByText("Remove queued message").query()).toBeNull();
 });
