@@ -2751,7 +2751,7 @@ it.effect.each(retryStallScenarios)("retry watchdog respects its own quota hold 
           hold: {
             ...(scenario === "matching keep-warm hold" ? {} : { kind: "pin" as const }),
             quotaWaitSince: DateTime.formatIso(
-              scenario === "older Claude hold" ? DateTime.subtract(now, { seconds: 1 }) : now,
+              scenario === "older Claude hold" ? DateTime.subtract(now, { seconds: 30 }) : now,
             ),
             resetAt: DateTime.formatIso(DateTime.add(now, { minutes: 40 })),
             releaseAt: DateTime.formatIso(DateTime.add(now, { minutes: 35 })),
@@ -2999,7 +2999,14 @@ it.effect(
         assert.equal(resolved?.thread.threadId, threadId);
         assert.deepEqual(
           resolved?.capabilities,
-          new Set(["preview", "orchestration", "worktree", "pull-requests", "issues"]),
+          new Set([
+            "preview",
+            "orchestration",
+            "worktree",
+            "pull-requests",
+            "issues",
+            "background-wait",
+          ]),
         );
 
         assert.isFalse(yield* captured!.hasPendingWake!);
@@ -3111,7 +3118,7 @@ it.effect(
         const resolved = yield* registry.resolve(token!);
         assert.deepEqual(
           resolved?.capabilities,
-          new Set(["orchestration", "worktree", "pull-requests", "issues"]),
+          new Set(["orchestration", "worktree", "pull-requests", "issues", "background-wait"]),
         );
 
         yield* manager.close(providerSessionId);

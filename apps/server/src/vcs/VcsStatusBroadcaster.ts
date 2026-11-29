@@ -758,18 +758,19 @@ export const make = Effect.gen(function* () {
           inputStamp !== (yield* Ref.get(inputsAtLocalRead))
         ) {
           if (inputsAtLocalRead !== undefined) yield* Ref.set(inputsAtLocalRead, null);
-          const local = refreshedLocal
-            ? ((yield* getCachedStatus(cwd))?.local?.value ?? null)
-            : yield* refreshLocalStatusCore(cwd).pipe(
-                Effect.catch((error) =>
-                  needsPullGuard
-                    ? Effect.logWarning("Automatic project pull guard scan failed", {
-                        cwdLength: cwd.length,
-                        errorTag: error._tag,
-                      }).pipe(Effect.as(null))
-                    : Effect.fail(error),
-                ),
-              );
+          const local =
+            refreshedLocal && !needsPullGuard
+              ? ((yield* getCachedStatus(cwd))?.local?.value ?? null)
+              : yield* refreshLocalStatusCore(cwd).pipe(
+                  Effect.catch((error) =>
+                    needsPullGuard
+                      ? Effect.logWarning("Automatic project pull guard scan failed", {
+                          cwdLength: cwd.length,
+                          errorTag: error._tag,
+                        }).pipe(Effect.as(null))
+                      : Effect.fail(error),
+                  ),
+                );
           if (local !== null && inputsAtLocalRead !== undefined) {
             yield* Ref.set(inputsAtLocalRead, inputStamp);
           }

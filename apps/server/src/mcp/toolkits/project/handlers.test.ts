@@ -423,7 +423,7 @@ it.effect("a worker launched by a thread starts with that thread's tool override
   Effect.gen(function* () {
     const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
     const toolOverrides = { mcpServers: { github: true }, skills: { "grill-me": false } };
-    const { projectId, modelSelection, dependencies } = clientLaunchHarness({
+    const { projectId, dependencies } = clientLaunchHarness({
       runtimeModeCeiling: "full-access",
       launched,
       callerThread: {
@@ -447,10 +447,11 @@ it.effect("a worker launched by a thread starts with that thread's tool override
         McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
       ),
     );
-    yield* toolkit
-      .handle("t3_thread_launch", { projectId, title: "Worker", modelSelection })
+    const result = yield* toolkit
+      .handle("t3_thread_launch", { projectId, title: "Worker" })
       .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
 
+    expect(result.at(-1)?.result).toMatchObject({ projectId });
     expect(launched[0]?.toolOverrides).toEqual(toolOverrides);
   }),
 );
@@ -872,10 +873,15 @@ it.effect("a retried launch replays after the project loses its default model", 
 it.effect("a retried launch keeps the launched thread's modelSelection", () =>
   Effect.gen(function* () {
     const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
-    const { projectId, modelSelection, dependencies } = clientLaunchHarness({
+    const {
+      projectId,
+      modelSelection: projectModel,
+      dependencies,
+    } = clientLaunchHarness({
       runtimeModeCeiling: "auto",
       launched,
     });
+    const modelSelection = { ...projectModel, model: "claude-opus-5-5" };
     const toolkit = yield* ProjectToolkit.pipe(
       Effect.provide(
         McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
@@ -891,12 +897,14 @@ it.effect("a retried launch keeps the launched thread's modelSelection", () =>
         })
         .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
 
-    yield* launchWith(modelSelection);
-    yield* launchWith({
+    const initial = yield* launchWith(modelSelection);
+    expect(initial.at(-1)?.result).toMatchObject({ modelSelection });
+    const retried = yield* launchWith({
       instanceId: ProviderInstanceId.make("codex"),
       model: "unadvertised-retry-model",
     });
 
+    expect(retried.at(-1)?.result).toMatchObject({ modelSelection });
     expect(launched.map((input) => input.modelSelection)).toEqual([modelSelection, modelSelection]);
   }),
 );
