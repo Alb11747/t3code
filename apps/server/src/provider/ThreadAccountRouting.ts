@@ -1,11 +1,13 @@
 import {
   CommandId,
+  MessageId,
   threadAccountChoiceFor,
   type OrchestrationV2AppThread,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2RunAttempt,
   type OrchestrationV2TurnItem,
   type ProviderThreadId,
+  type ThreadAccountError,
   type ThreadId,
   type UsageLimitSourceId,
 } from "@t3tools/contracts";
@@ -27,6 +29,8 @@ const STEER_RENEWAL = "6 hours";
 // Turn starts share a few effect-worker slots, so a dead hub must not hold them; a missed renewal
 // only lets the week-long pin run a little closer to expiry.
 const TURN_PIN_TIMEOUT = "3 seconds";
+// Applying a move reads the router's pick, pins and records the choice: a few hub round trips.
+const MOVE_TIMEOUT = "10 seconds";
 
 export const controlExpiry = (now: DateTime.Utc) =>
   DateTime.formatIso(DateTime.add(now, { milliseconds: CONTROL_LIFETIME_MS }));
@@ -51,6 +55,42 @@ export function accountMoveDropsThinking(
       item.completedAt !== null &&
       DateTime.toEpochMillis(item.completedAt) > movedAt,
   );
+}
+
+/**
+ * Where an account move's own compaction stands: `live` while its run is still to run or running,
+ * `compacted` once that run completed a compaction, and `ended` when it ended without one (failed,
+ * interrupted, skipped, or cancelled from the queue).
+ */
+export type MoveCompactionState = "live" | "compacted" | "ended";
+
+const MOVE_COMPACTION_PREFIX = "account-move-compact:";
+/** The `/compact` an account move queues. */
+export const accountMoveCompactionMessageId = (threadId: ThreadId, at: number) =>
+  MessageId.make(`${MOVE_COMPACTION_PREFIX}${threadId}:${at}`);
+/**
+ * Whether a message is an account move's `/compact`, whose turn runs warm-only. Read from the
+ * persisted message id, so a restart or a dropped move cannot turn it into a cold compaction.
+ */
+export const isAccountMoveCompaction = (messageId: string) =>
+  messageId.startsWith(MOVE_COMPACTION_PREFIX);
+
+/** An account move waiting for the compaction it queued; see `deferMove`. */
+export interface DeferredAccountMove {
+  readonly threadId: ThreadId;
+  /** The conversation the move compacts; a turn on another one drops the move. */
+  readonly providerThreadId: ProviderThreadId;
+  readonly session: string;
+  /** The `/compact` message the move queued; a later move reuses it while it is still to run. */
+  readonly compactionMessageId: MessageId;
+  /** False until the compaction's dispatch committed, before which it has no run to read. */
+  readonly dispatched: boolean;
+  /** For reads: the account's name and its wait-when-out setting. */
+  readonly account: string;
+  readonly waitWhenOut: boolean;
+  readonly compaction: Effect.Effect<MoveCompactionState>;
+  /** Pins and records the new account. */
+  readonly apply: Effect.Effect<void, ThreadAccountError>;
 }
 
 export const accountMoveCommandId = (threadId: ThreadId, movedAt: number) =>
@@ -127,10 +167,28 @@ export class ThreadAccountRouting extends Context.Reference<{
   readonly prepareTurn: <E>(input: PrepareTurnInput<E>) => Effect.Effect<boolean>;
   /** Whether the latest turn could not pin a choice that waits for its account. */
   readonly pinFailed: (threadId: ThreadId) => Effect.Effect<boolean>;
+  /**
+   * Holds an account move until its warm-only compaction completes, then applies it at the next
+   * turn start, so the new account writes only the compacted context. Replaces an earlier pending
+   * move but keeps its dispatch state for the same compaction. In memory: a restart drops the move.
+   */
+  readonly deferMove: (move: DeferredAccountMove) => Effect.Effect<void>;
+  /** Marks the pending move queuing that compaction as dispatched, if it still is the thread's. */
+  readonly markDispatched: (
+    threadId: ThreadId,
+    compactionMessageId: MessageId,
+  ) => Effect.Effect<void>;
+  /** Drops the thread's pending move if it still waits on that compaction. */
+  readonly cancelMove: (threadId: ThreadId, compactionMessageId: MessageId) => Effect.Effect<void>;
+  readonly pendingMove: (threadId: ThreadId) => Effect.Effect<DeferredAccountMove | undefined>;
 }>("t3/provider/ThreadAccountRouting", {
   defaultValue: () => ({
     prepareTurn: () => Effect.succeed(false),
     pinFailed: () => Effect.succeed(false),
+    deferMove: () => Effect.void,
+    markDispatched: () => Effect.void,
+    cancelMove: () => Effect.void,
+    pendingMove: () => Effect.undefined,
   }),
 }) {}
 
@@ -140,10 +198,55 @@ export const make = Effect.gen(function* () {
   const settingsService = yield* Settings.ServerSettingsService;
   // In memory: a failed pin only matters until the next turn start pins again.
   const failedWaitingPins = new Set<ThreadId>();
+  const pendingMoves = new Map<ThreadId, DeferredAccountMove>();
+
+  // Applies a pending move once its own compaction completed; true when it pinned the new account.
+  const applyPendingMove = Effect.fn("ThreadAccountRouting.applyPendingMove")(function* (
+    threadId: ThreadId,
+    providerThread: OrchestrationV2ProviderThread,
+  ) {
+    const pending = pendingMoves.get(threadId);
+    if (pending === undefined || !pending.dispatched) return false;
+    const conversation = providerThread.nativeThreadRef?.nativeId;
+    const state =
+      providerThread.id !== pending.providerThreadId || conversation !== pending.session
+        ? // Its compaction cannot vouch for another conversation.
+          "ended"
+        : yield* pending.compaction;
+    // A move replaced meanwhile is the newer move's to settle.
+    if (state === "live" || pendingMoves.get(threadId) !== pending) return false;
+    pendingMoves.delete(threadId);
+    if (state === "ended") {
+      // The thread stays on its account rather than moving with its whole context.
+      yield* Effect.logWarning("Dropped an account move whose compaction did not complete.", {
+        threadId,
+        account: pending.account,
+      });
+      return false;
+    }
+    // One attempt: a failed move leaves the thread on its account rather than retrying each turn.
+    return yield* pending.apply.pipe(
+      Effect.timeout(MOVE_TIMEOUT),
+      Effect.as(true),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not apply the account move after compaction.", {
+          threadId,
+          account: pending.account,
+          cause,
+        }).pipe(Effect.as(false)),
+      ),
+    );
+  });
 
   const prepareTurn = Effect.fn("ThreadAccountRouting.prepareTurn")(function* <E>(
     input: PrepareTurnInput<E>,
   ) {
+    // The move pinned and recorded the new account itself; this turn's thread record predates it.
+    // Like any move's next turn, it drops thinking the old account signed.
+    if (yield* applyPendingMove(input.appThread.id, input.providerThread)) {
+      failedWaitingPins.delete(input.appThread.id);
+      return true;
+    }
     const choice = threadAccountChoiceFor(
       input.appThread.accountChoice,
       input.providerThread.providerInstanceId,
@@ -249,7 +352,36 @@ export const make = Effect.gen(function* () {
     Effect.forkScoped,
   );
 
-  return { prepareTurn, pinFailed } satisfies (typeof ThreadAccountRouting)["Service"];
+  const deferMove = (move: DeferredAccountMove) =>
+    Effect.sync(() => {
+      // A move read before its compaction's dispatch committed must not unset the flag.
+      const current = pendingMoves.get(move.threadId);
+      const dispatched =
+        move.dispatched ||
+        (current?.compactionMessageId === move.compactionMessageId && current.dispatched);
+      pendingMoves.set(move.threadId, { ...move, dispatched });
+    });
+  const markDispatched = (threadId: ThreadId, compactionMessageId: MessageId) =>
+    Effect.sync(() => {
+      const pending = pendingMoves.get(threadId);
+      if (pending?.compactionMessageId === compactionMessageId)
+        pendingMoves.set(threadId, { ...pending, dispatched: true });
+    });
+  const cancelMove = (threadId: ThreadId, compactionMessageId: MessageId) =>
+    Effect.sync(() => {
+      if (pendingMoves.get(threadId)?.compactionMessageId === compactionMessageId)
+        pendingMoves.delete(threadId);
+    });
+  const pendingMove = (threadId: ThreadId) => Effect.sync(() => pendingMoves.get(threadId));
+
+  return {
+    prepareTurn,
+    pinFailed,
+    deferMove,
+    markDispatched,
+    cancelMove,
+    pendingMove,
+  } satisfies (typeof ThreadAccountRouting)["Service"];
 });
 
 export const layer = Layer.effect(ThreadAccountRouting, make);

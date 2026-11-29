@@ -2,6 +2,8 @@ import {
   type AccountUsageSummary,
   agentsCanRedeemResetCreditsOf,
   CommandId,
+  IDLE_COMPACTION_TEXT,
+  THREAD_ACCOUNT_MOVE_COMPACTION_MIN_TOKENS,
   MessageId,
   THREAD_ACCOUNT_MOVE_WARNING,
   ThreadAccountError,
@@ -9,6 +11,7 @@ import {
   type ProviderConsumeResetCreditInput,
   type ProviderConsumeResetCreditResult,
   type ProviderInstanceId,
+  type ProviderThreadId,
   ProviderSetupError,
   RouterAccountAlias,
   RouterProvider,
@@ -52,7 +55,12 @@ import { isTerminalRunStatus } from "../orchestration-v2/ThreadManagementService
 import * as ClaudeKeepWarm from "../provider/ClaudeKeepWarm.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import { accountMoveCommandId, controlExpiry } from "../provider/ThreadAccountRouting.ts";
+import * as AccountRouting from "../provider/ThreadAccountRouting.ts";
+import {
+  accountMoveCommandId,
+  accountMoveCompactionMessageId,
+  controlExpiry,
+} from "../provider/ThreadAccountRouting.ts";
 import * as Settings from "../serverSettings.ts";
 import { routerProviderOf } from "./cliproxyApi.ts";
 import { accountPaceRows } from "./pacedSessions.ts";
@@ -253,6 +261,18 @@ export class ThreadAccounts extends Context.Reference<{
   ) => Effect.Effect<ThreadAccountPreview, ThreadAccountError>;
   readonly set: (input: ThreadAccountSetInput) => Effect.Effect<void, ThreadAccountError>;
   /**
+   * `set` for agents and the picker's "compact first": a move off the account that holds a large
+   * warm Claude conversation compacts it there first and applies when the compaction finishes
+   * ("pending"), so the new account writes only the compacted context. Other changes apply at once.
+   */
+  readonly move: (
+    input: ThreadAccountSetInput,
+  ) => Effect.Effect<"applied" | "pending", ThreadAccountError>;
+  /** The account a pending `move` applies after the thread's next compaction. */
+  readonly pendingMove: (
+    threadId: ThreadId,
+  ) => Effect.Effect<{ readonly account: string; readonly waitWhenOut: boolean } | null>;
+  /**
    * The choice a new thread on `instanceId` stores at launch, its turn start pinning it; `account`
    * is an email or alias on that instance's hub.
    */
@@ -294,6 +314,8 @@ export class ThreadAccounts extends Context.Reference<{
     routing: () => Effect.succeed(null),
     usage: () => Effect.succeed({ agentsCanRedeemResetCredits: false, native: [], hubs: [] }),
     set: () => Effect.fail(fail("Account choice is unavailable.")),
+    move: () => Effect.fail(fail("Account choice is unavailable.")),
+    pendingMove: () => Effect.succeed(null),
     launchChoice: () => Effect.fail(fail("Account choice is unavailable.")),
     steer: () => Effect.fail(fail("Account choice is unavailable.")),
     margin: () => Effect.fail(fail("Account choice is unavailable.")),
@@ -315,6 +337,7 @@ export const make = Effect.gen(function* () {
   const keepWarm = yield* ClaudeKeepWarm.ClaudeKeepWarm;
   const settingsService = yield* Settings.ServerSettingsService;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const accountRouting = yield* AccountRouting.ThreadAccountRouting;
   const usageResetSnooze = yield* UsageResetSnoozeService.make;
   const api = sources;
 
@@ -508,6 +531,7 @@ export const make = Effect.gen(function* () {
       next: alias(pick?.account),
       steer: alias(routerSteer),
       owner: alias(pick?.owner),
+      compactFirst: true,
     } as ThreadAccountState;
   });
 
@@ -599,7 +623,131 @@ export const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => undefined),
     );
 
-  const set = Effect.fn("ThreadAccounts.set")(function* (input: ThreadAccountSetInput) {
+  // Whether a move compacts first: a large conversation whose cache is still warm on its account.
+  // A cold cache costs a full write either way, so a cold conversation moves at once.
+  const compactsBeforeMove = Effect.fn("ThreadAccounts.compactsBeforeMove")(function* (
+    threadId: ThreadId,
+    providerThreadId: string,
+  ) {
+    const { providerTurns, turnItems } = yield* orchestrator
+      .getThreadRecords(threadId, ["providerTurns", "turnItems"], {
+        turnItemTypes: ["compaction"],
+      })
+      .pipe(Effect.orElseSucceed(() => ({ providerTurns: [], turnItems: [] })));
+    const usage = providerTurns
+      .filter((turn) => turn.providerThreadId === providerThreadId)
+      .flatMap((turn) => (turn.tokenUsage === undefined ? [] : [turn.tokenUsage]))
+      .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))[0];
+    if (usage === undefined || usage.usedTokens < THREAD_ACCOUNT_MOVE_COMPACTION_MIN_TOKENS)
+      return false;
+    // A compaction since that reading already shrank the context: another would only lose detail.
+    const readAt = Date.parse(usage.updatedAt);
+    if (
+      turnItems.some(
+        (item) =>
+          item.type === "compaction" &&
+          item.providerThreadId === providerThreadId &&
+          item.status === "completed" &&
+          item.completedAt !== null &&
+          DateTime.toEpochMillis(item.completedAt) > readAt,
+      )
+    )
+      return false;
+    // The compaction runs warm-only, which needs the expiry Claude reported: without one it skips.
+    if (usage.promptCacheExpiresAt === undefined) return false;
+    return DateTime.toEpochMillis(yield* DateTime.now) < Date.parse(usage.promptCacheExpiresAt);
+  });
+
+  // Where a move's own compaction stands: only a completed compaction item of its run counts.
+  // Where a move's own compaction stands: only a completed compaction of its run in the moved
+  // conversation counts.
+  const moveCompaction = Effect.fn("ThreadAccounts.moveCompaction")(
+    function* (
+      threadId: ThreadId,
+      messageId: MessageId,
+      providerThreadId: ProviderThreadId,
+      session: string,
+    ) {
+      const { runs, attempts } = yield* orchestrator.getThreadRecords(threadId, [
+        "runs",
+        "attempts",
+      ]);
+      const run = runs.find((candidate) => candidate.userMessageId === messageId);
+      if (run === undefined) return "ended" as const;
+      if (!isTerminalRunStatus(run.status)) return "live" as const;
+      if (run.status !== "completed") return "ended" as const;
+      const { turnItems } = yield* orchestrator.getThreadRecords(threadId, ["turnItems"], {
+        turnItemRunIds: [run.id],
+        turnItemTypes: ["compaction"],
+      });
+      const sameConversation = attempts.some(
+        (attempt) =>
+          attempt.runId === run.id &&
+          attempt.providerThreadId === providerThreadId &&
+          attempt.nativeThreadId === session,
+      );
+      // Claude can finish /compact's run while reporting a failed or skipped compaction.
+      return sameConversation &&
+        turnItems.some(
+          (item) =>
+            item.type === "compaction" &&
+            item.providerThreadId === providerThreadId &&
+            item.status === "completed" &&
+            item.skipped !== true,
+        )
+        ? ("compacted" as const)
+        : ("ended" as const);
+    },
+    // Unreadable: keep the move waiting; the next turn start reads again.
+    Effect.orElseSucceed(() => "live" as const),
+  );
+
+  // A move whose compaction ended without compacting waits only for the next turn to drop it.
+  const pendingMove = Effect.fn("ThreadAccounts.pendingMove")(function* (threadId: ThreadId) {
+    const move = yield* accountRouting.pendingMove(threadId);
+    if (move === undefined || (move.dispatched && (yield* move.compaction) === "ended"))
+      return null;
+    return { account: move.account, waitWhenOut: move.waitWhenOut };
+  });
+
+  // Drops the thread's pending move, and the compaction it queued if that has not started.
+  const dropPendingMove = Effect.fn("ThreadAccounts.dropPendingMove")(function* (
+    threadId: ThreadId,
+  ) {
+    const pending = yield* accountRouting.pendingMove(threadId);
+    if (pending === undefined) return;
+    yield* accountRouting.cancelMove(threadId, pending.compactionMessageId);
+    yield* Effect.gen(function* () {
+      const { runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
+      const run = runs.find(
+        (run) => run.userMessageId === pending.compactionMessageId && run.status === "queued",
+      );
+      if (run === undefined) return;
+      yield* orchestrator.dispatch({
+        type: "queued-run.cancel",
+        commandId: CommandId.make(`${pending.compactionMessageId}:cancel`),
+        threadId,
+        runId: run.id,
+      });
+    }).pipe(
+      // The compaction then runs on its own, which costs a little detail and nothing else.
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not cancel a dropped account move's compaction.", {
+          threadId,
+          cause,
+        }),
+      ),
+    );
+  });
+
+  // Assigned below: `set` defers moves that later call it again.
+  let applyMove: (input: ThreadAccountSetInput) => Effect.Effect<void, ThreadAccountError> = () =>
+    Effect.void;
+  const set = Effect.fn("ThreadAccounts.set")(function* (
+    input: ThreadAccountSetInput,
+    options?: { readonly compactFirst?: boolean },
+  ) {
+    const waiting = yield* accountRouting.pendingMove(input.threadId);
     const thread = yield* threadOf(input.threadId);
     const target = yield* resolveTarget(thread.modelSelection.instanceId);
     const providerThread = yield* providerThreadOf(input.threadId, thread.modelSelection);
@@ -617,7 +765,7 @@ export const make = Effect.gen(function* () {
         target !== null &&
         (sessions.length === 0 || (yield* matchingPins(target, sessions))?.length === 0)
       )
-        return;
+        return "applied";
       if (previousSourceId !== undefined) yield* unpinSource(previousSourceId, sessions);
       if (target !== null && sessions.length > 0) yield* api.unpin(target.hub, sessions);
       yield* orchestrator.dispatch({
@@ -627,7 +775,7 @@ export const make = Effect.gen(function* () {
         accountChoice: null,
       });
       yield* keepWarm.forget;
-      return;
+      return "applied";
     }
     if (target === null) return yield* fail(NOT_ROUTED);
     const canWait = target.routerProvider === "claude";
@@ -650,7 +798,7 @@ export const make = Effect.gen(function* () {
       rename(current.account) === account &&
       current.stall === stall
     ) {
-      if (!session) return;
+      if (!session) return "applied";
       const pins = yield* matchingPins(target, [session]);
       const pin = pins?.at(0);
       if (
@@ -659,7 +807,7 @@ export const make = Effect.gen(function* () {
         rename(pin.account) === account &&
         (pin.stall ?? false) === stall
       )
-        return;
+        return "applied";
     }
     const pick = session
       ? yield* api.nextPick(target.hub, {
@@ -668,15 +816,72 @@ export const make = Effect.gen(function* () {
           model: thread.modelSelection.model,
         })
       : null;
-    const moved = !!pick?.owner && rename(pick.owner) !== account;
+    const owner = pick?.owner ?? null;
+    const moved = owner !== null && rename(owner) !== account;
+    // The move wakes the router hold. Capture its run before the pin round-trip.
+    const held = moved ? yield* keepWarm.find(input.threadId) : null;
+    // A held request needs its account now, so only a running or idle conversation waits.
+    if (
+      moved &&
+      options?.compactFirst === true &&
+      canWait &&
+      session !== undefined &&
+      providerThread !== undefined &&
+      (held === null || held.turn.hold.released === true) &&
+      (yield* compactsBeforeMove(input.threadId, providerThread.id))
+    ) {
+      // A compaction an earlier move queued, still to run, serves this move too.
+      const reuse =
+        waiting !== undefined &&
+        waiting.providerThreadId === providerThread.id &&
+        waiting.session === session &&
+        (!waiting.dispatched || (yield* waiting.compaction) === "live");
+      const compactionMessageId = reuse
+        ? waiting.compactionMessageId
+        : accountMoveCompactionMessageId(input.threadId, DateTime.toEpochMillis(now));
+      const choice = { sourceId: target.source.id, account, stall, instanceId: target.instanceId };
+      // Registered before the dispatch, so the compaction's turn already runs warm-only.
+      yield* accountRouting.deferMove({
+        threadId: input.threadId,
+        providerThreadId: providerThread.id,
+        session,
+        compactionMessageId,
+        dispatched: reuse && waiting.dispatched,
+        account: (yield* describeChoice(choice)).name,
+        waitWhenOut: stall,
+        compaction: moveCompaction(input.threadId, compactionMessageId, providerThread.id, session),
+        apply: applyMove({ ...input, stall, dropThinking: true }),
+      });
+      if (!reuse) {
+        // Its own turn after the current one. An agent's message, so it never joins another
+        // pending compaction: the move needs this run's compaction. Pinned to the Claude model it
+        // compacts, so a queued switch to another provider cannot take it.
+        yield* orchestrator
+          .dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(compactionMessageId),
+            messageId: compactionMessageId,
+            threadId: input.threadId,
+            modelSelection: thread.modelSelection,
+            text: IDLE_COMPACTION_TEXT,
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "agent",
+            creationSource: "server",
+          })
+          .pipe(
+            Effect.tapError(() => accountRouting.cancelMove(input.threadId, compactionMessageId)),
+          );
+        yield* accountRouting.markDispatched(input.threadId, compactionMessageId);
+      }
+      return "pending";
+    }
     if (moved && input.dropThinking !== true) {
       return yield* new ThreadAccountError({
         detail: `${THREAD_ACCOUNT_MOVE_WARNING} Pass dropThinking: true to switch anyway, and say that its earlier thinking was dropped.`,
         requiresDropThinking: true,
       });
     }
-    // The move wakes the router hold. Capture its run before the pin round-trip.
-    const held = moved ? yield* keepWarm.find(input.threadId) : null;
     // Clean up while the stored choice still identifies the previous hub.
     if (previousSourceId !== undefined) {
       const cleared = yield* unpinSource(
@@ -730,7 +935,18 @@ export const make = Effect.gen(function* () {
       yield* restartHeldForMove(input.threadId, held.turn.runId);
     }
     yield* keepWarm.forget;
+    return "applied";
   });
+  // A change that applied at once replaces a move still waiting for its compaction; a failed one
+  // leaves that move in place.
+  const change = (input: ThreadAccountSetInput, options?: { readonly compactFirst?: boolean }) =>
+    set(input, options).pipe(
+      Effect.tap((result) =>
+        result === "applied" ? dropPendingMove(input.threadId) : Effect.void,
+      ),
+    );
+  applyMove = (input) =>
+    asThreadAccountError(change(input)).pipe(Effect.asVoid, Effect.ensuring(forgetPicks));
 
   const launchChoice = Effect.fn("ThreadAccounts.launchChoice")(function* (input: {
     readonly instanceId: ProviderInstanceId;
@@ -1269,7 +1485,12 @@ export const make = Effect.gen(function* () {
     preview: (input: ThreadAccountPreviewInput) => asThreadAccountError(preview(input)),
     // Pins, steers and margins change the pick, so the next preview reads the router again.
     set: (input: ThreadAccountSetInput) =>
-      asThreadAccountError(set(input)).pipe(Effect.ensuring(forgetPicks)),
+      asThreadAccountError(change(input)).pipe(Effect.asVoid, Effect.ensuring(forgetPicks)),
+    move: (input: ThreadAccountSetInput) =>
+      asThreadAccountError(change(input, { compactFirst: true })).pipe(
+        Effect.ensuring(forgetPicks),
+      ),
+    pendingMove,
     launchChoice,
     steer: (input: ThreadAccountSteerInput) =>
       asThreadAccountError(steer(input)).pipe(Effect.ensuring(forgetPicks)),

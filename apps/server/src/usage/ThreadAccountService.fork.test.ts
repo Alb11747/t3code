@@ -6,6 +6,7 @@ import {
   UsageLimitSourceError,
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -18,6 +19,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ClaudeKeepWarm from "../provider/ClaudeKeepWarm.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ThreadAccountRouting from "../provider/ThreadAccountRouting.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadAccountService from "./ThreadAccountService.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
@@ -110,6 +112,12 @@ function testLayer(input: {
   readonly separateCodexHub?: boolean;
   readonly unpinError?: UsageLimitSourceError;
   readonly previousHubUnavailable?: boolean;
+  readonly providerTurns?: ReadonlyArray<unknown>;
+  readonly runs?: Array<unknown>;
+  readonly turnItems?: Array<{ readonly runId: string }>;
+  readonly attempts?: Array<unknown>;
+  // Runs inside a dispatch, before it returns.
+  readonly onDispatch?: { current?: Effect.Effect<unknown> | undefined };
 }) {
   const runsCodex = input.codex || input.separateCodexHub;
   const current = input.separateCodexHub
@@ -180,7 +188,7 @@ function testLayer(input: {
         }),
     }),
     Layer.mock(Orchestrator.OrchestratorV2)({
-      getThreadRecords: (id) =>
+      getThreadRecords: (id, _fields, filter) =>
         Effect.succeed({
           thread: {
             modelSelection: runsCodex ? { instanceId: "codex", model: "gpt-5" } : modelSelection,
@@ -188,7 +196,14 @@ function testLayer(input: {
           },
           runs: input.heldCompletedBeforeInterrupt
             ? [{ id: input.heldRunId, status: "failed" }]
-            : [],
+            : (input.runs ?? []),
+          providerTurns: input.providerTurns ?? [],
+          attempts: input.attempts ?? [],
+          turnItems: (input.turnItems ?? []).filter(
+            (item) =>
+              filter?.turnItemRunIds === undefined ||
+              filter.turnItemRunIds.includes(item.runId as never),
+          ),
           providerThreads: [
             {
               providerInstanceId: runsCodex ? "codex" : "claude",
@@ -214,6 +229,7 @@ function testLayer(input: {
       dispatch: (command) =>
         Effect.gen(function* () {
           input.commands?.push(command);
+          if (input.onDispatch?.current) yield* input.onDispatch.current;
           if (input.heldCompletedBeforeInterrupt && command.type === "run.interrupt") {
             return yield* new Orchestrator.OrchestratorDispatchError({
               commandId: command.commandId,
@@ -236,6 +252,7 @@ function testLayer(input: {
     }),
     Layer.mock(ServerSettings.ServerSettingsService)({
       getSettings: Effect.succeed((input.settings ?? { usageLimitSources: {} }) as never),
+      streamChanges: Stream.empty,
       updateSettings: (patch) =>
         Effect.sync(() => {
           input.settingsPatches?.push(patch);
@@ -634,6 +651,142 @@ describe("ThreadAccountService.set", () => {
       }
     }),
   );
+});
+
+describe("ThreadAccountService.move", () => {
+  it.effect("compacts a large warm conversation on its account before moving it", () => {
+    const pins: Array<Parameters<UsageLimitSources.UsageLimitSources["Service"]["pin"]>[1]> = [];
+    const commands: OrchestrationV2ServerCommand[] = [];
+    const runs: Array<{ id: string; userMessageId: unknown; status: string }> = [];
+    const providerThreadId = ProviderThreadId.make("provider-thread:routed");
+    const compaction = (runId: string) => ({
+      type: "compaction",
+      status: "completed",
+      runId,
+      providerThreadId,
+      completedAt: DateTime.makeUnsafe(NOW - 1_000),
+    });
+    const turnItems = [compaction("run:other")];
+    const attempts: Array<unknown> = [];
+    // A run that completed its own compaction in the moved conversation.
+    const compacted = (run: { id: string; status: string }) => {
+      run.status = "completed";
+      turnItems.push(compaction(run.id));
+      attempts.push({ runId: run.id, providerThreadId, nativeThreadId: "native-session" });
+    };
+    const onDispatch: { current?: Effect.Effect<unknown> | undefined } = {};
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const routing = yield* ThreadAccountRouting.make;
+      const service = yield* ThreadAccountService.make.pipe(
+        Effect.provideService(ThreadAccountRouting.ThreadAccountRouting, routing),
+      );
+      const turnStartOn = (nativeId: string) =>
+        routing.prepareTurn({
+          appThread: { id: threadId, accountChoice: null } as never,
+          providerThread: {
+            id: providerThreadId,
+            driver: "claudeAgent",
+            providerInstanceId: "claude",
+            nativeThreadRef: { nativeId },
+          } as never,
+          loadCompactions: Effect.succeed([]),
+        });
+      const turnStart = turnStartOn("native-session");
+      const move = Effect.gen(function* () {
+        expect(yield* service.move({ threadId, account: OTHER, stall: true })).toBe("pending");
+        const command = commands.at(-1) as unknown as { messageId: never };
+        // An agent's /compact never joins another compaction: the move needs this run's own.
+        expect(command).toMatchObject({
+          type: "message.dispatch",
+          text: "/compact",
+          createdBy: "agent",
+          modelSelection,
+          dispatchMode: { type: "queue_after_active" },
+        });
+        // Its warm-only intent lives in the persisted message id, which outlives the move.
+        expect(ThreadAccountRouting.isAccountMoveCompaction(command.messageId)).toBe(true);
+        const run = {
+          id: `run:${runs.length}`,
+          userMessageId: command.messageId,
+          status: "queued",
+        };
+        runs.push(run);
+        return run;
+      });
+
+      const first = yield* move;
+      // T3 pins nothing for the compaction: its turn runs warm-only on the router.
+      first.status = "running";
+      expect(yield* turnStart).toBe(false);
+      expect(pins).toEqual([]);
+      expect(yield* service.pendingMove(threadId)).toEqual({
+        account: "spare@example.com (Pro)",
+        waitWhenOut: true,
+      });
+      // A change that fails leaves the waiting move in place.
+      const refused = yield* service
+        .set({ threadId, account: OTHER, stall: true })
+        .pipe(Effect.result);
+      expect(Result.isFailure(refused) && refused.failure.requiresDropThinking).toBe(true);
+      // Its run ending without its own compaction drops the move, whatever else compacted.
+      first.status = "completed";
+      expect(yield* service.pendingMove(threadId)).toBeNull();
+      expect(yield* turnStart).toBe(false);
+      expect(pins).toEqual([]);
+
+      // A turn starting while the next move's /compact is still being dispatched keeps the move.
+      yield* TestClock.adjust("1 second");
+      onDispatch.current = turnStart;
+      const second = yield* move;
+      onDispatch.current = undefined;
+      // A stale copy of the move cannot unset its committed dispatch.
+      const current = yield* routing.pendingMove(threadId);
+      yield* routing.deferMove({ ...current!, dispatched: false });
+      expect((yield* routing.pendingMove(threadId))?.dispatched).toBe(true);
+      // Its compaction cannot move a turn in another conversation.
+      compacted(second);
+      expect(yield* turnStartOn("other-session")).toBe(false);
+      expect(yield* service.pendingMove(threadId)).toBeNull();
+      expect(pins).toEqual([]);
+
+      yield* TestClock.adjust("1 second");
+      compacted(yield* move);
+      // The first turn after its compaction moves before its first request.
+      expect(yield* turnStart).toBe(true);
+      expect(pins).toMatchObject([
+        { sessions: ["native-session"], account: OTHER, stall: true, move: true },
+      ]);
+      expect(commands.at(-1)).toMatchObject({
+        type: "thread.account-choice.set",
+        accountChoice: { account: OTHER, stall: true },
+      });
+      expect(yield* service.pendingMove(threadId)).toBeNull();
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        testLayer({
+          owner: OWNER,
+          pins,
+          commands,
+          runs,
+          turnItems,
+          attempts,
+          onDispatch,
+          providerTurns: [
+            {
+              providerThreadId,
+              tokenUsage: {
+                usedTokens: 143_000,
+                promptCacheExpiresAt: DateTime.formatIso(DateTime.makeUnsafe(NOW + 30 * 60_000)),
+                updatedAt: DateTime.formatIso(DateTime.makeUnsafe(NOW)),
+              },
+            },
+          ],
+        }),
+      ),
+    );
+  });
 });
 
 describe("ThreadAccountService.launchChoice", () => {
