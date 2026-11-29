@@ -893,6 +893,7 @@ fallback (resolver claims and `check-sync-request.sh` rely on the open issue) un
 
 ## Releases and updates
 
+- Start no release build or local install while other fork work is still in progress or queued (open fixes, reviews, pending merges). Wait and make one combined build that carries all of it, so installs restart T3 once instead of once per change. Why: each build costs CPU and job budget, and each install restarts T3 and interrupts running agents.
 - A version is the upstream nightly the fork is built on plus a fork suffix.
   `0.0.46-nightly.20261014.3132.fork` is upstream
   `v0.0.46-nightly.20261014.3132` merged into the fork with nothing new; `.fork.1`,
