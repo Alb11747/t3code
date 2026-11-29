@@ -6565,6 +6565,20 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   // The dispatch probe belongs to one maintenance message, on one endpoint.
   // Its scheduler begins this close to the deadline, so discard unused proof after this window.
   const idleCompactionProofs = new Map<MessageId, { origin: string; untilMs: number }>();
+  // Fork: a released keep-warm hold lasts until its reset, so later turns of the same native
+  // conversation show it again for "Stall again", also after an idle session close (adapter-wide;
+  // a server restart forgets it). Keyed by native conversation: holds belong to one.
+  const releasedKeepWarmByConversation = new Map<string, ClaudeKeepWarmHold>();
+  const rememberKeepWarmRelease = (
+    nativeThreadId: string,
+    hold: ClaudeKeepWarmHold,
+    nowMs: number,
+  ) => {
+    for (const [id, released] of releasedKeepWarmByConversation) {
+      if (Date.parse(released.resetAt) <= nowMs) releasedKeepWarmByConversation.delete(id);
+    }
+    releasedKeepWarmByConversation.set(nativeThreadId, hold);
+  };
   const supportsIdleCompaction = (baseUrl: string) =>
     keepWarm.supportsIdleCompaction?.(baseUrl) ?? Effect.succeed(false);
 
@@ -10456,6 +10470,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const released = context.keepWarm?.released;
           if (!context.keepWarm || !released) return;
           context.keepWarm.released = null;
+          releasedKeepWarmByConversation.delete(context.nativeThreadId);
           const { released: _mark, ...hold } = released.hold;
           yield* emitKeepWarmNotice(
             context,
@@ -10463,6 +10478,27 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             "completed",
             released.completedAt,
           );
+        });
+
+        // Shows an earlier turn's unexpired release in this turn, before any hold it opens.
+        const carryKeepWarmRelease = Effect.fnUntraced(function* (
+          context: ActiveClaudeTurnContext,
+        ) {
+          const hold = releasedKeepWarmByConversation.get(context.nativeThreadId);
+          if (hold === undefined || context.keepWarm !== undefined) return;
+          const now = yield* DateTime.now;
+          if (Date.parse(hold.resetAt) <= DateTime.toEpochMillis(now)) {
+            releasedKeepWarmByConversation.delete(context.nativeThreadId);
+            return;
+          }
+          const released = {
+            nativeItemId: `keep-warm:${context.providerTurnId}:released:${hold.resetAt}`,
+            startedAt: now,
+            hold,
+            completedAt: now,
+          };
+          context.keepWarm = { notice: null, released, pause: null, ended: false };
+          yield* emitKeepWarmNotice(context, released, "completed", now);
         });
 
         const showKeepWarmHold = Effect.fnUntraced(function* (
@@ -10499,7 +10535,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             state.notice = null;
             const ended = { ...notice, hold: hold ?? notice.hold };
             const completedAt = yield* emitKeepWarmNotice(context, ended, "completed");
-            if (hold !== null) state.released = { ...ended, completedAt };
+            if (hold !== null) {
+              state.released = { ...ended, completedAt };
+              rememberKeepWarmRelease(context.nativeThreadId, state.released.hold, nowMs);
+            }
             return;
           }
           // The second case is a poll that read the router before a release took effect.
@@ -10523,6 +10562,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           context.routerHoldIsPin = hold.kind === "pin";
           // Clients read the newest notice, so the older one's mark needs no rewrite.
           state.released = null;
+          releasedKeepWarmByConversation.delete(context.nativeThreadId);
           // A hold of another kind or reason is a new wait, so its duration starts again.
           state.notice = {
             nativeItemId:
@@ -16320,6 +16360,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     : { cause: querySession.exitCause }),
                 });
               }
+              yield* carryKeepWarmRelease(context);
               if (
                 !isClaudeProviderContinuationTurn(turnInput) &&
                 permissionModeForClaudeRuntimePolicy(turnInput.runtimePolicy) ===
