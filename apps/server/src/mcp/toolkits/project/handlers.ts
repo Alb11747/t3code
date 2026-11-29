@@ -42,6 +42,7 @@ import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import {
   providerOptionDescriptors,
   refuseAgentModePick,
+  refuseUnverifiedAgentOption,
   resolveRuntimeMode,
 } from "../../delegatedTaskModes.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -340,22 +341,32 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           explicitModel = yield* OrchestrationMcp.resolveAdvertisedModelSelection(
             requestedSelection,
             cwd,
-            (provider, model, options) =>
-              refuseAgentModePick({
+            (provider, model, options) => {
+              const held =
+                caller?.modelSelection.instanceId === requestedSelection.instanceId
+                  ? caller.modelSelection
+                  : undefined;
+              return refuseAgentModePick({
                 callerRuntimeMode: context.limits.runtimeMode,
                 picked: options,
                 descriptors: providerOptionDescriptors(provider),
-                held:
-                  caller?.modelSelection.instanceId === requestedSelection.instanceId
-                    ? caller.modelSelection.options
-                    : undefined,
+                held: held?.options,
               }).pipe(
                 Effect.andThen(
                   provider === undefined
                     ? Effect.succeed(options)
                     : OrchestrationMcp.validateModelOptions(provider, model, options),
                 ),
-              ),
+                Effect.tap((picked) =>
+                  refuseUnverifiedAgentOption({
+                    callerRuntimeMode: context.limits.runtimeMode,
+                    picked,
+                    descriptors: OrchestrationMcp.modelOptionDescriptors(provider, model),
+                    held: held?.model === model ? held.options : undefined,
+                  }),
+                ),
+              );
+            },
           );
         }
         const projectSettings =

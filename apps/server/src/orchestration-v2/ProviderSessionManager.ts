@@ -1,4 +1,5 @@
 import { AgentScope } from "@t3tools/shared/AgentScope";
+import { applyThreadToolOverrides } from "@t3tools/shared/agentTools";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
@@ -613,18 +614,20 @@ export const layerWithOptions = (
                 // Servers can be withheld, but skills belong to the provider: every skill still
                 // known to be off stays off.
                 const lastKnown = yield* mcpSessions.readDisabledSkills(threadId);
-                const threadOff = yield* projectionStore.getThread(threadId).pipe(
-                  Effect.map((thread) =>
-                    Object.entries(thread.toolOverrides?.skills ?? {}).flatMap(([name, on]) =>
-                      on ? [] : [name],
-                    ),
-                  ),
-                  Effect.orElseSucceed(() => []),
+                const thread = yield* projectionStore
+                  .getThread(threadId)
+                  .pipe(Effect.orElseSucceed(() => undefined));
+                const disabledSkills = yield* serverSettings.value
+                  .getDisabledSkills(thread?.projectId ?? null)
+                  .pipe(Effect.orElseSucceed(() => []));
+                const tools = applyThreadToolOverrides(
+                  { mcpServers: {}, disabledSkills },
+                  thread?.toolOverrides,
                 );
                 return {
                   browser: false,
                   device: false,
-                  tools: agentTools([], [...lastKnown, ...threadOff]),
+                  tools: agentTools([], [...lastKnown, ...tools.disabledSkills]),
                 };
               }),
             ),

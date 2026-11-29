@@ -50,6 +50,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as ServerConfig from "./config.ts";
 import { type DeepPartial, deepMerge } from "@t3tools/shared/Struct";
 import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
@@ -316,6 +317,11 @@ export class ServerSettingsService extends Context.Service<
 
     readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
 
+    /** Skill restrictions can be read separately when secret materialization fails. */
+    readonly getDisabledSkills: (
+      projectId: ProjectId | null,
+    ) => Effect.Effect<ReadonlyArray<string>, ServerSettingsError>;
+
     readonly updateSettings: (
       patch: ServerSettingsPatch,
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
@@ -385,6 +391,12 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     start: Effect.void,
     ready: Effect.void,
     getSettings,
+    getDisabledSkills: (projectId) =>
+      getSettings.pipe(
+        Effect.map(
+          (settings) => resolveProjectSettings(settings, projectId).settings.disabledSkills,
+        ),
+      ),
     updateSettings: (patch) =>
       updateTestSettings((currentSettings) =>
         Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
@@ -1625,6 +1637,15 @@ const make = Effect.gen(function* () {
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,
+    getDisabledSkills: Effect.fn("ServerSettingsService.getDisabledSkills")(function* (projectId) {
+      const settings = yield* getSettingsFromCache.pipe(
+        Effect.map(toEffective),
+        Effect.catch((error) =>
+          materialized === null ? Effect.fail(error) : Effect.succeed(materialized.value),
+        ),
+      );
+      return resolveProjectSettings(settings, projectId).settings.disabledSkills;
+    }),
     updateSettings: (patch) =>
       updateAndPersistSettings(patch, (current) =>
         ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(

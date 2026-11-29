@@ -1,5 +1,7 @@
 import {
   type CommandId,
+  type ModelSelection,
+  type ServerProvider,
   type RuntimeRequestId,
   ThreadId,
   type OrchestrationV2ThreadProjection,
@@ -19,7 +21,7 @@ import { topOfPinnedRunOrderKey } from "@t3tools/shared/pinOrderKey";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { resolveAdvertisedModelSelection } from "../../OrchestratorMcpService.ts";
+import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import {
   dispatchFailure,
   newCommandId,
@@ -27,7 +29,11 @@ import {
   readThread,
   unavailable,
 } from "../../threadAccess.ts";
-import { providerOptionDescriptors, refuseAgentModePick } from "../../delegatedTaskModes.ts";
+import {
+  providerOptionDescriptors,
+  refuseAgentModePick,
+  refuseUnverifiedAgentOption,
+} from "../../delegatedTaskModes.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -302,23 +308,52 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           projection: { thread },
         } = yield* readThread(input.threadId);
         const requested = input.modelSelection;
-        const modelSelection =
-          requested !== undefined && isModelFamilyAlias(requested.model)
-            ? yield* resolveAdvertisedModelSelection(requested, thread.worktreePath ?? undefined)
-            : requested;
-        if (modelSelection !== undefined) {
-          const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
-          yield* refuseAgentModePick({
-            callerRuntimeMode: (yield* readCaller()).limits.runtimeMode,
-            picked: modelSelection.options,
-            descriptors: providerOptionDescriptors(
-              providers.find((provider) => provider.instanceId === modelSelection.instanceId),
-            ),
-            held:
-              thread.modelSelection.instanceId === modelSelection.instanceId
-                ? thread.modelSelection.options
-                : undefined,
-          });
+        let modelSelection = requested;
+        if (requested !== undefined) {
+          const callerRuntimeMode = (yield* readCaller()).limits.runtimeMode;
+          const held =
+            thread.modelSelection.instanceId === requested.instanceId
+              ? thread.modelSelection
+              : undefined;
+          const checkOptions = (
+            provider: ServerProvider | undefined,
+            model: string,
+            picked: ModelSelection["options"],
+          ) =>
+            refuseAgentModePick({
+              callerRuntimeMode,
+              picked,
+              descriptors: providerOptionDescriptors(provider),
+              held: held?.options,
+            }).pipe(
+              Effect.andThen(
+                refuseUnverifiedAgentOption({
+                  callerRuntimeMode,
+                  picked,
+                  descriptors: OrchestrationMcp.modelOptionDescriptors(provider, model),
+                  held: held?.model === model ? held.options : undefined,
+                }),
+              ),
+              Effect.as(picked),
+            );
+          const cwd = thread.worktreePath ?? undefined;
+          if (isModelFamilyAlias(requested.model)) {
+            modelSelection = yield* OrchestrationMcp.resolveAdvertisedModelSelection(
+              requested,
+              cwd,
+              checkOptions,
+            );
+          } else if (requested.options?.length && callerRuntimeMode !== "full-access") {
+            const providers = OrchestrationMcp.withWorkspaceModels(
+              yield* (yield* ProviderRegistry.ProviderRegistry).getProviders,
+              cwd,
+            );
+            yield* checkOptions(
+              providers.find((provider) => provider.instanceId === requested.instanceId),
+              requested.model,
+              requested.options,
+            );
+          }
         }
         let sequence: number | undefined;
         let accountMove: "applied" | "pending" | undefined;

@@ -3583,116 +3583,131 @@ it.effect("ProviderSessionManagerV2 duplicate detach preserves replacement MCP c
   }),
 );
 
-it.effect("ProviderSessionManagerV2 keeps each provider's MCP credential across switches", () =>
-  Effect.gen(function* () {
-    const state = yield* Ref.make(emptyState);
-    const settingsUnavailable = yield* Ref.make(false);
-    const serverSettingsLayer = Layer.effect(
-      ServerSettings.ServerSettingsService,
-      Effect.gen(function* () {
-        const service = yield* ServerSettings.ServerSettingsService;
-        return ServerSettings.ServerSettingsService.of({
-          ...service,
-          getSettings: Ref.get(settingsUnavailable).pipe(
-            Effect.flatMap((unavailable) =>
-              unavailable
-                ? Effect.fail(
-                    new ServerSettingsError({
-                      settingsPath: "settings.json",
-                      operation: "read-secret",
-                    }),
-                  )
-                : service.getSettings,
+it.effect.each([false, true] as const)(
+  "ProviderSessionManagerV2 keeps disabled skills across switches (source detached: %s)",
+  (detachSource) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const settingsUnavailable = yield* Ref.make(false);
+      const projectId = ProjectId.make("project-disabled-skills-switch");
+      const serverSettingsLayer = Layer.effect(
+        ServerSettings.ServerSettingsService,
+        Effect.gen(function* () {
+          const service = yield* ServerSettings.ServerSettingsService;
+          return ServerSettings.ServerSettingsService.of({
+            ...service,
+            getSettings: Ref.get(settingsUnavailable).pipe(
+              Effect.flatMap((unavailable) =>
+                unavailable
+                  ? Effect.fail(
+                      new ServerSettingsError({
+                        settingsPath: "settings.json",
+                        operation: "read-secret",
+                      }),
+                    )
+                  : service.getSettings,
+              ),
             ),
-          ),
-        });
-      }),
-    ).pipe(Layer.provide(ServerSettings.layerTest({ disabledSkills: ["legacy-review"] })));
-    const otherSelection = {
-      instanceId: ProviderInstanceId.make("claudeAgent"),
-      model: "claude-sonnet-5-5",
-    } satisfies ModelSelection;
-    const effect = Effect.gen(function* () {
-      const eventSink = yield* EventSink.EventSinkV2;
-      const idAllocator = yield* IdAllocator.IdAllocatorV2;
-      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-      const registry = yield* McpSessionRegistry.McpSessionRegistry;
-      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
-      const now = yield* DateTime.now;
-      const threadId = ThreadId.make("thread-provider-session-manager-switch-back");
-      const firstSessionId = yield* idAllocator.allocate.providerSession({
-        providerInstanceId: modelSelection.instanceId,
-        threadId,
-      });
-      const otherSessionId = yield* idAllocator.allocate.providerSession({
-        providerInstanceId: otherSelection.instanceId,
-        threadId,
-      });
-      const tokenFor = (selection: ModelSelection) =>
-        mcpSessions
-          .read(threadId, selection.instanceId)
-          .pipe(
-            Effect.map((config) => config?.authorizationHeader.replace(/^Bearer\s+/, "") ?? ""),
-          );
-
-      yield* eventSink.write({
-        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
-      });
-      yield* manager.open({
-        threadId,
-        providerSessionId: firstSessionId,
-        modelSelection,
-        runtimePolicy,
-      });
-      const firstToken = yield* tokenFor(modelSelection);
-      yield* Ref.set(settingsUnavailable, true);
-      // Switching providers leaves the first session attached, with its MCP
-      // client already configured around the first credential.
-      yield* manager.open({
-        threadId,
-        providerSessionId: otherSessionId,
-        modelSelection: otherSelection,
-        runtimePolicy,
-      });
-      const otherToken = yield* tokenFor(otherSelection);
-      assert.deepEqual(
-        (yield* mcpSessions.read(threadId, otherSelection.instanceId))?.tools?.disabledSkills,
-        ["legacy-review"],
-      );
-
-      assert.equal(yield* tokenFor(modelSelection), firstToken);
-      assert.equal(
-        (yield* registry.resolve(firstToken))?.thread.providerInstanceId,
-        modelSelection.instanceId,
-      );
-      assert.equal(
-        (yield* registry.resolve(otherToken))?.thread.providerInstanceId,
-        otherSelection.instanceId,
-      );
-
-      // Releasing the other provider revokes only its own credential.
-      yield* manager.closeInstance(otherSelection.instanceId);
-
-      assert.isUndefined(yield* registry.resolve(otherToken));
-      assert.isUndefined(yield* mcpSessions.read(threadId, otherSelection.instanceId));
-      assert.equal(
-        (yield* registry.resolve(firstToken))?.thread.providerInstanceId,
-        modelSelection.instanceId,
-      );
-    });
-
-    yield* effect.pipe(
-      Effect.provide(
-        layerTest({
-          state,
-          idleTimeoutMs: 1_000,
-          capabilities: ExclusiveCapabilities,
-          secondInstanceId: otherSelection.instanceId,
-          serverSettingsLayer,
+          });
         }),
-      ),
-    );
-  }),
+      ).pipe(
+        Layer.provide(
+          ServerSettings.layerTest({
+            disabledSkills: ["environment-review"],
+            projectSettingsOverrides: {
+              [projectId]: { disabledSkills: { "project-review": true } },
+            },
+          }),
+        ),
+      );
+      const otherSelection = {
+        instanceId: ProviderInstanceId.make("claudeAgent"),
+        model: "claude-sonnet-5-5",
+      } satisfies ModelSelection;
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const registry = yield* McpSessionRegistry.McpSessionRegistry;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-switch-back");
+        const firstSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        const otherSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: otherSelection.instanceId,
+          threadId,
+        });
+        const tokenFor = (selection: ModelSelection) =>
+          mcpSessions
+            .read(threadId, selection.instanceId)
+            .pipe(
+              Effect.map((config) => config?.authorizationHeader.replace(/^Bearer\s+/, "") ?? ""),
+            );
+
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now, projectId })],
+        });
+        yield* manager.open({
+          threadId,
+          providerSessionId: firstSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const firstToken = yield* tokenFor(modelSelection);
+        yield* Ref.set(settingsUnavailable, true);
+        if (detachSource) {
+          yield* manager.detach({ threadId, providerSessionId: firstSessionId });
+          assert.isUndefined(yield* mcpSessions.read(threadId, modelSelection.instanceId));
+          assert.isUndefined(yield* registry.resolve(firstToken));
+        }
+        yield* manager.open({
+          threadId,
+          providerSessionId: otherSessionId,
+          modelSelection: otherSelection,
+          runtimePolicy,
+        });
+        const otherToken = yield* tokenFor(otherSelection);
+        assert.equal(yield* tokenFor(modelSelection), detachSource ? "" : firstToken);
+        assert.deepEqual(
+          (yield* mcpSessions.read(threadId, otherSelection.instanceId))?.tools?.disabledSkills,
+          ["environment-review", "project-review"],
+        );
+
+        assert.equal(
+          (yield* registry.resolve(firstToken))?.thread.providerInstanceId,
+          detachSource ? undefined : modelSelection.instanceId,
+        );
+        assert.equal(
+          (yield* registry.resolve(otherToken))?.thread.providerInstanceId,
+          otherSelection.instanceId,
+        );
+
+        // Releasing the other provider revokes only its own credential.
+        yield* manager.closeInstance(otherSelection.instanceId);
+
+        assert.isUndefined(yield* registry.resolve(otherToken));
+        assert.isUndefined(yield* mcpSessions.read(threadId, otherSelection.instanceId));
+        assert.equal(
+          (yield* registry.resolve(firstToken))?.thread.providerInstanceId,
+          detachSource ? undefined : modelSelection.instanceId,
+        );
+      });
+
+      yield* effect.pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1_000,
+            capabilities: ExclusiveCapabilities,
+            secondInstanceId: otherSelection.instanceId,
+            serverSettingsLayer,
+          }),
+        ),
+      );
+    }),
 );
 
 it.effect(

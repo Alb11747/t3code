@@ -126,6 +126,29 @@ export function refuseAgentModePick(input: {
       );
 }
 
+/** A restricted caller may add only options whose permission role is known for the target model. */
+export function refuseUnverifiedAgentOption(input: {
+  readonly callerRuntimeMode: RuntimeMode;
+  readonly picked: ReadonlyArray<ProviderOptionSelection> | undefined;
+  readonly descriptors: ReadonlyArray<ProviderOptionDescriptor> | undefined;
+  readonly held: ReadonlyArray<ProviderOptionSelection> | undefined;
+}): Effect.Effect<void, OrchestratorMcpFailure> {
+  if (input.callerRuntimeMode === "full-access") return Effect.void;
+  const pick = input.picked?.find(
+    (selection) =>
+      !input.descriptors?.some((descriptor) => descriptor.id === selection.id) &&
+      !input.held?.some((held) => held.id === selection.id && held.value === selection.value),
+  );
+  return pick === undefined
+    ? Effect.void
+    : Effect.fail(
+        new OrchestratorMcpFailure({
+          code: "runtime_mode_escalation_denied",
+          message: `T3 cannot verify the permission role of option ${pick.id} for this model. Only a full-access caller may set it; leave it out.`,
+        }),
+      );
+}
+
 /** `options` without the agent's own mode, for work that starts where only full access may pick one. */
 export const withoutAgentModePicks = (
   options: ReadonlyArray<ProviderOptionSelection> | undefined,

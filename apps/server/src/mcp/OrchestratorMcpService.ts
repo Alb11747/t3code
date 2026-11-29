@@ -497,8 +497,13 @@ function antigravitySuffixedModel(provider: ServerProvider, model: string) {
   }
 }
 
+export const modelOptionDescriptors = (provider: ServerProvider | undefined, model: string) =>
+  provider === undefined
+    ? undefined
+    : advertisedModel(provider, model)?.capabilities?.optionDescriptors;
+
 /** A folder's own provider config can add models that only its workspace snapshot lists. */
-const withWorkspaceModels = (
+export const withWorkspaceModels = (
   providers: ReadonlyArray<ServerProvider>,
   cwd: string | undefined,
 ): ReadonlyArray<ServerProvider> =>
@@ -626,7 +631,7 @@ export const validateModelOptions = (
   model: string,
   options: ReadonlyArray<ProviderOptionSelection> | undefined,
 ): Effect.Effect<ReadonlyArray<ProviderOptionSelection> | undefined, OrchestratorMcpFailure> => {
-  const descriptors = advertisedModel(provider, model)?.capabilities?.optionDescriptors;
+  const descriptors = modelOptionDescriptors(provider, model);
   const normalized = withLegacyUltracodeEffort(descriptors, options);
   if (normalized === undefined) return Effect.undefined;
   const invalid = invalidOptionSelections(normalized, descriptors);

@@ -1067,7 +1067,11 @@ it.effect("only a full-access client may change a thread's own agent mode", () =
   Effect.gen(function* () {
     const server = yield* McpServer.McpServer;
     const picks: Array<unknown> = [];
-    const configure = (access: "approval-required" | "full-access", mode: string) =>
+    const configure = (
+      access: "approval-required" | "full-access",
+      value: string | undefined,
+      id = "_t3/session-mode",
+    ) =>
       server
         .callTool({
           name: "t3_thread_configure",
@@ -1076,7 +1080,7 @@ it.effect("only a full-access client may change a thread's own agent mode", () =
             modelSelection: {
               instanceId: "acp-agent",
               model: "default",
-              options: [{ id: "_t3/session-mode", value: mode }],
+              options: value === undefined ? [] : [{ id, value }],
             },
           },
         })
@@ -1103,7 +1107,10 @@ it.effect("only a full-access client may change a thread's own agent mode", () =
                     modelSelection: {
                       instanceId: "acp-agent",
                       model: "default",
-                      options: [{ id: "_t3/session-mode", value: "ask" }],
+                      options: [
+                        { id: "_t3/session-mode", value: "ask" },
+                        { id: "existing", value: "choice" },
+                      ],
                     },
                     runtimeMode: "approval-required",
                     interactionMode: "default",
@@ -1122,12 +1129,21 @@ it.effect("only a full-access client may change a thread's own agent mode", () =
     expect(declaredFailure(yield* configure("approval-required", "yolo"))).toMatchObject({
       code: "runtime_mode_escalation_denied",
     });
+    expect(
+      declaredFailure(yield* configure("approval-required", "choice", "extension")),
+    ).toMatchObject({
+      code: "runtime_mode_escalation_denied",
+    });
     expect(picks).toEqual([]);
 
     // The mode the thread already runs in can be sent again.
     expect((yield* configure("approval-required", "ask")).isError).toBe(false);
+    expect((yield* configure("approval-required", "choice", "existing")).isError).toBe(false);
+    expect((yield* configure("approval-required", undefined)).isError).toBe(false);
     expect((yield* configure("full-access", "yolo")).isError).toBe(false);
-    expect(picks).toHaveLength(2);
+    expect((yield* configure("full-access", "choice", "extension")).isError).toBe(false);
+    expect(picks[2]).toMatchObject({ options: [] });
+    expect(picks).toHaveLength(5);
   }).pipe(
     Effect.provide(
       layerThreadToolkit.pipe(
