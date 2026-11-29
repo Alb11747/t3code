@@ -3914,7 +3914,6 @@
   "690690bf818d6f66": "API da área de transferência indisponível.",
   "4967584e8d0fb1c2": "Pré-visualizar mídia",
   "67589dd912eacb7c": "Abrir no navegador integrado",
-  "53868b6b8f0b4ad3": "Baixar arquivo",
   "a3c98d4c4b24cecb": "Opções do arquivo {label}",
   "3a04583c8500e23d": "Mostrar diagrama",
   "16d64f650840fe06": "Mostrar código",
@@ -13583,5 +13582,11 @@
   "82ba7565559ef1d4": "Janela semanal",
   "71ac94f2427d389a": "Ambas",
   "893db1285c585482": "{count, plural, one {{count} thread cadenciada ou em espera continuará sozinha.} other {{count} threads cadenciadas ou em espera continuarão sozinhas.}}",
-  "e9fa2ae1f31f676a": "{count, plural, one {{count} cadenciada ou em espera} other {{count} cadenciadas ou em espera}}"
+  "e9fa2ae1f31f676a": "{count, plural, one {{count} cadenciada ou em espera} other {{count} cadenciadas ou em espera}}",
+  "735f6b8c0ecad001": "Compactando primeiro",
+  "a79480205dd6ec33": "A conversa muda para {account} no turno seguinte à compactação. Se a compactação for ignorada, ela permanece na conta atual.",
+  "740142518da43a6c": "Compactar primeiro usa o cache ainda ativo, por isso a nova conta grava apenas o resumo.",
+  "b516a7e7c61d4421": "Compactar primeiro",
+  "40507d6afe770146": "Mudar agora",
+  "0d7aea5c58d9b074": "Automático: {pro} (Max {max})"
 }

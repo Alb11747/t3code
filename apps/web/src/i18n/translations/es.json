@@ -3914,7 +3914,6 @@
   "690690bf818d6f66": "La API del portapapeles no está disponible.",
   "4967584e8d0fb1c2": "Vista previa del contenido",
   "67589dd912eacb7c": "Abrir en el navegador integrado",
-  "53868b6b8f0b4ad3": "Descargar archivo",
   "a3c98d4c4b24cecb": "Opciones de archivo de {label}",
   "3a04583c8500e23d": "Mostrar diagrama",
   "16d64f650840fe06": "Mostrar código",
@@ -13578,5 +13577,11 @@
   "82ba7565559ef1d4": "Ventana semanal",
   "71ac94f2427d389a": "Ambas",
   "893db1285c585482": "{count, plural, one {{count} hilo regulado o en pausa continuará por sí solo.} other {{count} hilos regulados o en pausa continuarán por sí solos.}}",
-  "e9fa2ae1f31f676a": "{count, plural, one {{count} regulado o en pausa} other {{count} regulados o en pausa}}"
+  "e9fa2ae1f31f676a": "{count, plural, one {{count} regulado o en pausa} other {{count} regulados o en pausa}}",
+  "735f6b8c0ecad001": "Compactando primero",
+  "a79480205dd6ec33": "El hilo cambia a {account} en su siguiente turno tras la compactación. Si se omite la compactación, sigue en su cuenta actual.",
+  "740142518da43a6c": "Al compactar primero se usa la caché activa, por lo que la cuenta nueva solo guarda el resumen.",
+  "b516a7e7c61d4421": "Compactar primero",
+  "40507d6afe770146": "Cambiar ahora",
+  "0d7aea5c58d9b074": "Auto: {pro} (Max {max})"
 }

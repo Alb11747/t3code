@@ -3915,7 +3915,6 @@
   "690690bf818d6f66": "Clipboard API unavailable.",
   "4967584e8d0fb1c2": "Preview media",
   "67589dd912eacb7c": "Open in integrated browser",
-  "53868b6b8f0b4ad3": "Download file",
   "a3c98d4c4b24cecb": "File options for {label}",
   "3a04583c8500e23d": "Show diagram",
   "16d64f650840fe06": "Show code",
@@ -13606,5 +13605,11 @@
   "82ba7565559ef1d4": "Weekly window",
   "71ac94f2427d389a": "Both",
   "893db1285c585482": "{count, plural, one {{count} paced or stalled thread will go on by itself.} other {{count} paced or stalled threads will go on by themselves.}}",
-  "e9fa2ae1f31f676a": "{count, plural, one {{count} paced or stalled} other {{count} paced or stalled}}"
+  "e9fa2ae1f31f676a": "{count, plural, one {{count} paced or stalled} other {{count} paced or stalled}}",
+  "735f6b8c0ecad001": "Compacting first",
+  "a79480205dd6ec33": "The thread switches to {account} on its next turn after the compaction. If the compaction is skipped, it stays on its account.",
+  "740142518da43a6c": "Compacting first runs the compaction on the warm cache, so the new account writes only the summary.",
+  "b516a7e7c61d4421": "Compact first",
+  "40507d6afe770146": "Switch now",
+  "0d7aea5c58d9b074": "Auto: {pro} (Max {max})"
 }

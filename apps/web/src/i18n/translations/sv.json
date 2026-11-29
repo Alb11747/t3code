@@ -3914,7 +3914,6 @@
   "690690bf818d6f66": "Urklipps-API:t är inte tillgängligt.",
   "4967584e8d0fb1c2": "Förhandsvisa media",
   "67589dd912eacb7c": "Öppna i den integrerade webbläsaren",
-  "53868b6b8f0b4ad3": "Ladda ner fil",
   "a3c98d4c4b24cecb": "Filalternativ för {label}",
   "3a04583c8500e23d": "Visa diagram",
   "16d64f650840fe06": "Visa kod",
@@ -13590,5 +13589,11 @@
   "82ba7565559ef1d4": "Veckofönster",
   "71ac94f2427d389a": "Båda",
   "893db1285c585482": "{count, plural, one {{count} taktad eller stillastående tråd fortsätter av sig själv.} other {{count} taktade eller stillastående trådar fortsätter av sig själva.}}",
-  "e9fa2ae1f31f676a": "{count, plural, one {{count} taktad eller stillastående} other {{count} taktade eller stillastående}}"
+  "e9fa2ae1f31f676a": "{count, plural, one {{count} taktad eller stillastående} other {{count} taktade eller stillastående}}",
+  "735f6b8c0ecad001": "Komprimerar först",
+  "a79480205dd6ec33": "Tråden byter till {account} på nästa tur efter komprimeringen. Om komprimeringen hoppas över behåller tråden sitt nuvarande konto.",
+  "740142518da43a6c": "När komprimeringen görs först används den aktiva cachen, så det nya kontot sparar bara sammanfattningen.",
+  "b516a7e7c61d4421": "Komprimera först",
+  "40507d6afe770146": "Byt nu",
+  "0d7aea5c58d9b074": "Auto: {pro} (Max {max})"
 }

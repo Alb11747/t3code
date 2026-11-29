@@ -3915,7 +3915,6 @@
   "690690bf818d6f66": "Zwischenablage-API nicht verfügbar.",
   "4967584e8d0fb1c2": "Medienvorschau",
   "67589dd912eacb7c": "Im integrierten Browser öffnen",
-  "53868b6b8f0b4ad3": "Datei herunterladen",
   "a3c98d4c4b24cecb": "Dateioptionen für {label}",
   "3a04583c8500e23d": "Diagramm anzeigen",
   "16d64f650840fe06": "Code anzeigen",
@@ -13583,5 +13582,11 @@
   "82ba7565559ef1d4": "Wochenfenster",
   "71ac94f2427d389a": "Beide",
   "893db1285c585482": "{count, plural, one {{count} gedrosselter oder stockender Thread läuft von selbst weiter.} other {{count} gedrosselte oder stockende Threads laufen von selbst weiter.}}",
-  "e9fa2ae1f31f676a": "{count, plural, one {{count} gedrosselt oder stockend} other {{count} gedrosselt oder stockend}}"
+  "e9fa2ae1f31f676a": "{count, plural, one {{count} gedrosselt oder stockend} other {{count} gedrosselt oder stockend}}",
+  "735f6b8c0ecad001": "Zuerst wird komprimiert",
+  "a79480205dd6ec33": "Der Thread wechselt im nächsten Durchgang nach der Komprimierung zu {account}. Wird die Komprimierung übersprungen, bleibt er beim aktuellen Konto.",
+  "740142518da43a6c": "Die Komprimierung nutzt den noch aktiven Cache, sodass das neue Konto nur die Zusammenfassung speichert.",
+  "b516a7e7c61d4421": "Zuerst komprimieren",
+  "40507d6afe770146": "Jetzt wechseln",
+  "0d7aea5c58d9b074": "Auto: {pro} (Max {max})"
 }
