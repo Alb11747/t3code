@@ -14,6 +14,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  type ProviderOptionDescriptor,
   ProviderThreadId,
   type Project,
   type RepositoryIdentity,
@@ -241,16 +242,15 @@ const boxProjects: ReadonlyArray<Project> = [
   },
 ];
 
-const serveBox = (thread: BoxThread) => {
-  return servePeer(box, boxToolkitLayer(thread));
-};
+const serveBox = (thread: BoxThread, providers: ReadonlyArray<ServerProvider> = [boxClaude]) =>
+  servePeer(box, boxToolkitLayer(thread, providers));
 
 const boxRunId = RunId.make("run:box");
 const boxLaterRunId = RunId.make("run:box-later");
 const boxQueuedRunId = RunId.make("run:box-queued");
 const continuationOf = (runId: RunId) => RunId.make(`${runId}:restarted`);
 
-const boxToolkitLayer = (thread: BoxThread) => {
+const boxToolkitLayer = (thread: BoxThread, providers: ReadonlyArray<ServerProvider>) => {
   const runId = boxRunId;
   const interrupts = new Set<string>();
   const shellOf = (threadId: ThreadId) =>
@@ -671,12 +671,12 @@ const boxToolkitLayer = (thread: BoxThread) => {
     ),
     Layer.provide(
       Layer.mock(ProviderRegistry.ProviderRegistry)({
-        getProviders: Effect.succeed([boxClaude]),
+        getProviders: Effect.succeed(providers),
       }),
     ),
     Layer.provide(
       Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
-        list: () => Effect.succeed([boxClaude.instanceId]),
+        list: () => Effect.succeed(providers.map((provider) => provider.instanceId)),
       }),
     ),
     Layer.provide(
@@ -717,7 +717,7 @@ const mcpClient = McpSchema.McpServerClient.of({
   getClient: Effect.die("unused"),
 });
 
-/** The box's only provider: a Claude instance, under its own id. */
+/** The box's default provider, a Claude instance under its own id. */
 const boxClaude: ServerProvider = {
   instanceId: ProviderInstanceId.make("claude-box"),
   driver: ProviderDriverKind.make("claudeAgent"),
@@ -732,6 +732,69 @@ const boxClaude: ServerProvider = {
   ],
   slashCommands: [],
   skills: [],
+};
+
+const boxReasoningOption = {
+  id: "reasoningEffort",
+  label: "Reasoning",
+  type: "select",
+  options: [{ id: "high", label: "High" }],
+} satisfies ProviderOptionDescriptor;
+
+const boxCodex: ServerProvider = {
+  ...boxClaude,
+  instanceId,
+  driver,
+  models: [
+    {
+      slug: modelSelection.model,
+      name: "GPT 5.4",
+      isCustom: false,
+      capabilities: {
+        optionDescriptors: [
+          boxReasoningOption,
+          {
+            id: "cyberAccessProgram",
+            label: "Cyber Access",
+            type: "select",
+            options: [
+              { id: "standard", label: "Standard" },
+              { id: "daybreakBlue", label: "Daybreak Blue", isDefault: true },
+            ],
+            currentValue: "daybreakBlue",
+          },
+        ],
+      },
+    },
+  ],
+};
+
+const boxAcp: ServerProvider = {
+  ...boxClaude,
+  instanceId,
+  driver: ProviderDriverKind.make("acpRegistry"),
+  models: [
+    {
+      slug: modelSelection.model,
+      name: "Agent model",
+      isCustom: false,
+      capabilities: {
+        optionDescriptors: [
+          boxReasoningOption,
+          {
+            id: "_t3/session-mode",
+            label: "Mode",
+            type: "select",
+            role: "mode",
+            options: [
+              { id: "default", label: "Default" },
+              { id: "yolo", label: "YOLO" },
+            ],
+          },
+        ],
+      },
+    },
+  ],
 };
 
 const adapter = {
@@ -1417,7 +1480,7 @@ it.effect("a task named only by environment inherits the parent's model, within 
   Effect.scoped(
     Effect.gen(function* () {
       const thread = yield* makeBoxThread;
-      const b = yield* serveBox(thread);
+      const b = yield* serveBox(thread, [boxCodex]);
       const offers = yield* SubscriptionRef.make<
         ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
       >([]);
@@ -1469,7 +1532,7 @@ it.effect.each([
     Effect.scoped(
       Effect.gen(function* () {
         const thread = yield* makeBoxThread;
-        const b = yield* serveBox(thread);
+        const b = yield* serveBox(thread, [boxAcp]);
         const offers = yield* SubscriptionRef.make<
           ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
         >([]);

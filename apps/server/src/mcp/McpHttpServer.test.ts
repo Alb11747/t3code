@@ -581,13 +581,16 @@ it.effect("keeps screenshot results only for provider instances that recover the
         screenshot: { mimeType: "image/png", data: png, width: 1, height: 1 },
       });
       const args = { tabId: alternateTabId, includeImage: true };
+      const takeScreenshot = (providerSessionId?: string) =>
+        sessions.takeToolResult(threadId, "preview_snapshot", args, undefined, providerSessionId);
 
       yield* callSnapshot(args);
-      expect(yield* sessions.takeToolResult(threadId, "preview_snapshot", args)).toBeUndefined();
+      expect(yield* takeScreenshot(invocation.thread.providerSessionId)).toBeUndefined();
 
       yield* sessions.recoversToolResultImages(invocation.thread.providerInstanceId);
       yield* callSnapshot(args);
-      expect(yield* sessions.takeToolResult(threadId, "preview_snapshot", args)).toMatchObject({
+      expect(yield* takeScreenshot()).toBeUndefined();
+      expect(yield* takeScreenshot(invocation.thread.providerSessionId)).toMatchObject({
         content: [{ type: "image", mimeType: "image/png", data: png }],
         structuredContent: {
           url: snapshotResult.url,
