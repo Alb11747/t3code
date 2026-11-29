@@ -320,6 +320,8 @@ const ClaudeProfile = Schema.Struct({
   ),
 });
 const decodeClaudeProfile = Schema.decodeUnknownEffect(Schema.fromJsonString(ClaudeProfile));
+// Plans change rarely; this bounds how long a changed one shows the old name.
+const PLAN_REREAD_MS = 6 * 60 * 60 * 1000;
 const CLAUDE_PLAN_NAMES: Record<string, string> = {
   claude_pro: "Claude Pro",
   claude_max: "Claude Max",
@@ -330,11 +332,11 @@ const CLAUDE_MAX_TIERS: Record<string, string> = {
   default_claude_max_5x: "5x",
   default_claude_max_20x: "20x",
 };
-/** "Claude Max 5x" from a profile; the generic name when the profile is unreadable or unknown. */
-const claudePlanName = (profile: typeof ClaudeProfile.Type | undefined) => {
-  const organization = profile?.organization;
+/** "Claude Max 5x" from a profile; undefined for a plan it does not name. */
+const claudePlanName = (profile: typeof ClaudeProfile.Type) => {
+  const organization = profile.organization;
   const plan = CLAUDE_PLAN_NAMES[organization?.organization_type ?? ""];
-  if (plan === undefined) return "Claude Subscription";
+  if (plan === undefined) return undefined;
   const tier =
     organization?.organization_type === "claude_max"
       ? CLAUDE_MAX_TIERS[organization.rate_limit_tier ?? ""]
@@ -424,6 +426,10 @@ type HubReading = Omit<UsageLimitSourceAccount, "id" | "driver">;
 interface HubProvider {
   readonly driver: ProviderDriverKind;
   readonly header: (account: AuthFile) => Record<string, string>;
+  /** Fork: a plan name the usage reading lacks, read apart from it (see `planNames`). */
+  readonly readPlan?: (
+    call: HubCall,
+  ) => Effect.Effect<string | undefined, UsageLimitSourceError | Schema.SchemaError>;
   readonly read: (input: {
     readonly account: AuthFile;
     readonly call: HubCall;
@@ -537,20 +543,14 @@ const HUB_PROVIDERS = new Map<string, HubProvider>([
         // The OAuth usage endpoint can return 429 without a Claude Code user agent.
         "User-Agent": "claude-code/2.1.273",
       }),
+      readPlan: (call) =>
+        call("https://api.anthropic.com/api/oauth/profile").pipe(
+          Effect.flatMap(decodeClaudeProfile),
+          Effect.map(claudePlanName),
+        ),
       read: Effect.fnUntraced(function* ({ account, call, checkedAt }) {
-        const [usage, profile] = yield* Effect.all(
-          [
-            call("https://api.anthropic.com/api/oauth/usage").pipe(
-              Effect.flatMap(decodeClaudeUsage),
-            ),
-            // The plan is a label: a slow or failed profile read must not cost the quota reading.
-            call("https://api.anthropic.com/api/oauth/profile").pipe(
-              Effect.flatMap(decodeClaudeProfile),
-              Effect.timeout("3 seconds"),
-              Effect.option,
-            ),
-          ],
-          { concurrency: "unbounded" },
+        const usage = yield* decodeClaudeUsage(
+          yield* call("https://api.anthropic.com/api/oauth/usage"),
         );
         const model_scoped = (usage.limits ?? []).flatMap((limit) =>
           limit.kind === "weekly_scoped" && limit.scope?.model && typeof limit.percent === "number"
@@ -572,7 +572,7 @@ const HUB_PROVIDERS = new Map<string, HubProvider>([
         };
         return {
           ...listedIdentity(account),
-          plan: claudePlanName(Option.getOrUndefined(profile)),
+          plan: "Claude Subscription",
           usageLimits: claudeUsageResponseToLimits({
             checkedAt,
             response: { rate_limits_available: true, rate_limits: rateLimits },
@@ -614,6 +614,10 @@ export const makeCliproxyApi = Effect.gen(function* () {
   const client = yield* HttpClient.HttpClient;
   const digest = yield* Digest.Digest;
   const mac = yield* Mac.Mac;
+  // Fork: plan names by hub, provider, auth index and email. Read off the quota path, so a slow
+  // profile cannot delay a reading that reset detection waits for; a failed read keeps the last.
+  const planNames = new Map<string, { readonly plan: string; readonly readAtMs: number }>();
+  const planReads = new Set<string>();
 
   const management = Effect.fn("CliproxyApi.management")(function* (
     hub: CliproxyHub,
@@ -726,6 +730,28 @@ export const makeCliproxyApi = Effect.gen(function* () {
   ) {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     const call: HubCall = (url, data) => apiCall(hub, account, provider.header(account), url, data);
+    const planKey = [hub.url, account.provider, account.auth_index, account.email ?? ""].join("\n");
+    const known = planNames.get(planKey);
+    const nowMs = Date.parse(checkedAt);
+    if (
+      provider.readPlan !== undefined &&
+      !planReads.has(planKey) &&
+      (known === undefined || nowMs - known.readAtMs >= PLAN_REREAD_MS)
+    ) {
+      planReads.add(planKey);
+      yield* Effect.forkDetach(
+        provider.readPlan(call).pipe(
+          Effect.timeout("10 seconds"),
+          Effect.tap((plan) =>
+            Effect.sync(() => {
+              if (plan !== undefined) planNames.set(planKey, { plan, readAtMs: nowMs });
+            }),
+          ),
+          Effect.ignore,
+          Effect.ensuring(Effect.sync(() => planReads.delete(planKey))),
+        ),
+      );
+    }
     const [reading, routerAlias] = yield* Effect.all(
       [
         provider.read({ account, call, checkedAt }).pipe(
@@ -755,6 +781,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
       driver: provider.driver,
       ...(routerAlias === undefined ? {} : { routerAlias }),
       ...reading,
+      ...(known === undefined ? {} : { plan: known.plan }),
     };
   });
 

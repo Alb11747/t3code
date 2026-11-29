@@ -528,7 +528,8 @@ export const make = Effect.gen(function* () {
     );
     if (!provider || !routerProviderOf(provider.driver)) return null;
     const source = hubSourceOf(provider, yield* sources.current);
-    if (!source) return null;
+    // A hub turned off or without a key since its last reading routes nothing.
+    if (!source || (yield* sources.hub(source.id)) === null) return null;
     const accounts = (yield* accountsOf(source)).filter(
       (account) => account.driver === provider.driver,
     );
