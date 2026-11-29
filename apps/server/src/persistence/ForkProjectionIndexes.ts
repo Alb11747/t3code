@@ -17,5 +17,15 @@ export const ensureForkProjectionIndexes = Effect.fn("persistence.ensureForkProj
         THEN json_extract(payload_json, '$.freshContext') = 1
         ELSE 0 END
     `;
+    // Outage recovery lists threads with a transport failure on every due sweep. Keep this
+    // predicate identical to ProjectionStore.getOutageRecoveryCandidates, as 099 does for limits.
+    yield* sql`
+      CREATE INDEX IF NOT EXISTS fork_turn_items_transport_error_idx
+      ON orchestration_v2_projection_turn_items(thread_id)
+      WHERE type = 'error' AND status = 'failed'
+        AND CASE WHEN json_valid(payload_json) THEN
+          json_extract(payload_json, '$.failure.class') = 'transport_error'
+          ELSE 0 END
+    `;
   },
 );

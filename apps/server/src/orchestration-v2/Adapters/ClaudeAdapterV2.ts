@@ -5593,8 +5593,17 @@ function providerFailureFromResult(
 
 function providerFailureFromApiRetry(message: SDKAPIRetryMessage): OrchestrationV2ProviderFailure {
   const errorName = message.error.replaceAll("_", " ");
+  // Without an HTTP status the request never got an answer: the endpoint (or a proxy in front of
+  // it) is down or hung. The SDK names that error "unknown", which said nothing about the cause.
+  const unanswered =
+    message.no_response === undefined
+      ? "no HTTP response"
+      : `no response headers after ${Math.round(message.no_response.waited_ms / 1000)} s`;
   return makeProviderFailure({
-    message: `Claude API ${errorName}.`,
+    message:
+      message.error_status === null
+        ? `Could not reach the Claude API (${message.error === "unknown" ? "connection error" : errorName}, ${unanswered}).`
+        : `Claude API ${errorName}.`,
     code:
       message.error_status === null
         ? message.error
@@ -6759,31 +6768,32 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   const mcpSignInKey = (nativeThreadId: string, server: string) =>
     `${nativeThreadId}\u0000${server}`;
 
+  // The endpoint a Claude process launched in `cwd` would call, when settings name one.
+  const configuredBaseUrl = Effect.fnUntraced(function* (cwd: string | null) {
+    const { flags } = parseCliArgs(adapterOptions.settings.launchArgs, claudeLaunchArgParseOptions);
+    const launchArgSettings = yield* readClaudeLaunchArgSettings({
+      settings: adapterOptions.settings,
+      cwd,
+      fileSystem,
+      path,
+    });
+    const settingsEnv = yield* recoverySettingsEnvironment(
+      cwd,
+      flags["setting-sources"],
+      launchArgSettings,
+    );
+    const configuredUrl = settingsEnv.ANTHROPIC_BASE_URL;
+    return typeof configuredUrl === "string"
+      ? configuredUrl
+      : adapterOptions.environment.ANTHROPIC_BASE_URL;
+  });
+
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
     driver: CLAUDE_PROVIDER,
     canStartIdleCompaction: Effect.fn("ClaudeAdapterV2.canStartIdleCompaction")(
       function* ({ cwd, messageId }) {
-        const { flags } = parseCliArgs(
-          adapterOptions.settings.launchArgs,
-          claudeLaunchArgParseOptions,
-        );
-        const launchArgSettings = yield* readClaudeLaunchArgSettings({
-          settings: adapterOptions.settings,
-          cwd,
-          fileSystem,
-          path,
-        });
-        const settingsEnv = yield* recoverySettingsEnvironment(
-          cwd,
-          flags["setting-sources"],
-          launchArgSettings,
-        );
-        const configuredUrl = settingsEnv.ANTHROPIC_BASE_URL;
-        const baseUrl =
-          typeof configuredUrl === "string"
-            ? configuredUrl
-            : adapterOptions.environment.ANTHROPIC_BASE_URL;
+        const baseUrl = yield* configuredBaseUrl(cwd);
         if (baseUrl === undefined || customClaudeApiEndpointHost(baseUrl) === undefined)
           return true;
         if (!(yield* supportsIdleCompaction(baseUrl))) return false;
@@ -6801,6 +6811,20 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           new ProviderAdapter.ProviderAdapterProtocolError({
             driver: CLAUDE_PROVIDER,
             detail: `Could not resolve the Claude endpoint for idle compaction (${cause._tag}).`,
+          }),
+      ),
+    ),
+    checkEndpointReachable: Effect.fn("ClaudeAdapterV2.checkEndpointReachable")(
+      function* ({ cwd }) {
+        if (keepWarm.endpointReachable === undefined) return null;
+        const baseUrl = (yield* configuredBaseUrl(cwd)) ?? "https://api.anthropic.com";
+        return yield* keepWarm.endpointReachable(baseUrl);
+      },
+      Effect.mapError(
+        (cause) =>
+          new ProviderAdapter.ProviderAdapterProtocolError({
+            driver: CLAUDE_PROVIDER,
+            detail: `Could not resolve the Claude endpoint to probe (${cause._tag}).`,
           }),
       ),
     ),
