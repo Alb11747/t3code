@@ -3962,8 +3962,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               `effect:restart-continuation:${run.restartContinuationOfRunId}`,
             ),
           )?.request;
-    const processLossCount =
-      previous?.type === "provider-runtime.continue" ? previous.processLossCount : undefined;
+    const { processLossCount, lastProcessLossAtMs } =
+      previous?.type === "provider-runtime.continue" ? previous : {};
     yield* writeSystemEvents(
       [],
       [
@@ -3975,6 +3975,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             type: "provider-runtime.continue",
             sourceRunId: run.id,
             ...(processLossCount === undefined ? {} : { processLossCount }),
+            ...(lastProcessLossAtMs === undefined ? {} : { lastProcessLossAtMs }),
           },
           availableAt: DateTime.add(yield* DateTime.now, { milliseconds: delayMs }),
         },

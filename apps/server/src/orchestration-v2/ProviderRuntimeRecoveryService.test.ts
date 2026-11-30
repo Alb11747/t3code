@@ -565,6 +565,7 @@ it.effect.each([
   "running",
   "running-delegated",
   "running-delegated-capped",
+  "running-delegated-spaced",
   "running-delegated-snoozed",
   "running-delegated-stopped",
   "running-resume",
@@ -574,7 +575,10 @@ it.effect.each([
     : scenario.startsWith("running")
       ? "running"
       : scenario;
-  const resent = scenario === "starting-scheduled" || scenario === "running-delegated";
+  const resent =
+    scenario === "starting-scheduled" ||
+    scenario === "running-delegated" ||
+    scenario === "running-delegated-spaced";
   const terminalized =
     status === "preparing" ||
     scenario === "starting-own-request" ||
@@ -771,10 +775,19 @@ it.effect.each([
         Layer.mock(EffectOutbox.EffectOutboxV2)({
           // Three earlier restarts each cut a resend the worker had claimed.
           listByCommandId: () =>
-            Effect.succeed(
-              scenario === "running-delegated-capped"
-                ? ([1, 1, 1].map((attemptCount) => ({ attemptCount })) as never)
-                : [],
+            DateTime.now.pipe(
+              Effect.map((now) =>
+                scenario === "running-delegated-capped" || scenario === "running-delegated-spaced"
+                  ? ([3, 2, 1].map((gap) => ({
+                      attemptCount: 1,
+                      updatedAt: DateTime.formatIso(
+                        scenario === "running-delegated-capped"
+                          ? DateTime.subtract(now, { seconds: gap })
+                          : DateTime.subtract(now, { hours: gap }),
+                      ),
+                    })) as never)
+                  : [],
+              ),
             ),
           reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
           cancelUnsettled: () => Effect.succeed([]),
@@ -819,6 +832,15 @@ it.effect.each([
         nodeEvent?.type === "node.updated" ? nodeEvent.payload.status : null,
         scenario === "starting-own-request" ? null : "cancelled",
       );
+      if (scenario === "running-delegated-capped") {
+        const notice = command.events.find(
+          (event) => event.type === "turn-item.updated" && event.payload.type === "system_notice",
+        );
+        assert.equal(
+          notice?.type === "turn-item.updated" ? notice.payload.title : undefined,
+          "Automatic continuation stopped after repeated restarts",
+        );
+      }
     } else {
       assert.deepEqual(
         runEvent?.type === "run.updated" ? runEvent.payload.boundaryOffer : undefined,

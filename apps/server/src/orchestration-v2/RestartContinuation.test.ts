@@ -41,6 +41,12 @@ const sessionId = ProviderSessionId.make("session:restart");
 const attemptId = RunAttemptId.make("attempt:restart");
 const scratchProjectId = ProjectId.make("project:scratch");
 const now = DateTime.makeUnsafe("2026-10-03T12:00:00.000Z");
+const continueInTest = (input: Parameters<typeof continueRestartedRun>[0]) =>
+  continueRestartedRun(input).pipe(
+    Effect.provide(
+      Layer.mock(EventSink.EventSinkV2)({ commitCommand: () => Effect.succeed({} as never) }),
+    ),
+  );
 
 function makeProjection() {
   return {
@@ -201,10 +207,18 @@ it.effect("recovers an admitted continuation after another crash before provider
         ),
       ),
     );
+    const lastProcessLossAtMs = DateTime.toEpochMillis(yield* DateTime.now);
     yield* recovery.reconcile("startup");
     assert.deepEqual(
       commits.flatMap((commit) => commit.effects.map((effect) => effect.request)),
-      [{ type: "provider-runtime.continue", sourceRunId: runId, processLossCount: 1 }],
+      [
+        {
+          type: "provider-runtime.continue",
+          sourceRunId: runId,
+          processLossCount: 1,
+          lastProcessLossAtMs,
+        },
+      ],
     );
   }),
 );
@@ -255,7 +269,7 @@ it.effect.each(["completed", "waiting", "cancelled"] as const)(
       const commands: Parameters<
         ThreadManagementService.ThreadManagementService["Service"]["dispatch"]
       >[0][] = [];
-      yield* continueRestartedRun({ threadId, sourceRunId: runId }).pipe(
+      yield* continueInTest({ threadId, sourceRunId: runId }).pipe(
         Effect.provide(
           Layer.merge(
             Layer.mock(ThreadManagementService.ThreadManagementService)({
@@ -325,6 +339,7 @@ it.effect.each([
           ),
         ),
       );
+      const lastProcessLossAtMs = DateTime.toEpochMillis(yield* DateTime.now);
       yield* recovery.reconcile("startup");
       assert.isDefined(committed);
       assert.isTrue(
@@ -338,6 +353,7 @@ it.effect.each([
           type: "provider-runtime.continue",
           sourceRunId: runId,
           processLossCount: 1,
+          lastProcessLossAtMs,
         });
     }),
 );
@@ -453,6 +469,7 @@ it.effect.each(["running", "waiting"])(
           ),
         ),
       );
+      const lastProcessLossAtMs = DateTime.toEpochMillis(yield* DateTime.now);
       yield* recovery.reconcile("startup");
       const work = (committed?.events ?? []).flatMap((event) =>
         event.type === "run.background-work-cancelled" ? [event.payload] : [],
@@ -470,7 +487,14 @@ it.effect.each(["running", "waiting"])(
       ]);
       assert.deepEqual(
         committed?.effects.map((effect) => effect.request),
-        [{ type: "provider-runtime.continue", sourceRunId: runId, processLossCount: 1 }],
+        [
+          {
+            type: "provider-runtime.continue",
+            sourceRunId: runId,
+            processLossCount: 1,
+            lastProcessLossAtMs,
+          },
+        ],
       );
     }),
 );
@@ -497,12 +521,8 @@ it.effect("does not duplicate delivery and yields to newer user work or opt-out"
       layerThreads,
       ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
     );
-    yield* continueRestartedRun({ threadId, sourceRunId: runId }).pipe(
-      Effect.provide(layerEnabled),
-    );
-    yield* continueRestartedRun({ threadId, sourceRunId: runId }).pipe(
-      Effect.provide(layerEnabled),
-    );
+    yield* continueInTest({ threadId, sourceRunId: runId }).pipe(Effect.provide(layerEnabled));
+    yield* continueInTest({ threadId, sourceRunId: runId }).pipe(Effect.provide(layerEnabled));
     assert.lengthOf(commands, 1);
     assert.match(String(commands[0]!.commandId), /run:restart$/);
     if (commands[0]!.type === "message.dispatch")
@@ -520,12 +540,10 @@ it.effect("does not duplicate delivery and yields to newer user work or opt-out"
         },
       ],
     };
-    yield* continueRestartedRun({ threadId, sourceRunId: runId }).pipe(
-      Effect.provide(layerEnabled),
-    );
+    yield* continueInTest({ threadId, sourceRunId: runId }).pipe(Effect.provide(layerEnabled));
     assert.lengthOf(commands, 1);
     projection = { ...projection, runs: [projection.runs[0]!] };
-    yield* continueRestartedRun({ threadId, sourceRunId: runId }).pipe(
+    yield* continueInTest({ threadId, sourceRunId: runId }).pipe(
       Effect.provide(
         Layer.merge(
           layerThreads,
@@ -786,6 +804,7 @@ it.effect.each([
           ),
         );
         if (trigger === "shutdown") yield* recovery.prepareForShutdown;
+        const lastProcessLossAtMs = DateTime.toEpochMillis(yield* DateTime.now);
         yield* recovery.reconcile(trigger);
         const recorded = [...writes.flatMap((write) => write.effects), ...commits[0]!.effects];
         assert.deepEqual(
@@ -796,6 +815,7 @@ it.effect.each([
                   type: "provider-runtime.continue",
                   sourceRunId: runId,
                   processLossCount: trigger === "shutdown" ? 0 : 1,
+                  ...(trigger === "startup" ? { lastProcessLossAtMs } : {}),
                 },
               ]
             : [],
@@ -956,7 +976,7 @@ it.effect("does not cancel or resume a run that completes while shutdown intent 
       commits.some((commit) => commit.events.some((event) => event.type === "run.updated")),
     );
     let dispatched = false;
-    yield* continueRestartedRun({ threadId, sourceRunId: runId }).pipe(
+    yield* continueInTest({ threadId, sourceRunId: runId }).pipe(
       Effect.provide(
         Layer.mergeAll(
           ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
@@ -983,7 +1003,7 @@ const continuationDispatches = (
 ) =>
   Effect.gen(function* () {
     const dispatches: Array<Extract<OrchestrationV2Command, { type: "message.dispatch" }>> = [];
-    yield* continueRestartedRun({ threadId, sourceRunId }).pipe(
+    yield* continueInTest({ threadId, sourceRunId }).pipe(
       Effect.provide(
         Layer.merge(
           Layer.mock(ThreadManagementService.ThreadManagementService)({
@@ -1003,72 +1023,81 @@ const continuationDispatches = (
   });
 
 it.effect.each([
-  [3, "running"],
-  [3, "completed"],
-  [3, "waiting"],
-] as const)("persists recovery after count %s and %s work", ([previousCount, status]) =>
-  Effect.gen(function* () {
-    const base = makeProjection();
-    const source = RunId.make("run:previous-loss");
-    const projection = {
-      ...base,
-      runs: [
-        {
-          ...base.runs[0]!,
-          status,
-          restartContinuationOfRunId: source,
-          requestedAt: DateTime.subtract(now, { minutes: 22 }),
-        },
-      ],
-      providerTurns: [
-        { ...base.providerTurns[0]!, status: status === "running" ? "running" : "completed" },
-      ],
-      turnItems: status === "running" ? [] : [backgroundSubagent.turnItem],
-    } as unknown as OrchestrationV2ThreadProjection;
-    const commits: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0][] = [];
-    const recovery = yield* ProviderRuntimeRecovery.make.pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
-          Layer.mock(ProjectionStore.ProjectionStoreV2)({
-            getRecoveryThreadIds: () => Effect.succeed([threadId]),
-            getRuntimeRecoveryProjection: () => Effect.succeed(projection),
-          }),
-          Layer.mock(EventSink.EventSinkV2)({
-            commitCommand: (input) => {
-              commits.push(input);
-              return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
-            },
-          }),
-          IdAllocator.layer,
-          Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({}),
-          Layer.mock(EffectOutbox.EffectOutboxV2)({
-            get: (id) => {
-              return Effect.succeed(
-                id === `effect:restart-continuation:${source}`
-                  ? Option.some({
-                      request: {
-                        type: "provider-runtime.continue",
-                        sourceRunId: source,
-                        processLossCount: previousCount,
-                      },
-                    } as EffectOutbox.OrchestrationEffectV2)
-                  : Option.none(),
-              );
-            },
-            listByCommandId: () => Effect.succeed([]),
-            reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
-          }),
+  { status: "running", gapMinutes: 1, count: 4 },
+  { status: "running", gapMinutes: 22, count: 1 },
+  { status: "running", gapMinutes: undefined, count: 1 },
+  { status: "completed", gapMinutes: 1, count: 1 },
+  { status: "waiting", gapMinutes: 1, count: 1 },
+] as const)(
+  "persists count $count for $status work after a $gapMinutes minute gap",
+  ({ status, gapMinutes, count }) =>
+    Effect.gen(function* () {
+      const lastProcessLossAtMs = DateTime.toEpochMillis(yield* DateTime.now);
+      const base = makeProjection();
+      const source = RunId.make("run:previous-loss");
+      const projection = {
+        ...base,
+        runs: [
+          {
+            ...base.runs[0]!,
+            status,
+            restartContinuationOfRunId: source,
+            requestedAt: DateTime.subtract(now, { minutes: 22 }),
+          },
+        ],
+        providerTurns: [
+          { ...base.providerTurns[0]!, status: status === "running" ? "running" : "completed" },
+        ],
+        turnItems: status === "running" ? [] : [backgroundSubagent.turnItem],
+      } as unknown as OrchestrationV2ThreadProjection;
+      const commits: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0][] = [];
+      const recovery = yield* ProviderRuntimeRecovery.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true }),
+            Layer.mock(ProjectionStore.ProjectionStoreV2)({
+              getRecoveryThreadIds: () => Effect.succeed([threadId]),
+              getRuntimeRecoveryProjection: () => Effect.succeed(projection),
+            }),
+            Layer.mock(EventSink.EventSinkV2)({
+              commitCommand: (input) => {
+                commits.push(input);
+                return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
+              },
+            }),
+            IdAllocator.layer,
+            Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({}),
+            Layer.mock(EffectOutbox.EffectOutboxV2)({
+              get: (id) => {
+                return Effect.succeed(
+                  id === `effect:restart-continuation:${source}`
+                    ? Option.some({
+                        request: {
+                          type: "provider-runtime.continue",
+                          sourceRunId: source,
+                          processLossCount: 3,
+                          ...(gapMinutes === undefined
+                            ? {}
+                            : { lastProcessLossAtMs: lastProcessLossAtMs - gapMinutes * 60_000 }),
+                        },
+                      } as EffectOutbox.OrchestrationEffectV2)
+                    : Option.none(),
+                );
+              },
+              listByCommandId: () => Effect.succeed([]),
+              reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
+            }),
+          ),
         ),
-      ),
-    );
-    yield* recovery.reconcile("startup");
-    assert.deepEqual(commits[0]?.effects[0]?.request, {
-      type: "provider-runtime.continue",
-      sourceRunId: runId,
-      processLossCount: status === "running" ? previousCount + 1 : 1,
-    });
-  }),
+      );
+      yield* recovery.reconcile("startup");
+      assert.deepEqual(commits[0]?.effects[0]?.request, {
+        type: "provider-runtime.continue",
+        sourceRunId: runId,
+        processLossCount: count,
+        lastProcessLossAtMs,
+      });
+    }),
 );
 
 const continuationTexts = (projection: OrchestrationV2ThreadProjection) =>
@@ -1250,7 +1279,7 @@ it.effect.each([
         turnItems: [{ id: "turn-item:stop", runId: parentRunId, type: "run_interrupt_request" }],
       };
       let dispatched = 0;
-      yield* continueRestartedRun({ threadId, sourceRunId: runId }).pipe(
+      yield* continueInTest({ threadId, sourceRunId: runId }).pipe(
         Effect.provide(
           Layer.merge(
             Layer.mock(ThreadManagementService.ThreadManagementService)({

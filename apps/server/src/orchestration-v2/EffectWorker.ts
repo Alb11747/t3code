@@ -22,6 +22,7 @@ import {
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as EventSink from "./EventSink.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
@@ -103,6 +104,7 @@ export const layerExecutor: Layer.Layer<
   | RuntimeRequestService.RuntimeRequestServiceV2
   | ThreadTitleRegenerationService.ThreadTitleRegenerationService
   | ThreadManagementService.ThreadManagementService
+  | EventSink.EventSinkV2
   | ProjectionStore.ProjectionStoreV2
   | ProjectionMaintenance.ProjectionMaintenanceV2
   | ServerSettings.ServerSettingsService
@@ -119,6 +121,7 @@ export const layerExecutor: Layer.Layer<
     const threadTitleRegeneration =
       yield* ThreadTitleRegenerationService.ThreadTitleRegenerationService;
     const threads = yield* ThreadManagementService.ThreadManagementService;
+    const eventSink = yield* EventSink.EventSinkV2;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
     const settings = yield* ServerSettings.ServerSettingsService;
@@ -176,14 +179,11 @@ export const layerExecutor: Layer.Layer<
           case "provider-runtime.continue": {
             const sourceRunId = effect.request.sourceRunId;
             return continueRestartedRun({
+              ...effect.request,
               threadId: effect.threadId,
-              sourceRunId,
-              ...(effect.request.processLossCount === undefined
-                ? {}
-                : { processLossCount: effect.request.processLossCount }),
-              ...(effect.request.cause === undefined ? {} : { cause: effect.request.cause }),
             }).pipe(
               Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+              Effect.provideService(EventSink.EventSinkV2, eventSink),
               Effect.provideService(ServerSettings.ServerSettingsService, settings),
               Effect.tapError(() =>
                 willRetry

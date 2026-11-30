@@ -5,6 +5,7 @@ import {
   type OrchestrationV2DomainEvent,
   type ProviderThreadId,
   type RunAttemptId,
+  type RunId,
   type OrchestrationV2RestartCancelledBackgroundWork,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
@@ -25,7 +26,9 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
+  CONTINUATION_LOOP_WINDOW_MS,
   restartContinuationBlocked,
+  restartContinuationLimitNotice,
   restartContinuationRun,
   restartStopRequested,
 } from "./RestartContinuation.ts";
@@ -60,6 +63,10 @@ export class ProviderRuntimeRecoveryError extends Schema.TaggedError<ProviderRun
 const isProviderRuntimeRecoveryError = Schema.is(ProviderRuntimeRecoveryError);
 
 const MAX_RESENDS = 3;
+const RECOVERY_DETAIL = {
+  startup: "Cancelled because the server restarted before the provider work completed.",
+  shutdown: "Cancelled because the server shut down before the provider work completed.",
+};
 
 export interface ProviderRuntimeRecoverySummary {
   readonly terminalizedRuns: number;
@@ -260,6 +267,7 @@ export const make = Effect.gen(function* () {
       stoppedThisPass: ReadonlyMap<string, RecoverySession> = new Map(),
     ) {
       const now = yield* DateTime.now;
+      const nowMs = DateTime.toEpochMillis(now);
       const projection = yield* rewindUnacceptedRuns(stored);
       let runs = [] as Array<OrchestrationV2ThreadProjection["runs"][number]>;
       for (const run of nonterminalRuns(projection)) {
@@ -325,7 +333,7 @@ export const make = Effect.gen(function* () {
           item.type === "subagent" && isAppOwnedDelegation(item) ? [item.subagentId] : [],
         ),
       ]);
-      const detail = `Cancelled because the server ${trigger === "startup" ? "restarted" : "shut down"} before the provider work completed.`;
+      const detail = RECOVERY_DETAIL[trigger];
       const commandId = CommandId.make(
         `command:runtime-reconcile:${trigger}:${projection.thread.id}:${DateTime.formatIso(now)}`,
       );
@@ -457,6 +465,7 @@ export const make = Effect.gen(function* () {
           )
         : [];
       const resentRuns: Array<OrchestrationV2ThreadProjection["runs"][number]> = [];
+      const limitedResends = new Set<RunId>();
       const resends: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
       for (const run of unattendedRuns) {
         if (
@@ -484,12 +493,18 @@ export const make = Effect.gen(function* () {
               }),
           ),
         );
-        // A prompt whose start keeps crashing the server would otherwise be sent forever.
-        if (earlierResends.filter((effect) => effect.attemptCount > 0).length >= MAX_RESENDS) {
-          yield* Effect.logWarning("Not resending a prompt that restarts cut too many times", {
-            threadId: projection.thread.id,
-            runId: run.id,
-          });
+        // Shutdown reconciliation also saves resends; those stops do not spend the crash allowance.
+        const recentAttempts = earlierResends.filter((effect) => {
+          const elapsed = nowMs - Date.parse(effect.updatedAt);
+          return (
+            effect.attemptCount > 0 &&
+            effect.lastError !== RECOVERY_DETAIL.shutdown &&
+            elapsed >= 0 &&
+            elapsed <= CONTINUATION_LOOP_WINDOW_MS
+          );
+        });
+        if (trigger === "startup" && recentAttempts.length >= MAX_RESENDS) {
+          limitedResends.add(run.id);
           continue;
         }
         resentRuns.push(run);
@@ -813,6 +828,10 @@ export const make = Effect.gen(function* () {
         }
         // Queued runs and unsent resumes leave no visible turn behind, so there is nothing to explain.
         if (run.status === "queued" || unsentResumeRunIds.includes(run.id)) continue;
+        if (limitedResends.has(run.id)) {
+          events.push(restartContinuationLimitNotice(projection.thread.id, run, now));
+          continue;
+        }
         events.push({
           id: yield* allocateEventId(),
           type: "turn-item.updated",
@@ -1039,8 +1058,17 @@ export const make = Effect.gen(function* () {
                 }),
             ),
           );
-        if (Option.isSome(previous) && previous.value.request.type === "provider-runtime.continue")
-          processLossCount += previous.value.request.processLossCount ?? 0;
+        if (
+          Option.isSome(previous) &&
+          previous.value.request.type === "provider-runtime.continue"
+        ) {
+          const lastLoss = previous.value.request.lastProcessLossAtMs;
+          if (lastLoss !== undefined) {
+            const elapsed = nowMs - lastLoss;
+            if (elapsed >= 0 && elapsed <= CONTINUATION_LOOP_WINDOW_MS)
+              processLossCount += previous.value.request.processLossCount ?? 0;
+          }
+        }
       }
       const effects: Array<EffectOutbox.PendingOrchestrationEffectV2> = continuationRun
         ? [
@@ -1052,6 +1080,7 @@ export const make = Effect.gen(function* () {
                 type: "provider-runtime.continue",
                 sourceRunId: continuationRun.id,
                 processLossCount,
+                lastProcessLossAtMs: nowMs,
               },
             },
           ]

@@ -225,6 +225,7 @@ export function withExecutedModelNote(
 
 /** Run signal of the notice that carries a provider's stop reason on a completed run. */
 export const PROVIDER_STOP_REASON_SIGNAL = "provider-stop-reason";
+export const RESTART_CONTINUATION_LIMIT_SIGNAL = "restart-continuation-limit";
 
 /** Turn item types `subagentResultForRun` reads; load at least these for its projection. */
 export const SUBAGENT_RESULT_TURN_ITEM_TYPES = [
@@ -234,35 +235,29 @@ export const SUBAGENT_RESULT_TURN_ITEM_TYPES = [
   "run_interrupt_result",
 ] as const satisfies ReadonlyArray<OrchestrationV2TurnItem["type"]>;
 
-/** The item carrying a provider's stop reason for a run, which its delegated result ends with. */
+/** The item explaining why a run stopped, which its delegated result ends with. */
 export function subagentStopNotice(
   projection: Pick<OrchestrationV2ThreadProjection, "turnItems">,
   run: OrchestrationV2Run,
 ) {
+  const restartNoticeId = derive.runSignalTurnItem({
+    runId: run.id,
+    signal: RESTART_CONTINUATION_LIMIT_SIGNAL,
+  });
   // Codex ends a hook-stopped turn as completed or interrupted, depending on its version.
   const ids = [
     derive.runSignalTurnItem({ runId: run.id, signal: PROVIDER_STOP_REASON_SIGNAL }),
     derive.runSignalTurnItem({ runId: run.id, signal: "interrupt-result" }),
   ];
-  return projection.turnItems.find(
-    (
-      item,
-    ): item is Extract<
-      OrchestrationV2TurnItem,
-      { readonly type: "system_notice" | "run_interrupt_result" }
-    > =>
-      ids.includes(item.id) &&
-      (item.type === "system_notice" || item.type === "run_interrupt_result"),
-  );
-}
-
-function withStopNotice(
-  projection: Pick<OrchestrationV2ThreadProjection, "turnItems">,
-  run: OrchestrationV2Run,
-  text: string,
-): string {
-  const notice = subagentStopNotice(projection, run);
-  return notice === undefined ? text : `${text}\n\n${notice.message}`;
+  let providerNotice:
+    | Extract<OrchestrationV2TurnItem, { type: "system_notice" | "run_interrupt_result" }>
+    | undefined;
+  for (const item of projection.turnItems) {
+    if (item.type !== "system_notice" && item.type !== "run_interrupt_result") continue;
+    if (item.id === restartNoticeId) return item;
+    if (providerNotice === undefined && ids.includes(item.id)) providerNotice = item;
+  }
+  return providerNotice;
 }
 
 type MonitorNotice = Pick<OrchestrationV2ConversationMessage, "runId" | "notification">;
@@ -410,22 +405,26 @@ function resultOfRun(
       ? (message?.text ?? turnItem.text)
       : undefined;
   const report = message?.text ?? turnItem?.text;
-  const text =
+  const resultText =
     (failure?.type === "error"
       ? reportBeforeFailure === undefined
         ? failure.failure.message
         : `${failure.failure.message}\n\nLast assistant message before the run failed:\n\n${reportBeforeFailure}`
       : undefined) ??
-    withStopNotice(
-      projection,
-      run,
-      report ??
-        (run.status === "completed"
-          ? "Child task completed without an assistant result."
-          : run.status === "cancelled" && run.startedAt === null
-            ? unreadMessageResult(run, projection)
-            : `Child task ended with status ${run.status}.`),
-    );
+    report ??
+    (run.status === "completed"
+      ? "Child task completed without an assistant result."
+      : run.status === "cancelled" && run.startedAt === null
+        ? unreadMessageResult(run, projection)
+        : `Child task ended with status ${run.status}.`);
+  const notice = subagentStopNotice(projection, run);
+  const text =
+    notice !== undefined &&
+    (failure === undefined ||
+      notice.id ===
+        derive.runSignalTurnItem({ runId: run.id, signal: RESTART_CONTINUATION_LIMIT_SIGNAL }))
+      ? `${resultText}\n\n${notice.message}`
+      : resultText;
   const executedModel = latestProviderTurnForAttempt(
     projection.providerTurns,
     run.activeAttemptId,

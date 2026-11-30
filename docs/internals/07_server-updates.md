@@ -40,5 +40,7 @@ backend.
 - Persist restart-continuation intent in the durable outbox and wait for activation before running
   it so slow providers never delay readiness or the launcher's commit boundary.
 - Cap consecutive crash recoveries per unfinished turn so a crashing turn cannot loop forever.
+  Reset the allowance when more than five minutes pass between losses. If the cap stops continuation, persist
+  a warning before settling the delegated result so the parent sees why work stopped.
 - Never auto-continue a turn that is archived, settled, snoozed, user-stopped, or waiting on a
   blocking user action (approval, question, or secret).

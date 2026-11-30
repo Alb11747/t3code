@@ -34,6 +34,7 @@ import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
+import * as EventSink from "./EventSink.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
@@ -176,6 +177,9 @@ function layerExecutorFor(input: {
     Layer.provide(
       Layer.mergeAll(
         layerDependencies,
+        Layer.mock(EventSink.EventSinkV2)({
+          commitCommand: () => record("notice").pipe(Effect.as({} as never)),
+        }),
         Layer.mock(ThreadManagementService.ThreadManagementService)(input.threads ?? {}),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
         Layer.mock(ProjectionMaintenance.ProjectionMaintenanceV2)({}),
@@ -981,12 +985,17 @@ it.effect.each([3, 4])(
         const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
         yield* executor.execute({
           ...restartEffect(now, { type: "detach" }),
-          request: { type: "provider-runtime.continue", sourceRunId: runId, processLossCount },
+          request: {
+            type: "provider-runtime.continue",
+            sourceRunId: runId,
+            processLossCount,
+            lastProcessLossAtMs: DateTime.toEpochMillis(now),
+          },
         });
       }).pipe(Effect.provide(layer));
       assert.deepEqual(
         yield* Ref.get(events),
-        processLossCount > 3 ? ["recover-child"] : ["dispatch", "recover-child"],
+        processLossCount > 3 ? ["notice", "recover-child"] : ["dispatch", "recover-child"],
       );
     }),
 );

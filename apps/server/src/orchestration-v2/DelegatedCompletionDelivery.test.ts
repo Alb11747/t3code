@@ -32,6 +32,7 @@ import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
@@ -5536,6 +5537,196 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
 
 const layerRestartTest = Layer.merge(layerTest, ProviderContinuationRequests.layer);
 it.layer(layerRestartTest)("delegated tasks across a server restart", (it) => {
+  it.effect.each([
+    { gap: "2 hours", stops: false },
+    { gap: "1 second", stops: true },
+  ] as const)("recovers repeated process losses spaced $gap apart", ({ gap, stops }) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const recovery = yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const now = yield* DateTime.now;
+      const name = `crash-loop-${stops}`;
+      const parentThreadId = ThreadId.make(`thread:${name}:parent`);
+      const projectId = ProjectId.make(`project:${name}`);
+      const parentRunId = RunId.make(`run:${name}:parent`);
+      const rootNodeId = NodeId.make(`node:${name}:parent`);
+      yield* seedParentWithTerminalTask({
+        threadId: parentThreadId,
+        projectId,
+        runId: parentRunId,
+        rootNodeId,
+        taskId: NodeId.make(`node:${name}:seed`),
+        deliveryState: "acknowledged",
+        parentRunStatus: "completed",
+        now,
+      });
+      const { childThreadId: threadId, taskId } = yield* seedRestartCancelledChild({
+        parentThreadId,
+        projectId,
+        parentRunId,
+        rootNodeId,
+        name,
+        completionWake: "always",
+        continuationPending: false,
+        runStatus: "running",
+        now,
+      });
+      const { providerThreads } = yield* orchestrator.getThreadProjection(parentThreadId);
+      const providerThreadId = ProviderThreadId.make(`provider-thread:${name}`);
+
+      for (let loss = 1; loss <= 4; loss += 1) {
+        const { runs } = yield* orchestrator.getThreadProjection(threadId);
+        const run = runs.at(-1)!;
+        const startedAt = yield* DateTime.now;
+        const providerSessionId = ProviderSessionId.make(`session:${run.id}`);
+        const providerTurnId = ProviderTurnId.make(`provider-turn:${run.id}`);
+        const attemptId = run.activeAttemptId ?? RunAttemptId.make(`attempt:${run.id}`);
+        const nodeId = run.rootNodeId ?? NodeId.make(`node:${run.id}`);
+        // Recreate the durable state left once the provider accepts a prompt.
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make(`event:${run.id}:session`),
+              type: "provider-session.attached",
+              threadId,
+              occurredAt: startedAt,
+              payload: {
+                id: providerSessionId,
+                driver,
+                providerInstanceId: modelSelection.instanceId,
+                status: "ready",
+                cwd: "/repo",
+                model: modelSelection.model,
+                capabilities: CodexProviderCapabilitiesV2,
+                createdAt: startedAt,
+                updatedAt: startedAt,
+                lastError: null,
+              },
+            },
+            {
+              id: EventId.make(`event:${run.id}:provider-thread`),
+              type: "provider-thread.updated",
+              threadId,
+              occurredAt: startedAt,
+              payload: {
+                ...providerThreads[0]!,
+                id: providerThreadId,
+                appThreadId: threadId,
+                ownerNodeId: null,
+                providerSessionId,
+                nativeThreadRef: { driver, nativeId: `native:${threadId}`, strength: "strong" },
+                status: "active",
+              },
+            },
+            {
+              id: EventId.make(`event:${run.id}:accepted`),
+              type: "run.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: startedAt,
+              payload: {
+                ...run,
+                providerThreadId,
+                rootNodeId: nodeId,
+                activeAttemptId: attemptId,
+                status: "running",
+                startedAt,
+              },
+            },
+            {
+              id: EventId.make(`event:${run.id}:provider-turn`),
+              type: "provider-turn.updated",
+              threadId,
+              occurredAt: startedAt,
+              payload: {
+                id: providerTurnId,
+                providerThreadId,
+                nodeId,
+                runAttemptId: attemptId,
+                nativeTurnRef: null,
+                ordinal: loss,
+                status: "running",
+                startedAt,
+                completedAt: null,
+              },
+            },
+            {
+              id: EventId.make(`event:${run.id}:attempt`),
+              type: "run-attempt.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: startedAt,
+              payload: {
+                id: attemptId,
+                runId: run.id,
+                attemptOrdinal: 1,
+                rootNodeId: nodeId,
+                providerInstanceId: modelSelection.instanceId,
+                providerThreadId,
+                providerTurnId,
+                reason: "initial",
+                status: "running",
+                startedAt,
+                completedAt: null,
+              },
+            },
+          ],
+        });
+        yield* TestClock.adjust(gap);
+        yield* recovery.reconcile("startup");
+        yield* orchestrator.recoverDelegatedTasks;
+
+        const effectId = `effect:restart-continuation:${run.id}`;
+        const effectStatus = outbox
+          .get(effectId)
+          .pipe(Effect.map((record) => Option.getOrUndefined(record)?.status));
+        assert.equal(yield* effectStatus, "pending", `after loss ${loss}`);
+        for (let step = 0; step < 10; step += 1) {
+          if ((yield* effectStatus) !== "pending") break;
+          assert.isTrue(yield* worker.runOnce());
+        }
+        assert.equal(yield* effectStatus, "succeeded");
+        if (stops && loss === 4) {
+          // Replaying after the notice committed must still reach delegated recovery.
+          yield* continueRestartedRun({
+            threadId,
+            sourceRunId: run.id,
+            processLossCount: 4,
+            lastProcessLossAtMs: DateTime.toEpochMillis(yield* DateTime.now),
+          }).pipe(
+            Effect.provide(ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true })),
+          );
+        }
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+        const task = parent.subagents.find((candidate) => candidate.id === taskId);
+        if (stops && loss === 4) {
+          assert.lengthOf(after.runs, loss);
+          const notices = after.turnItems.filter(
+            (item) =>
+              item.runId === run.id && item.type === "system_notice" && item.level === "warning",
+          );
+          assert.lengthOf(notices, 1);
+          assert.equal(notices[0]?.title, "Automatic continuation stopped after repeated restarts");
+          assert.include(task?.result ?? "", "resume this thread");
+          assert.equal(task?.completionDelivery?.state, "claimed");
+          assert.deepEqual(
+            parent.runs.find((candidate) => candidate.id === parentRunId)?.delegatedCompletion
+              ?.delivery?.taskIds,
+            [taskId],
+          );
+        } else {
+          assert.lengthOf(after.runs, loss + 1);
+          assert.equal(after.runs.at(-1)?.restartContinuationOfRunId, run.id);
+          assert.equal(task?.status, "running");
+        }
+      }
+    }),
+  );
+
   it.effect("queues a child result and freezes its offered text", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;

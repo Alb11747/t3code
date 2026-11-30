@@ -2,13 +2,17 @@ import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
+  EventId,
   isOrchestrationV2WorkActive,
   latestProviderTurnForAttempt,
   MessageId,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
+import { derive } from "@t3tools/provider-core/server/IdAllocator";
+import { RESTART_CONTINUATION_LIMIT_SIGNAL } from "@t3tools/provider-core/server/subagentProjection";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type {
@@ -20,6 +24,7 @@ import type {
 
 import * as ServerSettings from "../serverSettings.ts";
 import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
+import * as EventSink from "./EventSink.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import {
   type BackgroundWorkLossCause,
@@ -40,7 +45,44 @@ const CONTINUE_PROMPT =
   "Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running. Before you repeat one that changes state, confirm it did not take effect and is not still running; if you cannot tell, say so instead of repeating it.";
 
 const MAX_CONTINUATION_CHAIN = 3;
-const CONTINUATION_LOOP_WINDOW_MS = 5 * 60 * 1_000;
+export const CONTINUATION_LOOP_WINDOW_MS = 5 * 60 * 1_000;
+
+export function restartContinuationLimitNotice(
+  threadId: ThreadId,
+  run: OrchestrationV2Run,
+  now: DateTime.Utc,
+): Extract<OrchestrationV2DomainEvent, { type: "turn-item.updated" }> {
+  const id = derive.runSignalTurnItem({ runId: run.id, signal: RESTART_CONTINUATION_LIMIT_SIGNAL });
+  return {
+    id: EventId.make(`event:${id}`),
+    type: "turn-item.updated",
+    threadId,
+    runId: run.id,
+    ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
+    providerInstanceId: run.providerInstanceId,
+    occurredAt: now,
+    payload: {
+      id,
+      type: "system_notice",
+      level: "warning",
+      threadId,
+      runId: run.id,
+      nodeId: run.rootNodeId,
+      providerThreadId: run.providerThreadId,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 0,
+      status: "completed",
+      title: "Automatic continuation stopped after repeated restarts",
+      message:
+        "Repeated restarts interrupted this work. Send a message to resume this thread when ready.",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    },
+  };
+}
 
 export function restartContinuationBlocked(
   projection: Pick<
@@ -250,8 +292,9 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
   function* (input: {
     readonly threadId: ThreadId;
     readonly sourceRunId: RunId;
-    readonly processLossCount?: number;
-    readonly cause?: BackgroundWorkLossCause;
+    readonly processLossCount?: number | undefined;
+    readonly lastProcessLossAtMs?: number | undefined;
+    readonly cause?: BackgroundWorkLossCause | undefined;
   }) {
     const settings = yield* ServerSettings.ServerSettingsService;
     const enabled = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
@@ -295,35 +338,45 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     )
       return;
     if (projection.thread.providerInstanceId !== source.providerInstanceId) return;
-    // A turn that keeps crashing the server would otherwise restart it forever.
-    let chainLength = 0;
-    const loopWindowStart =
-      DateTime.toEpochMillis(source.completedAt ?? source.requestedAt) -
-      CONTINUATION_LOOP_WINDOW_MS;
-    for (
-      let run: OrchestrationV2Run | undefined = source;
-      run?.restartContinuationOfRunId !== undefined && chainLength < MAX_CONTINUATION_CHAIN;
-      run = projection.runs.find((candidate) => candidate.id === run?.restartContinuationOfRunId)
-    ) {
-      if (DateTime.toEpochMillis(run.requestedAt) < loopWindowStart) break;
-      chainLength += 1;
-    }
-    if (
-      input.processLossCount === undefined
-        ? chainLength >= MAX_CONTINUATION_CHAIN
-        : input.processLossCount > MAX_CONTINUATION_CHAIN
-    ) {
-      yield* Effect.logWarning("Not continuing a run restarted too many times in a row", {
-        threadId: input.threadId,
-        sourceRunId: input.sourceRunId,
-      });
-      return;
-    }
     if (yield* restartStopRequested(threads.getThreadRecords, projection.thread, source)) return;
     const sourceMessage = (yield* threads.getThreadRecords(input.threadId, ["messages"], {
       messageIds: [source.userMessageId],
     })).messages.find((message) => message.id === source.userMessageId);
     if (sourceMessage !== undefined && isNativeMaintenanceCommand(sourceMessage)) return;
+    let limitReached = (input.processLossCount ?? 0) > MAX_CONTINUATION_CHAIN;
+    // Provider exits lack a count. Old counts above the cap need timing evidence before we stop.
+    if (
+      input.lastProcessLossAtMs === undefined &&
+      (input.processLossCount === undefined || limitReached)
+    ) {
+      let chainLength = 0;
+      const loopWindowStart =
+        DateTime.toEpochMillis(source.completedAt ?? source.requestedAt) -
+        CONTINUATION_LOOP_WINDOW_MS;
+      for (
+        let run: OrchestrationV2Run | undefined = source;
+        run?.restartContinuationOfRunId !== undefined && chainLength < MAX_CONTINUATION_CHAIN;
+        run = projection.runs.find((candidate) => candidate.id === run?.restartContinuationOfRunId)
+      ) {
+        if (DateTime.toEpochMillis(run.requestedAt) < loopWindowStart) break;
+        chainLength += 1;
+      }
+      limitReached = chainLength >= MAX_CONTINUATION_CHAIN;
+    }
+    if (limitReached) {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const notice = restartContinuationLimitNotice(input.threadId, source, now);
+      yield* eventSink.commitCommand({
+        commandId: CommandId.make(`command:${notice.payload.id}`),
+        commandType: RESTART_CONTINUATION_LIMIT_SIGNAL,
+        threadId: input.threadId,
+        acceptedAt: now,
+        effects: [],
+        events: [notice],
+      });
+      return;
+    }
     const note = restartContinuationNote(
       source,
       projection.runs,
