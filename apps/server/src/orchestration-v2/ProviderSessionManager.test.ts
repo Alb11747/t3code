@@ -42,6 +42,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { HttpServer } from "effect/http";
@@ -2343,7 +2344,7 @@ it.effect.each([
     minutes: 5,
   },
 ])(
-  "ProviderSessionManagerV2 releases an idle session with $policy after $minutes minutes",
+  "ProviderSessionManagerV2 releases a session with $policy after $minutes minutes outside startup",
   ({ driver, supportsNativeResume, settings, minutes }) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
@@ -2365,7 +2366,19 @@ it.effect.each([
             yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
           ],
         });
-        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* manager.open({
+              threadId,
+              providerSessionId,
+              modelSelection,
+              runtimePolicy,
+              startupScope: yield* Effect.scope,
+            });
+            yield* TestClock.adjust(minutes * 60_000);
+            assert.isTrue(yield* manager.isLive(providerSessionId));
+          }),
+        );
         yield* TestClock.adjust(minutes * 60_000 - 1_000);
         assert.isTrue(yield* manager.isLive(providerSessionId));
         yield* TestClock.adjust("1 second");
@@ -2406,7 +2419,7 @@ it.effect(
         const eventSink = yield* EventSink.EventSinkV2;
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
         const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-        const openSession = Effect.fnUntraced(function* (name: string) {
+        const openSession = Effect.fnUntraced(function* (name: string, startupScope?: Scope.Scope) {
           const threadId = ThreadId.make(name);
           const providerSessionId = yield* idAllocator.allocate.providerSession({
             providerInstanceId: modelSelection.instanceId,
@@ -2417,7 +2430,13 @@ it.effect(
               yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
             ],
           });
-          yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+          yield* manager.open({
+            threadId,
+            providerSessionId,
+            modelSelection,
+            runtimePolicy,
+            ...(startupScope === undefined ? {} : { startupScope }),
+          });
           return providerSessionId;
         });
 
@@ -2426,6 +2445,17 @@ it.effect(
         assert.isTrue(yield* manager.isLive(boundary));
         yield* TestClock.adjust(1);
         assert.isFalse(yield* manager.isLive(boundary));
+
+        const starting = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const starting = yield* openSession("slow-start", yield* Effect.scope);
+            yield* TestClock.adjust("3 minutes");
+            assert.isTrue(yield* manager.isLive(starting));
+            return starting;
+          }),
+        );
+        yield* TestClock.adjust("2 minutes");
+        assert.isFalse(yield* manager.isLive(starting));
 
         yield* Ref.set(availableMemoryBytes, 30);
         const recent = yield* openSession("memory-pressure-recent");

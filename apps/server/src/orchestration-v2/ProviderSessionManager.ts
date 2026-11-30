@@ -275,6 +275,8 @@ export interface ProviderSessionManagerV2Shape {
     readonly providerSessionId: ProviderSessionId;
     readonly modelSelection: ModelSelection;
     readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+    /** Keeps idle cleanup out until the caller starts the turn or abandons startup. */
+    readonly startupScope?: Scope.Scope;
     readonly resumeFromSession?: OrchestrationV2ProviderSession;
     readonly initialNativeThreadId?: string;
     readonly initialProviderItemIdentityVersion?: 2;
@@ -672,6 +674,7 @@ export const layerWithOptions = (
           }),
       );
       const sessions = yield* Ref.make(new Map<string, LiveSessionEntry>());
+      const startingSessions = new Map<ProviderSessionId, number>();
       // Retry per released entry; reusing ids must not lose cleanup for earlier threads.
       const releaseRecordRetries = yield* FiberSet.make();
       const nextSubscriberId = yield* Ref.make(0);
@@ -1564,6 +1567,7 @@ export const layerWithOptions = (
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
           readonly onlyIfIdleGeneration?: number;
+          readonly idleRelease?: true;
           readonly memoryPressure?: IdleReleaseMemoryPressure;
           readonly keepIfBusyOtherThan?: OwnBusyTurns;
           readonly keepIf?: Effect.Effect<boolean>;
@@ -1583,7 +1587,8 @@ export const layerWithOptions = (
                 if (
                   input.onlyIfIdleGeneration !== undefined &&
                   (existing.busyTurns.size > 0 ||
-                    existing.idleGeneration !== input.onlyIfIdleGeneration)
+                    existing.idleGeneration !== input.onlyIfIdleGeneration ||
+                    (input.idleRelease === true && startingSessions.has(input.providerSessionId)))
                 ) {
                   return ["kept", current] as const;
                 }
@@ -1673,6 +1678,7 @@ export const layerWithOptions = (
         readonly detachedThreadId?: ThreadId;
         readonly cancelIdleFiber?: boolean;
         readonly onlyIfIdleGeneration?: number;
+        readonly idleRelease?: true;
         readonly memoryPressure?: IdleReleaseMemoryPressure;
         readonly keepIfBusyOtherThan?: OwnBusyTurns;
         readonly keepIf?: Effect.Effect<boolean>;
@@ -1821,6 +1827,7 @@ export const layerWithOptions = (
           const entry = current.get(key);
           if (
             entry === undefined ||
+            startingSessions.has(input.providerSessionId) ||
             entry.busyTurns.size > 0 ||
             entry.idleGeneration !== input.generation ||
             (input.memoryPressure !== undefined &&
@@ -1897,6 +1904,7 @@ export const layerWithOptions = (
           yield* releaseEntry({
             providerSessionId: input.providerSessionId,
             reason: "idle_timeout",
+            idleRelease: true,
             cancelIdleFiber: input.memoryPressure !== undefined,
             onlyIfIdleGeneration: input.generation,
             ...(input.memoryPressure === undefined ? {} : { memoryPressure: input.memoryPressure }),
@@ -1976,6 +1984,28 @@ export const layerWithOptions = (
 
       const scheduleIdleRelease = (providerSessionId: ProviderSessionId) =>
         withActivityError(providerSessionId, scheduleIdleReleaseInternal(providerSessionId));
+
+      // Native thread preparation and run persistence can outlast the idle timer
+      // before startTurn gets a chance to mark the runtime busy.
+      const reserveStartup = (providerSessionId: ProviderSessionId, scope: Scope.Scope) =>
+        Effect.acquireRelease(
+          Effect.sync(() =>
+            startingSessions.set(
+              providerSessionId,
+              (startingSessions.get(providerSessionId) ?? 0) + 1,
+            ),
+          ),
+          () =>
+            Effect.suspend(() => {
+              const remaining = (startingSessions.get(providerSessionId) ?? 1) - 1;
+              if (remaining > 0) {
+                startingSessions.set(providerSessionId, remaining);
+                return Effect.void;
+              }
+              startingSessions.delete(providerSessionId);
+              return scheduleIdleReleaseInternal(providerSessionId);
+            }),
+        ).pipe(Scope.provide(scope), Effect.asVoid);
 
       const touchActivity = (
         providerSessionId: ProviderSessionId,
@@ -3583,6 +3613,9 @@ export const layerWithOptions = (
                     cwd,
                   });
                 }
+              }
+              if (input.startupScope !== undefined) {
+                yield* reserveStartup(input.providerSessionId, input.startupScope);
               }
               const key = sessionKey(input.providerSessionId);
               const live = (yield* Ref.get(sessions)).get(key);
