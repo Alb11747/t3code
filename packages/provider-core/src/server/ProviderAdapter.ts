@@ -619,6 +619,8 @@ export interface ProviderAdapterV2TurnInput {
   readonly runId: RunId;
   readonly runOrdinal: number;
   readonly nativeThreadHasTurns?: boolean;
+  /** Idle time before the incoming message. Null denotes no earlier turn. */
+  readonly threadIdleBeforeMessageMs?: number | null;
   /**
    * When the prompt cache of this provider thread's latest turn expires, as
    * reported in that turn's token usage; omitted when unknown.

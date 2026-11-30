@@ -125,7 +125,7 @@ export const OrchestratorMcpLaunchAccountFields = {
 export const OrchestratorMcpAutoCompactLimit = Schema.optional(
   PositiveInt.annotate({
     description:
-      "Tokens at which the new thread auto-compacts, capped at its model's window. Omit: the model's default.",
+      "Compaction threshold in tokens. Advisory on Codex, automatic on Claude. Omit to use the default.",
   }),
 );
 
@@ -140,8 +140,7 @@ export const OrchestratorMcpBooleanOrOnce = Schema.Union([
 
 export const OrchestratorMcpCompactAfterIdle = Schema.optional(
   OrchestratorMcpBooleanOrOnce.annotate({
-    description:
-      'Codex requires a per-thread opt-in. "once" arms one, true repeats, false or null disables. Omit on configure to keep the current setting.',
+    description: "Deprecated. Ignored by newer servers. Set autoCompactLimit for Codex compaction.",
   }),
 );
 

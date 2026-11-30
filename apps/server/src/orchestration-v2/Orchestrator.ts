@@ -30,6 +30,7 @@ import {
   CommandId,
   type GuestMessageId,
   isCompactionCommandMessage,
+  TIMED_IDLE_COMPACTION_MESSAGE_PREFIX,
   isDelegatedAppThread,
   isDeliveredProviderTurn,
   isOrchestrationV2WorkActive,
@@ -134,12 +135,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ProjectStore from "./ProjectStore.ts";
-import {
-  codexIdleCompactionPolicy,
-  codexIdleCompactionWindow,
-  hasBlockingIdleCompactionWork,
-  idleCompactionMessageId,
-} from "./IdleCompaction.ts";
+import { hasBlockingIdleCompactionWork } from "./IdleCompaction.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import {
   isCheckpointRestoreIsolated,
@@ -2980,7 +2976,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 run.boundaryOffer === undefined,
             );
       while (storedQueuedRun !== undefined) {
-        if (isStalePullRequestWatchWake(projection, storedQueuedRun)) {
+        if (
+          // A timed compaction could have been queued by the old server during a pacing hold.
+          storedQueuedRun.userMessageId.startsWith(TIMED_IDLE_COMPACTION_MESSAGE_PREFIX) ||
+          isStalePullRequestWatchWake(projection, storedQueuedRun)
+        ) {
           yield* writeSystemEvents(
             queuedRunCancellationEvents(projection, storedQueuedRun, yield* DateTime.now),
           );
@@ -8126,14 +8126,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     workspaceBasePinned = false,
   ) {
-    const timedIdleSinceMs = command.idleSinceMs;
+    if (command.idleSinceMs !== undefined) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Codex compacts as needed during the next turn. Its idle timer has been retired.",
+      });
+    }
     // A compacted thread reads every run, but attempts, nodes, messages, provider turns and prompts
     // only for its recent runs and the runs this command names. An idle compaction reads in full:
     // its busy check below looks for a delegated result's message under any old run.
     let projection = yield* getProjectionWithPendingEvents(
       command.threadId,
       events,
-      command.idleCompaction === undefined && timedIdleSinceMs === undefined
+      command.idleCompaction === undefined
         ? {
             keepRunIds: [
               command.manualContinuationOfRunId,
@@ -8361,7 +8367,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     // Recheck eligibility under the dispatch lock, before creating a visible message or run.
-    if (command.idleCompaction === "beforeCacheExpires" || timedIdleSinceMs !== undefined) {
+    if (command.idleCompaction === "beforeCacheExpires") {
       const eligible = yield* Effect.gen(function* () {
         if (
           hasBlockingIdleCompactionWork(projection) ||
@@ -8375,37 +8381,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           )
         )
           return false;
-        if (timedIdleSinceMs !== undefined) {
-          if (
-            command.creationSource !== "server" ||
-            command.createdBy !== "agent" ||
-            command.idleCompaction !== undefined ||
-            command.modelSelection !== undefined ||
-            command.freshContext === true ||
-            command.dispatchMode.type !== "start_immediately" ||
-            !isCompactionCommandMessage({ role: "user", ...command })
-          )
-            return false;
-          const current = yield* serverSettings.getSettings;
-          const policy = codexIdleCompactionPolicy(current, projection.thread);
-          if (policy === null) return false;
-          const { turnItems } = yield* projectionStore.getThreadRecords(
-            command.threadId,
-            ["turnItems"],
-            {
-              turnItemTypes: ["command_execution", "dynamic_tool", "subagent"],
-              turnItemStatuses: ["pending", "running", "waiting"],
-            },
-          );
-          const window = codexIdleCompactionWindow({ ...projection, turnItems }, policy);
-          return (
-            window !== null &&
-            !window.blocked &&
-            command.messageId === idleCompactionMessageId(command.threadId, window.runId) &&
-            Math.max(window.idleAtMs, timedIdleSinceMs) + policy.delayMs <=
-              DateTime.toEpochMillis(yield* DateTime.now)
-          );
-        }
         const modelSelection = command.modelSelection ?? projection.thread.modelSelection;
         const adapter = yield* providerAdapters.get(modelSelection.instanceId);
         if (adapter.canStartIdleCompaction === undefined) return true;
@@ -8427,21 +8402,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
         return;
       }
-    }
-
-    // Persist a spent one-time setting so the provider default cannot arm it again.
-    if (timedIdleSinceMs !== undefined && projection.thread.compactAfterIdle !== true) {
-      const now = yield* DateTime.now;
-      const event = yield* emit(
-        events,
-        command,
-      )({
-        type: "thread.metadata-updated",
-        threadId: command.threadId,
-        occurredAt: now,
-        payload: { ...projection.thread, compactAfterIdle: false, updatedAt: now },
-      });
-      projection = applyToProjection(projection, event);
     }
 
     if (projection.thread.lastVisitedAt === null && !isNativeMaintenanceCommand(command)) {
@@ -8474,8 +8434,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     // Fork: idle compaction of a settled thread keeps it settled.
     const serverIdleCompaction =
-      command.creationSource === "server" &&
-      (command.idleCompaction === "beforeCacheExpires" || timedIdleSinceMs !== undefined);
+      command.creationSource === "server" && command.idleCompaction === "beforeCacheExpires";
     if (projection.thread.settledOverride !== null && !serverIdleCompaction) {
       const now = yield* DateTime.now;
       const thread: OrchestrationV2AppThread = {

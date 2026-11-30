@@ -937,6 +937,11 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     readonly deviceToolsAvailable?: boolean;
     readonly subscriptionSharing?: boolean;
     readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
+    readonly compaction?: {
+      readonly usedTokens: number | undefined;
+      readonly threshold: number;
+      readonly idleBeforeMessageMs: number | null;
+    };
     /** Set only for a model that offers Cyber Access; custom models never do. */
     readonly cyberAccess?: { readonly defaultProgram: string | undefined } | undefined;
     /** The user's `model_reasoning_summary` from the Codex config, when set. */
@@ -1007,12 +1012,34 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
       workspaceInstructions === ""
         ? undefined
         : { t3_code_workspace: { kind: "application" as const, value: workspaceInstructions } };
+    const compaction = input.compaction;
+    const compactionContext =
+      compaction === undefined
+        ? undefined
+        : {
+            t3_code_compaction: {
+              kind: "application" as const,
+              value: [
+                `Last reported context: ${compaction.usedTokens ?? "unknown"} tokens used.`,
+                `Advisory compaction threshold: ${compaction.threshold} tokens.`,
+                compaction.idleBeforeMessageMs === null
+                  ? "Idle before this message: no earlier turn recorded."
+                  : `Idle before this message: ${Math.floor(compaction.idleBeforeMessageMs / 1000)} seconds.`,
+                ...(input.hasT3Mcp === true
+                  ? [
+                      'At a useful milestone, you can compact and continue by queuing a message to your own thread with contextPolicy:"compact".',
+                    ]
+                  : []),
+              ].join(" "),
+            },
+          };
     const additionalContext =
       t3Context === undefined &&
       workspaceContext === undefined &&
+      compactionContext === undefined &&
       Object.keys(appContext).length === 0
         ? undefined
-        : { ...t3Context, ...workspaceContext, ...appContext };
+        : { ...t3Context, ...workspaceContext, ...appContext, ...compactionContext };
     return yield* decodeCodexTurnStartParams({
       threadId: input.nativeThreadId,
       input: input.codexInput,
@@ -1705,6 +1732,9 @@ export const CODEX_THREAD_CONFIG = {
   // Tool calls stop waiting on the detailed reasoning summary. Codex applies it only to its
   // built-in OpenAI provider and sends each summary section whole, not as token deltas.
   "features.concurrent_reasoning_summaries": true,
+  // Leave context-limit compaction to the turn that needs it. A finished thread may never resume.
+  "features.async_compaction": false,
+  model_post_turn_compact_threshold_percent: 0,
 } as const;
 
 // request_secret can wait an hour; keep Codex's MCP timeout above that.
@@ -1741,19 +1771,12 @@ export function codexThreadRuntimeParams(input: {
   readonly stdioMcpServers?: ReadonlyArray<string>;
   readonly modelSelection?: { readonly model: string };
   readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
-  readonly autoCompactLimits: CodexSettings["autoCompactLimits"];
 }): {
   readonly cwd?: string;
   readonly model?: string;
   readonly config: Readonly<Record<string, Schema.Json>>;
 } {
   const { mcpSession } = input;
-  // Codex caps the limit at 90% of the model's window itself.
-  const autoCompactLimit = resolveAutoCompactLimit(
-    input.runtimePolicy?.autoCompactLimit,
-    input.autoCompactLimits,
-    input.modelSelection === undefined ? [] : [input.modelSelection.model],
-  );
   const t3Server =
     mcpSession === undefined
       ? undefined
@@ -1768,11 +1791,6 @@ export function codexThreadRuntimeParams(input: {
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
     config: {
       ...CODEX_THREAD_CONFIG,
-      // Codex reads config only when it loads a thread, so a change applies on its next load:
-      // a new thread at once, a loaded one after Codex unloads it (idle or restart).
-      ...(autoCompactLimit === undefined
-        ? {}
-        : { model_auto_compact_token_limit: autoCompactLimit }),
       // One app-server serves many threads, so the id goes in per-thread shell config, not its env.
       ...(input.threadId === null
         ? {}
@@ -8769,7 +8787,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             yield* unsubscribeNativeThread(threadId);
             pinnedStdioMcpServers.delete(threadId);
             const { config } = codexThreadRuntimeParams({
-              autoCompactLimits: adapterOptions.settings.autoCompactLimits,
               threadId: turnInput.threadId,
               mcpSession,
               stdioMcpServers,
@@ -8783,7 +8800,23 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               mcpSession?.providerSessionId,
             ).pipe(withAppServerDeadline("thread/resume"));
           }
+          const idleMs = turnInput.threadIdleBeforeMessageMs;
           return yield* buildCodexTurnStartParams({
+            ...(idleMs === undefined
+              ? {}
+              : {
+                  compaction: {
+                    idleBeforeMessageMs: idleMs,
+                    usedTokens: turnInput.providerThread.contextUsage?.usedTokens,
+                    // Reuse the old idle minimum as guidance without changing Codex's safety limit.
+                    threshold:
+                      resolveAutoCompactLimit(
+                        turnInput.runtimePolicy.autoCompactLimit,
+                        adapterOptions.settings.autoCompactLimits,
+                        [turnInput.modelSelection.model],
+                      ) ?? 120_000,
+                  },
+                }),
             cyberAccess: codexCyberAccess(models, turnInput.modelSelection.model),
             ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),
             nativeThreadId: threadId,
@@ -9037,7 +9070,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             readStdioMcpServers(undefined),
           ]);
           const { config } = codexThreadRuntimeParams({
-            autoCompactLimits: adapterOptions.settings.autoCompactLimits,
             threadId: providerThread.appThreadId,
             mcpSession,
             stdioMcpServers,
@@ -9277,7 +9309,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 client
                   .request("thread/start", {
                     ...codexThreadRuntimeParams({
-                      autoCompactLimits: adapterOptions.settings.autoCompactLimits,
                       threadId: threadInput.threadId,
                       mcpSession,
                       stdioMcpServers,
@@ -9345,7 +9376,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   excludeTurns: true,
                   ...codexThreadRuntimeParams({
                     threadId: appThreadId,
-                    autoCompactLimits: adapterOptions.settings.autoCompactLimits,
                     mcpSession,
                     stdioMcpServers,
                     ...(threadInput.modelSelection === undefined
@@ -10426,7 +10456,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 excludeTurns: true,
                 ...(boundary.lastTurnId === undefined ? {} : { lastTurnId: boundary.lastTurnId }),
                 ...codexThreadRuntimeParams({
-                  autoCompactLimits: adapterOptions.settings.autoCompactLimits,
                   threadId: threadInput.targetThreadId,
                   mcpSession,
                   stdioMcpServers,

@@ -4292,7 +4292,10 @@ export default function ChatView(props: ChatViewProps) {
                     providers: providerStatuses,
                     sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
                     contextWindow: activeContextWindow,
-                    autoCompactLimit: serverProjection?.thread.autoCompactLimit ?? null,
+                    autoCompactLimit:
+                      (activeProviderStatus?.driver ?? activeProviderThread?.driver) === "codex"
+                        ? null
+                        : (serverProjection?.thread.autoCompactLimit ?? null),
                   }}
                   taskList={findLatestTaskList(serverProjection)}
                 />

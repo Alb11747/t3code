@@ -96,7 +96,7 @@ const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
 
 const DelegateTaskTool = Tool.make("delegate_task", {
   description:
-    "Start one child agent with only `task`. No parent history. Wait mode returns a task handle after 30 seconds by default, capped at 45 seconds. Separate checkout or PR per child: `isolation:'worktree'`. Keep `taskId` for `task_status` and `task_cancel`. No secrets in `task`.",
+    "Start one child agent with only `task`. No parent history. Wait mode returns a task handle after 30 seconds by default, capped at 45 seconds. Separate checkout or PR per child: `isolation:'worktree'`. Set a requested compaction threshold with `target.autoCompactLimit`. Codex treats it as advice. Keep `taskId` for `task_status` and `task_cancel`. No secrets in `task`.",
   parameters: OrchestratorMcpDelegateTaskInput,
   success: OrchestratorMcpDelegateTaskResult,
   failure: OrchestratorMcpFailure,

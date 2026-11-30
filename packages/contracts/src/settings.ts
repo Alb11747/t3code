@@ -809,7 +809,7 @@ export const CodexSettings = makeProviderSettingsSchema(
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
     autoCompactLimits: AutoCompactLimits,
-    // Legacy provider preference. Preserve saved configs while requiring a per-thread opt-in.
+    // Retired Codex idle timer preferences. Preserve decoding of existing configs.
     idleCompactionEnabled: Schema.optionalKey(Schema.Boolean).pipe(
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),

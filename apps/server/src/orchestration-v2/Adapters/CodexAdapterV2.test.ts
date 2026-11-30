@@ -128,26 +128,21 @@ describe("CodexAdapterV2 context usage", () => {
 });
 
 describe("CodexAdapterV2 thread config", () => {
-  it("sets the auto-compact limit from the thread, then the model's default", () => {
-    const limit = (threadLimit: number | undefined, defaults: Record<string, unknown>) =>
-      CodexAdapterV2.codexThreadRuntimeParams({
-        threadId: null,
-        mcpSession: undefined,
-        modelSelection: { model: "gpt-6-astra" },
-        runtimePolicy: {
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          cwd: null,
-          ...(threadLimit === undefined ? {} : { autoCompactLimit: threadLimit }),
-        },
-        autoCompactLimits: defaults,
-      }).config.model_auto_compact_token_limit;
-    assert.equal(limit(250_000, {}), 250_000);
-    assert.equal(limit(250_000, { "gpt-6-astra": 300_000 }), 250_000);
-    assert.equal(limit(undefined, { "gpt-6-astra": 300_000 }), 300_000);
-    // Without a usable entry, Codex's own config stays in charge.
-    assert.isUndefined(limit(undefined, { "gpt-6-sol": 300_000 }));
-    assert.isUndefined(limit(undefined, { "gpt-6-astra": "250k" }));
+  it("uses the native context limit without speculative compaction", () => {
+    const { config } = CodexAdapterV2.codexThreadRuntimeParams({
+      threadId: null,
+      mcpSession: undefined,
+      modelSelection: { model: "gpt-6-astra" },
+      runtimePolicy: {
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: null,
+        autoCompactLimit: 250_000,
+      },
+    });
+    assert.isUndefined(config.model_auto_compact_token_limit);
+    assert.isFalse(config["features.async_compaction"]);
+    assert.equal(config.model_post_turn_compact_threshold_percent, 0);
   });
 });
 
@@ -368,12 +363,18 @@ describe("CodexAdapterV2 runtime policy", () => {
         modelSelection,
         hasT3Mcp: true,
         appContext,
+        compaction: { usedTokens: 155_000, threshold: 120_000, idleBeforeMessageMs: 900_000 },
       });
       assert.deepEqual(withT3.additionalContext?.["mcp_app_todos_list_todos_item-1"], {
         kind: "untrusted",
         value: "Filtered to overdue",
       });
       assert.isDefined(withT3.additionalContext?.["t3_code_runtime"]);
+      const reminder = withT3.additionalContext?.["t3_code_compaction"];
+      assert.equal(reminder?.kind, "application");
+      assert.include(reminder?.value, "155000 tokens");
+      assert.include(reminder?.value, "120000 tokens");
+      assert.include(reminder?.value, "900 seconds");
     }),
   );
 });
@@ -985,6 +986,43 @@ function withConfigReads(
   threadName?: string,
 ): CodexReplay.CodexAppServerReplayTranscript {
   return { ...transcript, entries: withConfigReadBeforeTurnStart(transcript.entries, threadName) };
+}
+
+function withOrchestratorConfigReads(
+  transcript: CodexReplay.CodexAppServerReplayTranscript,
+  threadName: string,
+): CodexReplay.CodexAppServerReplayTranscript {
+  const configured = withConfigReads(transcript, threadName);
+  return {
+    ...configured,
+    entries: configured.entries.map((entry) => {
+      if (
+        entry.type !== "expect_outbound" ||
+        !Predicate.isObject(entry.frame) ||
+        entry.frame.method !== "turn/start" ||
+        !Predicate.isObject(entry.frame.params)
+      )
+        return entry;
+      const { params } = entry.frame;
+      return {
+        ...entry,
+        frame: {
+          ...entry.frame,
+          params: {
+            ...params,
+            additionalContext: {
+              ...(Predicate.isObject(params.additionalContext) ? params.additionalContext : {}),
+              t3_code_compaction: {
+                kind: "application",
+                value:
+                  "Last reported context: unknown tokens used. Advisory compaction threshold: 120000 tokens. Idle before this message: no earlier turn recorded.",
+              },
+            },
+          },
+        },
+      };
+    }),
+  };
 }
 
 function makeCodexReplayTranscript(input: {
@@ -3403,6 +3441,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             "tools.update_plan.enabled": true,
             mcp_optional_startup_grace_ms: 10_000,
             "features.concurrent_reasoning_summaries": true,
+            "features.async_compaction": false,
+            model_post_turn_compact_threshold_percent: 0,
             "shell_environment_policy.set.T3CODE_THREAD_ID": `thread-${scenario}`,
             "mcp_servers.envprobe.env.T3CODE_THREAD_ID": `thread-${scenario}`,
             "mcp_servers.t3-code": {
@@ -7205,7 +7245,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             )).replaceAll(yield* encodeStringJson("/workspace"), yield* encodeStringJson(cwd)),
           );
           const driver = yield* CodexReplay.makeReplayDriver(
-            withConfigReads(localTranscript, "Capacity retry"),
+            withOrchestratorConfigReads(localTranscript, "Capacity retry"),
           );
           yield* Effect.gen(function* () {
             const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -9776,7 +9816,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           ),
         );
         const replayDriver = yield* CodexReplay.makeReplayDriver(
-          withConfigReads(localTranscript, "Background stop"),
+          withOrchestratorConfigReads(localTranscript, "Background stop"),
         );
         const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
         assert.equal(
@@ -9984,7 +10024,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           ProviderReplayHarness.layerWithRegistry(
             { name: "codex-background-stop-untracked", runtimePolicyOverride: { cwd } },
             CodexAdapterV2Testkit.layer({
-              transcript: withConfigReads(localTranscript, "Background stop untracked"),
+              transcript: withOrchestratorConfigReads(localTranscript, "Background stop untracked"),
             }),
             { runEffectWorker: false },
           ),
@@ -10029,7 +10069,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           },
         ],
       });
-      const localTranscript = withConfigReads(
+      const localTranscript = withOrchestratorConfigReads(
         yield* decodeReplayTranscriptJson(
           (yield* encodeReplayTranscriptJson(transcript)).replaceAll(
             yield* encodeStringJson("/workspace"),
@@ -12191,7 +12231,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         const nativeThreadId = `native-${scenario}`;
         const config = {
           ...CodexAdapterV2.CODEX_THREAD_CONFIG,
-          model_auto_compact_token_limit: 250_000,
         };
         const preamble = codexReplayPreamble({
           nativeThreadId,
@@ -14102,7 +14141,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         excludeTurns: true,
         config: {
           ...CodexAdapterV2.CODEX_THREAD_CONFIG,
-          model_auto_compact_token_limit: 250_000,
         },
       };
       const thread = codexReplayThreadResult({ nativeThreadId, forkedFromId: null });

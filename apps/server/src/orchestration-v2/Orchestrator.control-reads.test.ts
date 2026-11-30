@@ -23,6 +23,7 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
+  TIMED_IDLE_COMPACTION_MESSAGE_PREFIX,
   TurnItemId,
   UsageLimitSourceId,
 } from "@t3tools/contracts";
@@ -47,7 +48,6 @@ import {
 } from "../observability/Metrics.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { ServerConfig } from "../config.ts";
-import { idleCompactionMessageId } from "./IdleCompaction.ts";
 import * as IssueWatchService from "../issueWatch/IssueWatchService.ts";
 import { ServerActivation } from "../serverActivation.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -972,19 +972,17 @@ it.effect("an unverified endpoint skips idle compaction before creating a messag
   ),
 );
 
-it.effect("Codex idle compaction only consumes its one-time override when admitted", () =>
+it.effect("skips a retired Codex idle compaction left in the queue by an older server", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const threadId = ThreadId.make("thread:codex-idle-compaction");
-    const providerThreadId = ProviderThreadId.make("provider-thread:codex-idle-compaction");
-    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:old-codex-idle-compaction");
     yield* orchestrator.dispatch({
       type: "thread.create",
-      commandId: CommandId.make("create-codex-idle-compaction"),
+      commandId: CommandId.make("create-old-idle-compaction"),
       threadId,
-      projectId: ProjectId.make("project:codex-idle-compaction"),
-      title: "Watch thread",
+      projectId: ProjectId.make("project:old-idle-compaction"),
+      title: "Legacy queue",
       modelSelection,
       runtimeMode: "full-access",
       interactionMode: "default",
@@ -994,176 +992,44 @@ it.effect("Codex idle compaction only consumes its one-time override when admitt
       creationSource: "mcp",
       compactAfterIdle: "once",
     });
-    yield* orchestrator.dispatch({
-      type: "message.dispatch",
-      commandId: CommandId.make("dispatch-watch"),
-      messageId: MessageId.make("message:watch"),
-      threadId,
-      text: "Wait for the next event.",
-      attachments: [],
-      dispatchMode: { type: "start_immediately" },
-      createdBy: "agent",
-      creationSource: "mcp",
-    });
-    const run = (yield* projections.getThreadRecords(threadId, ["runs"])).runs[0]!;
-    const scope = { threadId, occurredAt: now };
-    yield* projections.apply({
-      ...scope,
-      id: EventId.make("completed-watch"),
-      type: "run.updated",
-      runId: run.id,
-      payload: { ...run, providerThreadId, status: "completed", startedAt: now, completedAt: now },
-    });
-    yield* projections.apply({
-      ...scope,
-      id: EventId.make("codex-idle-session"),
-      type: "provider-thread.updated",
-      payload: {
-        id: providerThreadId,
-        appThreadId: threadId,
-        ownerNodeId: null,
-        driver: adapter.driver,
-        providerInstanceId: instanceId,
-        providerSessionId: null,
-        nativeThreadRef: { driver: adapter.driver, nativeId: "watch", strength: "strong" },
-        nativeConversationHeadRef: null,
-        status: "idle",
-        firstRunOrdinal: 1,
-        lastRunOrdinal: 1,
-        handoffIds: [],
-        forkedFrom: null,
-        createdAt: now,
-        updatedAt: now,
-      },
-    });
-    const thread = yield* projections.getThread(threadId);
-    yield* projections.apply({
-      ...scope,
-      id: EventId.make("codex-idle-bind"),
-      type: "thread.metadata-updated",
-      payload: { ...thread, activeProviderThreadId: providerThreadId },
-    });
-    yield* projections.apply({
-      ...scope,
-      id: EventId.make("codex-idle-usage"),
-      type: "provider-turn.updated",
-      runId: run.id,
-      payload: {
-        id: ProviderTurnId.make("codex-idle-usage"),
-        providerThreadId,
-        nodeId: run.rootNodeId!,
-        runAttemptId: run.activeAttemptId,
-        nativeTurnRef: null,
-        ordinal: 1,
-        status: "completed",
-        startedAt: now,
-        completedAt: now,
-        tokenUsage: { usedTokens: 140_000, updatedAt: DateTime.formatIso(now) },
-      },
-    });
-    yield* TestClock.adjust("20 minutes");
-
-    const question = {
-      id: RuntimeRequestId.make("codex-idle-question"),
-      nodeId: run.rootNodeId!,
-      providerTurnId: null,
-      nativeRequestRef: null,
-      kind: "user_input",
-      status: "pending",
-      responseCapability: { type: "message" },
-      createdAt: now,
-      resolvedAt: null,
-    } as const;
-    yield* projections.apply({
-      ...scope,
-      id: EventId.make("codex-idle-question"),
-      type: "runtime-request.updated",
-      runId: run.id,
-      payload: question,
-    });
-    const compact = (name: string, sourceRunId = run.id) =>
+    const send = (id: string, text: string, mode: "start_immediately" | "queue_after_active") =>
       orchestrator.dispatch({
         type: "message.dispatch",
-        commandId: CommandId.make(name),
-        messageId: idleCompactionMessageId(threadId, sourceRunId),
+        commandId: CommandId.make(`command:${id}`),
         threadId,
-        text: "/compact",
+        messageId: MessageId.make(id),
+        text,
         attachments: [],
-        creationSource: "server",
+        dispatchMode: { type: mode },
         createdBy: "agent",
-        dispatchMode: { type: "start_immediately" },
-        idleSinceMs: DateTime.toEpochMillis(now),
+        creationSource: "server",
       });
-
-    yield* compact("skip-pending-question");
-    const answeredAt = yield* DateTime.now;
-    yield* projections.apply({
-      ...scope,
-      id: EventId.make("codex-idle-answer"),
-      occurredAt: answeredAt,
-      type: "runtime-request.updated",
-      runId: run.id,
-      payload: { ...question, status: "resolved", resolvedAt: answeredAt },
-    });
-    yield* compact("skip-stale-timer", RunId.make("earlier-run"));
-    yield* compact("skip-old-idle-timestamp");
-    const blocked = yield* projections.getThreadRecords(threadId, ["messages"]);
-    assert.equal(blocked.thread.compactAfterIdle, "once");
-    assert.deepEqual(
-      blocked.messages.map((message) => message.text),
-      ["Wait for the next event."],
+    yield* send("message:first", "First turn", "start_immediately");
+    const runs = () => projections.getThreadRecords(threadId, ["runs"]);
+    const first = (yield* runs()).runs[0]!;
+    yield* send(
+      `${TIMED_IDLE_COMPACTION_MESSAGE_PREFIX}${threadId}:${first.id}`,
+      "/compact",
+      "queue_after_active",
     );
-
-    yield* TestClock.adjust("20 minutes");
-    const commandItem = {
-      id: TurnItemId.make("codex-idle-live-command"),
+    yield* send("message:return", "Continue", "queue_after_active");
+    const completedAt = yield* DateTime.now;
+    yield* projections.apply({
+      id: EventId.make("event:first-completed"),
+      type: "run.updated",
       threadId,
-      runId: run.id,
-      nodeId: run.rootNodeId!,
-      providerThreadId,
-      providerTurnId: ProviderTurnId.make("codex-idle-usage"),
-      nativeItemRef: null,
-      parentItemId: null,
-      ordinal: 30,
-      status: "running",
-      title: "Background command",
-      startedAt: answeredAt,
-      completedAt: null,
-      updatedAt: answeredAt,
-      type: "command_execution",
-      input: "npm run build",
-    } as const;
-    yield* projections.apply({
-      ...scope,
-      id: EventId.make("codex-idle-command-started"),
-      occurredAt: answeredAt,
-      type: "turn-item.updated",
-      runId: run.id,
-      payload: commandItem,
+      runId: first.id,
+      occurredAt: completedAt,
+      payload: { ...first, status: "completed", completedAt },
     });
-    yield* compact("skip-running-background-command");
-    assert.equal((yield* projections.getThread(threadId)).compactAfterIdle, "once");
-    const commandEndedAt = yield* DateTime.now;
-    yield* projections.apply({
-      ...scope,
-      id: EventId.make("codex-idle-command-ended"),
-      occurredAt: commandEndedAt,
-      type: "turn-item.updated",
-      runId: run.id,
-      payload: {
-        ...commandItem,
-        status: "completed",
-        completedAt: commandEndedAt,
-        updatedAt: commandEndedAt,
-      },
+    yield* orchestrator.dispatch({
+      type: "queue.resume",
+      commandId: CommandId.make("resume-old-idle-compaction"),
+      threadId,
     });
-    yield* TestClock.adjust("20 minutes");
-    yield* compact("admit-idle-compaction");
-    const admitted = yield* projections.getThreadRecords(threadId, ["messages"]);
-    assert.isFalse(admitted.thread.compactAfterIdle);
     assert.deepEqual(
-      admitted.messages.map((message) => message.text),
-      ["Wait for the next event.", "/compact"],
+      (yield* runs()).runs.map((run) => run.status),
+      ["completed", "cancelled", "starting"],
     );
   }).pipe(Effect.provide(layerTest)),
 );

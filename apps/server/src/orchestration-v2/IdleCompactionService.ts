@@ -36,12 +36,9 @@ import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts"
 import * as ServerSettingsService from "../serverSettings.ts";
 import * as ThreadAccountService from "../usage/ThreadAccountService.ts";
 import {
-  codexIdleCompactionPolicy,
-  codexIdleCompactionWindow,
   compactOnceApplies,
   hasBlockingIdleCompactionWork,
   idleCompactionCompactsByPlan,
-  idleCompactionMessageId,
   idleCompactionScope,
   idleCompactionWindow,
   isPendingMessageUserInput,
@@ -80,29 +77,8 @@ function canAddIdleWake(event: OrchestrationV2DomainEvent): boolean {
   }
 }
 
-function canChangeCodexIdleWork(event: OrchestrationV2DomainEvent): boolean {
-  switch (event.type) {
-    case "provider-thread.updated":
-    case "runtime-request.updated":
-    case "subagent.updated":
-    case "context-transfer.updated":
-      return true;
-    case "run.created":
-    case "run.updated":
-      return event.payload.status !== "completed";
-    case "turn-item.updated":
-      return (
-        event.payload.type === "command_execution" ||
-        event.payload.type === "dynamic_tool" ||
-        event.payload.type === "subagent"
-      );
-    default:
-      return false;
-  }
-}
-
 /**
- * Schedules a visible `/compact` turn by Claude cache expiry or elapsed Codex idle time.
+ * Schedules a visible `/compact` turn before Claude's prompt cache expires.
  * Timers live in memory and are rearmed by thread events.
  */
 export const make = Effect.gen(function* () {
@@ -112,12 +88,6 @@ export const make = Effect.gen(function* () {
   // Fork: provided by server.ts beside the other ThreadAccounts users; tests get its default (Pro).
   const accounts = yield* ThreadAccountService.ThreadAccounts;
   const scheduledTasks = yield* ScheduledTaskService;
-  // A null clock keeps a blocked candidate subscribed until its pending work changes.
-  const codexClocks = new Map<
-    ThreadId,
-    { readonly runId: RunId; readonly sinceMs: number } | null
-  >();
-
   const isClaudeInstance = (current: ServerSettings, providerInstanceId: ProviderInstanceId) =>
     Object.hasOwn(current.providerInstances, providerInstanceId)
       ? current.providerInstances[providerInstanceId]?.driver === "claudeAgent"
@@ -333,85 +303,20 @@ export const make = Effect.gen(function* () {
       let runId = completedRunId;
       // Loops after the wait or a retarget: the thread may have moved on.
       while (true) {
-        const current = yield* settings.getSettings;
-        const thread = yield* projections.getThread(threadId);
-        const codexPolicy = codexIdleCompactionPolicy(current, thread);
-        if (codexPolicy === null) {
-          codexClocks.delete(threadId);
-          const decision = yield* evaluateClaude(threadId, runId);
-          if (decision.kind === "skip") return;
-          if (decision.kind === "sleep") {
-            runId = decision.runId;
-            yield* Effect.sleep(Duration.millis(decision.sleepMs));
-            continue;
-          }
-          yield* dispatchClaude(threadId, decision.runId);
-          return;
-        }
-        const records = yield* loadRecords(threadId, thread.activeProviderThreadId, runId);
-        if (
-          !resolveProjectProviderInstanceEnabled(
-            current,
-            records.thread.projectId,
-            records.thread.providerInstanceId,
-          )
-        )
-          return;
-        const latestRun = lastStartedOrPendingRun(records.runs);
-        // A late update for an earlier run replaced the latest run's timer, so take it over.
-        if (
-          latestRun === undefined ||
-          latestRun.completedAt === null ||
-          (latestRun.status !== "completed" && latestRun.status !== "interrupted")
-        ) {
-          if (codexClocks.has(threadId)) codexClocks.set(threadId, null);
-          return;
-        }
-        if (latestRun.id !== runId) {
-          runId = latestRun.id;
+        const decision = yield* evaluateClaude(threadId, runId);
+        if (decision.kind === "skip") return;
+        if (decision.kind === "sleep") {
+          runId = decision.runId;
+          yield* Effect.sleep(Duration.millis(decision.sleepMs));
           continue;
         }
-        const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-        const policy = codexIdleCompactionPolicy(current, records.thread);
-        const window = policy === null ? null : codexIdleCompactionWindow(records, policy);
-        if (window === null || policy === null) {
-          codexClocks.delete(threadId);
-          return;
-        }
-        if (window.blocked) {
-          codexClocks.set(threadId, null);
-          return;
-        }
-        const clock = codexClocks.get(threadId);
-        const idleSinceMs = clock?.runId === runId ? clock.sinceMs : nowMs;
-        codexClocks.set(threadId, { runId, sinceMs: idleSinceMs });
-        const startMs = Math.max(idleSinceMs, window.idleAtMs) + policy.delayMs;
-        if (nowMs < startMs) {
-          yield* Effect.sleep(Duration.millis(startMs - nowMs));
-          continue;
-        }
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make(`server:idle-compact:${threadId}:${runId}:${idleSinceMs}`),
-          messageId: idleCompactionMessageId(threadId, runId),
-          threadId,
-          text: IDLE_COMPACTION_TEXT,
-          attachments: [],
-          createdBy: "agent",
-          creationSource: "server",
-          idleSinceMs,
-          dispatchMode: { type: "start_immediately" },
-        });
-        codexClocks.delete(threadId);
+        yield* dispatchClaude(threadId, decision.runId);
         return;
       }
     },
     (effect, threadId) =>
       effect.pipe(
-        Effect.catch((cause) => {
-          codexClocks.delete(threadId);
-          return Effect.logWarning("idle compaction skipped", { threadId, cause });
-        }),
+        Effect.catch((cause) => Effect.logWarning("idle compaction skipped", { threadId, cause })),
       ),
   );
 
@@ -424,10 +329,6 @@ export const make = Effect.gen(function* () {
       FiberMap.run(timers, threadId, compactWhenDue(threadId, undefined));
     yield* forkParked(
       Stream.runForEach(orchestrator.streamDomainEvents, (event) => {
-        if (codexClocks.has(event.threadId) && canChangeCodexIdleWork(event)) {
-          codexClocks.set(event.threadId, null);
-          return recheck(event.threadId);
-        }
         if (
           event.type === "run.updated" &&
           (event.payload.status === "completed" || event.payload.status === "interrupted")

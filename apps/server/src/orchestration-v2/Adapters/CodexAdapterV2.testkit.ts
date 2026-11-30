@@ -96,6 +96,71 @@ function metadataFromTranscript(transcript: ProviderReplayTranscript): {
   };
 }
 
+// Captures predate the compaction policy. Upgrade their expected config and
+// leave per-run advisory telemetry to the focused turn/start assertions.
+function withCurrentCompactionPolicy(
+  transcript: CodexReplay.CodexAppServerReplayTranscript,
+): CodexReplay.CodexAppServerReplayTranscript {
+  return {
+    ...transcript,
+    metadata: { ...transcript.metadata, recordedCompactionPolicy: true },
+    entries: transcript.entries.map((entry) => {
+      if (entry.type !== "expect_outbound" || !Predicate.isObject(entry.frame)) return entry;
+      const { method, params } = entry.frame;
+      if (
+        (method !== "thread/start" && method !== "thread/resume" && method !== "thread/fork") ||
+        !Predicate.isObject(params) ||
+        !Predicate.isObject(params.config)
+      )
+        return entry;
+      return {
+        ...entry,
+        frame: {
+          ...entry.frame,
+          params: {
+            ...params,
+            config: {
+              ...params.config,
+              "features.async_compaction": false,
+              model_post_turn_compact_threshold_percent: 0,
+            },
+          },
+        },
+      };
+    }),
+  };
+}
+
+function withoutCodexReminder(
+  client: CodexClient.CodexAppServerClient["Service"],
+): CodexClient.CodexAppServerClient["Service"] {
+  return {
+    ...client,
+    request: (method, params, onEnqueued) => {
+      const request: unknown = params;
+      if (
+        method !== "turn/start" ||
+        !Predicate.isObject(request) ||
+        !Predicate.isObject(request.additionalContext) ||
+        !Object.hasOwn(request.additionalContext, "t3_code_compaction")
+      )
+        return client.request(method, params, onEnqueued);
+      const { additionalContext, ...otherParams } = request;
+      const { t3_code_compaction: _compaction, ...recordedContext } = additionalContext;
+      return client.request(
+        method,
+        {
+          ...otherParams,
+          ...(Object.keys(recordedContext).length === 0
+            ? {}
+            : { additionalContext: recordedContext }),
+        } as typeof params,
+        onEnqueued,
+      );
+    },
+  };
+}
+
 export function layer(input: {
   readonly transcript: CodexReplay.CodexAppServerReplayTranscript;
   readonly driver?: CodexReplay.CodexAppServerReplayDriver;
@@ -118,6 +183,11 @@ export function layer(input: {
           ),
         );
         return yield* Effect.service(CodexClient.CodexAppServerClient).pipe(
+          Effect.map((client) =>
+            input.transcript.metadata?.recordedCompactionPolicy === true
+              ? withoutCodexReminder(client)
+              : client,
+          ),
           Effect.map((client) => withCodexReplayChildMetadata(client, input.transcript)),
           Effect.provide(context),
         );
@@ -162,6 +232,7 @@ export const CodexOrchestratorReplayHarness: OrchestratorV2ProviderReplayHarness
   driver: CodexAdapterV2.CODEX_DRIVER_KIND,
   decodeTranscript: (transcript) =>
     decodeCodexAppServerReplayTranscript(transcript).pipe(
+      Effect.map(withCurrentCompactionPolicy),
       Effect.mapError(
         (cause) =>
           new CodexReplayTranscriptDecodeError({

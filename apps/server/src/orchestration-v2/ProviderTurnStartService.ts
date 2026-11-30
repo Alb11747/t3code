@@ -3,6 +3,7 @@ import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import {
+  TIMED_IDLE_COMPACTION_MESSAGE_PREFIX,
   CommandId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   latestProviderTurnForAttempt,
@@ -581,12 +582,12 @@ export const layer: Layer.Layer<
         readonly attempt: OrchestrationV2RunAttempt;
         readonly turnItems: ReadonlyArray<OrchestrationV2TurnItem>;
         readonly signal: string;
-        readonly status: "completed" | "failed";
+        readonly status: "completed" | "failed" | "cancelled";
         readonly now: DateTime.Utc;
         readonly startedAt?: DateTime.Utc;
         readonly providerInstanceId: OrchestrationV2Run["providerInstanceId"];
         readonly itemProviderThreadId: OrchestrationV2ProviderThread["id"] | null;
-        readonly item:
+        readonly item?:
           | Pick<Extract<OrchestrationV2TurnItem, { type: "error" }>, "type" | "title" | "failure">
           | Pick<
               Extract<OrchestrationV2TurnItem, { type: "compaction" }>,
@@ -601,28 +602,31 @@ export const layer: Layer.Layer<
         const { run, rootNode, attempt, turnItems, now, status } = input;
         const runId = run.id;
         const started = input.startedAt === undefined ? {} : { startedAt: input.startedAt };
-        const item: OrchestrationV2TurnItem = {
-          id: idAllocator.derive.runSignalTurnItem({ runId, signal: input.signal }),
-          threadId: run.threadId,
-          runId,
-          nodeId: rootNode.id,
-          providerThreadId: input.itemProviderThreadId,
-          providerTurnId: null,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal:
-            Math.max(
-              0,
-              ...turnItems.filter((item) => item.runId === runId).map((item) => item.ordinal),
-            ) + 1,
-          status,
-          startedAt: now,
-          completedAt: now,
-          updatedAt: now,
-          ...input.item,
-        };
+        const item: OrchestrationV2TurnItem | undefined =
+          input.item === undefined
+            ? undefined
+            : {
+                id: idAllocator.derive.runSignalTurnItem({ runId, signal: input.signal }),
+                threadId: run.threadId,
+                runId,
+                nodeId: rootNode.id,
+                providerThreadId: input.itemProviderThreadId,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal:
+                  Math.max(
+                    0,
+                    ...turnItems.filter((item) => item.runId === runId).map((item) => item.ordinal),
+                  ) + 1,
+                status,
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                ...input.item,
+              };
         const eventPayloads = [
-          { type: "turn-item.updated", payload: item },
+          ...(item === undefined ? [] : [{ type: "turn-item.updated" as const, payload: item }]),
           {
             type: "run.updated",
             payload: {
@@ -708,6 +712,25 @@ export const layer: Layer.Layer<
       const providerThread = projection.providerThreads.find(
         (candidate) => candidate.id === run.providerThreadId,
       );
+      if (
+        run.userMessageId.startsWith(TIMED_IDLE_COMPACTION_MESSAGE_PREFIX) &&
+        rootNode !== undefined &&
+        attempt !== undefined
+      ) {
+        // The older server could stop after promoting this synthetic run but before it started.
+        yield* settleRunBeforeStart({
+          run,
+          rootNode,
+          attempt,
+          turnItems: projection.turnItems,
+          signal: "retired-codex-idle-compaction",
+          status: "cancelled",
+          now: yield* DateTime.now,
+          providerInstanceId: run.providerInstanceId,
+          itemProviderThreadId: null,
+        });
+        return;
+      }
       const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
       const checkpointScope = projection.checkpointScopes.find(
         (candidate) => candidate.id === rootNode?.checkpointScopeId,
@@ -2805,6 +2828,27 @@ export const layer: Layer.Layer<
           .getThreadRecords(projection.thread.id, ["turnItems"], { turnItemTypes: ["compaction"] })
           .pipe(Effect.map((records) => records.turnItems)),
       });
+      // Use the message's arrival time, so time in a queue cannot count as idle time.
+      const threadIdleBeforeMessageMs =
+        deliverySession.driver !== "codex"
+          ? undefined
+          : projection.runs.reduce<number | null>((shortest, previous) => {
+              if (
+                previous.id === run.id ||
+                previous.startedAt === null ||
+                DateTime.isGreaterThan(previous.startedAt, message.createdAt)
+              )
+                return shortest;
+              const gap =
+                previous.completedAt === null
+                  ? 0
+                  : Math.max(
+                      0,
+                      DateTime.toEpochMillis(message.createdAt) -
+                        DateTime.toEpochMillis(previous.completedAt),
+                    );
+              return shortest === null ? gap : Math.min(shortest, gap);
+            }, null);
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
@@ -2839,6 +2883,7 @@ export const layer: Layer.Layer<
             sameNativeThread &&
             !acceptedAttempts.some((source) => source.nativeThreadId !== undefined)),
         ...(promptCacheExpiresAt === undefined ? {} : { promptCacheExpiresAt }),
+        ...(threadIdleBeforeMessageMs === undefined ? {} : { threadIdleBeforeMessageMs }),
         ...(warmOnlyCompaction ? { idleCompaction: true } : {}),
         ...(dropMismatchedThinking ? { dropMismatchedThinking } : {}),
         shouldStartProviderTurn: runControls.shouldStartProviderTurn,

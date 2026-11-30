@@ -29,7 +29,6 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
-import * as Queue from "effect/Queue";
 import * as Tracer from "effect/Tracer";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -40,7 +39,6 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 import {
-  codexIdleCompactionPolicy,
   compactOnceApplies,
   idleCompactionCompactsByPlan,
   idleCompactionScope,
@@ -182,31 +180,6 @@ function records(
     turnItems: [],
     contextTransfers: [],
   };
-}
-
-const codexInstanceId = ProviderInstanceId.make("codex");
-const codexDriver = ProviderDriverKind.make("codex");
-const codexSelection = { instanceId: codexInstanceId, model: "gpt-5.1-codex" };
-
-function codexRecords() {
-  const data = records({ usedTokens: 140_000 });
-  data.thread = {
-    ...data.thread,
-    providerInstanceId: codexInstanceId,
-    modelSelection: codexSelection,
-  };
-  data.runs = [
-    { ...data.runs[0]!, providerInstanceId: codexInstanceId, modelSelection: codexSelection },
-  ];
-  data.providerThreads = [
-    {
-      ...data.providerThreads[0]!,
-      driver: codexDriver,
-      providerInstanceId: codexInstanceId,
-      nativeThreadRef: { driver: codexDriver, nativeId: "native-thread", strength: "strong" },
-    },
-  ];
-  return data;
 }
 
 describe("idleCompactionWindow", () => {
@@ -543,7 +516,13 @@ describe("IdleCompactionService", () => {
     { mode: "onReturn", override: "beforeCacheExpires", reads: 1 },
     { mode: "beforeCacheExpires", projectDisabled: true, reads: 0 },
     { mode: "beforeCacheExpires", enabled: false, reads: 0 },
-    { mode: "beforeCacheExpires", driver: "codex", instance: "codex", reads: 0 },
+    {
+      mode: "beforeCacheExpires",
+      driver: "codex",
+      instance: "codex",
+      legacyCodexIdleOverride: true,
+      reads: 0,
+    },
     { mode: "beforeCacheExpires", driver: "codex", instance: "custom-codex", reads: 0 },
     { mode: "beforeCacheExpires", driver: "claudeAgent", instance: "custom-claude", reads: 1 },
     { mode: "beforeCacheExpires", unconfigured: true, reads: 1 },
@@ -636,6 +615,7 @@ describe("IdleCompactionService", () => {
               providerInstanceId: selectedInstance,
               modelSelection: { ...base.thread.modelSelection, instanceId: selectedInstance },
               compactBeforeCacheExpires: test.threadOverride,
+              ...("legacyCodexIdleOverride" in test ? { compactAfterIdle: true as const } : {}),
               ...(test.settled ? { settledOverride: "settled" as const, settledAt: at() } : {}),
               // The run started a minute ago; a stale mark predates it.
               ...("compactOnce" in test
@@ -732,7 +712,10 @@ describe("IdleCompactionService", () => {
                         [selectedInstance]: {
                           driver,
                           enabled: test.enabled,
-                          config: { idleCompaction: test.override },
+                          config:
+                            "legacyCodexIdleOverride" in test
+                              ? { idleCompactionEnabled: true }
+                              : { idleCompaction: test.override },
                         },
                       },
                 projectSettingsOverrides: test.projectDisabled
@@ -756,132 +739,6 @@ describe("IdleCompactionService", () => {
         }),
       );
     },
-  );
-
-  it("requires a Codex thread opt-in even with a saved provider-wide setting", () => {
-    const settings = {
-      ...DEFAULT_SERVER_SETTINGS,
-      providerInstances: {
-        [codexInstanceId]: { driver: codexDriver, config: { idleCompactionEnabled: true } },
-      },
-    };
-    const { thread } = codexRecords();
-    expect(codexIdleCompactionPolicy(settings, thread)).toBeNull();
-    expect(codexIdleCompactionPolicy(settings, { ...thread, compactAfterIdle: "once" })).toEqual({
-      delayMs: 20 * MINUTE_MS,
-      minTokens: 120_000,
-    });
-  });
-
-  it.effect.each(["completed", "interrupted"] as const)(
-    "starts the opted-in Codex idle period after pending work ends for a run marked %s",
-    (status) =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          yield* TestClock.setTime(NOW_MS);
-          const data = codexRecords();
-          data.runs = [{ ...data.runs[0]!, status }];
-          data.thread = {
-            ...data.thread,
-            compactAfterIdle: "once",
-            issueWatches: [
-              {
-                host: "github.com",
-                repository: "owner/repo",
-                number: 1,
-                url: "https://github.com/owner/repo/issues/1",
-                startedAt: DateTime.formatIso(at()),
-                commentsThrough: DateTime.formatIso(at()),
-                commentIds: [],
-                wakes: 0,
-              },
-            ],
-          };
-          data.providerThreads = [
-            {
-              ...data.providerThreads[0]!,
-              pendingBackgroundTasks: [{ taskId: "child-task", kind: "subagent" }],
-            },
-          ];
-          const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
-          yield* Queue.offer(events, {
-            id: EventId.make("codex-completed"),
-            type: "run.updated",
-            threadId,
-            runId,
-            occurredAt: at(),
-            payload: data.runs[0]!,
-          });
-          const commands: Array<{
-            readonly text: string;
-            readonly idleSinceMs?: number | undefined;
-          }> = [];
-          const dependencies = Layer.mergeAll(
-            noScheduledTasks,
-            Layer.mock(Orchestrator.OrchestratorV2)({
-              streamDomainEvents: Stream.fromQueue(events),
-              dispatch: (command) =>
-                Effect.sync(() => {
-                  if (command.type === "message.dispatch") commands.push(command);
-                  return { sequence: 1, storedEvents: [] };
-                }),
-            }),
-            Layer.mock(ProjectionStore.ProjectionStoreV2)({
-              getRecoveryThreadIds: () => Effect.succeed([]),
-              getThread: () => Effect.succeed(data.thread),
-              getThreadRecords: () =>
-                Effect.succeed({
-                  ...data,
-                  attempts: [],
-                  nodes: [],
-                  subagents: [],
-                  providerSessions: [],
-                  plans: [],
-                  checkpointScopes: [],
-                  checkpoints: [],
-                  contextHandoffs: [],
-                  visibleTurnItems: [],
-                  updatedAt: at(),
-                }),
-            }),
-            Layer.mock(ServerSettings.ServerSettingsService)({
-              streamChanges: Stream.never,
-              getSettings: Effect.succeed({
-                ...DEFAULT_SERVER_SETTINGS,
-                providerInstances: {
-                  [codexInstanceId]: {
-                    driver: codexDriver,
-                    config: {
-                      idleCompactionMinutes: 12,
-                      idleCompactionMinTokens: 130_000,
-                    },
-                  },
-                },
-              }),
-            }),
-          );
-          yield* Effect.gen(function* () {
-            const service = yield* IdleCompactionService.make;
-            yield* service.start();
-            yield* TestClock.adjust(Duration.minutes(30));
-            expect(commands).toEqual([]);
-            data.providerThreads = [{ ...data.providerThreads[0]!, pendingBackgroundTasks: [] }];
-            yield* Queue.offer(events, {
-              id: EventId.make("codex-work-completed"),
-              type: "provider-thread.updated",
-              threadId,
-              occurredAt: at(30 * MINUTE_MS),
-              payload: data.providerThreads[0]!,
-            });
-            yield* TestClock.adjust(Duration.minutes(11));
-            expect(commands).toEqual([]);
-            yield* TestClock.adjust(Duration.minutes(1));
-            expect(commands).toMatchObject([
-              { text: "/compact", idleSinceMs: NOW_MS + 30 * MINUTE_MS },
-            ]);
-          }).pipe(Effect.provide(dependencies));
-        }),
-      ),
   );
 
   // Returns what the service dispatched once the compaction window opens.

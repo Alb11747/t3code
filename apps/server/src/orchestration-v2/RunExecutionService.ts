@@ -659,6 +659,7 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly baseline?: Effect.Effect<void>;
   readonly providerTurnOrdinal: number;
   readonly nativeThreadHasTurns?: boolean;
+  readonly threadIdleBeforeMessageMs?: number | null;
   readonly promptCacheExpiresAt?: DateTime.Utc;
   readonly idleCompaction?: Exclude<
     ProviderAdapter.ProviderAdapterV2TurnInput["idleCompaction"],
@@ -2372,6 +2373,9 @@ export const layer: Layer.Layer<
           ...(input.nativeThreadHasTurns === undefined
             ? {}
             : { nativeThreadHasTurns: input.nativeThreadHasTurns }),
+          ...(input.threadIdleBeforeMessageMs === undefined
+            ? {}
+            : { threadIdleBeforeMessageMs: input.threadIdleBeforeMessageMs }),
           ...(input.promptCacheExpiresAt === undefined
             ? {}
             : { promptCacheExpiresAt: input.promptCacheExpiresAt }),
