@@ -13,6 +13,7 @@ import {
   UsageLimitSourceId,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import * as Prompt from "effect/ai/Prompt";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 
@@ -21,16 +22,24 @@ import * as ThreadAccountService from "../../../usage/ThreadAccountService.ts";
 import * as UsageLimitSources from "../../../usage/UsageLimitSources.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
+const UsageJsonResult = Schema.Union([
+  ThreadAccountUsage,
+  ProviderConsumeResetCreditResult,
+  HttpQuotaRefreshResult,
+  Schema.Struct({ done: Schema.Literal(true) }),
+]);
+const encodeUsageJson = Schema.encodeSync(Schema.toCodecJson(UsageJsonResult));
+
 /** Fork: account usage and CLI Proxy quota-router controls, for agents. */
 const UsageTool = Tool.make("t3_usage", {
   description:
-    "Account usage and CLI Proxy routing. `read` (default): each account's quota windows (used %, reset), plan, subscription end and credits; routing counts per hub (use `detail:true` for individual steers, pins, holds, margins, ends and pacing; `sourceId` narrows the hubs); whether you may redeem resets (`agentsCanRedeemResetCredits`); and, for `threadId` (default: this thread), the account its next request uses (`next`; after a compaction, `afterCompaction`) and its `owner`. Read it before saying which account has quota. Pin a thread, or pace a low-importance one (it waits while usage is ahead of pace), with t3_thread_configure. `steer`: new threads go to `account` (email or alias); null with `provider` clears. `margin`: let a Claude thread use the router's spare headroom (`headroomScale` 0-1, null clears) until `until` (default 1h). `end`: declare `account`'s subscription end `endsAt` (null removes). `redeem`: spend a banked rate-limit reset on `instanceId` (native account) or `account` (hub account), with `creditId` when the reading lists `resetCreditOptions`. It cannot be undone: redeem only when the user asked or your standing instructions allow it. Antigravity `quotaAccounts` show cached model-group readings; check `ageMinutes`. `observedQuotaResets` lists active reset times reported by failed runs, by requested model. `refresh`: ask that source to read `accountId` of hub `sourceId` again now (only when `refreshable`; it runs the provider's CLI, so refresh only an old reading a decision depends on); `rate-limited` names `retryAt`.",
+    "Account usage and CLI Proxy routing. `read` (default) gives one line per account with quota, reset times and reading age when stale, plus the thread's cache account and any held requests. Use `detail:true` for full JSON, including individual routing controls, reset redemption permission, the thread's `next`, `afterCompaction` and `owner`, Antigravity `quotaAccounts` and active `observedQuotaResets`. `sourceId` narrows hubs; `threadId` defaults to this thread. Read it before saying which account has quota. Pin or pace a thread with t3_thread_configure. `steer`: new threads go to `account` (email or alias); null with `provider` clears. `margin`: let a Claude thread use the router's spare headroom (`headroomScale` 0-1, null clears) until `until` (default 1h). `end`: declare `account`'s subscription end `endsAt` (null removes). `redeem`: spend a banked rate-limit reset on `instanceId` (native account) or `account` (hub account), with `creditId` when the reading lists `resetCreditOptions`. It cannot be undone: redeem only when the user asked or your standing instructions allow it. `refresh`: ask that source to read `accountId` of hub `sourceId` again now (only when `refreshable`; it runs the provider's CLI, so refresh only an old reading a decision depends on); `rate-limited` names `retryAt`.",
   parameters: Schema.Struct({
     action: Schema.optional(
       Schema.Literals(["read", "steer", "margin", "end", "redeem", "refresh"]),
     ),
     detail: Schema.optional(Schema.Boolean).annotate({
-      description: "For read, return individual routing controls instead of counts.",
+      description: "For read, return full JSON including individual routing controls.",
     }),
     threadId: Schema.optional(ThreadId),
     account: Schema.optional(
@@ -53,12 +62,13 @@ const UsageTool = Tool.make("t3_usage", {
     sourceId: Schema.optional(UsageLimitSourceId),
     accountId: Schema.optional(TrimmedNonEmptyString),
   }),
-  success: Schema.Union([
-    ThreadAccountUsage,
-    ProviderConsumeResetCreditResult,
-    HttpQuotaRefreshResult,
-    Schema.Struct({ done: Schema.Literal(true) }),
-  ]),
+  success: Schema.Union([Schema.String, UsageJsonResult]),
+  toModelOutput: (result) => [
+    // Match MCP's structured encoding so clients can deduplicate the JSON text.
+    Prompt.textPart({
+      text: typeof result === "string" ? result : JSON.stringify(encodeUsageJson(result)),
+    }),
+  ],
   failure: Schema.Union([OrchestratorMcpFailure, ThreadAccountError]),
   failureMode: "return" as const,
   dependencies: [

@@ -1,4 +1,5 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 
 import * as ThreadAccountService from "../../../usage/ThreadAccountService.ts";
@@ -6,6 +7,7 @@ import * as UsageLimitSources from "../../../usage/UsageLimitSources.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { readCaller, readThread } from "../../threadAccess.ts";
+import { formatUsage } from "./formatUsage.ts";
 import { UsageToolkit } from "./tools.ts";
 
 const missing = (name: string) =>
@@ -25,15 +27,16 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           yield* readCaller();
           const scope = yield* McpInvocationContext.McpInvocationContext;
-          const options = {
+          const threadId =
+            input.threadId === undefined && scope.thread === undefined
+              ? undefined
+              : (yield* readThread(input.threadId)).projection.thread.id;
+          const usage = yield* accounts.usage({
             ...(input.detail === undefined ? {} : { detail: input.detail }),
             ...(input.sourceId === undefined ? {} : { sourceId: input.sourceId }),
-          };
-          if (input.threadId === undefined && scope.thread === undefined) {
-            return yield* accounts.usage(options);
-          }
-          const { projection } = yield* readThread(input.threadId);
-          return yield* accounts.usage({ ...options, threadId: projection.thread.id });
+            ...(threadId === undefined ? {} : { threadId }),
+          });
+          return input.detail ? usage : formatUsage(usage, yield* Clock.currentTimeMillis);
         }),
       ),
       McpToolAccess.either(
