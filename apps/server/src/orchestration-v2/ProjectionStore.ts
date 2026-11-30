@@ -216,7 +216,12 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   | "updatedAt"
   | "limitRecovery"
   | "snoozedUntil"
->;
+> & {
+  readonly modelSelection?: OrchestrationV2AppThread["modelSelection"];
+  readonly accountChoice?: OrchestrationV2AppThread["accountChoice"] | undefined;
+  readonly planUsageOnly?: boolean | undefined;
+  readonly nativeSession?: string | undefined;
+};
 
 /** Fork: a thread whose latest run failed because the provider could not be reached. */
 export interface ProjectionOutageRecoveryCandidate {
@@ -721,6 +726,7 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2AppThread | null, ProjectionStoreV2Error>;
   readonly getLimitRecoveryCandidates: (options: {
+    readonly includeWaiting?: boolean;
     readonly now: DateTime.Utc;
     readonly autoResume: boolean;
     readonly snooze: boolean;
@@ -2053,6 +2059,7 @@ export function threadShellFromProjection(
     contextNote: projection.thread.contextNote ?? null,
     compactBeforeCacheExpires: projection.thread.compactBeforeCacheExpires ?? null,
     compactOnce: compactOnceApplies(projection.thread.compactOnceRequestedAt, projection.runs),
+    planUsageOnly: projection.thread.planUsageOnly ?? false,
     ...(projection.thread.accountChoice ? { accountChoice: projection.thread.accountChoice } : {}),
     // Always sent, so clients can tell a server without pacing (absent) from an unpaced thread.
     paced: projection.thread.paced ?? null,
@@ -2389,6 +2396,7 @@ function shellFromState(input: {
     contextNote: input.state.thread.contextNote ?? null,
     compactBeforeCacheExpires: input.state.thread.compactBeforeCacheExpires ?? null,
     compactOnce: input.state.compactOnce,
+    planUsageOnly: input.state.thread.planUsageOnly ?? false,
     ...(input.state.thread.accountChoice
       ? { accountChoice: input.state.thread.accountChoice }
       : {}),
@@ -5236,10 +5244,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly run_id: string;
           readonly completed_at: string | null;
           readonly failure_payload_json: string;
+          readonly native_session: string | null;
           readonly last_error: string | null;
         }>`
           SELECT t.payload_json, r.run_id, r.completed_at,
             item.payload_json AS failure_payload_json,
+            (
+              SELECT json_extract(native.payload_json, '$.nativeThreadRef.nativeId')
+              FROM orchestration_v2_projection_provider_threads native
+              WHERE native.provider_thread_id = r.provider_thread_id
+            ) AS native_session,
             (
               SELECT json_extract(session.payload_json, '$.lastError')
               -- Keep bindings outermost: one provider instance can hold every session.
@@ -5296,9 +5310,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
                 AND json_extract(t.payload_json, '$.limitRecovery.resetAt') IS json_extract(item.payload_json, '$.failure.resetAt')
                 AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
-                AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) <= julianday(${DateTime.formatIso(options.now)})
+                AND (${booleanInt(options.includeWaiting === true)} OR julianday(COALESCE(json_extract(t.payload_json, '$.limitRecovery.nextCheckAt'), json_extract(item.payload_json, '$.failure.resetAt'))) <= julianday(${DateTime.formatIso(options.now)}))
                 AND (
-                  json_extract(t.payload_json, '$.snoozedUntil') IS NULL
+                  (${booleanInt(options.includeWaiting === true)}
+                    AND json_extract(t.payload_json, '$.limitRecovery.snooze') = 1
+                    AND julianday(json_extract(t.payload_json, '$.snoozedUntil')) = julianday(COALESCE(json_extract(t.payload_json, '$.limitRecovery.nextCheckAt'), json_extract(item.payload_json, '$.failure.resetAt'))))
+                  OR json_extract(t.payload_json, '$.snoozedUntil') IS NULL
                   OR julianday(json_extract(t.payload_json, '$.snoozedUntil')) <= julianday(${DateTime.formatIso(options.now)})
                 )
               )
@@ -5351,6 +5368,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             archivedAt: thread.archivedAt,
             settledOverride: thread.settledOverride,
             pendingRuntimeRequest: null,
+            modelSelection: thread.modelSelection,
+            ...(thread.accountChoice === undefined ? {} : { accountChoice: thread.accountChoice }),
+            ...(thread.planUsageOnly === undefined ? {} : { planUsageOnly: thread.planUsageOnly }),
+            ...(row.native_session === null ? {} : { nativeSession: row.native_session }),
             limitRecovery: thread.limitRecovery ?? null,
             snoozedUntil: thread.snoozedUntil ?? null,
           });
@@ -5464,7 +5485,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             MIN(CASE WHEN julianday(snoozed_until) > julianday(${nowIso})
               THEN (julianday(snoozed_until) - 2440587.5) * 86400000 END) AS snooze_ms
           FROM (
-            SELECT json_extract(payload_json, '$.limitRecovery.resetAt') AS reset_at,
+            SELECT COALESCE(json_extract(payload_json, '$.limitRecovery.nextCheckAt'), json_extract(payload_json, '$.limitRecovery.resetAt')) AS reset_at,
               json_extract(payload_json, '$.snoozedUntil') AS snoozed_until
             FROM orchestration_v2_projection_threads
             WHERE deleted_at IS NULL

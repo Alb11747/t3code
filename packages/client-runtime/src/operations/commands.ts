@@ -162,6 +162,7 @@ export interface UpdateThreadMetadataInput extends ThreadCommandInput {
   readonly contextNote?: import("@t3tools/contracts").ThreadContextNoteUpdate | null;
   readonly compactBeforeCacheExpires?: boolean | null | "once";
   readonly paced?: import("@t3tools/contracts").ThreadPaced | null;
+  readonly planUsageOnly?: boolean;
   readonly expectedEmpty?: boolean;
 }
 
@@ -762,6 +763,7 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
       input.contextNote !== undefined ||
       input.compactBeforeCacheExpires !== undefined ||
       input.paced !== undefined ||
+      input.planUsageOnly !== undefined ||
       input.limitRecovery !== undefined
     ) {
       result = yield* dispatch({
@@ -775,6 +777,7 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
           ? {}
           : { compactBeforeCacheExpires: input.compactBeforeCacheExpires }),
         ...(input.paced === undefined ? {} : { paced: input.paced }),
+        ...(input.planUsageOnly === undefined ? {} : { planUsageOnly: input.planUsageOnly }),
         ...(input.branch === undefined ? {} : { branch: input.branch }),
         ...(input.worktreePath === undefined ? {} : { worktreePath: input.worktreePath }),
         ...(input.expectedEmpty === true ? { expectedEmpty: true } : {}),

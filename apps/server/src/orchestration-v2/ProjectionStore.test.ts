@@ -9462,6 +9462,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             archivedAt: sqlShell.archivedAt,
             settledOverride: sqlShell.settledOverride,
             pendingRuntimeRequest: null,
+            modelSelection: sqlShell.modelSelection,
             limitRecovery: sqlShell.limitRecovery,
             snoozedUntil: sqlShell.snoozedUntil,
           });

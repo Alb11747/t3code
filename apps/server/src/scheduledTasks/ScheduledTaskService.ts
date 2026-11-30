@@ -458,9 +458,7 @@ const decodeRow = Effect.fnUntraced(
       lastRunError: row.last_run_error,
       runCount: row.run_count,
       ...(webhook === undefined ? {} : { webhook }),
-      ...(LatestModel.readFollowLatestModel(row.model_selection_json)
-        ? { followLatestModel: true }
-        : {}),
+      ...LatestModel.readTaskModelFlags(row.model_selection_json),
     });
   },
   (effect, row, _origin?) =>
@@ -1399,6 +1397,7 @@ export const layer = Layer.effect(
                           title: active.title,
                           titleRenamed: true,
                           modelSelection: scriptModel ?? followed,
+                          ...(active.planUsageOnly ? { planUsageOnly: true } : {}),
                           runtimeMode: active.runtimeMode,
                           interactionMode: active.interactionMode,
                           workspaceStrategy,
@@ -1937,6 +1936,7 @@ export const layer = Layer.effect(
         projectId: input.projectId,
         threadId,
         threadMode,
+        ...((input.planUsageOnly ?? existingTask?.planUsageOnly) ? { planUsageOnly: true } : {}),
         workspaceStrategy,
         modelSelection,
         runtimeMode: input.runtimeMode,

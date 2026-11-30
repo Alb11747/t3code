@@ -201,6 +201,7 @@ export const layerFromProjectStore: Layer.Layer<
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
           ...threadAutoCompactLimit(input.thread),
+          ...(input.thread.planUsageOnly ? { planUsageOnly: true } : {}),
         });
       }),
     });

@@ -57,28 +57,29 @@ function limitRecoveryScheduleState(
     !props.requestPending &&
     props.resetAt !== null &&
     Date.parse(props.resetAt) > Date.parse(props.stoppedAt);
-  const resumes =
-    canSchedule &&
-    props.recovery?.runId === props.runId &&
-    props.recovery.resetAt === props.resetAt &&
-    props.recovery.autoResume;
+  const recovery =
+    props.recovery?.runId === props.runId && props.recovery.resetAt === props.resetAt
+      ? props.recovery
+      : null;
+  const nextCheckAt = recovery?.nextCheckAt ?? props.resetAt;
+  const resumes = canSchedule && recovery?.autoResume === true;
   const displayAt =
     resumes &&
-    props.resetAt &&
+    nextCheckAt !== null &&
     props.snoozedUntil &&
-    Date.parse(props.snoozedUntil) > Date.parse(props.resetAt)
+    Date.parse(props.snoozedUntil) > Date.parse(nextCheckAt)
       ? props.snoozedUntil
-      : props.resetAt;
-  return { canSchedule, resumes, displayAt };
+      : nextCheckAt;
+  return { canSchedule, resumes, displayAt, nextCheckAt };
 }
 
 export function useUsageLimitRecoveryBannerItem(
   props: RecoveryProps | null,
   resolve: MessageResolver = m,
 ): ComposerBannerStackItem | null {
-  const displayAt = props === null ? null : limitRecoveryScheduleState(props).displayAt;
-  const resetPassed = useDeadlinePassed(props === null ? null : parseEpochMs(props.resetAt));
-  const displayPassed = useDeadlinePassed(parseEpochMs(displayAt));
+  const schedule = props === null ? null : limitRecoveryScheduleState(props);
+  const resetPassed = useDeadlinePassed(parseEpochMs(schedule?.nextCheckAt ?? null));
+  const displayPassed = useDeadlinePassed(parseEpochMs(schedule?.displayAt ?? null));
   if (props === null) return null;
   return usageLimitRecoveryBannerItem({ ...props, resetPassed, displayPassed }, resolve);
 }
@@ -88,8 +89,8 @@ export function usageLimitRecoveryBannerItem(
   resolve: MessageResolver = m,
 ): ComposerBannerStackItem {
   const { runId, errorCode, resetAt, timestampFormat } = props;
-  const { canSchedule, resumes, displayAt } = limitRecoveryScheduleState(props);
-  const resetAtMs = parseEpochMs(resetAt);
+  const { canSchedule, resumes, displayAt, nextCheckAt } = limitRecoveryScheduleState(props);
+  const resetAtMs = parseEpochMs(nextCheckAt);
   const displayAtMs = parseEpochMs(displayAt);
   const resetPassed = props.resetPassed ?? (resetAtMs !== null && resetAtMs <= Date.now());
   const displayPassed = props.displayPassed ?? (displayAtMs !== null && displayAtMs <= Date.now());
@@ -99,7 +100,7 @@ export function usageLimitRecoveryBannerItem(
     <RecoveryActions key={`${runId}:${resetAt}`} {...props} />
   ) : null;
   const resumesUpcoming = resumes && !displayPassed;
-  const shownAt = resumesUpcoming ? displayAt : resetAt;
+  const shownAt = resumesUpcoming ? displayAt : nextCheckAt;
   const formattedTime = shownAt
     ? formatUpcomingTimestamp(shownAt, timestampFormat, undefined, undefined, resolve)
     : null;
@@ -157,19 +158,21 @@ function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: R
     recovery?.runId === runId && recovery.resetAt === resetAt && recovery.autoResume;
   // The server leaves snoozedUntil in place after the timer wakes the thread,
   // so a snooze whose reset has passed is no longer active.
-  const resetPassed = useDeadlinePassed(resetAt === null ? null : Date.parse(resetAt));
+  const nextCheckAt = recovery?.nextCheckAt ?? resetAt;
+  const resetPassed = useDeadlinePassed(parseEpochMs(nextCheckAt));
   const snoozed =
     limitRecoveryOwnsSnooze({ runId, resetAt, recovery, snoozedUntil }) && !resetPassed;
   async function toggle(action: "resume" | "snooze") {
     if (resetAt === null) return;
-    if (action === "snooze" && !snoozed && Date.parse(resetAt) <= Date.now()) {
+    const nextCheckMs = Date.parse(nextCheckAt ?? resetAt);
+    if (action === "snooze" && !snoozed && nextCheckMs <= Date.now()) {
       toastManager.add({
         type: "error",
         title: m(msg("Could not snooze thread")),
         description: m(msg("The reset time has passed. Retry the thread manually.")),
       });
       // The deadline timer can lag after a throttled tab or sleep; disable now.
-      deadlineStore(Date.parse(resetAt)).refresh();
+      deadlineStore(nextCheckMs).refresh();
       return;
     }
     setPending(true);

@@ -456,6 +456,7 @@ export const OrchestrationV2LimitRecovery = Schema.Struct({
   requestId: Schema.optional(CommandId),
   runId: RunId,
   resetAt: IsoDateTime,
+  nextCheckAt: Schema.optional(IsoDateTime),
   autoResume: Schema.Boolean,
   snooze: Schema.optional(Schema.Boolean),
 });
@@ -464,6 +465,7 @@ export type OrchestrationV2LimitRecovery = typeof OrchestrationV2LimitRecovery.T
 export const OrchestrationV2LimitRecoveryUpdate = Schema.Struct({
   runId: RunId,
   resetAt: IsoDateTime,
+  nextCheckAt: Schema.optional(IsoDateTime),
   autoResume: Schema.optional(Schema.Boolean),
   snooze: Schema.optional(Schema.Boolean),
 }).check(
@@ -532,6 +534,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   accountChoice: Schema.optional(Schema.NullOr(ThreadAccountChoice)),
   /** Fork: low importance; null or absent runs at full speed. */
   paced: Schema.optional(Schema.NullOr(ThreadPaced)),
+  planUsageOnly: Schema.optional(Schema.Boolean),
   /** Fork: a paced Codex thread starts no queued turn before this; its account is ahead of pace. */
   pacedUntil: Schema.optional(Schema.NullOr(IsoDateTime)),
   /** Legacy timestamp kept to decode existing account moves. */
@@ -2535,6 +2538,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   compactOnce: Schema.optional(Schema.Boolean),
   accountChoice: Schema.optional(Schema.NullOr(ThreadAccountChoice)),
   paced: Schema.optional(Schema.NullOr(ThreadPaced)),
+  planUsageOnly: Schema.optional(Schema.Boolean),
   pacedUntil: Schema.optional(Schema.NullOr(IsoDateTime)),
   providerInstanceId: ProviderInstanceId,
   modelSelection: ModelSelection,
@@ -3471,6 +3475,7 @@ export const OrchestrationV2Command = Schema.Union([
     interactionMode: ProviderInteractionMode,
     accountChoice: Schema.optional(Schema.NullOr(ThreadAccountChoice)),
     paced: Schema.optional(Schema.NullOr(ThreadPaced)),
+    planUsageOnly: Schema.optional(Schema.Boolean),
     compactAfterIdle: Schema.optional(CodexIdleCompactionOverride),
     autoCompactLimit: Schema.optional(PositiveInt),
     branch: Schema.NullOr(GitRefName),
@@ -3647,6 +3652,7 @@ export const OrchestrationV2Command = Schema.Union([
     autoCompactLimit: Schema.optional(Schema.NullOr(PositiveInt)),
     /** Fork: null turns pacing off. */
     paced: Schema.optional(Schema.NullOr(ThreadPaced)),
+    planUsageOnly: Schema.optional(Schema.Boolean),
     /** Fork: set by the server's pace check for a Codex thread. */
     pacedUntil: Schema.optional(Schema.NullOr(IsoDateTime)),
     regenerateTitle: Schema.optional(Schema.Boolean),
@@ -3804,6 +3810,7 @@ export const OrchestrationV2Command = Schema.Union([
     steerFollowUpOfRunId: Schema.optional(RunId),
     steerFollowUpAfterRunOrdinal: Schema.optional(NonNegativeInt),
     usageLimitRecoveryRequestId: Schema.optional(CommandId),
+    usageLimitReady: Schema.optional(Schema.Literal(true)),
     deliveryIntent: Schema.optional(Schema.Literals(["auto", "steer", "restart"])),
     explicitQueue: Schema.optional(Schema.Literal(true)),
     delegatedCompletion: Schema.optional(
@@ -4001,6 +4008,7 @@ export const OrchestrationV2Command = Schema.Union([
     /** Fork: the child's own account choice, which its first turn pins; null routes automatically. */
     accountChoice: Schema.optional(Schema.NullOr(ThreadAccountChoice)),
     paced: Schema.optional(Schema.NullOr(ThreadPaced)),
+    planUsageOnly: Schema.optional(Schema.Boolean),
     compactAfterIdle: Schema.optional(CodexIdleCompactionOverride),
     autoCompactLimit: Schema.optional(PositiveInt),
     // Defaults to settled_only; fire-and-forget wakes require always.
@@ -4474,6 +4482,7 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   /** Fork: a draft's account choice, stored before its first message starts. */
   accountChoice: Schema.optional(ThreadAccountChoice),
   paced: Schema.optional(ThreadPaced),
+  planUsageOnly: Schema.optional(Schema.Boolean),
   initialMessage: Schema.optional(
     Schema.Struct({
       messageId: Schema.optional(MessageId),

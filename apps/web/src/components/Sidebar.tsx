@@ -2772,6 +2772,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           projectByKey.get(`${thread.environmentId}:${thread.projectId}`)?.workspaceRoot ??
           null;
         const configLoaded = serverConfigs.has(thread.environmentId);
+        const providerDriver = appAtomRegistry
+          .get(environmentPresentations.providersByEnvironmentAtom)
+          .get(thread.environmentId)
+          ?.find((provider) => provider.instanceId === thread.providerInstanceId)?.driver;
         const supportsAutoSettleOptOut =
           serverConfigs.get(thread.environmentId)?.environment.capabilities
             .threadAutoSettleOptOut === true;
@@ -2826,6 +2830,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               compactBeforeCacheExpires: thread.compactBeforeCacheExpires,
               compactOnce: thread.compactOnce,
               paced: thread.paced,
+              planUsageOnly:
+                providerDriver === "codex" || providerDriver === "claudeAgent"
+                  ? thread.planUsageOnly
+                  : undefined,
               isSnoozed,
               canSnoozeNow,
               isRegeneratingTitle,
@@ -2983,6 +2991,23 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 stackedThreadToast({
                   type: "error",
                   title: gt("Failed to update compaction"),
+                  description: error instanceof Error ? error.message : gt("An error occurred."),
+                }),
+              );
+            }
+            return;
+          }
+          case "plan-usage-only": {
+            const result = await updateThreadMetadata({
+              environmentId: threadRef.environmentId,
+              input: { threadId: threadRef.threadId, planUsageOnly: !thread.planUsageOnly },
+            });
+            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+              const error = squashAtomCommandFailure(result);
+              toastManager.add(
+                stackedThreadToast({
+                  type: "error",
+                  title: gt("Failed to update plan usage"),
                   description: error instanceof Error ? error.message : gt("An error occurred."),
                 }),
               );

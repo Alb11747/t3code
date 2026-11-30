@@ -21,28 +21,31 @@ import type * as SqlClient from "effect/sql/SqlClient";
 // Risk: an upstream migration that rebuilds this column from ModelSelection's fields (as 016 did
 // elsewhere with json_object) would silently turn every task's flag off. Check such migrations.
 const decodeFlag = Schema.decodeUnknownOption(
-  Schema.fromJsonString(Schema.Struct({ followLatestModel: Schema.optional(Schema.Boolean) })),
+  Schema.fromJsonString(
+    Schema.Struct({
+      followLatestModel: Schema.optional(Schema.Boolean),
+      planUsageOnly: Schema.optional(Schema.Boolean),
+    }),
+  ),
 );
 
 /** Saves drop the flag for a model outside the followed families, so it never reads as on. */
 export const canFollow = (selection: ModelSelection) => modelFamilyName(selection.model) !== null;
 
-export function readFollowLatestModel(modelSelectionJson: string): boolean {
-  return Option.match(decodeFlag(modelSelectionJson), {
-    onNone: () => false,
-    onSome: (value) => value.followLatestModel === true,
-  });
+export function readTaskModelFlags(modelSelectionJson: string) {
+  return Option.getOrElse(decodeFlag(modelSelectionJson), () => ({}));
 }
 
 export function modelSelectionJson(task: {
   readonly modelSelection: ModelSelection;
   readonly followLatestModel?: boolean | undefined;
+  readonly planUsageOnly?: boolean | undefined;
 }): string {
-  return JSON.stringify(
-    task.followLatestModel
-      ? { ...task.modelSelection, followLatestModel: true }
-      : task.modelSelection,
-  );
+  return JSON.stringify({
+    ...task.modelSelection,
+    ...(task.followLatestModel ? { followLatestModel: true } : {}),
+    ...(task.planUsageOnly ? { planUsageOnly: true } : {}),
+  });
 }
 
 /**

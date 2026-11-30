@@ -503,6 +503,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           ...(input.autoCompactLimit === undefined
             ? {}
             : { autoCompactLimit: input.autoCompactLimit }),
+          ...(input.planUsageOnly === undefined ? {} : { planUsageOnly: input.planUsageOnly }),
           ...(paced === null ? {} : { paced }),
           // A blank message is no message: clients that fill every optional field send "".
           ...(!input.message?.trim() && attachments.length === 0

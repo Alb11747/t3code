@@ -344,6 +344,7 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
       : { webhookSignature: task.webhook.hasSecret ? "set" : "none" }),
     ...(task.blockedByPolicy === undefined ? {} : { blockedByPolicy: task.blockedByPolicy }),
     ...(task.followLatestModel ? { followLatestModel: true } : {}),
+    ...(task.planUsageOnly ? { planUsageOnly: true } : {}),
     modelSelection: task.modelSelection,
     ...(task.script === undefined
       ? {}
@@ -3011,6 +3012,9 @@ const make = Effect.gen(function* () {
             ...(input.target?.autoCompactLimit === undefined
               ? {}
               : { autoCompactLimit: input.target.autoCompactLimit }),
+            ...(input.target?.planUsageOnly === undefined
+              ? {}
+              : { planUsageOnly: input.target.planUsageOnly }),
             ...(input.target?.paced === undefined
               ? {}
               : { paced: pacedFromChoice(input.target.paced) }),
@@ -3176,6 +3180,7 @@ const make = Effect.gen(function* () {
         workspaceStrategy: yield* scheduledTaskWorkspaceStrategy(hasBinding, projectId),
         modelSelection,
         ...FamilyAliases.scheduledTaskFollowLatestModel(input.followLatestModel, familyAlias),
+        ...(input.planUsageOnly === undefined ? {} : { planUsageOnly: input.planUsageOnly }),
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
         createdBy: "agent",
@@ -3307,6 +3312,7 @@ const make = Effect.gen(function* () {
             parent?.thread.modelSelection ?? null,
           ),
           ...FamilyAliases.scheduledTaskFollowLatestModel(input.followLatestModel, familyAlias),
+          ...(input.planUsageOnly === undefined ? {} : { planUsageOnly: input.planUsageOnly }),
           runtimeMode: existing.runtimeMode,
           interactionMode: existing.interactionMode,
           createdBy: existing.createdBy,
@@ -3621,6 +3627,7 @@ const make = Effect.gen(function* () {
           scheduledTasks: true,
           maxBatchThreads: 20,
           launchAccount: true,
+          planUsageOnly: true,
         },
       };
     }),
@@ -4112,6 +4119,9 @@ const make = Effect.gen(function* () {
                   ...(request.target?.autoCompactLimit === undefined
                     ? {}
                     : { autoCompactLimit: request.target.autoCompactLimit }),
+                  ...(request.target?.planUsageOnly === undefined
+                    ? {}
+                    : { planUsageOnly: request.target.planUsageOnly }),
                   ...(request.target?.paced === undefined
                     ? {}
                     : { paced: pacedFromChoice(request.target.paced) }),

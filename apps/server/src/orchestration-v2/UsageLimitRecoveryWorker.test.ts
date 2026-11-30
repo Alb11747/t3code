@@ -1,9 +1,17 @@
 import { assert, describe, it } from "@effect/vitest";
-import { RunId, ThreadId, type OrchestrationV2DomainEvent } from "@t3tools/contracts";
+import {
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  type OrchestrationV2ServerCommand,
+  type OrchestrationV2DomainEvent,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
+import * as ThreadUsage from "../usage/ThreadUsageCheck.ts";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -115,4 +123,93 @@ describe("limitRecoveryCommand arming", () => {
     const thread = failedThread(30 * HOUR_MS, 24 * HOUR_MS + 1);
     assert.isNull(limitRecoveryCommand(thread, true, nowMs));
   });
+});
+
+describe("usage recovery checks", () => {
+  it.effect.each([
+    { name: "moves a due wait to a new reset", early: false, status: "limited" as const },
+    { name: "dispatches when a due refresh fails", early: false, status: "unknown" as const },
+    {
+      name: "wakes a recovery snooze on an early reading",
+      early: true,
+      status: "available" as const,
+    },
+  ])("$name", ({ early, status }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(nowMs);
+      const failure = failedThread(HOUR_MS, early ? -HOUR_MS : 0);
+      const failureReset = failure.usageLimitResetAt!;
+      const nextResetAt = DateTime.formatIso(DateTime.makeUnsafe(nowMs + 2 * HOUR_MS));
+      const candidate = {
+        ...failure,
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
+        snoozedUntil: early ? DateTime.makeUnsafe(failureReset) : null,
+        limitRecovery: {
+          runId: failure.latestRunId!,
+          resetAt: failureReset,
+          autoResume: true,
+          snooze: early,
+        },
+      };
+      const changes = yield* Queue.unbounded<void>();
+      const events = yield* Ref.make<ReadonlyArray<string>>([]);
+      const dispatches = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
+      const layer = UsageLimitRecoveryWorker.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Scheduler.layer,
+            Layer.succeed(ThreadUsage.ThreadUsageCheck, {
+              changes: Stream.fromQueue(changes),
+              check: (input) =>
+                Ref.update(events, (all) => [...all, input.refresh ? "refresh" : "cached"]).pipe(
+                  Effect.as(status === "limited" ? { status, resetAt: nextResetAt } : { status }),
+                ),
+            }),
+            Layer.mock(ProjectionStore.ProjectionStoreV2)({
+              getLimitRecoveryCandidates: ({ includeWaiting }) =>
+                Effect.succeed(early && !includeWaiting ? [] : [candidate]),
+              getLimitRecoveryWakeAt: () => Effect.succeed(Date.parse(failureReset)),
+            }),
+            Layer.mock(ThreadManagement.ThreadManagementService)({
+              dispatch: (command) =>
+                Ref.update(dispatches, (all) => [...all, command]).pipe(Effect.as({} as never)),
+            }),
+            Layer.mock(Orchestrator.OrchestratorV2)({
+              streamDomainEvents: Stream.never,
+              autoArmLimitRecovery: ({ limitRecovery }) =>
+                Ref.update(events, (all) => [
+                  ...all,
+                  "rescheduled to " + limitRecovery.nextCheckAt,
+                ]),
+            }),
+            Layer.mock(ServerSettings.ServerSettingsService)({
+              getSettings: Effect.succeed({ autoResumeLimitedThreads: true } as never),
+              streamChanges: Stream.never,
+            }),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        if (early) {
+          yield* Queue.offer(changes, undefined);
+          yield* TestClock.adjust("5 seconds");
+        } else {
+          yield* TestClock.adjust(1);
+        }
+        const observed = yield* Ref.get(events);
+        const sent = yield* Ref.get(dispatches);
+        if (status === "limited") {
+          assert.deepEqual(observed, ["refresh", "rescheduled to " + nextResetAt]);
+          assert.deepEqual(sent, []);
+        } else {
+          assert.deepEqual(observed, [early ? "cached" : "refresh"]);
+          assert.lengthOf(sent, 1);
+          assert.equal(sent[0]?.type, "message.dispatch");
+          if (sent[0]?.type === "message.dispatch") {
+            assert.equal(sent[0].usageLimitReady, early ? true : undefined);
+          }
+        }
+      }).pipe(Effect.provide(layer));
+    }),
+  );
 });

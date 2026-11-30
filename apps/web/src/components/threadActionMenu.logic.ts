@@ -30,6 +30,7 @@ export type ThreadActionMenuId =
   | "compact-before-expiry:once"
   | "compact-before-expiry:on"
   | "compact-before-expiry:off"
+  | "plan-usage-only"
   | "paced"
   | "paced:off"
   | "paced:5h"
@@ -135,6 +136,7 @@ export interface ThreadActionMenuState {
   readonly compactOnce?: boolean | undefined;
   /** Undefined when the server does not support paced threads. */
   readonly paced?: ThreadPaced | null | undefined;
+  readonly planUsageOnly?: boolean | undefined;
   readonly isSnoozed: boolean;
   readonly canSnoozeNow: boolean;
   readonly isRegeneratingTitle: boolean;
@@ -371,6 +373,15 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
+    ...(state.planUsageOnly === undefined
+      ? []
+      : [
+          {
+            id: "plan-usage-only" as const,
+            label: resolve(msg("Plan usage only")),
+            checked: state.planUsageOnly,
+          },
+        ]),
     ...(state.paced !== undefined
       ? [
           {

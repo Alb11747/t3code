@@ -126,6 +126,7 @@ export interface ThreadLaunchInput {
   /** Fork: tokens at which the new thread auto-compacts. */
   readonly compactAfterIdle?: OrchestrationV2AppThread["compactAfterIdle"];
   readonly autoCompactLimit?: number;
+  readonly planUsageOnly?: boolean;
   readonly initialMessage?: ThreadLaunchInitialMessage;
   readonly importedNativeThread?: {
     readonly ref: {
@@ -1630,6 +1631,9 @@ const make = Effect.gen(function* () {
                 ...(input.autoCompactLimit === undefined
                   ? {}
                   : { autoCompactLimit: input.autoCompactLimit }),
+                ...(input.planUsageOnly === undefined
+                  ? {}
+                  : { planUsageOnly: input.planUsageOnly }),
               })
             : threads.dispatch({
                 type: "thread.create",
@@ -1649,6 +1653,9 @@ const make = Effect.gen(function* () {
                 ...(input.autoCompactLimit === undefined
                   ? {}
                   : { autoCompactLimit: input.autoCompactLimit }),
+                ...(input.planUsageOnly === undefined
+                  ? {}
+                  : { planUsageOnly: input.planUsageOnly }),
                 branch: initialBranch,
                 worktreePath: initialWorktreePath,
                 ...(input.toolOverrides === undefined

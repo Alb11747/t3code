@@ -199,6 +199,7 @@ export const OrchestratorMcpTarget = Schema.Struct({
   ),
   ...OrchestratorMcpLaunchAccountFields,
   autoCompactLimit: OrchestratorMcpAutoCompactLimit,
+  planUsageOnly: Schema.optional(Schema.Boolean),
   compactAfterIdle: OrchestratorMcpCompactAfterIdle,
   paced: OrchestratorMcpPaced,
   account: Schema.optional(
@@ -906,6 +907,7 @@ export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
     maxBatchThreads: Schema.Number,
     /** Fork: launches take `account`; absent from environments that would ignore it. */
     launchAccount: Schema.optional(Schema.Boolean),
+    planUsageOnly: Schema.optional(Schema.Boolean),
   }),
 });
 export type OrchestratorMcpCapabilitiesResult = typeof OrchestratorMcpCapabilitiesResult.Type;
@@ -958,6 +960,9 @@ export const OrchestratorMcpScheduleTaskInput = Schema.Struct({
   ),
   // Fork: the model runs start new threads on.
   modelSelection: OrchestratorMcpScheduledTaskModel,
+  planUsageOnly: Schema.optional(Schema.Boolean).annotate({
+    description: "Use only subscription quota on new Codex or Claude threads this task creates.",
+  }),
   script: OrchestratorMcpScheduledTaskScript,
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
 });
@@ -993,6 +998,7 @@ export const OrchestratorMcpScheduledTask = Schema.Struct({
     description: "Present when an administrator's policy stops this task from running.",
   }),
   followLatestModel: Schema.optionalKey(Schema.Boolean),
+  planUsageOnly: Schema.optional(Schema.Boolean),
   modelSelection: Schema.optional(ModelSelection),
   /** Fork: present when the task has a check script, with its latest check (no logs). */
   script: Schema.optionalKey(
@@ -1040,6 +1046,7 @@ export const OrchestratorMcpUpdateScheduledTaskInput = Schema.Struct({
   bindToAlias: Schema.optional(Schema.NullOr(ThreadAlias)),
   bindToCurrentThread: Schema.optional(Schema.Boolean),
   freshSession: Schema.optional(Schema.Boolean),
+  planUsageOnly: Schema.optional(Schema.Boolean),
   followLatestModel: Schema.optional(Schema.Boolean),
   modelSelection: OrchestratorMcpScheduledTaskModel,
   script: OrchestratorMcpScheduledTaskScript,

@@ -6655,6 +6655,88 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  it.effect("reloads a warm Codex thread when its plan-only header changes", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const nativeThreadId = "warm-plan-only-thread";
+        const result = codexReplayThreadResult({ nativeThreadId, forkedFromId: null });
+        const entries = codexReplayPreamble({
+          nativeThreadId,
+          nativeTurnId: "unused-turn",
+          prompt: "unused-prompt",
+        }).slice(0, 5);
+        let id = 3;
+        const exchange = (method: string, params: unknown, result: unknown) => {
+          entries.push(
+            { type: "expect_outbound", label: method, frame: { id, method, params } },
+            { type: "emit_inbound", label: method, frame: { id, result } },
+          );
+          id += 1;
+        };
+        const configRead = { cwd: CODEX_TEST_RUNTIME_POLICY.cwd, includeLayers: false };
+        const proxyConfig = {
+          config: {
+            model_provider: "fixture",
+            model_providers: { fixture: { base_url: "http://127.0.0.1:8899/v1" } },
+          },
+          origins: {},
+        };
+        for (const [index, planUsageOnly] of [false, true, false].entries()) {
+          exchange("config/read", configRead, proxyConfig);
+          if (planUsageOnly) exchange("config/read", configRead, proxyConfig);
+          if (index > 0) {
+            exchange(
+              "thread/unsubscribe",
+              { threadId: nativeThreadId },
+              { status: "unsubscribed" },
+            );
+            entries.push({
+              type: "emit_inbound",
+              label: "thread closed",
+              frame: { method: "thread/closed", params: { threadId: nativeThreadId } },
+            });
+          }
+          exchange(
+            "thread/resume",
+            {
+              threadId: nativeThreadId,
+              excludeTurns: true,
+              cwd: CODEX_TEST_RUNTIME_POLICY.cwd,
+              model: CODEX_TEST_MODEL_SELECTION.model,
+              config: {
+                ...CodexAdapterV2.CODEX_THREAD_CONFIG,
+                ...(planUsageOnly
+                  ? { "model_providers.fixture.http_headers.X-T3-Plan-Only": "1" }
+                  : {}),
+              },
+            },
+            result,
+          );
+        }
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({ scenario: "warm-plan-only", entries }),
+        );
+        for (const planUsageOnly of [false, true, false]) {
+          const resumed = yield* harness.runtime.resumeThread({
+            providerThread: harness.providerThread,
+            modelSelection: CODEX_TEST_MODEL_SELECTION,
+            runtimePolicy: { ...CODEX_TEST_RUNTIME_POLICY, planUsageOnly },
+          });
+          assert.equal(resumed.nativeThreadRef?.nativeId, nativeThreadId);
+        }
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    ),
+  );
+
   // regression: #33747 Codex refuses thread/resume until an unsubscribed thread finishes closing
   it.effect.each([
     { name: "waits for thread/closed after a closing error", closedFirst: false },

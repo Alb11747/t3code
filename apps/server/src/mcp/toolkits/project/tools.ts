@@ -152,6 +152,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
     modelSelection: Schema.optional(ModelSelection),
     ...OrchestratorMcpLaunchAccountFields,
     autoCompactLimit: OrchestratorMcpAutoCompactLimit,
+    planUsageOnly: Schema.optional(Schema.Boolean),
     compactAfterIdle: OrchestratorMcpCompactAfterIdle,
     paced: OrchestratorMcpPaced,
     runtimeMode: Schema.optional(RuntimeMode),

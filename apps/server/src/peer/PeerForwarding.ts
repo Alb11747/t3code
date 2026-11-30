@@ -80,6 +80,10 @@ export class PeerForwarding extends Context.Service<
       scope: Scope,
       environmentId: EnvironmentId,
     ) => Effect.Effect<void, OrchestratorMcpFailure>;
+    readonly requirePlanUsageOnly: (
+      scope: Scope,
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<void, OrchestratorMcpFailure>;
     /** The environments this one links to, as an agent sees them. */
     readonly links: (
       scope: Scope,
@@ -343,10 +347,12 @@ const make = Effect.gen(function* () {
     },
   );
 
-  // Older environments drop `account` silently, so a launch there would run on Automatic.
-  const requireLaunchAccount: PeerForwarding["Service"]["requireLaunchAccount"] = (
-    scope,
-    environmentId,
+  // Older environments drop unknown options. Verify required behavior before forwarding.
+  const requireFeature = (
+    scope: Scope,
+    environmentId: EnvironmentId,
+    feature: "launchAccount" | "planUsageOnly",
+    option: string,
   ) =>
     requireEnabled.pipe(
       Effect.andThen(
@@ -360,13 +366,15 @@ const make = Effect.gen(function* () {
         ),
       ),
       Effect.flatMap((capabilities) =>
-        capabilities.features.launchAccount === true
+        capabilities.features[feature] === true
           ? Effect.void
           : Effect.fail(
               new OrchestratorMcpFailure({
                 code: "invalid_request",
                 message:
-                  "That linked environment runs an older T3 Code that would ignore `account`. Nothing was created. Update it, or launch without `account`.",
+                  feature === "launchAccount"
+                    ? "That linked environment runs an older T3 Code that would ignore `account`. Nothing was created. Update it, or launch without `account`."
+                    : `That linked environment would ignore ${option}. Update its T3 Code before using this setting.`,
               }),
             ),
       ),
@@ -374,7 +382,14 @@ const make = Effect.gen(function* () {
 
   return PeerForwarding.of({
     call,
-    requireLaunchAccount,
+    requireLaunchAccount: Effect.fn("PeerForwarding.requireLaunchAccount")(
+      (scope: Scope, environmentId: EnvironmentId) =>
+        requireFeature(scope, environmentId, "launchAccount", "account"),
+    ),
+    requirePlanUsageOnly: Effect.fn("PeerForwarding.requirePlanUsageOnly")(
+      (scope: Scope, environmentId: EnvironmentId) =>
+        requireFeature(scope, environmentId, "planUsageOnly", "planUsageOnly"),
+    ),
     readThread,
     interruptThread,
     waitForThread,

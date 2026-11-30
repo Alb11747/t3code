@@ -38,19 +38,23 @@ export function UsageLimitRecoveryCard({
     thread.settledOverride !== "settled" &&
     resetAt !== null &&
     Date.parse(resetAt) > Date.parse(thread.latestRun?.completedAt ?? thread.updatedAt);
-  const resetPassed = useDeadlinePassed(resetAt === null ? null : Date.parse(resetAt));
   const runId = thread.latestRun?.runId;
   const recovery = thread.limitRecovery;
   const scheduled =
     recovery?.runId === runId && recovery?.resetAt === resetAt && recovery?.autoResume;
+  const nextCheckAt =
+    recovery?.runId === runId && recovery?.resetAt === resetAt
+      ? (recovery?.nextCheckAt ?? resetAt)
+      : resetAt;
+  const resetPassed = useDeadlinePassed(nextCheckAt === null ? null : Date.parse(nextCheckAt));
   const displayAt =
     canSchedule &&
     scheduled &&
-    resetAt &&
+    nextCheckAt &&
     thread.snoozedUntil &&
-    Date.parse(thread.snoozedUntil) > Date.parse(resetAt)
+    Date.parse(thread.snoozedUntil) > Date.parse(nextCheckAt)
       ? thread.snoozedUntil
-      : resetAt;
+      : nextCheckAt;
   const displayPassed = useDeadlinePassed(displayAt === null ? null : Date.parse(displayAt));
   const [copied, setCopied] = useState(false);
   const [actionPending, setActionPending] = useState(false);
@@ -67,7 +71,7 @@ export function UsageLimitRecoveryCard({
     return null;
   const resumes = canSchedule && scheduled;
   const resumesUpcoming = resumes && !displayPassed;
-  const shownAt = resumesUpcoming ? displayAt : resetAt;
+  const shownAt = resumesUpcoming ? displayAt : nextCheckAt;
   const resetDate = shownAt
     ? new Date(shownAt).toLocaleString(undefined, {
         month: "short",
@@ -93,7 +97,7 @@ export function UsageLimitRecoveryCard({
     }) && !resetPassed;
   async function toggle(action: "resume" | "snooze") {
     if (!resetAt || !runId || !canSchedule) return;
-    if (action === "snooze" && !snoozed && Date.parse(resetAt) <= Date.now()) {
+    if (action === "snooze" && !snoozed && Date.parse(nextCheckAt ?? resetAt) <= Date.now()) {
       setError(gt("The reset time has passed. Retry the thread manually."));
       return;
     }

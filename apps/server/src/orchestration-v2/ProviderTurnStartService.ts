@@ -48,6 +48,7 @@ import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
+import * as ThreadUsage from "../usage/ThreadUsageCheck.ts";
 import * as ThreadAccountRouting from "../provider/ThreadAccountRouting.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
@@ -433,6 +434,7 @@ export const layer: Layer.Layer<
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const threadAccountRouting = yield* ThreadAccountRouting.ThreadAccountRouting;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
+    const threadUsage = yield* ThreadUsage.ThreadUsageCheck;
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
     const worktreeRestore = yield* ThreadWorktreeRestore;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
@@ -841,9 +843,10 @@ export const layer: Layer.Layer<
       }
       const manualResume =
         run.manualContinuationOfRunId !== undefined && attempt.reason !== "steering_restart";
-      const resumeSource = manualResume
-        ? unsentManualContinuationSource(run, projection)
-        : undefined;
+      const resumeSource =
+        manualResume || run.usageLimitContinuationOfRunId !== undefined
+          ? unsentManualContinuationSource(run, projection)
+          : undefined;
       const unsentResumeMessage =
         resumeSource !== undefined
           ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
@@ -1130,6 +1133,37 @@ export const layer: Layer.Layer<
         return;
       }
       const resolvedRuntimePolicy = resolvedPolicy.success;
+      if (projection.thread.planUsageOnly) {
+        const reading = yield* threadUsage.check({
+          modelSelection: run.modelSelection,
+          accountChoice: projection.thread.accountChoice,
+          planUsageOnly: true,
+          nativeSession: providerThread.nativeThreadRef?.nativeId ?? undefined,
+        });
+        if (reading.status === "limited") {
+          yield* settleRunBeforeStart({
+            run,
+            rootNode,
+            attempt,
+            turnItems: projection.turnItems,
+            signal: "plan-usage-exhausted",
+            status: "failed",
+            now: yield* DateTime.now,
+            providerInstanceId: run.providerInstanceId,
+            itemProviderThreadId: providerThread.id,
+            item: {
+              type: "error",
+              title: "Usage limit reached",
+              failure: makeProviderFailure({
+                class: "usage_limit",
+                message: "Usage limit reached.",
+                ...(reading.resetAt === null ? {} : { resetAt: reading.resetAt }),
+              }),
+            },
+          });
+          return;
+        }
+      }
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       const existingSessionProjection = projection.providerSessions.find(
         (candidate) => candidate.id === providerSessionId,

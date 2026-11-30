@@ -15662,6 +15662,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               turnInput.runtimePolicy.workspace,
             ) +
             (promptCaching === "disabled" ? ":prompt-caching-disabled" : "") +
+            (turnInput.runtimePolicy.planUsageOnly ? ":plan-usage-only" : "") +
             (turnInput.recovery === "drop_thinking"
               ? `:drop-thinking:${turnInput.attemptId}`
               : "") +
@@ -16134,7 +16135,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           });
           const dropThinking =
             turnInput.recovery === "drop_thinking" || turnInput.dropMismatchedThinking;
-          if (dropThinking || idleCompaction !== undefined) {
+          if (
+            dropThinking ||
+            idleCompaction !== undefined ||
+            turnInput.runtimePolicy.planUsageOnly
+          ) {
             const settingsEnv = yield* recoverySettingsEnvironment(
               turnInput.runtimePolicy.cwd,
               queryOptions.extraArgs?.["setting-sources"],
@@ -16176,6 +16181,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   "open",
                 );
               }
+            }
+            const routerPlanOnly =
+              turnInput.runtimePolicy.planUsageOnly === true &&
+              baseUrl !== undefined &&
+              customClaudeApiEndpointHost(baseUrl) !== undefined;
+            if (routerIdleCompaction || routerPlanOnly) {
               const configuredHeaders = settingsEnv.ANTHROPIC_CUSTOM_HEADERS;
               const original =
                 typeof configuredHeaders === "string"
@@ -16183,13 +16194,19 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   : (environment.ANTHROPIC_CUSTOM_HEADERS ?? "");
               const headers = original
                 .split(/\r?\n/)
-                .filter((line) => line.trim() && !/^\s*x-t3-idle-compaction:/i.test(line));
+                .filter(
+                  (line) =>
+                    line.trim() &&
+                    !(routerIdleCompaction && /^\s*x-t3-idle-compaction:/i.test(line)) &&
+                    !(routerPlanOnly && /^\s*x-t3-plan-only:/i.test(line)),
+                );
               scopedEnv.ANTHROPIC_CUSTOM_HEADERS = [
                 ...headers,
-                `X-T3-Idle-Compaction: ${idleDeadline}`,
+                ...(routerIdleCompaction ? [`X-T3-Idle-Compaction: ${idleDeadline}`] : []),
+                ...(routerPlanOnly ? ["X-T3-Plan-Only: 1"] : []),
               ].join("\n");
             }
-            if (dropThinking || routerIdleCompaction) {
+            if (dropThinking || routerIdleCompaction || routerPlanOnly) {
               // Flag settings outrank settings files; nothing is written to those files.
               const flags = typeof queryOptions.settings === "object" ? queryOptions.settings : {};
               queryOptions = {

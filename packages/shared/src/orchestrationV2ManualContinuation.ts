@@ -5,10 +5,12 @@ import {
 } from "@t3tools/contracts";
 
 export function unsentManualContinuationSource(
-  run: Pick<OrchestrationV2Run, "manualContinuationOfRunId"> | undefined,
+  run:
+    | Pick<OrchestrationV2Run, "manualContinuationOfRunId" | "usageLimitContinuationOfRunId">
+    | undefined,
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "attempts" | "providerTurns">,
 ) {
-  let sourceId = run?.manualContinuationOfRunId;
+  let sourceId = run?.manualContinuationOfRunId ?? run?.usageLimitContinuationOfRunId;
   if (sourceId === undefined) return undefined;
   const runs = new Map(projection.runs.map((source) => [source.id, source]));
   const acceptedAttempts = new Set(
@@ -34,8 +36,8 @@ export function unsentManualContinuationSource(
     const restarted = latestAttempt(sourceId, (attempt) => attempt.reason === "steering_restart");
     if (restarted > accepted) return source;
     if (accepted > 0) return undefined;
-    if (source.manualContinuationOfRunId === undefined) return source;
-    sourceId = source.manualContinuationOfRunId;
+    sourceId = source.manualContinuationOfRunId ?? source.usageLimitContinuationOfRunId;
+    if (sourceId === undefined) return source;
   }
   return undefined;
 }

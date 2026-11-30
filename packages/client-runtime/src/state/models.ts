@@ -249,6 +249,7 @@ export interface EnvironmentThreadShell {
   readonly accountChoice?: import("@t3tools/contracts").ThreadAccountChoice | null;
   /** Fork: low importance; absent or null runs at full speed. */
   readonly paced?: import("@t3tools/contracts").ThreadPaced | null;
+  readonly planUsageOnly?: boolean;
   /** Fork: a paced Codex thread waits to start its next turn until then. */
   readonly pacedUntil?: string | null;
   readonly branchPullRequest?: ThreadLinkedPullRequest | null;
@@ -374,6 +375,7 @@ export function presentThreadShell(
     ...(thread.accountChoice ? { accountChoice: thread.accountChoice } : {}),
     // Absent from servers without pacing, which hides its control.
     ...(thread.paced === undefined ? {} : { paced: thread.paced }),
+    ...(thread.planUsageOnly === undefined ? {} : { planUsageOnly: thread.planUsageOnly }),
     ...(thread.pacedUntil ? { pacedUntil: thread.pacedUntil } : {}),
     branchPullRequest: thread.branchPullRequest ?? null,
     issues: thread.issues ?? [],

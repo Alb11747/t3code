@@ -1,4 +1,5 @@
 import { CommandId, MessageId, type OrchestrationV2Command } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -8,6 +9,7 @@ import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ThreadUsage from "../usage/ThreadUsageCheck.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
@@ -20,6 +22,7 @@ export function limitRecoveryCommand(
   autoResume: boolean,
   nowMs: number,
   snooze = false,
+  ready = false,
 ): OrchestrationV2Command | null {
   if (
     thread.status !== "failed" ||
@@ -55,10 +58,15 @@ export function limitRecoveryCommand(
       },
     };
   }
+  const nextCheckMs = Date.parse(recovery.nextCheckAt ?? recovery.resetAt);
+  const snoozedUntil =
+    thread.snoozedUntil == null ? null : DateTime.toEpochMillis(thread.snoozedUntil);
   if (
     !recovery.autoResume ||
-    resetMs > nowMs ||
-    (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs)
+    (!ready && nextCheckMs > nowMs) ||
+    (snoozedUntil !== null &&
+      snoozedUntil > nowMs &&
+      !(ready && recovery.snooze && snoozedUntil === nextCheckMs))
   )
     return null;
   const deliveryIdentity = `${identity}:${recovery.requestId ?? "legacy"}`;
@@ -68,6 +76,7 @@ export function limitRecoveryCommand(
     messageId: MessageId.make(`limit-resume:${deliveryIdentity}`),
     threadId: thread.id,
     usageLimitContinuationOfRunId: thread.latestRunId,
+    ...(ready ? { usageLimitReady: true } : {}),
     ...(recovery.requestId === undefined
       ? {}
       : { usageLimitRecoveryRequestId: recovery.requestId }),
@@ -94,6 +103,15 @@ const makeSweep = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const settings = yield* ServerSettings.ServerSettingsService;
   const due = DueHint.make();
+  const usage = yield* ThreadUsage.ThreadUsageCheck;
+  let usageChanged = false;
+  yield* forkParked(
+    Stream.runForEach(usage.changes, () =>
+      Effect.sync(() => {
+        usageChanged = true;
+      }).pipe(Effect.andThen(due.invalidate)),
+    ),
+  );
   yield* forkParked(
     Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
       affectsLimitRecovery(event) ? due.invalidate : Effect.void,
@@ -105,24 +123,87 @@ const makeSweep = Effect.gen(function* () {
     const nowMs = DateTime.toEpochMillis(now);
     if (yield* due.isIdle(nowMs)) return;
     const readVersion = yield* due.version;
+    const includeWaiting = usageChanged;
+    usageChanged = false;
     const preferences = yield* settings.getSettings;
     const candidates = yield* projections.getLimitRecoveryCandidates({
       now,
+      includeWaiting,
       autoResume: preferences.autoResumeLimitedThreads,
       snooze: preferences.snoozeLimitedThreads,
     });
+    const refreshStartedAt = new Map<string, number>();
     let acted = false;
     for (const thread of candidates) {
-      const command = limitRecoveryCommand(
+      let command = limitRecoveryCommand(
         thread,
         preferences.autoResumeLimitedThreads,
         nowMs,
         preferences.snoozeLimitedThreads,
       );
+      const recovery = thread.limitRecovery;
+      if (
+        command?.type !== "thread.metadata.update" &&
+        recovery?.autoResume &&
+        thread.modelSelection !== undefined
+      ) {
+        const isDue = command?.type === "message.dispatch";
+        if (!includeWaiting && !isDue) continue;
+        const instanceId = thread.modelSelection.instanceId;
+        const sweepRefresh = refreshStartedAt.get(instanceId);
+        const refresh = isDue && sweepRefresh === undefined;
+        if (refresh) refreshStartedAt.set(instanceId, yield* Clock.currentTimeMillis);
+        const reading = yield* usage.check({
+          modelSelection: thread.modelSelection,
+          accountChoice: thread.accountChoice,
+          planUsageOnly: thread.planUsageOnly,
+          nativeSession: thread.nativeSession,
+          after: Math.max(
+            DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt),
+            isDue ? (sweepRefresh ?? 0) : 0,
+          ),
+          refresh,
+        });
+        if (
+          reading.status === "limited" &&
+          isDue &&
+          reading.resetAt !== null &&
+          Date.parse(reading.resetAt) > nowMs
+        ) {
+          acted = true;
+          yield* orchestrator
+            .autoArmLimitRecovery({
+              commandId: CommandId.make(
+                "limit-recheck:" +
+                  thread.id +
+                  ":" +
+                  (recovery.requestId ?? recovery.runId) +
+                  ":" +
+                  reading.resetAt,
+              ),
+              threadId: thread.id,
+              expectedRequestId: recovery.requestId ?? null,
+              limitRecovery: { ...recovery, nextCheckAt: reading.resetAt },
+            })
+            .pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("orchestration-v2.limit-recovery.reschedule-failed", {
+                  threadId: thread.id,
+                  cause,
+                }),
+              ),
+            );
+          continue;
+        }
+        if (!isDue && reading.status === "available") {
+          command = limitRecoveryCommand(thread, false, nowMs, false, true);
+        }
+      }
       if (command === null) continue;
       acted = true;
       yield* Effect.gen(function* () {
         if (command.type === "thread.metadata.update" && command.limitRecovery != null) {
+          if (includeWaiting) usageChanged = true;
           yield* orchestrator.autoArmLimitRecovery({
             commandId: command.commandId,
             threadId: command.threadId,

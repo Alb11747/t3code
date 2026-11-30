@@ -16,7 +16,7 @@ const MODEL_SCOPED_WINDOW_PREFIX = "seven_day_";
  * they only gate that model. The monthly spend cap only limits paid extra usage. Other drivers'
  * model pools are left to `exhaustedUsageWindow`.
  */
-function claudeWindowApplies(window: ServerProviderUsageWindow, model: string): boolean {
+export function claudeWindowApplies(window: ServerProviderUsageWindow, model: string): boolean {
   if (window.id === "monthly_spend") return false;
   if (!window.id.startsWith(MODEL_SCOPED_WINDOW_PREFIX)) return true;
   const scope = window.id.slice(MODEL_SCOPED_WINDOW_PREFIX.length);

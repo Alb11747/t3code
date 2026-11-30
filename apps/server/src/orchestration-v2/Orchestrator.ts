@@ -480,6 +480,7 @@ export interface OrchestratorV2Shape {
     command: OrchestrationV2ServerCommand,
   ) => Effect.Effect<OrchestratorV2DispatchResult, OrchestratorV2Error>;
   readonly autoArmLimitRecovery: (input: {
+    readonly expectedRequestId?: CommandId | null;
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
     readonly limitRecovery: OrchestrationV2LimitRecoveryUpdate;
@@ -4750,6 +4751,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(command.autoCompactLimit === undefined
         ? {}
         : { autoCompactLimit: command.autoCompactLimit }),
+      ...(command.planUsageOnly === undefined ? {} : { planUsageOnly: command.planUsageOnly }),
       branch: command.branch,
       worktreePath: command.worktreePath,
       ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
@@ -5595,8 +5597,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       const run = usageLimitBlockedRun(projection.runs, projection.turnItems, null);
       const failure = latestRootProviderFailure(run, projection.turnItems);
+      const previousRecovery =
+        thread.limitRecovery?.runId === command.limitRecovery.runId &&
+        thread.limitRecovery.resetAt === command.limitRecovery.resetAt
+          ? thread.limitRecovery
+          : null;
       const resetMs = Date.parse(command.limitRecovery.resetAt);
-      if (command.limitRecovery.snooze === true && resetMs <= DateTime.toEpochMillis(now)) {
+      const nextCheckMs = Date.parse(
+        command.limitRecovery.nextCheckAt ??
+          previousRecovery?.nextCheckAt ??
+          command.limitRecovery.resetAt,
+      );
+      if (command.limitRecovery.snooze === true && nextCheckMs <= DateTime.toEpochMillis(now)) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -5896,6 +5908,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ? null
                 : {
                     ...command.limitRecovery,
+                    ...(command.limitRecovery.nextCheckAt === undefined &&
+                    previousRecovery?.nextCheckAt !== undefined
+                      ? { nextCheckAt: previousRecovery.nextCheckAt }
+                      : {}),
                     autoResume:
                       command.limitRecovery.autoResume ?? previousRecovery?.autoResume ?? false,
                     snooze: command.limitRecovery.snooze ?? previousRecovery?.snooze ?? false,
@@ -5926,6 +5942,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(command.autoCompactLimit === undefined
               ? {}
               : { autoCompactLimit: command.autoCompactLimit }),
+            ...(command.planUsageOnly === undefined
+              ? {}
+              : { planUsageOnly: command.planUsageOnly }),
             // Turning pacing off also ends a Codex hold, so the queue can start.
             ...(command.paced === undefined
               ? {}
@@ -5934,9 +5953,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(command.limitRecovery === undefined ? {} : { limitRecovery }),
             ...(command.limitRecovery !== undefined &&
             limitRecovery?.snooze === true &&
-            Date.parse(limitRecovery.resetAt) > DateTime.toEpochMillis(now)
+            Date.parse(limitRecovery.nextCheckAt ?? limitRecovery.resetAt) >
+              DateTime.toEpochMillis(now)
               ? {
-                  snoozedUntil: DateTime.makeUnsafe(limitRecovery.resetAt),
+                  snoozedUntil: DateTime.makeUnsafe(
+                    limitRecovery.nextCheckAt ?? limitRecovery.resetAt,
+                  ),
                   // Recovery updates acknowledge the same stopped run; their timestamps must not trigger fresh failure wakes.
                   snoozedAt: now,
                 }
@@ -5944,7 +5966,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   thread.limitRecovery?.snooze &&
                   thread.snoozedUntil != null &&
                   DateTime.toEpochMillis(thread.snoozedUntil) ===
-                    Date.parse(thread.limitRecovery.resetAt)
+                    Date.parse(thread.limitRecovery.nextCheckAt ?? thread.limitRecovery.resetAt)
                 ? { snoozedUntil: null, snoozedAt: null, lastSnoozeWakeAt: now }
                 : {}),
             ...(command.branch === undefined ? {} : { branch: command.branch }),
@@ -8292,6 +8314,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const failure = latestRootProviderFailure(run, projection.turnItems);
       const recovery = projection.thread.limitRecovery;
       const now = yield* DateTime.now;
+      const nextCheckAt = recovery?.nextCheckAt ?? recovery?.resetAt;
+      const recoveryOwnsSnooze =
+        recovery?.snooze === true &&
+        nextCheckAt !== undefined &&
+        projection.thread.snoozedUntil != null &&
+        DateTime.toEpochMillis(projection.thread.snoozedUntil) === Date.parse(nextCheckAt);
       if (
         run?.id !== command.usageLimitContinuationOfRunId ||
         failure?.class !== "usage_limit" ||
@@ -8300,13 +8328,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         recovery.requestId !== command.usageLimitRecoveryRequestId ||
         recovery.runId !== run.id ||
         recovery.resetAt !== failure.resetAt ||
-        Date.parse(recovery.resetAt) > DateTime.toEpochMillis(now) ||
+        ((command.usageLimitReady !== true || command.creationSource !== "server") &&
+          Date.parse(recovery.nextCheckAt ?? recovery.resetAt) > DateTime.toEpochMillis(now)) ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         projection.thread.settledOverride === "settled" ||
         projection.thread.providerInstanceId !== run.providerInstanceId ||
         projection.runtimeRequests.some((request) => request.status === "pending") ||
         (projection.thread.snoozedUntil != null &&
+          !(command.usageLimitReady === true && recoveryOwnsSnooze) &&
           DateTime.toEpochMillis(projection.thread.snoozedUntil) > DateTime.toEpochMillis(now))
       ) {
         yield* emit(
@@ -11490,6 +11520,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.autoCompactLimit === undefined
           ? {}
           : { autoCompactLimit: command.autoCompactLimit }),
+        ...(command.planUsageOnly === undefined ? {} : { planUsageOnly: command.planUsageOnly }),
       };
       const task: OrchestrationV2Subagent = {
         id: taskNodeId,
@@ -20129,12 +20160,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ),
             );
           // Stop or an explicit recovery choice can commit after the sweep reads its candidate.
+          const { expectedRequestId, ...update } = input;
+          const sameFailure =
+            thread.limitRecovery?.runId === update.limitRecovery.runId &&
+            thread.limitRecovery.resetAt === update.limitRecovery.resetAt;
           if (
-            thread.limitRecovery?.runId === input.limitRecovery.runId &&
-            thread.limitRecovery.resetAt === input.limitRecovery.resetAt
+            expectedRequestId === undefined
+              ? sameFailure
+              : !sameFailure ||
+                !thread.limitRecovery?.autoResume ||
+                (thread.limitRecovery.requestId ?? null) !== expectedRequestId
           )
             return;
-          const command = { type: "thread.metadata.update", ...input } as const;
+          const command = {
+            type: "thread.metadata.update",
+            ...update,
+            limitRecovery:
+              expectedRequestId === undefined
+                ? update.limitRecovery
+                : { ...update.limitRecovery, snooze: thread.limitRecovery?.snooze ?? false },
+          } as const;
           // A Stop that reached the run before its limit failure landed had nothing to disarm.
           const stopped = yield* stopReachedRun(command, input.threadId, input.limitRecovery.runId);
           yield* dispatchWithReceiptEffect(

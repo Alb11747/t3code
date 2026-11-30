@@ -240,6 +240,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       input.compactBeforeCacheExpires === undefined &&
       input.compactAfterIdle === undefined &&
       input.autoCompactLimit === undefined &&
+      input.planUsageOnly === undefined &&
       input.paced === undefined &&
       input.account === undefined,
     McpToolAccess.reads((input) =>
@@ -269,6 +270,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             : (thread.compactBeforeCacheExpires ?? null),
           compactAfterIdle: thread.compactAfterIdle ?? null,
           autoCompactLimit: thread.autoCompactLimit ?? null,
+          planUsageOnly: thread.planUsageOnly ?? false,
           paced: pacedChoiceOf(thread.paced),
           ...(accounts === null
             ? {}
@@ -361,6 +363,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           input.compactBeforeCacheExpires !== undefined ||
           input.compactAfterIdle !== undefined ||
           input.autoCompactLimit !== undefined ||
+          input.planUsageOnly !== undefined ||
           input.paced !== undefined
         ) {
           const result = yield* threads
@@ -377,6 +380,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               ...(input.autoCompactLimit === undefined
                 ? {}
                 : { autoCompactLimit: input.autoCompactLimit }),
+              ...(input.planUsageOnly === undefined ? {} : { planUsageOnly: input.planUsageOnly }),
               ...(input.paced === undefined ? {} : { paced: pacedFromChoice(input.paced) }),
             })
             .pipe(Effect.mapError(dispatchFailure));

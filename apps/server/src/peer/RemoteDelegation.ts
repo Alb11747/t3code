@@ -386,6 +386,7 @@ const make = Effect.gen(function* () {
         });
       }
       if (target.account) yield* forwarding.requireLaunchAccount(scope, target.environmentId);
+      if (target.planUsageOnly) yield* forwarding.requirePlanUsageOnly(scope, target.environmentId);
       // One key for the launch there and the record here, so a retry finds both.
       // Both are scoped to the provider session, as every key a caller passes is:
       // the forwarder scopes the launch's, and the record's names it.
@@ -406,6 +407,7 @@ const make = Effect.gen(function* () {
           ...(target.autoCompactLimit === undefined
             ? {}
             : { autoCompactLimit: target.autoCompactLimit }),
+          ...(target.planUsageOnly === undefined ? {} : { planUsageOnly: target.planUsageOnly }),
           ...(target.paced === undefined ? {} : { paced: target.paced }),
           ...(runtimeMode === undefined ? {} : { runtimeMode }),
           ...(interactionMode === undefined ? {} : { interactionMode }),

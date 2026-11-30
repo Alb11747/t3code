@@ -46,6 +46,8 @@ import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import { threadEnvironment } from "../state/threads";
 import { threadTriagePermitted, useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope } from "../state/session";
+import { environmentPresentations } from "../state/presentation";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
   readEnvironmentServerConfigLoaded,
   readEnvironmentSupportsAutoSettleOptOut,
@@ -150,6 +152,10 @@ export function useThreadActionMenu(input: {
     if (!thread) return null;
     const now = new Date();
     const configLoaded = readEnvironmentServerConfigLoaded(threadRef.environmentId);
+    const providerDriver = appAtomRegistry
+      .get(environmentPresentations.providersByEnvironmentAtom)
+      .get(threadRef.environmentId)
+      ?.find((provider) => provider.instanceId === thread.providerInstanceId)?.driver;
     const supports = {
       settlement: configLoaded,
       autoSettleOptOut: readEnvironmentSupportsAutoSettleOptOut(threadRef.environmentId),
@@ -176,6 +182,10 @@ export function useThreadActionMenu(input: {
       compactBeforeCacheExpires: thread.compactBeforeCacheExpires,
       compactOnce: thread.compactOnce,
       paced: thread.paced,
+      planUsageOnly:
+        providerDriver === "codex" || providerDriver === "claudeAgent"
+          ? thread.planUsageOnly
+          : undefined,
       isSnoozed,
       canSnoozeNow,
       usageResetSnoozeOptions: usageResetOptions,
@@ -306,6 +316,14 @@ export function useThreadActionMenu(input: {
                 threadId: threadRef.threadId,
                 compactBeforeCacheExpires: compactBeforeCacheExpiresChoice(action),
               },
+            }),
+          );
+          return;
+        case "plan-usage-only":
+          await reportFailure(m(msg("Failed to update plan usage")), () =>
+            updateThreadMetadata({
+              environmentId: threadRef.environmentId,
+              input: { threadId: threadRef.threadId, planUsageOnly: !thread.planUsageOnly },
             }),
           );
           return;
