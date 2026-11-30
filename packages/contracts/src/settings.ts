@@ -1665,7 +1665,12 @@ export const ServerSettings = Schema.Struct({
     mode: AgentFeedbackMode.pipe(Schema.withDecodingDefaultKey(Effect.succeed("off" as const))),
   }).pipe(Schema.withDecodingDefault(Effect.succeed({ mode: "off" as const }))),
   enableProviderUpdateChecks: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  claudeIdleCloseMinutes: PositiveInt.pipe(Schema.withDecodingDefault(Effect.succeed(60))),
+  claudeIdleCloseMinutes: Schema.Int.check(Schema.isGreaterThanOrEqualTo(2)).pipe(
+    Schema.withDecodingDefault(Effect.succeed(60)),
+  ),
+  claudeIdleCloseMemoryThresholdPercent: Schema.Int.check(
+    Schema.isBetween({ minimum: 0, maximum: 100 }),
+  ).pipe(Schema.withDecodingDefault(Effect.succeed(15))),
   continueThreadsAfterServerUpdate: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(true)),
   ),

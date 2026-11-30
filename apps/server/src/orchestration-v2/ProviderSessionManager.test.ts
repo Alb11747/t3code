@@ -7,6 +7,7 @@ import { assert, it } from "@effect/vitest";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
+  CALM_HOST_PRESSURE,
   EnvironmentId,
   MessageId,
   type ModelSelection,
@@ -53,6 +54,7 @@ import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { HostResources } from "../resourceTelemetry/HostResources.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   CodexProviderCapabilitiesV2,
@@ -707,6 +709,7 @@ function layerTest(input: {
   readonly eventStreamsEnded?: Queue.Queue<ProviderSessionId>;
   readonly releaseRecorded?: Deferred.Deferred<void>;
   readonly serverSettingsLayer?: ReturnType<typeof ServerSettings.layerTest>;
+  readonly hostResourcesLayer?: Layer.Layer<HostResources>;
   readonly projectServiceLayer?: Layer.Layer<ProjectService.ProjectService>;
   /** Registers a second fake adapter under this instance, sharing the same state. */
   readonly secondInstanceId?: ProviderInstanceId;
@@ -822,6 +825,7 @@ function layerTest(input: {
           layerTestStores,
           input.installationGateLayer ?? ProviderInstallationGate.layer,
           ...(input.serverSettingsLayer === undefined ? [] : [input.serverSettingsLayer]),
+          ...(input.hostResourcesLayer === undefined ? [] : [input.hostResourcesLayer]),
           ...(input.projectServiceLayer === undefined ? [] : [input.projectServiceLayer]),
         ),
       ),
@@ -2373,6 +2377,81 @@ it.effect.each([
             capabilities,
             driver: ProviderDriverKind.make(driver),
             serverSettingsLayer: ServerSettings.layerTest(settings),
+          }),
+        ),
+      );
+    }),
+);
+
+it.effect(
+  "releases the least recently used Claude session under memory pressure after two idle minutes",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const availableMemoryBytes = yield* Ref.make(18);
+      const hostResourcesLayer = Layer.succeed(HostResources, {
+        read: Ref.get(availableMemoryBytes).pipe(
+          Effect.map((availableMemoryBytes) => ({
+            availableMemoryBytes,
+            totalMemoryBytes: 100,
+            sampledAt: 0,
+            cpuUtilization: null,
+            cpuCount: 1,
+          })),
+        ),
+        pressure: Stream.empty,
+        readPressure: Effect.succeed(CALM_HOST_PRESSURE),
+      });
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const openSession = Effect.fnUntraced(function* (name: string) {
+          const threadId = ThreadId.make(name);
+          const providerSessionId = yield* idAllocator.allocate.providerSession({
+            providerInstanceId: modelSelection.instanceId,
+            threadId,
+          });
+          yield* eventSink.write({
+            events: [
+              yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+            ],
+          });
+          yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+          return providerSessionId;
+        });
+
+        const boundary = yield* openSession("memory-pressure-floor");
+        yield* TestClock.adjust(119_999);
+        assert.isTrue(yield* manager.isLive(boundary));
+        yield* TestClock.adjust(1);
+        assert.isFalse(yield* manager.isLive(boundary));
+
+        yield* Ref.set(availableMemoryBytes, 30);
+        const recent = yield* openSession("memory-pressure-recent");
+        yield* TestClock.adjust("15 seconds");
+        const oldest = yield* openSession("memory-pressure-oldest");
+        yield* TestClock.adjust("15 seconds");
+        assert.isTrue(Option.isSome(yield* manager.get(recent)));
+        yield* TestClock.adjust("2 minutes");
+
+        yield* Ref.set(availableMemoryBytes, 18);
+        yield* TestClock.adjust("15 seconds");
+        assert.isFalse(yield* manager.isLive(oldest));
+        assert.isTrue(yield* manager.isLive(recent));
+
+        yield* Ref.set(availableMemoryBytes, 30);
+        yield* TestClock.adjust("15 seconds");
+        assert.isTrue(yield* manager.isLive(recent));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            driver: ProviderDriverKind.make("claudeAgent"),
+            hostResourcesLayer,
+            serverSettingsLayer: ServerSettings.layerTest({
+              claudeIdleCloseMemoryThresholdPercent: 20,
+            }),
           }),
         ),
       );

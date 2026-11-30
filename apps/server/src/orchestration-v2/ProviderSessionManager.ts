@@ -75,6 +75,7 @@ import {
 } from "../mcp/mcpEnvironmentReferences.ts";
 import { readLoginShellVariables } from "../os-jank.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { HostResources } from "../resourceTelemetry/HostResources.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -98,6 +99,7 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
+const CLAUDE_MIN_IDLE_NANOS = 120_000_000_000n;
 // Without native resume, a released session comes back as a summary of the thread, so it stays longer.
 const NO_NATIVE_RESUME_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
@@ -366,6 +368,7 @@ interface LiveSessionEntry {
   readonly requestEventPermit: Semaphore.Semaphore;
   readonly scope: Scope.Closeable;
   readonly idleGeneration: number;
+  readonly idleSinceNanos: bigint | null;
   readonly busyTurns: ReadonlySet<string>;
   readonly idleFiber: Fiber.Fiber<void, never> | null;
   readonly pinnedSinceMs: number | null;
@@ -378,6 +381,14 @@ interface IdleThreadUnload {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly generation: number;
   readonly fiber: Fiber.Fiber<void, never> | null;
+}
+
+interface IdleReleaseMemoryPressure {
+  readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
+  readonly idleSinceNanos: bigint;
+  readonly idleForMs: number;
+  readonly availableMemoryBytes: number;
+  readonly totalMemoryBytes: number;
 }
 
 type ProviderSessionEventSignal =
@@ -506,6 +517,7 @@ export const layerWithOptions = (
       const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
       /** Unreadable settings must preserve explicit browser-access opt-outs. */
       const serverSettings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
+      const hostResources = yield* Effect.serviceOption(HostResources);
       const projectService = yield* Effect.serviceOption(ProjectService.ProjectService);
       const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
       const withEnvironmentReferences = Effect.fn(
@@ -677,12 +689,10 @@ export const layerWithOptions = (
               ? DEFAULT_IDLE_TIMEOUT_MS
               : NO_NATIVE_RESUME_IDLE_TIMEOUT_MS),
         );
-      const defaultClaudeIdleCloseMinutes = DEFAULT_SERVER_SETTINGS.claudeIdleCloseMinutes;
-      const claudeIdleCloseMinutes = Option.isNone(serverSettings)
-        ? Effect.succeed(defaultClaudeIdleCloseMinutes)
+      const currentSettings = Option.isNone(serverSettings)
+        ? Effect.succeed(DEFAULT_SERVER_SETTINGS)
         : serverSettings.value.getSettings.pipe(
-            Effect.map((settings) => settings.claudeIdleCloseMinutes),
-            Effect.orElseSucceed(() => defaultClaudeIdleCloseMinutes),
+            Effect.orElseSucceed(() => DEFAULT_SERVER_SETTINGS),
           );
       const maxIdlePinMs = Math.max(0, options.maxIdlePinMs ?? DEFAULT_MAX_IDLE_PIN_MS);
       interface PreparedMcpCredential {
@@ -1554,6 +1564,7 @@ export const layerWithOptions = (
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
           readonly onlyIfIdleGeneration?: number;
+          readonly memoryPressure?: IdleReleaseMemoryPressure;
           readonly keepIfBusyOtherThan?: OwnBusyTurns;
           readonly keepIf?: Effect.Effect<boolean>;
         }): Effect.fn.Return<readonly [Option.Option<LiveSessionEntry>, DateTime.Utc]> {
@@ -1573,6 +1584,13 @@ export const layerWithOptions = (
                   input.onlyIfIdleGeneration !== undefined &&
                   (existing.busyTurns.size > 0 ||
                     existing.idleGeneration !== input.onlyIfIdleGeneration)
+                ) {
+                  return ["kept", current] as const;
+                }
+                if (
+                  input.memoryPressure !== undefined &&
+                  (existing.runtime !== input.memoryPressure.runtime ||
+                    existing.idleSinceNanos !== input.memoryPressure.idleSinceNanos)
                 ) {
                   return ["kept", current] as const;
                 }
@@ -1655,6 +1673,7 @@ export const layerWithOptions = (
         readonly detachedThreadId?: ThreadId;
         readonly cancelIdleFiber?: boolean;
         readonly onlyIfIdleGeneration?: number;
+        readonly memoryPressure?: IdleReleaseMemoryPressure;
         readonly keepIfBusyOtherThan?: OwnBusyTurns;
         readonly keepIf?: Effect.Effect<boolean>;
         readonly gracefulSubscribers?: boolean;
@@ -1667,6 +1686,20 @@ export const layerWithOptions = (
               onNone: () => Effect.void,
               onSome: (entry) =>
                 Effect.gen(function* () {
+                  if (input.memoryPressure !== undefined) {
+                    const { idleForMs, availableMemoryBytes, totalMemoryBytes } =
+                      input.memoryPressure;
+                    yield* Effect.logInfo(
+                      "orchestration-v2.driver-session.idle-release-memory-pressure",
+                      {
+                        providerSessionId: input.providerSessionId,
+                        threadIds: [...entry.attachedThreadIds],
+                        idleForMs,
+                        availableMemoryBytes,
+                        totalMemoryBytes,
+                      },
+                    );
+                  }
                   const detachedThread =
                     input.detachedThreadId === undefined
                       ? {}
@@ -1781,6 +1814,7 @@ export const layerWithOptions = (
         function* (input: {
           readonly providerSessionId: ProviderSessionId;
           readonly generation: number;
+          readonly memoryPressure?: IdleReleaseMemoryPressure;
         }): Effect.fn.Return<void> {
           const current = yield* Ref.get(sessions);
           const key = sessionKey(input.providerSessionId);
@@ -1788,7 +1822,10 @@ export const layerWithOptions = (
           if (
             entry === undefined ||
             entry.busyTurns.size > 0 ||
-            entry.idleGeneration !== input.generation
+            entry.idleGeneration !== input.generation ||
+            (input.memoryPressure !== undefined &&
+              (entry.runtime !== input.memoryPressure.runtime ||
+                entry.idleSinceNanos !== input.memoryPressure.idleSinceNanos))
           ) {
             return;
           }
@@ -1798,7 +1835,7 @@ export const layerWithOptions = (
             (probedRuntime.hasPendingBackgroundWork === undefined
               ? false
               : yield* probedRuntime.hasPendingBackgroundWork.pipe(
-                  Effect.catchCause(() => Effect.succeed(false)),
+                  Effect.catchCause(() => Effect.succeed(input.memoryPressure !== undefined)),
                 )) ||
             // Closing now would skip the archive of a child whose parent has not taken its result.
             Option.isSome(
@@ -1809,6 +1846,7 @@ export const layerWithOptions = (
               ),
             );
           if (hasPendingWork) {
+            if (input.memoryPressure !== undefined) return;
             const now = yield* Clock.currentTimeMillis;
             const pinnedSinceMs = entry.pinnedSinceMs ?? now;
             if (now - pinnedSinceMs < maxIdlePinMs) {
@@ -1859,8 +1897,9 @@ export const layerWithOptions = (
           yield* releaseEntry({
             providerSessionId: input.providerSessionId,
             reason: "idle_timeout",
-            cancelIdleFiber: false,
+            cancelIdleFiber: input.memoryPressure !== undefined,
             onlyIfIdleGeneration: input.generation,
+            ...(input.memoryPressure === undefined ? {} : { memoryPressure: input.memoryPressure }),
           }).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("orchestration-v2.driver-session.idle-release-failed", {
@@ -1904,11 +1943,14 @@ export const layerWithOptions = (
 
         yield* cancelIdleFiber(entry.idleFiber);
         const generation = entry.idleGeneration + 1;
+        const idleSinceNanos = yield* Clock.monotonicTimeNanos;
         // Pending background work still rechecks on the provider's usual cadence.
         const idleDelay =
           entry.runtime.driver === "claudeAgent" && options.idleTimeoutMs === undefined
-            ? claudeIdleCloseMinutes.pipe(
-                Effect.flatMap((minutes) => Effect.sleep(Duration.minutes(minutes))),
+            ? currentSettings.pipe(
+                Effect.flatMap((settings) =>
+                  Effect.sleep(Duration.minutes(settings.claudeIdleCloseMinutes)),
+                ),
               )
             : Effect.sleep(Duration.millis(idleTimeoutFor(entry.runtime)));
         const idleFiber = yield* idleDelay.pipe(
@@ -1917,13 +1959,14 @@ export const layerWithOptions = (
         );
         yield* Ref.update(sessions, (latest) => {
           const latestEntry = latest.get(key);
-          if (latestEntry === undefined || latestEntry.busyTurns.size > 0) {
+          if (latestEntry?.runtime !== entry.runtime || latestEntry.busyTurns.size > 0) {
             return latest;
           }
           const updated = new Map(latest);
           updated.set(key, {
             ...latestEntry,
             idleGeneration: generation,
+            idleSinceNanos,
             idleFiber,
             ...(activityOptions?.providerActivity === true ? { pinnedSinceMs: null } : {}),
           });
@@ -2176,6 +2219,7 @@ export const layerWithOptions = (
                 ...entry,
                 busyTurns: new Set(entry.busyTurns).add(turnKey),
                 idleFiber: null,
+                idleSinceNanos: null,
                 pinnedSinceMs: null,
               });
               return [{ idleFiber: entry.idleFiber }, updated] as const;
@@ -3468,6 +3512,59 @@ export const layerWithOptions = (
         ),
       );
 
+      if (Option.isSome(hostResources)) {
+        const readHostResources = hostResources.value.read;
+        const releaseUnderMemoryPressure = Effect.gen(function* () {
+          const now = yield* Clock.monotonicTimeNanos;
+          const candidates = Array.from((yield* Ref.get(sessions)).values()).flatMap((entry) => {
+            if (
+              entry.runtime.driver !== "claudeAgent" ||
+              entry.busyTurns.size > 0 ||
+              entry.idleSinceNanos === null ||
+              now - entry.idleSinceNanos < CLAUDE_MIN_IDLE_NANOS
+            ) {
+              return [];
+            }
+            return [{ entry, idleSinceNanos: entry.idleSinceNanos }];
+          });
+          if (candidates.length === 0) return;
+
+          const { claudeIdleCloseMemoryThresholdPercent: threshold } = yield* currentSettings;
+          if (threshold === 0) return;
+          const { availableMemoryBytes, totalMemoryBytes } = yield* readHostResources;
+          if (
+            totalMemoryBytes <= 0 ||
+            (availableMemoryBytes / totalMemoryBytes) * 100 >= threshold
+          ) {
+            return;
+          }
+          // Release at most one per sample so the next reading accounts for the memory it freed.
+          candidates.sort((a, b) => Number(a.idleSinceNanos - b.idleSinceNanos));
+          for (const { entry, idleSinceNanos } of candidates) {
+            const { runtime, idleGeneration } = entry;
+            const { providerSessionId } = runtime;
+            yield* releaseIfStillIdle({
+              providerSessionId,
+              generation: idleGeneration,
+              memoryPressure: {
+                runtime,
+                idleSinceNanos,
+                idleForMs: Number((now - idleSinceNanos) / 1_000_000n),
+                availableMemoryBytes,
+                totalMemoryBytes,
+              },
+            });
+            const remaining = yield* Ref.get(sessions);
+            if (remaining.get(sessionKey(providerSessionId))?.runtime !== runtime) break;
+          }
+        });
+        yield* Effect.sleep("15 seconds").pipe(
+          Effect.andThen(releaseUnderMemoryPressure),
+          Effect.forever,
+          Effect.forkIn(layerScope),
+        );
+      }
+
       return ProviderSessionManagerV2.of({
         shutdown,
         open: (input) =>
@@ -3614,6 +3711,7 @@ export const layerWithOptions = (
                 requestEventPermit: yield* Semaphore.make(1),
                 scope: sessionScope,
                 idleGeneration: 0,
+                idleSinceNanos: null,
                 busyTurns: new Set(),
                 idleFiber: null,
                 pinnedSinceMs: null,
