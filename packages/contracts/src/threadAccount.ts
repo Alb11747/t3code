@@ -1,6 +1,6 @@
 import * as Schema from "effect/Schema";
 
-import { IsoDateTime, ThreadId } from "./baseSchemas.ts";
+import { IsoDateTime, NonNegativeInt, ThreadId } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 import {
@@ -307,7 +307,11 @@ export const AccountUsageSummary = Schema.Struct({
 });
 export type AccountUsageSummary = typeof AccountUsageSummary.Type;
 
-export const ThreadAccountUsageInput = Schema.Struct({ threadId: Schema.optional(ThreadId) });
+export const ThreadAccountUsageInput = Schema.Struct({
+  threadId: Schema.optional(ThreadId),
+  sourceId: Schema.optional(UsageLimitSourceId),
+  detail: Schema.optional(Schema.Boolean),
+});
 export type ThreadAccountUsageInput = typeof ThreadAccountUsageInput.Type;
 
 /**
@@ -341,8 +345,18 @@ export const ThreadAccountUsage = Schema.Struct({
       accounts: Schema.Array(AccountUsageSummary),
       /** Fork: an HTTP quota source's readings, which it keeps apart from `accounts`. */
       quotaAccounts: Schema.optional(Schema.Array(HttpQuotaUsageSummary)),
-      /** Null when the hub has no quota router to read. */
-      routing: routingNaming(AccountName),
+      /** Present on detailed reads. Null when the hub has no quota router to read. */
+      routing: Schema.optional(routingNaming(AccountName)),
+      routingCounts: Schema.optional(
+        Schema.Struct({
+          steers: NonNegativeInt,
+          pins: NonNegativeInt,
+          held: NonNegativeInt,
+          margins: NonNegativeInt,
+          ends: NonNegativeInt,
+          pace: NonNegativeInt,
+        }),
+      ),
     }),
   ),
   thread: Schema.optional(

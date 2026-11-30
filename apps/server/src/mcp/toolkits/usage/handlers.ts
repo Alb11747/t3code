@@ -25,11 +25,15 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           yield* readCaller();
           const scope = yield* McpInvocationContext.McpInvocationContext;
+          const options = {
+            ...(input.detail === undefined ? {} : { detail: input.detail }),
+            ...(input.sourceId === undefined ? {} : { sourceId: input.sourceId }),
+          };
           if (input.threadId === undefined && scope.thread === undefined) {
-            return yield* accounts.usage({});
+            return yield* accounts.usage(options);
           }
           const { projection } = yield* readThread(input.threadId);
-          return yield* accounts.usage({ threadId: projection.thread.id });
+          return yield* accounts.usage({ ...options, threadId: projection.thread.id });
         }),
       ),
       McpToolAccess.either(

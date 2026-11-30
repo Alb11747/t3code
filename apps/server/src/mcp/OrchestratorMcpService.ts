@@ -1047,9 +1047,9 @@ function threadStall(
   shell: Pick<OrchestrationV2ThreadShell, "keepWarmHold">,
 ): Pick<OrchestratorMcpThreadListItem, "stalled" | "accountHold"> {
   const hold = shell.keepWarmHold;
-  if (hold?.kind === "pin") {
+  if (!hold) return {};
+  if (hold.kind === "pin") {
     return {
-      stalled: null,
       accountHold: {
         ...(hold.reason === undefined ? {} : { reason: hold.reason }),
         ...(hold.account === undefined ? {} : { account: hold.account }),
@@ -1058,9 +1058,7 @@ function threadStall(
       },
     };
   }
-  return {
-    stalled: hold ? { kind: "keep_warm", resetAt: hold.resetAt, releaseAt: hold.releaseAt } : null,
-  };
+  return { stalled: { kind: "keep_warm", resetAt: hold.resetAt, releaseAt: hold.releaseAt } };
 }
 
 // Fork: a paced thread's windows and the time its held Codex turn may start.
@@ -1265,6 +1263,7 @@ function threadDetail(
     archived: projection.thread.archivedAt !== null,
     ...threadSettlement(projection.thread),
     ...threadSnooze(shell, nowMs),
+    stalled: null,
     ...threadStall(shell),
     ...threadPaced(shell, nowMs),
     ...accountOf(projection.thread, account, nowMs),

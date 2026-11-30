@@ -1140,6 +1140,32 @@ describe("ThreadAccountService agent controls", () => {
 });
 
 describe("ThreadAccountService.usage", () => {
+  it.effect("summarizes routing by default and expands a selected source on request", () =>
+    Effect.gen(function* () {
+      const service = yield* ThreadAccountService.make;
+      const sourceId = UsageLimitSourceId.make("hub");
+      const compact = yield* service.usage({});
+      const detailed = yield* service.usage({ detail: true, sourceId });
+      expect(compact.hubs.map((hub) => hub.sourceId)).toEqual(["hub", "codex-hub"]);
+      const hub = compact.hubs.find((hub) => hub.sourceId === sourceId);
+      expect(hub?.routingCounts).toMatchObject({ steers: 1, pins: 1 });
+      expect(hub).not.toHaveProperty("routing");
+      expect(detailed.hubs).toHaveLength(1);
+      expect(detailed.hubs[0]?.routing?.pins).toMatchObject([{ active: true }]);
+      expect(detailed.hubs[0]).not.toHaveProperty("routingCounts");
+    }).pipe(
+      Effect.provide(
+        testLayer({
+          separateCodexHub: true,
+          control: {
+            pins: [{ session: "external-session", account: OWNER }],
+            steers: [{ provider: "claude", account: OWNER }],
+          },
+        }),
+      ),
+    ),
+  );
+
   it.effect("shows an HTTP quota source's readings with their age", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW);

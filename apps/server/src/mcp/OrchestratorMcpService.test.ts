@@ -7094,12 +7094,11 @@ describe("OrchestratorMcpService thread list", () => {
           ["thread:b-snoozed", "project:b"],
         ],
       );
-      // A keep-warm hold is reported without the account it names; a pin hold beside `stalled`,
-      // which linked environments on older versions decode as keep-warm only.
+      // A keep-warm hold omits its account; a pin hold appears only as `accountHold`.
       assert.deepStrictEqual(
         listed.threads.map((thread) => [thread.stalled, thread.accountHold]),
         [
-          [null, { account: "spare@example.com", resetAt: null, releaseAt: stall.releaseAt }],
+          [undefined, { account: "spare@example.com", resetAt: null, releaseAt: stall.releaseAt }],
           [{ kind: "keep_warm", ...stall }, undefined],
         ],
       );

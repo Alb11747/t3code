@@ -1340,8 +1340,8 @@ export const make = Effect.gen(function* () {
         : [],
     );
     const now = yield* Clock.currentTimeMillis;
-    const hubs = yield* Effect.forEach(
-      snapshots,
+    const hubs: ThreadAccountUsage["hubs"] = yield* Effect.forEach(
+      snapshots.filter((source) => input.sourceId === undefined || source.id === input.sourceId),
       (source) =>
         routing({ sourceId: source.id }).pipe(
           // Stock hubs have no quota router to read.
@@ -1371,7 +1371,18 @@ export const make = Effect.gen(function* () {
                     ),
                   }
                 : {}),
-              routing: routes && namedRouting(routes, namer(accounts)),
+              ...(input.detail
+                ? { routing: routes && namedRouting(routes, namer(accounts)) }
+                : routes && {
+                    routingCounts: {
+                      steers: routes.steers.length,
+                      pins: routes.pins.length,
+                      held: routes.held?.length ?? 0,
+                      margins: routes.margins?.length ?? 0,
+                      ends: routes.ends?.length ?? 0,
+                      pace: routes.pace?.length ?? 0,
+                    },
+                  }),
             };
           }),
         ),
