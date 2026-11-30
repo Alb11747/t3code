@@ -34,4 +34,19 @@ describe("keepWarmStallBannerItem", () => {
     expect(item.description).toContain("is kept for long-running threads");
     expect(`${item.title} ${item.description}`).not.toContain("set to wait");
   });
+
+  // Router pacing holds a thread on an account with quota left, until it is back on pace.
+  it("says a paced hold waits for the account's pace, not its reset", () => {
+    const item = bannerItem({ ...pinHold, paced: true });
+    expect(item.title).toBe("Paced on work@example.com");
+    expect(item.description).toContain("is ahead of its usage pace");
+    expect(`${item.title} ${item.description}`).not.toContain("set to wait");
+  });
+
+  it("says a paced keep-warm stall is ahead of pace, not nearly out", () => {
+    const { kind: _kind, ...stall } = pinHold;
+    const item = bannerItem({ ...stall, paced: true, window: "7d" });
+    expect(item.description).toContain("is ahead of its usage pace");
+    expect(item.description).not.toContain("nearly out");
+  });
 });

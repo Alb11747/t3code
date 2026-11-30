@@ -13597,5 +13597,10 @@
   "740142518da43a6c": "När komprimeringen görs först används den aktiva cachen, så det nya kontot sparar bara sammanfattningen.",
   "b516a7e7c61d4421": "Komprimera först",
   "40507d6afe770146": "Byt nu",
-  "0d7aea5c58d9b074": "Auto: {pro} (Max {max})"
+  "0d7aea5c58d9b074": "Auto: {pro} (Max {max})",
+  "d83c97dd76c926e7": "Takten begränsas på {account}",
+  "9449ceb529a25bd8": "{account} ligger före sin användningstakt, så den här tråden väntar tills den är tillbaka i takt {resetAt}. Kontrollerar igen {releaseAt}.",
+  "5706ada4a79bbba0": "{account} ligger före sin användningstakt till {resetAt}. Förfrågningar körs som vanligt fram till dess.",
+  "f72f7a2107043e0f": "{account} ligger före sin användningstakt till {resetAt}. Nästa förfrågan {releaseAt}.",
+  "477b52dfab3d0d7c": "Hålls tillbaka medan {account} ligger före sin användningstakt."
 }

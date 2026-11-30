@@ -1052,13 +1052,21 @@ function threadStall(
     return {
       accountHold: {
         ...(hold.reason === undefined ? {} : { reason: hold.reason }),
+        ...(hold.paced ? { aheadOfPace: true as const } : {}),
         ...(hold.account === undefined ? {} : { account: hold.account }),
         resetAt: hold.resetUnknown ? null : hold.resetAt,
         releaseAt: hold.releaseAt,
       },
     };
   }
-  return { stalled: { kind: "keep_warm", resetAt: hold.resetAt, releaseAt: hold.releaseAt } };
+  return {
+    stalled: {
+      kind: "keep_warm",
+      ...(hold.paced ? { aheadOfPace: true as const } : {}),
+      resetAt: hold.resetAt,
+      releaseAt: hold.releaseAt,
+    },
+  };
 }
 
 // Fork: a paced thread's windows and the time its held Codex turn may start.

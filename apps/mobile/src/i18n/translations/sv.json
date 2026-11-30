@@ -5991,5 +5991,8 @@
   "4dc2d08ee71e7955": "Vänta medan veckofönstret ligger före schemat.",
   "a4e7ce3a06de7d8d": "Vänta medan något av användningsfönstren ligger före schemat.",
   "d75dfd464a324ddd": "Taktad",
-  "200a2635dde8793c": "Står stilla"
+  "200a2635dde8793c": "Står stilla",
+  "92fa408b8bd25f50": "{account} ligger före sin användningstakt, så den här tråden väntar tills den är tillbaka i takt {resetAt}. Kontrollerar igen {releaseAt}.",
+  "15145567ed96cf3f": "Förfrågningar hålls inte längre tillbaka för att hålla Claudes cache varm. {account} ligger före sin användningstakt till {resetAt}. Förfrågningar körs som vanligt fram till dess.",
+  "ab4bd9731d237c56": "Förfrågningar hålls tillbaka för att hålla Claudes cache varm. {account} ligger före sin användningstakt till {resetAt}. Nästa förfrågan körs {releaseAt}."
 }

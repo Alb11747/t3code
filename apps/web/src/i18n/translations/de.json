@@ -13590,5 +13590,10 @@
   "740142518da43a6c": "Die Komprimierung nutzt den noch aktiven Cache, sodass das neue Konto nur die Zusammenfassung speichert.",
   "b516a7e7c61d4421": "Zuerst komprimieren",
   "40507d6afe770146": "Jetzt wechseln",
-  "0d7aea5c58d9b074": "Auto: {pro} (Max {max})"
+  "0d7aea5c58d9b074": "Auto: {pro} (Max {max})",
+  "d83c97dd76c926e7": "Gedrosselt auf {account}",
+  "9449ceb529a25bd8": "{account} liegt über seinem Nutzungstempo, daher wartet dieser Thread, bis es {resetAt} wieder im Plan liegt. Erneute Prüfung {releaseAt}.",
+  "5706ada4a79bbba0": "{account} liegt bis {resetAt} über seinem Nutzungstempo. Bis dahin laufen Anfragen normal.",
+  "f72f7a2107043e0f": "{account} liegt bis {resetAt} über seinem Nutzungstempo. Nächste Anfrage {releaseAt}.",
+  "477b52dfab3d0d7c": "Angehalten, solange {account} über seinem Nutzungstempo liegt."
 }

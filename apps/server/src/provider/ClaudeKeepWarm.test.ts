@@ -216,7 +216,7 @@ it.effect("keeps the weekly window of a paced session's keep-warm hold", () => {
     const paced = fakeSession("root", 1);
     yield* keepWarm.register(paced.session);
     yield* TestClock.adjust("30 seconds");
-    assert.deepEqual(paced.shown, [{ ...hold, window: "7d" }]);
+    assert.deepEqual(paced.shown, [{ ...hold, paced: true, window: "7d" }]);
     assert.include(ClaudeKeepWarm.describeKeepWarmHold({ ...hold, window: "7d" }), "weekly limit");
   }).pipe(Effect.provide(layer), Effect.scoped);
 });
@@ -244,7 +244,7 @@ it.effect("shows a paced session's pin hold as a keep-warm stall", () => {
     const paced = fakeSession("root", 1);
     yield* keepWarm.register(paced.session);
     yield* TestClock.adjust("30 seconds");
-    assert.deepEqual(paced.shown, [{ ...hold, window: "7d" }]);
+    assert.deepEqual(paced.shown, [{ ...hold, paced: true, window: "7d" }]);
   }).pipe(Effect.provide(layer), Effect.scoped);
 });
 
@@ -348,6 +348,79 @@ it.effect("shows a short-session cap hold on an unpinned thread as the cap, not 
     const notice = ClaudeKeepWarm.describeKeepWarmHold(shown);
     assert.include(notice, "short-session cap");
     assert.notInclude(notice, "set to wait");
+  }).pipe(Effect.provide(layer), Effect.scoped);
+});
+
+// Router 0.56.0 worker pacing held claude1 at 26% of its week (2026-11-30): T3 showed a wait
+// for the weekly reset six days out, on threads that were not set to wait for the account.
+it.effect("shows a worker pace hold as paced until the account is back on pace", () => {
+  const pacedUntil = "2026-11-04T02:29:13Z";
+  const { layer } = fixture({
+    status: 200,
+    body: {
+      plugin: { version: "0.56.1" },
+      held: [
+        {
+          session: "cold",
+          account: "account-d35f1b129b54c235",
+          since: "2026-11-03T13:00:00Z",
+          release_at: "2026-11-03T13:05:00Z",
+          window: "7d",
+          reset_at: "2026-11-09T09:00:00Z",
+          kind: "pin",
+          reason: "worker_pace",
+          root_request: true,
+          paced_until: pacedUntil,
+          cache: "cold",
+        },
+        {
+          session: "warm",
+          account: "account-d35f1b129b54c235",
+          since: "2026-11-03T13:00:00Z",
+          release_at: "2026-11-03T13:59:00Z",
+          window: "7d",
+          reset_at: "2026-11-09T09:00:00Z",
+          kind: "keep_warm",
+          reason: "worker_pace",
+          root_request: true,
+          paced_until: pacedUntil,
+          cache: "warm",
+        },
+      ],
+    },
+  });
+  return Effect.gen(function* () {
+    const keepWarm = yield* ClaudeKeepWarm.ClaudeKeepWarm;
+    const cold = fakeSession("cold", 1);
+    const warm = fakeSession("warm", 2);
+    yield* keepWarm.register(cold.session);
+    yield* keepWarm.register(warm.session);
+    yield* TestClock.adjust("30 seconds");
+    const wait = {
+      kind: "pin",
+      paced: true,
+      account: WARM,
+      releaseAt: "2026-11-03T13:05:00.000Z",
+      resetAt: "2026-11-04T02:29:13.000Z",
+      quotaWaitSince: "2026-11-03T13:00:00.000Z",
+      window: "7d",
+    } as const;
+    assert.deepEqual(cold.shown, [wait]);
+    const waiting = ClaudeKeepWarm.describeKeepWarmHold(wait);
+    assert.include(waiting, "ahead of its usage pace");
+    assert.notInclude(waiting, "set to wait");
+    const stall = {
+      paced: true,
+      account: WARM,
+      releaseAt: "2026-11-03T13:59:00.000Z",
+      resetAt: "2026-11-04T02:29:13.000Z",
+      quotaWaitSince: "2026-11-03T13:00:00.000Z",
+      window: "7d",
+    } as const;
+    assert.deepEqual(warm.shown, [stall]);
+    const stalling = ClaudeKeepWarm.describeKeepWarmHold(stall);
+    assert.include(stalling, "ahead of its usage pace");
+    assert.notInclude(stalling, "nearly out");
   }).pipe(Effect.provide(layer), Effect.scoped);
 });
 
@@ -582,13 +655,24 @@ it.effect.each([
   { action: "release", shortCap: true, error: "short-session cap" },
   { action: "compact", shortCap: true, error: "short-session cap" },
   { action: "pause", shortCap: true, paused: true },
+  // Pacing holds a thread that waits for the account; one that does not could already move.
+  {
+    action: "stop_waiting",
+    paced: true,
+    waits: true,
+    set: { account: WARM, stall: false, stallResumesAt: hold.resetAt },
+  },
+  { action: "stop_waiting", paced: true, error: "does not wait for it" },
+  { action: "release", paced: true, error: "does not wait for it" },
+  { action: "compact", paced: true, error: "ahead of its usage pace" },
+  { action: "pause", paced: true, paused: true },
   {
     action: "pause",
     shortCap: true,
     resetUnknown: true,
     error: "You can switch accounts.",
   },
-] as const)("maps $action on a pin hold (short cap: $shortCap)", (row) => {
+] as const)("maps $action on a pin hold (short cap: $shortCap, paced: $paced)", (row) => {
   const { requests, layer } = fixture({
     status: 200,
     body: {
@@ -599,6 +683,7 @@ it.effect.each([
           account: "account-d35f1b129b54c235",
           kind: "pin",
           ...("shortCap" in row ? { reason: "short_cap" } : {}),
+          ...("paced" in row ? { reason: "worker_pace", paced_until: hold.resetAt } : {}),
           release_at: hold.releaseAt,
           ...("resetUnknown" in row ? {} : { reset_at: hold.resetAt }),
         },
@@ -628,7 +713,21 @@ it.effect.each([
     Effect.provide(
       Layer.mergeAll(
         layer,
-        Layer.mock(Orchestrator.OrchestratorV2)({}),
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          getThreadRecords: () =>
+            Effect.succeed({
+              thread: {
+                accountChoice:
+                  "waits" in row
+                    ? {
+                        sourceId: UsageLimitSourceId.make("hub"),
+                        account: "account-d35f1b129b54c235",
+                        stall: true,
+                      }
+                    : null,
+              },
+            } as never),
+        }),
         Layer.succeed(ThreadAccountService.ThreadAccounts, {
           ...ThreadAccountService.ThreadAccounts.defaultValue(),
           set: (input) => Effect.sync(() => void sets.push(input)),

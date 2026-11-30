@@ -13590,5 +13590,10 @@
   "740142518da43a6c": "Le compactage préalable utilise le cache encore actif. Le nouveau compte enregistre donc seulement le résumé.",
   "b516a7e7c61d4421": "Compacter d’abord",
   "40507d6afe770146": "Changer maintenant",
-  "0d7aea5c58d9b074": "Auto : {pro} (Max {max})"
+  "0d7aea5c58d9b074": "Auto : {pro} (Max {max})",
+  "d83c97dd76c926e7": "Rythme limité sur {account}",
+  "9449ceb529a25bd8": "{account} est en avance sur son rythme d’utilisation : ce fil attend qu’il revienne à son rythme {resetAt}. Nouvelle vérification {releaseAt}.",
+  "5706ada4a79bbba0": "{account} est en avance sur son rythme d’utilisation jusqu’à {resetAt}. D’ici là, les requêtes s’exécutent normalement.",
+  "f72f7a2107043e0f": "{account} est en avance sur son rythme d’utilisation jusqu’à {resetAt}. Prochaine requête {releaseAt}.",
+  "477b52dfab3d0d7c": "En attente tant que {account} est en avance sur son rythme d’utilisation."
 }

@@ -441,6 +441,12 @@ export function describeKeepWarmHold(hold: ClaudeKeepWarmHold): string {
   if (hold.reason === "short_cap") {
     return `${hold.account ?? "This account"} reached its short-session cap, which keeps the rest of its 5-hour limit for long-running threads. Waiting until the cap allows this thread again.`;
   }
+  // The account has quota left; the router spreads it over the window, whatever the thread's pin.
+  if (hold.paced) {
+    return hold.kind === "pin"
+      ? `${hold.account ?? "This account"} is ahead of its usage pace, so this thread waits until it is back on pace.`
+      : `${hold.account ?? "This account"} is ahead of its usage pace. Holding requests until it is back on pace, sending one before the prompt cache expires.`;
+  }
   if (hold.kind === "pin") {
     return `Waiting for ${hold.account ?? "the chosen account"} to reset (this thread is set to wait for it).`;
   }
@@ -457,6 +463,7 @@ export function describeKeepWarmHoldEnd(
   const waited = formatWait(nowMs - startedAtMs);
   if (hold.reason === "short_cap")
     return `Waited ${waited} for ${hold.account ?? "the account"}'s short-session cap.`;
+  if (hold.paced) return `Paced for ${waited} on ${hold.account ?? "the account"}.`;
   if (hold.kind === "pin") return `Waited ${waited} for ${hold.account ?? "the chosen account"}.`;
   return `Held Claude's requests for ${waited} to keep the prompt cache warm.`;
 }

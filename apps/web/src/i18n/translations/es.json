@@ -13585,5 +13585,10 @@
   "740142518da43a6c": "Al compactar primero se usa la caché activa, por lo que la cuenta nueva solo guarda el resumen.",
   "b516a7e7c61d4421": "Compactar primero",
   "40507d6afe770146": "Cambiar ahora",
-  "0d7aea5c58d9b074": "Auto: {pro} (Max {max})"
+  "0d7aea5c58d9b074": "Auto: {pro} (Max {max})",
+  "d83c97dd76c926e7": "Ritmo limitado en {account}",
+  "9449ceb529a25bd8": "{account} va por delante de su ritmo de uso, así que este hilo espera hasta que vuelva a su ritmo {resetAt}. Vuelve a comprobarlo {releaseAt}.",
+  "5706ada4a79bbba0": "{account} va por delante de su ritmo de uso hasta {resetAt}. Hasta entonces, las solicitudes se ejecutan con normalidad.",
+  "f72f7a2107043e0f": "{account} va por delante de su ritmo de uso hasta {resetAt}. Próxima solicitud {releaseAt}.",
+  "477b52dfab3d0d7c": "En espera mientras {account} va por delante de su ritmo de uso."
 }

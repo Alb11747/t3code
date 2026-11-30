@@ -13590,5 +13590,10 @@
   "740142518da43a6c": "Compactar primeiro usa o cache ainda ativo, por isso a nova conta grava apenas o resumo.",
   "b516a7e7c61d4421": "Compactar primeiro",
   "40507d6afe770146": "Mudar agora",
-  "0d7aea5c58d9b074": "Automático: {pro} (Max {max})"
+  "0d7aea5c58d9b074": "Automático: {pro} (Max {max})",
+  "d83c97dd76c926e7": "Ritmo limitado em {account}",
+  "9449ceb529a25bd8": "{account} está acima do ritmo de uso, então esta conversa espera até voltar ao ritmo {resetAt}. Verifica de novo {releaseAt}.",
+  "5706ada4a79bbba0": "{account} está acima do ritmo de uso até {resetAt}. Até lá, as solicitações rodam normalmente.",
+  "f72f7a2107043e0f": "{account} está acima do ritmo de uso até {resetAt}. Próxima solicitação {releaseAt}.",
+  "477b52dfab3d0d7c": "Em espera enquanto {account} está acima do ritmo de uso."
 }

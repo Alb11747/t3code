@@ -15796,6 +15796,63 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  // At its hold limit the router returns a 503 that Claude retries; T3 called it a server error
+  // between the hold notices (2026-11-30).
+  it.effect("names a retry of a request the router held as part of the hold", () =>
+    Effect.gen(function* () {
+      const keepWarm = yield* ClaudeKeepWarm.ClaudeKeepWarm;
+      const sessions: ClaudeKeepWarm.ClaudeKeepWarmSession[] = [];
+      const harness = yield* makeWakeHarnessWithOptions({}).pipe(
+        Effect.provideService(ClaudeKeepWarm.ClaudeKeepWarm, {
+          ...keepWarm,
+          register: (session) => Effect.sync(() => void sessions.push(session)),
+        }),
+      );
+      const now = yield* DateTime.now;
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-claude-held-retry"),
+          text: "Continue.",
+          attachments: [],
+        }),
+      );
+      const session = sessions[0]!;
+      const turn = yield* session.turn;
+      assert.isNotNull(turn);
+      const releaseAt = DateTime.formatIso(DateTime.add(now, { minutes: 5 }));
+      yield* session.show(turn!, {
+        kind: "pin",
+        paced: true,
+        quotaWaitSince: DateTime.formatIso(now),
+        releaseAt,
+        resetAt: DateTime.formatIso(DateTime.add(now, { hours: 14 })),
+      });
+      yield* offerApiRetry(harness, "00000000-0000-4000-8000-000000000231");
+      const retry = harness.events.flatMap((event) =>
+        event.type === "turn_item.updated" &&
+        event.turnItem.type === "error" &&
+        event.turnItem.retry !== undefined
+          ? [event.turnItem]
+          : [],
+      )[0];
+      assert.include(retry?.failure.message, "quota router returned a request it held");
+      assert.equal(retry?.failure.code, "api_error_503");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("keeps a user Stop interrupted when the retry budget passes before it settles", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarness;

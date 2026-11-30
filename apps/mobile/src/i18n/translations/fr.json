@@ -5985,5 +5985,8 @@
   "4dc2d08ee71e7955": "Attendre tant que la fenêtre hebdomadaire dépasse le rythme.",
   "a4e7ce3a06de7d8d": "Attendre tant qu’une fenêtre d’utilisation dépasse le rythme.",
   "d75dfd464a324ddd": "Cadencé",
-  "200a2635dde8793c": "En attente de ressources"
+  "200a2635dde8793c": "En attente de ressources",
+  "92fa408b8bd25f50": "{account} est en avance sur son rythme d’utilisation : ce fil attend qu’il revienne à son rythme à {resetAt}. Nouvelle vérification à {releaseAt}.",
+  "15145567ed96cf3f": "Plus d’attente pour garder le cache de Claude actif. {account} est en avance sur son rythme d’utilisation jusqu’à {resetAt}. D’ici là, les requêtes s’exécutent normalement.",
+  "ab4bd9731d237c56": "En attente pour garder le cache de Claude actif. {account} est en avance sur son rythme d’utilisation jusqu’à {resetAt}. La prochaine requête s’exécute à {releaseAt}."
 }

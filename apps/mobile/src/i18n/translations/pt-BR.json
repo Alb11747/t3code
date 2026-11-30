@@ -5985,5 +5985,8 @@
   "4dc2d08ee71e7955": "Aguardar enquanto a janela semanal estiver acima do ritmo.",
   "a4e7ce3a06de7d8d": "Aguardar enquanto qualquer janela de uso estiver acima do ritmo.",
   "d75dfd464a324ddd": "Cadenciado",
-  "200a2635dde8793c": "Em espera"
+  "200a2635dde8793c": "Em espera",
+  "92fa408b8bd25f50": "{account} está acima do ritmo de uso, então esta conversa espera até voltar ao ritmo às {resetAt}. Verifica de novo às {releaseAt}.",
+  "15145567ed96cf3f": "Não está mais em espera para manter o cache do Claude ativo. {account} está acima do ritmo de uso até {resetAt}. Até lá, as solicitações rodam normalmente.",
+  "ab4bd9731d237c56": "Em espera para manter o cache do Claude ativo. {account} está acima do ritmo de uso até {resetAt}. A próxima solicitação é executada às {releaseAt}."
 }

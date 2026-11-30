@@ -11004,6 +11004,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             shown.resetAt === hold.resetAt &&
             shown.kind === hold.kind &&
             shown.reason === hold.reason &&
+            shown.paced === hold.paced &&
             shown.window === hold.window &&
             shown.account === hold.account &&
             shown.quotaWaitSince === hold.quotaWaitSince
@@ -11026,7 +11027,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             startedAt:
               notice !== null &&
               notice.hold.kind === hold.kind &&
-              notice.hold.reason === hold.reason
+              notice.hold.reason === hold.reason &&
+              notice.hold.paced === hold.paced
                 ? notice.startedAt
                 : yield* DateTime.now,
             hold,
@@ -11063,11 +11065,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               message:
                 hold.reason === "short_cap"
                   ? `Paused until ${hold.account ?? "the account"}'s 5-hour limit resets.`
-                  : hold.kind === "pin"
-                    ? `Paused until ${hold.account ?? "the chosen account"} has quota again.`
-                    : hold.window === "7d"
-                      ? "Paused to keep Claude's prompt cache warm until its weekly limit resets."
-                      : "Paused to keep Claude's prompt cache warm until its 5-hour limit resets.",
+                  : hold.paced
+                    ? `Paused until ${hold.account ?? "the account"} is back on its usage pace.`
+                    : hold.kind === "pin"
+                      ? `Paused until ${hold.account ?? "the chosen account"} has quota again.`
+                      : hold.window === "7d"
+                        ? "Paused to keep Claude's prompt cache warm until its weekly limit resets."
+                        : "Paused to keep Claude's prompt cache warm until its 5-hour limit resets.",
               retryable: true,
               resetAt: hold.resetAt,
             }),
@@ -13498,7 +13502,20 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   : Math.max(1, Math.trunc(message.max_retries)),
               retryDelayMs: Math.max(0, Math.trunc(message.retry_delay_ms)),
             };
-            const failure = providerFailureFromApiRetry(message);
+            const nativeFailure = providerFailureFromApiRetry(message);
+            // The router answers a request it held to the client's time limit with a 503, which
+            // the retry holds again; it is part of the wait, not a server fault.
+            const heldByRouter =
+              message.error_status === 503 &&
+              context.routerHoldIsPin === true &&
+              (context.routerHoldRetryUntil ?? 0) > (yield* Clock.currentTimeMillis);
+            const failure = heldByRouter
+              ? {
+                  ...nativeFailure,
+                  message:
+                    "The quota router returned a request it held at its time limit; Claude sends it again, and the router holds it again.",
+                }
+              : nativeFailure;
             const itemOrdinal = previous?.itemOrdinal ?? (yield* placeRetryRowLast(context));
             const state: ActiveClaudeProviderRetry = {
               retry,

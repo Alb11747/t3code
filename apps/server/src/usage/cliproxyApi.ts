@@ -136,6 +136,7 @@ const CreditList = Schema.Struct({
 interface RouterHold {
   readonly kind?: "pin";
   readonly reason?: "short_cap";
+  readonly paced?: true;
   readonly session: string;
   readonly account: string | undefined;
   readonly releaseAt: string;
@@ -194,6 +195,8 @@ const Control = Schema.Struct({
           // 0.27.0: "steer" marks a hold bound by the provider's stall steer instead of a pin.
           control: Schema.optional(Schema.String),
           reason: Schema.optional(Schema.String),
+          // 0.47.0: when a paced session's account is back on pace; 0.56.0 adds worker pacing.
+          paced_until: Schema.optional(Schema.NullOr(Schema.String)),
         }),
       ),
     ),
@@ -947,7 +950,10 @@ export const makeCliproxyApi = Effect.gen(function* () {
     );
     const holds = (control.held ?? []).flatMap((held): ReadonlyArray<RouterHold> => {
       const releaseAt = iso(held.release_at);
-      const resetAt = iso(held.reset_at);
+      // A pace hold ends when its account is back on pace, often days before the window resets.
+      const isPaced = held.reason === "worker_pace" || held.reason === "paced_session";
+      const resetAt = (isPaced ? iso(held.paced_until) : null) ?? iso(held.reset_at);
+      const paced = isPaced ? { paced: true as const } : {};
       if (releaseAt === null) return [];
       // A paced session (router 0.47.x) holds a warm thread to keep its cache, whatever its kind,
       // so it shows as a keep-warm stall rather than a wait for the account. Without a known
@@ -963,6 +969,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
               {
                 session: held.session,
                 account: held.account,
+                ...paced,
                 releaseAt,
                 resetAt,
                 ...(since === null ? {} : { quotaWaitSince: since }),
@@ -984,6 +991,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
         {
           kind: "pin" as const,
           ...(held.reason === "short_cap" ? { reason: "short_cap" as const } : {}),
+          ...paced,
           session: held.session,
           account: held.account,
           releaseAt,

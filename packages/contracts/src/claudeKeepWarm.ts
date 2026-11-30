@@ -14,7 +14,16 @@ export const ClaudeKeepWarmHold = Schema.Struct({
    * pinned and unpinned threads alike, so stopping a pin's wait cannot end it.
    */
   reason: Schema.optionalKey(Schema.Literal("short_cap")),
-  /** When the account's blocking window resets; a pin hold with no known reset repeats `releaseAt`. */
+  /**
+   * The router paces this thread because its account is ahead of its usage pace, not out of
+   * quota; `resetAt` is then when the account is back on pace. A flag rather than a `reason`, so
+   * clients that only know `short_cap` still decode it.
+   */
+  paced: Schema.optionalKey(Schema.Literal(true)),
+  /**
+   * When the hold's cause ends: the account's blocking window resets, or for a `paced` hold it is
+   * back on pace. A pin hold with no known reset repeats `releaseAt`.
+   */
   resetAt: IsoDateTime,
   /** Set when the router knows no reset, such as for an account the hub cannot use right now. */
   resetUnknown: Schema.optionalKey(Schema.Boolean),
@@ -42,6 +51,11 @@ export type ClaudeKeepWarmHold = typeof ClaudeKeepWarmHold.Type;
  */
 export const OrchestratorMcpThreadStall = Schema.Struct({
   kind: Schema.Literal("keep_warm"),
+  /**
+   * The account is ahead of its usage pace, not nearly out; `resetAt` is when it is back on pace.
+   * Not `paced`, which thread summaries use for the thread's own pacing.
+   */
+  aheadOfPace: Schema.optional(Schema.Literal(true)),
   /** When the usage limit resets and the thread runs at full speed again. */
   resetAt: IsoDateTime,
   /** When the next held request is sent. */
@@ -55,6 +69,11 @@ export const OrchestratorMcpThreadStall = Schema.Struct({
  */
 export const OrchestratorMcpThreadAccountHold = Schema.Struct({
   reason: Schema.optional(Schema.Literal("short_cap")),
+  /**
+   * The router holds the thread because its account is ahead of its usage pace; `resetAt` is
+   * when it is back on pace. Not `paced`, which thread summaries use for the thread's own pacing.
+   */
+  aheadOfPace: Schema.optional(Schema.Literal(true)),
   /** The account's email, or its alias when the email is unknown; absent when the router omits it. */
   account: Schema.optional(Schema.String),
   /** When the account gets quota back; null when the router does not know. */

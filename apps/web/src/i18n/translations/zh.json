@@ -13604,5 +13604,10 @@
   "740142518da43a6c": "先压缩会使用仍然有效的缓存，因此新账号只会写入摘要。",
   "b516a7e7c61d4421": "先压缩",
   "40507d6afe770146": "立即切换",
-  "0d7aea5c58d9b074": "自动：{pro}（Max {max}）"
+  "0d7aea5c58d9b074": "自动：{pro}（Max {max}）",
+  "d83c97dd76c926e7": "{account} 正在控制用量节奏",
+  "9449ceb529a25bd8": "{account} 的用量超出了节奏，此线程将等待其在 {resetAt} 恢复节奏。将于 {releaseAt} 再次检查。",
+  "5706ada4a79bbba0": "{account} 的用量在 {resetAt} 之前超出节奏。在此之前请求将正常运行。",
+  "f72f7a2107043e0f": "{account} 的用量在 {resetAt} 之前超出节奏。下次请求在 {releaseAt}。",
+  "477b52dfab3d0d7c": "{account} 的用量超出节奏，已暂缓。"
 }

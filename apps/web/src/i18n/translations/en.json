@@ -13613,5 +13613,10 @@
   "740142518da43a6c": "Compacting first runs the compaction on the warm cache, so the new account writes only the summary.",
   "b516a7e7c61d4421": "Compact first",
   "40507d6afe770146": "Switch now",
-  "0d7aea5c58d9b074": "Auto: {pro} (Max {max})"
+  "0d7aea5c58d9b074": "Auto: {pro} (Max {max})",
+  "d83c97dd76c926e7": "Paced on {account}",
+  "9449ceb529a25bd8": "{account} is ahead of its usage pace, so this thread waits until it is back on pace {resetAt}. It checks again {releaseAt}.",
+  "5706ada4a79bbba0": "{account} is ahead of its usage pace until {resetAt}. Requests run normally until then.",
+  "f72f7a2107043e0f": "{account} is ahead of its usage pace until {resetAt}. Next request {releaseAt}.",
+  "477b52dfab3d0d7c": "Held while {account} is ahead of its usage pace."
 }

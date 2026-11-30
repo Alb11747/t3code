@@ -5993,5 +5993,8 @@
   "4dc2d08ee71e7955": "Wait while the weekly window is ahead of pace.",
   "a4e7ce3a06de7d8d": "Wait while either usage window is ahead of pace.",
   "d75dfd464a324ddd": "Paced",
-  "200a2635dde8793c": "Stalling"
+  "200a2635dde8793c": "Stalling",
+  "92fa408b8bd25f50": "{account} is ahead of its usage pace, so this thread waits until it is back on pace at {resetAt}. It checks again at {releaseAt}.",
+  "15145567ed96cf3f": "No longer stalling to keep Claude's cache warm. {account} is ahead of its usage pace until {resetAt}. Requests run normally until then.",
+  "ab4bd9731d237c56": "Stalled to keep Claude's cache warm. {account} is ahead of its usage pace until {resetAt}. The next request runs at {releaseAt}."
 }

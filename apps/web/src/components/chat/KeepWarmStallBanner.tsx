@@ -38,7 +38,8 @@ type StallProps = {
 
 /**
  * Fork: the quota router holds this Claude turn's requests, to keep its prompt cache warm,
- * because the thread's pin waits for its account, or because its account hit a short-session cap.
+ * because the thread's pin waits for its account, because its account hit a short-session cap, or
+ * because its account is ahead of its usage pace.
  */
 export function keepWarmStallBannerItem(
   props: StallProps,
@@ -58,6 +59,27 @@ export function keepWarmStallBannerItem(
         msg(
           "The rest of its 5-hour limit, which resets {resetAt}, is kept for long-running threads. It checks again {releaseAt}.",
           {
+            resetAt: reset,
+            releaseAt: formatUpcomingTimestamp(hold.releaseAt, timestampFormat),
+          },
+        ),
+      ),
+      actions: <StallActions key={hold.resetAt} {...props} />,
+    };
+  }
+  // The account has quota left; the router spreads it over the window, whatever the thread's pin.
+  if (hold.kind === "pin" && hold.paced) {
+    const paced = hold.account ?? resolve(msg("This account"));
+    return {
+      id,
+      variant: "warning",
+      icon: <HourglassIcon />,
+      title: resolve(msg("Paced on {account}", { account: paced })),
+      description: resolve(
+        msg(
+          "{account} is ahead of its usage pace, so this thread waits until it is back on pace {resetAt}. It checks again {releaseAt}.",
+          {
+            account: paced,
             resetAt: reset,
             releaseAt: formatUpcomingTimestamp(hold.releaseAt, timestampFormat),
           },
@@ -101,8 +123,14 @@ export function keepWarmStallBannerItem(
       variant: "info",
       icon: <SnowflakeIcon />,
       title: resolve(msg("No longer stalling to keep cache warm")),
-      description:
-        hold.window === "7d"
+      description: hold.paced
+        ? resolve(
+            msg(
+              "{account} is ahead of its usage pace until {resetAt}. Requests run normally until then.",
+              { account, resetAt: reset },
+            ),
+          )
+        : hold.window === "7d"
           ? resolve(
               msg(
                 "{account} is nearly out of its weekly limit, which resets {resetAt}. Requests run normally until then; reaching the limit first can let the prompt cache expire.",
@@ -124,8 +152,15 @@ export function keepWarmStallBannerItem(
     variant: "warning",
     icon: <SnowflakeIcon />,
     title: resolve(msg("Stalled to keep cache warm")),
-    description:
-      hold.window === "7d"
+    description: hold.paced
+      ? resolve(
+          msg("{account} is ahead of its usage pace until {resetAt}. Next request {releaseAt}.", {
+            account,
+            resetAt: reset,
+            releaseAt: formatUpcomingTimestamp(hold.releaseAt, timestampFormat),
+          }),
+        )
+      : hold.window === "7d"
         ? resolve(
             msg(
               "{account} is nearly out of its weekly limit, which resets {resetAt}. Next request {releaseAt}.",

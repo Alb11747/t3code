@@ -5993,5 +5993,8 @@
   "4dc2d08ee71e7955": "Czekaj, gdy wykorzystanie limitu tygodniowego przekracza zakładane tempo.",
   "a4e7ce3a06de7d8d": "Czekaj, gdy wykorzystanie któregokolwiek limitu przekracza zakładane tempo.",
   "d75dfd464a324ddd": "Regulowane tempo",
-  "200a2635dde8793c": "Wstrzymane"
+  "200a2635dde8793c": "Wstrzymane",
+  "92fa408b8bd25f50": "Konto {account} wyprzedza swoje tempo użycia, więc ten wątek czeka, aż wróci do tempa o {resetAt}. Ponowne sprawdzenie nastąpi o {releaseAt}.",
+  "15145567ed96cf3f": "Żądania nie są już wstrzymywane, aby utrzymać pamięć podręczną Claude’a. Konto {account} wyprzedza swoje tempo użycia do {resetAt}. Do tego czasu żądania działają normalnie.",
+  "ab4bd9731d237c56": "Wstrzymano żądania, aby utrzymać aktywną pamięć podręczną Claude’a. Konto {account} wyprzedza swoje tempo użycia do {resetAt}. Następne żądanie zostanie wysłane o {releaseAt}."
 }

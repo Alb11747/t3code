@@ -5985,5 +5985,8 @@
   "4dc2d08ee71e7955": "Esperar mientras la ventana semanal va por delante del ritmo.",
   "a4e7ce3a06de7d8d": "Esperar mientras alguna ventana de uso va por delante del ritmo.",
   "d75dfd464a324ddd": "Regulado",
-  "200a2635dde8793c": "En pausa"
+  "200a2635dde8793c": "En pausa",
+  "92fa408b8bd25f50": "{account} va por delante de su ritmo de uso, así que este hilo espera hasta que vuelva a su ritmo a las {resetAt}. Vuelve a comprobarlo a las {releaseAt}.",
+  "15145567ed96cf3f": "Ya no se espera para mantener activa la caché de Claude. {account} va por delante de su ritmo de uso hasta las {resetAt}. Hasta entonces, las solicitudes se ejecutan con normalidad.",
+  "ab4bd9731d237c56": "En espera para mantener activa la caché de Claude. {account} va por delante de su ritmo de uso hasta las {resetAt}. La siguiente solicitud se ejecuta a las {releaseAt}."
 }

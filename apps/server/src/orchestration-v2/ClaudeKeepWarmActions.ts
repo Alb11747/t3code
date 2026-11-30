@@ -3,8 +3,10 @@ import {
   CommandId,
   IDLE_COMPACTION_TEXT,
   MessageId,
+  threadAccountChoiceStalls,
   type ClaudeKeepWarmActionInput,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 
 import * as ClaudeKeepWarm from "../provider/ClaudeKeepWarm.ts";
@@ -139,15 +141,25 @@ export const make = Effect.gen(function* () {
             `${heldAccount} reached its short-session cap, which holds this thread whether or not it waits for the account. Switch accounts or pause until it resets instead.`,
           );
         }
-        // Keeps the held account, so the thread still prefers it; for a pin T3 did not set, T3
-        // now stores that account as its own thread's choice.
         const stored =
-          turn.hold.account === undefined
+          turn.hold.account === undefined || turn.hold.paced
             ? yield* orchestrator.getThreadRecords(threadId, []).pipe(
                 Effect.map((records) => records.thread.accountChoice ?? null),
                 Effect.mapError(failWith),
               )
             : null;
+        // Pacing holds a thread that waits for the account until it is back on pace; without the
+        // wait the router would already have moved a cold request to an account on pace.
+        if (
+          turn.hold.paced &&
+          !(stored !== null && threadAccountChoiceStalls(stored, yield* Clock.currentTimeMillis))
+        ) {
+          return yield* refuse(
+            `${heldAccount} is ahead of its usage pace, and this thread does not wait for it, so stopping cannot help. Switch accounts or pause until it is back on pace instead.`,
+          );
+        }
+        // Keeps the held account, so the thread still prefers it; for a pin T3 did not set, T3
+        // now stores that account as its own thread's choice.
         const account =
           turn.hold.account ??
           (stored ? (yield* threadAccounts.describeChoice(stored)).account : undefined);
@@ -193,7 +205,7 @@ export const make = Effect.gen(function* () {
         );
       case "restore":
         return yield* refuse(
-          capped
+          capped || turn.hold.paced
             ? "This thread's hold was not released."
             : "This thread waits for its chosen account; it was not released.",
         );
@@ -201,7 +213,9 @@ export const make = Effect.gen(function* () {
         return yield* refuse(
           capped
             ? `${heldAccount} reached its short-session cap, so a compaction would wait too. Switch accounts or pause until it resets instead.`
-            : "This thread waits for its chosen account, which is out, so a compaction would wait too. Switch accounts or stop waiting instead.",
+            : turn.hold.paced
+              ? `${heldAccount} is ahead of its usage pace, so a compaction would wait too. Switch accounts or pause until it is back on pace instead.`
+              : "This thread waits for its chosen account, which is out, so a compaction would wait too. Switch accounts or stop waiting instead.",
         );
     }
   });

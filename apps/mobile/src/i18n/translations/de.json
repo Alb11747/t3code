@@ -5991,5 +5991,8 @@
   "4dc2d08ee71e7955": "Warten, solange das Wochenfenster über dem Zeitplan liegt.",
   "a4e7ce3a06de7d8d": "Warten, solange eines der Nutzungsfenster über dem Zeitplan liegt.",
   "d75dfd464a324ddd": "Gedrosselt",
-  "200a2635dde8793c": "Stockt"
+  "200a2635dde8793c": "Stockt",
+  "92fa408b8bd25f50": "{account} liegt über seinem Nutzungstempo, daher wartet dieser Thread, bis es um {resetAt} wieder im Plan liegt. Erneute Prüfung um {releaseAt}.",
+  "15145567ed96cf3f": "Claudes Cache wird nicht mehr durch Anhalten warm gehalten. {account} liegt bis {resetAt} über seinem Nutzungstempo. Bis dahin laufen Anfragen normal.",
+  "ab4bd9731d237c56": "Angehalten, um Claudes Cache warm zu halten. {account} liegt bis {resetAt} über seinem Nutzungstempo. Die nächste Anfrage läuft um {releaseAt}."
 }

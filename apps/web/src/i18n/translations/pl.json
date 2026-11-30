@@ -13613,5 +13613,10 @@
   "86994e44d6b6624f": "Przypięte wątki",
   "3f41d09a051eb840": "Wstrzymane żądania",
   "51a8c878d09e097a": "Nadpisania marginesu bezpieczeństwa",
-  "37434722ea3ccff1": "zapisano, nieaktywne"
+  "37434722ea3ccff1": "zapisano, nieaktywne",
+  "d83c97dd76c926e7": "Tempo ograniczone na koncie {account}",
+  "9449ceb529a25bd8": "Konto {account} wyprzedza swoje tempo użycia, więc ten wątek czeka, aż wróci do tempa {resetAt}. Ponowne sprawdzenie {releaseAt}.",
+  "5706ada4a79bbba0": "Konto {account} wyprzedza swoje tempo użycia do {resetAt}. Do tego czasu żądania działają normalnie.",
+  "f72f7a2107043e0f": "Konto {account} wyprzedza swoje tempo użycia do {resetAt}. Następne żądanie {releaseAt}.",
+  "477b52dfab3d0d7c": "Wstrzymano, dopóki konto {account} wyprzedza swoje tempo użycia."
 }

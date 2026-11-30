@@ -152,15 +152,24 @@ export function KeepWarmStallCard({
                   releaseAt: formatTime(hold.releaseAt),
                 },
               )
-            : hold.resetUnknown
+            : hold.paced
               ? gt(
-                  "Waiting for {pinned} (this thread is set to wait for it). The hub cannot use it right now. It checks again at {releaseAt}.",
-                  { pinned, releaseAt: formatTime(hold.releaseAt) },
+                  "{account} is ahead of its usage pace, so this thread waits until it is back on pace at {resetAt}. It checks again at {releaseAt}.",
+                  {
+                    account: hold.account ?? gt("This account"),
+                    resetAt: formatTime(hold.resetAt),
+                    releaseAt: formatTime(hold.releaseAt),
+                  },
                 )
-              : gt(
-                  "Waiting for {pinned} to reset at {resetAt} (this thread is set to wait for it).",
-                  { pinned, resetAt: formatTime(hold.resetAt) },
-                )}
+              : hold.resetUnknown
+                ? gt(
+                    "Waiting for {pinned} (this thread is set to wait for it). The hub cannot use it right now. It checks again at {releaseAt}.",
+                    { pinned, releaseAt: formatTime(hold.releaseAt) },
+                  )
+                : gt(
+                    "Waiting for {pinned} to reset at {resetAt} (this thread is set to wait for it).",
+                    { pinned, resetAt: formatTime(hold.resetAt) },
+                  )}
         </Text>
         <View className="flex-row flex-wrap gap-2">
           <Button
@@ -213,10 +222,15 @@ export function KeepWarmStallCard({
     return (
       <View className="mx-3 mb-2 gap-2 rounded-xl border border-border bg-screen p-3">
         <Text className="text-sm">
-          {gt(
-            "No longer stalling to keep Claude's cache warm. {limit} resets at {resetAt}. Requests run normally until then. Reaching the limit first can let the prompt cache expire.",
-            { limit, resetAt: formatTime(hold.resetAt) },
-          )}
+          {hold.paced
+            ? gt(
+                "No longer stalling to keep Claude's cache warm. {account} is ahead of its usage pace until {resetAt}. Requests run normally until then.",
+                { account: hold.account ?? gt("This account"), resetAt: formatTime(hold.resetAt) },
+              )
+            : gt(
+                "No longer stalling to keep Claude's cache warm. {limit} resets at {resetAt}. Requests run normally until then. Reaching the limit first can let the prompt cache expire.",
+                { limit, resetAt: formatTime(hold.resetAt) },
+              )}
         </Text>
         <View className="flex-row flex-wrap gap-2">
           <Button
@@ -234,10 +248,19 @@ export function KeepWarmStallCard({
   return (
     <View className="mx-3 mb-2 gap-2 rounded-xl border border-warning-foreground/25 bg-screen p-3">
       <Text className="text-sm text-warning-foreground">
-        {gt(
-          "Stalled to keep Claude's cache warm. {limit} resets at {resetAt}. The next request runs at {releaseAt}.",
-          { limit, resetAt: formatTime(hold.resetAt), releaseAt: formatTime(hold.releaseAt) },
-        )}
+        {hold.paced
+          ? gt(
+              "Stalled to keep Claude's cache warm. {account} is ahead of its usage pace until {resetAt}. The next request runs at {releaseAt}.",
+              {
+                account: hold.account ?? gt("This account"),
+                resetAt: formatTime(hold.resetAt),
+                releaseAt: formatTime(hold.releaseAt),
+              },
+            )
+          : gt(
+              "Stalled to keep Claude's cache warm. {limit} resets at {resetAt}. The next request runs at {releaseAt}.",
+              { limit, resetAt: formatTime(hold.resetAt), releaseAt: formatTime(hold.releaseAt) },
+            )}
       </Text>
       <View className="flex-row flex-wrap gap-2">
         <Button
