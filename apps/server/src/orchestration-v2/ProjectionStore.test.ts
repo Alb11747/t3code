@@ -9478,6 +9478,21 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       });
       yield* applyRun("failed");
       yield* assertSummary("Plan limit reached.", "usage_limit");
+      assert.deepEqual(yield* store.getObservedQuotaResets([original.providerInstanceId], now), [
+        {
+          instanceId: original.providerInstanceId,
+          model: original.modelSelection.model,
+          observedAt: DateTime.formatIso(now),
+          resetsAt: limitItem.failure.resetAt,
+        },
+      ]);
+      assert.deepEqual(
+        yield* store.getObservedQuotaResets(
+          [original.providerInstanceId],
+          DateTime.makeUnsafe(limitItem.failure.resetAt),
+        ),
+        [],
+      );
       const queuedRunId = RunId.make("run:limit-shell:queued");
       yield* store.apply({
         id: EventId.make("event:limit-shell:queued"),

@@ -725,6 +725,18 @@ export interface ProjectionStoreV2Shape {
   readonly findThread: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2AppThread | null, ProjectionStoreV2Error>;
+  readonly getObservedQuotaResets: (
+    instanceIds: ReadonlyArray<ProviderInstanceId>,
+    now: DateTime.Utc,
+  ) => Effect.Effect<
+    ReadonlyArray<{
+      readonly instanceId: ProviderInstanceId;
+      readonly model: string;
+      readonly observedAt: string;
+      readonly resetsAt: string;
+    }>,
+    ProjectionStoreV2Error
+  >;
   readonly getLimitRecoveryCandidates: (options: {
     readonly includeWaiting?: boolean;
     readonly now: DateTime.Utc;
@@ -5236,6 +5248,51 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ),
         ),
     );
+
+    const getObservedQuotaResets = Effect.fn("ProjectionStore.getObservedQuotaResets")(function* (
+      instanceIds: ReadonlyArray<ProviderInstanceId>,
+      now: DateTime.Utc,
+    ) {
+      if (instanceIds.length === 0) return [];
+      const rows = yield* sql<{
+        readonly instanceId: ProviderInstanceId;
+        readonly model: string;
+        readonly observedAt: string;
+        readonly resetsAt: string;
+      }>`
+          SELECT instanceId, model, observedAt, resetsAt FROM (
+            SELECT run.provider_instance_id AS instanceId,
+              json_extract(run.payload_json, '$.modelSelection.model') AS model,
+              item.updated_at AS observedAt,
+              json_extract(item.payload_json, '$.failure.resetAt') AS resetsAt,
+              row_number() OVER (
+                PARTITION BY run.provider_instance_id, json_extract(run.payload_json, '$.modelSelection.model')
+                ORDER BY item.updated_at DESC, item.turn_item_id DESC
+              ) AS recency
+            FROM orchestration_v2_projection_turn_items item
+            JOIN orchestration_v2_projection_runs run ON run.run_id = item.run_id
+            JOIN orchestration_v2_projection_threads thread ON thread.thread_id = item.thread_id
+            WHERE item.type = 'error' AND item.status = 'failed'
+              -- Match the usage-limit partial index, including the JSON validity guard.
+              AND CASE WHEN json_valid(item.payload_json) THEN
+                json_extract(item.payload_json, '$.failure.class') = 'usage_limit'
+                ELSE 0 END
+              AND run.provider_instance_id IN ${sql.in(instanceIds)}
+              AND run.status = 'failed'
+              AND item.node_id IS json_extract(run.payload_json, '$.rootNodeId')
+              AND thread.deleted_at IS NULL
+              AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) IS NOT NULL
+          )
+          WHERE recency = 1 AND julianday(resetsAt) > julianday(${DateTime.formatIso(now)})
+          ORDER BY instanceId, model
+        `.pipe(
+        Effect.mapError(
+          (cause) =>
+            new ProjectionStoreReadError({ threadId: ThreadId.make("thread:usage"), cause }),
+        ),
+      );
+      return rows;
+    });
 
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
@@ -10667,6 +10724,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getRuntimeRequest: readOnReader(getRuntimeRequest),
       getPlan: readOnReader(getPlan),
       getProviderControlContext: readOnReader(getProviderControlContext),
+      getObservedQuotaResets: readOnReader(getObservedQuotaResets),
       getLimitRecoveryCandidates: readOnReader(getLimitRecoveryCandidates),
       getLimitRecoveryWakeAt: readOnReader(getLimitRecoveryWakeAt),
       getOutageRecoveryCandidates: readOnReader(getOutageRecoveryCandidates),

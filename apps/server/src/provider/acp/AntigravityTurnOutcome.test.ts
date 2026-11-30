@@ -164,6 +164,21 @@ describe("watchAntigravityPromptOutcome", () => {
         ]))?.failure,
         { class: "usage_limit", resetAt: "1970-01-01T00:04:42.000Z" },
       );
+      assert.deepInclude(
+        (yield* turn(
+          [
+            [USER_INPUT, input],
+            [
+              ERROR_MESSAGE,
+              new TextEncoder().encode(
+                "RESOURCE_EXHAUSTED (code 429): Third-party quota reached. Please switch to Gemini models or upgrade your subscription to increase your limits. Resets in 35h9m22s.",
+              ),
+            ],
+          ],
+          { stopReason: "end_turn" },
+        ))?.failure,
+        { class: "usage_limit", resetAt: "1970-01-02T11:09:22.000Z" },
+      );
       // The earlier error step is outside this turn.
       assert.isUndefined(
         yield* turn(

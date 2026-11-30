@@ -1340,6 +1340,21 @@ export const make = Effect.gen(function* () {
         : [],
     );
     const now = yield* Clock.currentTimeMillis;
+    const antigravityInstances = providerList
+      .filter((provider) => provider.enabled && provider.driver === "antigravity")
+      .map((provider) => provider.instanceId);
+    const observedQuotaResets =
+      antigravityInstances.length === 0
+        ? []
+        : yield* projections
+            .getObservedQuotaResets(antigravityInstances, DateTime.makeUnsafe(now))
+            .pipe(
+              Effect.catch((cause) =>
+                Effect.logWarning("Could not read observed Antigravity quota resets", cause).pipe(
+                  Effect.as([]),
+                ),
+              ),
+            );
     const hubs: ThreadAccountUsage["hubs"] = yield* Effect.forEach(
       snapshots.filter((source) => input.sourceId === undefined || source.id === input.sourceId),
       (source) =>
@@ -1388,7 +1403,13 @@ export const make = Effect.gen(function* () {
         ),
       { concurrency: "unbounded" },
     );
-    if (input.threadId === undefined) return { agentsCanRedeemResetCredits, native, hubs };
+    const summaries: ThreadAccountUsage = {
+      agentsCanRedeemResetCredits,
+      native,
+      hubs,
+      ...(observedQuotaResets.length === 0 ? {} : { observedQuotaResets }),
+    };
+    if (input.threadId === undefined) return summaries;
     const thread = yield* threadOf(input.threadId);
     const ask = { threadId: thread.id, modelSelection: thread.modelSelection };
     const picked = yield* state(ask);
@@ -1402,9 +1423,7 @@ export const make = Effect.gen(function* () {
         ? name(afterCompaction.account)
         : null;
     return {
-      agentsCanRedeemResetCredits,
-      native,
-      hubs,
+      ...summaries,
       thread: {
         threadId: thread.id,
         current: next?.current ? name(next.current) : null,

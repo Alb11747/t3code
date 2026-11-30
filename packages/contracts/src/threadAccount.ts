@@ -334,6 +334,17 @@ export const HttpQuotaUsageSummary = Schema.Struct({
 export const ThreadAccountUsage = Schema.Struct({
   /** Whether the user lets agents redeem reset credits. */
   agentsCanRedeemResetCredits: Schema.Boolean,
+  /** Active reset times reported by failed Antigravity runs, grouped by their requested model. */
+  observedQuotaResets: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        instanceId: ProviderInstanceId,
+        model: Schema.String,
+        observedAt: IsoDateTime,
+        resetsAt: IsoDateTime,
+      }),
+    ),
+  ),
   native: Schema.Array(
     Schema.Struct({ instanceId: ProviderInstanceId, ...AccountUsageSummary.fields }),
   ),
