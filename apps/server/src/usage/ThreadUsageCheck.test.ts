@@ -82,7 +82,33 @@ describe("thread usage checks", () => {
   );
 });
 
-it.effect("ignores quota on another account when the router owns a Claude conversation", () =>
+it.effect.each([
+  {
+    name: "uses the bound account's reset even when another account has quota",
+    boundPresent: true,
+    refresh: false,
+    expected: { status: "limited", resetAt: RESET },
+  },
+  {
+    name: "does not wake early using the only remaining account's quota",
+    boundPresent: false,
+    refresh: false,
+    expected: { status: "unknown" },
+  },
+  {
+    name: "ignores the only remaining account's quota after refreshing the limits",
+    boundPresent: false,
+    refresh: true,
+    expected: { status: "unknown" },
+  },
+  {
+    name: "leaves quota unknown when the session's binding cannot be checked",
+    boundPresent: false,
+    refresh: false,
+    lookupUnavailable: true,
+    expected: { status: "unknown" },
+  },
+])("$name", ({ boundPresent, refresh, expected, lookupUnavailable }) =>
   Effect.gen(function* () {
     yield* TestClock.setTime(NOW);
     const instanceId = ProviderInstanceId.make("claude");
@@ -92,6 +118,7 @@ it.effect("ignores quota on another account when the router owns a Claude conver
       driver: "claudeAgent",
       auth: { status: "authenticated", type: "customEndpoint", endpoint },
     } as unknown as ServerProvider;
+    const boundAccount = "account-0000000000000001";
     const hub = {
       id: "hub",
       label: "Fixture",
@@ -102,7 +129,7 @@ it.effect("ignores quota on another account when the router owns a Claude conver
         {
           id: "A",
           driver: "claudeAgent",
-          routerAlias: "account-0000000000000001",
+          routerAlias: boundAccount,
           usageLimits: { checkedAt: CHECKED, windows: [window("seven_day", 100)] },
         },
         {
@@ -111,7 +138,7 @@ it.effect("ignores quota on another account when the router owns a Claude conver
           routerAlias: "account-0000000000000002",
           usageLimits: { checkedAt: CHECKED, windows: [window("seven_day", 20)] },
         },
-      ],
+      ].filter((account) => boundPresent || account.routerAlias !== boundAccount),
     } as unknown as UsageLimitSourceSnapshot;
     const layer = ThreadUsage.layer.pipe(
       Layer.provide(
@@ -122,17 +149,19 @@ it.effect("ignores quota on another account when the router owns a Claude conver
           }),
           Layer.mock(UsageLimitSources.UsageLimitSources)({
             current: Effect.succeed([hub]),
+            refresh: Effect.void,
             streamChanges: Stream.never,
             hub: () => Effect.succeed({} as never),
             routerAlias: () => Effect.succeed((alias: string) => alias),
             nextPick: (_, input) =>
               Effect.sync(() => {
                 expect(input.session).toBe("conversation");
+                if (lookupUnavailable) return null;
                 return {
-                  owner: "account-0000000000000001",
-                  basis: null,
+                  owner: null,
+                  basis: "conversation",
                   current: null,
-                  account: null,
+                  account: boundAccount,
                   resetsAt: null,
                   kind: null,
                   switchBelowContextTokens: null,
@@ -148,8 +177,9 @@ it.effect("ignores quota on another account when the router owns a Claude conver
         yield* usage.check({
           modelSelection: { instanceId, model: "claude-opus-4" },
           nativeSession: "conversation",
+          refresh,
         }),
-      ).toEqual({ status: "limited", resetAt: RESET });
+      ).toEqual(expected);
     }).pipe(Effect.provide(layer));
   }),
 );

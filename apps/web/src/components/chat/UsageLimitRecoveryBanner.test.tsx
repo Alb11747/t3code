@@ -1,8 +1,14 @@
 import { RunId } from "@t3tools/contracts";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { usageLimitRecoveryBannerItem } from "./UsageLimitRecoveryBanner";
+
+vi.mock("gt-react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("gt-react")>()),
+  useGT: () => (text: string) => text,
+}));
 
 const stoppedAt = new Date(2026, 9, 20, 12, 0);
 
@@ -47,6 +53,31 @@ describe("usageLimitRecoveryBannerItem", () => {
       using _after = vi.spyOn(Date, "now").mockReturnValue(new Date(2026, 9, 20, 15, 14).getTime());
       expect(bannerItem(resetAt).description).toBe("Reset 15:00");
     }
+  });
+
+  it("uses the current failure's deadline for recovery actions", () => {
+    using _now = vi.spyOn(Date, "now").mockReturnValue(new Date(2026, 9, 20, 16).getTime());
+    const item = usageLimitRecoveryBannerItem({
+      runId: RunId.make("run-2"),
+      errorCode: null,
+      resetAt: new Date(2026, 9, 20, 17).toISOString(),
+      stoppedAt: stoppedAt.toISOString(),
+      settled: false,
+      requestPending: false,
+      snoozedUntil: null,
+      recovery: {
+        runId: RunId.make("run-1"),
+        resetAt: new Date(2026, 9, 20, 14).toISOString(),
+        nextCheckAt: new Date(2026, 9, 20, 15).toISOString(),
+        autoResume: false,
+      },
+      timestampFormat: "24-hour",
+      onChange: async () => {},
+    });
+    const actions = renderToStaticMarkup(item.actions);
+    expect(item.description).toBe("Resets 17:00");
+    expect(actions).toContain("Resume at reset");
+    expect(actions).not.toMatch(/<button[^>]*\bdisabled=/);
   });
 
   it("keeps Resumes copy until a later snooze wake time, then falls back to Reset", () => {

@@ -164,7 +164,12 @@ export const layer = Layer.effect(
                 (account.subscriptionEndsAt === undefined ||
                   Date.parse(account.subscriptionEndsAt) > now),
             );
-            if (candidates.length < 2 && !choice) return candidates;
+            if (
+              candidates.length === 0 ||
+              (candidates.length === 1 && !choice && input.nativeSession === undefined)
+            ) {
+              return candidates;
+            }
             const rename = yield* sources.routerAlias(hub.id);
             let bound = choice ? rename(choice.account) : null;
             if (bound === null) {
@@ -202,6 +207,9 @@ export const layer = Layer.effect(
                 );
           }),
         )).flat();
+        if (bindingUnknown && input.nativeSession !== undefined) {
+          return { status: "unknown" } as const;
+        }
         const verdicts = selected.map((account) => read(account.usageLimits));
         if (verdicts.some((entry) => entry.status === "available")) {
           return {

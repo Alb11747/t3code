@@ -70,7 +70,7 @@ function limitRecoveryScheduleState(
     Date.parse(props.snoozedUntil) > Date.parse(nextCheckAt)
       ? props.snoozedUntil
       : nextCheckAt;
-  return { canSchedule, resumes, displayAt, nextCheckAt };
+  return { canSchedule, resumes, displayAt, nextCheckAt, recovery };
 }
 
 export function useUsageLimitRecoveryBannerItem(
@@ -89,7 +89,8 @@ export function usageLimitRecoveryBannerItem(
   resolve: MessageResolver = m,
 ): ComposerBannerStackItem {
   const { runId, errorCode, resetAt, timestampFormat } = props;
-  const { canSchedule, resumes, displayAt, nextCheckAt } = limitRecoveryScheduleState(props);
+  const { canSchedule, resumes, displayAt, nextCheckAt, recovery } =
+    limitRecoveryScheduleState(props);
   const resetAtMs = parseEpochMs(nextCheckAt);
   const displayAtMs = parseEpochMs(displayAt);
   const resetPassed = props.resetPassed ?? (resetAtMs !== null && resetAtMs <= Date.now());
@@ -97,7 +98,7 @@ export function usageLimitRecoveryBannerItem(
   const workspaceLimit = errorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || errorCode === CHATGPT_USAGE_LIMIT_CODE;
   const recoveryActions = canSchedule ? (
-    <RecoveryActions key={`${runId}:${resetAt}`} {...props} />
+    <RecoveryActions key={`${runId}:${resetAt}`} {...props} recovery={recovery} />
   ) : null;
   const resumesUpcoming = resumes && !displayPassed;
   const shownAt = resumesUpcoming ? displayAt : nextCheckAt;
@@ -154,8 +155,7 @@ function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: R
   const gt = useGT();
   const [pending, setPending] = useState(false);
 
-  const scheduled =
-    recovery?.runId === runId && recovery.resetAt === resetAt && recovery.autoResume;
+  const scheduled = recovery?.autoResume === true;
   // The server leaves snoozedUntil in place after the timer wakes the thread,
   // so a snooze whose reset has passed is no longer active.
   const nextCheckAt = recovery?.nextCheckAt ?? resetAt;
