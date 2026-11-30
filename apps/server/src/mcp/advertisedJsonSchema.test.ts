@@ -7,6 +7,7 @@ import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
+import { UsageToolkit } from "./toolkits/usage/tools.ts";
 
 it("drops JSON noise, merges tagged unions, and keeps null where it is required", () => {
   const Every = Schema.Struct({ ms: Schema.Int });
@@ -70,8 +71,10 @@ const advertisedOptions = (
   let node: unknown = advertisedJsonSchema(tool);
   for (const key of path) {
     node =
-      typeof node === "object" && node !== null && "properties" in node
-        ? (node as { properties?: Record<string, unknown> }).properties?.[key]
+      typeof node === "object" && node !== null
+        ? key === "items"
+          ? (node as { items?: unknown }).items
+          : (node as { properties?: Record<string, unknown> }).properties?.[key]
         : undefined;
   }
   return node;
@@ -81,6 +84,32 @@ const optionObjectMap = {
   type: "object",
   additionalProperties: { anyOf: [{ type: "string" }, { type: "boolean" }] },
 };
+
+it("advertises JSON null for account selections that support automatic routing", () => {
+  for (const [tool, path] of [
+    [ThreadToolkit.tools.t3_thread_configure, ["account"]],
+    [ProjectToolkit.tools.t3_thread_launch, ["account"]],
+    [OrchestratorToolkit.tools.delegate_task, ["target", "account"]],
+    [OrchestratorToolkit.tools.create_threads, ["threads", "items", "target", "account"]],
+    [UsageToolkit.tools.t3_usage, ["account"]],
+  ] as const) {
+    expect(advertisedOptions(tool, path), tool.name).toMatchObject({
+      anyOf: expect.arrayContaining([
+        expect.objectContaining({ type: "null" }),
+        expect.objectContaining({ type: "string" }),
+      ]),
+    });
+  }
+});
+
+it("decodes an explicit automatic account without conflating it with omission", () => {
+  const decode = Schema.decodeUnknownSync(
+    Schema.toCodecJson(ThreadToolkit.tools.t3_thread_configure.parametersSchema),
+  );
+  expect(decode({ account: null })).toEqual({ account: null });
+  expect(decode({})).toEqual({});
+  expect(decode({ account: "null" })).toEqual({ account: "null" });
+});
 
 it("advertises target.options and modelSelection.options as an object map, not an array-or-object union", () => {
   const delegate = advertisedOptions(OrchestratorToolkit.tools.delegate_task, [

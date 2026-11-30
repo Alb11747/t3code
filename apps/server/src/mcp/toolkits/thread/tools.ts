@@ -210,7 +210,14 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
       }),
     ),
     paced: OrchestratorMcpPaced,
-    account: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+    account: Schema.optional(
+      Schema.Union([
+        TrimmedNonEmptyString,
+        Schema.Null.annotate({
+          description: "Clear the account choice and use automatic routing.",
+        }),
+      ]),
+    ),
     waitWhenOut: Schema.optional(Schema.Boolean),
     dropThinking: Schema.optional(Schema.Boolean),
   }),
