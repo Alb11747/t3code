@@ -2310,11 +2310,37 @@ it.effect(
 );
 
 it.effect.each([
-  { resume: "native resume", supportsNativeResume: true, minutes: 2 },
-  { resume: "no native resume", supportsNativeResume: false, minutes: 30 },
+  {
+    policy: "native resume",
+    driver: "codex",
+    supportsNativeResume: true,
+    settings: { claudeIdleCloseMinutes: 5 },
+    minutes: 2,
+  },
+  {
+    policy: "no native resume",
+    driver: "codex",
+    supportsNativeResume: false,
+    settings: {},
+    minutes: 30,
+  },
+  {
+    policy: "Claude default",
+    driver: "claudeAgent",
+    supportsNativeResume: true,
+    settings: {},
+    minutes: 60,
+  },
+  {
+    policy: "Claude configured",
+    driver: "claudeAgent",
+    supportsNativeResume: true,
+    settings: { claudeIdleCloseMinutes: 5 },
+    minutes: 5,
+  },
 ])(
-  "ProviderSessionManagerV2 releases an idle session with $resume after $minutes minutes",
-  ({ supportsNativeResume, minutes }) =>
+  "ProviderSessionManagerV2 releases an idle session with $policy after $minutes minutes",
+  ({ driver, supportsNativeResume, settings, minutes }) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const capabilities = {
@@ -2340,7 +2366,16 @@ it.effect.each([
         assert.isTrue(yield* manager.isLive(providerSessionId));
         yield* TestClock.adjust("1 second");
         assert.isFalse(yield* manager.isLive(providerSessionId));
-      }).pipe(Effect.provide(layerTest({ state, capabilities })));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            capabilities,
+            driver: ProviderDriverKind.make(driver),
+            serverSettingsLayer: ServerSettings.layerTest(settings),
+          }),
+        ),
+      );
     }),
 );
 

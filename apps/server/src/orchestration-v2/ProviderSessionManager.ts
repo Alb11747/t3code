@@ -4,6 +4,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
+  DEFAULT_SERVER_SETTINGS,
   isOrchestrationV2WorkActive,
   ModelSelection,
   type OrchestrationV2AppThread,
@@ -676,6 +677,13 @@ export const layerWithOptions = (
               ? DEFAULT_IDLE_TIMEOUT_MS
               : NO_NATIVE_RESUME_IDLE_TIMEOUT_MS),
         );
+      const defaultClaudeIdleCloseMinutes = DEFAULT_SERVER_SETTINGS.claudeIdleCloseMinutes;
+      const claudeIdleCloseMinutes = Option.isNone(serverSettings)
+        ? Effect.succeed(defaultClaudeIdleCloseMinutes)
+        : serverSettings.value.getSettings.pipe(
+            Effect.map((settings) => settings.claudeIdleCloseMinutes),
+            Effect.orElseSucceed(() => defaultClaudeIdleCloseMinutes),
+          );
       const maxIdlePinMs = Math.max(0, options.maxIdlePinMs ?? DEFAULT_MAX_IDLE_PIN_MS);
       interface PreparedMcpCredential {
         readonly mcpCredentialId: string | undefined;
@@ -1885,7 +1893,7 @@ export const layerWithOptions = (
       // frequent, so keep this untraced.
       const scheduleIdleReleaseInternal = Effect.fnUntraced(function* (
         providerSessionId: ProviderSessionId,
-        options?: { readonly providerActivity?: boolean },
+        activityOptions?: { readonly providerActivity?: boolean },
       ) {
         const key = sessionKey(providerSessionId);
         const current = yield* Ref.get(sessions);
@@ -1896,7 +1904,14 @@ export const layerWithOptions = (
 
         yield* cancelIdleFiber(entry.idleFiber);
         const generation = entry.idleGeneration + 1;
-        const idleFiber = yield* Effect.sleep(Duration.millis(idleTimeoutFor(entry.runtime))).pipe(
+        // Pending background work still rechecks on the provider's usual cadence.
+        const idleDelay =
+          entry.runtime.driver === "claudeAgent" && options.idleTimeoutMs === undefined
+            ? claudeIdleCloseMinutes.pipe(
+                Effect.flatMap((minutes) => Effect.sleep(Duration.minutes(minutes))),
+              )
+            : Effect.sleep(Duration.millis(idleTimeoutFor(entry.runtime)));
+        const idleFiber = yield* idleDelay.pipe(
           Effect.andThen(releaseIfStillIdle({ providerSessionId, generation })),
           Effect.forkIn(layerScope),
         );
@@ -1910,7 +1925,7 @@ export const layerWithOptions = (
             ...latestEntry,
             idleGeneration: generation,
             idleFiber,
-            ...(options?.providerActivity === true ? { pinnedSinceMs: null } : {}),
+            ...(activityOptions?.providerActivity === true ? { pinnedSinceMs: null } : {}),
           });
           return updated;
         });
