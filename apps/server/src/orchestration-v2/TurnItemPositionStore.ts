@@ -45,6 +45,7 @@ export interface TurnItemPositionStoreV2Shape {
   readonly normalize: (
     item: OrchestrationV2TurnItem,
     runOrdinal?: number,
+    moveToEnd?: boolean,
   ) => Effect.Effect<OrchestrationV2TurnItem, TurnItemPositionStoreError>;
 }
 
@@ -103,7 +104,10 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
             yield* sql`
           UPDATE orchestration_v2_turn_item_positions
           SET ordinal = (
-            SELECT COALESCE(MAX(ordinal), ${lowerBound}) + 1
+            SELECT CASE
+              WHEN MAX(ordinal) = ${existing[0].ordinal} THEN ${existing[0].ordinal}
+              ELSE COALESCE(MAX(ordinal), ${lowerBound}) + 1
+            END
             FROM orchestration_v2_turn_item_positions
             WHERE thread_id = ${threadId}
               AND ordinal >= ${lowerBound}
@@ -190,13 +194,14 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
           ),
       ),
       // Per-event normalization shares the enclosing orchestration span.
-      normalize: Effect.fnUntraced(function* (item, runOrdinal) {
+      normalize: Effect.fnUntraced(function* (item, runOrdinal, moveToEnd = false) {
         return yield* allocate({
           threadId: item.threadId,
           turnItemId: item.id,
           runId: item.runId,
           // Queued steers keep their submission order until their run starts (see Orchestrator).
           keepExisting: item.status === "pending",
+          replaceExisting: moveToEnd,
           ...(runOrdinal === undefined ? {} : { runOrdinal }),
         }).pipe(Effect.map((ordinal) => (item.ordinal === ordinal ? item : { ...item, ordinal })));
       }),
