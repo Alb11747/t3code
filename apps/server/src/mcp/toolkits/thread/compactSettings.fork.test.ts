@@ -8,6 +8,11 @@ import { ThreadToolkit } from "./tools.ts";
 const tool = ThreadToolkit.tools.t3_thread_configure;
 const decode = Schema.decodeUnknownExit(tool.parametersSchema);
 
+it("accepts a model family without requiring an instance", () => {
+  const modelSelection = { model: "claude-opus" };
+  expect(decode({ modelSelection })).toEqual(Exit.succeed({ modelSelection }));
+});
+
 // Claude Code sends a value whose schema allows a string as the text the model wrote.
 it("takes the compaction switches as JSON values or their text", () => {
   for (const [sent, value] of [

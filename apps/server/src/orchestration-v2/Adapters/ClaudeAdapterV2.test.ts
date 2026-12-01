@@ -9980,7 +9980,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           providerTurnOrdinal: ordinal,
           modelSelection,
         });
-      yield* harness.runtime.startTurn(turn(1, opus));
+      yield* harness.runtime.startTurn(
+        turn(1, { ...opus, options: [{ id: "effort", value: "medium" }] }),
+      );
+      assert.equal(harness.getOpenedOptions()?.effort, "medium");
       yield* harness.offerAndWait(turnOneResult);
       yield* Queue.take(harness.terminalReceipts);
 

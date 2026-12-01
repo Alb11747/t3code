@@ -1555,7 +1555,10 @@ it.effect.each([
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("a task naming another driver there never runs its model on the parent's instance", () =>
+it.effect.each([
+  { model: "claude-sonnet-4-6", driverKind: "claudeAgent" },
+  { model: "claude-sonnet", driverKind: undefined },
+] as const)("a remote task asking for $model selects Claude Agent", ({ model, driverKind }) =>
   Effect.scoped(
     Effect.gen(function* () {
       const thread = yield* makeBoxThread;
@@ -1572,14 +1575,15 @@ it.effect("a task naming another driver there never runs its model on the parent
         task: "Run the suite on the box.",
         target: {
           environmentId: box.environmentId,
-          driverKind: "claudeAgent",
-          model: "claude-sonnet-4-6",
+          ...(driverKind === undefined ? {} : { driverKind }),
+          model,
         },
       });
       expect(result.isError).toBe(false);
-      expect((yield* Ref.get(thread.launchedWith))?.modelSelection.instanceId).toBe(
-        boxClaude.instanceId,
-      );
+      expect((yield* Ref.get(thread.launchedWith))?.modelSelection).toEqual({
+        instanceId: boxClaude.instanceId,
+        model: "claude-sonnet-4-6",
+      });
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

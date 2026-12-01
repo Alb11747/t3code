@@ -33,8 +33,10 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Tool from "effect/ai/Tool";
 import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentProjection";
+import { isModelFamilyAlias } from "@t3tools/shared/latestModel";
 
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import { familyProviderInstance } from "../mcp/modelFamilyAliases.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import {
   providerOptionDescriptors,
@@ -285,6 +287,28 @@ const make = Effect.gen(function* () {
     return chosen.providerInstanceId;
   });
 
+  const resolveRemoteFamilyInstance = Effect.fn("RemoteDelegation.resolveRemoteFamilyInstance")(
+    function* (
+      scope: ThreadScope,
+      environmentId: EnvironmentId,
+      model: string,
+      inheritedInstanceId: ProviderInstanceId,
+    ) {
+      const { providers } = yield* forwarding.call(scope, RemoteCapabilitiesTool, environmentId, {
+        search: model.slice(model.lastIndexOf("-") + 1),
+      });
+      return familyProviderInstance(
+        model,
+        providers.map((provider) => ({
+          instanceId: provider.providerInstanceId,
+          driver: provider.driverKind,
+          models: provider.models.map((candidate) => ({ slug: candidate.id })),
+        })),
+        inheritedInstanceId,
+      );
+    },
+  );
+
   const delegate: RemoteDelegation["Service"]["delegate"] = Effect.fn("RemoteDelegation.delegate")(
     function* (scope, input) {
       const parent = yield* threads.getThreadRecords(scope.thread.threadId, ["runs"]).pipe(
@@ -323,14 +347,26 @@ const make = Effect.gen(function* () {
       // The provider and model inherit as they do for a task here. Another
       // provider there has no model to inherit, so the caller names one.
       const inherited = parent.thread.modelSelection;
-      const instanceId =
-        target.driverKind === undefined
-          ? (target.providerInstanceId ?? inherited.instanceId)
-          : yield* resolveRemoteInstance(scope, target.environmentId, {
-              driverKind: target.driverKind,
-              providerInstanceId: target.providerInstanceId,
-              inheritedInstanceId: inherited.instanceId,
-            });
+      let instanceId = target.providerInstanceId;
+      if (target.driverKind !== undefined) {
+        instanceId = yield* resolveRemoteInstance(scope, target.environmentId, {
+          driverKind: target.driverKind,
+          providerInstanceId: target.providerInstanceId,
+          inheritedInstanceId: inherited.instanceId,
+        });
+      } else if (
+        instanceId === undefined &&
+        target.model !== undefined &&
+        isModelFamilyAlias(target.model)
+      ) {
+        instanceId = yield* resolveRemoteFamilyInstance(
+          scope,
+          target.environmentId,
+          target.model,
+          inherited.instanceId,
+        );
+      }
+      instanceId ??= inherited.instanceId;
       const model =
         target.model ?? (instanceId === inherited.instanceId ? inherited.model : undefined);
       if (model === undefined) {

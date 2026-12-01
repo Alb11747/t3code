@@ -471,7 +471,7 @@ it.effect("a launch with a model its provider does not advertise creates no thre
       models: [
         driver === "claudeAgent"
           ? {
-              slug: "claude-opus",
+              slug: "claude-opus-5-5",
               name: "Opus",
               aliases: ["opus"],
               isCustom: false,
@@ -508,12 +508,17 @@ it.effect("a launch with a model its provider does not advertise creates no thre
         McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
       ),
     );
-    const launchWith = (instanceId: string, model: string) =>
+    const launchWith = (instanceId: string | undefined, model: string) =>
       toolkit
         .handle("t3_thread_launch", {
           title: "Fix",
           projectId,
-          modelSelection: { instanceId: ProviderInstanceId.make(instanceId), model },
+          modelSelection: {
+            ...(instanceId === undefined
+              ? {}
+              : { instanceId: ProviderInstanceId.make(instanceId) }),
+            model,
+          },
         })
         .pipe(
           Stream.unwrap,
@@ -541,7 +546,10 @@ it.effect("a launch with a model its provider does not advertise creates no thre
     expect(yield* launchWith("codex", "folder-local")).toMatchObject({
       modelSelection: { instanceId: "codex", model: "folder-local" },
     });
-    expect(launched).toHaveLength(2);
+    expect(yield* launchWith(undefined, "claude-opus")).toMatchObject({
+      modelSelection: { instanceId: "claudeAgent", model: "claude-opus-5-5" },
+    });
+    expect(launched).toHaveLength(3);
   }),
 );
 

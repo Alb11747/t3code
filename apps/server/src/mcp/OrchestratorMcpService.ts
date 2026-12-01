@@ -5,6 +5,7 @@ import {
   isProviderAvailable,
   MessageId,
   type ModelSelection,
+  type McpModelSelection,
   NodeId,
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   TurnItemId,
@@ -521,11 +522,9 @@ const withV = (version: string) => (version.startsWith("v") ? version : `v${vers
 
 // Fork: lets a delegating agent name only a model that one other provider offers.
 const offersModel = (provider: ServerProvider, model: string) =>
-  isModelFamilyAlias(model)
-    ? resolveFamilyAlias(model, provider.models) !== null
-    : advertisedModel(provider, model) !== undefined ||
-      antigravitySuffixedModel(provider, model) !== undefined ||
-      provider.updateRequiredModels?.some((candidate) => candidate.slug === model) === true;
+  advertisedModel(provider, model) !== undefined ||
+  antigravitySuffixedModel(provider, model) !== undefined ||
+  provider.updateRequiredModels?.some((candidate) => candidate.slug === model) === true;
 
 /** A provider that lists no models accepts literal slugs. */
 const requireAdvertisedModel = Effect.fn("mcp.requireAdvertisedModel")(function* (
@@ -633,7 +632,18 @@ export const validateModelOptions = (
   options: ReadonlyArray<ProviderOptionSelection> | undefined,
 ): Effect.Effect<ReadonlyArray<ProviderOptionSelection> | undefined, OrchestratorMcpFailure> => {
   const descriptors = modelOptionDescriptors(provider, model);
-  const normalized = withLegacyUltracodeEffort(descriptors, options);
+  const codexEffortAlias =
+    provider.driver === "codex" &&
+    descriptors?.some((descriptor) => descriptor.id === "reasoningEffort") === true &&
+    !descriptors.some((descriptor) => descriptor.id === "effort");
+  const normalized = withLegacyUltracodeEffort(
+    descriptors,
+    codexEffortAlias
+      ? options?.map((option) =>
+          option.id === "effort" ? { ...option, id: "reasoningEffort" } : option,
+        )
+      : options,
+  );
   if (normalized === undefined) return Effect.undefined;
   const invalid = invalidOptionSelections(normalized, descriptors);
   return invalid.length > 0
@@ -1883,7 +1893,7 @@ const make = Effect.gen(function* () {
       })
       .pipe(Effect.mapError(threadManagementFailure));
 
-  const resolveTargetRechecking = (
+  const resolveTargetRechecking = Effect.fn("OrchestratorMcpService.resolveTargetRechecking")((
     input: Parameters<typeof resolveTarget>[0] & {
       readonly cwd: string | undefined;
       readonly acceptedFamilySelection?: ModelSelection | undefined;
@@ -1895,14 +1905,31 @@ const make = Effect.gen(function* () {
         supportedRuntimeModes: undefined,
       });
     }
+    const providers = withWorkspaceModels(input.providers, input.cwd);
+    const requested = input.target;
+    const model = requested?.model;
+    const inheritedInstanceId = input.parent.thread.modelSelection.instanceId;
+    const target =
+      model !== undefined &&
+      isModelFamilyAlias(model) &&
+      requested?.providerInstanceId === undefined &&
+      requested?.driverKind === undefined
+        ? {
+            ...requested,
+            providerInstanceId: FamilyAliases.familyProviderInstance(
+              model,
+              providers,
+              inheritedInstanceId,
+            ),
+          }
+        : requested;
     const instanceId =
-      input.target?.providerInstanceId ??
-      (input.target?.driverKind === undefined
-        ? input.parent.thread.modelSelection.instanceId
-        : undefined);
+      target?.providerInstanceId ??
+      (target?.driverKind === undefined ? inheritedInstanceId : undefined);
     const resolved = resolveTarget({
       ...input,
-      providers: withWorkspaceModels(input.providers, input.cwd),
+      target,
+      providers,
     });
     if (instanceId === undefined) return resolved;
     return resolved.pipe(
@@ -1916,12 +1943,16 @@ const make = Effect.gen(function* () {
                 .pipe(Effect.andThen(scanWorkspace(instanceId, input.cwd)))
           ).pipe(
             Effect.flatMap((providers) =>
-              resolveTarget({ ...input, providers: withWorkspaceModels(providers, input.cwd) }),
+              resolveTarget({
+                ...input,
+                target,
+                providers: withWorkspaceModels(providers, input.cwd),
+              }),
             ),
           ),
       ),
     );
-  };
+  });
 
   // Fork: a model the caller's provider lacks picks the one other usable provider offering it.
   const inferInstanceForModel = Effect.fn("OrchestratorMcpService.inferInstanceForModel")(
@@ -2789,23 +2820,44 @@ const make = Effect.gen(function* () {
   // Fork: a task's model is checked as a child's target is, so a bad pick fails here, not each run.
   const scheduledTaskModel = Effect.fn("OrchestratorMcpService.scheduledTaskModel")(function* (
     projectId: ProjectId,
-    current: ModelSelection,
-    requested: ModelSelection | null | undefined,
+    current: ModelSelection | undefined,
+    requested: McpModelSelection | null | undefined,
     callerRuntimeMode: RuntimeMode,
     callerModelSelection: ModelSelection | null,
   ) {
-    if (requested === undefined) return current;
-    if (requested === null)
+    if (requested === undefined && current !== undefined) return current;
+    if (requested == null)
       return yield* projectDefaultModelSelection(yield* requireProject(projectId));
+    const providers = yield* loadProviders;
+    let instanceId = requested.instanceId;
+    if (instanceId === undefined) {
+      if (!isModelFamilyAlias(requested.model)) {
+        return yield* failure(
+          "invalid_request",
+          "Pass modelSelection.instanceId when selecting an exact model.",
+        );
+      }
+      instanceId = FamilyAliases.familyProviderInstance(
+        requested.model,
+        providers,
+        callerModelSelection?.instanceId,
+      );
+    }
     const target = yield* resolveTargetRechecking({
-      parent: { thread: { modelSelection: current, projectId, runtimeMode: callerRuntimeMode } },
+      parent: {
+        thread: {
+          modelSelection: current ?? { ...requested, instanceId },
+          projectId,
+          runtimeMode: callerRuntimeMode,
+        },
+      },
       callerOptionSelection: callerModelSelection,
       target: {
-        providerInstanceId: requested.instanceId,
+        providerInstanceId: instanceId,
         model: requested.model,
         ...(requested.options === undefined ? {} : { options: requested.options }),
       },
-      providers: yield* loadProviders,
+      providers,
       cwd: undefined,
       work: "scheduled tasks",
     });
@@ -3144,7 +3196,7 @@ const make = Effect.gen(function* () {
       );
       if (accepted !== null)
         return yield* summarizeScheduledTask(scope, { parent, limits }, accepted);
-      const project = yield* requireProject(projectId);
+      yield* requireProject(projectId);
       if (input.bindToAlias != null && input.bindToCurrentThread !== undefined) {
         return yield* failure("invalid_request", "Choose bindToAlias or bindToCurrentThread.");
       }
@@ -3164,9 +3216,7 @@ const make = Effect.gen(function* () {
       if (hasBinding && familyAlias) return yield* FamilyAliases.boundScheduledFamilyAliasFailure();
       const modelSelection = yield* scheduledTaskModel(
         projectId,
-        parent?.thread.modelSelection ??
-          input.modelSelection ??
-          (yield* projectDefaultModelSelection(project)),
+        parent?.thread.modelSelection,
         input.modelSelection,
         limits.runtimeMode,
         parent?.thread.modelSelection ?? null,

@@ -310,19 +310,20 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           projection: { thread },
         } = yield* readThread(input.threadId);
         const requested = input.modelSelection;
-        let modelSelection = requested;
+        let modelSelection: ModelSelection | undefined;
         if (requested !== undefined) {
-          const callerRuntimeMode = (yield* readCaller()).limits.runtimeMode;
-          const held =
-            thread.modelSelection.instanceId === requested.instanceId
-              ? thread.modelSelection
-              : undefined;
+          const { caller, limits } = yield* readCaller();
+          const callerRuntimeMode = limits.runtimeMode;
           const checkOptions = (
             provider: ServerProvider | undefined,
             model: string,
             picked: ModelSelection["options"],
-          ) =>
-            refuseAgentModePick({
+          ) => {
+            const held =
+              thread.modelSelection.instanceId === (provider?.instanceId ?? requested.instanceId)
+                ? thread.modelSelection
+                : undefined;
+            return refuseAgentModePick({
               callerRuntimeMode,
               picked,
               descriptors: providerOptionDescriptors(provider),
@@ -338,23 +339,28 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               ),
               Effect.as(picked),
             );
+          };
           const cwd = thread.worktreePath ?? undefined;
-          if (isModelFamilyAlias(requested.model)) {
+          if (requested.instanceId === undefined || isModelFamilyAlias(requested.model)) {
             modelSelection = yield* OrchestrationMcp.resolveAdvertisedModelSelection(
               requested,
               cwd,
               checkOptions,
+              caller?.modelSelection.instanceId,
             );
-          } else if (requested.options?.length && callerRuntimeMode !== "full-access") {
-            const providers = OrchestrationMcp.withWorkspaceModels(
-              yield* (yield* ProviderRegistry.ProviderRegistry).getProviders,
-              cwd,
-            );
-            yield* checkOptions(
-              providers.find((provider) => provider.instanceId === requested.instanceId),
-              requested.model,
-              requested.options,
-            );
+          } else {
+            modelSelection = { ...requested, instanceId: requested.instanceId };
+            if (requested.options?.length && callerRuntimeMode !== "full-access") {
+              const providers = OrchestrationMcp.withWorkspaceModels(
+                yield* (yield* ProviderRegistry.ProviderRegistry).getProviders,
+                cwd,
+              );
+              yield* checkOptions(
+                providers.find((provider) => provider.instanceId === requested.instanceId),
+                requested.model,
+                requested.options,
+              );
+            }
           }
         }
         let sequence: number | undefined;
@@ -413,6 +419,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             "modelSelection`, `compactBeforeCacheExpires`, `compactAfterIdle`, `autoCompactLimit`, `paced` or `account",
           ),
           ...(accountMove === "pending" ? { accountMove } : {}),
+          ...(modelSelection === undefined ? {} : { modelSelection }),
         };
       }),
     ),

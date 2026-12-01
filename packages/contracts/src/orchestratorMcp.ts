@@ -50,7 +50,7 @@ import {
   CodexIdleCompactionOverride,
 } from "./orchestrationV2.ts";
 import { ProviderOptionSelection, ProviderOptionSelectionValue } from "./model.ts";
-import { ModelSelection } from "./modelSelection.ts";
+import { McpModelSelection, ModelSelection } from "./modelSelection.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
 const OrchestratorMcpPrompt = TrimmedNonEmptyString.check(Schema.isMaxLength(120_000));
@@ -178,7 +178,12 @@ export const OrchestratorMcpTarget = Schema.Struct({
       description: "Prefer `providerInstanceId`.",
     }),
   ),
-  model: Schema.optional(TrimmedNonEmptyString),
+  model: Schema.optional(
+    TrimmedNonEmptyString.annotate({
+      description:
+        "Catalog model or family name such as claude-opus or gpt-sol. With no provider specified, a family uses your provider if it offers that family, otherwise the family's default provider.",
+    }),
+  ),
   options: Schema.optional(
     OrchestratorMcpTargetOptions.annotate({
       description:
@@ -920,9 +925,9 @@ export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
 export type OrchestratorMcpCapabilitiesResult = typeof OrchestratorMcpCapabilitiesResult.Type;
 
 const OrchestratorMcpScheduledTaskModel = Schema.optional(
-  Schema.NullOr(ModelSelection).annotate({
+  Schema.NullOr(McpModelSelection).annotate({
     description:
-      "From `orchestrator_capabilities`. Omitted: your thread's model on create, unchanged on update. null: the project's default. A bound thread runs on its own model.",
+      "From `orchestrator_capabilities`, or a family name such as claude-opus or gpt-sol with instanceId omitted. Omitted: your thread's model on create, unchanged on update. null: the project's default. A bound thread runs on its own model.",
   }),
 );
 

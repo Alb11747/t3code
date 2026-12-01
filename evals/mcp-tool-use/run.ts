@@ -137,6 +137,9 @@ const isPricedModel = (model: ShellModel): model is PricedModel => model in PRIC
 const T3_PREFIX = "mcp__t3-code__";
 const RUNTIME_MARKER = "<runtime_info>";
 const TOOL_LOADED = "Tool loaded.";
+const decodeThreadLaunchInput = Schema.decodeUnknownResult(
+  Schema.toCodecJson(ProjectToolkit.tools.t3_thread_launch.parametersSchema),
+);
 
 class EvalToolCallError extends Schema.TaggedError<EvalToolCallError>()("EvalToolCallError", {
   tool: Schema.String,
@@ -2300,6 +2303,10 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
     return failed(
       '`fields` values are saved as files. Leave out `value` and `delivery: "secretRef"`.',
     );
+  }
+  if (isT3Name(call.name) && name === "t3_thread_launch" && input.modelSelection !== undefined) {
+    const decoded = decodeThreadLaunchInput(input);
+    if (Result.isFailure(decoded)) return failed(decoded.failure.message);
   }
   const mock = nextMock(sample, name, testCase.setup.mocks?.[name], input);
   if (isT3Name(call.name) && PREVIEW_TOOLS.has(name)) {

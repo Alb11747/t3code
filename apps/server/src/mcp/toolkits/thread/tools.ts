@@ -8,6 +8,7 @@ import {
   OrchestrationV2ContextTransfer,
   TrimmedNonEmptyString,
   ModelSelection,
+  McpModelSelection,
   RuntimeMode,
   ProviderInteractionMode,
   RuntimeRequestId,
@@ -199,7 +200,7 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
-    modelSelection: Schema.optional(ModelSelection),
+    modelSelection: Schema.optional(McpModelSelection),
     planUsageOnly: Schema.optional(Schema.Boolean),
     compactBeforeCacheExpires: Schema.optional(CompactBeforeCacheExpires),
     compactAfterIdle: OrchestratorMcpCompactAfterIdle,
@@ -221,11 +222,13 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
     waitWhenOut: Schema.optional(Schema.Boolean),
     dropThinking: Schema.optional(Schema.Boolean),
   }),
-  // The pending result comes before the plain one, which would accept it by dropping the key.
   success: Schema.Union([
     threadConfiguration,
-    Schema.Struct({ sequence: NonNegativeInt, accountMove: Schema.Literal("pending") }),
-    OrchestrationV2DispatchCommandResult,
+    Schema.Struct({
+      sequence: NonNegativeInt,
+      accountMove: Schema.optional(Schema.Literal("pending")),
+      modelSelection: Schema.optional(ModelSelection),
+    }),
   ]),
   failure: Schema.Union([OrchestratorMcpFailure, ThreadAccountError]),
   dependencies: [

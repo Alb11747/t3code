@@ -343,7 +343,9 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             cwd,
             (provider, model, options) => {
               const held =
-                caller?.modelSelection.instanceId === requestedSelection.instanceId
+                caller !== undefined &&
+                caller.modelSelection.instanceId ===
+                  (provider?.instanceId ?? requestedSelection.instanceId)
                   ? caller.modelSelection
                   : undefined;
               return refuseAgentModePick({
@@ -367,6 +369,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 ),
               );
             },
+            caller?.modelSelection.instanceId,
           );
         }
         const projectSettings =

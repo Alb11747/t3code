@@ -1,12 +1,14 @@
 // Fork: resolve model family inputs and preserve a scheduled create's accepted selection.
 import {
   type CommandId,
+  type McpModelSelection,
   type ModelSelection,
   OrchestratorMcpFailure,
+  ProviderInstanceId,
   type ProjectId,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { isModelFamilyAlias } from "@t3tools/shared/latestModel";
+import { isModelFamilyAlias, resolveFamilyAlias } from "@t3tools/shared/latestModel";
 import * as Effect from "effect/Effect";
 import type * as Semaphore from "effect/Semaphore";
 
@@ -14,6 +16,30 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import type * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import type { OrchestratorMcpService } from "./OrchestratorMcpService.ts";
+
+export function familyProviderInstance(
+  model: string,
+  providers: ReadonlyArray<{
+    readonly instanceId: ProviderInstanceId;
+    readonly driver: ServerProvider["driver"];
+    readonly models: Parameters<typeof resolveFamilyAlias>[1];
+  }>,
+  inheritedInstanceId: ProviderInstanceId | undefined,
+): ProviderInstanceId {
+  const inherited = providers.find((provider) => provider.instanceId === inheritedInstanceId);
+  if (inherited !== undefined && resolveFamilyAlias(model, inherited.models) !== null) {
+    return inherited.instanceId;
+  }
+  // Another driver's catalog can expose the same model through a different product/account.
+  const driver = model.toLowerCase().startsWith("claude-") ? "claudeAgent" : "codex";
+  const fallback = ProviderInstanceId.make(driver);
+  return providers.some((provider) => provider.instanceId === fallback)
+    ? fallback
+    : (providers.find(
+        (provider) =>
+          provider.driver === driver && resolveFamilyAlias(model, provider.models) !== null,
+      )?.instanceId ?? fallback);
+}
 
 export const makeResolveAdvertisedModelSelection = (
   withWorkspaceModels: (
@@ -26,16 +52,27 @@ export const makeResolveAdvertisedModelSelection = (
   ) => Effect.Effect<string, OrchestratorMcpFailure>,
 ) =>
   Effect.fn("mcp.resolveAdvertisedModelSelection")(function* (
-    selection: ModelSelection,
+    selection: McpModelSelection,
     cwd?: string,
     validateOptions?: (
       provider: ServerProvider | undefined,
       model: string,
       options: ModelSelection["options"],
     ) => Effect.Effect<ModelSelection["options"], OrchestratorMcpFailure>,
+    inheritedInstanceId?: ProviderInstanceId,
   ) {
     const registry = yield* ProviderRegistry.ProviderRegistry;
-    const { instanceId, model } = selection;
+    const { model } = selection;
+    const providers = yield* registry.getProviders;
+    if (selection.instanceId === undefined && !isModelFamilyAlias(model)) {
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message: "Pass modelSelection.instanceId when selecting an exact model.",
+      });
+    }
+    const instanceId =
+      selection.instanceId ??
+      familyProviderInstance(model, withWorkspaceModels(providers, cwd), inheritedInstanceId);
     const resolve = (
       providers: ReadonlyArray<ServerProvider>,
     ): Effect.Effect<ModelSelection, OrchestratorMcpFailure> => {
@@ -57,12 +94,10 @@ export const makeResolveAdvertisedModelSelection = (
           validateOptions === undefined
             ? selection.options
             : yield* validateOptions(provider, resolved, selection.options);
-        return resolved === model && options === selection.options
-          ? selection
-          : { ...selection, model: resolved, ...(options === undefined ? {} : { options }) };
+        return { instanceId, model: resolved, ...(options === undefined ? {} : { options }) };
       });
     };
-    const initial = resolve(yield* registry.getProviders);
+    const initial = resolve(providers);
     return yield* cwd === undefined
       ? initial
       : initial.pipe(
@@ -80,7 +115,7 @@ export const makeResolveAdvertisedModelSelection = (
         );
   });
 
-export const usesScheduledFamilyAlias = (selection: ModelSelection | null | undefined) =>
+export const usesScheduledFamilyAlias = (selection: McpModelSelection | null | undefined) =>
   selection != null && isModelFamilyAlias(selection.model);
 
 export function scheduledTaskFollowLatestModel(

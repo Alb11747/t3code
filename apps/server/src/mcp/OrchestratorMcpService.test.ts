@@ -3297,7 +3297,19 @@ describe("OrchestratorMcpService provider resolution", () => {
       twoClaudes: false,
     },
     { name: "refuses when several providers offer it", alsoOnParent: false, twoClaudes: true },
-  ])("a model named without a provider $name", ({ alsoOnParent, twoClaudes }) =>
+    {
+      name: "uses Claude Agent for an Opus family also advertised by Antigravity",
+      alsoOnParent: false,
+      twoClaudes: false,
+      familyAlias: true,
+    },
+    {
+      name: "keeps the caller's provider when it advertises the family",
+      alsoOnParent: true,
+      twoClaudes: false,
+      familyAlias: true,
+    },
+  ])("a model named without a provider $name", ({ alsoOnParent, twoClaudes, familyAlias }) =>
     Effect.gen(function* () {
       const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
       const otherClaudeInstanceId = ProviderInstanceId.make("claude_work");
@@ -3333,9 +3345,19 @@ describe("OrchestratorMcpService provider resolution", () => {
         driver: ProviderDriverKind.make("codex"),
         model: "gpt-5.4",
       });
-      const claudes = twoClaudes
-        ? [claude(claudeInstanceId), claude(otherClaudeInstanceId)]
-        : [claude(claudeInstanceId)];
+      const otherProviders = [
+        claude(claudeInstanceId),
+        ...(twoClaudes ? [claude(otherClaudeInstanceId)] : []),
+        ...(familyAlias
+          ? [
+              providerSnapshot({
+                instanceId: ProviderInstanceId.make("antigravity"),
+                driver: ProviderDriverKind.make("antigravity"),
+                model: "claude-opus-5-6",
+              }),
+            ]
+          : []),
+      ];
       const layerDependencies = Layer.mergeAll(
         NodeServices.layer,
         NodeCrypto.layer,
@@ -3374,9 +3396,9 @@ describe("OrchestratorMcpService provider resolution", () => {
                 ],
               }
             : codex,
-          ...claudes,
+          ...otherProviders,
         ]),
-        adapterRegistryLayer([codexInstanceId, ...claudes.map((p) => p.instanceId)]),
+        adapterRegistryLayer([codexInstanceId, ...otherProviders.map((p) => p.instanceId)]),
         Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
         Layer.mock(SecretRequests.SecretRequests)({}),
         Layer.mock(RemoteDelegation.RemoteDelegation)({}),
@@ -3387,7 +3409,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
         const delegate = service.delegateTask(scope, {
           task: "Summarize the diff.",
-          target: { model: "claude-opus-5-5" },
+          target: { model: familyAlias ? "claude-opus" : "claude-opus-5-5" },
           mode: "async",
           clientRequestId: "delegate-model-only",
         });
@@ -5525,7 +5547,7 @@ describe("OrchestratorMcpService provider resolution", () => {
               yield* Ref.make<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>([]),
               existing,
               inputs,
-              undefined,
+              { project: null },
               [
                 providerSnapshot({
                   instanceId,
@@ -5540,7 +5562,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           projectId,
           prompt: "Check the build",
           schedule,
-          modelSelection: { instanceId, model: "gpt-sol" },
+          modelSelection: { model: "gpt-sol" },
         };
         yield* mcp.scheduleTask(scope, request);
         const pinnedRequest = {
@@ -5570,6 +5592,8 @@ describe("OrchestratorMcpService provider resolution", () => {
           .scheduleTask(scope, { ...request, bindToCurrentThread: true })
           .pipe(Effect.flip);
         assert.equal(error.code, "invalid_request");
+        const fromClient = yield* mcp.scheduleTask(client, request);
+        assert.deepEqual(fromClient.modelSelection, { instanceId, model: "gpt-6.2-sol" });
       }),
     );
 
@@ -6024,6 +6048,11 @@ describe("OrchestratorMcpService provider resolution", () => {
             expected: { ...inherited, options: [...override, inherited.options[1]] },
           },
           {
+            name: "Codex accepts the effort spelling for a family alias",
+            target: { model: "gpt-sol", options: { effort: "max" } },
+            expected: { instanceId: codexInstanceId, model: "gpt-6.2-sol", options: override },
+          },
+          {
             name: "clear with array",
             target: { options: [] },
             expected: { ...inherited, options: [] },
@@ -6149,7 +6178,19 @@ describe("OrchestratorMcpService provider resolution", () => {
                       slug: model,
                       name: model,
                       isCustom: false,
-                      capabilities: null,
+                      capabilities:
+                        model === "gpt-6.2-sol"
+                          ? {
+                              optionDescriptors: [
+                                {
+                                  id: "reasoningEffort",
+                                  label: "Reasoning",
+                                  type: "select" as const,
+                                  options: [{ id: "max", label: "Max" }],
+                                },
+                              ],
+                            }
+                          : null,
                       ...(model === inherited.model ? { aliases: ["gpt"] } : {}),
                     }),
                   ),
