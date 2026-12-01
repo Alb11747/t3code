@@ -10221,9 +10221,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     const makeInstall = Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "claude-program-" });
-      const link = NodePath.join(root, "claude");
+      const extension = (yield* HostProcess.Platform) === "win32" ? ".exe" : "";
+      const link = NodePath.join(root, `claude${extension}`);
       const install = (version: string) => {
-        const file = NodePath.join(root, version);
+        const file = NodePath.join(root, `${version}${extension}`);
         NodeFS.writeFileSync(file, "#!/bin/sh\n", { mode: 0o755 });
         NodeFS.rmSync(link, { force: true });
         NodeFS.symlinkSync(file, link);
