@@ -528,7 +528,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
             // only made dependents wait: --parallel cut a contracts change from 13 s to 9 s.
             ...command(`typecheck (${affected.length} packages)`, [
               "run",
-              "--cache",
+              // A forced stop skips Vite Task's Windows trace-file cleanup.
+              platform === "win32" ? "--no-cache" : "--cache",
               "--parallel",
               "--concurrency-limit",
               String(typecheckWorkers),
