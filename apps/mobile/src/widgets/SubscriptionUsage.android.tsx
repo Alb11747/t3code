@@ -142,10 +142,17 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
       const left = timeLeft(account);
       return left === null || account.remaining === undefined
         ? []
-        : [{ used: 100 - account.remaining, elapsed: 1 - left }];
+        : [
+            {
+              used: account.usedPercent ?? 100 - account.remaining,
+              elapsed: 1 - left,
+              weight: account.weight ?? 1,
+            },
+          ];
     });
     if (timed.length === 0) return "";
-    const gap = timed.reduce((sum, t) => sum + t.used - t.elapsed * 100, 0) / timed.length;
+    const weight = timed.reduce((sum, t) => sum + t.weight, 0);
+    const gap = timed.reduce((sum, t) => sum + (t.used - t.elapsed * 100) * t.weight, 0) / weight;
     return gap > 5 ? " ↗" : gap < -5 ? " ↘" : " →";
   };
 
@@ -162,7 +169,9 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
     const refill = (segmentWidth * Math.min(100 - account.remaining, account.refill ?? 0)) / 100;
     const left = timeLeft(account);
     const tick =
-      left === null ? null : Math.max(0, Math.min(segmentWidth - 5, segmentWidth * left - 2.5));
+      left === null || segmentWidth < 5
+        ? null
+        : Math.max(0, Math.min(segmentWidth - 5, segmentWidth * left - 2.5));
     return (
       <Box
         key={account.name}
@@ -241,29 +250,33 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
     // Glance rows hold at most ten children: five segments and their gaps.
     const accounts = listed.length > 0 && listed.length <= 5 ? listed : [fallback];
     const gap = 3;
-    const segmentWidth = (barWidth - gap * (accounts.length - 1)) / accounts.length;
+    const totalWeight = accounts.reduce((sum, account) => sum + (account.weight ?? 1), 0);
+    const widthPerWeight = Math.max(0, barWidth - gap * (accounts.length - 1)) / totalWeight;
     const multi = accounts.length > 1;
     return (
       <Row modifiers={[size(barWidth, barHeight)]}>
-        {accounts.flatMap((account, index) => [
-          index > 0 ? <Spacer key={`gap-${account.name}`} modifiers={[width(gap)]} /> : null,
-          segment(account, account.color ?? line.color, segmentWidth, barHeight, {
-            percent: barHeight >= 16 && multi && segmentWidth >= 34,
-            name: multi && segmentWidth >= 76,
-            reset: barHeight >= 16 && !multi && segmentWidth >= 120,
-          }),
-        ])}
+        {accounts.flatMap((account, index) => {
+          const segmentWidth = widthPerWeight * (account.weight ?? 1);
+          return [
+            index > 0 ? <Spacer key={`gap-${account.name}`} modifiers={[width(gap)]} /> : null,
+            segment(account, account.color ?? line.color, segmentWidth, barHeight, {
+              percent: barHeight >= 16 && multi && segmentWidth >= 34,
+              name: multi && segmentWidth >= 76,
+              reset: barHeight >= 16 && !multi && segmentWidth >= 120,
+            }),
+          ];
+        })}
       </Row>
     );
   };
 
-  const percentText = (remaining: number, fontSize: number) => (
+  const percentText = (remaining: number, fontSize: number, approximate: boolean) => (
     <Text
       color={low(remaining) ? colors.error : colors.onSurface}
       maxLines={1}
       style={{ fontSize, fontWeight: "bold" }}
     >
-      {`${remaining}%`}
+      {`${approximate ? "≈" : ""}${remaining}%`}
     </Text>
   );
 
@@ -297,7 +310,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
           </Text>
           {bar(line, contentWidth - labelWidth - 40, 6)}
           <Box contentAlignment="centerEnd" modifiers={[width(40)]}>
-            {percentText(line.window.remaining, 10)}
+            {percentText(line.window.remaining, 10, Boolean(line.window.capacityNote))}
           </Box>
         </Row>
       );
@@ -308,7 +321,7 @@ export function SubscriptionUsage(props: SubscriptionUsageProps, environment: Wi
             {label}
           </Text>
           <Row verticalAlignment="bottom">
-            {percentText(line.window.remaining, 18)}
+            {percentText(line.window.remaining, 18, Boolean(line.window.capacityNote))}
             <Text
               color={colors.muted}
               maxLines={1}

@@ -13613,5 +13613,7 @@
   "13cf5e92da131a6d": "Nie udało się uruchomić teraz",
   "dce2f9838e837791": "Nie udało się przywrócić wstrzymania",
   "1b425ebed7006c13": "Nie udało się zezwolić na konto zastępcze",
-  "be778fa578253b1f": "Router chroni rezerwę użycia konta {account} i sprawdzi ją ponownie {releaseAt}."
+  "be778fa578253b1f": "Router chroni rezerwę użycia konta {account} i sprawdzi ją ponownie {releaseAt}.",
+  "f99c737fa532749a": "Nieznany limit planu jest liczony jako 1×.",
+  "32533e46e285b517": "Limit danego modelu jest szacowany na podstawie wielkości planu."
 }

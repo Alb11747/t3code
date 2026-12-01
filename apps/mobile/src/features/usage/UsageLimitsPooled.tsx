@@ -22,6 +22,7 @@ import {
   cursorUsageWindowDetails,
   formatDuration,
   formatUsageCredits,
+  poolCapacityNote,
 } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { Fragment, type ReactNode, useId, useState } from "react";
@@ -268,11 +269,14 @@ function PoolWindowCard({
   const m = useMessages();
   const [barWidth, setBarWidth] = useState(0);
   // Each segment needs room for its account, percent and reset to label itself.
-  const segmentWidth = barWidth / Math.max(pool.columns.length, 1);
+  const weights = pool.columns.map((member) => (member.window ? member.weight : 1));
+  const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+  const segmentWidth = (barWidth * Math.min(...weights)) / totalWeight;
   const inlineLabels = wide && segmentWidth >= 96;
   const inlineReset = wide && segmentWidth >= 150;
   const inlineName = wide && segmentWidth >= 220;
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
+  const capacityNote = poolCapacityNote(pool, m);
   const openAccount = (account: LimitAccount) =>
     navigation.navigate("SettingsUsageAccount", {
       accountKey: account.key,
@@ -303,6 +307,7 @@ function PoolWindowCard({
         ) : null}
       </View>
       {description ? <Text className="text-xs text-foreground-muted">{description}</Text> : null}
+      {capacityNote ? <Text className="text-xs text-foreground-muted">{capacityNote}</Text> : null}
       {nextRefill ? (
         <Text className="text-xs tabular-nums text-foreground-muted">
           {refillLabel(nextRefill.member.window, now, nextRefill.restoresPercent, m)}
@@ -350,7 +355,8 @@ function PoolWindowCard({
             }
             accessibilityHint={gt("Show account details")}
             onPress={() => openAccount(account)}
-            className={wide ? "h-9 min-w-0 flex-1 rounded-md" : "h-7 min-w-0 flex-1 rounded-md"}
+            className={wide ? "h-9 min-w-0 rounded-md" : "h-7 min-w-0 rounded-md"}
+            style={{ flexBasis: 0, flexGrow: member.weight }}
           >
             <PaceGap timeLeft={timeLeft}>
               <View className="absolute inset-0 rounded-md bg-subtle" />

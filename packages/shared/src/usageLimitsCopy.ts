@@ -12,12 +12,24 @@ import {
   collectExternalUsageLinks as collectExternalUsageLinksWith,
   cursorUsageWindowDetails as cursorUsageWindowDetailsBase,
   type LimitPool,
+  type LimitPoolWindow,
   type LimitPresentations,
   providersWithLimits,
   type ResetCreditChoice,
   resetCountdown,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
+
+/** @public */
+export function poolCapacityNote(window: LimitPoolWindow, resolve: MFunctionType = mFallback) {
+  return [
+    window.hasUnknownCapacity && resolve(msg("Unknown plan size counts as 1×.")),
+    window.hasEstimatedCapacity &&
+      resolve(msg("Model-specific capacity is estimated from plan size.")),
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;

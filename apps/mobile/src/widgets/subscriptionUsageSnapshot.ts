@@ -7,6 +7,7 @@ import {
   type LimitPoolWindow,
   type LimitPresentations,
 } from "@t3tools/shared/usageLimits";
+import { poolCapacityNote } from "@t3tools/shared/usageLimitsCopy";
 import { msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../i18n/messages";
@@ -42,6 +43,8 @@ export interface WidgetLimitAccount {
   /** Absent when this account does not report the window. */
   remaining?: number;
   refill?: number;
+  weight?: number;
+  usedPercent?: number;
   resetsAt?: number;
   reset?: string;
   durationMs?: number;
@@ -61,6 +64,7 @@ export interface SubscriptionUsageSnapshot {
       label: string;
       remaining: number;
       reset: string;
+      capacityNote?: string;
       accounts?: WidgetLimitAccount[];
     }>;
     expiresAt: number;
@@ -139,6 +143,8 @@ function widgetAccounts(window: LimitPoolWindow, resolve: MessageResolver): Widg
       ...account,
       remaining: remainingPercent(column.window),
       refill: reset ? column.refillPercent : 0,
+      ...(column.weight !== 1 && { weight: column.weight }),
+      ...(column.window.usedPercent % 1 !== 0 && { usedPercent: column.window.usedPercent }),
       ...(reset && {
         resetsAt,
         reset: clockLabel(resetsAt, checkedAt),
@@ -290,6 +296,7 @@ function subscriptionUsageProps(
                     : resolve(msg("Reset {time}", { time: resetTime(window.resets[0].at) }))
                   : resolve(msg("Reset time unavailable")),
                 accounts: widgetAccounts(window, resolve),
+                capacityNote: poolCapacityNote(window, resolve),
               }))
             : [],
         };

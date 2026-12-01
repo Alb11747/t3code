@@ -13597,5 +13597,7 @@
   "13cf5e92da131a6d": "Det gick inte att köra nu",
   "dce2f9838e837791": "Det gick inte att återställa vänteläget",
   "1b425ebed7006c13": "Det gick inte att tillåta reservkonto",
-  "be778fa578253b1f": "Routern skyddar användningsreserven för {account} och kontrollerar igen {releaseAt}."
+  "be778fa578253b1f": "Routern skyddar användningsreserven för {account} och kontrollerar igen {releaseAt}.",
+  "f99c737fa532749a": "Ett abonnemang med okänd kapacitet räknas som 1×.",
+  "32533e46e285b517": "Den modellspecifika kapaciteten uppskattas utifrån abonnemangets kapacitet."
 }

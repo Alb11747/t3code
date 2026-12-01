@@ -14,7 +14,7 @@ import {
   paceRemainingPercent,
   remainingPercent,
 } from "@t3tools/shared/usageLimits";
-import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+import { formatDuration, limitsNotice, poolCapacityNote } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
 import { msg, useGT, useLocale, useMessages } from "gt-react";
 import { useState, type ReactNode } from "react";
@@ -335,6 +335,7 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const left = window.remainingPercent;
   const accounts = window.members.length;
+  const capacityNote = poolCapacityNote(window, m);
   const from = poolSources(window);
   const sourceLabels = [...from.hubs, ...(from.signedIn ? [gt("Signed-in accounts")] : [])];
   const next = nextPoolReset(window, now);
@@ -379,6 +380,7 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
                 : gt("Resets in {duration} · {time}", reset)}
             </span>
           ) : null}
+          {capacityNote ? <span className="text-muted-foreground">{capacityNote}</span> : null}
           {sourceLabels.length > 0 ? (
             <span className="text-muted-foreground">
               {gt("From {sources}", { sources: sourceLabels.join(", ") })}

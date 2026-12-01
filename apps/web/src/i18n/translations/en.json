@@ -13613,5 +13613,7 @@
   "13cf5e92da131a6d": "Could not run now",
   "dce2f9838e837791": "Could not restore the hold",
   "1b425ebed7006c13": "Could not allow fallback",
-  "be778fa578253b1f": "The router protects the usage reserve on {account} and checks again {releaseAt}."
+  "be778fa578253b1f": "The router protects the usage reserve on {account} and checks again {releaseAt}.",
+  "f99c737fa532749a": "Unknown plan size counts as 1×.",
+  "32533e46e285b517": "Model-specific capacity is estimated from plan size."
 }

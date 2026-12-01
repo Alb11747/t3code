@@ -1064,6 +1064,111 @@ describe("pools", () => {
     ).toContainEqual(["pro@example.com", 95]);
   });
 
+  it("weights session and weekly quotas, resets and pace for native and hub Claude plans", () => {
+    const [pool] = collectLimitPools(
+      collectLimitAccounts(
+        new Map([
+          [
+            EnvironmentId.make("env-a"),
+            {
+              ...laptop,
+              serverConfig: {
+                providers: [
+                  provider({
+                    instanceId: ProviderInstanceId.make("claude"),
+                    driver: ProviderDriverKind.make("claudeAgent"),
+                    auth: {
+                      status: "authenticated",
+                      email: "b@example.com",
+                      label: "Claude Max Subscription",
+                    },
+                    usageLimits: {
+                      checkedAt,
+                      windows: [
+                        { ...window, usedPercent: 5 },
+                        { ...weekly, usedPercent: 1 },
+                      ],
+                    },
+                  }),
+                ],
+                usageLimitSources: [
+                  {
+                    ...source,
+                    accounts: [
+                      { id: "a", plan: "Claude Pro", session: 51, week: 89 },
+                      { id: "b", plan: "Claude Max 5x", session: 5, week: 1 },
+                      { id: "c", plan: undefined, session: 0, week: 57 },
+                      { id: "d", plan: "Pro", session: 5, week: 14 },
+                    ].map(({ id, plan, session, week }) => ({
+                      id,
+                      email: `${id}@example.com`,
+                      driver: ProviderDriverKind.make("claudeAgent"),
+                      plan,
+                      usageLimits: {
+                        checkedAt: "2026-09-03T11:30:00.000Z",
+                        windows: [
+                          { ...window, usedPercent: session },
+                          { ...weekly, usedPercent: week, resetsAt: "2026-09-08T12:00:00.000Z" },
+                          ...(id === "b"
+                            ? [{ ...weekly, id: "seven_day_fable", usedPercent: 1 }]
+                            : []),
+                        ],
+                      },
+                    })),
+                  },
+                ],
+              },
+            },
+          ],
+        ]),
+      ),
+      now,
+    );
+
+    const [session, allModels, fable] = pool!.windows;
+    expect(session?.remainingPercent).toBe(90);
+    expect(allModels?.remainingPercent).toBe(79);
+    expect(session?.pace).toBe("under");
+    expect(allModels?.pace).toBe("under");
+    expect(session?.resets[0]?.restoresPercent).toBe(6);
+    expect(allModels?.resets[0]?.restoresPercent).toBe(11);
+    expect(session?.hasUnknownCapacity).toBe(true);
+    expect(session?.members.map(({ weight }) => weight)).toEqual([1, 5, 1, 1]);
+    expect(fable?.remainingPercent).toBe(99);
+    expect(fable?.members.map(({ weight }) => weight)).toEqual([5]);
+    expect(fable?.hasEstimatedCapacity).toBe(false);
+  });
+
+  it("uses Ultra's weekly multiplier and marks mixed model-specific ratios as estimates", () => {
+    const [pool] = collectLimitPools(
+      ["Claude Max Subscription", "Claude Ultra Subscription"].map((plan, index) => ({
+        key: plan,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        plan,
+        displayName: null,
+        email: undefined,
+        accentColor: undefined,
+        environments: [],
+        sourceLabel: null,
+        redeem: null,
+        limits: {
+          checkedAt,
+          windows: [
+            { ...weekly, usedPercent: index * 100 },
+            { ...weekly, id: "seven_day_fable", usedPercent: index * 100 },
+          ],
+        },
+      })),
+      now,
+    );
+
+    const [allModels, fable] = pool!.windows;
+    expect(allModels?.remainingPercent).toBe(33);
+    expect(allModels?.hasEstimatedCapacity).toBe(false);
+    expect(fable?.remainingPercent).toBe(33);
+    expect(fable?.hasEstimatedCapacity).toBe(true);
+  });
+
   it("pools windows by id across accounts and orders resets by when they land", () => {
     const input = new Map([
       [

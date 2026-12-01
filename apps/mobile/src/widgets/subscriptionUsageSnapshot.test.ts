@@ -76,6 +76,11 @@ describe("subscription widget snapshots", () => {
       presentations([
         claude("smol", {
           displayName: "smol",
+          auth: {
+            status: "authenticated",
+            email: "smol@example.com",
+            label: "Claude Max Subscription",
+          },
           accentColor: "#4c6ef5",
           usageLimits: {
             checkedAt,
@@ -99,6 +104,7 @@ describe("subscription widget snapshots", () => {
       deepLink,
     );
     const session = snapshot.providers[0]?.windows.find((w) => w.kind === "session");
+    expect(session?.capacityNote).toEqual(expect.any(String));
     expect(session?.accounts).toStrictEqual([
       { name: "RE", remaining: 60, refill: 0 },
       {
@@ -106,6 +112,7 @@ describe("subscription widget snapshots", () => {
         color: "#4c6ef5",
         remaining: 71,
         refill: 29,
+        weight: 5,
         resetsAt: Date.parse(window.resetsAt),
         reset: expect.any(String),
         durationMs: 300 * 60_000,

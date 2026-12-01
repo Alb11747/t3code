@@ -370,11 +370,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       creditSources.set(key, next);
     }
     const previousPlan = planSources.get(key);
-    if (
-      next.plan &&
-      (!previousPlan ||
-        Date.parse(next.limits.checkedAt) > Date.parse(previousPlan.limits.checkedAt))
-    ) {
+    if (next.plan && (!previousPlan || preferPlanSource(next, previousPlan))) {
       planSources.set(key, next);
     }
     const previous = accounts.get(key);
@@ -542,6 +538,7 @@ export interface LimitPoolMember {
   readonly account: LimitAccount;
   readonly window: ServerProviderUsageWindow;
   readonly refillPercent: number;
+  readonly weight: number;
 }
 
 export interface LimitPoolWindow {
@@ -556,6 +553,8 @@ export interface LimitPoolWindow {
   readonly usedPercent: number;
   readonly pace: LimitPace | null;
   readonly paceRemainingPercent: number | null;
+  readonly hasUnknownCapacity: boolean;
+  readonly hasEstimatedCapacity: boolean;
   readonly resets: ReadonlyArray<{
     readonly member: LimitPoolMember;
     readonly at: number;
@@ -650,23 +649,55 @@ function accountSortName(account: LimitAccount): string {
   return (account.displayName ?? account.email ?? account.key).toLowerCase();
 }
 
-const CODEX_PLAN_CAPACITY: Record<string, number> = {
-  "ChatGPT Plus Subscription": 1,
-  "ChatGPT Pro 100 Subscription": 5,
-  "ChatGPT Pro 200 Subscription": 20,
-};
-// Claude's published plan multipliers describe the session allowance only.
-const CLAUDE_SESSION_CAPACITY: Record<string, number> = { Pro: 1, Max: 5, Ultra: 20 };
+const CODEX_PLAN_CAPACITY = new Map([
+  ["ChatGPT Plus Subscription", 1],
+  ["ChatGPT Pro 100 Subscription", 5],
+  ["ChatGPT Pro 200 Subscription", 20],
+]);
 
-function planCapacity(account: LimitAccount, kind: ServerProviderUsageWindow["kind"]) {
-  if (!account.plan) return undefined;
-  if (account.driver === "codex" && (kind === "session" || kind === "weekly")) {
-    return CODEX_PLAN_CAPACITY[account.plan];
-  }
-  if (account.driver === "claudeAgent" && kind === "session") {
-    return CLAUDE_SESSION_CAPACITY[account.plan];
+// Anthropic publishes Max at 5× Pro in both windows and Ultra (formerly Max 20x) at 10× weekly.
+// The legacy Max 20x session cap was 20×. The session cap for unverified Ultra is unpublished.
+const CLAUDE_PLAN_CAPACITY = new Map(
+  Object.entries({
+    pro: { session: 1, weekly: 1 },
+    max: { session: 5, weekly: 5 },
+    "max 5x": { session: 5, weekly: 5 },
+    "max 20x": { session: 20, weekly: 10 },
+    ultra: { session: undefined, weekly: 10 },
+  }),
+);
+
+function supportsPlanCapacity(
+  driver: LimitAccount["driver"],
+  kind: ServerProviderUsageWindow["kind"],
+): kind is "session" | "weekly" {
+  return (
+    (driver === "codex" || driver === "claudeAgent") && (kind === "session" || kind === "weekly")
+  );
+}
+
+function planCapacity(account: LimitAccount, kind: "session" | "weekly") {
+  const plan = account.plan?.trim();
+  if (!plan) return undefined;
+  if (account.driver === "codex") return CODEX_PLAN_CAPACITY.get(plan);
+  if (account.driver === "claudeAgent") {
+    const label = plan
+      .toLowerCase()
+      .replace(/^claude\s+/, "")
+      .replace(/\s+subscription$/, "");
+    return CLAUDE_PLAN_CAPACITY.get(label)?.[kind];
   }
   return undefined;
+}
+
+function preferPlanSource(next: LimitAccount, previous: LimitAccount) {
+  if (next.driver === "claudeAgent") {
+    // A generic hub label only identifies the provider, so it cannot supersede a named plan.
+    const nextGeneric = next.plan === "Claude Subscription";
+    const previousGeneric = previous.plan === "Claude Subscription";
+    if (nextGeneric !== previousGeneric) return !nextGeneric;
+  }
+  return Date.parse(next.limits.checkedAt) > Date.parse(previous.limits.checkedAt);
 }
 
 // Codex ids name slots, so pool by kind; other drivers' ids identify distinct allowances.
@@ -731,7 +762,7 @@ function compensatedSum(values: readonly number[]): number {
 }
 
 function poolWindows(accounts: readonly LimitAccount[], now: number): readonly LimitPoolWindow[] {
-  const byKey = new Map<string, LimitPoolMember[]>();
+  const byKey = new Map<string, ReturnType<typeof poolMember>[]>();
   for (const account of accounts) {
     for (const reported of account.limits.windows) {
       const member = poolMember(account, reported, now);
@@ -745,28 +776,29 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       else byKey.set(key, [member]);
     }
   }
-  const pools = [...byKey].map(([key, members]): LimitPoolWindow => {
+  const pools = [...byKey].map(([key, readings]): LimitPoolWindow => {
+    const first = readings[0]!;
+    const { kind } = first.window;
+    const { driver } = first.account;
+    const id = driver === "codex" ? key : first.window.id;
+    const weighted = supportsPlanCapacity(driver, kind);
+    const capacities = readings.map(({ account }) => (weighted ? planCapacity(account, kind) : 1));
+    const members = readings.map((member, index) => ({
+      ...member,
+      weight: capacities[index] ?? 1,
+    }));
     const memberByAccount = new Map(members.map((member) => [member.account.key, member]));
-    const first = members[0]!.window;
-    const id = members[0]!.account.driver === "codex" ? key : first.id;
-    // One unknown plan makes the pool incomparable by plan, so every member then counts once.
-    const capacities = members.map((m) => planCapacity(m.account, first.kind));
-    const weights = capacities.every((capacity) => capacity !== undefined)
-      ? capacities
-      : members.map(() => 1);
-    const weightOf = new Map(members.map((m, index) => [m, weights[index]!]));
-    const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+    const totalWeight = members.reduce((sum, member) => sum + member.weight, 0);
     // Sum in value order so reset order cannot change the rounded result.
     const usedPercent =
-      compensatedSum(
-        members.map((m) => m.window.usedPercent * weightOf.get(m)!).sort((a, b) => a - b),
-      ) / totalWeight;
+      compensatedSum(members.map((m) => m.window.usedPercent * m.weight).sort((a, b) => a - b)) /
+      totalWeight;
     // Judge pace only for windows with reset clocks; others add spend without elapsed time.
     const timed = members.flatMap((m) => {
       const share = elapsedShare(m.window, now);
       return share === null
         ? []
-        : [{ used: m.window.usedPercent, elapsed: share, weight: weightOf.get(m)! }];
+        : [{ used: m.window.usedPercent, elapsed: share, weight: m.weight }];
     });
     const timedWeight = timed.reduce((sum, t) => sum + t.weight, 0);
     const timedUsed = timed.reduce((sum, t) => sum + t.used * t.weight, 0) / timedWeight;
@@ -783,17 +815,15 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
               {
                 member,
                 at,
-                restoresPercent: Math.round(
-                  (member.refillPercent * weightOf.get(member)!) / totalWeight,
-                ),
+                restoresPercent: Math.round((member.refillPercent * member.weight) / totalWeight),
               },
             ];
       })
       .sort((left, right) => left.at - right.at);
     return {
       id,
-      kind: first.kind,
-      label: first.label,
+      kind,
+      label: first.window.label,
       members,
       columns: accounts.map(
         (account) => memberByAccount.get(account.key) ?? { account, window: null },
@@ -802,6 +832,13 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       remainingPercent: Math.round(100 - usedPercent),
       pace: meanElapsed === null ? null : paceOfShares(timedUsed, meanElapsed),
       paceRemainingPercent: meanElapsed === null ? null : Math.round((1 - meanElapsed) * 100),
+      hasUnknownCapacity: members.length > 1 && capacities.includes(undefined),
+      // Claude publishes general weekly ratios only. Use them as estimates for model-specific caps.
+      hasEstimatedCapacity:
+        driver === "claudeAgent" &&
+        kind === "weekly" &&
+        id !== "seven_day" &&
+        members.some((member) => member.weight !== members[0]!.weight),
       resets,
     };
   });

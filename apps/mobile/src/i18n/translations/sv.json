@@ -5999,5 +5999,7 @@
   "e51ab068fe2b2a7d": "Låter routern tillfälligt använda ett annat konto. Vid ett kontobyte skrivs kontexten till en ny cache.",
   "aee9c90490043592": "Kör i {minutes} minuter",
   "1404f902a6d9de34": "Till återställning",
-  "a89eb4c722f891e6": "Routern skyddar användningsreserven för {account} och kontrollerar igen vid {releaseAt}."
+  "a89eb4c722f891e6": "Routern skyddar användningsreserven för {account} och kontrollerar igen vid {releaseAt}.",
+  "f99c737fa532749a": "Ett abonnemang med okänd kapacitet räknas som 1×.",
+  "32533e46e285b517": "Den modellspecifika kapaciteten uppskattas utifrån abonnemangets kapacitet."
 }

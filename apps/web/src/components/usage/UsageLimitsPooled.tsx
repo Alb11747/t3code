@@ -61,6 +61,7 @@ import {
   formatResetsIn,
   formatUsageCredits,
   resetCreditChoices,
+  poolCapacityNote,
 } from "@t3tools/shared/usageLimitsCopy";
 
 type HttpQuotaSource = ReturnType<typeof collectHttpQuotaSources>[number];
@@ -645,11 +646,13 @@ function PoolBar({
 }) {
   const restores = new Map(pool.resets.map((reset) => [reset.member.account.key, reset]));
   const gt = useGT();
+  const weights = pool.columns.map((member) => (member.window ? member.weight : 1));
+  const uniform = weights.every((weight) => weight === weights[0]);
   return (
-    <div className="@container/pool min-w-0">
+    <div className={uniform ? "@container/pool min-w-0" : "min-w-0"}>
       <div
         className="grid gap-x-1 gap-y-1"
-        style={{ gridTemplateColumns: `repeat(${pool.columns.length}, minmax(0, 1fr))` }}
+        style={{ gridTemplateColumns: weights.map((weight) => `minmax(0, ${weight}fr)`).join(" ") }}
       >
         {pool.columns.map((member, position) =>
           member.window ? (
@@ -698,6 +701,7 @@ function PoolWindowCard({
 }) {
   const m = useMessages();
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
+  const capacityNote = poolCapacityNote(pool, m);
   return (
     <div className="grid items-center gap-x-6 gap-y-3 rounded-lg border border-border/60 p-4 md:grid-cols-[11rem_minmax(0,1fr)]">
       <div className="flex flex-col gap-1">
@@ -727,8 +731,8 @@ function PoolWindowCard({
         ) : null}
       </div>
       <PoolBar pool={pool} color={color} now={now} />
-      {description ? (
-        <p className="text-xs text-muted-foreground md:col-span-2">{description}</p>
+      {description || capacityNote ? (
+        <p className="text-xs text-muted-foreground md:col-span-2">{description ?? capacityNote}</p>
       ) : null}
     </div>
   );

@@ -137,7 +137,7 @@ function SubscriptionUsage(
                     .replace("{window}", tightest.label)
                     .replace("{remaining}", String(tightest.remaining))
                     .replace("{reset}", tightest.reset)
-                    .replace("{detail}", provider.detail)
+                    .replace("{detail}", tightest.capacityNote || provider.detail)
                 : text.providerAccessibility
                     .replace("{provider}", provider.name)
                     .replace("{detail}", detail),
@@ -165,7 +165,10 @@ function SubscriptionUsage(
               ]}
             >
               {tightest
-                ? text.percentLeft.replace("{remaining}", String(tightest.remaining))
+                ? text.percentLeft.replace(
+                    "{remaining}",
+                    `${tightest.capacityNote ? "≈" : ""}${tightest.remaining}`,
+                  )
                 : period !== "auto" && !stale && provider.windows.length > 0
                   ? text.notApplicable
                   : text.openApp}
@@ -216,7 +219,7 @@ function SubscriptionUsage(
                   .replace("{window}", window.label)
                   .replace("{remaining}", String(window.remaining))
                   .replace("{reset}", window.reset)
-                  .replace("{detail}", provider.detail),
+                  .replace("{detail}", window.capacityNote || provider.detail),
               ),
             ]}
           >
@@ -247,7 +250,10 @@ function SubscriptionUsage(
                   ),
                 ]}
               >
-                {text.percentLeft.replace("{remaining}", String(window.remaining))}
+                {text.percentLeft.replace(
+                  "{remaining}",
+                  `${window.capacityNote ? "≈" : ""}${window.remaining}`,
+                )}
               </Text>
             </HStack>
             <ProgressView value={window.remaining / 100} modifiers={barModifiers} />

@@ -13590,5 +13590,7 @@
   "13cf5e92da131a6d": "Não foi possível executar agora",
   "dce2f9838e837791": "Não foi possível restaurar a espera",
   "1b425ebed7006c13": "Não foi possível permitir uma conta alternativa",
-  "be778fa578253b1f": "O roteador protege a reserva de uso de {account} e verifica novamente {releaseAt}."
+  "be778fa578253b1f": "O roteador protege a reserva de uso de {account} e verifica novamente {releaseAt}.",
+  "f99c737fa532749a": "Planos com capacidade desconhecida contam como 1×.",
+  "32533e46e285b517": "A capacidade por modelo é estimada com base na capacidade do plano."
 }

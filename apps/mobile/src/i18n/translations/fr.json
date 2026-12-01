@@ -5993,5 +5993,7 @@
   "e51ab068fe2b2a7d": "Autorise temporairement le routeur à utiliser un autre compte. Le changement de compte écrit le contexte dans un nouveau cache.",
   "aee9c90490043592": "Exécuter pendant {minutes} minutes",
   "1404f902a6d9de34": "Jusqu’à la réinitialisation",
-  "a89eb4c722f891e6": "Le routeur protège la réserve d’utilisation de {account} et vérifiera à nouveau à {releaseAt}."
+  "a89eb4c722f891e6": "Le routeur protège la réserve d’utilisation de {account} et vérifiera à nouveau à {releaseAt}.",
+  "f99c737fa532749a": "Une capacité de forfait inconnue compte pour 1×.",
+  "32533e46e285b517": "La capacité propre au modèle est estimée d’après le forfait."
 }

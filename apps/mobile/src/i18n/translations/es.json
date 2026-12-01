@@ -5993,5 +5993,7 @@
   "e51ab068fe2b2a7d": "Permite al enrutador usar temporalmente otra cuenta. Cambiar de cuenta escribe el contexto en una nueva caché.",
   "aee9c90490043592": "Ejecutar durante {minutes} minutos",
   "1404f902a6d9de34": "Hasta el restablecimiento",
-  "a89eb4c722f891e6": "El enrutador protege la reserva de uso de {account} y vuelve a comprobarla a las {releaseAt}."
+  "a89eb4c722f891e6": "El enrutador protege la reserva de uso de {account} y vuelve a comprobarla a las {releaseAt}.",
+  "f99c737fa532749a": "Los planes de capacidad desconocida cuentan como 1×.",
+  "32533e46e285b517": "La capacidad por modelo se estima a partir del plan."
 }

@@ -13590,5 +13590,7 @@
   "13cf5e92da131a6d": "Sofortige Ausführung fehlgeschlagen",
   "dce2f9838e837791": "Wartestatus konnte nicht wiederhergestellt werden",
   "1b425ebed7006c13": "Ausweichkonto konnte nicht erlaubt werden",
-  "be778fa578253b1f": "Der Router schützt die Nutzungsreserve von {account} und prüft erneut {releaseAt}."
+  "be778fa578253b1f": "Der Router schützt die Nutzungsreserve von {account} und prüft erneut {releaseAt}.",
+  "f99c737fa532749a": "Bei unbekannter Tarifgröße wird 1× angesetzt.",
+  "32533e46e285b517": "Das modellspezifische Kontingent wird anhand der Tarifgröße geschätzt."
 }

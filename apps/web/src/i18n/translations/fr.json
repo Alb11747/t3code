@@ -13590,5 +13590,7 @@
   "13cf5e92da131a6d": "Impossible d’exécuter maintenant",
   "dce2f9838e837791": "Impossible de rétablir la mise en attente",
   "1b425ebed7006c13": "Impossible d’autoriser un compte de remplacement",
-  "be778fa578253b1f": "Le routeur protège la réserve d’utilisation de {account} et vérifiera à nouveau {releaseAt}."
+  "be778fa578253b1f": "Le routeur protège la réserve d’utilisation de {account} et vérifiera à nouveau {releaseAt}.",
+  "f99c737fa532749a": "Une capacité de forfait inconnue compte pour 1×.",
+  "32533e46e285b517": "La capacité propre au modèle est estimée d’après le forfait."
 }
