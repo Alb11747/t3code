@@ -13588,8 +13588,8 @@
   "767aca19c6381cd2": "En attente en raison de la réserve d’utilisation du routeur.",
   "aee9c90490043592": "Exécuter pendant {minutes} minutes",
   "1404f902a6d9de34": "Jusqu’à la réinitialisation",
-  "a89eb4c722f891e6": "Le routeur protège la réserve d’utilisation de {account} et vérifiera à nouveau à {releaseAt}.",
   "13cf5e92da131a6d": "Impossible d’exécuter maintenant",
   "dce2f9838e837791": "Impossible de rétablir la mise en attente",
-  "1b425ebed7006c13": "Impossible d’autoriser un compte de remplacement"
+  "1b425ebed7006c13": "Impossible d’autoriser un compte de remplacement",
+  "be778fa578253b1f": "Le routeur protège la réserve d’utilisation de {account} et vérifiera à nouveau {releaseAt}."
 }

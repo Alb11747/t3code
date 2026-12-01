@@ -13583,8 +13583,8 @@
   "767aca19c6381cd2": "En espera por la reserva de uso del enrutador.",
   "aee9c90490043592": "Ejecutar durante {minutes} minutos",
   "1404f902a6d9de34": "Hasta el restablecimiento",
-  "a89eb4c722f891e6": "El enrutador protege la reserva de uso de {account} y vuelve a comprobarla a las {releaseAt}.",
   "13cf5e92da131a6d": "No se pudo ejecutar ahora",
   "dce2f9838e837791": "No se pudo restablecer la espera",
-  "1b425ebed7006c13": "No se pudo permitir una cuenta alternativa"
+  "1b425ebed7006c13": "No se pudo permitir una cuenta alternativa",
+  "be778fa578253b1f": "El enrutador protege la reserva de uso de {account} y vuelve a comprobarla {releaseAt}."
 }

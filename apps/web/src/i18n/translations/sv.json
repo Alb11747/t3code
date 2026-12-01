@@ -13595,8 +13595,8 @@
   "767aca19c6381cd2": "Pausad på grund av routerns användningsreserv.",
   "aee9c90490043592": "Kör i {minutes} minuter",
   "1404f902a6d9de34": "Till återställning",
-  "a89eb4c722f891e6": "Routern skyddar användningsreserven för {account} och kontrollerar igen vid {releaseAt}.",
   "13cf5e92da131a6d": "Det gick inte att köra nu",
   "dce2f9838e837791": "Det gick inte att återställa vänteläget",
-  "1b425ebed7006c13": "Det gick inte att tillåta reservkonto"
+  "1b425ebed7006c13": "Det gick inte att tillåta reservkonto",
+  "be778fa578253b1f": "Routern skyddar användningsreserven för {account} och kontrollerar igen {releaseAt}."
 }

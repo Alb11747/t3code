@@ -78,7 +78,7 @@ export function keepWarmStallBannerItem(
       description: hold.resetUnknown
         ? resolve(
             msg(
-              "The router protects the usage reserve on {account} and checks again at {releaseAt}.",
+              "The router protects the usage reserve on {account} and checks again {releaseAt}.",
               { account, releaseAt },
             ),
           )

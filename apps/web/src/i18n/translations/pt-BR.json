@@ -13588,8 +13588,8 @@
   "767aca19c6381cd2": "Em espera devido à reserva de uso do roteador.",
   "aee9c90490043592": "Executar por {minutes} minutos",
   "1404f902a6d9de34": "Até a redefinição",
-  "a89eb4c722f891e6": "O roteador protege a reserva de uso de {account} e verifica novamente às {releaseAt}.",
   "13cf5e92da131a6d": "Não foi possível executar agora",
   "dce2f9838e837791": "Não foi possível restaurar a espera",
-  "1b425ebed7006c13": "Não foi possível permitir uma conta alternativa"
+  "1b425ebed7006c13": "Não foi possível permitir uma conta alternativa",
+  "be778fa578253b1f": "O roteador protege a reserva de uso de {account} e verifica novamente {releaseAt}."
 }

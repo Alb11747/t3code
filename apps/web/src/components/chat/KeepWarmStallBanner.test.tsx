@@ -1,5 +1,5 @@
 import { EnvironmentId, ThreadId, type ClaudeKeepWarmHold } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { keepWarmStallBannerItem } from "./KeepWarmStallBanner";
 
@@ -34,8 +34,14 @@ describe("keepWarmStallBannerItem", () => {
   });
 
   it("shows the next check for a reserve hold whose reset is unknown", () => {
-    const item = bannerItem({ ...pinHold, protectedReserve: true, resetUnknown: true });
-    expect(item.description).toContain("checks again at");
+    using _now = vi.spyOn(Date, "now").mockReturnValue(new Date(2026, 10, 24, 15).getTime());
+    const item = bannerItem({
+      ...pinHold,
+      protectedReserve: true,
+      resetUnknown: true,
+      releaseAt: new Date(2026, 10, 25, 15).toISOString(),
+    });
+    expect(item.description).toContain("checks again tomorrow at");
     expect(item.description).not.toContain("usage window resets");
   });
 

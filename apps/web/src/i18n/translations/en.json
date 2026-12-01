@@ -13611,8 +13611,8 @@
   "767aca19c6381cd2": "Held by the router’s usage reserve.",
   "aee9c90490043592": "Run for {minutes} minutes",
   "1404f902a6d9de34": "Until reset",
-  "a89eb4c722f891e6": "The router protects the usage reserve on {account} and checks again at {releaseAt}.",
   "13cf5e92da131a6d": "Could not run now",
   "dce2f9838e837791": "Could not restore the hold",
-  "1b425ebed7006c13": "Could not allow fallback"
+  "1b425ebed7006c13": "Could not allow fallback",
+  "be778fa578253b1f": "The router protects the usage reserve on {account} and checks again {releaseAt}."
 }

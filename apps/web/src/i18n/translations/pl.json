@@ -13611,8 +13611,8 @@
   "767aca19c6381cd2": "Wstrzymano ze względu na rezerwę użycia routera.",
   "aee9c90490043592": "Uruchom na {minutes} min",
   "1404f902a6d9de34": "Do resetu",
-  "a89eb4c722f891e6": "Router chroni rezerwę użycia konta {account} i sprawdzi ją ponownie o {releaseAt}.",
   "13cf5e92da131a6d": "Nie udało się uruchomić teraz",
   "dce2f9838e837791": "Nie udało się przywrócić wstrzymania",
-  "1b425ebed7006c13": "Nie udało się zezwolić na konto zastępcze"
+  "1b425ebed7006c13": "Nie udało się zezwolić na konto zastępcze",
+  "be778fa578253b1f": "Router chroni rezerwę użycia konta {account} i sprawdzi ją ponownie {releaseAt}."
 }
