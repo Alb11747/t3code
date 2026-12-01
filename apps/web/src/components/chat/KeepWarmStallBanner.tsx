@@ -6,6 +6,7 @@ import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime"
 import {
   DEFAULT_CLAUDE_HOLD_OVERRIDE_MINUTES,
   hasHoldAccountAlternative,
+  hasHoldAccountChoice,
   type ClaudeKeepWarmAction,
   type ClaudeKeepWarmActionInput,
   type ClaudeKeepWarmHold,
@@ -68,21 +69,25 @@ export function keepWarmStallBannerItem(
     };
   }
   if (hold.protectedReserve) {
+    const account = hold.account ?? resolve(msg("the chosen account"));
     return {
       id,
       variant: "warning",
       icon: <HourglassIcon />,
       title: resolve(msg("Held by the router’s usage reserve")),
-      description: resolve(
-        msg(
-          "The router is protecting the usage reserve on {account}. The usage window resets {resetAt}. The router checks again {releaseAt}.",
-          {
-            account: hold.account ?? resolve(msg("the chosen account")),
-            resetAt: reset,
-            releaseAt,
-          },
-        ),
-      ),
+      description: hold.resetUnknown
+        ? resolve(
+            msg(
+              "The router protects the usage reserve on {account} and checks again at {releaseAt}.",
+              { account, releaseAt },
+            ),
+          )
+        : resolve(
+            msg(
+              "The router is protecting the usage reserve on {account}. The usage window resets {resetAt}. The router checks again {releaseAt}.",
+              { account, resetAt: reset, releaseAt },
+            ),
+          ),
       actions: <StallActions key={hold.resetAt} {...props} />,
     };
   }
@@ -199,12 +204,12 @@ export function keepWarmStallBannerItem(
 }
 
 const ACTION_FAILURES: Record<ClaudeKeepWarmAction, string> = {
-  release: msg("Could not resume normal requests"),
-  restore: msg("Could not turn stalling back on"),
+  release: msg("Could not run now"),
+  restore: msg("Could not restore the hold"),
   switch: msg("Could not switch accounts"),
   compact: msg("Could not compact the thread"),
   pause: msg("Could not pause the thread"),
-  stop_waiting: msg("Could not stop waiting"),
+  stop_waiting: msg("Could not allow fallback"),
 };
 
 function StallActions({ environmentId, threadId, hold, snoozedUntil }: StallProps) {
@@ -325,16 +330,15 @@ function StallActions({ environmentId, threadId, hold, snoozedUntil }: StallProp
     </Tooltip>
   );
   if (hold.kind === "pin" || hold.protectedReserve || hold.reason === "short_cap") {
-    const canSwitch = shell
-      ? hasHoldAccountAlternative(accounts, hold.account, shell.modelSelection.model, now)
-      : false;
+    const canSwitch = hasHoldAccountChoice(accounts, hold.account);
     const canFallback =
       !hold.usageHoldOverride &&
-      canSwitch &&
+      shell !== null &&
       !accounts?.owner &&
       hold.waitingForAccount &&
       !hold.reason &&
-      !hold.protectedReserve;
+      !hold.protectedReserve &&
+      hasHoldAccountAlternative(accounts, hold.account, shell.modelSelection.model, now);
     return (
       <>
         {hold.kind !== "pin" || hold.usageHoldOverride ? runNow : null}

@@ -56,6 +56,9 @@ export const make = Effect.gen(function* () {
       return yield* failWith({ message: "Use either forMinutes or untilReset on release." });
     }
     const stalled = yield* keepWarm.find(threadId);
+    if (stalled?.turn.hold.usageHoldOverride && input.action === "stop_waiting") {
+      return yield* failWith({ message: "Use release to override this usage hold." });
+    }
     if (
       stalled?.turn.hold.usageHoldOverride &&
       (input.action === "release" || input.action === "restore")
@@ -77,17 +80,15 @@ export const make = Effect.gen(function* () {
         });
       }
       if (restoring) {
-        yield* keepWarm.overrideUsageHold(turn.session, null).pipe(Effect.mapError(failWith));
+        yield* keepWarm.overrideUsageHold(turn, null).pipe(Effect.mapError(failWith));
         yield* session.restore(turn);
         return;
       }
       const overrideUntil = yield* releaseExpiry(input, turn.hold);
       // Mark before the request can wake and finish the turn.
       yield* session.show(turn, { ...turn.hold, released: true, overrideUntil });
-      yield* keepWarm.overrideUsageHold(turn.session, overrideUntil).pipe(
-        Effect.tapError(() =>
-          session.restore(turn).pipe(Effect.andThen(session.show(turn, turn.hold))),
-        ),
+      yield* keepWarm.overrideUsageHold(turn, overrideUntil).pipe(
+        Effect.tapError(() => session.restore(turn, true)),
         Effect.mapError(failWith),
       );
       return;
@@ -124,9 +125,7 @@ export const make = Effect.gen(function* () {
         // answers, and an ended notice can no longer take the mark.
         yield* session.show(turn, { ...turn.hold, released: true, overrideUntil: until });
         yield* keepWarm.release(turn.session, until).pipe(
-          Effect.tapError(() =>
-            session.restore(turn).pipe(Effect.andThen(session.show(turn, turn.hold))),
-          ),
+          Effect.tapError(() => session.restore(turn, true)),
           Effect.mapError(failWith),
         );
         return;
@@ -234,7 +233,10 @@ export const make = Effect.gen(function* () {
           .state({ threadId, modelSelection })
           .pipe(Effect.mapError(failWith));
         const now = yield* Clock.currentTimeMillis;
-        if (state?.owner || !hasHoldAccountAlternative(state, account, modelSelection.model, now)) {
+        const switchExplicitly =
+          "This conversation is bound to its account. Use Switch account to confirm a move that may drop earlier thinking.";
+        if (state?.owner) return yield* refuse(switchExplicitly);
+        if (!hasHoldAccountAlternative(state, account, modelSelection.model, now)) {
           return yield* refuse(
             "No other account is available for automatic fallback. Choose another account or pause until reset.",
           );
@@ -256,8 +258,7 @@ export const make = Effect.gen(function* () {
               error.requiresDropThinking === true
                 ? new ClaudeKeepWarmActionError({
                     threadId,
-                    detail:
-                      "Another account owns this conversation, so falling back would drop its earlier thinking. Use Switch account to move it; it asks first.",
+                    detail: switchExplicitly,
                   })
                 : failWith(error),
             ),

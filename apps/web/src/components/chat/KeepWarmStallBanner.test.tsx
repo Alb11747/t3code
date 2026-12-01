@@ -33,6 +33,12 @@ describe("keepWarmStallBannerItem", () => {
     expect(item.description).not.toContain("set to wait");
   });
 
+  it("shows the next check for a reserve hold whose reset is unknown", () => {
+    const item = bannerItem({ ...pinHold, protectedReserve: true, resetUnknown: true });
+    expect(item.description).toContain("checks again at");
+    expect(item.description).not.toContain("usage window resets");
+  });
+
   // The router holds any shorter thread on a capped account, so no pin is implied.
   it("names a short-session cap hold without claiming the thread waits for the account", () => {
     const item = bannerItem({ ...pinHold, reason: "short_cap" });

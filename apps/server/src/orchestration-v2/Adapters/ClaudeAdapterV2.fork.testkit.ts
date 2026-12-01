@@ -1522,8 +1522,33 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       };
       const overrideUntil = DateTime.formatIso(DateTime.add(now, { seconds: 1 }));
       const released = { ...hold, released: true, overrideUntil };
-      yield* session.show(turn, hold);
+      yield* session.show(turn, {
+        ...hold,
+        releaseAt: DateTime.formatIso(DateTime.add(now, { minutes: 58 })),
+      });
       const running = (yield* Queue.take(harness.systemNoticeReceipts)).turnItem;
+      yield* session.show(turn, hold);
+      yield* Queue.take(harness.systemNoticeReceipts);
+      yield* session.show(turn, released);
+      yield* Queue.take(harness.systemNoticeReceipts);
+      yield* session.restore(turn, true);
+      assert.deepInclude((yield* Queue.take(harness.systemNoticeReceipts)).turnItem, {
+        id: running.id,
+        startedAt: running.startedAt,
+        status: "running",
+        keepWarm: hold,
+      });
+      assert.isTrue(Option.isNone(yield* Queue.poll(harness.systemNoticeReceipts)));
+
+      yield* session.show(turn, released);
+      yield* Queue.take(harness.systemNoticeReceipts);
+      yield* session.restore(turn);
+      assert.deepInclude((yield* Queue.take(harness.systemNoticeReceipts)).turnItem, {
+        id: running.id,
+        message: `Usage hold restored at ${DateTime.formatIso(now)}.`,
+      });
+      yield* session.show(turn, hold);
+      yield* Queue.take(harness.systemNoticeReceipts);
       yield* session.show(turn, released);
       assert.deepInclude((yield* Queue.take(harness.systemNoticeReceipts)).turnItem, {
         type: "system_notice",

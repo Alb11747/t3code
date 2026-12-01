@@ -5999,5 +5999,6 @@
   "c6c5a68946af6799": "Zezwól na konto zastępcze",
   "e51ab068fe2b2a7d": "Tymczasowo zezwala routerowi na użycie innego konta. Zmiana konta zapisuje kontekst w nowej pamięci podręcznej.",
   "aee9c90490043592": "Uruchom na {minutes} min",
-  "1404f902a6d9de34": "Do resetu"
+  "1404f902a6d9de34": "Do resetu",
+  "a89eb4c722f891e6": "Router chroni rezerwę użycia konta {account} i sprawdzi ją ponownie o {releaseAt}."
 }

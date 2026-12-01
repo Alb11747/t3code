@@ -3797,12 +3797,9 @@
   "228db2fc44995489": "Claude account {account}",
   "f1d236660d1d72ad": "Stalled to keep cache warm",
   "bdc8da11b286fc9f": "{account} is nearly out of its 5-hour limit, which resets {resetAt}. Next request {releaseAt}.",
-  "55a073489b274fc7": "Could not resume normal requests",
-  "026538458ae8689c": "Could not turn stalling back on",
   "4c80bc37267f0fab": "Could not switch accounts",
   "918e294703332e0b": "Could not compact the thread",
   "51a6f96dc0fa4d21": "Could not pause the thread",
-  "7762580cd1b1f136": "Could not stop waiting",
   "e9682864e49df67a": "Could not wake thread",
   "eec2ac953c8a28ef": "More stall actions",
   "b3fb8cf724de33c2": "Wake now",
@@ -13613,5 +13610,9 @@
   "886b1dd2bff4174a": "Running now can hit the account’s usage limit.",
   "767aca19c6381cd2": "Held by the router’s usage reserve.",
   "aee9c90490043592": "Run for {minutes} minutes",
-  "1404f902a6d9de34": "Until reset"
+  "1404f902a6d9de34": "Until reset",
+  "a89eb4c722f891e6": "The router protects the usage reserve on {account} and checks again at {releaseAt}.",
+  "13cf5e92da131a6d": "Could not run now",
+  "dce2f9838e837791": "Could not restore the hold",
+  "1b425ebed7006c13": "Could not allow fallback"
 }

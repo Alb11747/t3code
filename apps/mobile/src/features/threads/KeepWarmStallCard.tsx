@@ -8,6 +8,7 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import {
   DEFAULT_CLAUDE_HOLD_OVERRIDE_MINUTES,
   hasHoldAccountAlternative,
+  hasHoldAccountChoice,
   type ClaudeKeepWarmAction,
   type ClaudeKeepWarmActionInput,
   type EnvironmentId,
@@ -179,31 +180,34 @@ export function KeepWarmStallCard({
   if (hold.kind === "pin" || hold.protectedReserve || hold.reason === "short_cap") {
     const pinned = hold.account ?? gt("the chosen account");
     const capped = hold.reason === "short_cap";
-    const canSwitch = hasHoldAccountAlternative(
-      accounts,
-      hold.account,
-      thread.modelSelection.model,
-      now,
-    );
+    const canSwitch = hasHoldAccountChoice(accounts, hold.account);
     const canFallback =
       !hold.usageHoldOverride &&
-      canSwitch &&
       !accounts?.owner &&
       hold.waitingForAccount &&
       !capped &&
-      !hold.protectedReserve;
+      !hold.protectedReserve &&
+      hasHoldAccountAlternative(accounts, hold.account, thread.modelSelection.model, now);
     return (
       <View className="mx-3 mb-2 gap-2 rounded-xl border border-warning-foreground/25 bg-screen p-3">
         <Text className="text-sm text-warning-foreground">
           {hold.protectedReserve
-            ? gt(
-                "The router is protecting the usage reserve on {account}. The usage window resets at {resetAt}. The router checks again at {releaseAt}.",
-                {
-                  account: pinned,
-                  resetAt: formatTime(hold.resetAt),
-                  releaseAt: formatTime(hold.releaseAt),
-                },
-              )
+            ? hold.resetUnknown
+              ? gt(
+                  "The router protects the usage reserve on {account} and checks again at {releaseAt}.",
+                  {
+                    account: pinned,
+                    releaseAt: formatTime(hold.releaseAt),
+                  },
+                )
+              : gt(
+                  "The router is protecting the usage reserve on {account}. The usage window resets at {resetAt}. The router checks again at {releaseAt}.",
+                  {
+                    account: pinned,
+                    resetAt: formatTime(hold.resetAt),
+                    releaseAt: formatTime(hold.releaseAt),
+                  },
+                )
             : capped
               ? gt(
                   "{account} reached its short-session cap. The rest of its 5-hour limit, which resets at {resetAt}, is kept for long-running threads. It checks again at {releaseAt}.",

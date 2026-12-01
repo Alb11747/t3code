@@ -3796,12 +3796,9 @@
   "228db2fc44995489": "Compte Claude {account}",
   "f1d236660d1d72ad": "En attente pour garder le cache actif",
   "bdc8da11b286fc9f": "{account} a presque épuisé son quota de 5 heures, qui se réinitialise {resetAt}. Prochaine requête {releaseAt}.",
-  "55a073489b274fc7": "Impossible de reprendre les requêtes normales",
-  "026538458ae8689c": "Impossible de réactiver l’attente",
   "4c80bc37267f0fab": "Impossible de changer de compte",
   "918e294703332e0b": "Impossible de compacter la conversation",
   "51a6f96dc0fa4d21": "Impossible de mettre la conversation en pause",
-  "7762580cd1b1f136": "Impossible d’arrêter l’attente",
   "e9682864e49df67a": "Impossible de réveiller le fil",
   "eec2ac953c8a28ef": "Plus d’actions pour l’attente",
   "b3fb8cf724de33c2": "Réveiller maintenant",
@@ -13590,5 +13587,9 @@
   "886b1dd2bff4174a": "L’exécution immédiate peut atteindre la limite d’utilisation du compte.",
   "767aca19c6381cd2": "En attente en raison de la réserve d’utilisation du routeur.",
   "aee9c90490043592": "Exécuter pendant {minutes} minutes",
-  "1404f902a6d9de34": "Jusqu’à la réinitialisation"
+  "1404f902a6d9de34": "Jusqu’à la réinitialisation",
+  "a89eb4c722f891e6": "Le routeur protège la réserve d’utilisation de {account} et vérifiera à nouveau à {releaseAt}.",
+  "13cf5e92da131a6d": "Impossible d’exécuter maintenant",
+  "dce2f9838e837791": "Impossible de rétablir la mise en attente",
+  "1b425ebed7006c13": "Impossible d’autoriser un compte de remplacement"
 }

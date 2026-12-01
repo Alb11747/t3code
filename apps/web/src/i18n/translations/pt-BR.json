@@ -3796,12 +3796,9 @@
   "228db2fc44995489": "Conta Claude {account}",
   "f1d236660d1d72ad": "Em espera para manter o cache ativo",
   "bdc8da11b286fc9f": "{account} está perto do limite de 5 horas, que é redefinido {resetAt}. Próxima solicitação {releaseAt}.",
-  "55a073489b274fc7": "Não foi possível retomar as solicitações normais",
-  "026538458ae8689c": "Não foi possível reativar a espera",
   "4c80bc37267f0fab": "Não foi possível trocar de conta",
   "918e294703332e0b": "Não foi possível compactar a conversa",
   "51a6f96dc0fa4d21": "Não foi possível pausar a conversa",
-  "7762580cd1b1f136": "Não foi possível parar de esperar",
   "e9682864e49df67a": "Não foi possível despertar a thread",
   "eec2ac953c8a28ef": "Mais ações de espera",
   "b3fb8cf724de33c2": "Despertar agora",
@@ -13590,5 +13587,9 @@
   "886b1dd2bff4174a": "Executar agora pode atingir o limite de uso da conta.",
   "767aca19c6381cd2": "Em espera devido à reserva de uso do roteador.",
   "aee9c90490043592": "Executar por {minutes} minutos",
-  "1404f902a6d9de34": "Até a redefinição"
+  "1404f902a6d9de34": "Até a redefinição",
+  "a89eb4c722f891e6": "O roteador protege a reserva de uso de {account} e verifica novamente às {releaseAt}.",
+  "13cf5e92da131a6d": "Não foi possível executar agora",
+  "dce2f9838e837791": "Não foi possível restaurar a espera",
+  "1b425ebed7006c13": "Não foi possível permitir uma conta alternativa"
 }

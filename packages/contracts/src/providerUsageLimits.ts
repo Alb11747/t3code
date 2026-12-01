@@ -23,6 +23,17 @@ export const ServerProviderUsageWindow = Schema.Struct({
 });
 export type ServerProviderUsageWindow = typeof ServerProviderUsageWindow.Type;
 
+/** Claude's model-specific weekly limits gate that model. Monthly spend gates paid extra usage. */
+export function claudeWindowApplies(window: ServerProviderUsageWindow, model: string): boolean {
+  if (window.id === "monthly_spend") return false;
+  const prefix = "seven_day_";
+  if (!window.id.startsWith(prefix)) return true;
+  return model
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .includes(window.id.slice(prefix.length));
+}
+
 /** One kind of banked reset, such as Claude's weekly reset or its Fable-only reset. */
 export const ServerProviderResetCreditOption = Schema.Struct({
   creditId: TrimmedNonEmptyString,

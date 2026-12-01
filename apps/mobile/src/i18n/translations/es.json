@@ -5991,5 +5991,6 @@
   "c6c5a68946af6799": "Permitir una cuenta alternativa",
   "e51ab068fe2b2a7d": "Permite al enrutador usar temporalmente otra cuenta. Cambiar de cuenta escribe el contexto en una nueva caché.",
   "aee9c90490043592": "Ejecutar durante {minutes} minutos",
-  "1404f902a6d9de34": "Hasta el restablecimiento"
+  "1404f902a6d9de34": "Hasta el restablecimiento",
+  "a89eb4c722f891e6": "El enrutador protege la reserva de uso de {account} y vuelve a comprobarla a las {releaseAt}."
 }

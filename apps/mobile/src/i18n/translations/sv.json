@@ -5997,5 +5997,6 @@
   "c6c5a68946af6799": "Tillåt reservkonto",
   "e51ab068fe2b2a7d": "Låter routern tillfälligt använda ett annat konto. Vid ett kontobyte skrivs kontexten till en ny cache.",
   "aee9c90490043592": "Kör i {minutes} minuter",
-  "1404f902a6d9de34": "Till återställning"
+  "1404f902a6d9de34": "Till återställning",
+  "a89eb4c722f891e6": "Routern skyddar användningsreserven för {account} och kontrollerar igen vid {releaseAt}."
 }

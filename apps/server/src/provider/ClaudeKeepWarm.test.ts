@@ -54,10 +54,13 @@ function fixture(
     conflict?: boolean;
     failDelete?: boolean;
     usageOverride?: boolean;
+    unconfirmed?: boolean;
   },
   managementKey: SettingsSecretValue = "key",
+  otherHubBody?: unknown,
 ) {
   const requests: Array<{ method: string; path: string; body: unknown }> = [];
+  const mutations: Array<string> = [];
   const http = HttpClient.make((request) =>
     Effect.sync(() => {
       const url = new URL(request.url);
@@ -67,14 +70,16 @@ function fixture(
           : undefined;
       const path = url.pathname;
       requests.push({ method: request.method, path, body });
-      assert.equal(url.origin, "https://hub.test");
+      if (request.method !== "GET") mutations.push(url.origin);
       assert.equal(request.headers.authorization, "Bearer key");
       const accounts = { files: [{ id: "a", auth_index: "7", provider: "claude", email: WARM }] };
       const overrideResponse = control.usageOverride
         ? {
             usage_override: true,
             keep_warm_releases:
-              body?.override === true ? [{ session: body.sessions[0], override: true }] : [],
+              body?.override === true && !control.unconfirmed
+                ? [{ session: `claude:${body.sessions[0]}`, override: true }]
+                : [],
           }
         : {};
       return HttpClientResponse.fromWeb(
@@ -85,7 +90,9 @@ function fixture(
             ? Response.json(overrideResponse, { status: control.conflict ? 409 : 200 })
             : path.endsWith("/auth-files")
               ? Response.json(accounts)
-              : Response.json(control.body, { status: control.status }),
+              : url.hostname === "other.test"
+                ? Response.json(otherHubBody)
+                : Response.json(control.body, { status: control.status }),
       );
     }),
   );
@@ -99,6 +106,16 @@ function fixture(
             managementKey,
             enabled: true,
           },
+          ...(otherHubBody === undefined
+            ? {}
+            : {
+                [UsageLimitSourceId.make("other")]: {
+                  kind: "cliproxy" as const,
+                  url: "https://other.test",
+                  managementKey,
+                  enabled: true,
+                },
+              }),
           [UsageLimitSourceId.make("http-quota")]: {
             kind: "http",
             url: "https://quota.test/v1",
@@ -116,7 +133,7 @@ function fixture(
       NodeCrypto.layer,
     ]),
   );
-  return { requests, layer };
+  return { requests, mutations, layer };
 }
 
 function fakeSession(session: string, index: number) {
@@ -140,7 +157,11 @@ function fakeSession(session: string, index: number) {
           hold = next;
           shown.push(next);
         }),
-      restore: () => Effect.sync(() => void (hold = null)),
+      restore: (turn, rollback) =>
+        Effect.sync(() => {
+          hold = rollback ? turn.hold : null;
+          if (rollback) shown.push(hold);
+        }),
       pause: (_turn, next) => Effect.sync(() => void paused.push(next)),
     } satisfies ClaudeKeepWarm.ClaudeKeepWarmSession,
   };
@@ -797,11 +818,13 @@ it.effect.each([
                     checkedAt: hold.releaseAt,
                     windows: [
                       {
-                        id: "5h",
+                        id: "five_hour",
                         kind: "session",
                         label: "5h",
                         usedPercent: "noAlternative" in row ? 100 : 25,
                       },
+                      { id: "monthly_spend", kind: "monthly", label: "Spend", usedPercent: 100 },
+                      { id: "seven_day_opus", kind: "weekly", label: "Opus", usedPercent: 100 },
                     ],
                   },
                 },
@@ -860,7 +883,7 @@ it.effect.each([
       const refused = yield* Effect.flip(
         actions.run({ threadId: stalledThread, action: "stop_waiting" }),
       );
-      assert.include(refused.detail, "usage reserve");
+      assert.include(refused.detail, "Use release");
     }
     yield* actions.run({
       threadId: stalledThread,
@@ -891,6 +914,53 @@ it.effect.each([
     Effect.scoped,
   );
 });
+
+it.effect(
+  "uses the hub that supplied the displayed hold and treats expired restore as a no-op",
+  () => {
+    const pin = {
+      session: "root",
+      kind: "pin",
+      reason: "protected_reserve",
+      release_at: hold.releaseAt,
+      reset_at: hold.resetAt,
+    };
+    const body = { usage_override: true, plugin: { version: "0.59.0" }, held: [pin] };
+    const control = { status: 200, usageOverride: true, unconfirmed: true, body };
+    const { requests, mutations, layer } = fixture(control, "key", {
+      ...body,
+      held: [{ ...pin, release_at: hold.resetAt }],
+    });
+    return Effect.gen(function* () {
+      const keepWarm = yield* ClaudeKeepWarm.ClaudeKeepWarm;
+      const stalled = fakeSession("root", 1);
+      const stalledThread = ThreadId.make(`${threadId}-1`);
+      yield* keepWarm.register(stalled.session);
+      yield* TestClock.adjust("30 seconds");
+      yield* TestClock.adjust("11 seconds");
+      const shown = stalled.shown.at(-1);
+      assert.equal(shown?.releaseAt, hold.releaseAt);
+      control.status = 503;
+      const actions = yield* ClaudeKeepWarmActions.make;
+      const input = { threadId: stalledThread, action: "release", forMinutes: 1 } as const;
+      const reads = requests.filter((request) => request.method === "GET").length;
+      const refusal = yield* Effect.flip(actions.run(input));
+      assert.include(refusal.detail, "did not confirm");
+      assert.deepEqual(stalled.shown.at(-1), shown);
+      control.unconfirmed = false;
+      yield* actions.run(input);
+      assert.deepEqual(mutations, ["https://hub.test", "https://hub.test"]);
+      assert.equal(requests.filter((request) => request.method === "GET").length, reads);
+      const active = (yield* keepWarm.find(stalledThread))!.turn;
+      yield* TestClock.adjust("1 minute");
+      yield* keepWarm.overrideUsageHold!(active, null);
+      assert.deepEqual(mutations, ["https://hub.test", "https://hub.test"]);
+    }).pipe(
+      Effect.provide(Layer.merge(layer, Layer.mock(Orchestrator.OrchestratorV2)({}))),
+      Effect.scoped,
+    );
+  },
+);
 
 it("counts a hold the router stamped slightly before the turn as the turn's own", () => {
   const turnStartedAt = Date.parse("2026-11-03T13:00:05.000Z");

@@ -3796,12 +3796,9 @@
   "228db2fc44995489": "Claude-konto {account}",
   "f1d236660d1d72ad": "Väntar för att hålla cachen varm",
   "bdc8da11b286fc9f": "{account} har nästan nått sin femtimmarsgräns, som återställs {resetAt}. Nästa förfrågan {releaseAt}.",
-  "55a073489b274fc7": "Det gick inte att återuppta normala förfrågningar",
-  "026538458ae8689c": "Det gick inte att aktivera vänteläget igen",
   "4c80bc37267f0fab": "Det gick inte att byta konto",
   "918e294703332e0b": "Det gick inte att komprimera tråden",
   "51a6f96dc0fa4d21": "Det gick inte att pausa tråden",
-  "7762580cd1b1f136": "Det gick inte att avsluta väntan",
   "e9682864e49df67a": "Kunde inte väcka tråden",
   "eec2ac953c8a28ef": "Fler åtgärder för väntan",
   "b3fb8cf724de33c2": "Väck nu",
@@ -13597,5 +13594,9 @@
   "886b1dd2bff4174a": "Om du kör nu kan kontot nå sin användningsgräns.",
   "767aca19c6381cd2": "Pausad på grund av routerns användningsreserv.",
   "aee9c90490043592": "Kör i {minutes} minuter",
-  "1404f902a6d9de34": "Till återställning"
+  "1404f902a6d9de34": "Till återställning",
+  "a89eb4c722f891e6": "Routern skyddar användningsreserven för {account} och kontrollerar igen vid {releaseAt}.",
+  "13cf5e92da131a6d": "Det gick inte att köra nu",
+  "dce2f9838e837791": "Det gick inte att återställa vänteläget",
+  "1b425ebed7006c13": "Det gick inte att tillåta reservkonto"
 }

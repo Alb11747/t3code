@@ -5999,5 +5999,6 @@
   "c6c5a68946af6799": "Allow fallback",
   "e51ab068fe2b2a7d": "Temporarily lets the router use another account. Switching accounts writes the context to a new cache.",
   "aee9c90490043592": "Run for {minutes} minutes",
-  "1404f902a6d9de34": "Until reset"
+  "1404f902a6d9de34": "Until reset",
+  "a89eb4c722f891e6": "The router protects the usage reserve on {account} and checks again at {releaseAt}."
 }

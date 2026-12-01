@@ -1,6 +1,7 @@
 import * as Schema from "effect/Schema";
 
 import { IsoDateTime, ThreadId } from "./baseSchemas.ts";
+import { claudeWindowApplies } from "./providerUsageLimits.ts";
 import type { ThreadAccountState } from "./threadAccount.ts";
 
 /**
@@ -53,7 +54,21 @@ export const ClaudeKeepWarmHold = Schema.Struct({
 });
 export type ClaudeKeepWarmHold = typeof ClaudeKeepWarmHold.Type;
 
-/** The picker needs a known alternative. Actual admission remains the router's decision. */
+/** A manual switch can pick an account even when its usage reading is unavailable. */
+export function hasHoldAccountChoice(
+  state: ThreadAccountState | undefined,
+  heldAccount: string | undefined,
+): boolean {
+  return heldAccount === undefined
+    ? (state?.accounts.length ?? 0) > 1
+    : (state?.accounts.some(
+        (account) =>
+          account.routerAlias !== heldAccount &&
+          account.email?.toLowerCase() !== heldAccount.toLowerCase(),
+      ) ?? false);
+}
+
+/** Automatic fallback needs known headroom. Actual admission remains the router's decision. */
 export function hasHoldAccountAlternative(
   state: ThreadAccountState | undefined,
   heldAccount: string | undefined,
@@ -64,7 +79,9 @@ export function hasHoldAccountAlternative(
   return (
     state?.accounts.some((account) => {
       const windows = account.usageLimits.windows.filter(
-        (window) => window.modelIds === undefined || window.modelIds.includes(model),
+        (window) =>
+          claudeWindowApplies(window, model) &&
+          (window.modelIds === undefined || window.modelIds.includes(model)),
       );
       return (
         account.routerAlias !== heldAccount &&

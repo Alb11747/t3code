@@ -13312,12 +13312,9 @@
   "f1d236660d1d72ad": "Wstrzymano, aby zachować pamięć podręczną",
   "21cceb347af13769": "Konto {account} jest bliskie wyczerpania limitu tygodniowego, który odnowi się {resetAt}. Następne żądanie {releaseAt}.",
   "bdc8da11b286fc9f": "Konto {account} jest bliskie wyczerpania limitu 5-godzinnego, który odnowi się {resetAt}. Następne żądanie {releaseAt}.",
-  "55a073489b274fc7": "Nie udało się wznowić normalnej obsługi żądań",
-  "026538458ae8689c": "Nie udało się ponownie włączyć wstrzymywania",
   "4c80bc37267f0fab": "Nie udało się przełączyć konta",
   "918e294703332e0b": "Nie udało się skompaktować wątku",
   "51a6f96dc0fa4d21": "Nie udało się wstrzymać wątku",
-  "7762580cd1b1f136": "Nie udało się zakończyć oczekiwania",
   "e9682864e49df67a": "Nie udało się obudzić wątku",
   "eec2ac953c8a28ef": "Więcej opcji wstrzymania",
   "0bde867dbbca0798": "Kompaktuj",
@@ -13613,5 +13610,9 @@
   "886b1dd2bff4174a": "Natychmiastowe uruchomienie może wyczerpać limit użycia konta.",
   "767aca19c6381cd2": "Wstrzymano ze względu na rezerwę użycia routera.",
   "aee9c90490043592": "Uruchom na {minutes} min",
-  "1404f902a6d9de34": "Do resetu"
+  "1404f902a6d9de34": "Do resetu",
+  "a89eb4c722f891e6": "Router chroni rezerwę użycia konta {account} i sprawdzi ją ponownie o {releaseAt}.",
+  "13cf5e92da131a6d": "Nie udało się uruchomić teraz",
+  "dce2f9838e837791": "Nie udało się przywrócić wstrzymania",
+  "1b425ebed7006c13": "Nie udało się zezwolić na konto zastępcze"
 }

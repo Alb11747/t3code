@@ -1,30 +1,14 @@
-import type {
-  ProviderDriverKind,
-  ServerProvider,
-  ServerProviderUsageLimits,
-  ServerProviderUsageWindow,
-  UsageLimitSourceAccount,
-  UsageResetSnoozeWindow,
+import {
+  claudeWindowApplies,
+  type ProviderDriverKind,
+  type ServerProvider,
+  type ServerProviderUsageLimits,
+  type ServerProviderUsageWindow,
+  type UsageLimitSourceAccount,
+  type UsageResetSnoozeWindow,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
-
-const MODEL_SCOPED_WINDOW_PREFIX = "seven_day_";
-
-/**
- * Claude reports model-scoped weekly windows (`seven_day_<model name>`) beside its general ones;
- * they only gate that model. The monthly spend cap only limits paid extra usage. Other drivers'
- * model pools are left to `exhaustedUsageWindow`.
- */
-export function claudeWindowApplies(window: ServerProviderUsageWindow, model: string): boolean {
-  if (window.id === "monthly_spend") return false;
-  if (!window.id.startsWith(MODEL_SCOPED_WINDOW_PREFIX)) return true;
-  const scope = window.id.slice(MODEL_SCOPED_WINDOW_PREFIX.length);
-  return model
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "_")
-    .includes(scope);
-}
 
 // Older Antigravity readings identify the pool by its id instead of listing its models.
 function antigravityWindowApplies(window: ServerProviderUsageWindow, model: string): boolean {

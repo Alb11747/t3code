@@ -5997,5 +5997,6 @@
   "c6c5a68946af6799": "Ausweichkonto erlauben",
   "e51ab068fe2b2a7d": "Erlaubt dem Router vorübergehend, ein anderes Konto zu verwenden. Beim Kontowechsel wird der Kontext in einen neuen Cache geschrieben.",
   "aee9c90490043592": "{minutes} Minuten ausführen",
-  "1404f902a6d9de34": "Bis zum Zurücksetzen"
+  "1404f902a6d9de34": "Bis zum Zurücksetzen",
+  "a89eb4c722f891e6": "Der Router schützt die Nutzungsreserve von {account} und prüft erneut um {releaseAt}."
 }

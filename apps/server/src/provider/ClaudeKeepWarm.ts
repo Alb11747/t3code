@@ -103,8 +103,8 @@ export interface ClaudeKeepWarmSession {
   readonly turn: Effect.Effect<ClaudeKeepWarmTurn | null>;
   /** Opens, updates or (with null, or a `released` hold) completes the turn's stall notice. */
   readonly show: (turn: ClaudeKeepWarmTurn, hold: ClaudeKeepWarmHold | null) => Effect.Effect<void>;
-  /** Clears the `released` mark that `show` left on the turn's notice. */
-  readonly restore: (turn: ClaudeKeepWarmTurn) => Effect.Effect<void>;
+  /** Ends an override, or reinstates the original notice if the release failed. */
+  readonly restore: (turn: ClaudeKeepWarmTurn, rollback?: true) => Effect.Effect<void>;
   /** Stops the turn so it fails as a usage limit that resets with `hold`. */
   readonly pause: (
     turn: ClaudeKeepWarmTurn,
@@ -122,7 +122,7 @@ export class ClaudeKeepWarm extends Context.Reference<{
   readonly forget: Effect.Effect<void>;
   /** Overrides a hold on the router that reported it. Null removes that override. */
   readonly overrideUsageHold?: (
-    session: string,
+    turn: ClaudeKeepWarmTurn,
     expiresAt: string | null,
   ) => Effect.Effect<void, UsageLimitSourceError>;
   /** Whether the actual inference endpoint advertises warm-only idle compaction. */
@@ -171,26 +171,29 @@ export const make = Effect.gen(function* () {
   // The router names accounts by alias only; emails come from the hub's account list. Keyed per
   // hub, since two hubs sharing a management key give different accounts the same alias.
   const accountNames = new Map<string, string>();
-  const overridden = new Map<string, { readonly url: string; readonly expiresAt: string }>();
+  type HubTarget = { readonly sourceId: string; readonly url: string };
+  const reportedHubs = new WeakMap<ClaudeKeepWarmHold, HubTarget>();
+  const overridden = new Map<string, HubTarget & { readonly expiresAt: string }>();
   const nameKey = (config: { readonly url: string }, alias: string) => `${config.url}\n${alias}`;
   let cached: {
     readonly at: number;
     readonly holds: ReadonlyArray<
-      { readonly session: string; readonly hubUrl: string } & ClaudeKeepWarmHold
+      { readonly session: string; readonly hub: HubTarget } & ClaudeKeepWarmHold
     >;
   } | null = null;
 
   const sources = settingsService.getSettings.pipe(
     Effect.map((settings) =>
-      Object.values(settings.usageLimitSources).filter(
-        (config) => config.enabled && config.kind === "cliproxy",
+      Object.entries(settings.usageLimitSources).filter(
+        ([, config]) => config.enabled && config.kind === "cliproxy",
       ),
     ),
     Effect.orElseSucceed(() => []),
     Effect.flatMap((configs) =>
-      Effect.forEach(configs, (config) =>
+      Effect.forEach(configs, ([sourceId, config]) =>
         resolveSettingsSecrets(secrets, UsageLimitSourceConfig, config).pipe(
           Effect.map((resolved) => ({
+            sourceId,
             url: resolved.url,
             managementKey: settingsSecretLiteral(resolved.managementKey),
           })),
@@ -222,6 +225,7 @@ export const make = Effect.gen(function* () {
   });
 
   const readSourceHolds = Effect.fn("ClaudeKeepWarm.readSourceHolds")(function* (config: {
+    readonly sourceId: string;
     readonly url: string;
     readonly managementKey: string;
   }) {
@@ -238,7 +242,7 @@ export const make = Effect.gen(function* () {
     }
     return holds.map(({ account, ...hold }) => ({
       ...hold,
-      hubUrl: config.url,
+      hub: { sourceId: config.sourceId, url: config.url },
       ...(account === undefined
         ? {}
         : { account: accountNames.get(nameKey(config, account)) ?? account }),
@@ -288,7 +292,8 @@ export const make = Effect.gen(function* () {
               left.releaseAt.localeCompare(right.releaseAt),
           )[0];
         if (held === undefined) return session.show(turn, null);
-        const { session: _session, hubUrl: _hubUrl, ...hold } = held;
+        const { session: _session, hub, ...hold } = held;
+        if (hold.usageHoldOverride) reportedHubs.set(hold, hub);
         return session.show(turn, hold);
       },
       { discard: true },
@@ -318,25 +323,32 @@ export const make = Effect.gen(function* () {
   });
 
   const overrideUsageHold = Effect.fn("ClaudeKeepWarm.overrideUsageHold")(function* (
-    session: string,
+    turn: ClaudeKeepWarmTurn,
     expiresAt: string | null,
   ) {
-    const urls =
-      expiresAt === null
-        ? [overridden.get(session)?.url]
-        : (yield* readHolds)
-            .filter((hold) => hold.session === session && hold.usageHoldOverride)
-            .map((hold) => hold.hubUrl);
-    const matching = (yield* sources).filter((config) => urls.includes(config.url));
-    const [config] = matching;
-    if (matching.length !== 1 || config === undefined) {
+    const { session, hold } = turn;
+    const override = overridden.get(session);
+    if (expiresAt === null) {
+      const currentExpiry = override?.expiresAt ?? hold?.overrideUntil;
+      if (currentExpiry && Date.parse(currentExpiry) <= (yield* Clock.currentTimeMillis)) {
+        overridden.delete(session);
+        return;
+      }
+    }
+    const target = expiresAt === null ? override : hold && reportedHubs.get(hold);
+    const config = target
+      ? (yield* sources).find(
+          (source) => source.sourceId === target.sourceId && source.url === target.url,
+        )
+      : undefined;
+    if (config === undefined) {
       return yield* new UsageLimitSourceError({
         detail: "Could not identify the quota router for this usage hold.",
       });
     }
     yield* api.overrideUsageHold(config, session, expiresAt);
     if (expiresAt === null) overridden.delete(session);
-    else overridden.set(session, { url: config.url, expiresAt });
+    else overridden.set(session, { sourceId: config.sourceId, url: config.url, expiresAt });
     cached = null;
   });
 

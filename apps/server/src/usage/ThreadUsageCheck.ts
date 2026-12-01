@@ -1,4 +1,5 @@
 import {
+  claudeWindowApplies,
   threadAccountChoiceFor,
   type ModelSelection,
   type ServerProvider,
@@ -15,7 +16,7 @@ import * as Stream from "effect/Stream";
 
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
-import { accountResetAtMs, claudeWindowApplies } from "./usageResetSnooze.ts";
+import { accountResetAtMs } from "./usageResetSnooze.ts";
 
 type UsageVerdict =
   | { readonly status: "unknown" | "available" }

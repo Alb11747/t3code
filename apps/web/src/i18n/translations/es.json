@@ -3796,12 +3796,9 @@
   "228db2fc44995489": "Cuenta de Claude {account}",
   "f1d236660d1d72ad": "En pausa para mantener activa la caché",
   "bdc8da11b286fc9f": "A {account} le queda poco del límite de 5 horas, que se restablece {resetAt}. Próxima solicitud {releaseAt}.",
-  "55a073489b274fc7": "No se pudieron reanudar las solicitudes normales",
-  "026538458ae8689c": "No se pudo reactivar la espera",
   "4c80bc37267f0fab": "No se pudo cambiar de cuenta",
   "918e294703332e0b": "No se pudo compactar la conversación",
   "51a6f96dc0fa4d21": "No se pudo pausar la conversación",
-  "7762580cd1b1f136": "No se pudo dejar de esperar",
   "e9682864e49df67a": "No se pudo reactivar el hilo",
   "eec2ac953c8a28ef": "Más acciones de espera",
   "b3fb8cf724de33c2": "Reactivar ahora",
@@ -13585,5 +13582,9 @@
   "886b1dd2bff4174a": "Al ejecutar ahora, se puede alcanzar el límite de uso de la cuenta.",
   "767aca19c6381cd2": "En espera por la reserva de uso del enrutador.",
   "aee9c90490043592": "Ejecutar durante {minutes} minutos",
-  "1404f902a6d9de34": "Hasta el restablecimiento"
+  "1404f902a6d9de34": "Hasta el restablecimiento",
+  "a89eb4c722f891e6": "El enrutador protege la reserva de uso de {account} y vuelve a comprobarla a las {releaseAt}.",
+  "13cf5e92da131a6d": "No se pudo ejecutar ahora",
+  "dce2f9838e837791": "No se pudo restablecer la espera",
+  "1b425ebed7006c13": "No se pudo permitir una cuenta alternativa"
 }

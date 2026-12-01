@@ -6157,6 +6157,7 @@ interface ActiveClaudeTurnContext {
       readonly startedAt: DateTime.Utc;
       readonly hold: ClaudeKeepWarmHold;
       readonly completedAt: DateTime.Utc;
+      readonly previousHold?: ClaudeKeepWarmHold;
     } | null;
     pause: ClaudeKeepWarmHold | null;
     ended: boolean;
@@ -10930,11 +10931,26 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         // Re-emits a released hold's ended notice without its mark.
         const clearKeepWarmRelease = Effect.fnUntraced(function* (
           context: ActiveClaudeTurnContext,
+          rollback?: true,
         ) {
           const released = context.keepWarm?.released;
           if (!context.keepWarm || !released) return;
           context.keepWarm.released = null;
           releasedKeepWarmByConversation.delete(context.nativeThreadId);
+          if (rollback) {
+            if (released.previousHold === undefined) return;
+            const { nativeItemId, startedAt, previousHold: hold } = released;
+            context.keepWarm.notice = { nativeItemId, startedAt, hold };
+            const deadline = ClaudeKeepWarm.routerHoldDeadline(
+              hold,
+              DateTime.toEpochMillis(context.startedAt),
+            );
+            context.routerHoldRetryUntil =
+              deadline === null ? undefined : deadline + ClaudeKeepWarm.QUOTA_PIN_HOLD_GRACE_MS;
+            context.routerHoldIsPin = hold.kind === "pin";
+            yield* emitKeepWarmNotice(context, context.keepWarm.notice, "running");
+            return;
+          }
           const { released: _mark, ...hold } = released.hold;
           yield* emitKeepWarmNotice(
             context,
@@ -10998,7 +11014,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const ended = { ...notice, hold: hold ?? notice.hold };
             const completedAt = yield* emitKeepWarmNotice(context, ended, "completed");
             if (hold !== null) {
-              state.released = { ...ended, completedAt };
+              state.released = { ...ended, completedAt, previousHold: notice.hold };
               rememberKeepWarmRelease(context.nativeThreadId, state.released.hold, nowMs);
             }
             return;
@@ -17494,10 +17510,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 context === null ? Effect.void : showKeepWarmHold(context, hold),
               ),
             ),
-          restore: (turn) =>
+          restore: (turn, rollback) =>
             keepWarmContext(turn).pipe(
               Effect.flatMap((context) =>
-                context === null ? Effect.void : clearKeepWarmRelease(context),
+                context === null ? Effect.void : clearKeepWarmRelease(context, rollback),
               ),
             ),
           pause: Effect.fn("ClaudeAdapterV2.pauseKeepWarm")(function* (turn, hold) {

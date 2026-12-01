@@ -40,6 +40,8 @@ export interface CliproxyHub {
   readonly managementKey: string;
 }
 
+const bare = (session: string) => session.replace(/^(claude|codex):/, "");
+
 const AuthFile = Schema.Struct({
   id: Schema.String,
   auth_index: Schema.String,
@@ -961,7 +963,6 @@ export const makeCliproxyApi = Effect.gen(function* () {
     const movesHeld = movesHeldOnPinChange(version);
     const legacyPacedStall = /^0\.47\.[01](?:$|[-+])/.test(version ?? "");
     const override = control.usage_override ? { usageHoldOverride: true as const } : {};
-    const bare = (session: string) => session.replace(/^(claude|codex):/, "");
     const stallPinned = new Map(
       (control.pins ?? [])
         .filter((pin) => pin.stall === true)
@@ -1095,7 +1096,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
       }),
     );
     const active = control.keep_warm_releases?.some(
-      (entry) => entry.session === session && entry.override === true,
+      (entry) => bare(entry.session) === bare(session) && entry.override === true,
     );
     if (!control.usage_override || Boolean(active) !== (expiresAt !== null)) {
       return yield* new UsageLimitSourceError({

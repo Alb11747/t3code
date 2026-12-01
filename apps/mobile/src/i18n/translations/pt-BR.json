@@ -5991,5 +5991,6 @@
   "c6c5a68946af6799": "Permitir conta alternativa",
   "e51ab068fe2b2a7d": "Permite temporariamente que o roteador use outra conta. Trocar de conta grava o contexto em um novo cache.",
   "aee9c90490043592": "Executar por {minutes} minutos",
-  "1404f902a6d9de34": "Até a redefinição"
+  "1404f902a6d9de34": "Até a redefinição",
+  "a89eb4c722f891e6": "O roteador protege a reserva de uso de {account} e verifica novamente às {releaseAt}."
 }

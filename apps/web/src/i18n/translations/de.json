@@ -3797,12 +3797,9 @@
   "228db2fc44995489": "Claude-Konto {account}",
   "f1d236660d1d72ad": "Wartet, damit der Cache warm bleibt",
   "bdc8da11b286fc9f": "Das 5-Stunden-Limit von {account} ist fast ausgeschöpft. Es wird {resetAt} zurückgesetzt. Nächste Anfrage {releaseAt}.",
-  "55a073489b274fc7": "Normale Anfragen konnten nicht fortgesetzt werden",
-  "026538458ae8689c": "Warten konnte nicht wieder aktiviert werden",
   "4c80bc37267f0fab": "Kontowechsel fehlgeschlagen",
   "918e294703332e0b": "Thread konnte nicht komprimiert werden",
   "51a6f96dc0fa4d21": "Thread konnte nicht pausiert werden",
-  "7762580cd1b1f136": "Warten konnte nicht beendet werden",
   "e9682864e49df67a": "Thread konnte nicht aufgeweckt werden",
   "eec2ac953c8a28ef": "Weitere Aktionen zum Warten",
   "b3fb8cf724de33c2": "Jetzt wecken",
@@ -13590,5 +13587,9 @@
   "886b1dd2bff4174a": "Bei sofortiger Ausführung kann das Nutzungslimit des Kontos erreicht werden.",
   "767aca19c6381cd2": "Wegen der Nutzungsreserve des Routers zurückgestellt.",
   "aee9c90490043592": "{minutes} Minuten ausführen",
-  "1404f902a6d9de34": "Bis zum Zurücksetzen"
+  "1404f902a6d9de34": "Bis zum Zurücksetzen",
+  "a89eb4c722f891e6": "Der Router schützt die Nutzungsreserve von {account} und prüft erneut um {releaseAt}.",
+  "13cf5e92da131a6d": "Sofortige Ausführung fehlgeschlagen",
+  "dce2f9838e837791": "Wartestatus konnte nicht wiederhergestellt werden",
+  "1b425ebed7006c13": "Ausweichkonto konnte nicht erlaubt werden"
 }

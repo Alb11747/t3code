@@ -64,7 +64,7 @@ const declaredFailure = (result: McpSchema.CallToolResult) => {
   return result.isError === true && text?.type === "text" ? JSON.parse(text.text) : undefined;
 };
 
-const layer = (held: boolean, released: Array<[string, string | null]>) =>
+const layer = (held: ClaudeKeepWarmHold | null, released: Array<[string, string | null]>) =>
   McpHttpServer.toolkitRegistration(StallToolkit, StallHandlers.layer).pipe(
     Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
     Layer.provide(NodeCrypto.layer),
@@ -89,24 +89,48 @@ const layer = (held: boolean, released: Array<[string, string | null]>) =>
                     runId: RunId.make("stall-run"),
                     providerTurnId: ProviderTurnId.make("stall-turn"),
                     session: "native-session",
-                    hold,
+                    hold: held,
                   },
                 }
               : null,
           ),
         release: (session, until) => Effect.sync(() => void released.push([session, until])),
+        overrideUsageHold: (turn, until) =>
+          Effect.sync(() => void released.push([turn.session, until])),
       }),
     ),
   );
 
-it.effect("passes the requested release duration through the keep-warm actions", () => {
+it.effect.each([
+  { name: "default", args: { action: "release" }, until: "1970-01-01T00:30:00.000Z" },
+  {
+    name: "custom",
+    args: { action: "release", forMinutes: 17 },
+    until: "1970-01-01T00:17:00.000Z",
+  },
+  { name: "until reset", args: { action: "release", untilReset: true }, until: hold.resetAt },
+  { name: "early restore", args: { action: "restore" }, until: null },
+] as const)("routes the $name override through MCP", ({ args, until }) => {
   const released: Array<[string, string | null]> = [];
   return Effect.gen(function* () {
-    const result = yield* call({ threadId, action: "release", forMinutes: 17 });
+    const result = yield* call({ threadId, ...args });
     expect(result.isError).not.toBe(true);
-    expect(result.structuredContent).toEqual({ threadId, action: "release" });
-    expect(released).toEqual([["native-session", "1970-01-01T00:17:00.000Z"]]);
-  }).pipe(Effect.provide(layer(true, released)));
+    expect(result.structuredContent).toEqual({ threadId, action: args.action });
+    expect(released).toEqual([["native-session", until]]);
+  }).pipe(
+    Effect.provide(
+      layer(
+        {
+          ...hold,
+          kind: "pin",
+          protectedReserve: true,
+          usageHoldOverride: true,
+          ...(args.action === "restore" ? { released: true } : {}),
+        },
+        released,
+      ),
+    ),
+  );
 });
 
 it.effect("reports a thread that is not held and refuses clients without orchestration", () =>
@@ -118,5 +142,5 @@ it.effect("reports a thread that is not held and refuses clients without orchest
     expect(
       declaredFailure(yield* call({ threadId, action: "pause" }, new Set<never>())),
     ).toMatchObject({ code: "capability_denied" });
-  }).pipe(Effect.provide(layer(false, []))),
+  }).pipe(Effect.provide(layer(null, []))),
 );
