@@ -97,7 +97,7 @@ Ask first only for a decision that is the user's: paying for runners, raising th
 | `fork/T3-RESOLVER.md`                  | Trusted procedure for the webhook-started T3 Codex agent.     |
 | `.github/workflows/fork-sync.yml`      | When dispatched: sync, check, promote or review PR.           |
 | `.github/workflows/fork-checks.yml`    | Upstream's release checks on GitHub-hosted runners.           |
-| `.github/workflows/fork-release.yml`   | On push to `main`: check, build, publish a GitHub prerelease. |
+| `.github/workflows/fork-release.yml`   | By hand or after a sync: check, build, publish a prerelease.  |
 | `.github/workflows/fork-android.yml`   | Build and sign a standalone fork Android APK.                 |
 | `.github/workflows/fork-pr-checks.yml` | Optional hosted checks, dispatched on demand.                 |
 | `fork/scripts/local-validation.cjs`    | Records local validation on the exact commit for release.     |
@@ -138,9 +138,10 @@ exception is `release-desktop.yml`, which `fork-release.yml` calls.
 ## Planning a fork feature
 
 Features stay fork-only (see _Fixing bugs_), so the fork
-carries each one through every sync. Eligible pushes to `main` start the
-release workflow; successful builds become available for installed copies
-to download and install. For requested work, it helps to post a short plan in
+carries each one through every sync. Pushes to `main` don't start a release;
+a person or coordinator starts one by hand once a batch of work is done, and
+Fork sync promotions start one automatically. Successful builds become
+available for installed copies to download and install. For requested work, it helps to post a short plan in
 the task's thread (rather than committing it), then proceed within the
 authorized scope without waiting for another approval. A good plan covers:
 
@@ -190,15 +191,17 @@ and say so in your report.
 
 ## Release lineage
 
-App changes pushed to the fork's `main` become releases that installed copies
-update to. Each release should ship a finished feat or fix, not another
-attempt at the previous one.
+App changes on the fork's `main` ship in the next release, which installed
+copies update to. Pushes don't start releases: a coordinator or the user
+starts one by hand (_Adding a change_, step 6), and Fork sync promotions start
+one automatically. Each release should ship a finished feat or fix, not
+another attempt at the previous one.
 
 - **Push when it's finished, not when it first works.** Aim to finish
   local validation and every Sol review round before pushing to `main`, and record
   the exact commit's validation (_Adding a change_, step 5). If the change is still moving, it's
   usually better to wait: a late release beats two releases.
-- **One release per batch of in-flight work.** Don't start a release while other planned work for it is still in flight. Keep finished changes on their branches until every change planned for that release is reviewed and merged, then push them to `main` together. Each release interrupts the user with an install and restarts every running thread, so two releases cost twice that. If something already finished can't wait, ask the coordinator or user first and say why.
+- **One release per batch of in-flight work.** Push finished changes to `main` as they land, but start a release only once every change planned for it is reviewed and on `main`. Each release interrupts the user with an install and restarts every running thread, so two releases cost twice that. If something already finished can't wait, ask the coordinator or user first and say why.
 - **With an upstream PR, finish its review rounds first.** It works best to
   open the PR and let its review rounds finish, including your fixes and the
   follow-up reviews they trigger, then carry the final commit to `main` once
@@ -216,7 +219,7 @@ attempt at the previous one.
 
 ## Adding a change
 
-Authorized fork work (features, bug fixes, and workflow fixes) includes pushing the finished, validated commits to `main` so the automated release can run, once the other work planned for that release is done (_Release lineage_); do not ask for separate confirmation just to push unless asked to stop at a local commit or the scope or release target is unclear.
+Authorized fork work (features, bug fixes, and workflow fixes) includes pushing the finished, validated commits to `main`; pushes don't start a release (_Adding a change_, step 6); do not ask for separate confirmation just to push unless asked to stop at a local commit or the scope or release target is unclear.
 
 1. Before an app or workflow feat or fix, it's best to fetch `origin` and
    resolve any pending sync review or failed sync first, following _Syncing
@@ -311,8 +314,7 @@ Authorized fork work (features, bug fixes, and workflow fixes) includes pushing 
    - **Check sync status:** Run `fork/scripts/check-sync-request.sh`. Pushes do not sync with upstream first: the release builds on whatever nightly main already has, and the watchdog syncs about every three days (_Syncing with upstream_). Do not dispatch **Fork sync** to get a newer upstream for your change; each conflicting sync starts a model-driven resolver. Exit 3 means a sync request is open: when someone is working on it, watch that issue and resume automatically (_Waiting for a sync_); when it is stuck, resolve it yourself (_A stuck sync_). Then run the script again.
    - **Rebase and record validation:** Fetch `origin` and rebase the task branch's own commits onto current `origin/main` (they are not on `main` yet, so this rewrites nothing published); rerun focused checks if the rebase touched the change's files. Record the local validation receipt (step 5) after any rebase and before pushing to `main`; otherwise the release falls back to the hosted matrix.
    - **Push:** From the task worktree, run `git push origin HEAD:main` (a plain push: it must fast-forward). If the push is rejected because another thread pushed first, `git fetch origin`, rebase onto `origin/main`, re-record the receipt if needed, and push again.
-   - **Release wait and batching:** **Fork release** waits 2 hours (the `fork-release-delay` environment's wait timer), runs the validation gate, then builds and publishes. It skips hosted checks when a local receipt or matching hosted pass exists on the exact release commit (both the normal release and Labs fallback use this gate). The wait batches fork changes: a newer push cancels the older run at any stage and restarts the wait, so every change pushed within two hours of the previous one ships in one release. The wait only joins pushes that happen to land close together; it doesn't replace holding work (_Release lineage_). After the wait, Fork release compares files with the newest published release and skips the rest when only workflows, actions or `fork/` differ.
-   - **Shipping sooner:** Approve the waiting deployment in the run's page (repository admins can bypass the timer). Do that for an important change (a fix for lost work, duplicated agents, broken delegation or a similar user-facing failure) once no other agent is building or about to push T3 Code changes on any connected machine: check the T3 thread lists and AgentBridge agents on every linked and reachable environment for active t3code work, and ask those agents when unsure. Otherwise let the timer run.
+   - **Releasing:** a push doesn't release. When every change planned for the release is on `main` (_Release lineage_), the coordinator, or the user, starts it: `gh workflow run fork-release.yml -R Alb11747/t3code --ref main` (add `gh workflow run fork-android.yml -R Alb11747/t3code --ref main` when mobile code changed). Fork release runs the validation gate, skipping hosted checks when a local receipt or matching hosted pass exists on the exact release commit (both the normal release and Labs fallback use this gate), then builds and publishes. It first compares files with the newest published release and stops when only workflows, actions or `fork/` differ. A newer release run cancels an older one.
 
    For a CI-only push, fetch current `origin/main`, confirm no open `fork-sync`
    issue (unless the push is the fix for that sync, _A stuck sync_), rebase
@@ -805,7 +807,7 @@ Where the fix goes:
 
 A fix to the fork's workflows has to land on `main`, because a sync's checks run `main`'s workflows. It is the one kind of push allowed while a sync is open:
 
-1. Commit only under `.github/workflows/**`, `.github/actions/**` and `fork/**`, which starts no desktop release, and leave out `fork-android.yml` and `fork/mobile/**`, which start an Android build. Validate it as tooling (_Adding a change_, step 5) and push to `main`; `check-sync-request.sh` exiting 3 is expected.
+1. Commit only under `.github/workflows/**`, `.github/actions/**` and `fork/**`. Validate it as tooling (_Adding a change_, step 5) and push to `main`; `check-sync-request.sh` exiting 3 is expected.
 2. Merge the new `origin/main` into the candidate with a plain merge commit. Don't rebase it or start a fresh sync, which can pick a newer nightly and bring every conflict back. Confirm the merge adds only your commit's changes and still contains the request's upstream commit, then fast-forward `sync/candidate`.
 3. Check that SHA with `gh workflow run fork-pr-checks.yml -R Alb11747/t3code -f ref=<sha>`. If you changed more than workflow files, get a local Codex review of your commits (`delegate_task` to Sol at `xhigh`); you may also comment `@codex review` on the review PR as the owner, but skip it when Code Review usage is used up.
 4. Promotion verifies only the ref and ancestry, so confirm yourself that every job in that run passed and any review finding is resolved. Then run `gh workflow run fork-sync.yml -R Alb11747/t3code -f mode=promote -f candidate_sha=<sha>`. Promote through the workflow rather than pushing the candidate to `main`.

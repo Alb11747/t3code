@@ -1,22 +1,8 @@
 name: Fork Android APK
 
+# Android builds start by hand or from a Fork sync promotion, like Fork release.
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - "apps/mobile/**"
-      - "packages/client-runtime/**"
-      - "packages/contracts/**"
-      - "packages/shared/**"
-      - "scripts/lib/**"
-      - "scripts/mobile-*.ts"
-      - "package.json"
-      - "pnpm-lock.yaml"
-      - "pnpm-workspace.yaml"
-      - "patches/**"
-      - "fork/mobile/**"
-      - ".github/workflows/fork-android.yml"
 
 concurrency:
   group: fork-android

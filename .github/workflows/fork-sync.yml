@@ -382,6 +382,13 @@ jobs:
       - name: Disable upstream workflows, including CI-only syncs
         run: bash fork/scripts/disable-upstream-workflows.sh
 
+      # Pushes don't start releases; a sync is the one automatic release, so an
+      # unattended upstream sync still reaches installed copies.
+      - name: Start the release
+        run: |
+          gh workflow run fork-release.yml --ref main
+          gh workflow run fork-android.yml --ref main
+
       - name: Close review PR and tracking issue
         run: |
           comment="Promoted to main by $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID."

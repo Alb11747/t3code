@@ -11,14 +11,14 @@ name: Fork release
 # signs builds with upstream's credentials. It is disabled in this fork; this
 # workflow reuses only its desktop packaging job, release-desktop.yml, which
 # skips signing when the signing secrets are absent.
+#
+# Releases start only by hand or from a Fork sync promotion, never from a push:
+# agents push finished work to main as they go, and each release means an
+# install and a restart of every running thread, so a person or coordinator
+# starts one release once a batch of work is done:
+#   gh workflow run fork-release.yml -R Alb11747/t3code --ref main
 
 on:
-  push:
-    branches: [main]
-    paths-ignore:
-      - ".github/workflows/**"
-      - ".github/actions/**"
-      - "fork/**"
   workflow_dispatch:
     inputs:
       blocked_run_id:
@@ -29,12 +29,10 @@ on:
         type: boolean
         default: true
 
-# A newer push cancels the older run, even mid-build: agents often push several
-# fixes in a row, and building every one got the fork's Actions frozen
-# (October 2026).
+# A newer release run cancels the older one, even mid-build, so only the
+# latest main ships.
 concurrency:
-  # Labs pushes skip releases and must not cancel a manual fallback build.
-  group: ${{ github.repository == 'Alb11747-Labs/t3code' && github.event_name != 'workflow_dispatch' && 'fork-release-ignored' || 'fork-release' }}
+  group: fork-release
   cancel-in-progress: true
 
 permissions:
@@ -43,24 +41,18 @@ permissions:
   contents: read
 
 jobs:
-  # The fork-release-delay environment (repository settings) has a 2-hour
-  # wait timer, so pushes within two hours of each other cancel here before
-  # any runner starts and ship as one release. Without the environment there
-  # is no wait.
-  #
-  # It also disables upstream workflows that a sync or push added: they need
+  # It disables upstream workflows that a sync or push added: they need
   # upstream's runners or credentials, or automate upstream's issues, and stay
   # active until disabled. Sync promotion also does this for CI-only syncs.
   #
-  # It checks the job budget too, rather than a separate job: a push blocked by
+  # It checks the job budget too, rather than a separate job: a run blocked by
   # the budget then costs one job, which lets an exhausted budget recover
   # sooner.
   settle:
-    name: Wait for pushes to settle
+    name: Check what changed
     if: github.repository == 'Alb11747/t3code'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    environment: fork-release-delay
     permissions:
       actions: write
       contents: read
