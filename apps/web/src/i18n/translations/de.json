@@ -12444,7 +12444,6 @@
   "be451f475c514b37": "Aufgeweckt-Hinweis schließen",
   "e9ced65134f2f36c": "Thread jetzt aufwecken",
   "6a09262c8594e58a": "Pausiert bis zur Limit-Zurücksetzung, damit der Cache warm bleibt.",
-  "7eb3a842ec8aeec9": "Ein Subagent pausiert bis zum Zurücksetzen des Limits, damit sein Cache warm bleibt.",
   "374dac09151d4578": "Ausstehend",
   "a8f30f631e2b010e": "Wartet auf die Synchronisierung mit seiner Umgebung",
   "aca5896600bf173e": "Du hast gerade einen anderen Branch ausgecheckt.",

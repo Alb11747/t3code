@@ -4310,11 +4310,12 @@ const make = Effect.gen(function* () {
           ? null
           : new Set(input.statuses);
       const titleContains = input.titleContains?.toLocaleLowerCase();
-      // A live status needs a source the index's mayBeLive covers, so a live-only filter
-      // skips building shells for every thread that cannot match.
+      // Open holds and live statuses are covered by mayBeLive, so skip building shells for
+      // inactive threads when only live threads can match.
       const mayBeLiveIds =
-        statuses !== null &&
-        [...statuses].every((status) => LIVE_LISTED_THREAD_STATUSES.has(status))
+        input.stalled === true ||
+        (statuses !== null &&
+          [...statuses].every((status) => LIVE_LISTED_THREAD_STATUSES.has(status)))
           ? new Set(
               (yield* threadManagement
                 .listActiveShellIndex()
@@ -4356,13 +4357,14 @@ const make = Effect.gen(function* () {
       const limit = input.limit ?? DEFAULT_THREAD_LIST_LIMIT;
       let page: ReadonlyArray<OrchestrationV2ThreadShell>;
       let total: number;
-      if (statuses === null && input.snoozed === undefined) {
+      if (statuses === null && input.snoozed === undefined && input.stalled === undefined) {
         total = candidates.length;
         page = yield* shellsOf(candidates.slice(cursor, cursor + limit));
       } else {
-        // Status and snooze state are derived from the shell.
+        // Status, snooze and stall state are derived from the shell.
         const filtered = (yield* shellsOf(candidates))
           .filter((thread) => statuses === null || statuses.has(listedThreadStatus(thread)))
+          .filter((thread) => input.stalled !== true || thread.keepWarmHold != null)
           .filter(
             (thread) => input.snoozed === undefined || isSnoozed(thread, nowMs) === input.snoozed,
           );

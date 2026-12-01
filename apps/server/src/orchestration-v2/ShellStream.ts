@@ -549,7 +549,7 @@ const ACKNOWLEDGED_THREAD_EVENTS: ReadonlySet<string> = new Set<
   "thread.provider-switched",
 ]);
 
-/** Focused subagents receive these updates through their thread subscription. */
+/** Keep updates that can change the shell. Focused subagents receive the rest separately. */
 export function shouldPublishShellApplicationEvent(
   stored: ApplicationStoredEvent,
   subagentThreadIds: Set<string>,
@@ -566,7 +566,11 @@ export function shouldPublishShellApplicationEvent(
     // Replay and the live tail overlap; keep known IDs so late events stay filtered.
     return true;
   }
-  if (event.type === "turn-item.updated" && turnItemCanChangeUserWait(event.payload)) {
+  if (
+    event.type === "turn-item.updated" &&
+    (turnItemCanChangeUserWait(event.payload) ||
+      (event.payload.type === "system_notice" && event.payload.keepWarm !== undefined))
+  ) {
     return true;
   }
   return !(

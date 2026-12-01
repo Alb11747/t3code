@@ -13556,7 +13556,6 @@
   "a948e0b98e23342a": "Oczekiwanie na odnowienie limitu konta {account}.",
   "91c5aced8bfc8bf0": "Wstrzymane",
   "6a09262c8594e58a": "Wstrzymano do odnowienia limitu, aby zachować pamięć podręczną.",
-  "7eb3a842ec8aeec9": "Subagent został wstrzymany do odnowienia limitu, aby zachować pamięć podręczną.",
   "a1598370349f89d4": "Do odnowienia limitu",
   "893db1285c585482": "{count, plural, one {{count} wątek wstrzymany lub o dostosowanym tempie wznowi się sam.} few {{count} wątki wstrzymane lub o dostosowanym tempie wznowią się same.} many {{count} wątków wstrzymanych lub o dostosowanym tempie wznowi się samoczynnie.} other {{count} wątku wstrzymanego lub o dostosowanym tempie wznowi się samoczynnie.}}",
   "e9fa2ae1f31f676a": "{count, plural, one {{count} wątek wstrzymany lub o dostosowanym tempie} few {{count} wątki wstrzymane lub o dostosowanym tempie} many {{count} wątków wstrzymanych lub o dostosowanym tempie} other {{count} wątku wstrzymanego lub o dostosowanym tempie}}",

@@ -259,7 +259,7 @@ const CreateThreadsTool = Tool.make("create_threads", {
 
 const ThreadListTool = Tool.make("t3_thread_list", {
   description:
-    "List threads newest first, in one project or with `allProjects`. Page with `cursor`. Stall, account hold and pacing fields appear only when applicable.",
+    "List threads newest first, in one project or with `allProjects`. Page with `cursor`. Pass `stalled: true` for threads with a keep-warm stall or an account hold. Stall, account hold and pacing fields appear only when applicable.",
   parameters: OrchestratorMcpThreadListInput,
   success: OrchestratorMcpThreadListResult,
   failure: OrchestratorMcpFailure,

@@ -919,6 +919,10 @@ export function ThreadRelationshipsPanel(props: {
         ? "stalled"
         : relationStatus;
     const stalled = rowStatus === "stalled";
+    const stalledChildren =
+      nestedTree.rowsByChild
+        .get(threadId)
+        ?.filter((row) => row.depth === 1 && row.status === "stalled").length ?? 0;
     const RelationshipIcon = isParent
       ? CornerLeftUpIcon
       : isSubagent
@@ -1013,6 +1017,11 @@ export function ThreadRelationshipsPanel(props: {
             {threadTitle}
           </span>
         </span>
+        {rowStatus === "running" && stalledChildren > 0 ? (
+          <span className="shrink-0 text-2xs text-warning-foreground">
+            {gt("{count} stalling", { count: stalledChildren })}
+          </span>
+        ) : null}
         {agent ? null : (
           <ArrowRightIcon className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
         )}

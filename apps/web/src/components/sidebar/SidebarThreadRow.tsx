@@ -359,7 +359,7 @@ function SidebarThreadTooltip({
           </div>
         ) : (thread.stalledSubagentThreadIds?.length ?? 0) > 0 ? (
           <div className="text-warning-foreground">
-            <T>A subagent is stalled to keep cache warm until the usage reset.</T>
+            {gt("{count} stalling", { count: thread.stalledSubagentThreadIds?.length ?? 0 })}
           </div>
         ) : null}
         {projectDisplayName ? (
@@ -916,6 +916,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     icon: "stalling" as const,
     className: "text-warning-foreground",
   };
+  const stalledSubagentCount = thread.stalledSubagentThreadIds?.length ?? 0;
   const runStatus =
     status === "preparing" || status === "working"
       ? status === "working" && (threadPacedWait(thread) || threadShowsKeepWarmStall(thread, false))
@@ -993,7 +994,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           icon: "connection" as const,
           className: "text-muted-foreground",
         }
-      : runStatus;
+      : stalledSubagentCount > 0 && (runStatus?.icon === "working" || runStatus === null)
+        ? { ...stallingStatus, label: gt("{count} stalling", { count: stalledSubagentCount }) }
+        : runStatus;
   const isWokeStatus = topStatus?.icon === "woke";
 
   const branchMismatch = resolveLocalCheckoutBranchMismatch({

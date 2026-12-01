@@ -89,6 +89,29 @@ describe("subagent shell events", () => {
     ).toBe(true);
     expect(subagents.has("new-child")).toBe(true);
   });
+
+  it("refreshes unopened subagent shells when a quota hold starts or ends", () => {
+    const subagents = new Set(["child"]);
+    const keepWarm = { resetAt: "2026-11-03T16:00:00Z", releaseAt: "2026-11-03T15:59:00Z" };
+    for (const hold of [keepWarm, { ...keepWarm, kind: "pin" as const }]) {
+      for (const status of ["running", "completed"]) {
+        const notice = {
+          event: {
+            threadId: "child",
+            type: "turn-item.updated",
+            payload: { type: "system_notice", status, keepWarm: hold },
+          },
+        } as ApplicationStoredEvent;
+        expect(shouldPublishShellApplicationEvent(notice, subagents)).toBe(true);
+      }
+    }
+    expect(
+      shouldPublishShellApplicationEvent(
+        stored("child", "turn-item.updated", "system_notice"),
+        subagents,
+      ),
+    ).toBe(false);
+  });
 });
 
 it.effect("coalesces a slow shell subscriber by identity and location in sequence order", () =>

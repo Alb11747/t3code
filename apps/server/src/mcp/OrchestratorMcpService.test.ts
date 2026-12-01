@@ -6985,9 +6985,11 @@ describe("OrchestratorMcpService thread list", () => {
       : [],
   });
   const stall = { resetAt: "2099-01-01T05:00:00.000Z", releaseAt: "2099-01-01T00:59:00.000Z" };
+  const activeHold = { status: "running", activityRunStatus: "running" } as const;
   const shells = [
     {
       ...shell("thread:a-snoozed", "project:a", true),
+      ...activeHold,
       // A pin hold whose account the hub cannot use now: the router knows no reset.
       keepWarmHold: {
         kind: "pin" as const,
@@ -7000,6 +7002,7 @@ describe("OrchestratorMcpService thread list", () => {
     shell("thread:a-awake", "project:a", false),
     {
       ...shell("thread:b-snoozed", "project:b", true, true, true),
+      ...activeHold,
       keepWarmHold: { ...stall, account: "warm@example.com" },
     },
     {
@@ -7127,6 +7130,26 @@ describe("OrchestratorMcpService thread list", () => {
     }).pipe(Effect.provide(service)),
   );
 
+  it.effect("filters both kinds of quota hold before paging", () =>
+    Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const input = { allProjects: true, stalled: true, limit: 1 } as const;
+      const first = yield* mcp.listThreads(client, input);
+      const second = yield* mcp.listThreads(client, { ...input, cursor: first.nextCursor! });
+      assert.equal(first.total, 2);
+      assert.equal(first.nextCursor, 1);
+      assert.deepStrictEqual(
+        first.threads.map((thread) => thread.accountHold?.account),
+        ["spare@example.com"],
+      );
+      assert.deepStrictEqual(
+        second.threads.map((thread) => thread.stalled?.kind),
+        ["keep_warm"],
+      );
+      assert.equal(second.nextCursor, null);
+    }).pipe(Effect.provide(service)),
+  );
+
   it.effect("refuses a projectId that names no project", () =>
     Effect.gen(function* () {
       const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
@@ -7149,8 +7172,11 @@ describe("OrchestratorMcpService thread list", () => {
         statuses: ["preparing", "queued", "starting", "running", "waiting"],
       });
       assert.deepStrictEqual(
-        listed.threads.map((thread) => thread.threadId),
-        ["thread:a-awaiting-command"],
+        listed.threads.map((thread) => [thread.threadId, thread.status]),
+        [
+          ["thread:a-snoozed", "running"],
+          ["thread:a-awaiting-command", "waiting"],
+        ],
       );
     }).pipe(Effect.provide(service)),
   );

@@ -992,17 +992,24 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const stalling =
     (status === "working" || status === "waiting") &&
     (threadPacedWait(thread) || threadShowsKeepWarmStall(thread, status === "waiting"));
-  const statusEntry = stalling
-    ? {
-        label: msg("Stalling", { $context: "thread status" }),
-        icon: "pause" as const,
-        className: "text-warning-foreground",
-        iconTintClassName: "accent-warning-foreground",
-      }
-    : threadRowStatusLabel(status, {
-        goalActive: thread.goal?.status === "active",
-        unread: isUnread,
-      });
+  const stalledSubagentCount =
+    status === "working" || (status === "ready" && !isUnread && !showsWoke)
+      ? (thread.stalledSubagentThreadIds?.length ?? 0)
+      : 0;
+  const statusEntry =
+    stalling || stalledSubagentCount > 0
+      ? {
+          label: stalling
+            ? msg("Stalling", { $context: "thread status" })
+            : msg("{count} stalling", { count: stalledSubagentCount }),
+          icon: "pause" as const,
+          className: "text-warning-foreground",
+          iconTintClassName: "accent-warning-foreground",
+        }
+      : threadRowStatusLabel(status, {
+          goalActive: thread.goal?.status === "active",
+          unread: isUnread,
+        });
   const statusLabel = statusEntry && {
     ...statusEntry,
     label: statusEntry.label === null ? null : m(statusEntry.label),
