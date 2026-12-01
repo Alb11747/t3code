@@ -139,7 +139,6 @@ Type `/` for commands or `$` for skills from the selected environment and provid
 - **Compact and send** compacts the conversation, then runs your message as the first turn if compaction succeeds. Right-click the send button on web and desktop or press `mod+Alt+Shift+Enter`. On mobile, long-press the send button. While the agent works, both actions wait in the queue.
 - `/clear` starts a fresh provider session in the same thread (earlier messages and diffs stay visible above a **New session** divider).
 - After adding or changing skills, plugins, or MCP servers, run **Restart agent session** from the command palette so your next message picks up the new config.
-- For a composer meter on web and desktop, enable **Settings → Labs → Legacy → Context window indicator (legacy)**. Its popover shows usage and offers manual compaction when supported.
 - Use **Fork** beside a completed compaction to branch after its turn finishes when the provider supports that boundary. Automatic compaction forks include the rest of the turn. With Claude, use **Fork** beside a `/compact` marker or fork from the assistant reply after automatic compaction.
 - Turn on **Settings → Appearance → Thread details → Context window** to view reported context usage. For automatic idle compaction on Claude, see [compact long conversations](./providers-claude.md#compact-long-conversations).
 
