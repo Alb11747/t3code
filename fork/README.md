@@ -277,6 +277,7 @@ Authorized fork work (features, bug fixes, and workflow fixes) includes pushing 
    (`cd apps/web && vp test run <files>`): `--config apps/web/vite.config.ts`
    from the repository root still resolves the config's relative paths
    against the root, so setup files go missing or no tests are found.
+   When disk space or CPU is tight, run the needed tests together once on one computer. Reuse one worktree and dependency install, and avoid parallel installs or repeated full checks.
    Finish review before pushing to `main`. Write a Markdown validation report
    outside the checkout with the commands and results, regression/client
    evidence, and limitations. Explain any baseline failure with a comparison
