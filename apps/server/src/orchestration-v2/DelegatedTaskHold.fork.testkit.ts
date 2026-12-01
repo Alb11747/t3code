@@ -7,6 +7,7 @@ import {
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
   type ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -144,6 +145,73 @@ export const verifyHeldFollowUpWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>
     );
   }).pipe(
     // As server.ts wires it.
+    Effect.provide(DelegatedTaskHoldReactor.layer.pipe(Layer.provide(ProjectionStore.layer))),
+  );
+
+export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const reactor = yield* DelegatedTaskHoldReactor.DelegatedTaskHoldReactor;
+    const { parentThreadId, childThreadId } = yield* seed("delegated-usage-hold", {
+      parentBusy: true,
+    });
+    yield* orchestrator.recoverDelegatedTasks;
+    const messageId = MessageId.make("message:delegated-usage-hold:child");
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("command:delegated-usage-hold:child"),
+      threadId: childThreadId,
+      messageId,
+      senderThreadId: parentThreadId,
+      text: "Run the checks.",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    const child = yield* orchestrator.getThreadProjection(childThreadId);
+    const run = child.runs.find((row) => row.userMessageId === messageId)!;
+    assert.isDefined(run.delegatedTaskId);
+    const now = yield* DateTime.now;
+    const releaseAt = DateTime.formatIso(DateTime.add(now, { minutes: 30 }));
+    const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 4 }));
+    const hold = {
+      id: EventId.make("event:delegated-usage-hold:opened"),
+      type: "turn-item.updated" as const,
+      threadId: childThreadId,
+      runId: run.id,
+      occurredAt: now,
+      payload: {
+        id: TurnItemId.make("item:delegated-usage-hold:opened"),
+        threadId: childThreadId,
+        runId: run.id,
+        nodeId: run.rootNodeId,
+        providerThreadId: run.providerThreadId,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 10,
+        type: "system_notice" as const,
+        status: "running" as const,
+        title: "Usage hold",
+        message: "Usage hold",
+        startedAt: now,
+        completedAt: null,
+        updatedAt: now,
+        keepWarm: { protectedReserve: true as const, releaseAt, resetAt },
+      },
+    };
+    yield* eventSink.write({ events: [hold] });
+    yield* reactor.handle(hold);
+    yield* reactor.handle(hold);
+    const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+    const wakes = heldWakes(parent, run.delegatedTaskId!);
+    assert.lengthOf(wakes, 1);
+    const [wake] = wakes;
+    assert.include(wake!.text, "protect its usage reserve");
+    assert.include(wake!.text, resetAt);
+  }).pipe(
     Effect.provide(DelegatedTaskHoldReactor.layer.pipe(Layer.provide(ProjectionStore.layer))),
   );
 

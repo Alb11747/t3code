@@ -14095,6 +14095,34 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 toolInput: EMPTY_CLAUDE_NATIVE_TOOL_INPUT,
                 parentToolUseId,
               }));
+            // Claude can acknowledge background Bash without sending a task lifecycle frame.
+            const backgroundTaskId =
+              parentToolUseId === null &&
+              toolCall.toolName === "Bash" &&
+              message.type === "user" &&
+              !("isReplay" in message && message.isReplay) &&
+              output.type === "structured_tool_use_result" &&
+              !isClaudeToolResultError(toolResult)
+                ? claudeTaskString(output.value, "backgroundTaskId")
+                : undefined;
+            if (
+              backgroundTaskId !== undefined &&
+              !(yield* isKnownOpaqueBackgroundTaskOnNativeThread(
+                liveQuery.nativeThreadId,
+                backgroundTaskId,
+              ))
+            ) {
+              const launch = backgroundTaskLaunch(context, toolCall.nativeItemId);
+              const description = firstStringInputField(toolCall.input, ["description"]);
+              yield* upsertPendingBackgroundTask(liveQuery.nativeThreadId, {
+                ...launch,
+                taskId: backgroundTaskId,
+                kind: "command",
+                nativeItemId: toolCall.nativeItemId,
+                ...(description === undefined ? {} : { description }),
+              });
+              yield* emitRosterUpdate(liveQuery.nativeThreadId, context);
+            }
             const appOutput =
               parentToolUseId === null &&
               toolCall.runId !== null &&

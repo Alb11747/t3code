@@ -1,7 +1,11 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
+  MessageId,
   type ModelSelection,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2Run,
+  RunId,
   ScheduledTaskUpsertInput,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -75,6 +79,11 @@ const harness = Effect.gen(function* () {
   const launches = yield* Ref.make<ReadonlyArray<string>>([]);
   const models = yield* Ref.make<ReadonlyArray<ModelSelection | undefined>>([]);
   const sends = yield* Ref.make<ReadonlyArray<string>>([]);
+  const runDueWork = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+  const heldOccurrence = yield* Ref.make<{
+    readonly run: OrchestrationV2Run;
+    readonly message: OrchestrationV2ConversationMessage;
+  } | null>(null);
   const next = yield* Ref.make<TaskScripts.ScriptEvaluation>(evaluation({}));
   const seen = yield* Ref.make<ReadonlyArray<TaskScripts.ScriptEvaluateInput>>([]);
   const sql = yield* SqlClient.SqlClient;
@@ -84,7 +93,16 @@ const harness = Effect.gen(function* () {
     Layer.provide(
       Layer.mergeAll(
         NodeCrypto.layer,
-        Scheduler.layer,
+        Layer.mock(Scheduler.Scheduler)({
+          register: (name, work) =>
+            name !== "scheduled-tasks"
+              ? Effect.void
+              : Effect.context<Effect.Services<typeof work>>().pipe(
+                  Effect.flatMap((context) =>
+                    Ref.set(runDueWork, work.pipe(Effect.provideContext(context), Effect.ignore)),
+                  ),
+                ),
+        }),
         ManagedPolicy.layerTest(),
         Layer.mock(ThreadLaunchService.ThreadLaunchService)({
           launch: (launch) =>
@@ -98,6 +116,16 @@ const harness = Effect.gen(function* () {
           isScratchProject: () => Effect.succeed(false),
         }),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadRecords: () =>
+            Ref.get(heldOccurrence).pipe(
+              Effect.map(
+                (held) =>
+                  ({
+                    runs: held === null ? [] : [held.run],
+                    messages: held === null ? [] : [held.message],
+                  }) as never,
+              ),
+            ),
           getThreadShell: () =>
             Effect.succeed({
               projectId: "project-script",
@@ -142,7 +170,7 @@ const harness = Effect.gen(function* () {
       ),
     ),
   );
-  return { launches, models, sends, next, seen, during, layer };
+  return { launches, models, sends, next, seen, during, runDueWork, heldOccurrence, layer };
 });
 
 const run = <A, E>(
@@ -185,6 +213,40 @@ it.effect("a skipping script records its check and state and moves the next run"
           state: '{"n":1}',
           lastCheck: { outcome: "skip", message: "usage low", logs: "checked\n" },
         },
+      });
+    }),
+  ),
+);
+
+it.effect("checks a recurring task while its previous occurrence is held", () =>
+  run((service, test) =>
+    Effect.gen(function* () {
+      const { task } = yield* service.upsert(
+        yield* decodeInput({ ...input, threadId: "thread-bound" }),
+      );
+      const messageId = MessageId.make("message:held-occurrence");
+      yield* Ref.set(test.heldOccurrence, {
+        run: {
+          id: RunId.make("run:held-occurrence"),
+          status: "queued",
+          queueHeld: true,
+          userMessageId: messageId,
+        } as OrchestrationV2Run,
+        message: { id: messageId, scheduledTaskId: task.id } as OrchestrationV2ConversationMessage,
+      });
+      const nextRunAt = NOW + 3 * 3_600_000;
+      yield* Ref.set(
+        test.next,
+        evaluation({ stateJson: '{"checked":true}', nextRunAtMs: nextRunAt }),
+      );
+      yield* TestClock.adjust("1 hour");
+      yield* Effect.flatten(Ref.get(test.runDueWork));
+      expect(yield* Ref.get(test.seen)).toHaveLength(1);
+      expect(yield* Ref.get(test.sends)).toEqual([]);
+      expect((yield* service.list()).tasks[0]).toMatchObject({
+        lastRunError: expect.stringContaining("held in the thread queue"),
+        nextRunAt: DateTime.formatIso(DateTime.makeUnsafe(nextRunAt)),
+        script: { state: '{"checked":true}', lastCheck: { outcome: "run" } },
       });
     }),
   ),

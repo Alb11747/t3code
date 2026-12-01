@@ -11,6 +11,7 @@ import { assert, it } from "@effect/vitest";
 import * as TestClock from "effect/testing/TestClock";
 import {
   ChatAttachmentId,
+  CheckpointScopeId,
   COMPOSER_CONTEXT_TERMINAL_TEXT_MAX_CHARS,
   ComposerContextId,
   CommandId,
@@ -7243,6 +7244,77 @@ it.effect(
         }).pipe(Effect.provide(layer));
       }),
     ),
+);
+
+it.effect(
+  "queues a user send as a new turn while the completed turn's checkpoint is captured",
+  () =>
+    Effect.gen(function* () {
+      const { layer, startFirstTurn } = yield* nextTurnSelectionHarness("send-during-capture");
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const threadId = yield* startFirstTurn;
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        const run = projection.runs[0]!;
+        const turn = projection.providerTurns.find(
+          (row) => row.runAttemptId === run.activeAttemptId,
+        )!;
+        const now = yield* DateTime.now;
+        yield* sink.writeWithEffects({
+          events: [
+            {
+              id: EventId.make("event:send-during-capture:provider-completed"),
+              type: "provider-turn.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...turn, status: "completed", completedAt: now },
+            },
+            {
+              id: EventId.make("event:send-during-capture:run-completed"),
+              type: "run.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status: "completed", completedAt: now, checkpointId: null },
+            },
+          ],
+          effects: [
+            {
+              id: `effect:checkpoint.capture:${run.id}`,
+              commandId: CommandId.make("command:send-during-capture:capture"),
+              threadId,
+              request: {
+                type: "checkpoint.capture",
+                runId: run.id,
+                scopeId: CheckpointScopeId.make("scope:send-during-capture"),
+              },
+            },
+          ],
+        });
+
+        const messageId = MessageId.make("message:send-during-capture:next");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("command:send-during-capture:next"),
+          threadId,
+          messageId,
+          text: "Use the latest measurements.",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+          dispatchMode: { type: "start_immediately" },
+          deliveryIntent: "auto",
+        });
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        const queued = after.runs.find((row) => row.userMessageId === messageId)!;
+        assert.equal(queued.status, "queued");
+        assert.isUndefined(queued.deliveryIntent);
+        assert.notEqual(after.messages.find((row) => row.id === messageId)?.atToolBoundary, true);
+        assert.equal(after.runs.find((row) => row.id === run.id)?.status, "completed");
+      }).pipe(Effect.provide(layer));
+    }),
 );
 
 it.effect("an agent's auto send steers past its own explicitly queued message", () =>

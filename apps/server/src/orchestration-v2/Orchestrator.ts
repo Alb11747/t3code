@@ -2130,6 +2130,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (latest === null || !(yield* awaitsCheckpointCapture(latest))) return projection;
     return {
       ...projection,
+      checkpointCaptureRunId: latest.id,
       runs: projection.runs.map((run) =>
         run.id === latest.id ? { ...run, status: "waiting" as const, completedAt: null } : run,
       ),
@@ -2215,13 +2216,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           event.type === "thread.created",
       );
       // A thread created here has no stored row: create and fork refuse used ids, delegation derives a fresh one.
-      let projection: OrchestrationV2ThreadProjection;
+      let projection: OrchestrationV2ThreadProjection & { checkpointCaptureRunId?: RunId };
       if (created === undefined) {
         projection = yield* readCommandProjection(threadId, read);
       } else {
         projection = emptyProjection(created);
       }
 
+      const { checkpointCaptureRunId } = projection;
       for (const event of pending) {
         if (event.type === "thread.created" && projection.thread.id === event.payload.id) {
           projection = { ...projection, thread: event.payload, updatedAt: event.occurredAt };
@@ -2229,7 +2231,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         projection = applyToProjection(projection, event);
       }
-      return projection;
+      return checkpointCaptureRunId === undefined
+        ? projection
+        : { ...projection, checkpointCaptureRunId };
     });
 
   const makeSystemEvent =
@@ -2904,8 +2908,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ["completed", "failed", "cancelled", "interrupted"].includes(task.status)
     )
       return true;
-    // DelegatedTaskHoldReactor's notice holds only while the task's message does. The child
-    // releases its queue before the parent's task leaves idle, so read the child's run.
+    if (messageId.startsWith("message:delegated-task-held:usage:")) {
+      if (task.completionDelivery?.state === "disposed") return true;
+      const { turnItems } = yield* projectionStore
+        .getThreadRecords(childThreadId, ["turnItems"], {
+          turnItemTypes: ["system_notice"],
+          turnItemStatuses: ["running"],
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: childThreadId, cause }),
+          ),
+        );
+      return !turnItems.some(
+        (item) =>
+          item.type === "system_notice" &&
+          item.keepWarm !== undefined &&
+          !item.keepWarm.released &&
+          messageId === `message:delegated-task-held:usage:${item.id}`,
+      );
+    }
+    // The child releases its queue before the parent's task leaves idle.
     if (messageId.startsWith("message:delegated-task-held:")) {
       if (task.completionDelivery?.state === "disposed") return true;
       const { runs } = yield* projectionStore
@@ -8231,10 +8254,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         : undefined;
     // The send snapshot needs no node history. A restart looks up the previous root by id.
-    let projection = yield* getProjectionWithPendingEvents(command.threadId, events, {
+    const commandProjection = yield* getProjectionWithPendingEvents(command.threadId, events, {
       omitNodes: true,
       sinceLastCompaction,
     });
+    let projection: OrchestrationV2ThreadProjection = commandProjection;
     if (command.steerFollowUpOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
       if (
@@ -9044,7 +9068,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             payload: { ...sourcePlan, status: "completed" },
           });
 
-    const mayParkSteer = !(yield* limitForbidsParkedSteer);
+    // Capture owns the lane after the provider turn has ended, so nothing can receive a steer.
+    const mayParkSteer =
+      commandProjection.checkpointCaptureRunId === undefined && !(yield* limitForbidsParkedSteer);
     let steerWhenReadyRunId: RunId | undefined;
     if (dispatchMode.type === "steer_active") {
       const targetRunId = dispatchMode.targetRunId;

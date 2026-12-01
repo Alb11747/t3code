@@ -20992,7 +20992,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
-  it.effect.each(["none", "before", "after", "sibling"] as const)(
+  it.effect.each(["none", "before", "after", "sibling", "Bash acknowledgement only"] as const)(
     "keeps an exited background command on the roster until its wake run starts (empty level %s notification)",
     (emptyLevel) =>
       Effect.gen(function* () {
@@ -21019,7 +21019,52 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             attachments: [],
           }),
         );
-        yield* harness.offerAndWait(wakeTaskStarted);
+        if (emptyLevel === "Bash acknowledgement only") {
+          yield* harness.offerAndWait(
+            claudeSdkFrame({
+              type: "assistant",
+              message: {
+                id: "msg-shell-launch",
+                model: "claude-sonnet-4-6",
+                type: "message",
+                role: "assistant",
+                content: [
+                  {
+                    type: "tool_use",
+                    id: WAKE_TOOL_USE_ID,
+                    name: "Bash",
+                    input: { command: "vp run build", run_in_background: true },
+                  },
+                ],
+              },
+              parent_tool_use_id: null,
+              uuid: "00000000-0000-4000-8000-000000000207",
+              session_id: WAKE_NATIVE_SESSION,
+            }),
+          );
+          yield* harness.offerAndWait(
+            claudeSdkFrame({
+              type: "user",
+              message: {
+                role: "user",
+                content: [
+                  {
+                    type: "tool_result",
+                    tool_use_id: WAKE_TOOL_USE_ID,
+                    content: `Command running in background with ID: ${WAKE_TASK_ID}.`,
+                  },
+                ],
+              },
+              tool_use_result: { stdout: "", stderr: "", backgroundTaskId: WAKE_TASK_ID },
+              parent_tool_use_id: null,
+              uuid: "00000000-0000-4000-8000-000000000208",
+              session_id: WAKE_NATIVE_SESSION,
+            }),
+          );
+          assert.isTrue(yield* harness.hasPendingBackgroundWork);
+        } else {
+          yield* harness.offerAndWait(wakeTaskStarted);
+        }
         if (emptyLevel === "sibling")
           yield* harness.offerAndWait(
             claudeSdkFrame({

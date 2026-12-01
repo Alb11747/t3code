@@ -6,6 +6,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -16,14 +17,12 @@ import { reportLabel } from "@t3tools/provider-core/server/notification";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 import { forkParked } from "../serverActivation.ts";
+import { describeKeepWarmHold } from "../provider/ClaudeKeepWarm.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 /**
- * Tells a task's owner when the task's message is held in its child's queue. Nothing releases it
- * on its own: a person's send or Resume does, and so does a later run that completes there, such
- * as one an agent starts with a restart send (Orchestrator `releaseUnattendedHolds`). Without this
- * notice the owner waits on an `idle` task forever.
+ * Tells an owner when a child's prompt is held in its queue or its provider expects a long wait.
  */
 export class DelegatedTaskHoldReactor extends Context.Service<
   DelegatedTaskHoldReactor,
@@ -77,8 +76,70 @@ const make = Effect.gen(function* () {
     });
   });
 
+  const wakeOwnerForUsageHold = Effect.fnUntraced(function* (
+    event: Extract<OrchestrationV2DomainEvent, { type: "turn-item.updated" }>,
+  ) {
+    const item = event.payload;
+    if (
+      item.type !== "system_notice" ||
+      item.status !== "running" ||
+      item.keepWarm === undefined ||
+      item.keepWarm.released ||
+      item.runId === null ||
+      Date.parse(item.keepWarm.releaseAt) - (yield* Clock.currentTimeMillis) < 5 * 60_000
+    )
+      return;
+    const { thread: child, runs } = yield* projections.getThreadRecords(event.threadId, ["runs"], {
+      runIds: [item.runId],
+    });
+    const taskId = runs[0]?.delegatedTaskId;
+    const ownerId = child.lineage.parentThreadId;
+    if (
+      taskId === undefined ||
+      ownerId === null ||
+      child.lineage.relationshipToParent !== "subagent"
+    )
+      return;
+    const { thread: owner, subagents } = yield* projections.getThreadRecords(
+      ownerId,
+      ["subagents"],
+      {
+        subagentIds: [taskId],
+      },
+    );
+    const task = subagents[0];
+    if (
+      owner.archivedAt !== null ||
+      owner.deletedAt !== null ||
+      task?.origin !== "app_owned" ||
+      task.result !== null ||
+      task.completionDelivery?.state === "disposed"
+    )
+      return;
+    yield* engine.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`server:delegated-task-held:usage:${item.id}`),
+      threadId: ownerId,
+      messageId: MessageId.make(`message:delegated-task-held:usage:${item.id}`),
+      text: `Delegated task ${task.id} in thread ${child.id} is waiting on a usage hold. ${describeKeepWarmHold(item.keepWarm)} The next router release or check is at ${item.keepWarm.releaseAt}.`,
+      notification: {
+        source: { kind: "delegated_task", taskIds: [task.id], childThreadId: child.id },
+        outcome: "updated",
+        summary: "Delegated task is waiting on a usage hold",
+      },
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "server",
+    });
+  });
+
   const handle: DelegatedTaskHoldReactor["Service"]["handle"] = Effect.fnUntraced(
     function* (event) {
+      if (event.type === "turn-item.updated") {
+        yield* wakeOwnerForUsageHold(event);
+        return;
+      }
       if (event.type !== "subagent.updated") return;
       const task = event.payload;
       if (
@@ -110,7 +171,11 @@ const make = Effect.gen(function* () {
       Stream.runForEach(engine.streamDomainEvents, (event) =>
         event.type === "subagent.updated"
           ? ownerReactions.run(event.payload.threadId, handle(event))
-          : Effect.void,
+          : event.type === "turn-item.updated" &&
+              event.payload.type === "system_notice" &&
+              event.payload.keepWarm !== undefined
+            ? ownerReactions.run(event.threadId, handle(event))
+            : Effect.void,
       ).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("delegated task hold event stream failed", { cause }),

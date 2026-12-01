@@ -1106,22 +1106,6 @@ export const layer = Layer.effect(
             : Exit.isSuccess(aliasDelivery)
               ? aliasDelivery.value
               : null;
-        // A thread that stays busy would otherwise collect one copy of the
-        // prompt per interval. A failed read falls through to the normal send.
-        if (trigger === "scheduled" && active.schedule.type !== "once" && boundThreadId !== null) {
-          const occurrence = yield* queuedOccurrence(active.id, ThreadId.make(boundThreadId)).pipe(
-            Effect.orElseSucceed(() => null),
-          );
-          if (occurrence !== null) {
-            yield* rescheduleMissedRun(
-              active,
-              startedAt,
-              "previous occurrence still queued",
-              occurrence === "held" ? HELD_OCCURRENCE_ERROR : undefined,
-            );
-            return { task: active, threadId: null, dispatchFailed: false };
-          }
-        }
         // Reject queued deliveries after pause, same-id recreation or trigger changes.
         if (webhook !== undefined) {
           const reason =
@@ -1246,6 +1230,27 @@ export const layer = Layer.effect(
           evaluation?.outcome === "error"
             ? `The task script failed: ${evaluation.error ?? "unknown error"}`
             : null;
+        // A queued prompt blocks another dispatch. The check script still runs on schedule.
+        if (
+          scriptFailure === null &&
+          trigger === "scheduled" &&
+          active.schedule.type !== "once" &&
+          boundThreadId !== null
+        ) {
+          const occurrence = yield* queuedOccurrence(active.id, ThreadId.make(boundThreadId)).pipe(
+            Effect.orElseSucceed(() => null),
+          );
+          if (occurrence !== null) {
+            yield* rescheduleMissedRun(
+              active,
+              startedAt,
+              "previous occurrence still queued",
+              occurrence === "held" ? HELD_OCCURRENCE_ERROR : undefined,
+              scriptNextRunAt,
+            );
+            return { task: active, threadId: null, dispatchFailed: false };
+          }
+        }
         // Fork: the script's model is for this run only; following still moves the stored one.
         const scriptModel = evaluation?.decision?.modelSelection ?? null;
 
@@ -1559,8 +1564,9 @@ export const layer = Layer.effect(
       now: DateTime.DateTime,
       reason = "missed",
       runError?: string,
+      scriptNextRunAt?: string | null,
     ) {
-      const next = nextRunAt(task, now);
+      const next = scriptNextRunAt ?? nextRunAt(task, now);
       yield* Effect.logInfo("Skipping schedule task run", {
         taskId: task.id,
         reason,
