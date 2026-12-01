@@ -91,6 +91,11 @@ import {
   type ThreadListV2ListItem,
 } from "../threads/threadListV2";
 import { useThreadListV2ShelfPreferences } from "../threads/use-thread-list-v2-shelf-preferences";
+import {
+  ThreadListV2ReportChildIndent,
+  ThreadListV2ReportFolderRow,
+} from "../threads/thread-list-v2-report-folder";
+import { useThreadListV2ReportFolderPreferences } from "../threads/use-thread-list-v2-report-folders";
 import type { HomeListFilterMenuEnvironment } from "./home-list-filter-menu";
 import {
   buildHomeProjectScopes,
@@ -400,6 +405,7 @@ export function HomeScreen(props: HomeScreenProps) {
     toggleSnoozedShelf,
     toggleWorkingShelf,
   } = useThreadListV2ShelfPreferences();
+  const reportFolders = useThreadListV2ReportFolderPreferences();
   const now = useThreadListNow(props.threads);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const {
@@ -442,6 +448,7 @@ export function HomeScreen(props: HomeScreenProps) {
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
+    reportFolders,
   });
   // Called as `props.onSelectThread(...)`, the compiler would cache this handler on the whole
   // props object, which is new on every render of Home's parent.
@@ -530,8 +537,19 @@ export function HomeScreen(props: HomeScreenProps) {
         />
       );
     }
+    if (item.type === "v2-report-folder") {
+      return (
+        <ThreadListV2ReportFolderRow
+          ownerKey={item.ownerKey}
+          count={item.count}
+          expanded={item.expanded}
+          rollup={item.rollup}
+          pane={sidebarSurface ? "sidebar" : "screen"}
+        />
+      );
+    }
     const thread = item.item.thread;
-    return (
+    const row = (
       <ThreadListV2Row
         rowLayout={rowLayout}
         pane={sidebarSurface ? "sidebar" : "screen"}
@@ -600,6 +618,11 @@ export function HomeScreen(props: HomeScreenProps) {
         simultaneousSwipeGesture={homeScrollGesture}
         activationKey={item.key}
       />
+    );
+    return item.item.reportChild ? (
+      <ThreadListV2ReportChildIndent>{row}</ThreadListV2ReportChildIndent>
+    ) : (
+      row
     );
   };
   const v2KeyExtractor = (item: ThreadListV2ListItem) => item.key;

@@ -5995,5 +5995,11 @@
   "1404f902a6d9de34": "Hasta el restablecimiento",
   "a89eb4c722f891e6": "El enrutador protege la reserva de uso de {account} y vuelve a comprobarla a las {releaseAt}.",
   "f99c737fa532749a": "Los planes de capacidad desconocida cuentan como 1×.",
-  "32533e46e285b517": "La capacidad por modelo se estima a partir del plan."
+  "32533e46e285b517": "La capacidad por modelo se estima a partir del plan.",
+  "c12e907456945cc3": "Mostrar los hilos que informan en el nivel superior",
+  "5d5f141feb4db662": "Carpetas de hilos que informan",
+  "f306d2946391e8aa": "Agrupa los hilos que informan a otro hilo en una carpeta debajo de él. Un hilo que te necesita también aparece en el nivel superior.",
+  "30e589a4e4db705b": "{count, plural, one {{count} hilo que informa} other {{count} hilos que informan}}",
+  "89781e8f6c8bd78a": "Contrae los hilos que informan.",
+  "651d7dece72fed18": "Expande los hilos que informan."
 }

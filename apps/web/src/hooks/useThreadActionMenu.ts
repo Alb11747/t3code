@@ -52,8 +52,10 @@ import {
   readEnvironmentServerConfigLoaded,
   readEnvironmentSupportsAutoSettleOptOut,
   readThreadShell,
+  readThreadShells,
   useProjects,
 } from "../state/entities";
+import { reportFoldMenuState } from "@t3tools/client-runtime/state/report-folders";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { readLocalApi } from "../localApi";
 import { cancelPendingMenuOpen, startMenuOpen } from "../menuOpenGuard";
@@ -182,6 +184,7 @@ export function useThreadActionMenu(input: {
       compactBeforeCacheExpires: thread.compactBeforeCacheExpires,
       compactOnce: thread.compactOnce,
       paced: thread.paced,
+      reportTopLevel: reportFoldMenuState(thread, readThreadShells()),
       planUsageOnly:
         providerDriver === "codex" || providerDriver === "claudeAgent"
           ? thread.planUsageOnly
@@ -324,6 +327,17 @@ export function useThreadActionMenu(input: {
             updateThreadMetadata({
               environmentId: threadRef.environmentId,
               input: { threadId: threadRef.threadId, planUsageOnly: !thread.planUsageOnly },
+            }),
+          );
+          return;
+        case "report-top-level":
+          await reportFailure(m(msg("Failed to update reporting threads")), () =>
+            updateThreadMetadata({
+              environmentId: threadRef.environmentId,
+              input: {
+                threadId: threadRef.threadId,
+                foldChildren: thread.foldChildren === false ? null : false,
+              },
             }),
           );
           return;

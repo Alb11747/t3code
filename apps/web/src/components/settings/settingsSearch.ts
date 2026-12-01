@@ -529,6 +529,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("hide fold running monitoring threads inbox sidebar shelf")],
   },
   {
+    id: "report-folders",
+    title: msg("Reporting thread folders"),
+    to: "/settings/general",
+    searchTerms: [msg("report reports to owner coordinator group nest collapse sidebar folders")],
+  },
+  {
     id: "boring-sidebar",
     title: msg("Boring sidebar (group by project)"),
     to: "/settings/labs",

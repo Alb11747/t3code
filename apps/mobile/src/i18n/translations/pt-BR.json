@@ -5995,5 +5995,11 @@
   "1404f902a6d9de34": "Até a redefinição",
   "a89eb4c722f891e6": "O roteador protege a reserva de uso de {account} e verifica novamente às {releaseAt}.",
   "f99c737fa532749a": "Planos com capacidade desconhecida contam como 1×.",
-  "32533e46e285b517": "A capacidade por modelo é estimada com base na capacidade do plano."
+  "32533e46e285b517": "A capacidade por modelo é estimada com base na capacidade do plano.",
+  "c12e907456945cc3": "Mostrar as threads que reportam no nível superior",
+  "5d5f141feb4db662": "Pastas de threads que reportam",
+  "f306d2946391e8aa": "Agrupa as threads que reportam a outra thread em uma pasta abaixo dela. Uma thread que precisa de você também aparece no nível superior.",
+  "30e589a4e4db705b": "{count, plural, one {{count} thread que reporta} other {{count} threads que reportam}}",
+  "89781e8f6c8bd78a": "Recolhe as threads que reportam.",
+  "651d7dece72fed18": "Expande as threads que reportam."
 }

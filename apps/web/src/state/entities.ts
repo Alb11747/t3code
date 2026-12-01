@@ -467,8 +467,14 @@ export function selectThreadRelationshipShells(
   const current = threads.find((thread) => thread.id === threadId);
   const currentParentId = current === undefined ? null : shellParentThreadId(current);
   if (currentParentId !== null) named.add(currentParentId);
+  // Fork: the thread this one reports to, and the threads reporting to it.
+  const reportOwnerId = (projection?.thread ?? current)?.reportTo?.threadId;
+  if (reportOwnerId !== undefined) named.add(reportOwnerId);
   return threads.filter(
-    (thread) => named.has(thread.id) || shellParentThreadId(thread) === threadId,
+    (thread) =>
+      named.has(thread.id) ||
+      shellParentThreadId(thread) === threadId ||
+      thread.reportTo?.threadId === threadId,
   );
 }
 

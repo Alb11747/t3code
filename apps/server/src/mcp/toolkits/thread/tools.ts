@@ -27,6 +27,9 @@ import {
   OrchestratorMcpBooleanOrOnce,
   OrchestratorMcpCompactAfterIdle,
   OrchestratorMcpPaced,
+  OrchestratorMcpFoldChildren,
+  OrchestratorMcpReportOn,
+  OrchestratorMcpReportToUpdate,
   OrchestratorMcpPacedChoice,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -143,17 +146,29 @@ const question = Schema.Struct({
 const PendingRequestTool = Tool.make("t3_pending_request", {
   ...commandTool,
   description:
-    "Pending user questions in a thread. Omit `threadId` for this thread. list: their ids; approvals are not listed. read: one by `requestId`. respond: answer one with `answers`; this cannot approve a permission request.",
+    "Pending user questions in a thread. Omit `threadId` for this thread. list: their ids. read: one by `requestId`. respond: answer one with `answers`. Approvals are listed (`approvalRequestIds`), read and decided (`decision`) only by the thread's reportTo owner running in full access; otherwise only the user approves.",
   parameters: Schema.Struct({
     action: Schema.Literals(["list", "read", "respond"]),
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
     requestId: Schema.optional(RuntimeRequestId),
     answers: Schema.optional(ProviderUserInputAnswers),
+    decision: Schema.optional(Schema.Literals(["accept", "decline", "cancel"])),
   }),
   success: Schema.Union([
-    Schema.Struct({ requestIds: Schema.Array(RuntimeRequestId) }),
+    Schema.Struct({
+      requestIds: Schema.Array(RuntimeRequestId),
+      approvalRequestIds: Schema.optional(Schema.Array(RuntimeRequestId)),
+    }),
     Schema.Struct({ requestId: RuntimeRequestId, questions: Schema.Array(question) }),
+    Schema.Struct({
+      requestId: RuntimeRequestId,
+      approval: Schema.Struct({
+        kind: Schema.String,
+        prompt: Schema.optional(Schema.String),
+        reason: Schema.optional(Schema.String),
+      }),
+    }),
     OrchestrationV2DispatchCommandResult,
   ]),
 })
@@ -171,6 +186,10 @@ const threadConfiguration = Schema.Struct({
   autoCompactLimit: Schema.optional(Schema.NullOr(PositiveInt)),
   planUsageOnly: Schema.optional(Schema.Boolean),
   paced: OrchestratorMcpPacedChoice,
+  // Fork: the thread this one reports to, and when it hears of finished work.
+  reportTo: Schema.optional(Schema.NullOr(ThreadId)),
+  reportOn: Schema.optional(Schema.Literals(["settle", "turn"])),
+  foldChildren: Schema.optional(Schema.Boolean),
   // Fork: CLI Proxy quota-router accounts, present when the provider routes through one.
   account: Schema.optional(
     Schema.NullOr(Schema.Struct({ account: AccountName, waitWhenOut: Schema.Boolean })),
@@ -196,7 +215,7 @@ const CompactBeforeCacheExpires = CompactBeforeCacheExpiresValue.annotate({
 const ThreadConfigureTool = Tool.make("t3_thread_configure", {
   ...commandTool,
   description:
-    "Read a thread's provider, model, and modes, or set its provider, model, and options with `modelSelection`, `compactBeforeCacheExpires`, `autoCompactLimit`, `planUsageOnly` (use subscription quota on Codex or Claude), or `paced` (low importance: wait while usage is ahead of pace). Omit `threadId` for this thread. Permission modes stay. Values from `orchestrator_capabilities`. Behind a CLI Proxy hub, the read lists `accounts`; `account` (email or alias) sends the thread's requests to one (null: automatic), and `waitWhenOut` waits for it instead of falling back; a request already waiting follows a change at once, so don't interrupt it. Moving a large Claude conversation off its warm `owner` account returns `accountMove: 'pending'`: T3 compacts it there (after the running turn) and moves it when the compaction finishes, so don't compact or wait for it yourself; to move your own thread, queue your next instructions with t3_thread_send `mode:'queue'` without a context policy. Other switches apply at once and rewrite the context cache once; moving off an `owner` account then drops the conversation's earlier thinking: pass `dropThinking: true` to move anyway, and say in your reply that its earlier thinking was dropped.",
+    "Read a thread's provider, model, and modes, or set its provider, model, and options with `modelSelection`, `compactBeforeCacheExpires`, `autoCompactLimit`, `planUsageOnly` (use subscription quota on Codex or Claude), `paced` (low importance: wait while usage is ahead of pace), or `reportTo` (a thread that gets this one's notices; null stops). Omit `threadId` for this thread. Permission modes stay. Values from `orchestrator_capabilities`. Behind a CLI Proxy hub, the read lists `accounts`; `account` (email or alias) sends the thread's requests to one (null: automatic), and `waitWhenOut` waits for it instead of falling back; a request already waiting follows a change at once, so don't interrupt it. Moving a large Claude conversation off its warm `owner` account returns `accountMove: 'pending'`: T3 compacts it there (after the running turn) and moves it when the compaction finishes, so don't compact or wait for it yourself; to move your own thread, queue your next instructions with t3_thread_send `mode:'queue'` without a context policy. Other switches apply at once and rewrite the context cache once; moving off an `owner` account then drops the conversation's earlier thinking: pass `dropThinking: true` to move anyway, and say in your reply that its earlier thinking was dropped.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
@@ -211,6 +230,9 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
       }),
     ),
     paced: OrchestratorMcpPaced,
+    reportTo: OrchestratorMcpReportToUpdate,
+    reportOn: OrchestratorMcpReportOn,
+    foldChildren: OrchestratorMcpFoldChildren,
     account: Schema.optional(
       Schema.Union([
         TrimmedNonEmptyString,

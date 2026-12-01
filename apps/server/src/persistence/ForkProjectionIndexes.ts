@@ -27,5 +27,12 @@ export const ensureForkProjectionIndexes = Effect.fn("persistence.ensureForkProj
           json_extract(payload_json, '$.failure.class') = 'transport_error'
           ELSE 0 END
     `;
+    // Fork reportTo: owners look up the threads reporting to them. Keep this expression identical
+    // to ProjectionStore.getReportingThreads. An index, not a column, so no migration id is taken.
+    yield* sql`
+      CREATE INDEX IF NOT EXISTS fork_threads_report_to_idx
+      ON orchestration_v2_projection_threads(CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.reportTo.threadId') END)
+      WHERE CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.reportTo.threadId') END IS NOT NULL
+    `;
   },
 );

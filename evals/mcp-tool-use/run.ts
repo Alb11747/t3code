@@ -111,6 +111,8 @@ import {
   secretDiagnostics,
 } from "./secret-grading.ts";
 /** Agent models by id, with the display name a harness gives them. */
+/** The calling thread of every fake world, as T3 tools report it. */
+const EVAL_THREAD_ID = "33333333-3333-4333-8333-333333333333";
 const MODELS = {
   "claude-sonnet-5-5": "Sonnet 5.5",
   "claude-opus-5-5": "Opus 5.5",
@@ -1475,6 +1477,8 @@ export const t3Default = (
       };
     case "orchestrator_capabilities":
       return {
+        // The real tool names the calling thread here; agents read their own id from it.
+        parentThreadId: EVAL_THREAD_ID,
         inheritedProviderInstanceId: "claudeAgent",
         inheritedModel: sample.base.model,
         providers: PROVIDERS,
@@ -1836,6 +1840,22 @@ export const t3Default = (
         title: null,
         loading: false,
       };
+    // A read of the calling thread names it, as the real tool does.
+    case "t3_thread_configure":
+      return Object.keys(input).every((key) => key === "threadId" || key === "environmentId") &&
+        (input.threadId === undefined || input.threadId === EVAL_THREAD_ID)
+        ? {
+            threadId: EVAL_THREAD_ID,
+            modelSelection: { instanceId: "claudeAgent", model: sample.base.model },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            compactBeforeCacheExpires: null,
+            autoCompactLimit: null,
+            paced: "off",
+            reportTo: null,
+            foldChildren: true,
+          }
+        : { ok: true };
     default:
       return { ok: true };
   }

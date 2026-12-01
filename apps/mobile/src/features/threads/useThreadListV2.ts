@@ -66,6 +66,8 @@ export function useThreadListV2(input: {
   readonly snoozedShelfExpanded: boolean;
   readonly settledShelfExpanded: boolean;
   readonly selectedThreadKey: string | null;
+  /** Fork: see `useThreadListV2ReportFolderPreferences`. */
+  readonly reportFolders?: LayoutInput["reportFolders"];
 }) {
   const { threads, workingShelfEnabled } = input;
   const layoutTime = useMemo(
@@ -154,6 +156,7 @@ export function useThreadListV2(input: {
         settledShelfExpanded: input.settledShelfExpanded,
         selectedThreadKey: input.selectedThreadKey,
         isListedSettled: isListed,
+        reportFolders: input.reportFolders ?? null,
         unloadedSettledCount: unloadedCount(
           threads.filter(
             (thread) =>
@@ -188,6 +191,7 @@ export function useThreadListV2(input: {
       isListed,
       unloadedCount,
       scopes,
+      input.reportFolders,
     ],
   );
   useOlderSettledShelfGrowth(olderSettledShelf, layout.listedSettledThreads);

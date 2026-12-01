@@ -50,6 +50,7 @@ import {
   ArrowRightIcon,
   BotIcon,
   ChevronDownIcon,
+  CornerDownRightIcon,
   CornerLeftUpIcon,
   GitForkIcon,
   MessagesSquareIcon,
@@ -239,6 +240,11 @@ function relationshipHint(
 ) {
   if (sideChat) return resolve(msg("Open side chat"));
   if (edge.kind === "transfer") return resolve(msg("Open context transfer in this chat"));
+  if (edge.kind === "report") {
+    return edge.sourceThreadId === currentThreadId
+      ? resolve(msg("Open reporting thread"))
+      : resolve(msg("Open the thread this one reports to"));
+  }
   if (edge.kind === "subagent") {
     return edge.sourceThreadId === currentThreadId
       ? resolve(msg("Open subagent"))
@@ -651,6 +657,10 @@ export function ThreadRelationshipsPanel(props: {
     // The graph rebuilds missing parents from lineage, so filter the rows it returns.
     .filter((row) => !isHiddenRelation(row.threadId) && !isHiddenUnloadedRelation(row))
     .map((row) => {
+      // Fork: the edge carries the reporting thread's status, not its owner's.
+      if (row.edge.kind === "report" && row.edge.targetThreadId === props.threadId) {
+        return { ...row, edge: { ...row.edge, status: threadRelationshipRowStatus(graph, row) } };
+      }
       const agent =
         row.edge.kind === "subagent" && !isParentThreadRelationship(row.edge, props.threadId)
           ? subagentsByThreadId.get(row.threadId)
@@ -712,7 +722,12 @@ export function ThreadRelationshipsPanel(props: {
     active = [],
     previous = [],
     sideChats = [],
+    reportsTo = [],
+    reporting = [],
   } = groupBy(visibleRelationships, ({ threadId, edge }) => {
+    if (edge.kind === "report") {
+      return edge.targetThreadId === props.threadId ? "reportsTo" : "reporting";
+    }
     const isParent = isParentThreadRelationship(edge, props.threadId);
     if (!isParent && graph.nodes.get(threadId)?.thread?.lineage.sideChat === true)
       return "sideChats";
@@ -751,6 +766,7 @@ export function ThreadRelationshipsPanel(props: {
     expanded: boolean;
   }> = [
     { id: "related", label: null, rows: related, expanded: true },
+    { id: "reports-to", label: gt("Reports to"), rows: reportsTo, expanded: true },
     { id: "active", label: null, rows: [...active, ...remoteActive], expanded: true },
     {
       id: "previous",
@@ -758,6 +774,7 @@ export function ThreadRelationshipsPanel(props: {
       rows: [...previous, ...remotePrevious],
       expanded: false,
     },
+    { id: "reporting", label: gt("Reporting threads"), rows: reporting, expanded: true },
   ];
   const runningCount =
     (projection?.subagents.filter(
@@ -778,6 +795,8 @@ export function ThreadRelationshipsPanel(props: {
   const lineageVisible =
     props.showLineage &&
     (related.length > 0 ||
+      reportsTo.length > 0 ||
+      reporting.length > 0 ||
       active.length > 0 ||
       previous.length > 0 ||
       runningCount > 0 ||
@@ -925,11 +944,15 @@ export function ThreadRelationshipsPanel(props: {
         ?.filter((row) => row.depth === 1 && row.status === "stalled").length ?? 0;
     const RelationshipIcon = isParent
       ? CornerLeftUpIcon
-      : isSubagent
-        ? BotIcon
-        : node?.thread?.lineage.sideChat === true
-          ? MessagesSquareIcon
-          : GitForkIcon;
+      : edge.kind === "report"
+        ? edge.targetThreadId === props.threadId
+          ? CornerLeftUpIcon
+          : CornerDownRightIcon
+        : isSubagent
+          ? BotIcon
+          : node?.thread?.lineage.sideChat === true
+            ? MessagesSquareIcon
+            : GitForkIcon;
 
     const projectedAgent = isSubagent && !isParent ? subagentsByThreadId.get(threadId) : undefined;
     const workflowGroup =
@@ -1198,6 +1221,8 @@ export function ThreadRelationshipsPanel(props: {
             runningCount > 0 ||
             canDetach ||
             related.length > 0 ||
+            reportsTo.length > 0 ||
+            reporting.length > 0 ||
             active.length > 0 ||
             remoteActive.length > 0 ||
             delegatedFrom !== undefined

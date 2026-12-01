@@ -7,7 +7,8 @@ import * as DateTime from "effect/DateTime";
 
 import type { ThreadStructure } from "./models.ts";
 
-export type ThreadRelationshipKind = "parent" | "fork" | "subagent" | "transfer";
+/** Fork: "report" links the thread named by a thread's `reportTo` (source) to that thread. */
+export type ThreadRelationshipKind = "parent" | "fork" | "subagent" | "transfer" | "report";
 
 export interface ThreadRelationshipNode {
   readonly threadId: ThreadId;
@@ -100,6 +101,19 @@ export function deriveThreadRelationshipGraph(input: {
     });
   }
 
+  for (const thread of lineageThreads) {
+    const reportTo = thread.reportTo;
+    // An owner on a linked environment has no thread here.
+    if (reportTo == null || reportTo.environmentId !== undefined || reportTo.threadId === thread.id)
+      continue;
+    addEdge({
+      sourceThreadId: reportTo.threadId,
+      targetThreadId: thread.id,
+      kind: "report",
+      status: thread.activityRunStatus ?? thread.status,
+    });
+  }
+
   if (input.projection !== null) {
     const ownerThreadId = input.projection.thread.id;
     for (const subagent of input.projection.subagents) {
@@ -156,7 +170,9 @@ export function isParentThreadRelationship(
   edge: ThreadRelationshipEdge,
   currentThreadId: ThreadId,
 ): boolean {
-  return edge.kind !== "transfer" && edge.targetThreadId === currentThreadId;
+  return (
+    edge.kind !== "transfer" && edge.kind !== "report" && edge.targetThreadId === currentThreadId
+  );
 }
 
 export function threadRelationshipRowStatus(

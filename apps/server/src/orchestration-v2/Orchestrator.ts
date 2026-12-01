@@ -136,6 +136,7 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as ProjectStore from "./ProjectStore.ts";
@@ -198,6 +199,8 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import {
   DispatchModeLimit,
   exceededDispatchModeLimit,
+  canDeliverReportTo,
+  isReportToRecipient,
   isSubagentParentMessage,
   narrowToCeiling,
   type RuntimeModeCeiling,
@@ -648,6 +651,10 @@ export interface OrchestratorV2Shape {
   readonly getThreadTitles: (
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<Record<ThreadId, string>, OrchestratorV2Error>;
+  /** Fork: unarchived threads whose reportTo names this thread. */
+  readonly getReportingThreads: (
+    ownerThreadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationV2AppThread>, OrchestratorV2Error>;
   readonly getThreadEventSequence: (
     threadId: ThreadId,
   ) => Effect.Effect<number, OrchestratorV2Error>;
@@ -1787,6 +1794,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const threadForkService = yield* ThreadForkServiceV2;
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const messageIntake = yield* KeyedLock.make<ThreadId>();
+  const reportToWrites = yield* Semaphore.make(1);
   const nativeImportLocks = yield* KeyedLock.make<ProviderThreadId>();
   // Read once: the policy is fixed for the server's life, and dispatch takes it as an input.
   const { managedPolicy } = serverSettings;
@@ -3004,6 +3012,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return true;
   });
 
+  const reportToNoticeIsAllowed = Effect.fnUntraced(function* (
+    notification: OrchestrationV2Notification | undefined,
+    recipient: OrchestrationV2AppThread,
+    modes?: Parameters<typeof canDeliverReportTo>[2],
+  ) {
+    if (notification?.source.kind !== "reporting_thread") return true;
+    const sender = yield* findThread(notification.source.childThreadId);
+    return sender !== null && canDeliverReportTo(sender, recipient, modes);
+  });
+
   const startNextQueuedRunOnce = Effect.fn("Orchestrator.startNextQueuedRun")(
     function* (
       threadId: ThreadId,
@@ -3046,7 +3064,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (
           // A timed compaction could have been queued by the old server during a pacing hold.
           storedQueuedRun.userMessageId.startsWith(TIMED_IDLE_COMPACTION_MESSAGE_PREFIX) ||
-          isStalePullRequestWatchWake(projection, storedQueuedRun)
+          isStalePullRequestWatchWake(projection, storedQueuedRun) ||
+          !(yield* reportToNoticeIsAllowed(
+            projection.messages.find((message) => message.id === storedQueuedRun?.userMessageId)
+              ?.notification,
+            projection.thread,
+          ))
         ) {
           yield* writeSystemEvents(
             queuedRunCancellationEvents(projection, storedQueuedRun, yield* DateTime.now),
@@ -4832,6 +4855,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       interactionMode: command.interactionMode,
       ...(command.accountChoice === undefined ? {} : { accountChoice: command.accountChoice }),
       ...(command.paced == null ? {} : { paced: command.paced }),
+      ...(command.reportTo == null ? {} : { reportTo: command.reportTo }),
+      ...(command.foldChildren === false ? { foldChildren: false } : {}),
       ...(command.compactAfterIdle === undefined
         ? {}
         : { compactAfterIdle: command.compactAfterIdle }),
@@ -6037,6 +6062,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ? {}
               : { paced: command.paced, ...(command.paced === null ? { pacedUntil: null } : {}) }),
             ...(command.pacedUntil === undefined ? {} : { pacedUntil: command.pacedUntil }),
+            ...(command.reportTo === undefined ? {} : { reportTo: command.reportTo }),
+            ...(command.foldChildren === undefined
+              ? {}
+              : { foldChildren: command.foldChildren ?? true }),
             ...(command.limitRecovery === undefined ? {} : { limitRecovery }),
             ...(command.limitRecovery !== undefined &&
             limitRecovery?.snooze === true &&
@@ -9392,7 +9421,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.deliveryIntent === "steer" ||
           command.dispatchMode.type === "steer_active" ||
           command.delegatedCompletion !== undefined ||
-          command.notification?.source.kind === "delegated_task") &&
+          command.notification?.source.kind === "delegated_task" ||
+          command.notification?.source.kind === "reporting_thread") &&
         (runningProviderThread?.driver !== "claudeAgent" ||
           atToolBoundary ||
           delegatedCompletion !== undefined ||
@@ -14130,6 +14160,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const targetRun = projection.runs.find((run) => run.id === command.targetRunId);
     if (command.boundaryOffer?.step === "offer") {
+      if (
+        queuedMessage.notification?.source.kind === "reporting_thread" &&
+        !(yield* reportToNoticeIsAllowed(
+          queuedMessage.notification,
+          projection.thread,
+          turnStartedModes(projection.attempts, targetRun),
+        ))
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The report sender can no longer notify this thread.",
+        });
+      }
       // The run stays queued with its message until Claude reports reading the offer. A
       // hook from a replaced or restarted turn cannot offer into the run's newer turn.
       const offeredTurnId = command.boundaryOffer.providerTurnId;
@@ -19269,6 +19313,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return yield* replayCommandReceipt(command, existingReceipt.value);
     }
 
+    if (
+      (command.type === "thread.create" || command.type === "thread.metadata.update") &&
+      command.reportTo != null &&
+      command.reportTo.environmentId === undefined
+    ) {
+      const threadId = command.threadId;
+      const refuse = (cause: string) =>
+        new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause,
+        });
+      let ownerId: ThreadId | undefined = command.reportTo.threadId;
+      for (let depth = 0; ownerId !== undefined; depth += 1) {
+        if (ownerId === threadId) {
+          return yield* refuse(
+            depth === 0 ? "A thread cannot report to itself." : "reportTo would form a loop.",
+          );
+        }
+        if (depth >= 16) return yield* refuse("The reportTo chain is too long.");
+        const owner: OrchestrationV2ThreadShell | null = yield* projectionStore
+          .getThreadShell(ownerId)
+          .pipe(mapDispatchError(command));
+        if (depth === 0) {
+          if (owner === null || owner.deletedAt !== null || owner.archivedAt !== null)
+            return yield* refuse("The reportTo recipient must be a live thread.");
+          if (!isReportToRecipient(owner))
+            return yield* refuse("A delegated child cannot receive reportTo notices.");
+        }
+        ownerId =
+          owner !== null && owner.deletedAt === null && owner.reportTo?.environmentId === undefined
+            ? owner.reportTo?.threadId
+            : undefined;
+      }
+    }
+
     // Recheck under the lock; the user may have raised modes since sender preflight.
     const limit = yield* DispatchModeLimit;
     if (limit !== undefined) {
@@ -19320,6 +19400,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           Effect.andThen(startNextQueuedRun(command.threadId, { latestRunEnded: true })),
         ),
       );
+    }
+
+    if (
+      command.type === "message.dispatch" &&
+      command.notification?.source.kind === "reporting_thread"
+    ) {
+      const recipient = yield* findThread(command.threadId);
+      if (
+        recipient === null ||
+        !(yield* reportToNoticeIsAllowed(command.notification, recipient))
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The reporting thread can no longer deliver to this recipient.",
+        });
+      }
     }
 
     const plan = yield* dispatchOnce(command, sideChatIds, cancellingTask).pipe(
@@ -19651,6 +19748,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return yield* dispatchWithReceiptEffect(notice);
       }),
     );
+    if (
+      (command.type === "thread.create" || command.type === "thread.metadata.update") &&
+      command.reportTo !== undefined
+    ) {
+      return yield* reportToWrites.withPermit(
+        command.type === "thread.create" && command.importedNativeThread !== undefined
+          ? nativeImportLocks.withLock(
+              nativeImportProviderThreadId(
+                command.modelSelection.instanceId,
+                command.importedNativeThread.ref,
+              ),
+              dispatch,
+            )
+          : dispatch,
+      );
+    }
     if (command.type === "thread.create" && command.importedNativeThread !== undefined) {
       // Separate app thread locks cannot serialize the check and write of a shared provider ID.
       return yield* nativeImportLocks.withLock(
@@ -20642,6 +20755,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }),
     getThreadTitles: Effect.fn("OrchestratorV2.getThreadTitles")(function (threadIds) {
       return projectionStore.getThreadTitles(threadIds).pipe(Effect.mapError(shellProjectionError));
+    }),
+    getReportingThreads: Effect.fn("OrchestratorV2.getReportingThreads")(function (ownerThreadId) {
+      return projectionStore
+        .getReportingThreads(ownerThreadId)
+        .pipe(Effect.mapError(shellProjectionError));
     }),
     getThreadEventSequence: Effect.fn("OrchestratorV2.getThreadEventSequence")(function (threadId) {
       return eventSink

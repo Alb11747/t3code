@@ -5995,5 +5995,11 @@
   "1404f902a6d9de34": "Jusqu’à la réinitialisation",
   "a89eb4c722f891e6": "Le routeur protège la réserve d’utilisation de {account} et vérifiera à nouveau à {releaseAt}.",
   "f99c737fa532749a": "Une capacité de forfait inconnue compte pour 1×.",
-  "32533e46e285b517": "La capacité propre au modèle est estimée d’après le forfait."
+  "32533e46e285b517": "La capacité propre au modèle est estimée d’après le forfait.",
+  "c12e907456945cc3": "Afficher les fils qui rendent compte au premier niveau",
+  "5d5f141feb4db662": "Dossiers des fils qui rendent compte",
+  "f306d2946391e8aa": "Regroupe les fils qui rendent compte à un autre fil dans un dossier sous celui-ci. Un fil qui a besoin de vous apparaît aussi au premier niveau.",
+  "30e589a4e4db705b": "{count, plural, one {{count} fil qui rend compte} other {{count} fils qui rendent compte}}",
+  "89781e8f6c8bd78a": "Réduit les fils qui rendent compte.",
+  "651d7dece72fed18": "Développe les fils qui rendent compte."
 }

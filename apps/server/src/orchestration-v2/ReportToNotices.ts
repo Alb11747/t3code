@@ -1,0 +1,359 @@
+import {
+  type ClaudeKeepWarmHold,
+  CommandId,
+  MessageId,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2Notification,
+  type OrchestrationV2Run,
+  type OrchestrationV2RuntimeRequest,
+  type ThreadId,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import type * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+
+import { reportLabel } from "@t3tools/provider-core/server/notification";
+import {
+  SUBAGENT_RESULT_TURN_ITEM_TYPES,
+  subagentResultForRun,
+} from "@t3tools/provider-core/server/subagentProjection";
+import * as KeyedLock from "@t3tools/shared/KeyedLock";
+
+import { forkParked } from "../serverActivation.ts";
+import { canDeliverReportTo } from "./DispatchModeLimit.ts";
+import * as Orchestrator from "./Orchestrator.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
+
+/** Results longer than this are left for the owner to read, as delegated results are. */
+const RESULT_INLINE_BYTES = 16 * 1024;
+const ACTIVE_RUN_STATUSES = ["queued", "starting", "running", "waiting"] as const;
+const ANSWERABLE_KINDS = new Set(["user_input"]);
+const USER_ONLY_KINDS = new Set(["auth_refresh"]);
+
+export type ReportToNoticeKind = "finished" | "failed" | "request" | "hold";
+
+/** One notice per event: a replay or restart derives the same ids and the dispatch dedupes. */
+function reportToNoticeIds(childThreadId: ThreadId, key: string) {
+  return {
+    commandId: CommandId.make(`server:report-to:${encodeURIComponent(childThreadId)}:${key}`),
+    messageId: MessageId.make(`message:report-to:${encodeURIComponent(childThreadId)}:${key}`),
+  };
+}
+
+export const finishedReportToNoticeMessageId = (
+  childThreadId: ThreadId,
+  runId: OrchestrationV2Run["id"],
+) => reportToNoticeIds(childThreadId, `${runId}:finished`).messageId;
+
+/** Words for a router or usage hold, naming why the thread waits and whether it waits on its own. */
+function describeKeepWarmHold(hold: ClaudeKeepWarmHold): string {
+  const account = hold.account === undefined ? "its account" : `account ${hold.account}`;
+  const until = hold.resetUnknown === true ? "an unknown time" : hold.resetAt;
+  const window = hold.window === "7d" ? "weekly" : "5-hour";
+  if (hold.paced === true)
+    return `The usage router is pacing it: ${account} is ahead of its ${window} usage pace until ${until}.`;
+  if (hold.reason === "short_cap")
+    return `${account} reached its short-session cap; the router holds it until ${until}.`;
+  if (hold.kind === "pin")
+    return `It is pinned to ${account}, which is out of quota in its ${window} window, and waits for it until ${until}.`;
+  return `The usage router holds its requests while ${account} is out of quota in its ${window} window, until ${until}.`;
+}
+
+function threadName(thread: Pick<OrchestrationV2AppThread, "id" | "title">) {
+  const label = reportLabel(thread.title);
+  return label === undefined ? `Thread ${thread.id}` : `Thread "${label}" (${thread.id})`;
+}
+
+/**
+ * Fork: notices to a thread's `reportTo` owner, like a delegated child's to its parent. Finished
+ * work goes once the thread settles (or every turn with `on: "turn"`); failures, requests for a
+ * person and holds go at once, one each. The thread never settles with its owner, which it may
+ * outlive.
+ */
+export class ReportToNotices extends Context.Service<
+  ReportToNotices,
+  {
+    readonly start: () => Effect.Effect<void, never, Scope.Scope>;
+    readonly handle: (event: OrchestrationV2DomainEvent) => Effect.Effect<void>;
+    /** Sends notices a restart missed; ids dedupe the ones already sent. */
+    readonly recover: () => Effect.Effect<void>;
+  }
+>()("t3/orchestration-v2/ReportToNotices") {}
+
+const make = Effect.gen(function* () {
+  const engine = yield* Orchestrator.OrchestratorV2;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+
+  const reportingThread = Effect.fnUntraced(function* (threadId: ThreadId) {
+    const thread = yield* projections.findThread(threadId);
+    const reportTo = thread?.reportTo;
+    if (
+      thread == null ||
+      reportTo == null ||
+      reportTo.environmentId !== undefined ||
+      thread.archivedAt !== null ||
+      thread.deletedAt !== null
+    )
+      return undefined;
+    const owner = yield* projections.findThread(reportTo.threadId);
+    if (owner == null || !canDeliverReportTo(thread, owner)) return undefined;
+    return { thread, reportTo, owner };
+  });
+
+  const send = Effect.fnUntraced(function* (input: {
+    readonly thread: OrchestrationV2AppThread;
+    readonly ownerThreadId: ThreadId;
+    readonly key: string;
+    readonly text: string;
+    readonly outcome: OrchestrationV2Notification["outcome"];
+    readonly summary: string;
+  }) {
+    const ids = reportToNoticeIds(input.thread.id, input.key);
+    // The message id is the dedupe: a notice the owner already has is never sent twice.
+    const { messages } = yield* projections.getThreadRecords(input.ownerThreadId, ["messages"], {
+      messageIds: [ids.messageId],
+    });
+    if (messages.length > 0) return;
+    yield* engine.dispatch({
+      type: "message.dispatch",
+      ...ids,
+      threadId: input.ownerThreadId,
+      text: input.text,
+      notification: {
+        source: { kind: "reporting_thread", childThreadId: input.thread.id },
+        outcome: input.outcome,
+        summary: input.summary,
+      },
+      attachments: [],
+      // Like a delegated task's notice, it joins a busy owner at its next tool boundary.
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "server",
+    });
+  });
+
+  const resultText = Effect.fnUntraced(function* (threadId: ThreadId, run: OrchestrationV2Run) {
+    const records = yield* projections.getThreadRecords(
+      threadId,
+      ["messages", "turnItems", "providerTurns"],
+      {
+        messageRoles: ["assistant"],
+        messageRunIds: [run.id],
+        turnItemRunIds: [run.id],
+        turnItemTypes: [...SUBAGENT_RESULT_TURN_ITEM_TYPES],
+        providerTurnAttemptIds: run.activeAttemptId === null ? [] : [run.activeAttemptId],
+      },
+    );
+    return subagentResultForRun(records, run).text;
+  });
+
+  const onRunEnded = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
+    if (run.status !== "completed" && run.status !== "failed" && run.status !== "interrupted")
+      return;
+    // Workspace preparation can fail before the provider starts.
+    if (run.status !== "failed" && run.startedAt === null) return;
+    const context = yield* reportingThread(run.threadId);
+    if (context === undefined) return;
+    const { thread, reportTo } = context;
+    const failed = run.status === "failed";
+    if (!failed) {
+      const { runs } = yield* projections.getThreadRecords(thread.id, ["runs"], {
+        runStatuses: [...ACTIVE_RUN_STATUSES],
+      });
+      const pending = runs.filter((candidate) => candidate.id !== run.id);
+      const moving = pending.filter((candidate) => candidate.queueHeld !== true);
+      if (reportTo.on !== "turn" && moving.length > 0) return;
+      const result = yield* resultText(thread.id, run);
+      const held = pending.length - moving.length;
+      const state =
+        run.status === "interrupted"
+          ? "was stopped"
+          : reportTo.on === "turn" && moving.length > 0
+            ? "finished a turn and has more queued"
+            : "settled";
+      const heldNote =
+        held === 0
+          ? ""
+          : ` ${held} queued message${held === 1 ? " is" : "s are"} held there until a person or a restart send releases ${held === 1 ? "it" : "them"}.`;
+      const body =
+        result === null || result === undefined || result.trim() === ""
+          ? "It sent no final message."
+          : Buffer.byteLength(result) <= RESULT_INLINE_BYTES
+            ? `Its final message:\n${result}`
+            : `Its final message is long; read it with t3_thread_read, threadId ${thread.id}.`;
+      yield* send({
+        thread,
+        ownerThreadId: reportTo.threadId,
+        key: `${run.id}:finished`,
+        text: `[T3 Code: ${threadName(thread)}, which reports to you, ${state}.${heldNote}]\n\n${body}`,
+        outcome: run.status === "interrupted" ? "cancelled" : "completed",
+        summary: `${threadName(thread)} ${run.status === "interrupted" ? "was stopped" : "finished"}`,
+      });
+      return;
+    }
+    const error = yield* resultText(thread.id, run);
+    yield* send({
+      thread,
+      ownerThreadId: reportTo.threadId,
+      key: `${run.id}:failed`,
+      text: `[T3 Code: ${threadName(thread)}, which reports to you, failed its turn.]\n\n${
+        error === null || error === undefined || error.trim() === ""
+          ? "No error detail was recorded."
+          : error.slice(0, RESULT_INLINE_BYTES)
+      }\n\nRead it with t3_thread_read, threadId ${thread.id}. Retry with t3_thread_send, or tell the user if it needs a person.`,
+      outcome: "failed",
+      summary: `${threadName(thread)} failed`,
+    });
+  });
+
+  const onRequest = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    request: OrchestrationV2RuntimeRequest,
+  ) {
+    const context = yield* reportingThread(threadId);
+    if (context === undefined) return;
+    const { thread, reportTo } = context;
+    const key = `request:${request.id}`;
+    if (request.status !== "pending") {
+      yield* cancelQueued(reportTo.threadId, thread.id, key);
+      return;
+    }
+    const how = ANSWERABLE_KINDS.has(request.kind)
+      ? `Read it with t3_pending_request action read, threadId ${thread.id}, requestId ${request.id}, and answer it with action respond when the answer follows from your instructions or the work; otherwise leave it for the user.`
+      : USER_ONLY_KINDS.has(request.kind)
+        ? "Only the user can complete it; tell the user if it blocks work."
+        : `It asks for approval (${request.kind}). Read it with t3_pending_request action read, threadId ${thread.id}, requestId ${request.id}; decide it with action respond and \`decision\` when your instructions cover it, otherwise leave it for the user.`;
+    yield* send({
+      thread,
+      ownerThreadId: reportTo.threadId,
+      key,
+      text: `[T3 Code: ${threadName(thread)}, which reports to you, is waiting for a person.]\n\n${how} Once answered, it leaves the user's attention.`,
+      outcome: "updated",
+      summary: `${threadName(thread)} needs input`,
+    });
+  });
+
+  const onHold = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    itemId: string,
+    hold: ClaudeKeepWarmHold,
+  ) {
+    if (hold.released === true) return;
+    const context = yield* reportingThread(threadId);
+    if (context === undefined) return;
+    const { thread, reportTo } = context;
+    yield* send({
+      thread,
+      ownerThreadId: reportTo.threadId,
+      key: `hold:${itemId}`,
+      text: `[T3 Code: ${threadName(thread)}, which reports to you, is held.]\n\n${describeKeepWarmHold(hold)} It continues on its own when the hold ends; you need not act unless the work cannot wait (then move it to another account with t3_thread_configure).`,
+      outcome: "updated",
+      summary: `${threadName(thread)} is held`,
+    });
+  });
+
+  const cancelQueued = Effect.fnUntraced(function* (
+    ownerThreadId: ThreadId,
+    childThreadId: ThreadId,
+    key: string,
+  ) {
+    const { messageId } = reportToNoticeIds(childThreadId, key);
+    const { runs } = yield* projections.getThreadRecords(ownerThreadId, ["runs"], {
+      runStatuses: ["queued"],
+    });
+    const queued = runs.find((run) => run.userMessageId === messageId);
+    if (queued === undefined) return;
+    yield* engine.dispatch({
+      type: "queued-run.cancel",
+      commandId: CommandId.make(
+        `server:report-to-cancel:${encodeURIComponent(childThreadId)}:${key}`,
+      ),
+      threadId: ownerThreadId,
+      runId: queued.id,
+    });
+  });
+
+  // Runs for every domain event; most return before any read.
+  const handle: ReportToNotices["Service"]["handle"] = Effect.fnUntraced(
+    function* (event) {
+      switch (event.type) {
+        case "run.updated":
+          return yield* onRunEnded(event.payload);
+        case "runtime-request.updated":
+          return yield* onRequest(event.threadId, event.payload);
+        case "turn-item.updated": {
+          const item = event.payload;
+          if (item.type !== "system_notice" || item.keepWarm === undefined) return;
+          if (item.status === "running")
+            return yield* onHold(event.threadId, item.id, item.keepWarm);
+          // A hold that ended before the owner read its notice no longer needs it.
+          const context = yield* reportingThread(event.threadId);
+          if (context !== undefined)
+            yield* cancelQueued(context.reportTo.threadId, event.threadId, `hold:${item.id}`);
+          return;
+        }
+        default:
+          return;
+      }
+    },
+    (effect, event) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("sending a reportTo notice failed", {
+            threadId: event.threadId,
+            cause,
+          }),
+        ),
+      ),
+  );
+
+  const recover: ReportToNotices["Service"]["recover"] = Effect.fn("ReportToNotices.recover")(
+    function* () {
+      const threads = yield* projections.getReportingThreads();
+      for (const thread of threads) {
+        const { runs, runtimeRequests } = yield* projections.getThreadRecords(
+          thread.id,
+          ["runs", "runtimeRequests"],
+          { latestRunLimit: 1, runtimeRequestStatuses: ["pending"] },
+        );
+        const latest = runs.toSorted((a, b) => b.ordinal - a.ordinal)[0];
+        if (latest !== undefined) yield* onRunEnded(latest);
+        for (const request of runtimeRequests) yield* onRequest(thread.id, request);
+      }
+    },
+    Effect.catchCause((cause) =>
+      Effect.logWarning("recovering reportTo notices failed", { cause }),
+    ),
+  );
+
+  const start: ReportToNotices["Service"]["start"] = Effect.fn("ReportToNotices.start")(
+    function* () {
+      // Keyed by the reporting thread, so its notices keep their order.
+      const reactions = yield* KeyedLock.makeRunner<ThreadId>();
+      yield* forkParked(
+        Stream.runForEach(engine.streamDomainEvents, (event) =>
+          (event.type === "run.updated" &&
+            (event.payload.status === "completed" ||
+              event.payload.status === "failed" ||
+              event.payload.status === "interrupted")) ||
+          event.type === "runtime-request.updated" ||
+          (event.type === "turn-item.updated" && event.payload.type === "system_notice")
+            ? reactions.run(event.threadId, handle(event))
+            : Effect.void,
+        ).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("reportTo notice event stream failed", { cause }),
+          ),
+        ),
+      );
+      yield* forkParked(recover());
+    },
+  );
+
+  return { start, handle, recover } satisfies ReportToNotices["Service"];
+});
+
+export const layer = Layer.effect(ReportToNotices, make);

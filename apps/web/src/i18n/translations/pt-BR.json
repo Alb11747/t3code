@@ -3296,7 +3296,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "no computador que abriu esta página"]
+      "c": [
+        " ",
+        "no computador que abriu esta página"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3308,7 +3311,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· quem executar recebe este acesso"]
+      "c": [
+        " ",
+        "· quem executar recebe este acesso"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Aprove apenas um login que você acabou de iniciar.",
@@ -13592,5 +13598,16 @@
   "1b425ebed7006c13": "Não foi possível permitir uma conta alternativa",
   "be778fa578253b1f": "O roteador protege a reserva de uso de {account} e verifica novamente {releaseAt}.",
   "f99c737fa532749a": "Planos com capacidade desconhecida contam como 1×.",
-  "32533e46e285b517": "A capacidade por modelo é estimada com base na capacidade do plano."
+  "32533e46e285b517": "A capacidade por modelo é estimada com base na capacidade do plano.",
+  "4f552e17b780cec8": "Abrir a thread que reporta",
+  "d0ef50119ffa389c": "Abrir a thread para a qual esta reporta",
+  "a3161ee9d04eb235": "Reporta para",
+  "f5ed09f3db7549c2": "Threads que reportam",
+  "5d5f141feb4db662": "Pastas de threads que reportam",
+  "ad5bd59a37832f78": "Redefinir as pastas de threads que reportam para o padrão",
+  "f306d2946391e8aa": "Agrupa as threads que reportam a outra thread em uma pasta abaixo dela. Uma thread que precisa de você também aparece no nível superior.",
+  "bbdca0c5565cdbec": "relatório reporta para dono coordenador agrupar aninhar recolher barra lateral pastas report",
+  "30e589a4e4db705b": "{count, plural, one {{count} thread que reporta} other {{count} threads que reportam}}",
+  "989cf24665cda872": "Não foi possível atualizar as threads que reportam",
+  "c12e907456945cc3": "Mostrar as threads que reportam no nível superior"
 }

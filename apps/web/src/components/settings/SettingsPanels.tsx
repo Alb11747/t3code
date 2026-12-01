@@ -555,6 +555,10 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.sidebarWorkingShelfEnabled !== DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled
       ? [gt("Working section")]
       : []),
+    ...(settings.sidebarReportFoldersEnabled !==
+    DEFAULT_UNIFIED_SETTINGS.sidebarReportFoldersEnabled
+      ? [gt("Reporting thread folders")]
+      : []),
     ...(settings.sidebarAutoSettleAfterDays !== DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays
       ? [gt("Auto-settle inactive threads")]
       : []),
@@ -748,6 +752,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarProjectGroupingMode: DEFAULT_UNIFIED_SETTINGS.sidebarProjectGroupingMode,
       sidebarProjectSortOrder: DEFAULT_UNIFIED_SETTINGS.sidebarProjectSortOrder,
       sidebarWorkingShelfEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarWorkingShelfEnabled,
+      sidebarReportFoldersEnabled: DEFAULT_UNIFIED_SETTINGS.sidebarReportFoldersEnabled,
       sidebarAutoSettleAfterDays: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleAfterDays,
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
@@ -992,6 +997,38 @@ export function GeneralSettingsPanel() {
                 updateSettings({ sidebarWorkingShelfEnabled: Boolean(checked) })
               }
               aria-label={gt("Working section")}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("report-folders")}
+          description={
+            <T>
+              Fold threads that report to another thread into a folder under it. A thread that needs
+              you also shows at the top level.
+            </T>
+          }
+          resetAction={
+            settings.sidebarReportFoldersEnabled !==
+            DEFAULT_UNIFIED_SETTINGS.sidebarReportFoldersEnabled ? (
+              <SettingResetButton
+                ariaLabel={gt("Reset reporting thread folders to default")}
+                onClick={() =>
+                  updateSettings({
+                    sidebarReportFoldersEnabled:
+                      DEFAULT_UNIFIED_SETTINGS.sidebarReportFoldersEnabled,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.sidebarReportFoldersEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ sidebarReportFoldersEnabled: Boolean(checked) })
+              }
+              aria-label={gt("Reporting thread folders")}
             />
           }
         />

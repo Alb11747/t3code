@@ -1,0 +1,121 @@
+import { expect, it } from "@effect/vitest";
+import { EnvironmentId, ThreadId, type RuntimeMode, type ThreadReportTo } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+
+import { resolveReportTo } from "./reportTo.ts";
+
+const id = ThreadId.make;
+const threadsWith = (
+  reportTo: Record<string, ThreadReportTo | undefined>,
+  archived: ReadonlyArray<string> = [],
+  nativeSubagent: ThreadId | undefined = undefined,
+) => ({
+  getThreadShell: (threadId: ThreadId) =>
+    Effect.succeed(
+      threadId in reportTo
+        ? {
+            id: threadId,
+            runtimeMode: "full-access" as const,
+            interactionMode: "default" as const,
+            lineage: {
+              parentThreadId: threadId === nativeSubagent ? id("parent") : null,
+              relationshipToParent: threadId === nativeSubagent ? ("subagent" as const) : null,
+              rootThreadId: threadId === nativeSubagent ? id("parent") : threadId,
+            },
+            reportTo: reportTo[threadId] ?? null,
+            archivedAt: archived.includes(threadId) ? DateTime.makeUnsafe(0) : null,
+            deletedAt: null,
+          }
+        : null,
+    ),
+});
+const resolve = (
+  reportTo: string,
+  threadId: string | undefined,
+  threads: ReturnType<typeof threadsWith>,
+  reportOn?: "settle" | "turn",
+  runtimeMode: RuntimeMode = "full-access",
+  linked = false,
+) =>
+  resolveReportTo({
+    reportTo,
+    reportOn,
+    callerThreadId: id("caller-thread"),
+    caller: {
+      scope: {
+        environmentId: EnvironmentId.make("test"),
+        capabilities: new Set(),
+        issuedAt: 0,
+        requestNamespace: "test",
+        thread: undefined,
+        client: linked
+          ? { sessionId: "peer", label: "Peer", access: "auto", linked: true }
+          : undefined,
+      },
+      caller: undefined,
+      limits: { runtimeMode, interactionMode: "default" },
+    },
+    threadId: threadId === undefined ? undefined : id(threadId),
+    threads: threads as never,
+  }).pipe(
+    Effect.map((value) => ({ ok: value })),
+    Effect.catch((error) => Effect.succeed({ error: error.message })),
+  );
+
+it.effect("resolves caller and thread ids, and refuses self, loops and missing owners", () =>
+  Effect.gen(function* () {
+    const threads = threadsWith(
+      {
+        "caller-thread": undefined,
+        a: { threadId: id("b") },
+        b: { threadId: id("worker") },
+        gone: undefined,
+      },
+      ["gone"],
+    );
+    expect(yield* resolve("caller", "worker", threads, "turn")).toEqual({
+      ok: { threadId: "caller-thread", on: "turn" },
+    });
+    expect(yield* resolve("self", "worker", threads)).toEqual({
+      ok: { threadId: "caller-thread" },
+    });
+    expect(yield* resolve("caller-thread", undefined, threads)).toEqual({
+      ok: { threadId: "caller-thread" },
+    });
+    expect(yield* resolve("worker", "worker", threads)).toEqual({
+      error: expect.stringContaining("itself"),
+    });
+    // a reports to b, which reports to worker: worker reporting to a would loop.
+    expect(yield* resolve("a", "worker", threads)).toEqual({
+      error: expect.stringContaining("loop"),
+    });
+    expect(yield* resolve("missing", "worker", threads)).toEqual({
+      error: expect.stringContaining("not found"),
+    });
+    expect(yield* resolve("gone", "worker", threads)).toEqual({
+      error: expect.stringContaining("archived"),
+    });
+  }),
+);
+
+it.effect("requires control of the recipient before setting a reporting relationship", () =>
+  Effect.gen(function* () {
+    const threads = threadsWith({ unrelated: undefined });
+    expect(yield* resolve("unrelated", "caller-thread", threads, undefined, "auto")).toEqual({
+      error: expect.stringContaining("above this caller's auto/default limit"),
+    });
+    expect(yield* resolve("unrelated", "caller-thread", threads, undefined, "auto", true)).toEqual({
+      error: expect.stringContaining("may change only threads that link started"),
+    });
+  }),
+);
+
+it.effect("refuses a provider-native subagent as a report recipient", () =>
+  Effect.gen(function* () {
+    const threads = threadsWith({ native: undefined }, [], id("native"));
+    expect(yield* resolve("native", "worker", threads)).toEqual({
+      error: expect.stringContaining("A delegated child cannot receive reportTo"),
+    });
+  }),
+);

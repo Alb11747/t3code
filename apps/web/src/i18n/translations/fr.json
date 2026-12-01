@@ -3296,7 +3296,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "sur l’ordinateur qui a ouvert cette page"]
+      "c": [
+        " ",
+        "sur l’ordinateur qui a ouvert cette page"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3308,7 +3311,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· quiconque l’exécute obtient cet accès"]
+      "c": [
+        " ",
+        "· quiconque l’exécute obtient cet accès"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "N’approuvez qu’une connexion que vous venez de lancer.",
@@ -13592,5 +13598,16 @@
   "1b425ebed7006c13": "Impossible d’autoriser un compte de remplacement",
   "be778fa578253b1f": "Le routeur protège la réserve d’utilisation de {account} et vérifiera à nouveau {releaseAt}.",
   "f99c737fa532749a": "Une capacité de forfait inconnue compte pour 1×.",
-  "32533e46e285b517": "La capacité propre au modèle est estimée d’après le forfait."
+  "32533e46e285b517": "La capacité propre au modèle est estimée d’après le forfait.",
+  "4f552e17b780cec8": "Ouvrir le fil qui rend compte",
+  "d0ef50119ffa389c": "Ouvrir le fil auquel celui-ci rend compte",
+  "a3161ee9d04eb235": "Rend compte à",
+  "f5ed09f3db7549c2": "Fils qui rendent compte",
+  "5d5f141feb4db662": "Dossiers des fils qui rendent compte",
+  "ad5bd59a37832f78": "Réinitialiser les dossiers des fils qui rendent compte à la valeur par défaut",
+  "f306d2946391e8aa": "Regroupe les fils qui rendent compte à un autre fil dans un dossier sous celui-ci. Un fil qui a besoin de vous apparaît aussi au premier niveau.",
+  "bbdca0c5565cdbec": "rapport rend compte propriétaire coordinateur grouper imbriquer replier barre latérale dossiers report",
+  "30e589a4e4db705b": "{count, plural, one {{count} fil qui rend compte} other {{count} fils qui rendent compte}}",
+  "989cf24665cda872": "Impossible de mettre à jour les fils qui rendent compte",
+  "c12e907456945cc3": "Afficher les fils qui rendent compte au premier niveau"
 }

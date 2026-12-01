@@ -36,6 +36,7 @@ export type ThreadActionMenuId =
   | "paced:5h"
   | "paced:7d"
   | "paced:both"
+  | "report-top-level"
   | "snooze"
   | `snooze:${string}`
   | "unsnooze"
@@ -137,6 +138,8 @@ export interface ThreadActionMenuState {
   /** Undefined when the server does not support paced threads. */
   readonly paced?: ThreadPaced | null | undefined;
   readonly planUsageOnly?: boolean | undefined;
+  /** Fork: whether reporting threads show at the top level; undefined when nothing reports here. */
+  readonly reportTopLevel?: boolean | undefined;
   readonly isSnoozed: boolean;
   readonly canSnoozeNow: boolean;
   readonly isRegeneratingTitle: boolean;
@@ -405,6 +408,15 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
+    ...(state.reportTopLevel === undefined
+      ? []
+      : [
+          {
+            id: "report-top-level" as const,
+            label: resolve(msg("Show reporting threads at top level")),
+            checked: state.reportTopLevel,
+          },
+        ]),
     {
       id: "copy",
       label: resolve(msg("Copy", { $context: "submenu of things to copy" })),

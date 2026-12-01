@@ -3239,7 +3239,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "na komputerze, który otworzył tę stronę"]
+      "c": [
+        " ",
+        "na komputerze, który otworzył tę stronę"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3251,7 +3254,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· dostęp otrzymuje każdy, kto go uruchamia"]
+      "c": [
+        " ",
+        "· dostęp otrzymuje każdy, kto go uruchamia"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Zatwierdzaj tylko logowanie, które właśnie rozpocząłeś.",
@@ -13615,5 +13621,16 @@
   "1b425ebed7006c13": "Nie udało się zezwolić na konto zastępcze",
   "be778fa578253b1f": "Router chroni rezerwę użycia konta {account} i sprawdzi ją ponownie {releaseAt}.",
   "f99c737fa532749a": "Nieznany limit planu jest liczony jako 1×.",
-  "32533e46e285b517": "Limit danego modelu jest szacowany na podstawie wielkości planu."
+  "32533e46e285b517": "Limit danego modelu jest szacowany na podstawie wielkości planu.",
+  "4f552e17b780cec8": "Otwórz wątek raportujący",
+  "d0ef50119ffa389c": "Otwórz wątek, któremu ten raportuje",
+  "a3161ee9d04eb235": "Raportuje do",
+  "f5ed09f3db7549c2": "Wątki raportujące",
+  "5d5f141feb4db662": "Foldery wątków raportujących",
+  "ad5bd59a37832f78": "Zresetuj foldery wątków raportujących do domyślnych",
+  "f306d2946391e8aa": "Zwiń wątki raportujące do innego wątku do folderu pod nim. Wątek, który Cię potrzebuje, pojawia się też na najwyższym poziomie.",
+  "bbdca0c5565cdbec": "raport raportuje do właściciel koordynator grupuj zagnieżdżaj zwiń pasek boczny foldery report",
+  "30e589a4e4db705b": "{count, plural, one {{count} wątek raportujący} few {{count} wątki raportujące} many {{count} wątków raportujących} other {{count} wątku raportującego}}",
+  "989cf24665cda872": "Nie udało się zaktualizować wątków raportujących",
+  "c12e907456945cc3": "Pokazuj wątki raportujące na najwyższym poziomie"
 }

@@ -30,6 +30,11 @@ import { useProjects } from "../../state/entities";
 import { steadyNavigationThreadShellsAtom } from "../../state/threads";
 import { useThreadSearch } from "../../state/queries";
 import { useThreadListV2ShelfPreferences } from "./use-thread-list-v2-shelf-preferences";
+import {
+  ThreadListV2ReportChildIndent,
+  ThreadListV2ReportFolderRow,
+} from "./thread-list-v2-report-folder";
+import { useThreadListV2ReportFolderPreferences } from "./use-thread-list-v2-report-folders";
 import { useThreadListNow } from "./use-thread-list-now";
 import { usePendingThreadOrder } from "../../state/thread-order";
 import { threadListEnvironmentsAtom } from "../../state/presentation";
@@ -260,6 +265,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     toggleSnoozedShelf,
     toggleWorkingShelf,
   } = useThreadListV2ShelfPreferences();
+  const reportFolders = useThreadListV2ReportFolderPreferences();
   const now = useThreadListNow(threads);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
   const {
@@ -302,6 +308,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     snoozedShelfExpanded,
     settledShelfExpanded,
     selectedThreadKey,
+    reportFolders,
   });
   const listItems: readonly SidebarListItem[] =
     settledShelfExpanded && threadListV2Layout.hiddenSettledCount > 0
@@ -422,7 +429,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       case "v2-thread": {
         const thread = item.item.thread;
         const scopeKey = scopedProjectKey(thread.environmentId, thread.projectId);
-        return (
+        const row = (
           <ThreadListV2Row
             rowLayout={rowLayout}
             onNewThreadOnBranch={props.onNewThreadOnBranch}
@@ -496,7 +503,22 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             simultaneousSwipeGesture={sidebarScrollGesture}
           />
         );
+        return item.item.reportChild ? (
+          <ThreadListV2ReportChildIndent>{row}</ThreadListV2ReportChildIndent>
+        ) : (
+          row
+        );
       }
+      case "v2-report-folder":
+        return (
+          <ThreadListV2ReportFolderRow
+            ownerKey={item.ownerKey}
+            count={item.count}
+            expanded={item.expanded}
+            rollup={item.rollup}
+            pane="sidebar"
+          />
+        );
       case "v2-working-shelf":
         return (
           <ThreadListV2WorkingShelfHeader

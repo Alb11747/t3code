@@ -781,6 +781,13 @@ export interface ProjectionStoreV2Shape {
     ReadonlyArray<OrchestrationV2AppThread>,
     ProjectionStoreV2Error
   >;
+  /**
+   * Fork: unarchived threads that report to `ownerThreadId`, or with none given, every unarchived
+   * thread that reports to any thread. Reads through `fork_threads_report_to_idx`.
+   */
+  readonly getReportingThreads: (
+    ownerThreadId?: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationV2AppThread>, ProjectionStoreV2Error>;
   /** Fork: threads whose provider threads carry these native session ids, archived ones included. */
   readonly getThreadsByNativeIds: (
     nativeIds: ReadonlyArray<string>,
@@ -2082,6 +2089,8 @@ export function threadShellFromProjection(
     // Always sent, so clients can tell a server without pacing (absent) from an unpaced thread.
     paced: projection.thread.paced ?? null,
     ...(projection.thread.pacedUntil ? { pacedUntil: projection.thread.pacedUntil } : {}),
+    ...(projection.thread.reportTo ? { reportTo: projection.thread.reportTo } : {}),
+    ...(projection.thread.foldChildren === false ? { foldChildren: false } : {}),
     providerInstanceId: projection.thread.providerInstanceId,
     modelSelection: projection.thread.modelSelection,
     runtimeMode: projection.thread.runtimeMode,
@@ -2420,6 +2429,8 @@ function shellFromState(input: {
       : {}),
     paced: input.state.thread.paced ?? null,
     ...(input.state.thread.pacedUntil ? { pacedUntil: input.state.thread.pacedUntil } : {}),
+    ...(input.state.thread.reportTo ? { reportTo: input.state.thread.reportTo } : {}),
+    ...(input.state.thread.foldChildren === false ? { foldChildren: false } : {}),
     providerInstanceId: input.state.thread.providerInstanceId,
     modelSelection: input.state.thread.modelSelection,
     runtimeMode: input.state.thread.runtimeMode,
@@ -9746,6 +9757,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );
 
+    // Keep the reportTo expression identical to fork_threads_report_to_idx so SQLite uses it.
+    const getReportingThreads = Effect.fn("ProjectionStore.getReportingThreads")(
+      function* (ownerThreadId?: ThreadId) {
+        const rows = yield* sql<PayloadRow>`
+          SELECT payload_json FROM orchestration_v2_projection_threads
+          WHERE ${
+            ownerThreadId === undefined
+              ? sql`CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.reportTo.threadId') END IS NOT NULL`
+              : sql`CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.reportTo.threadId') END = ${ownerThreadId}`
+          }
+            AND deleted_at IS NULL AND archived_at IS NULL
+          ORDER BY thread_id ASC
+        `;
+        return yield* Effect.forEach(rows, (row) => decodeThreadPayload(row.payload_json));
+      },
+      Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+    );
+
     // No index on the native id; only explicit routing reads ask, for the few sessions a hub lists.
     const getThreadsByNativeIds = Effect.fn("ProjectionStore.getThreadsByNativeIds")(
       function* (nativeIds: ReadonlyArray<string>) {
@@ -10711,6 +10740,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadsWithIssueWatches: readOnReader(getThreadsWithIssueWatches),
       getThreadsWithAccountChoices: readOnReader(getThreadsWithAccountChoices),
       getPacedThreads: readOnReader(getPacedThreads),
+      getReportingThreads: readOnReader(getReportingThreads),
       getThreadsByNativeIds: readOnReader(getThreadsByNativeIds),
       getThreadTitles: readOnReader(getThreadTitles),
       getThreadLinkMetadata: readOnReader(getThreadLinkMetadata),

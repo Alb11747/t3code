@@ -3296,7 +3296,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "på datorn som öppnade den här sidan"]
+      "c": [
+        " ",
+        "på datorn som öppnade den här sidan"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3308,7 +3311,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· den som kör den får den här åtkomsten"]
+      "c": [
+        " ",
+        "· den som kör den får den här åtkomsten"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Godkänn bara en inloggning som du själv precis har startat.",
@@ -13599,5 +13605,16 @@
   "1b425ebed7006c13": "Det gick inte att tillåta reservkonto",
   "be778fa578253b1f": "Routern skyddar användningsreserven för {account} och kontrollerar igen {releaseAt}.",
   "f99c737fa532749a": "Ett abonnemang med okänd kapacitet räknas som 1×.",
-  "32533e46e285b517": "Den modellspecifika kapaciteten uppskattas utifrån abonnemangets kapacitet."
+  "32533e46e285b517": "Den modellspecifika kapaciteten uppskattas utifrån abonnemangets kapacitet.",
+  "4f552e17b780cec8": "Öppna den rapporterande tråden",
+  "d0ef50119ffa389c": "Öppna tråden som den här rapporterar till",
+  "a3161ee9d04eb235": "Rapporterar till",
+  "f5ed09f3db7549c2": "Rapporterande trådar",
+  "5d5f141feb4db662": "Mappar för rapporterande trådar",
+  "ad5bd59a37832f78": "Återställ mappar för rapporterande trådar till standard",
+  "f306d2946391e8aa": "Fäll in trådar som rapporterar till en annan tråd i en mapp under den. En tråd som behöver dig visas också på översta nivån.",
+  "bbdca0c5565cdbec": "rapport rapporterar till ägare koordinator gruppera kapsla fäll in sidofält mappar report",
+  "30e589a4e4db705b": "{count, plural, one {{count} rapporterande tråd} other {{count} rapporterande trådar}}",
+  "989cf24665cda872": "Det gick inte att uppdatera rapporterande trådar",
+  "c12e907456945cc3": "Visa rapporterande trådar på översta nivån"
 }

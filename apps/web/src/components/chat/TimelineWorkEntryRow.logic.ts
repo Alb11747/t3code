@@ -158,6 +158,7 @@ export function workEntryIconName(workEntry: TimelineWorkEntry): WorkEntryIconNa
     switch (source.kind) {
       case "subagent":
       case "delegated_task":
+      case "reporting_thread":
         return "bot";
       case "command":
         return "terminal";

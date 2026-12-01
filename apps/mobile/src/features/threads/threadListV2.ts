@@ -38,6 +38,13 @@ import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import type { MenuAction } from "@react-native-menu/menu";
 
 import type { ThreadMoveAvailability } from "./threadOrder";
+import { groupThreadsByReportTo } from "@t3tools/client-runtime/state/report-folders";
+import {
+  resolveThreadListV2ReportRollup,
+  threadListV2ReportStaysTopLevel,
+  type ThreadListV2ReportFolder,
+  type ThreadListV2ReportRollup,
+} from "./threadListV2ReportFolders";
 
 import { relativeTime } from "../../lib/time";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
@@ -417,6 +424,10 @@ export interface ThreadListV2Item {
   readonly pinned: boolean;
   readonly wokeAt: string | null;
   readonly isLast: boolean;
+  /** Fork: set on an owner row whose reporting threads fold under it. */
+  readonly reportFolder?: ThreadListV2ReportFolder;
+  /** Fork: drawn inside its owner's folder; it cannot be moved there. */
+  readonly reportChild?: true;
 }
 
 export interface ThreadListV2Layout {
@@ -483,8 +494,19 @@ export interface ThreadListV2SettledShelfListItem {
   readonly disabled: boolean;
 }
 
+/** Fork: the chevron row under an owner that opens its reporting-thread folder. */
+export interface ThreadListV2ReportFolderListItem {
+  readonly type: "v2-report-folder";
+  readonly key: string;
+  readonly ownerKey: string;
+  readonly count: number;
+  readonly expanded: boolean;
+  readonly rollup: ThreadListV2ReportRollup | null;
+}
+
 export type ThreadListV2ListItem =
   | ThreadListV2ThreadListItem
+  | ThreadListV2ReportFolderListItem
   | ThreadListV2PendingListItem
   | ThreadListV2WorkingShelfListItem
   | ThreadListV2SnoozedShelfListItem
@@ -495,6 +517,7 @@ export function isThreadListV2ListItem(value: {
 }): value is ThreadListV2ListItem {
   return (
     value.type === "v2-thread" ||
+    value.type === "v2-report-folder" ||
     value.type === "v2-pending" ||
     value.type === "v2-working-shelf" ||
     value.type === "v2-snoozed-shelf" ||
@@ -524,6 +547,14 @@ export function threadListV2ListItemsAreEqual(
         previous.hasQueuedMessages === item.hasQueuedMessages &&
         previous.canMoveUp === item.canMoveUp &&
         previous.canMoveDown === item.canMoveDown
+      );
+    case "v2-report-folder":
+      return (
+        previous.type === "v2-report-folder" &&
+        previous.key === item.key &&
+        previous.count === item.count &&
+        previous.expanded === item.expanded &&
+        previous.rollup === item.rollup
       );
     case "v2-pending":
       return (
@@ -601,7 +632,7 @@ export function buildThreadListV2ListItems(input: {
 }): ThreadListV2ListItem[] {
   const resolve = input.resolve ?? m;
   const queuedThreadKeys = input.queuedThreadKeys?.size ? input.queuedThreadKeys : undefined;
-  const threadItems = input.items.map((item): ThreadListV2ListItem => {
+  const threadItems = input.items.map((item): ThreadListV2ListItem[] => {
     const snoozeWakeLabelText =
       item.snoozed && item.thread.snoozedUntil != null && input.snoozeLabelNow !== undefined
         ? snoozeWakeLabel(item.thread.snoozedUntil, { now: input.snoozeLabelNow }, resolve)
@@ -615,12 +646,13 @@ export function buildThreadListV2ListItems(input: {
         ? input.snoozeLabelNow
         : undefined;
     const move =
-      item.variant === "card"
+      item.variant === "card" && item.reportChild !== true
         ? input.moveAvailability?.get(`${item.thread.environmentId}:${item.thread.id}`)
         : undefined;
-    return {
+    const row: ThreadListV2ListItem = {
       type: "v2-thread",
-      key: `v2-thread:${item.thread.environmentId}:${item.thread.id}`,
+      // A thread that needs the user is listed in its folder and at the top level too.
+      key: `${item.reportChild ? "v2-report-child" : "v2-thread"}:${item.thread.environmentId}:${item.thread.id}`,
       item,
       snoozeWakeLabelText,
       timeLabel: resolveThreadListV2ItemTimeLabel(item, snoozeWakeLabelText !== undefined, resolve),
@@ -631,6 +663,10 @@ export function buildThreadListV2ListItems(input: {
       canMoveUp: move?.canMoveUp === true,
       canMoveDown: move?.canMoveDown === true,
     };
+    const folder = item.reportFolder;
+    return folder === undefined
+      ? [row]
+      : [row, { type: "v2-report-folder", key: `v2-report-folder:${folder.ownerKey}`, ...folder }];
   });
   const pendingItems = input.pendingTasks.map((pendingTask, index): ThreadListV2ListItem => ({
     type: "v2-pending",
@@ -648,7 +684,10 @@ export function buildThreadListV2ListItems(input: {
   const snoozedEnd = settledShelfHeaderIndex ?? threadItems.length;
   const workingEnd = snoozedShelfHeaderIndex ?? snoozedEnd;
   const activeEnd = workingShelfHeaderIndex ?? workingEnd;
-  const result: ThreadListV2ListItem[] = [...pendingItems, ...threadItems.slice(0, activeEnd)];
+  const result: ThreadListV2ListItem[] = [
+    ...pendingItems,
+    ...threadItems.slice(0, activeEnd).flat(),
+  ];
   const shelfDisabled = input.shelfPreferencesLoading === true;
   if (workingShelfHeaderIndex !== null && workingCount > 0) {
     result.push({
@@ -658,7 +697,7 @@ export function buildThreadListV2ListItems(input: {
       expanded: input.workingShelfExpanded === true,
       disabled: shelfDisabled,
     });
-    result.push(...threadItems.slice(workingShelfHeaderIndex, workingEnd));
+    result.push(...threadItems.slice(workingShelfHeaderIndex, workingEnd).flat());
   }
   if (snoozedShelfHeaderIndex !== null && snoozedCount > 0) {
     result.push({
@@ -668,7 +707,7 @@ export function buildThreadListV2ListItems(input: {
       expanded: input.snoozedShelfExpanded === true,
       disabled: shelfDisabled,
     });
-    result.push(...threadItems.slice(snoozedShelfHeaderIndex, snoozedEnd));
+    result.push(...threadItems.slice(snoozedShelfHeaderIndex, snoozedEnd).flat());
   }
   if (settledShelfHeaderIndex !== null && settledCount > 0) {
     result.push({
@@ -678,7 +717,7 @@ export function buildThreadListV2ListItems(input: {
       expanded: input.settledShelfExpanded !== false,
       disabled: shelfDisabled,
     });
-    result.push(...threadItems.slice(settledShelfHeaderIndex));
+    result.push(...threadItems.slice(settledShelfHeaderIndex).flat());
   }
   return result.map((entry, index) => {
     if (entry.type !== "v2-thread" && entry.type !== "v2-pending") return entry;
@@ -739,6 +778,8 @@ export function buildThreadListV2Items(input: {
   readonly isListedSettled?: (thread: EnvironmentThreadShell) => boolean;
   /** Settled threads in scope that are not local (older settled threads not loaded). */
   readonly unloadedSettledCount?: number;
+  /** Fork: fold reporting threads under their owner; null lists every thread at the top. */
+  readonly reportFolders?: { readonly expandedOwnerKeys: ReadonlySet<string> } | null;
 }): ThreadListV2Layout {
   const now = input.now;
   const pending =
@@ -909,77 +950,119 @@ export function buildThreadListV2Items(input: {
           (thread) => `${thread.environmentId}:${thread.id}` === selectedThreadKey,
         );
 
-  const items: ThreadListV2Item[] = [];
-  for (const thread of applyPendingThreadOrder(
+  const orderedPinned = applyPendingThreadOrder(
     sortPinnedThreadsByOrderKey(pinned),
     "pinned",
     pending,
-  )) {
+  );
+  const cardRow = (thread: EnvironmentThreadShell, isPinned: boolean): ThreadListV2Item => ({
+    thread,
+    variant: "card",
+    snoozed: false,
+    pinned: isPinned,
+    wokeAt: resolveThreadListV2WokeAt(thread, { now }),
+    isLast: false,
+  });
+  const slimRow = (thread: EnvironmentThreadShell, isSnoozed: boolean): ThreadListV2Item => ({
+    thread,
+    variant: "slim",
+    snoozed: isSnoozed,
+    pinned: false,
+    wokeAt: null,
+    isLast: false,
+  });
+  const threadKey = (thread: EnvironmentThreadShell) => `${thread.environmentId}:${thread.id}`;
+  // Fork: a thread whose owner is on screen draws inside the owner's folder, keeping its
+  // section's look; the owner may sit in any section.
+  const shownOwners = input.reportFolders
+    ? new Set([
+        ...orderedPinned,
+        ...orderedActive,
+        ...visibleWorking,
+        ...visibleSnoozed,
+        ...visibleSettled,
+      ])
+    : null;
+  const grouping =
+    input.reportFolders && shownOwners
+      ? groupThreadsByReportTo({
+          threads: [
+            ...orderedPinned,
+            ...orderedActive,
+            ...orderedWorking,
+            ...orderedSnoozed,
+            ...orderedSettled,
+          ],
+          isOwnerShown: (owner) => shownOwners.has(owner),
+          staysTopLevel: (thread) =>
+            threadListV2ReportStaysTopLevel(thread, resolveThreadListV2Status(thread)),
+          expandedOwnerKeys: input.reportFolders.expandedOwnerKeys,
+          keepVisibleKey: selectedThreadKey,
+        })
+      : null;
+  const nestedKeys = grouping?.nestedKeys;
+  const unnested = (threads: ReadonlyArray<EnvironmentThreadShell>) =>
+    nestedKeys === undefined || nestedKeys.size === 0
+      ? threads
+      : threads.filter((thread) => !nestedKeys.has(threadKey(thread)));
+  const snoozedSet = grouping ? new Set(snoozed) : null;
+  const settledSet = grouping ? new Set(settled) : null;
+  const childRow = (thread: EnvironmentThreadShell): ThreadListV2Item =>
+    snoozedSet?.has(thread)
+      ? slimRow(thread, true)
+      : settledSet?.has(thread)
+        ? slimRow(thread, false)
+        : cardRow(thread, thread.pinnedAt != null);
+
+  const items: ThreadListV2Item[] = [];
+  const pushRow = (row: ThreadListV2Item) => {
+    const folder = grouping?.folderByOwnerKey.get(threadKey(row.thread));
+    if (folder === undefined) {
+      items.push(row);
+      return;
+    }
+    const hidden = folder.children.filter((child) => !folder.visibleChildren.includes(child));
     items.push({
-      thread,
-      variant: "card",
-      snoozed: false,
-      pinned: true,
-      wokeAt: resolveThreadListV2WokeAt(thread, { now }),
-      isLast: false,
+      ...row,
+      reportFolder: {
+        ownerKey: folder.ownerKey,
+        count: folder.children.length,
+        expanded: folder.expanded,
+        rollup: resolveThreadListV2ReportRollup(
+          hidden.map((child) => ({
+            status: resolveThreadListV2RowStatus(child),
+            unread: threadHasUnseenCompletion(child),
+          })),
+        ),
+      },
     });
-  }
-  for (const thread of orderedActive) {
-    items.push({
-      thread,
-      variant: "card",
-      snoozed: false,
-      pinned: false,
-      wokeAt: resolveThreadListV2WokeAt(thread, { now }),
-      isLast: false,
-    });
-  }
-  const workingShelfHeaderIndex = orderedWorking.length > 0 ? items.length : null;
-  for (const thread of visibleWorking) {
-    items.push({
-      thread,
-      variant: "card",
-      snoozed: false,
-      pinned: false,
-      wokeAt: resolveThreadListV2WokeAt(thread, { now }),
-      isLast: false,
-    });
-  }
-  const snoozedShelfHeaderIndex = orderedSnoozed.length > 0 ? items.length : null;
-  for (const thread of visibleSnoozed) {
-    items.push({
-      thread,
-      variant: "slim",
-      snoozed: true,
-      pinned: false,
-      wokeAt: null,
-      isLast: false,
-    });
-  }
-  const settledShelfHeaderIndex = settledTotal > 0 ? items.length : null;
-  for (const thread of visibleSettled) {
-    items.push({
-      thread,
-      variant: "slim",
-      snoozed: false,
-      pinned: false,
-      wokeAt: null,
-      isLast: false,
-    });
-  }
+    for (const child of folder.visibleChildren)
+      items.push({ ...childRow(child), reportChild: true });
+  };
+  for (const thread of unnested(orderedPinned)) pushRow(cardRow(thread, true));
+  for (const thread of unnested(orderedActive)) pushRow(cardRow(thread, false));
+  const topWorkingCount = unnested(orderedWorking).length;
+  const workingShelfHeaderIndex = topWorkingCount > 0 ? items.length : null;
+  for (const thread of unnested(visibleWorking)) pushRow(cardRow(thread, false));
+  const topSnoozedCount = unnested(orderedSnoozed).length;
+  const snoozedShelfHeaderIndex = topSnoozedCount > 0 ? items.length : null;
+  for (const thread of unnested(visibleSnoozed)) pushRow(slimRow(thread, true));
+  const topSettledTotal = settledTotal - (orderedSettled.length - unnested(orderedSettled).length);
+  const settledShelfHeaderIndex = topSettledTotal > 0 ? items.length : null;
+  for (const thread of unnested(visibleSettled)) pushRow(slimRow(thread, false));
   const last = items.at(-1);
   if (last) {
     items[items.length - 1] = { ...last, isLast: true };
   }
   return {
     items,
-    hiddenSettledCount: Math.max(0, settledTotal - pagedSettled.length),
+    hiddenSettledCount: Math.max(0, topSettledTotal - unnested(pagedSettled).length),
     listedSettledThreads: listedSettled,
-    workingCount: orderedWorking.length,
+    workingCount: topWorkingCount,
     workingShelfHeaderIndex,
-    snoozedCount: orderedSnoozed.length,
+    snoozedCount: topSnoozedCount,
     snoozedShelfHeaderIndex,
-    settledCount: settledTotal,
+    settledCount: topSettledTotal,
     settledShelfHeaderIndex,
     nextSnoozeWakeAt,
     contentOnlyThreadKeys,

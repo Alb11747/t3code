@@ -132,6 +132,8 @@ import {
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
 import { firstLineTitle } from "./firstLineTitle.ts";
+import { reportOnChoiceOf, resolveReportTo } from "./reportTo.ts";
+import { finishedReportToNoticeMessageId } from "../orchestration-v2/ReportToNotices.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { assertNotLinked } from "./linkOrigin.ts";
@@ -354,6 +356,7 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
     ...(task.blockedByPolicy === undefined ? {} : { blockedByPolicy: task.blockedByPolicy }),
     ...(task.followLatestModel ? { followLatestModel: true } : {}),
     ...(task.planUsageOnly ? { planUsageOnly: true } : {}),
+    ...(task.reportTo === undefined ? {} : { reportTo: task.reportTo.threadId }),
     modelSelection: task.modelSelection,
     ...(task.script === undefined
       ? {}
@@ -897,25 +900,35 @@ function pageIncludesTerminalTaskResult(input: {
   const result = subagentResultForRun(input.target, run);
   if (result.messageId === null && result.turnItemId === null) return false;
 
-  const onPage = (matches: (item: OrchestratorMcpThreadTimelineItem) => boolean) =>
-    input.items.some(
-      (item) =>
-        item.sourceThreadId === input.target.thread.id &&
-        matches(item) &&
-        item.text !== null &&
-        !item.textTruncated,
-    );
   // The result ends with the stop reason, so the page shows it only when it has both.
   const notice = subagentStopNotice(input.target, run);
   return (
-    onPage(
-      (item) =>
-        (result.turnItemId !== null && item.itemId === result.turnItemId) ||
+    pageIncludesRunResult(input.items, input.target.thread.id, result) &&
+    (notice === undefined ||
+      input.items.some(
+        (item) =>
+          item.sourceThreadId === input.target.thread.id &&
+          item.itemId === notice.id &&
+          item.text !== null &&
+          !item.textTruncated,
+      ))
+  );
+}
+
+function pageIncludesRunResult(
+  items: ReadonlyArray<OrchestratorMcpThreadTimelineItem>,
+  threadId: ThreadId,
+  result: ReturnType<typeof subagentResultForRun>,
+): boolean {
+  return items.some(
+    (item) =>
+      item.sourceThreadId === threadId &&
+      item.text !== null &&
+      !item.textTruncated &&
+      ((result.turnItemId !== null && item.itemId === result.turnItemId) ||
         (result.messageId !== null &&
           item.type === "assistant_message" &&
-          item.messageId === result.messageId),
-    ) &&
-    (notice === undefined || onPage((item) => item.itemId === notice.id))
+          item.messageId === result.messageId)),
   );
 }
 
@@ -1225,10 +1238,30 @@ function listedThreadStatus(shell: OrchestrationV2ThreadShell) {
   return threadStatus(shell.activityRunStatus, shell.status, shell.pendingBackgroundTasks);
 }
 
+// Fork: a thread's reportTo owner, with its title and link when known.
+function threadReportTo(
+  scope: McpInvocationScope,
+  reportTo: OrchestrationV2ThreadShell["reportTo"],
+  titles: Readonly<Record<string, string>>,
+): Pick<OrchestratorMcpThreadListItem, "reportTo"> {
+  if (!reportTo) return {};
+  const title = titles[reportTo.threadId];
+  return {
+    reportTo: {
+      threadId: reportTo.threadId,
+      ...(title === undefined
+        ? {}
+        : { title, link: threadLinkFor(scope, reportTo.threadId, title) }),
+      reportOn: reportOnChoiceOf(reportTo),
+    },
+  };
+}
+
 function listItemFromShell(
   scope: McpInvocationScope,
   shell: OrchestrationV2ThreadShell,
   nowMs: number,
+  ownerTitles: Readonly<Record<string, string>> = {},
 ): OrchestratorMcpThreadListItem {
   return {
     threadId: shell.id,
@@ -1249,6 +1282,7 @@ function listItemFromShell(
     ...threadSnooze(shell, nowMs),
     ...threadStall(shell),
     ...threadPaced(shell, nowMs),
+    ...threadReportTo(scope, shell.reportTo, ownerTitles),
     pinned: shell.pinnedAt != null,
     ...threadBackgroundWork(shell),
     parentThreadId: shell.lineage.parentThreadId,
@@ -1269,6 +1303,10 @@ function threadDetail(
   nowMs: number,
   firstPage: boolean,
   account: { readonly name: string; readonly pinned?: false } | undefined,
+  report: {
+    readonly ownerTitles: Readonly<Record<string, string>>;
+    readonly reporting: ReadonlyArray<{ readonly id: ThreadId; readonly title: string }>;
+  } = { ownerTitles: {}, reporting: [] },
 ): OrchestratorMcpThreadDetail {
   const latest = ThreadManagementService.latestRun(projection);
   const active = ThreadManagementService.latestActiveRun(projection);
@@ -1321,6 +1359,17 @@ function threadDetail(
     stalled: null,
     ...threadStall(shell),
     ...threadPaced(shell, nowMs),
+    ...threadReportTo(scope, shell.reportTo, report.ownerTitles),
+    ...(projection.thread.foldChildren === false ? { foldChildren: false as const } : {}),
+    ...(report.reporting.length === 0
+      ? {}
+      : {
+          reportingThreads: report.reporting.map((thread) => ({
+            threadId: thread.id,
+            title: thread.title,
+            link: threadLinkFor(scope, thread.id, thread.title),
+          })),
+        }),
     ...accountOf(projection.thread, account, nowMs),
     pinned: shell.pinnedAt != null,
     ...threadBackgroundWork(shell),
@@ -1608,6 +1657,36 @@ function timelineItemsWithinBudget(
 const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+  const dropReadReportToNotices = (ownerThreadId: ThreadId, messageIds: ReadonlySet<MessageId>) =>
+    threadManagement.getThreadRecords(ownerThreadId, ["runs"], { runStatuses: ["queued"] }).pipe(
+      Effect.flatMap(({ runs }) =>
+        Effect.forEach(
+          runs.filter((run) => messageIds.has(run.userMessageId)),
+          (run) =>
+            threadManagement.dispatch({
+              type: "queued-run.cancel",
+              commandId: CommandId.make(`server:report-to-read:${run.id}`),
+              threadId: ownerThreadId,
+              runId: run.id,
+            }),
+          { discard: true },
+        ),
+      ),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("dropping read reportTo notices failed", { ownerThreadId, cause }),
+      ),
+    );
+  // Fork: titles of the threads these shells report to. Best effort: a read failure leaves ids only.
+  const reportToOwnerTitles = (
+    shells: ReadonlyArray<Pick<OrchestrationV2ThreadShell, "reportTo">>,
+  ): Effect.Effect<Readonly<Record<string, string>>> => {
+    const ids = [
+      ...new Set(shells.flatMap((shell) => (shell.reportTo ? [shell.reportTo.threadId] : []))),
+    ];
+    return ids.length === 0
+      ? Effect.succeed({})
+      : threadManagement.getThreadTitles(ids).pipe(Effect.orElseSucceed(() => ({})));
+  };
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
   const scheduledTasks = yield* ScheduledTaskService.ScheduledTaskService;
@@ -3338,6 +3417,18 @@ const make = Effect.gen(function* () {
         modelSelection,
         ...FamilyAliases.scheduledTaskFollowLatestModel(input.followLatestModel, familyAlias),
         ...(input.planUsageOnly === undefined ? {} : { planUsageOnly: input.planUsageOnly }),
+        ...(input.reportTo == null
+          ? {}
+          : {
+              reportTo: yield* resolveReportTo({
+                reportTo: input.reportTo,
+                reportOn: input.reportOn,
+                callerThreadId: parent?.thread.id,
+                caller: { scope, caller: parent?.thread, limits },
+                threadId: undefined,
+                threads: threadManagement,
+              }),
+            }),
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
         createdBy: "agent",
@@ -3471,6 +3562,23 @@ const make = Effect.gen(function* () {
           ),
           ...FamilyAliases.scheduledTaskFollowLatestModel(input.followLatestModel, familyAlias),
           ...(input.planUsageOnly === undefined ? {} : { planUsageOnly: input.planUsageOnly }),
+          ...(input.reportTo === null
+            ? { reportTo: null }
+            : input.reportTo === undefined && input.reportOn === undefined
+              ? {}
+              : input.reportTo === undefined && existing.reportTo === undefined
+                ? yield* failure("invalid_request", "reportOn needs reportTo.")
+                : {
+                    reportTo: yield* resolveReportTo({
+                      reportTo: input.reportTo ?? existing.reportTo!.threadId,
+                      reportOn:
+                        input.reportOn ?? (existing.reportTo?.on === "turn" ? "turn" : undefined),
+                      callerThreadId: parent?.thread.id,
+                      caller: { scope, caller: parent?.thread, limits },
+                      threadId: undefined,
+                      threads: threadManagement,
+                    }),
+                  }),
           runtimeMode: existing.runtimeMode,
           interactionMode: existing.interactionMode,
           createdBy: existing.createdBy,
@@ -4286,6 +4394,19 @@ const make = Effect.gen(function* () {
                       text: request.prompt,
                       attachments: [],
                     };
+              if (request.reportOn !== undefined && request.reportTo === undefined)
+                return yield* failure("invalid_request", "reportOn needs reportTo.");
+              const reportTo =
+                request.reportTo === undefined || isRetryOfAcceptedCreation
+                  ? undefined
+                  : yield* resolveReportTo({
+                      reportTo: request.reportTo,
+                      reportOn: request.reportOn,
+                      callerThreadId: scope.thread.threadId,
+                      caller: { scope, caller: parent.thread, limits: parent.thread },
+                      threadId,
+                      threads: threadManagement,
+                    });
               const created = yield* threadManagement
                 .dispatch({
                   type: "thread.create",
@@ -4311,6 +4432,7 @@ const make = Effect.gen(function* () {
                   ...(request.target?.paced === undefined
                     ? {}
                     : { paced: pacedFromChoice(request.target.paced) }),
+                  ...(reportTo === undefined ? {} : { reportTo }),
                   branch: parent.thread.branch,
                   worktreePath: parent.thread.worktreePath,
                   ...(parent.thread.toolOverrides === undefined
@@ -4545,10 +4667,11 @@ const make = Effect.gen(function* () {
         page = filtered.slice(cursor, cursor + limit);
       }
       const nextCursor = cursor + limit < total ? cursor + limit : null;
+      const ownerTitles = yield* reportToOwnerTitles(page);
       return {
         projectId,
         currentThreadId: parent?.thread.id ?? null,
-        threads: page.map((shell) => listItemFromShell(scope, shell, nowMs)),
+        threads: page.map((shell) => listItemFromShell(scope, shell, nowMs, ownerTitles)),
         nextCursor,
         total,
       } satisfies OrchestratorMcpThreadListResult;
@@ -4621,6 +4744,12 @@ const make = Effect.gen(function* () {
                 : {}),
             }
           : undefined,
+        {
+          ownerTitles: yield* reportToOwnerTitles([shell]),
+          reporting: yield* threadManagement
+            .getReportingThreads(target.thread.id)
+            .pipe(Effect.orElseSucceed(() => [])),
+        },
       );
       const recentRuns = target.runs
         .toSorted((left, right) => right.ordinal - left.ordinal)
@@ -4640,6 +4769,39 @@ const make = Effect.gen(function* () {
       const returnedRunIds = new Set(
         page.filter((row) => row.sourceThreadId === target.thread.id).map((row) => row.item.runId),
       );
+      if (
+        parent !== undefined &&
+        target.thread.reportTo?.environmentId === undefined &&
+        target.thread.reportTo?.threadId === parent.thread.id &&
+        (input.textOffset ?? 0) === 0
+      ) {
+        const returnedCompleted = target.runs.filter(
+          (run) => run.status === "completed" && returnedRunIds.has(run.id),
+        );
+        if (returnedCompleted.length > 0) {
+          const runIds = returnedCompleted.map((run) => run.id);
+          const resultRecords = yield* threadManagement
+            .getThreadRecords(target.thread.id, ["messages", "turnItems"], {
+              messageRoles: ["assistant"],
+              messageRunIds: runIds,
+              turnItemRunIds: runIds,
+              turnItemTypes: SUBAGENT_RESULT_TURN_ITEM_TYPES,
+            })
+            .pipe(Effect.mapError(threadManagementFailure));
+          const acknowledged = new Set(
+            returnedCompleted
+              .filter((run) =>
+                pageIncludesRunResult(
+                  items,
+                  target.thread.id,
+                  subagentResultForRun({ ...target, ...resultRecords }, run),
+                ),
+              )
+              .map((run) => finishedReportToNoticeMessageId(target.thread.id, run.id)),
+          );
+          if (acknowledged.size > 0) yield* dropReadReportToNotices(parent.thread.id, acknowledged);
+        }
+      }
       const tasks =
         parent === undefined
           ? []

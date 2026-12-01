@@ -1403,6 +1403,7 @@ export const layer = Layer.effect(
                           titleRenamed: true,
                           modelSelection: scriptModel ?? followed,
                           ...(active.planUsageOnly ? { planUsageOnly: true } : {}),
+                          ...(active.reportTo === undefined ? {} : { reportTo: active.reportTo }),
                           runtimeMode: active.runtimeMode,
                           interactionMode: active.interactionMode,
                           workspaceStrategy,
@@ -1963,6 +1964,13 @@ export const layer = Layer.effect(
         LatestModel.canFollow(modelSelection)
           ? { followLatestModel: true }
           : {}),
+        ...(input.reportTo === undefined
+          ? existingTask?.reportTo === undefined
+            ? {}
+            : { reportTo: existingTask.reportTo }
+          : input.reportTo === null
+            ? {}
+            : { reportTo: input.reportTo }),
       };
       const bindingCheck =
         requireUnbound && threadMode !== "new_thread"

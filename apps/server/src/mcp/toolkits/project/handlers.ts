@@ -45,6 +45,7 @@ import {
   refuseUnverifiedAgentOption,
   resolveRuntimeMode,
 } from "../../delegatedTaskModes.ts";
+import { resolveReportTo } from "../../reportTo.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
@@ -456,6 +457,22 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             message: "waitWhenOut needs an account. No thread was created.",
           });
         const paced = input.paced === undefined ? null : pacedFromChoice(input.paced);
+        if (input.reportOn !== undefined && input.reportTo === undefined)
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "reportOn needs reportTo. No thread was created.",
+          });
+        const reportTo =
+          replaying || input.reportTo === undefined
+            ? undefined
+            : yield* resolveReportTo({
+                reportTo: input.reportTo,
+                reportOn: input.reportOn,
+                callerThreadId: caller?.id,
+                caller: context,
+                threadId,
+                threads: context.threads,
+              });
         const accountChoice =
           replaying || !requestedAccount
             ? undefined
@@ -512,6 +529,8 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             : { autoCompactLimit: input.autoCompactLimit }),
           ...(input.planUsageOnly === undefined ? {} : { planUsageOnly: input.planUsageOnly }),
           ...(paced === null ? {} : { paced }),
+          ...(reportTo === undefined ? {} : { reportTo }),
+          ...(input.foldChildren === false ? { foldChildren: false } : {}),
           // A blank message is no message: clients that fill every optional field send "".
           ...(!input.message?.trim() && attachments.length === 0
             ? {}

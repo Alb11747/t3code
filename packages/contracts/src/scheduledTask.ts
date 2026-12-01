@@ -11,6 +11,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import { ThreadReportTo } from "./threadReportTo.ts";
 import {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
@@ -282,6 +283,8 @@ export const ScheduledTask = Schema.Struct({
   script: Schema.optionalKey(ScheduledTaskScript),
   /** Fork: each run moves `modelSelection` to the newest model of its family. */
   followLatestModel: Schema.optionalKey(Schema.Boolean),
+  /** Fork: the thread that threads this task creates report to. */
+  reportTo: Schema.optionalKey(ThreadReportTo),
 });
 export type ScheduledTask = typeof ScheduledTask.Type;
 
@@ -325,6 +328,8 @@ export const ScheduledTaskUpsertInput = Schema.Struct({
   resetScriptState: Schema.optional(Schema.Boolean),
   /** Fork: omitted keeps the stored value, so older clients preserve it. */
   followLatestModel: Schema.optional(Schema.Boolean),
+  /** Fork: omitted keeps the stored value; null removes it. */
+  reportTo: Schema.optional(Schema.NullOr(ThreadReportTo)),
 });
 export type ScheduledTaskUpsertInput = typeof ScheduledTaskUpsertInput.Type;
 

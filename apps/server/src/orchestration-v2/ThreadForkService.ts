@@ -162,6 +162,9 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         // A fork or side chat runs at full speed unless asked; a hold was the source's account's.
         paced: null,
         pacedUntil: null,
+        // A fork is the user's own branch of the work; the owner asked for reports from the source.
+        reportTo: null,
+        foldChildren: true,
         createdBy: input.createdBy,
         creationSource: input.creationSource,
         id: input.targetThreadId,

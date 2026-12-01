@@ -21,6 +21,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as DateTime from "effect/DateTime";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -33,6 +34,8 @@ import { CodexOrchestratorReplayHarness } from "../orchestration-v2/Adapters/Cod
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import { finishedReportToNoticeMessageId } from "../orchestration-v2/ReportToNotices.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -429,6 +432,84 @@ describe("orchestrator MCP toolkit", () => {
           }),
         ]),
       );
+      const mixedCycle = yield* orchestrator
+        .dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("parent-message:delegated-recipient"),
+          threadId: parentThreadId,
+          reportTo: { threadId: childThreadId },
+        })
+        .pipe(Effect.flip);
+      expect(String(mixedCycle.cause ?? mixedCycle)).toContain("delegated child");
+      yield* orchestrator.dispatch({
+        type: "thread.runtime-mode.set",
+        commandId: CommandId.make("parent-message:allow-full-access-reporter"),
+        threadId: forkThreadId,
+        runtimeMode: "full-access",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("parent-message:authorized-report-to"),
+        threadId: forkThreadId,
+        reportTo: { threadId: parentThreadId },
+      });
+      const reporter = yield* orchestrator.getThreadProjection(forkThreadId);
+      const completedRun = reporter.runs.at(-1)!;
+      const sink = yield* EventSink.EventSinkV2;
+      const completedAt = yield* DateTime.now;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("parent-message:completed-report"),
+            type: "run.updated",
+            threadId: forkThreadId,
+            runId: completedRun.id,
+            occurredAt: completedAt,
+            payload: { ...completedRun, status: "completed", completedAt },
+          },
+        ],
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("parent-message:newer-report-work"),
+        threadId: forkThreadId,
+        messageId: MessageId.make("parent-message:newer-report-work"),
+        text: "Continue with the next task.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const finishedId = finishedReportToNoticeMessageId(forkThreadId, completedRun.id);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("parent-message:queued-finished-report"),
+        threadId: parentThreadId,
+        messageId: finishedId,
+        text: "The earlier turn finished.",
+        notification: {
+          source: { kind: "reporting_thread", childThreadId: forkThreadId },
+          outcome: "completed",
+          summary: "Reporter finished",
+        },
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      });
+      const read = yield* invoke(
+        "t3_thread_read",
+        { threadId: forkThreadId, limit: 1 },
+        { ...scope, thread: { ...scope.thread!, threadId: parentThreadId } },
+      );
+      expect(read.isError).not.toBe(true);
+      const page = yield* decodeThreadRead(read.structuredContent);
+      expect(page.items.map((item) => item.text)).toEqual(["Continue with the next task."]);
+      expect(
+        (yield* orchestrator.getThreadProjection(parentThreadId)).runs.find(
+          (run) => run.userMessageId === finishedId,
+        )?.status,
+      ).toBe("queued");
       yield* orchestrator.dispatch({
         type: "thread.stop",
         commandId: CommandId.make("parent-message:stop-child"),

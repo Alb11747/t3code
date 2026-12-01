@@ -1,5 +1,6 @@
 import {
   isRuntimeModeAbove,
+  linkOriginIsFenced,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadShell,
   type OrchestratorMcpThreadSendInput,
@@ -39,6 +40,45 @@ export const isSubagentParentMessage = (
   caller.lineage.parentThreadId === targetThreadId &&
   !text.trimStart().startsWith("/") &&
   (mode === "auto" || mode === "queue");
+
+type ReportingThread = Pick<
+  OrchestrationV2ThreadShell,
+  | "id"
+  | "runtimeMode"
+  | "interactionMode"
+  | "reportTo"
+  | "linkOrigin"
+  | "lineage"
+  | "archivedAt"
+  | "deletedAt"
+>;
+
+export const isReportToRecipient = (
+  thread: Pick<OrchestrationV2ThreadShell, "lineage" | "delegatedFrom">,
+) => thread.lineage.relationshipToParent !== "subagent" && thread.delegatedFrom == null;
+
+/** The saved relationship routes a notice but grants no additional authority. */
+export const canDeliverReportTo = (
+  sender: ReportingThread,
+  recipient: ReportingThread & Pick<OrchestrationV2ThreadShell, "delegatedFrom">,
+  modes: DispatchModes = recipient,
+) =>
+  sender.archivedAt === null &&
+  sender.deletedAt === null &&
+  recipient.archivedAt === null &&
+  recipient.deletedAt === null &&
+  isReportToRecipient(recipient) &&
+  sender.reportTo?.environmentId === undefined &&
+  sender.reportTo?.threadId === recipient.id &&
+  (sender.linkOrigin === undefined ||
+    !linkOriginIsFenced(sender.linkOrigin) ||
+    sender.linkOrigin.sessionId === recipient.linkOrigin?.sessionId) &&
+  exceededDispatchModeLimit(
+    isSubagentParentMessage(sender, recipient.id, "")
+      ? { ...sender, runtimeMode: modes.runtimeMode }
+      : sender,
+    modes,
+  ) === undefined;
 
 export const DispatchModeLimit = Context.Reference<DispatchModeLimitValue | undefined>(
   "t3/orchestration-v2/DispatchModeLimit",

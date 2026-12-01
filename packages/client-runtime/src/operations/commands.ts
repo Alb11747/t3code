@@ -162,6 +162,8 @@ export interface UpdateThreadMetadataInput extends ThreadCommandInput {
   readonly contextNote?: import("@t3tools/contracts").ThreadContextNoteUpdate | null;
   readonly compactBeforeCacheExpires?: boolean | null | "once";
   readonly paced?: import("@t3tools/contracts").ThreadPaced | null;
+  /** Fork: false lists this thread's reporting threads at the top level; null resets it. */
+  readonly foldChildren?: boolean | null;
   readonly planUsageOnly?: boolean;
   readonly expectedEmpty?: boolean;
 }
@@ -763,6 +765,7 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
       input.contextNote !== undefined ||
       input.compactBeforeCacheExpires !== undefined ||
       input.paced !== undefined ||
+      input.foldChildren !== undefined ||
       input.planUsageOnly !== undefined ||
       input.limitRecovery !== undefined
     ) {
@@ -777,6 +780,7 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
           ? {}
           : { compactBeforeCacheExpires: input.compactBeforeCacheExpires }),
         ...(input.paced === undefined ? {} : { paced: input.paced }),
+        ...(input.foldChildren === undefined ? {} : { foldChildren: input.foldChildren }),
         ...(input.planUsageOnly === undefined ? {} : { planUsageOnly: input.planUsageOnly }),
         ...(input.branch === undefined ? {} : { branch: input.branch }),
         ...(input.worktreePath === undefined ? {} : { worktreePath: input.worktreePath }),

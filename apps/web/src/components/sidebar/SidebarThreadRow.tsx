@@ -134,6 +134,7 @@ import { loadUsageResetSnoozeOptions, usageResetSnoozeChoice } from "../usageRes
 import type { UsageResetSnoozeOption } from "@t3tools/client-runtime/usage-reset-snooze";
 import { useThreadShell } from "../../state/entities";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
+import { SidebarReportFolderToggle } from "./SidebarReportFolderToggle";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
 import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
@@ -731,6 +732,13 @@ type SidebarThreadRowProps = {
   onFileDropThreads?: ((threadRef: ScopedThreadRef, files: File[]) => void) | undefined;
   /** A sample row in the layout editor: no live git, pull request or issue lookups, no hover card. */
   preview?: boolean | undefined;
+  /** Fork: set on a thread drawn inside its owner's reporting-thread folder. */
+  reportNested?: boolean | undefined;
+  /** Fork: set on an owner's row; primitives keep the memoized row stable. */
+  reportFolderCount?: number | undefined;
+  reportFolderExpanded?: boolean | undefined;
+  reportFolderDot?: "attention" | "failed" | "unread" | "working" | undefined;
+  onToggleReportFolder?: ((ownerKey: string) => void) | undefined;
 };
 
 // Mounted only while renaming, so each rename starts uncommitted.
@@ -1288,6 +1296,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     </span>
   );
 
+  const reportFolderToggle =
+    props.reportFolderCount !== undefined && props.onToggleReportFolder !== undefined ? (
+      <SidebarReportFolderToggle
+        count={props.reportFolderCount}
+        expanded={props.reportFolderExpanded === true}
+        dot={props.reportFolderDot ?? null}
+        onToggle={() => props.onToggleReportFolder?.(threadKey)}
+      />
+    ) : null;
+
   const prBadgeShape = supportsMultiplePullRequests
     ? resolveThreadPullRequestBadge(thread.pullRequests)
     : null;
@@ -1650,6 +1668,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "title":
         return (
           <>
+            {reportFolderToggle}
             {title}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">
@@ -1788,7 +1807,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   ? "flex flex-col justify-center px-2.5 py-1.5"
                   : "flex h-9 items-center gap-2.5 px-2.5",
                 // Lines titles up with the folder name, past its chevron and icon.
-                inFolder && "ps-9",
+                inFolder && (props.reportNested ? "ps-14" : "ps-9"),
               )}
               onClick={handleClick}
               onPointerEnter={intentPrefetch.onPointerEnter}
@@ -1816,6 +1835,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               </span>
             )}
             {draftIndicator}
+            {reportFolderToggle}
             {title}
             {multiline ? titleLineItems : null}
             {pinIndicator}

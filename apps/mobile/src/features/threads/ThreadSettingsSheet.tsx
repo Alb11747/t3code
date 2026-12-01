@@ -69,6 +69,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { AppBar } from "../../components/ui/AppBar";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { ThreadAccountSection } from "./ThreadAccountSection";
+import { ThreadReportFoldSection } from "./ThreadReportFoldSection";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { cn } from "../../lib/cn";
 import { useReduceMotionEnabled } from "../../lib/appState";
@@ -1657,12 +1658,18 @@ export function ExistingThreadSettingsRouteScreen({
         });
       }}
       accountSection={
-        <ThreadAccountSection
-          environmentId={selectedThread.environmentId}
-          threadId={selectedThread.id}
-          modelSelection={modelSelection}
-          choice={selectedThread.accountChoice ?? null}
-        />
+        <>
+          <ThreadAccountSection
+            environmentId={selectedThread.environmentId}
+            threadId={selectedThread.id}
+            modelSelection={modelSelection}
+            choice={selectedThread.accountChoice ?? null}
+          />
+          <ThreadReportFoldSection
+            environmentId={selectedThread.environmentId}
+            threadId={selectedThread.id}
+          />
+        </>
       }
       onClose={() => navigation.goBack()}
     />

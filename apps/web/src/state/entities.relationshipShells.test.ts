@@ -64,4 +64,20 @@ describe("selectThreadRelationshipShells", () => {
       ),
     ).toEqual(["current", "parent"]);
   });
+
+  it("keeps the thread it reports to and the threads reporting to it", () => {
+    const reporting = (id: string, owner: string) =>
+      ({ ...shell(id), reportTo: { threadId: owner } }) as unknown as OrchestrationV2ThreadShell;
+    const threads = [
+      reporting("current", "owner"),
+      shell("owner"),
+      reporting("reporter", "current"),
+      reporting("elsewhere", "owner"),
+    ];
+    expect(
+      selectThreadRelationshipShells(threadId, null as Projection, threads).map(
+        (thread) => thread.id,
+      ),
+    ).toEqual(["current", "owner", "reporter"]);
+  });
 });

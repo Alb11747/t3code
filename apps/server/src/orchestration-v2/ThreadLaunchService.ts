@@ -7,6 +7,7 @@ import {
   CommandId,
   type ThreadAccountChoice,
   type ThreadPaced,
+  type ThreadReportTo,
   threadAccountChoiceFor,
   type ChatAttachment,
   type MessageId,
@@ -123,6 +124,9 @@ export interface ThreadLaunchInput {
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
   readonly accountChoice?: ThreadAccountChoice;
   readonly paced?: ThreadPaced;
+  readonly reportTo?: ThreadReportTo;
+  /** Fork: false shows the threads that report to this one at top level in the sidebar. */
+  readonly foldChildren?: boolean;
   /** Fork: tokens at which the new thread auto-compacts. */
   readonly compactAfterIdle?: OrchestrationV2AppThread["compactAfterIdle"];
   readonly autoCompactLimit?: number;
@@ -1625,6 +1629,8 @@ const make = Effect.gen(function* () {
                 threadId: candidateThreadId,
                 expectedEmpty: true,
                 ...(input.paced === undefined ? {} : { paced: input.paced }),
+                ...(input.reportTo === undefined ? {} : { reportTo: input.reportTo }),
+                ...(input.foldChildren === false ? { foldChildren: false } : {}),
                 ...(input.compactAfterIdle === undefined
                   ? {}
                   : { compactAfterIdle: input.compactAfterIdle }),
@@ -1647,6 +1653,8 @@ const make = Effect.gen(function* () {
                 interactionMode: input.interactionMode,
                 ...(launchAccountChoice === null ? {} : { accountChoice: launchAccountChoice }),
                 ...(input.paced === undefined ? {} : { paced: input.paced }),
+                ...(input.reportTo === undefined ? {} : { reportTo: input.reportTo }),
+                ...(input.foldChildren === false ? { foldChildren: false } : {}),
                 ...(input.compactAfterIdle === undefined
                   ? {}
                   : { compactAfterIdle: input.compactAfterIdle }),

@@ -167,6 +167,41 @@ export const pacedFromChoice = (choice: OrchestratorMcpPacedChoice): ThreadPaced
 export const pacedChoiceOf = (paced: ThreadPaced | null | undefined): OrchestratorMcpPacedChoice =>
   !paced ? "off" : paced.windows.length > 1 ? "both" : paced.windows[0];
 
+/** Fork: who a thread reports to. "caller" names the calling thread. */
+const ReportToTarget = TrimmedNonEmptyString.annotate({
+  description:
+    'Thread to report to, like a subagent without lineage: "caller" (you, the calling thread; no id needed) or a thread id here. It hears when this thread settles (with its final message), fails, needs a person or is held, and may be messaged by it. For long work; delegate_task for short.',
+});
+export const OrchestratorMcpReportTo = Schema.optional(ReportToTarget);
+/** Fork: `t3_thread_configure` also takes null, which stops reporting. */
+export const OrchestratorMcpReportToUpdate = Schema.optional(
+  Schema.Union([ReportToTarget, Schema.Null.annotate({ description: "Stop reporting." })]),
+);
+export const OrchestratorMcpReportOn = Schema.optional(
+  Schema.Literals(["settle", "turn"]).annotate({
+    description: '"settle" (default): report once nothing is queued; "turn": after every turn.',
+  }),
+);
+export type OrchestratorMcpReportOnChoice = "settle" | "turn";
+export const OrchestratorMcpFoldChildren = Schema.optional(
+  Schema.Boolean.annotate({
+    description:
+      "Sidebar: false shows threads that report to this one as top-level rows (for a main coordinator). Default true.",
+  }),
+);
+/** Fork: a thread's reportTo owner as thread reads show it. */
+export const OrchestratorMcpThreadReportTo = Schema.Struct({
+  threadId: ThreadId,
+  title: Schema.optional(Schema.String),
+  link: Schema.optional(Schema.String),
+  reportOn: Schema.Literals(["settle", "turn"]),
+});
+export const OrchestratorMcpReportingThread = Schema.Struct({
+  threadId: ThreadId,
+  title: Schema.String,
+  link: Schema.optional(Schema.String),
+});
+
 export const OrchestratorMcpTarget = Schema.Struct({
   providerInstanceId: Schema.optional(
     ProviderInstanceId.annotate({
@@ -428,6 +463,8 @@ export const OrchestratorMcpCreateThreadRequest = Schema.Struct({
   target: Schema.optional(OrchestratorMcpTarget),
   runtimeMode: Schema.optional(OrchestratorMcpRuntimeMode),
   interactionMode: Schema.optional(OrchestratorMcpInteractionMode),
+  reportTo: OrchestratorMcpReportTo,
+  reportOn: OrchestratorMcpReportOn,
 });
 export type OrchestratorMcpCreateThreadRequest = typeof OrchestratorMcpCreateThreadRequest.Type;
 
@@ -568,6 +605,8 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
   stalled: Schema.optional(Schema.NullOr(OrchestratorMcpThreadStall)),
   accountHold: Schema.optional(OrchestratorMcpThreadAccountHold),
   paced: Schema.optional(OrchestratorMcpThreadPaced),
+  /** Fork: the thread this one reports to; absent when none. */
+  reportTo: Schema.optional(OrchestratorMcpThreadReportTo),
   /** Absent from linked environments that predate it. */
   pinned: Schema.optional(Schema.Boolean),
   /** Absent from linked environments that predate it. */
@@ -652,6 +691,12 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   stalled: Schema.optional(Schema.NullOr(OrchestratorMcpThreadStall)),
   accountHold: Schema.optional(OrchestratorMcpThreadAccountHold),
   paced: Schema.optional(OrchestratorMcpThreadPaced),
+  /** Fork: the thread this one reports to; absent when none. */
+  reportTo: Schema.optional(OrchestratorMcpThreadReportTo),
+  /** Fork: threads that report to this one; absent when none. */
+  reportingThreads: Schema.optional(Schema.Array(OrchestratorMcpReportingThread)),
+  /** Fork: false when this thread's reporting threads show at top level. */
+  foldChildren: Schema.optional(Schema.Literal(false)),
   /** Fork: the CLI Proxy account chosen for the thread's requests; absent or null is automatic. */
   account: Schema.optional(
     Schema.NullOr(
@@ -985,6 +1030,15 @@ export const OrchestratorMcpScheduleTaskInput = Schema.Struct({
     description: "Use only subscription quota on new Codex or Claude threads this task creates.",
   }),
   script: OrchestratorMcpScheduledTaskScript,
+  reportTo: Schema.optional(
+    Schema.Union([
+      TrimmedNonEmptyString.annotate({
+        description: 'Threads this task creates report to: "caller" or a thread id.',
+      }),
+      Schema.Null,
+    ]),
+  ),
+  reportOn: OrchestratorMcpReportOn,
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
 });
 export type OrchestratorMcpScheduleTaskInput = typeof OrchestratorMcpScheduleTaskInput.Type;
@@ -1020,6 +1074,9 @@ export const OrchestratorMcpScheduledTask = Schema.Struct({
   }),
   followLatestModel: Schema.optionalKey(Schema.Boolean),
   planUsageOnly: Schema.optional(Schema.Boolean),
+  /** Fork: the thread new threads of this task report to. */
+  reportTo: Schema.optional(ThreadId),
+
   modelSelection: Schema.optional(ModelSelection),
   /** Fork: present when the task has a check script, with its latest check (no logs). */
   script: Schema.optionalKey(
@@ -1070,6 +1127,8 @@ export const OrchestratorMcpUpdateScheduledTaskInput = Schema.Struct({
   planUsageOnly: Schema.optional(Schema.Boolean),
   followLatestModel: Schema.optional(Schema.Boolean),
   modelSelection: OrchestratorMcpScheduledTaskModel,
+  reportTo: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+  reportOn: OrchestratorMcpReportOn,
   script: OrchestratorMcpScheduledTaskScript,
 });
 export type OrchestratorMcpUpdateScheduledTaskInput =

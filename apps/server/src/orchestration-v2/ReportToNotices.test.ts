@@ -1,0 +1,322 @@
+import { expect, it } from "@effect/vitest";
+import {
+  CommandId,
+  EventId,
+  MessageId,
+  NodeId,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
+  type OrchestrationV2RuntimeRequest,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  RuntimeRequestId,
+  ThreadId,
+  type ThreadReportTo,
+} from "@t3tools/contracts";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+
+import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import * as EventSink from "./EventSink.ts";
+import * as Orchestrator from "./Orchestrator.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ReportToNotices from "./ReportToNotices.ts";
+import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+
+const instanceId = ProviderInstanceId.make("codex");
+const modelSelection = { instanceId, model: "test" };
+const layerDatabase = SqlitePersistence.layerMemory;
+const layerTest = ReportToNotices.layer.pipe(
+  Layer.provideMerge(
+    Layer.mergeAll(
+      ProjectionStore.layer.pipe(
+        Layer.provide(NodeCrypto.layerDigest),
+        Layer.provide(layerDatabase),
+      ),
+      ProviderReplayHarness.layerWithRegistry(
+        { name: "report-to-notices" },
+        ProviderAdapterRegistry.layerFromAdapters([
+          {
+            instanceId,
+            driver: ProviderDriverKind.make("codex"),
+            getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+            planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+            openSession: () => Effect.die("reportTo tests must not open a provider process"),
+          } as ProviderAdapter.ProviderAdapterV2["Service"],
+        ]),
+        { databaseLayer: layerDatabase, runEffectWorker: false },
+      ),
+    ),
+  ),
+);
+
+const ownerId = ThreadId.make("thread:owner");
+const childId = ThreadId.make("thread:child");
+
+const setup = (reportTo: ThreadReportTo) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    for (const [threadId, title, extra] of [
+      [ownerId, "Owner", {}],
+      [childId, "Long-lived worker", { reportTo }],
+    ] as const) {
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`create:${threadId}`),
+        projectId: ProjectId.make("project:report-to"),
+        threadId,
+        title,
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+        ...extra,
+      });
+    }
+  });
+
+const send = (threadId: ThreadId, id: string) =>
+  Effect.flatMap(Orchestrator.OrchestratorV2, (orchestrator) =>
+    orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`dispatch:${id}`),
+      messageId: MessageId.make(id),
+      threadId,
+      text: `Work ${id}`,
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "user",
+      creationSource: "web",
+    }),
+  );
+
+/** Ends `run` as the provider would, and returns the event the reactor sees. */
+const endRun = (run: OrchestrationV2Run, status: "completed" | "failed", started = true) =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const event = {
+      id: EventId.make(`event:${run.id}:${status}`),
+      type: "run.updated",
+      threadId: run.threadId,
+      runId: run.id,
+      occurredAt: now,
+      payload: { ...run, status, startedAt: started ? now : null, completedAt: now },
+    } satisfies OrchestrationV2DomainEvent;
+    yield* sink.write({ events: [event] });
+    return event;
+  });
+
+const ownerNotices = Effect.gen(function* () {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const { messages } = yield* orchestrator.getThreadProjection(ownerId);
+  return messages.filter((message) => message.notification?.source.kind === "reporting_thread");
+});
+
+const childRuns = Effect.flatMap(Orchestrator.OrchestratorV2, (orchestrator) =>
+  orchestrator.getThreadProjection(childId).pipe(Effect.map((projection) => projection.runs)),
+);
+
+it.effect("tells the owner once when the thread settles, not while work is queued", () =>
+  Effect.gen(function* () {
+    const notices = yield* ReportToNotices.ReportToNotices;
+    yield* setup({ threadId: ownerId });
+    yield* send(childId, "first");
+    yield* send(childId, "second");
+    const [first] = yield* childRuns;
+    yield* notices.handle(yield* endRun(first!, "completed"));
+    // The second message still waits, so the thread has not settled.
+    expect(yield* ownerNotices).toEqual([]);
+
+    const second = (yield* childRuns).find((run) => run.id !== first!.id)!;
+    const ended = yield* endRun(second, "completed");
+    yield* notices.handle(ended);
+    yield* notices.handle(ended);
+    yield* notices.recover();
+    const sent = yield* ownerNotices;
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.text).toContain("which reports to you, settled");
+    expect(sent[0]!.notification).toMatchObject({
+      source: { kind: "reporting_thread", childThreadId: childId },
+      outcome: "completed",
+    });
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("with on: turn, tells the owner after every turn, and failures at once", () =>
+  Effect.gen(function* () {
+    const notices = yield* ReportToNotices.ReportToNotices;
+    yield* setup({ threadId: ownerId, on: "turn" });
+    yield* send(childId, "first");
+    yield* send(childId, "second");
+    const [first] = yield* childRuns;
+    yield* notices.handle(yield* endRun(first!, "completed"));
+    const second = (yield* childRuns).find((run) => run.id !== first!.id)!;
+    yield* notices.handle(yield* endRun(second, "failed"));
+    const sent = yield* ownerNotices;
+    expect(sent.map((message) => message.notification?.outcome)).toEqual(["completed", "failed"]);
+    expect(sent[0]!.text).toContain("finished a turn and has more queued");
+    expect(sent[1]!.text).toContain("failed its turn");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("reports a workspace preparation failure before the provider starts", () =>
+  Effect.gen(function* () {
+    const notices = yield* ReportToNotices.ReportToNotices;
+    yield* setup({ threadId: ownerId });
+    yield* send(childId, "prepare-workspace");
+    const [run] = yield* childRuns;
+    yield* notices.handle(yield* endRun(run!, "failed", false));
+    const sent = yield* ownerNotices;
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.notification?.outcome).toBe("failed");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("stops telling the owner once reportTo is cleared", () =>
+  Effect.gen(function* () {
+    const notices = yield* ReportToNotices.ReportToNotices;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    yield* setup({ threadId: ownerId });
+    yield* orchestrator.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("clear:report-to"),
+      threadId: childId,
+      reportTo: null,
+    });
+    yield* send(childId, "only");
+    const [run] = yield* childRuns;
+    yield* notices.handle(yield* endRun(run!, "completed"));
+    expect(yield* ownerNotices).toEqual([]);
+    expect((yield* orchestrator.getThreadProjection(childId)).thread.reportTo).toBeNull();
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("refuses a thread that reports to itself", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    yield* setup({ threadId: ownerId });
+    const refused = yield* orchestrator
+      .dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("self:report-to"),
+        threadId: childId,
+        reportTo: { threadId: childId },
+      })
+      .pipe(Effect.flip);
+    expect(String(refused.cause ?? refused)).toContain("cannot report to itself");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "tells a busy owner about a question at once and drops the notice once it is answered",
+  () =>
+    Effect.gen(function* () {
+      const notices = yield* ReportToNotices.ReportToNotices;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      yield* setup({ threadId: ownerId });
+      // The owner is busy, so the notice waits in its queue.
+      yield* send(ownerId, "owner-work");
+      const now = yield* DateTime.now;
+      const request = {
+        id: RuntimeRequestId.make("request:question"),
+        nodeId: NodeId.make("node:question"),
+        providerTurnId: null,
+        nativeRequestRef: null,
+        kind: "user_input",
+        status: "pending",
+        responseCapability: { type: "message" },
+        createdAt: now,
+        resolvedAt: null,
+      } satisfies OrchestrationV2RuntimeRequest;
+      const event = (payload: OrchestrationV2RuntimeRequest) =>
+        ({
+          id: EventId.make(`event:${payload.status}`),
+          type: "runtime-request.updated",
+          threadId: childId,
+          occurredAt: now,
+          payload,
+        }) satisfies OrchestrationV2DomainEvent;
+      yield* notices.handle(event(request));
+      const [notice] = yield* ownerNotices;
+      expect(notice!.text).toContain("t3_pending_request");
+      const queued = () =>
+        orchestrator
+          .getThreadProjection(ownerId)
+          .pipe(
+            Effect.map(({ runs }) => runs.find((run) => run.userMessageId === notice!.id)?.status),
+          );
+      expect(yield* queued()).toBe("queued");
+
+      yield* notices.handle(event({ ...request, status: "resolved", resolvedAt: now }));
+      expect(yield* queued()).toBe("cancelled");
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("rejects the second reciprocal reportTo edge under concurrent updates", () =>
+  Effect.gen(function* () {
+    const engine = yield* Orchestrator.OrchestratorV2;
+    yield* setup({ threadId: ownerId });
+    yield* engine.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("clear:edge-before-race"),
+      threadId: childId,
+      reportTo: null,
+    });
+    const results = yield* Effect.forEach(
+      [
+        [ownerId, childId],
+        [childId, ownerId],
+      ] as const,
+      ([threadId, recipient]) =>
+        engine
+          .dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("race:report-to:" + threadId),
+            threadId,
+            reportTo: { threadId: recipient },
+          })
+          .pipe(Effect.result),
+      { concurrency: "unbounded" },
+    );
+    expect(results.map(({ _tag }) => _tag).sort()).toEqual(["Failure", "Success"]);
+    const [owner, child] = yield* Effect.all([
+      engine.getThreadShell(ownerId),
+      engine.getThreadShell(childId),
+    ]);
+    expect([owner?.reportTo?.threadId, child?.reportTo?.threadId].filter(Boolean)).toHaveLength(1);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("stops delivering reports when the reporter loses access to the recipient", () =>
+  Effect.gen(function* () {
+    const notices = yield* ReportToNotices.ReportToNotices;
+    const engine = yield* Orchestrator.OrchestratorV2;
+    yield* setup({ threadId: ownerId });
+    yield* send(childId, "report-before-loss");
+    const [first] = yield* childRuns;
+    yield* notices.handle(yield* endRun(first!, "completed"));
+    expect(yield* ownerNotices).toHaveLength(1);
+
+    yield* engine.dispatch({
+      type: "thread.runtime-mode.set",
+      commandId: CommandId.make("restrict:reporter"),
+      threadId: childId,
+      runtimeMode: "auto",
+    });
+    yield* send(childId, "report-after-loss");
+    const second = (yield* childRuns).find((run) => run.id !== first!.id)!;
+    yield* notices.handle(yield* endRun(second, "completed"));
+    expect(yield* ownerNotices).toHaveLength(1);
+  }).pipe(Effect.provide(layerTest)),
+);

@@ -6003,5 +6003,11 @@
   "1404f902a6d9de34": "Until reset",
   "a89eb4c722f891e6": "The router protects the usage reserve on {account} and checks again at {releaseAt}.",
   "f99c737fa532749a": "Unknown plan size counts as 1×.",
-  "32533e46e285b517": "Model-specific capacity is estimated from plan size."
+  "32533e46e285b517": "Model-specific capacity is estimated from plan size.",
+  "c12e907456945cc3": "Show reporting threads at top level",
+  "5d5f141feb4db662": "Reporting thread folders",
+  "f306d2946391e8aa": "Fold threads that report to another thread into a folder under it. A thread that needs you also shows at the top level.",
+  "30e589a4e4db705b": "{count, plural, one {{count} reporting thread} other {{count} reporting threads}}",
+  "89781e8f6c8bd78a": "Collapses the reporting threads.",
+  "651d7dece72fed18": "Expands the reporting threads."
 }

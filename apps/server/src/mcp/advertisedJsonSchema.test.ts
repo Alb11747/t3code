@@ -92,6 +92,8 @@ it("advertises JSON null for account selections that support automatic routing",
     [OrchestratorToolkit.tools.delegate_task, ["target", "account"]],
     [OrchestratorToolkit.tools.create_threads, ["threads", "items", "target", "account"]],
     [UsageToolkit.tools.t3_usage, ["account"]],
+    // Fork: null stops a thread reporting to its owner.
+    [ThreadToolkit.tools.t3_thread_configure, ["reportTo"]],
   ] as const) {
     expect(advertisedOptions(tool, path), tool.name).toMatchObject({
       anyOf: expect.arrayContaining([

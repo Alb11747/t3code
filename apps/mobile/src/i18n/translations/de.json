@@ -6001,5 +6001,11 @@
   "1404f902a6d9de34": "Bis zum Zurücksetzen",
   "a89eb4c722f891e6": "Der Router schützt die Nutzungsreserve von {account} und prüft erneut um {releaseAt}.",
   "f99c737fa532749a": "Bei unbekannter Tarifgröße wird 1× angesetzt.",
-  "32533e46e285b517": "Das modellspezifische Kontingent wird anhand der Tarifgröße geschätzt."
+  "32533e46e285b517": "Das modellspezifische Kontingent wird anhand der Tarifgröße geschätzt.",
+  "c12e907456945cc3": "Berichtende Threads oben in der Liste zeigen",
+  "5d5f141feb4db662": "Ordner für berichtende Threads",
+  "f306d2946391e8aa": "Threads, die an einen anderen Thread berichten, in einem Ordner unter diesem bündeln. Ein Thread, der dich braucht, erscheint zusätzlich oben in der Liste.",
+  "30e589a4e4db705b": "{count, plural, one {{count} berichtender Thread} other {{count} berichtende Threads}}",
+  "89781e8f6c8bd78a": "Klappt die berichtenden Threads ein.",
+  "651d7dece72fed18": "Klappt die berichtenden Threads aus."
 }

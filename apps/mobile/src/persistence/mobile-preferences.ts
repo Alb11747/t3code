@@ -196,6 +196,10 @@ export interface Preferences {
   readonly threadListSettledShelfExpanded?: boolean;
   readonly threadListSnoozedShelfExpanded?: boolean;
   readonly threadListWorkingShelfExpanded?: boolean;
+  /** Fork: whether thread lists fold reporting threads under their owner; unset means on. */
+  readonly threadListReportFoldersEnabled?: boolean;
+  /** Fork: owner thread keys whose reporting-thread folder is open. */
+  readonly threadListReportFoldersExpanded?: ReadonlyArray<string>;
   readonly threadListFilters?: ThreadListFilters;
   readonly pullRequestListFilters?: PullRequestListPreferences;
   readonly workspaceSelections?: WorkspaceSelections;
@@ -291,6 +295,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadListSettledShelfExpanded?: boolean;
     threadListSnoozedShelfExpanded?: boolean;
     threadListWorkingShelfExpanded?: boolean;
+    threadListReportFoldersEnabled?: boolean;
+    threadListReportFoldersExpanded?: ReadonlyArray<string>;
     threadListFilters?: ThreadListFilters;
     pullRequestListFilters?: PullRequestListPreferences;
     workspaceSelections?: WorkspaceSelections;
@@ -480,6 +486,14 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.threadListWorkingShelfExpanded === "boolean") {
     preferences.threadListWorkingShelfExpanded = parsed.threadListWorkingShelfExpanded;
+  }
+  if (typeof parsed.threadListReportFoldersEnabled === "boolean") {
+    preferences.threadListReportFoldersEnabled = parsed.threadListReportFoldersEnabled;
+  }
+  if (Array.isArray(parsed.threadListReportFoldersExpanded)) {
+    preferences.threadListReportFoldersExpanded = parsed.threadListReportFoldersExpanded.filter(
+      (key): key is string => typeof key === "string",
+    );
   }
   if (isThreadListFilters(parsed.threadListFilters)) {
     preferences.threadListFilters = parsed.threadListFilters;

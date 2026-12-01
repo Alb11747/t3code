@@ -6003,5 +6003,11 @@
   "1404f902a6d9de34": "Do resetu",
   "a89eb4c722f891e6": "Router chroni rezerwę użycia konta {account} i sprawdzi ją ponownie o {releaseAt}.",
   "f99c737fa532749a": "Nieznany limit planu jest liczony jako 1×.",
-  "32533e46e285b517": "Limit danego modelu jest szacowany na podstawie wielkości planu."
+  "32533e46e285b517": "Limit danego modelu jest szacowany na podstawie wielkości planu.",
+  "c12e907456945cc3": "Pokazuj wątki raportujące na najwyższym poziomie",
+  "5d5f141feb4db662": "Foldery wątków raportujących",
+  "f306d2946391e8aa": "Zwiń wątki raportujące do innego wątku do folderu pod nim. Wątek, który Cię potrzebuje, pojawia się też na najwyższym poziomie.",
+  "30e589a4e4db705b": "{count, plural, one {{count} wątek raportujący} few {{count} wątki raportujące} many {{count} wątków raportujących} other {{count} wątku raportującego}}",
+  "89781e8f6c8bd78a": "Zwija wątki raportujące.",
+  "651d7dece72fed18": "Rozwija wątki raportujące."
 }

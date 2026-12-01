@@ -971,6 +971,7 @@ export function notificationChildThreadId(
   switch (source.kind) {
     case "subagent":
     case "delegated_task":
+    case "reporting_thread":
       return source.childThreadId;
     case "command":
     case "monitor":

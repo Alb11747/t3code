@@ -161,6 +161,7 @@ function layerProjectionStore(
       getThreadsWithIssueWatches: () => Effect.die("unused getThreadsWithIssueWatches"),
       getThreadsWithAccountChoices: () => Effect.die("unused getThreadsWithAccountChoices"),
       getPacedThreads: () => Effect.die("unused getPacedThreads"),
+      getReportingThreads: () => Effect.die("unused getReportingThreads"),
       getThreadsByNativeIds: () => Effect.die("unused getThreadsByNativeIds"),
       getThreadWorktreePaths: () => Effect.die("unused getThreadWorktreePaths"),
       getThreadProjection: () => Effect.die("control effects must not load transcript"),

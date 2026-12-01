@@ -252,6 +252,10 @@ export interface EnvironmentThreadShell {
   readonly planUsageOnly?: boolean;
   /** Fork: a paced Codex thread waits to start its next turn until then. */
   readonly pacedUntil?: string | null;
+  /** Fork: the thread this one reports to; absent when it reports to none. */
+  readonly reportTo?: import("@t3tools/contracts").ThreadReportTo | null;
+  /** Fork: false shows the threads that report to this one at top level, not folded under it. */
+  readonly foldChildren?: boolean;
   readonly branchPullRequest?: ThreadLinkedPullRequest | null;
   /** Absent from rows built before issue linking; the server sends an empty list. */
   readonly issues?: ReadonlyArray<import("@t3tools/contracts").ThreadIssueLink>;
@@ -377,6 +381,8 @@ export function presentThreadShell(
     ...(thread.paced === undefined ? {} : { paced: thread.paced }),
     ...(thread.planUsageOnly === undefined ? {} : { planUsageOnly: thread.planUsageOnly }),
     ...(thread.pacedUntil ? { pacedUntil: thread.pacedUntil } : {}),
+    ...(thread.reportTo ? { reportTo: thread.reportTo } : {}),
+    ...(thread.foldChildren === false ? { foldChildren: false } : {}),
     branchPullRequest: thread.branchPullRequest ?? null,
     issues: thread.issues ?? [],
     lineage: thread.lineage,

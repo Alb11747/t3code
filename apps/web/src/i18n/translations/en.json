@@ -3297,7 +3297,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "on the computer that opened this page"]
+      "c": [
+        " ",
+        "on the computer that opened this page"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3309,7 +3312,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· whoever runs it gets this access"]
+      "c": [
+        " ",
+        "· whoever runs it gets this access"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Only approve a sign-in you just started.",
@@ -13615,5 +13621,16 @@
   "1b425ebed7006c13": "Could not allow fallback",
   "be778fa578253b1f": "The router protects the usage reserve on {account} and checks again {releaseAt}.",
   "f99c737fa532749a": "Unknown plan size counts as 1×.",
-  "32533e46e285b517": "Model-specific capacity is estimated from plan size."
+  "32533e46e285b517": "Model-specific capacity is estimated from plan size.",
+  "4f552e17b780cec8": "Open reporting thread",
+  "d0ef50119ffa389c": "Open the thread this one reports to",
+  "a3161ee9d04eb235": "Reports to",
+  "f5ed09f3db7549c2": "Reporting threads",
+  "5d5f141feb4db662": "Reporting thread folders",
+  "ad5bd59a37832f78": "Reset reporting thread folders to default",
+  "f306d2946391e8aa": "Fold threads that report to another thread into a folder under it. A thread that needs you also shows at the top level.",
+  "bbdca0c5565cdbec": "report reports to owner coordinator group nest collapse sidebar folders",
+  "30e589a4e4db705b": "{count, plural, one {{count} reporting thread} other {{count} reporting threads}}",
+  "989cf24665cda872": "Failed to update reporting threads",
+  "c12e907456945cc3": "Show reporting threads at top level"
 }

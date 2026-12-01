@@ -3297,7 +3297,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "auf dem Computer, der diese Seite geöffnet hat"]
+      "c": [
+        " ",
+        "auf dem Computer, der diese Seite geöffnet hat"
+      ]
     }
   ],
   "b2d53b4d1d48fbef": [
@@ -3309,7 +3312,10 @@
     {
       "t": "span",
       "i": 2,
-      "c": [" ", "· wer es ausführt, erhält diesen Zugriff"]
+      "c": [
+        " ",
+        "· wer es ausführt, erhält diesen Zugriff"
+      ]
     }
   ],
   "c54cc9c75db9dc58": "Genehmige nur eine Anmeldung, die du gerade selbst gestartet hast.",
@@ -13592,5 +13598,16 @@
   "1b425ebed7006c13": "Ausweichkonto konnte nicht erlaubt werden",
   "be778fa578253b1f": "Der Router schützt die Nutzungsreserve von {account} und prüft erneut {releaseAt}.",
   "f99c737fa532749a": "Bei unbekannter Tarifgröße wird 1× angesetzt.",
-  "32533e46e285b517": "Das modellspezifische Kontingent wird anhand der Tarifgröße geschätzt."
+  "32533e46e285b517": "Das modellspezifische Kontingent wird anhand der Tarifgröße geschätzt.",
+  "4f552e17b780cec8": "Berichtenden Thread öffnen",
+  "d0ef50119ffa389c": "Thread öffnen, an den dieser berichtet",
+  "a3161ee9d04eb235": "Berichtet an",
+  "f5ed09f3db7549c2": "Berichtende Threads",
+  "5d5f141feb4db662": "Ordner für berichtende Threads",
+  "ad5bd59a37832f78": "Ordner für berichtende Threads auf Standard zurücksetzen",
+  "f306d2946391e8aa": "Threads, die an einen anderen Thread berichten, in einem Ordner unter diesem bündeln. Ein Thread, der dich braucht, erscheint zusätzlich oben in der Liste.",
+  "bbdca0c5565cdbec": "bericht berichtet an besitzer koordinator gruppieren verschachteln einklappen seitenleiste ordner report",
+  "30e589a4e4db705b": "{count, plural, one {{count} berichtender Thread} other {{count} berichtende Threads}}",
+  "989cf24665cda872": "Berichtende Threads konnten nicht aktualisiert werden",
+  "c12e907456945cc3": "Berichtende Threads oben in der Liste zeigen"
 }

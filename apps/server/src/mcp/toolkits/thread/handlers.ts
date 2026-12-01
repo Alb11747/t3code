@@ -5,6 +5,7 @@ import {
   type RuntimeRequestId,
   ThreadId,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2ThreadShell,
   type RunId,
   OrchestratorMcpFailure,
   type OrchestrationV2Command,
@@ -35,6 +36,7 @@ import {
   refuseUnverifiedAgentOption,
 } from "../../delegatedTaskModes.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
+import { reportOnChoiceOf, resolveReportTo } from "../../reportTo.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
@@ -109,6 +111,51 @@ const readQuestion = Effect.fn("mcp.readQuestion")(function* (input: {
         request.status === "resolved"
           ? "The user-input request was already answered."
           : `The user-input request is no longer pending (${request.status}).`,
+    });
+  return { ...context, request, item };
+});
+// Fork: a thread's reportTo owner may decide its approvals, as the user would, when the owner
+// itself runs in full access, so the decision grants nothing the owner could not do itself.
+// Sign-in, tool-call and elicitation requests stay with the user, and so do full-access overrides.
+const OWNER_APPROVABLE_KINDS: ReadonlySet<string> = new Set([
+  "command",
+  "file-read",
+  "file-change",
+  "permission",
+]);
+const isOwnerApprovable = (kind: string) => OWNER_APPROVABLE_KINDS.has(kind);
+const callerOwnsReportingThread = Effect.fn("mcp.callerOwnsReportingThread")(function* (
+  shell: Pick<OrchestrationV2ThreadShell, "reportTo">,
+) {
+  const { caller, limits } = yield* readCaller();
+  return (
+    caller !== undefined &&
+    limits.runtimeMode === "full-access" &&
+    shell.reportTo?.environmentId === undefined &&
+    shell.reportTo?.threadId === caller.id
+  );
+});
+const readOwnerApproval = Effect.fn("mcp.readOwnerApproval")(function* (input: {
+  threadId?: ThreadId | undefined;
+  requestId: RuntimeRequestId;
+}) {
+  const context = yield* readThread(input.threadId, ["runtimeRequests", "turnItems"], {
+    turnItemTypes: ["approval_request"],
+    turnItemRequestIds: [input.requestId],
+  });
+  const request = context.projection.runtimeRequests.find(
+    (candidate) => candidate.id === input.requestId,
+  );
+  if (request === undefined || !isOwnerApprovable(request.kind)) return undefined;
+  if (!(yield* callerOwnsReportingThread(context.shell))) return undefined;
+  const item = context.projection.turnItems.find(
+    (candidate) => candidate.type === "approval_request" && candidate.requestId === input.requestId,
+  );
+  if (item?.type !== "approval_request" || item.fullAccessOverride !== undefined) return undefined;
+  if (request.status !== "pending")
+    return yield* new OrchestratorMcpFailure({
+      code: "invalid_request",
+      message: `The approval request is no longer pending (${request.status}).`,
     });
   return { ...context, request, item };
 });
@@ -245,6 +292,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       input.autoCompactLimit === undefined &&
       input.planUsageOnly === undefined &&
       input.paced === undefined &&
+      input.reportTo === undefined &&
+      input.reportOn === undefined &&
+      input.foldChildren === undefined &&
       input.account === undefined,
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
@@ -275,6 +325,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           autoCompactLimit: thread.autoCompactLimit ?? null,
           planUsageOnly: thread.planUsageOnly ?? false,
           paced: pacedChoiceOf(thread.paced),
+          reportTo: thread.reportTo?.threadId ?? null,
+          ...(thread.reportTo ? { reportOn: reportOnChoiceOf(thread.reportTo) } : {}),
+          foldChildren: thread.foldChildren !== false,
           ...(accounts === null
             ? {}
             : {
@@ -379,12 +432,34 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         }
         let sequence: number | undefined;
         let accountMove: "applied" | "pending" | undefined;
+        // Fork: reportOn alone changes when the current owner hears; null stops reporting.
+        const reportTo =
+          input.reportTo === null
+            ? null
+            : input.reportTo === undefined && input.reportOn === undefined
+              ? undefined
+              : yield* resolveReportTo({
+                  reportTo:
+                    input.reportTo ??
+                    thread.reportTo?.threadId ??
+                    (yield* new OrchestratorMcpFailure({
+                      code: "invalid_request",
+                      message: "reportOn needs reportTo; this thread reports to no thread.",
+                    })),
+                  reportOn: input.reportOn ?? (thread.reportTo?.on === "turn" ? "turn" : undefined),
+                  callerThreadId: (yield* readCaller()).caller?.id,
+                  caller: yield* readCaller(),
+                  threadId: thread.id,
+                  threads,
+                });
         if (
           input.compactBeforeCacheExpires !== undefined ||
           input.compactAfterIdle !== undefined ||
           input.autoCompactLimit !== undefined ||
           input.planUsageOnly !== undefined ||
-          input.paced !== undefined
+          input.paced !== undefined ||
+          reportTo !== undefined ||
+          input.foldChildren !== undefined
         ) {
           const result = yield* threads
             .dispatch({
@@ -402,6 +477,8 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                 : { autoCompactLimit: input.autoCompactLimit }),
               ...(input.planUsageOnly === undefined ? {} : { planUsageOnly: input.planUsageOnly }),
               ...(input.paced === undefined ? {} : { paced: pacedFromChoice(input.paced) }),
+              ...(reportTo === undefined ? {} : { reportTo }),
+              ...(input.foldChildren === undefined ? {} : { foldChildren: input.foldChildren }),
             })
             .pipe(Effect.mapError(dispatchFailure));
           sequence = result.sequence;
@@ -430,7 +507,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         return {
           sequence: yield* required(
             sequence,
-            "modelSelection`, `compactBeforeCacheExpires`, `compactAfterIdle`, `autoCompactLimit`, `paced` or `account",
+            "modelSelection`, `compactBeforeCacheExpires`, `compactAfterIdle`, `autoCompactLimit`, `paced`, `reportTo` or `account",
           ),
           ...(accountMove === "pending" ? { accountMove } : {}),
           ...(modelSelection === undefined ? {} : { modelSelection }),
@@ -443,14 +520,33 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
         if (input.action === "list") {
-          const { projection } = yield* readThread(input.threadId, ["runtimeRequests"]);
+          const { projection, shell } = yield* readThread(input.threadId, ["runtimeRequests"]);
+          const pending = projection.runtimeRequests.filter(
+            (request) => request.status === "pending",
+          );
+          const approvals = (yield* callerOwnsReportingThread(shell))
+            ? pending.filter((request) => isOwnerApprovable(request.kind))
+            : [];
           return {
-            requestIds: projection.runtimeRequests
-              .filter((request) => request.kind === "user_input" && request.status === "pending")
+            requestIds: pending
+              .filter((request) => request.kind === "user_input")
               .map((request) => request.id),
+            ...(approvals.length === 0
+              ? {}
+              : { approvalRequestIds: approvals.map((request) => request.id) }),
           };
         }
         const requestId = yield* required(input.requestId, "requestId");
+        const approval = yield* readOwnerApproval({ threadId: input.threadId, requestId });
+        if (approval !== undefined)
+          return {
+            requestId,
+            approval: {
+              kind: approval.item.requestKind,
+              ...(approval.item.prompt === undefined ? {} : { prompt: approval.item.prompt }),
+              ...(approval.item.reason === undefined ? {} : { reason: approval.item.reason }),
+            },
+          };
         const { item } = yield* readQuestion({ threadId: input.threadId, requestId });
         return { requestId, questions: item.questions };
       }),
@@ -458,6 +554,25 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     writesThread((input) =>
       Effect.gen(function* () {
         const requestId = yield* required(input.requestId, "requestId");
+        if (input.decision !== undefined) {
+          const approval = yield* readOwnerApproval({ threadId: input.threadId, requestId });
+          if (approval === undefined)
+            return yield* new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message:
+                "Only the thread's reportTo owner, running in full access, can decide its approvals; this request is not one it can decide.",
+            });
+          const result = yield* approval.threads
+            .dispatch({
+              type: "runtime-request.respond",
+              threadId: approval.projection.thread.id,
+              commandId: yield* newCommandId(),
+              requestId,
+              decision: input.decision,
+            })
+            .pipe(Effect.mapError(dispatchFailure));
+          return { sequence: result.sequence };
+        }
         const answers = yield* required(input.answers, "answers");
         const { threads, projection } = yield* readQuestion({
           threadId: input.threadId,

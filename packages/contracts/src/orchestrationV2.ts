@@ -51,6 +51,7 @@ import { AuthMcpClientAccess } from "./auth.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import { ClaudeKeepWarmHold } from "./claudeKeepWarm.ts";
 import { ThreadAccountChoice, ThreadPaced } from "./threadAccount.ts";
+import { ThreadReportTo } from "./threadReportTo.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
 import { ThreadContextNote, ThreadContextNoteUpdate } from "./threadContextNote.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
@@ -534,6 +535,10 @@ export const OrchestrationV2AppThread = Schema.Struct({
   accountChoice: Schema.optional(Schema.NullOr(ThreadAccountChoice)),
   /** Fork: low importance; null or absent runs at full speed. */
   paced: Schema.optional(Schema.NullOr(ThreadPaced)),
+  /** Fork: the thread this one reports to, like a delegated child to its parent, without lineage. */
+  reportTo: Schema.optional(Schema.NullOr(ThreadReportTo)),
+  /** Fork: false keeps reporting threads out of this thread's sidebar folder. Absent: true. */
+  foldChildren: Schema.optional(Schema.Boolean),
   planUsageOnly: Schema.optional(Schema.Boolean),
   /** Fork: a paced Codex thread starts no queued turn before this; its account is ahead of pace. */
   pacedUntil: Schema.optional(Schema.NullOr(IsoDateTime)),
@@ -1607,6 +1612,8 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
       /** The other pull requests one wake covers; outdated ones leave it before it starts. */
       otherPullRequests: Schema.optional(Schema.Array(MonitorPullRequestStamp)),
     }),
+    /** Fork: a lifecycle notice from a thread whose `reportTo` names the receiving thread. */
+    Schema.Struct({ kind: Schema.Literal("reporting_thread"), childThreadId: ThreadId }),
     Schema.Struct({ kind: Schema.Literal("background_task") }),
     Schema.Struct({ kind: Schema.Literal("system") }),
   ],
@@ -2539,6 +2546,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   compactOnce: Schema.optional(Schema.Boolean),
   accountChoice: Schema.optional(Schema.NullOr(ThreadAccountChoice)),
   paced: Schema.optional(Schema.NullOr(ThreadPaced)),
+  reportTo: Schema.optional(Schema.NullOr(ThreadReportTo)),
+  foldChildren: Schema.optional(Schema.Boolean),
   planUsageOnly: Schema.optional(Schema.Boolean),
   pacedUntil: Schema.optional(Schema.NullOr(IsoDateTime)),
   providerInstanceId: ProviderInstanceId,
@@ -3476,6 +3485,8 @@ export const OrchestrationV2Command = Schema.Union([
     interactionMode: ProviderInteractionMode,
     accountChoice: Schema.optional(Schema.NullOr(ThreadAccountChoice)),
     paced: Schema.optional(Schema.NullOr(ThreadPaced)),
+    reportTo: Schema.optional(Schema.NullOr(ThreadReportTo)),
+    foldChildren: Schema.optional(Schema.Boolean),
     planUsageOnly: Schema.optional(Schema.Boolean),
     compactAfterIdle: Schema.optional(CodexIdleCompactionOverride),
     autoCompactLimit: Schema.optional(PositiveInt),
@@ -3653,6 +3664,10 @@ export const OrchestrationV2Command = Schema.Union([
     autoCompactLimit: Schema.optional(Schema.NullOr(PositiveInt)),
     /** Fork: null turns pacing off. */
     paced: Schema.optional(Schema.NullOr(ThreadPaced)),
+    /** Fork: null stops reporting. */
+    reportTo: Schema.optional(Schema.NullOr(ThreadReportTo)),
+    /** Fork: false shows the threads that report to this one at top level; null resets. */
+    foldChildren: Schema.optional(Schema.NullOr(Schema.Boolean)),
     planUsageOnly: Schema.optional(Schema.Boolean),
     /** Fork: set by the server's pace check for a Codex thread. */
     pacedUntil: Schema.optional(Schema.NullOr(IsoDateTime)),
@@ -4484,6 +4499,9 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   /** Fork: a draft's account choice, stored before its first message starts. */
   accountChoice: Schema.optional(ThreadAccountChoice),
   paced: Schema.optional(ThreadPaced),
+  /** Fork: the thread this one reports to; it gets lifecycle notices. */
+  reportTo: Schema.optional(ThreadReportTo),
+  foldChildren: Schema.optional(Schema.Boolean),
   planUsageOnly: Schema.optional(Schema.Boolean),
   initialMessage: Schema.optional(
     Schema.Struct({

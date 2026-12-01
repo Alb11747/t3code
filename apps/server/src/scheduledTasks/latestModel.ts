@@ -5,6 +5,7 @@ import {
   ScheduledTaskError,
   type ServerProvider,
   type ThreadId,
+  ThreadReportTo,
 } from "@t3tools/contracts";
 import {
   isModelFamilyAlias,
@@ -17,7 +18,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 
-// The flag rides in model_selection_json, which ModelSelection decoding ignores, so no column is needed.
+// The flags (and fork reportTo) ride in model_selection_json, which ModelSelection decoding ignores, so no column is needed.
 // Risk: an upstream migration that rebuilds this column from ModelSelection's fields (as 016 did
 // elsewhere with json_object) would silently turn every task's flag off. Check such migrations.
 const decodeFlag = Schema.decodeUnknownOption(
@@ -25,6 +26,7 @@ const decodeFlag = Schema.decodeUnknownOption(
     Schema.Struct({
       followLatestModel: Schema.optional(Schema.Boolean),
       planUsageOnly: Schema.optional(Schema.Boolean),
+      reportTo: Schema.optional(ThreadReportTo),
     }),
   ),
 );
@@ -40,11 +42,13 @@ export function modelSelectionJson(task: {
   readonly modelSelection: ModelSelection;
   readonly followLatestModel?: boolean | undefined;
   readonly planUsageOnly?: boolean | undefined;
+  readonly reportTo?: ThreadReportTo | undefined;
 }): string {
   return JSON.stringify({
     ...task.modelSelection,
     ...(task.followLatestModel ? { followLatestModel: true } : {}),
     ...(task.planUsageOnly ? { planUsageOnly: true } : {}),
+    ...(task.reportTo ? { reportTo: task.reportTo } : {}),
   });
 }
 
