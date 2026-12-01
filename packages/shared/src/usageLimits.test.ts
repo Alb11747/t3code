@@ -20,10 +20,12 @@ import {
   collectLimitAccounts,
   collectExternalUsageLinks,
   collectLimitPools,
+  groupHttpQuotaWindows,
   elapsedShare,
   exhaustedUsageWindow,
   paceOf,
   paceRemainingPercent,
+  resetCountdown,
   usesChatGptSharing,
   resolveNewThreadModelSelection,
 } from "./usageLimits.ts";
@@ -1920,6 +1922,37 @@ describe("sameUsageLimitCommandCoverage", () => {
       sameUsageLimitCommandCoverage(failed, [{ ...base, accounts: [], error: "still down" }]),
     ).toBe(true);
   });
+});
+
+it("shows shorter HTTP quota windows first within each group", () => {
+  const geminiWeekly = {
+    id: "gemini-7d",
+    kind: "weekly",
+    label: "Gemini · Weekly",
+    usedPercent: 10,
+  } as const;
+  const geminiSession = {
+    id: "gemini-5h",
+    kind: "session",
+    label: "Gemini · Five hour",
+    usedPercent: 0,
+  } as const;
+  const claudeWeekly = { ...geminiWeekly, id: "claude-7d", label: "Claude and GPT · Weekly" };
+  const claudeSession = { ...geminiSession, id: "claude-5h", label: "Claude and GPT · Five hour" };
+  const groups = groupHttpQuotaWindows([geminiWeekly, claudeSession, geminiSession, claudeWeekly]);
+
+  expect(groups.map(([group, rows]) => [group, rows.map((row) => row.id)])).toEqual([
+    ["Gemini", ["gemini-5h", "gemini-7d"]],
+    ["Claude and GPT", ["claude-5h", "claude-7d"]],
+  ]);
+});
+
+it("shows a full window's countdown only when a future reset is known", () => {
+  const full = { ...window, usedPercent: 0 };
+  const expired = { ...window, resetsAt: "2026-09-03T11:00:00.000Z" };
+  expect(resetCountdown({ ...full, resetsAt: expired.resetsAt }, now)).toBeNull();
+  expect(resetCountdown(full, now)).toEqual({ kind: "in", ms: 7_200_000 });
+  expect(resetCountdown(expired, now)).toEqual({ kind: "now" });
 });
 
 describe("external usage settings", () => {

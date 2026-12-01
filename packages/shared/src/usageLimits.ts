@@ -319,6 +319,9 @@ export function groupHttpQuotaWindows(windows: ReadonlyArray<ServerProviderUsage
     if (entries) entries.push(row);
     else groups.set(group, [row]);
   }
+  for (const rows of groups.values()) {
+    rows.sort((left, right) => WINDOW_KIND_ORDER[left.kind] - WINDOW_KIND_ORDER[right.kind]);
+  }
   return [...groups];
 }
 
@@ -870,7 +873,7 @@ export function resetCountdown(
 ): ResetCountdown | null {
   const resetsAt = resetMillis(window);
   if (resetsAt === null) return null;
-  if (resetsAt <= now) return { kind: "now" };
+  if (resetsAt <= now) return window.usedPercent === 0 ? null : { kind: "now" };
   if (resetsAt - now < MINUTE) return { kind: "momentarily" };
   return { kind: "in", ms: resetsAt - now };
 }
