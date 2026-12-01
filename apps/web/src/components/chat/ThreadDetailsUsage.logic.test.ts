@@ -176,8 +176,20 @@ describe("resolveThreadHttpQuotas", () => {
     expect(resolveThreadHttpQuotas(null, [source])).toEqual([]);
   });
 
-  it("keeps when a stale reading was taken", () => {
-    const window = { id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 17 } as const;
+  it("shows the shorter window first and retains full quota labels and reading metadata", () => {
+    const antigravity = ProviderInstanceId.make("antigravity");
+    const weekly = {
+      id: "gemini-7d",
+      kind: "weekly",
+      label: "Gemini · Weekly",
+      usedPercent: 17,
+    } as const;
+    const session = {
+      id: "gemini-5h",
+      kind: "session",
+      label: "Gemini · Five hour",
+      usedPercent: 0,
+    } as const;
     const readAt = "2026-11-26T15:25:45.000Z";
     const source: UsageLimitSourceSnapshot = {
       id: UsageLimitSourceId.make("quota"),
@@ -189,14 +201,15 @@ describe("resolveThreadHttpQuotas", () => {
         {
           id: "agy",
           label: "Antigravity",
-          providerInstanceId: instanceId,
+          providerInstanceId: antigravity,
           readAt,
-          windows: [window],
+          windows: [weekly, session],
         },
       ],
     };
-    expect(resolveThreadHttpQuotas(instanceId, [source]).map((quota) => quota.readAt)).toEqual([
-      readAt,
+    expect(resolveThreadHttpQuotas(antigravity, [source])).toEqual([
+      { key: '["quota","agy","gemini-5h"]', accountLabel: "Antigravity", readAt, window: session },
+      { key: '["quota","agy","gemini-7d"]', accountLabel: "Antigravity", readAt, window: weekly },
     ]);
   });
 });

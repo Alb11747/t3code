@@ -320,7 +320,7 @@ export function groupHttpQuotaWindows(windows: ReadonlyArray<ServerProviderUsage
     else groups.set(group, [row]);
   }
   for (const rows of groups.values()) {
-    rows.sort((left, right) => WINDOW_KIND_ORDER[left.kind] - WINDOW_KIND_ORDER[right.kind]);
+    rows.sort(compareUsageWindowKinds);
   }
   return [...groups];
 }
@@ -606,6 +606,13 @@ const WINDOW_KIND_ORDER: Record<ServerProviderUsageWindow["kind"], number> = {
   other: 3,
 };
 
+export function compareUsageWindowKinds(
+  left: Pick<ServerProviderUsageWindow, "kind">,
+  right: Pick<ServerProviderUsageWindow, "kind">,
+): number {
+  return WINDOW_KIND_ORDER[left.kind] - WINDOW_KIND_ORDER[right.kind];
+}
+
 export function collectLimitPools(
   accounts: readonly LimitAccount[],
   now: number,
@@ -619,7 +626,7 @@ export function collectLimitPools(
   return [...byDriver].map(([driver, members]) => {
     const orderWindow = members
       .flatMap((account) => account.limits.windows)
-      .sort((left, right) => WINDOW_KIND_ORDER[left.kind] - WINDOW_KIND_ORDER[right.kind])[0];
+      .sort(compareUsageWindowKinds)[0];
     const orderReset = (account: LimitAccount) => {
       const window = account.limits.windows.find(
         (window) => orderWindow && poolKey(driver, window) === poolKey(driver, orderWindow),
@@ -798,7 +805,7 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       resets,
     };
   });
-  return pools.sort((left, right) => WINDOW_KIND_ORDER[left.kind] - WINDOW_KIND_ORDER[right.kind]);
+  return pools.sort(compareUsageWindowKinds);
 }
 
 function limitsNotice(limits: ServerProviderUsageLimits): string | null {

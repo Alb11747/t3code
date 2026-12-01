@@ -9,6 +9,7 @@ import {
   collectLimitAccounts,
   collectLimitPools,
   collectProviderUsageLimits,
+  compareUsageWindowKinds,
   displayLimitWindows,
   hubRoutes,
   instanceHubs,
@@ -54,7 +55,7 @@ export function resolveThreadHttpQuotas(
     source.kind === "http"
       ? (source.quotaAccounts ?? []).flatMap((account) =>
           account.providerInstanceId === providerInstanceId
-            ? account.windows.map((window) => ({
+            ? account.windows.toSorted(compareUsageWindowKinds).map((window) => ({
                 key: JSON.stringify([source.id, account.id, window.id]),
                 accountLabel: account.label,
                 readAt: account.readAt,
