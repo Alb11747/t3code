@@ -275,9 +275,11 @@ describe("custom model settings", () => {
   });
 });
 
-describe("ClaudeSettings auto-compaction", () => {
-  it("keeps cache writes on cold compaction unless enabled", () => {
-    expect(decodeClaudeSettings({}).uncachedColdCompaction).toBe(false);
+describe("ClaudeSettings compatibility", () => {
+  it("ignores the retired cold-compaction option in saved settings", () => {
+    expect(
+      decodeClaudeSettings({ binaryPath: "/opt/claude", uncachedColdCompaction: true }),
+    ).toEqual(decodeClaudeSettings({ binaryPath: "/opt/claude" }));
   });
 });
 

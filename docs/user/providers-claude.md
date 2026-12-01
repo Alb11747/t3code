@@ -82,19 +82,6 @@ you can ask them in your project instructions to mark their thread this way when
 they end a turn waiting on you with a large context. An agent can also compact
 its own thread once its current turn ends and then continue it with a message.
 
-Compacting a thread after its prompt cache expired normally writes the whole old
-history back to the cache, even though the summary replaces it. Turn on **Skip
-cache writes on cold compaction** in the Claude provider settings to compact
-without prompt caching when the cache from the thread's last turn has expired,
-by the lifetime Claude reported for it, and Claude is no longer running for it.
-Your next message turns caching back on, which starts Claude once more. Other
-compactions are unchanged. This saves usage only if every gateway or proxy
-between Claude Code and Anthropic forwards requests without cache markers
-unchanged; some add their own. These compactions send
-`X-CPA-Prompt-Cache-Mode: explicit`, which a CLIProxyAPI build that honors the
-header uses to skip its own markers. If another thread kept the same history
-cached, that history costs ordinary input instead of a cheap cache read.
-
 ## Steering, usage limits, and tasks
 
 - **Steering**: Messages go to Claude's native queue by default and show as unread until Claude finishes the active tools and reads them. Select **Steer delivery → At tool boundary** in the provider settings to keep them editable in T3 Code until then. **Send now** makes Claude read the message immediately and may cancel active tool calls. If Claude drops an unread steer, it returns to the queue. If delivery is uncertain, T3 Code can show the text so you can decide whether to resend.

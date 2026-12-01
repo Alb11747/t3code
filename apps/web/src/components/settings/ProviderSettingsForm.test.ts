@@ -57,7 +57,6 @@ describe("ProviderSettingsForm helpers", () => {
       "idleCompaction",
       "steerDelivery",
       "launchArgs",
-      "uncachedColdCompaction",
     ]);
   });
 

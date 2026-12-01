@@ -183,9 +183,6 @@ const CUSTOM_MODEL_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({
     },
   ],
 });
-const UNCACHED_COLD_COMPACTION_SETTINGS = Schema.decodeSync(ClaudeSettings)({
-  uncachedColdCompaction: true,
-});
 const ALIAS_CUSTOM_MODEL_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({
   customModels: ["haiku", "sonnet"],
 });
@@ -29564,7 +29561,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     makeResultFrame,
     CLAUDE_TEST_MODEL_SELECTION,
     DEFAULT_CLAUDE_SETTINGS,
-    UNCACHED_COLD_COMPACTION_SETTINGS,
     WAKE_NATIVE_SESSION,
     wakeTaskStarted,
     wakeNotification,

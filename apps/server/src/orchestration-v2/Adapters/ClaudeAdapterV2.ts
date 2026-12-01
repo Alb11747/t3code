@@ -13,11 +13,6 @@ import {
   claudeQueryErrorFailure,
 } from "./ClaudeFailurePolicy.ts";
 import { clampToProviderRetryWindow, providerRetryWindowExpired } from "./ProviderRetryWindow.ts";
-import {
-  type ClaudePromptCaching,
-  claudeCompactionPromptCaching,
-  uncachedClaudeEnvironment,
-} from "./ClaudePromptCaching.ts";
 import { claudeThinkingRecoveryEnvironment } from "./ClaudeThinkingRecovery.ts";
 import { claudeGatewayQuotaFailure } from "./claudeGatewayQuota.ts";
 import {
@@ -15749,7 +15744,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
           nativeThreadId: string,
           queryPolicy: Effect.Success<ReturnType<typeof queryPolicyForTurn>>,
-          promptCaching: ClaudePromptCaching = "default",
         ) {
           const mcpSession = yield* mcpSessions.read(turnInput.threadId, adapterOptions.instanceId);
           // Claude Code defers its goal Stop hook only for its own background tasks, so a goal
@@ -15784,7 +15778,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               mcpOverrides,
               turnInput.runtimePolicy.workspace,
             ) +
-            (promptCaching === "disabled" ? ":prompt-caching-disabled" : "") +
             (turnInput.runtimePolicy.planUsageOnly ? ":plan-usage-only" : "") +
             (turnInput.recovery === "drop_thinking"
               ? `:drop-thinking:${turnInput.attemptId}`
@@ -16243,9 +16236,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               !isDelegatedAppThread(turnInput.appThread) && (yield* promptSuggestionsEnabled),
             ...(sdkSettings === undefined ? {} : { sdkSettings }),
             environment: claudeQueryEnvironment(
-              promptCaching === "disabled"
-                ? uncachedClaudeEnvironment(adapterOptions.environment)
-                : adapterOptions.environment,
+              adapterOptions.environment,
               turnInput.appThread,
               turnInput.appThread.lineage.relationshipToParent === "subagent"
                 ? yield* resolveSubagentPromptCacheTtl(turnInput.runtimePolicy.cwd)
@@ -16903,10 +16894,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         });
 
         const startTurn = Effect.fn("ClaudeAdapterV2.startTurn")(
-          function* (
-            turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
-            promptCaching: ClaudePromptCaching = "default",
-          ) {
+          function* (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) {
             modelCatalog = yield* loadModelCatalog;
             const startedAt = yield* DateTime.now;
             const nativeThreadId = yield* getNativeThreadId(turnInput.providerThread);
@@ -17062,12 +17050,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
                         Effect.provideService(Path.Path, path),
                       );
-            const querySession = yield* openQuery(
-              turnInput,
-              nativeThreadId,
-              queryPolicy,
-              promptCaching,
-            );
+            const querySession = yield* openQuery(turnInput, nativeThreadId, queryPolicy);
             yield* applySessionTitle(querySession.query, nativeThreadId, turnInput.appThread.title);
             const autoCompactWindow = yield* resolveAutoCompactWindow(
               querySession.settingsCwd,
@@ -17444,7 +17427,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               );
             }
           },
-          (effect, turnInput, _promptCaching?: ClaudePromptCaching) =>
+          (effect, turnInput) =>
             effect.pipe(
               Effect.scoped,
               Effect.onError(() =>
@@ -18134,21 +18117,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 detail: "Idle compaction skipped because the prompt cache expired.",
               });
             }
-            const nativeThreadId = turnInput.providerThread.nativeThreadRef?.nativeId ?? null;
-            const live = yield* Ref.get(queryContext);
-            const promptCaching =
-              turnInput.idleCompaction !== undefined
-                ? "default"
-                : claudeCompactionPromptCaching({
-                    uncachedColdCompaction: adapterOptions.settings.uncachedColdCompaction,
-                    hasLiveProcess: live !== null && live.nativeThreadId === nativeThreadId,
-                    promptCacheExpiresAt: turnInput.promptCacheExpiresAt,
-                    now,
-                  });
-            return yield* startTurn(
-              { ...turnInput, message: { ...turnInput.message, text: "/compact" } },
-              promptCaching,
-            );
+            return yield* startTurn({
+              ...turnInput,
+              message: { ...turnInput.message, text: "/compact" },
+            });
           }),
           steerTurn,
           backgroundSubagents,

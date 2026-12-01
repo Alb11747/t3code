@@ -2829,24 +2829,25 @@ export const layer: Layer.Layer<
       const deliverySession = carriesPendingContext
         ? makeDeliverySession(session, startWithHandoffs)
         : session;
-      // Lets adapters judge whether the provider's prompt cache has expired.
-      // Only the latest turn counts: any later request refreshed the cache.
-      const latestProviderTurn = projection.providerTurns
-        .filter((turn) => turn.providerThreadId === providerThread.id)
-        .reduce<(typeof projection.providerTurns)[number] | undefined>(
-          (latest, turn) => (latest === undefined || turn.ordinal > latest.ordinal ? turn : latest),
-          undefined,
-        );
-      const reportedCacheExpiry = latestProviderTurn?.tokenUsage?.promptCacheExpiresAt;
-      const promptCacheExpiresAt =
-        reportedCacheExpiry === undefined
-          ? undefined
-          : Option.getOrUndefined(DateTime.make(reportedCacheExpiry));
       // Fork: an account move's compaction runs warm-only, like an idle compaction, so the router
       // never serves it from a cold account.
       const warmOnlyCompaction =
         message.idleCompaction === "beforeCacheExpires" ||
         ThreadAccountRouting.isAccountMoveCompaction(message.id);
+      let promptCacheExpiresAt: DateTime.Utc | undefined;
+      if (warmOnlyCompaction) {
+        const latestProviderTurn = projection.providerTurns
+          .filter((turn) => turn.providerThreadId === providerThread.id)
+          .reduce<(typeof projection.providerTurns)[number] | undefined>(
+            (latest, turn) =>
+              latest === undefined || turn.ordinal > latest.ordinal ? turn : latest,
+            undefined,
+          );
+        const reportedCacheExpiry = latestProviderTurn?.tokenUsage?.promptCacheExpiresAt;
+        if (reportedCacheExpiry !== undefined) {
+          promptCacheExpiresAt = Option.getOrUndefined(DateTime.make(reportedCacheExpiry));
+        }
+      }
       // Fork: pins expire, so each turn re-applies the thread's chosen router account.
       const dropMismatchedThinking = yield* threadAccountRouting.prepareTurn({
         appThread: projection.thread,

@@ -91,7 +91,6 @@ interface CapturedTurn {
   readonly nativeThreadId?: string | null;
   readonly providerTurnOrdinal?: number;
   readonly nativeThreadHasTurns?: boolean;
-  readonly promptCacheExpiresAt?: DateTime.Utc;
 }
 
 function unimplemented(driver: ProviderDriverKind, detail: string) {
@@ -354,9 +353,6 @@ function makeTestAdapter(input: {
                   ...(turnInput.nativeThreadHasTurns === undefined
                     ? {}
                     : { nativeThreadHasTurns: turnInput.nativeThreadHasTurns }),
-                  ...(turnInput.promptCacheExpiresAt === undefined
-                    ? {}
-                    : { promptCacheExpiresAt: turnInput.promptCacheExpiresAt }),
                 },
               ]);
               const providerTurnId = ProviderTurnId.make(
@@ -1951,9 +1947,6 @@ describe("orchestration v2 provider switching", () => {
             capturedTurns,
             failResumeOnce,
             nativeThreadGeneration: generation,
-            tokenUsageByRunOrdinal: {
-              2: { usedTokens: 1_000, promptCacheExpiresAt: "2026-08-29T01:00:00.000Z" },
-            },
           }),
         ]);
         yield* Effect.gen(function* () {
@@ -2041,12 +2034,6 @@ describe("orchestration v2 provider switching", () => {
           assert.isFalse(turns[1]?.nativeThreadHasTurns);
           assert.equal(turns[2]?.nativeThreadId, turns[1]?.nativeThreadId);
           assert.isTrue(turns[2]?.nativeThreadHasTurns);
-          // Adapters see the cache expiry the latest earlier turn reported.
-          assert.isUndefined(turns[1]?.promptCacheExpiresAt);
-          assert.deepEqual(
-            turns[2]?.promptCacheExpiresAt,
-            DateTime.makeUnsafe("2026-08-29T01:00:00.000Z"),
-          );
 
           const projection = yield* orchestrator.getThreadProjection(threadId);
           const run2 = projection.runs[1]!;

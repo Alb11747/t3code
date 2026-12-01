@@ -1034,15 +1034,6 @@ export const ClaudeSettings = makeProviderSettingsSchema(
       }),
     ),
     autoCompactLimits: AutoCompactLimits,
-    uncachedColdCompaction: Schema.Boolean.pipe(
-      Schema.withDecodingDefault(Effect.succeed(false)),
-      Schema.annotateKey({
-        title: "Skip cache writes on cold compaction",
-        description:
-          "Once a thread's prompt cache has expired, compact it without prompt caching, so the history the summary replaces isn't cached again. Saves usage only if any gateway or proxy forwards uncached requests unchanged.",
-        providerSettingsForm: { control: "switch", clearWhenEmpty: "omit" },
-      }),
-    ),
     steerDelivery: Schema.Literals(["upstream", "toolBoundary"]).pipe(
       Schema.withDecodingDefault(Effect.succeed("upstream" as const)),
       Schema.annotateKey({
@@ -1089,7 +1080,6 @@ export const ClaudeSettings = makeProviderSettingsSchema(
       "idleCompaction",
       "steerDelivery",
       "launchArgs",
-      "uncachedColdCompaction",
     ],
   },
 );

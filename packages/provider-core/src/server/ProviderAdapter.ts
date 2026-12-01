@@ -625,8 +625,8 @@ export interface ProviderAdapterV2TurnInput {
   /** Idle time before the incoming message. Null denotes no earlier turn. */
   readonly threadIdleBeforeMessageMs?: number | null;
   /**
-   * When the prompt cache of this provider thread's latest turn expires, as
-   * reported in that turn's token usage; omitted when unknown.
+   * The reported prompt cache expiry of the latest provider turn, used as the
+   * deadline for warm-only compaction; omitted when unknown.
    */
   readonly promptCacheExpiresAt?: DateTime.Utc;
   readonly idleCompaction?: true;

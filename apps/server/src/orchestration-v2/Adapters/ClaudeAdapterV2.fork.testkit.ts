@@ -153,7 +153,6 @@ export interface ClaudeAdapterForkSuiteInput<HarnessError, CaptureError> {
   }) => SDKMessage;
   readonly CLAUDE_TEST_MODEL_SELECTION: ModelSelection;
   readonly DEFAULT_CLAUDE_SETTINGS: ClaudeSettings;
-  readonly UNCACHED_COLD_COMPACTION_SETTINGS: ClaudeSettings;
   readonly WAKE_NATIVE_SESSION: string;
   readonly wakeTaskStarted: SDKMessage;
   readonly wakeNotification: SDKMessage;
@@ -178,7 +177,6 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
     makeResultFrame,
     CLAUDE_TEST_MODEL_SELECTION,
     DEFAULT_CLAUDE_SETTINGS,
-    UNCACHED_COLD_COMPACTION_SETTINGS,
     WAKE_NATIVE_SESSION,
     wakeTaskStarted,
     wakeNotification,
@@ -1942,20 +1940,20 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       ),
   );
 
-  describe("cold compaction prompt caching", () => {
+  describe("compaction", () => {
     const compactInput = (
       harness: {
         readonly threadId: ThreadId;
         readonly providerThread: OrchestrationV2ProviderThread;
       },
       now: DateTime.Utc,
-      promptCacheExpiresAt: DateTime.Utc | undefined,
+      promptCacheExpiresAt?: DateTime.Utc,
     ) =>
       makeClaudeTestTurnInput({
         threadId: harness.threadId,
         providerThread: harness.providerThread,
         now,
-        attemptId: RunAttemptId.make("attempt-cold-compact"),
+        attemptId: RunAttemptId.make("attempt-compact"),
         text: "/compact",
         attachments: [],
         providerTurnOrdinal: 2,
@@ -1963,80 +1961,9 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         ...(promptCacheExpiresAt === undefined ? {} : { promptCacheExpiresAt }),
       });
 
-    it.effect.each([
-      { compactResult: "completed", isError: false },
-      { compactResult: "failed", isError: true },
-    ])(
-      "compacts a thread with an expired cache uncached, then caches the next turn ($compactResult compaction)",
-      ({ isError }) =>
-        Effect.gen(function* () {
-          const harness = yield* makeWakeHarnessWithOptions({
-            settings: UNCACHED_COLD_COMPACTION_SETTINGS,
-            environment: {
-              CLAUDE_CONFIG_DIR: "/claude-home",
-              ANTHROPIC_CUSTOM_HEADERS: "X-Team: blue",
-            },
-            freshQueueOnReopen: true,
-          });
-          const now = yield* DateTime.now;
-          yield* harness.runtime.compactThread!(compactInput(harness, now, now));
-          const compactOptions = harness.getOpenedOptions();
-          assert.equal(compactOptions?.env?.DISABLE_PROMPT_CACHING, "1");
-          assert.equal(compactOptions?.env?.CLAUDE_CONFIG_DIR, "/claude-home");
-          // Asks CLIProxyAPI not to add its own markers, keeping the user's headers.
-          assert.equal(
-            compactOptions?.env?.ANTHROPIC_CUSTOM_HEADERS,
-            "X-Team: blue\nX-CPA-Prompt-Cache-Mode: explicit",
-          );
-          yield* Queue.offer(
-            harness.sdkMessages,
-            makeResultFrame({
-              uuid: "00000000-0000-4000-8000-000000000901",
-              result: isError ? "Compaction failed." : "Compacted conversation.",
-              isError,
-            }),
-          );
-          yield* Queue.take(harness.terminalReceipts);
-
-          // The queued message opens a new process with normal caching.
-          yield* harness.runtime.startTurn(
-            makeClaudeTestTurnInput({
-              threadId: harness.threadId,
-              providerThread: harness.providerThread,
-              now,
-              attemptId: RunAttemptId.make("attempt-after-cold-compact"),
-              text: "Continue",
-              attachments: [],
-              providerTurnOrdinal: 3,
-              nativeThreadHasTurns: true,
-              promptCacheExpiresAt: DateTime.subtractDuration(now, Duration.hours(1)),
-            }),
-          );
-          const nextOptions = harness.getOpenedOptions();
-          assert.notStrictEqual(nextOptions, compactOptions);
-          assert.isUndefined(nextOptions?.env?.DISABLE_PROMPT_CACHING);
-          assert.equal(nextOptions?.env?.ANTHROPIC_CUSTOM_HEADERS, "X-Team: blue");
-          assert.equal(nextOptions?.env?.CLAUDE_CONFIG_DIR, "/claude-home");
-          assert.lengthOf(harness.processQueues, 2);
-          assert.lengthOf(harness.offeredMessages, 2);
-        }).pipe(
-          Effect.scoped,
-          Effect.provide(
-            Layer.mergeAll(
-              NodeServices.layer,
-              NodeCrypto.layer,
-              IdAllocator.layer,
-              McpProviderSessions.layer,
-            ),
-          ),
-        ),
-    );
-
-    it.effect("keeps a live process and its caching for a compaction", () =>
+    it.effect("keeps a live process with background work during compaction", () =>
       Effect.gen(function* () {
-        const harness = yield* makeWakeHarnessWithOptions({
-          settings: UNCACHED_COLD_COMPACTION_SETTINGS,
-        });
+        const harness = yield* makeWakeHarnessWithOptions();
         const now = yield* DateTime.now;
         yield* harness.runtime.startTurn(
           makeClaudeTestTurnInput({
@@ -2054,11 +1981,8 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         yield* Queue.take(harness.terminalReceipts);
         assert.isTrue(yield* harness.hasPendingBackgroundWork);
 
-        // Even when the cache has expired, the process that runs the
-        // background task stays, and so does its caching.
-        yield* harness.runtime.compactThread!(compactInput(harness, now, now));
+        yield* harness.runtime.compactThread!(compactInput(harness, now));
         assert.strictEqual(harness.getOpenedOptions(), liveOptions);
-        assert.isUndefined(liveOptions?.env?.DISABLE_PROMPT_CACHING);
         assert.deepEqual(harness.offeredMessages[1]?.message.content, "/compact");
         assert.isTrue(yield* harness.hasPendingBackgroundWork);
       }).pipe(
@@ -2081,7 +2005,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         let supportsIdleCompaction = false;
         const harness = yield* makeWakeHarnessWithOptions({
           settings: {
-            ...UNCACHED_COLD_COMPACTION_SETTINGS,
+            ...DEFAULT_CLAUDE_SETTINGS,
             launchArgs: `--settings '{"env":{"ANTHROPIC_BASE_URL":"https://gateway.example/api","ANTHROPIC_CUSTOM_HEADERS":"X-Team: blue"}}'`,
           },
           environment: { ANTHROPIC_CUSTOM_HEADERS: "X-Team: blue" },
@@ -2129,7 +2053,6 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
           idleCompaction: true,
         });
         const options = harness.getOpenedOptions();
-        assert.isUndefined(options?.env?.DISABLE_PROMPT_CACHING);
         assert.equal(
           options?.env?.ANTHROPIC_CUSTOM_HEADERS,
           `X-Team: blue\nX-T3-Idle-Compaction: ${DateTime.formatIso(expiresAt)}`,
@@ -2151,45 +2074,6 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         );
         assert.equal(harness.getOpenedOptions()?.env?.ANTHROPIC_CUSTOM_HEADERS, "X-Team: blue");
         assert.lengthOf(harness.processQueues, 2);
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          Layer.mergeAll(
-            NodeServices.layer,
-            NodeCrypto.layer,
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-          ),
-        ),
-      ),
-    );
-
-    it.effect.each([
-      { name: "setting off", settings: DEFAULT_CLAUDE_SETTINGS, expiresInMs: 0 },
-      {
-        name: "an unexpired cache",
-        settings: UNCACHED_COLD_COMPACTION_SETTINGS,
-        expiresInMs: 1,
-      },
-      {
-        name: "an unknown cache expiry",
-        settings: UNCACHED_COLD_COMPACTION_SETTINGS,
-        expiresInMs: undefined,
-      },
-    ])("keeps caching for a fresh-process compaction with $name", ({ settings, expiresInMs }) =>
-      Effect.gen(function* () {
-        const harness = yield* makeWakeHarnessWithOptions({ settings });
-        const now = yield* DateTime.now;
-        yield* harness.runtime.compactThread!(
-          compactInput(
-            harness,
-            now,
-            expiresInMs === undefined
-              ? undefined
-              : DateTime.add(now, { milliseconds: expiresInMs }),
-          ),
-        );
-        assert.isUndefined(harness.getOpenedOptions()?.env?.DISABLE_PROMPT_CACHING);
       }).pipe(
         Effect.scoped,
         Effect.provide(

@@ -117,7 +117,6 @@ const makeClaudeConfig = (overrides: Partial<ClaudeSettings>): ClaudeSettings =>
   launchArgs: "",
   autoCompactWindow: "",
   autoCompactLimits: {},
-  uncachedColdCompaction: false,
   steerDelivery: "upstream",
   questionMinWaitMinutes: 5,
   questionMaxWaitMinutes: 60,

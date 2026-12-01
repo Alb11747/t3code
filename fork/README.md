@@ -32,7 +32,7 @@ When a change touches one of those cache-reuse paths, check the relevant surface
 - **Process restarts and live option updates:** check `canApplyClaudeSelectionLive` (`alwaysThinkingEnabled`, clearing `effort`, `pinnedAlias`, `autoCompactLimit`), `CLAUDE_CODE_PROMPT_CACHE_TTL` / `subagentPromptCacheTtl`, and Codex `thread/resume`, `effort`, and `serviceTier` transitions; unnecessary restarts or option changes can force a cold fill.
 - **Account affinity, pins, and thinking drops:** keep `ThreadAccountRouting.ts` (`prepareTurn` pin renewal, `accountChoice`, `accountMoveDropsThinking`) and the `ThreadAccountService.ts` / `control/next` pre-send guard consistent; a missed pin renewal, stale router alias, or unguarded account switch rewrites the entire context on another account and drops earlier signed thinking blocks.
 - **Idle gaps, keep-warm holds, and question waits:** preserve `ClaudeKeepWarm.ts` (`X-T3-Keep-Warm: 1`, `CLAUDE_STREAM_IDLE_TIMEOUT_MS`, `routerHoldDeadline`, and stall actions) and `ClaudeQuestionWait.ts` (keeping `AskUserQuestion` waits under the reported cache TTL); letting a retry/stall watchdog abort a held request or waiting past cache expiry turns a cheap keep-warm read into a cold rewrite.
-- **Compaction and cold-context guards:** keep `IdleCompaction.ts` / `IdleCompactionService.ts` (`LEAD_MS`, reuse tiers, warm-only idle compaction, `compactBeforeCacheExpires`), `ClaudePromptCaching.ts` (`DISABLE_PROMPT_CACHING=1` and `X-CPA-Prompt-Cache-Mode: explicit` for uncached cold compaction), and the cold-Claude `contextPolicy` (`compact` vs `keep`) guard intact; compacting after expiry with caching enabled or letting queued/scheduled messages slip ahead of a prerequisite compaction wastes cache writes.
+- **Compaction and cold-context guards:** keep `IdleCompaction.ts` / `IdleCompactionService.ts` (`LEAD_MS`, reuse tiers, warm-only idle compaction, `compactBeforeCacheExpires`) and the cold-Claude `contextPolicy` (`compact` vs `keep`) guard intact so account moves use a warm compaction and queued or scheduled messages wait for prerequisite compaction.
 
 ## User-requested issues and pull requests
 
@@ -88,19 +88,19 @@ Ask first only for a decision that is the user's: paying for runners, raising th
 
 ## Layout
 
-| Path                                   | Purpose                                                       |
-| -------------------------------------- | ------------------------------------------------------------- |
-| `fork/CHANGES.md`                      | One line per feature: what, why, upstream issues and PRs.     |
-| `fork/scripts/sync-upstream.sh`        | Merges upstream; first reverts patches whose PR merged.       |
-| `fork/scripts/check-sync-request.sh`   | Blocks a fork push while a sync request is open.              |
-| `fork/scripts/t3-resolver/`            | Claims, prepares, publishes, or reports failed T3 requests.   |
-| `fork/T3-RESOLVER.md`                  | Trusted procedure for the webhook-started T3 Codex agent.     |
-| `.github/workflows/fork-sync.yml`      | When dispatched: sync, check, promote or review PR.           |
-| `.github/workflows/fork-checks.yml`    | Upstream's release checks on GitHub-hosted runners.           |
-| `.github/workflows/fork-release.yml`   | By hand or after a sync: check, build, publish a prerelease.  |
-| `.github/workflows/fork-android.yml`   | Build and sign a standalone fork Android APK.                 |
-| `.github/workflows/fork-pr-checks.yml` | Optional hosted checks, dispatched on demand.                 |
-| `fork/scripts/local-validation.cjs`    | Records local validation on the exact commit for release.     |
+| Path                                   | Purpose                                                      |
+| -------------------------------------- | ------------------------------------------------------------ |
+| `fork/CHANGES.md`                      | One line per feature: what, why, upstream issues and PRs.    |
+| `fork/scripts/sync-upstream.sh`        | Merges upstream; first reverts patches whose PR merged.      |
+| `fork/scripts/check-sync-request.sh`   | Blocks a fork push while a sync request is open.             |
+| `fork/scripts/t3-resolver/`            | Claims, prepares, publishes, or reports failed T3 requests.  |
+| `fork/T3-RESOLVER.md`                  | Trusted procedure for the webhook-started T3 Codex agent.    |
+| `.github/workflows/fork-sync.yml`      | When dispatched: sync, check, promote or review PR.          |
+| `.github/workflows/fork-checks.yml`    | Upstream's release checks on GitHub-hosted runners.          |
+| `.github/workflows/fork-release.yml`   | By hand or after a sync: check, build, publish a prerelease. |
+| `.github/workflows/fork-android.yml`   | Build and sign a standalone fork Android APK.                |
+| `.github/workflows/fork-pr-checks.yml` | Optional hosted checks, dispatched on demand.                |
+| `fork/scripts/local-validation.cjs`    | Records local validation on the exact commit for release.    |
 
 Everything else is upstream code. Upstream's own workflows are disabled in the
 fork's GitHub settings (they need upstream's runners and credentials, or
