@@ -136,6 +136,9 @@ const CreditList = Schema.Struct({
 interface RouterHold {
   readonly kind?: "pin";
   readonly reason?: "short_cap";
+  readonly protectedReserve?: true;
+  readonly waitingForAccount?: true;
+  readonly usageHoldOverride?: true;
   readonly paced?: true;
   readonly session: string;
   readonly account: string | undefined;
@@ -155,6 +158,17 @@ const movesHeldOnPinChange = (version: string | undefined) => {
 
 const Control = Schema.Struct({
   idle_compaction: Schema.optional(Schema.Boolean),
+  usage_override: Schema.optional(Schema.Boolean),
+  keep_warm_releases: Schema.optional(
+    Schema.NullOr(
+      Schema.Array(
+        Schema.Struct({
+          session: Schema.String,
+          override: Schema.optional(Schema.Boolean),
+        }),
+      ),
+    ),
+  ),
   pin_renewal: Schema.optional(Schema.Boolean),
   pins: Schema.optional(
     Schema.NullOr(
@@ -943,10 +957,15 @@ export const makeCliproxyApi = Effect.gen(function* () {
     // Go writes RFC3339 with nanoseconds or offsets; clients compare ISO strings.
     const iso = (value: string | null | undefined) =>
       value ? Option.getOrNull(Option.map(DateTime.make(value), DateTime.formatIso)) : null;
-    const movesHeld = movesHeldOnPinChange(control.plugin?.version ?? undefined);
+    const version = control.plugin?.version;
+    const movesHeld = movesHeldOnPinChange(version);
+    const legacyPacedStall = /^0\.47\.[01](?:$|[-+])/.test(version ?? "");
+    const override = control.usage_override ? { usageHoldOverride: true as const } : {};
     const bare = (session: string) => session.replace(/^(claude|codex):/, "");
-    const stallPinned = new Set(
-      (control.pins ?? []).filter((pin) => pin.stall === true).map((pin) => bare(pin.session)),
+    const stallPinned = new Map(
+      (control.pins ?? [])
+        .filter((pin) => pin.stall === true)
+        .map((pin) => [bare(pin.session), pin.account]),
     );
     const holds = (control.held ?? []).flatMap((held): ReadonlyArray<RouterHold> => {
       const releaseAt = iso(held.release_at);
@@ -954,13 +973,21 @@ export const makeCliproxyApi = Effect.gen(function* () {
       const isPaced = held.reason === "worker_pace" || held.reason === "paced_session";
       const resetAt = (isPaced ? iso(held.paced_until) : null) ?? iso(held.reset_at);
       const paced = isPaced ? { paced: true as const } : {};
+      const policy =
+        held.reason === "short_cap"
+          ? { reason: "short_cap" as const }
+          : held.reason === "protected_reserve"
+            ? { protectedReserve: true as const }
+            : {};
       if (releaseAt === null) return [];
-      // A paced session (router 0.47.x) holds a warm thread to keep its cache, whatever its kind,
-      // so it shows as a keep-warm stall rather than a wait for the account. Without a known
-      // reset it keeps the pin path, which marks the reset unknown.
+      // Router 0.47.1 labeled a warm paced stall as a pin. Later versions distinguish cold
+      // waits, which the legacy keep-warm release cannot bypass.
       if (
         held.kind === "keep_warm" ||
-        (held.reason === "paced_session" && held.control !== "steer" && resetAt !== null)
+        (legacyPacedStall &&
+          held.reason === "paced_session" &&
+          held.control !== "steer" &&
+          resetAt !== null)
       ) {
         const since = iso(held.since);
         return resetAt === null
@@ -969,6 +996,8 @@ export const makeCliproxyApi = Effect.gen(function* () {
               {
                 session: held.session,
                 account: held.account,
+                ...policy,
+                ...override,
                 ...paced,
                 releaseAt,
                 resetAt,
@@ -980,7 +1009,8 @@ export const makeCliproxyApi = Effect.gen(function* () {
       }
       if (held.control === "steer" || (held.kind !== undefined && held.kind !== "pin")) return [];
       // Routers before 0.27.0 do not mark stall-steer holds, so only a listed stall pin counts.
-      if (!movesHeld && !stallPinned.has(bare(held.session))) return [];
+      const waitingAccount = stallPinned.get(bare(held.session));
+      if (!movesHeld && waitingAccount === undefined) return [];
       const quotaWaitSince =
         held.root_request === true &&
         resetAt !== null &&
@@ -990,10 +1020,15 @@ export const makeCliproxyApi = Effect.gen(function* () {
       return [
         {
           kind: "pin" as const,
-          ...(held.reason === "short_cap" ? { reason: "short_cap" as const } : {}),
+          ...policy,
+          ...override,
           ...paced,
+          ...(waitingAccount !== undefined &&
+          (held.account === undefined || waitingAccount === held.account)
+            ? { waitingForAccount: true as const }
+            : {}),
           session: held.session,
-          account: held.account,
+          account: held.account ?? waitingAccount,
           releaseAt,
           resetAt: resetAt ?? releaseAt,
           ...(quotaWaitSince === null ? {} : { quotaWaitSince }),
@@ -1032,6 +1067,41 @@ export const makeCliproxyApi = Effect.gen(function* () {
     sessions: ReadonlyArray<string>,
   ) {
     yield* management(config, "control/keep-warm", { sessions }, { method: "DELETE" });
+  });
+
+  const overrideUsageHold = Effect.fn("CliproxyApi.overrideUsageHold")(function* (
+    config: CliproxyHub,
+    session: string,
+    expiresAt: string | null,
+  ) {
+    const body = { sessions: [session] };
+    const control = yield* (
+      expiresAt === null
+        ? management(config, "control/keep-warm", body, { method: "DELETE" })
+        : management(config, "control/keep-warm", {
+            ...body,
+            override: true,
+            expires_at: expiresAt,
+          })
+    ).pipe(
+      Effect.flatMap(decodeControl),
+      Effect.catchTags({
+        SchemaError: () =>
+          Effect.fail(
+            new UsageLimitSourceError({
+              detail: "The hub returned an unexpected control response.",
+            }),
+          ),
+      }),
+    );
+    const active = control.keep_warm_releases?.some(
+      (entry) => entry.session === session && entry.override === true,
+    );
+    if (!control.usage_override || Boolean(active) !== (expiresAt !== null)) {
+      return yield* new UsageLimitSourceError({
+        detail: "The router did not confirm the usage hold override.",
+      });
+    }
   });
 
   /**
@@ -1290,6 +1360,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
     authFiles,
     keepWarmHolds,
     releaseKeepWarm,
+    overrideUsageHold,
     restoreKeepWarm,
     nextPickReset,
     nextPick,

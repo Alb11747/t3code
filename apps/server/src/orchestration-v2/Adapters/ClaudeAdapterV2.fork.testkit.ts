@@ -1480,7 +1480,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
     );
   });
 
-  it.effect("shows a released keep-warm hold again in later turns until its reset", () => {
+  it.effect("shows a timed usage override in later turns and reports its expiry", () => {
     const sessions: Array<ClaudeKeepWarm.ClaudeKeepWarmSession> = [];
     return Effect.gen(function* () {
       let nativeSessions = 0;
@@ -1520,10 +1520,15 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         resetAt: DateTime.formatIso(DateTime.add(now, { hours: 2 })),
         releaseAt: DateTime.formatIso(DateTime.add(now, { minutes: 59 })),
       };
+      const overrideUntil = DateTime.formatIso(DateTime.add(now, { seconds: 1 }));
+      const released = { ...hold, released: true, overrideUntil };
       yield* session.show(turn, hold);
       const running = (yield* Queue.take(harness.systemNoticeReceipts)).turnItem;
-      yield* session.show(turn, { ...hold, released: true });
-      yield* Queue.take(harness.systemNoticeReceipts);
+      yield* session.show(turn, released);
+      assert.deepInclude((yield* Queue.take(harness.systemNoticeReceipts)).turnItem, {
+        type: "system_notice",
+        message: `Usage hold overridden until ${overrideUntil}.`,
+      });
       yield* Queue.offer(
         harness.sdkMessages,
         makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000901", result: "" }),
@@ -1558,7 +1563,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       assert.notEqual(carried.id, running.id);
       assert.deepInclude(carried, {
         status: "completed",
-        keepWarm: { ...hold, released: true },
+        keepWarm: released,
       });
 
       // A fresh conversation in the thread never had the hold, so it offers no Stall again.
@@ -1586,13 +1591,23 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       yield* runTurn(reopened, resumed, 4);
       const again = yield* Queue.poll(harness.systemNoticeReceipts);
       assert.deepInclude(Option.getOrThrow(again).turnItem, {
-        keepWarm: { ...hold, released: true },
+        keepWarm: released,
       });
 
-      // Past the reset the release is over, and a later turn starts without it.
-      yield* TestClock.adjust("3 hours");
-      yield* runTurn(reopened, resumed, 5);
-      assert.equal(Queue.sizeUnsafe(harness.systemNoticeReceipts), 0);
+      yield* reopened.startTurn(turnInput(resumed, 5));
+      yield* Queue.take(harness.systemNoticeReceipts);
+      yield* TestClock.adjust("2 seconds");
+      const resumedSession = sessions.at(-1)!;
+      yield* resumedSession.show((yield* resumedSession.turn)!, null);
+      assert.deepInclude((yield* Queue.take(harness.systemNoticeReceipts)).turnItem, {
+        type: "system_notice",
+        message: `Usage hold override expired at ${overrideUntil}.`,
+      });
+      yield* Queue.offer(
+        harness.processQueues.at(-1)!,
+        makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000905", result: "" }),
+      );
+      yield* Queue.take(harness.terminalReceipts);
     }).pipe(
       Effect.provideService(ClaudeKeepWarm.ClaudeKeepWarm, {
         register: (session) => Effect.sync(() => void sessions.push(session)),

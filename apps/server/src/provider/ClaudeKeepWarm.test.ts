@@ -3,7 +3,10 @@ import { assert, it } from "@effect/vitest";
 import {
   ClaudeKeepWarmActionError,
   MessageId,
+  ProviderDriverKind,
+  ProviderInstanceId,
   ProviderTurnId,
+  RouterAccountAlias,
   RunId,
   SecretProviderId,
   ThreadId,
@@ -45,7 +48,13 @@ it("allows keep-warm holds without replacing an explicit stream idle timeout", (
 });
 
 function fixture(
-  control: { status: number; body: unknown; conflict?: boolean; failDelete?: boolean },
+  control: {
+    status: number;
+    body: unknown;
+    conflict?: boolean;
+    failDelete?: boolean;
+    usageOverride?: boolean;
+  },
   managementKey: SettingsSecretValue = "key",
 ) {
   const requests: Array<{ method: string; path: string; body: unknown }> = [];
@@ -61,12 +70,19 @@ function fixture(
       assert.equal(url.origin, "https://hub.test");
       assert.equal(request.headers.authorization, "Bearer key");
       const accounts = { files: [{ id: "a", auth_index: "7", provider: "claude", email: WARM }] };
+      const overrideResponse = control.usageOverride
+        ? {
+            usage_override: true,
+            keep_warm_releases:
+              body?.override === true ? [{ session: body.sessions[0], override: true }] : [],
+          }
+        : {};
       return HttpClientResponse.fromWeb(
         request,
         request.method === "DELETE" && control.failDelete
           ? Response.json({}, { status: 500 })
           : request.method !== "GET"
-            ? Response.json({}, { status: control.conflict ? 409 : 200 })
+            ? Response.json(overrideResponse, { status: control.conflict ? 409 : 200 })
             : path.endsWith("/auth-files")
               ? Response.json(accounts)
               : Response.json(control.body, { status: control.status }),
@@ -310,7 +326,10 @@ it.effect("shows a stall pin's hold as a pin hold, ahead of the session's keep-w
   }).pipe(Effect.provide(layer), Effect.scoped);
 });
 
-it.effect("shows a short-session cap hold on an unpinned thread as the cap, not its pin", () => {
+it.effect.each([
+  { reason: "short_cap", explanation: "short-session cap" },
+  { reason: "protected_reserve", explanation: "usage reserve" },
+] as const)("shows the router policy for a $reason hold", ({ reason, explanation }) => {
   const { layer } = fixture({
     status: 200,
     body: {
@@ -325,7 +344,7 @@ it.effect("shows a short-session cap hold on an unpinned thread as the cap, not 
           window: "5h",
           reset_at: "2026-11-03T15:00:00Z",
           kind: "pin",
-          reason: "short_cap",
+          reason,
           root_request: true,
         },
       ],
@@ -338,7 +357,7 @@ it.effect("shows a short-session cap hold on an unpinned thread as the cap, not 
     yield* TestClock.adjust("30 seconds");
     const shown = {
       kind: "pin",
-      reason: "short_cap",
+      ...(reason === "short_cap" ? { reason } : { protectedReserve: true as const }),
       account: WARM,
       releaseAt: "2026-11-03T13:05:00.000Z",
       resetAt: "2026-11-03T15:00:00.000Z",
@@ -346,7 +365,8 @@ it.effect("shows a short-session cap hold on an unpinned thread as the cap, not 
     } as const;
     assert.deepEqual(capped.shown, [shown]);
     const notice = ClaudeKeepWarm.describeKeepWarmHold(shown);
-    assert.include(notice, "short-session cap");
+    assert.include(notice, explanation);
+    assert.include(notice, shown.resetAt);
     assert.notInclude(notice, "set to wait");
   }).pipe(Effect.provide(layer), Effect.scoped);
 });
@@ -453,6 +473,8 @@ it.effect("trusts an older router's unmarked hold only where it lists a stall pi
     assert.deepEqual(pinned.shown, [
       {
         kind: "pin",
+        account: WARM,
+        waitingForAccount: true,
         releaseAt: "2026-11-03T13:40:00.000Z",
         resetAt: "2026-11-03T15:00:00.000Z",
         staysOnPinChange: true,
@@ -560,7 +582,11 @@ it.effect("runs keep-warm actions against the stalled turn", () => {
       path: "/v0/management/control/keep-warm",
       body: { sessions: ["root"], expires_at: hold.resetAt },
     });
-    assert.deepEqual(stalled.shown.at(-1), { ...hold, released: true });
+    assert.deepEqual(stalled.shown.at(-1), {
+      ...hold,
+      released: true,
+      overrideUntil: hold.resetAt,
+    });
 
     // A released turn takes only `restore`, which lets the proxy hold it again.
     const moved = yield* Effect.flip(actions.run({ threadId: stalledThread, action: "switch" }));
@@ -624,7 +650,10 @@ it.effect("runs keep-warm actions against the stalled turn", () => {
     assert.equal(refused.detail, "This conversation cannot switch accounts right now.");
     // A release the router refuses reopens the stall instead of leaving it marked released.
     yield* Effect.flip(actions.run({ threadId: stalledThread, action: "release" }));
-    assert.deepEqual(stalled.shown.slice(-2), [{ ...hold, released: true }, hold]);
+    assert.deepEqual(stalled.shown.slice(-2), [
+      { ...hold, released: true, overrideUntil: hold.resetAt },
+      hold,
+    ]);
   }).pipe(
     Effect.provide(
       Layer.merge(
@@ -646,6 +675,13 @@ it.effect.each([
   { action: "stop_waiting", set: { account: WARM, stall: false, stallResumesAt: hold.resetAt } },
   // What older clients' Back to normal sends; it means the same for a pin hold.
   { action: "release", set: { account: WARM, stall: false, stallResumesAt: hold.resetAt } },
+  {
+    action: "stop_waiting",
+    resetUnknown: true,
+    set: { account: WARM, stall: false, stallResumesAt: "1970-01-01T01:00:30.000Z" },
+  },
+  { action: "stop_waiting", noAlternative: true, error: "No other account is available" },
+  { action: "stop_waiting", fallbackPin: true, error: "The pin does not wait" },
   { action: "pause", paused: true },
   { action: "switch", error: "Choose the account to switch to" },
   { action: "compact", error: "a compaction would wait too" },
@@ -653,6 +689,8 @@ it.effect.each([
   // The cap holds the thread whether or not it waits for the account, so nothing is re-pinned.
   { action: "stop_waiting", shortCap: true, error: "short-session cap" },
   { action: "release", shortCap: true, error: "short-session cap" },
+  { action: "stop_waiting", reserve: true, error: "usage reserve" },
+  { action: "release", reserve: true, error: "usage reserve" },
   { action: "compact", shortCap: true, error: "short-session cap" },
   { action: "pause", shortCap: true, paused: true },
   // Pacing holds a thread that waits for the account; one that does not could already move.
@@ -662,8 +700,9 @@ it.effect.each([
     waits: true,
     set: { account: WARM, stall: false, stallResumesAt: hold.resetAt },
   },
-  { action: "stop_waiting", paced: true, error: "does not wait for it" },
-  { action: "release", paced: true, error: "does not wait for it" },
+  { action: "stop_waiting", paced: true, error: "The pin does not wait" },
+  { action: "release", paced: true, error: "The pin does not wait" },
+  { action: "release", paced: true, coldPacedSession: true, error: "The pin does not wait" },
   { action: "compact", paced: true, error: "ahead of its usage pace" },
   { action: "pause", paced: true, paused: true },
   {
@@ -676,14 +715,29 @@ it.effect.each([
   const { requests, layer } = fixture({
     status: 200,
     body: {
-      plugin: { version: "0.27.0" },
+      plugin: { version: "0.58.0" },
+      pins: [
+        {
+          session: "root",
+          account: "account-d35f1b129b54c235",
+          stall:
+            !("fallbackPin" in row || "reserve" in row || "shortCap" in row) &&
+            (!("paced" in row) || "waits" in row),
+        },
+      ],
       held: [
         {
           session: "root",
           account: "account-d35f1b129b54c235",
           kind: "pin",
           ...("shortCap" in row ? { reason: "short_cap" } : {}),
-          ...("paced" in row ? { reason: "worker_pace", paced_until: hold.resetAt } : {}),
+          ...("reserve" in row ? { reason: "protected_reserve" } : {}),
+          ...("paced" in row
+            ? {
+                reason: "coldPacedSession" in row ? "paced_session" : "worker_pace",
+                paced_until: hold.resetAt,
+              }
+            : {}),
           release_at: hold.releaseAt,
           ...("resetUnknown" in row ? {} : { reset_at: hold.resetAt }),
         },
@@ -691,6 +745,8 @@ it.effect.each([
     },
   });
   const sets: Array<unknown> = [];
+  const instanceId = ProviderInstanceId.make("claude");
+  const model = "claude-sonnet-5-5";
   return Effect.gen(function* () {
     const keepWarm = yield* ClaudeKeepWarm.ClaudeKeepWarm;
     const stalled = fakeSession("root", 1);
@@ -717,23 +773,121 @@ it.effect.each([
           getThreadRecords: () =>
             Effect.succeed({
               thread: {
-                accountChoice:
-                  "waits" in row
-                    ? {
-                        sourceId: UsageLimitSourceId.make("hub"),
-                        account: "account-d35f1b129b54c235",
-                        stall: true,
-                      }
-                    : null,
+                modelSelection: { instanceId, model },
               },
             } as never),
         }),
         Layer.succeed(ThreadAccountService.ThreadAccounts, {
           ...ThreadAccountService.ThreadAccounts.defaultValue(),
           set: (input) => Effect.sync(() => void sets.push(input)),
+          state: () =>
+            Effect.succeed({
+              instanceId,
+              sourceId: UsageLimitSourceId.make("hub"),
+              owner: null,
+              next: null,
+              steer: null,
+              accounts: [
+                {
+                  id: "spare",
+                  driver: ProviderDriverKind.make("claudeAgent"),
+                  routerAlias: RouterAccountAlias.make("account-0000000000000001"),
+                  email: "spare@example.com",
+                  usageLimits: {
+                    checkedAt: hold.releaseAt,
+                    windows: [
+                      {
+                        id: "5h",
+                        kind: "session",
+                        label: "5h",
+                        usedPercent: "noAlternative" in row ? 100 : 25,
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
         }),
       ),
     ),
+    Effect.scoped,
+  );
+});
+
+it.effect.each([
+  { reason: "protected_reserve", kind: "pin" },
+  { reason: "short_cap", kind: "pin" },
+  { reason: "worker_pace", kind: "pin" },
+  { reason: "paced_session", kind: "keep_warm" },
+  { reason: undefined, kind: "pin" },
+  { reason: undefined, kind: "keep_warm" },
+  {
+    reason: "protected_reserve",
+    kind: "pin",
+    timing: { forMinutes: 7 },
+    expiry: "1970-01-01T00:07:30.000Z",
+  },
+  { reason: "short_cap", kind: "pin", timing: { untilReset: true }, expiry: hold.resetAt },
+] as const)("overrides and restores a $kind hold ($reason) without changing its pin", (row) => {
+  const control = {
+    status: 200,
+    usageOverride: true,
+    body: {
+      usage_override: true,
+      plugin: { version: "0.59.0" },
+      pins: [{ session: "root", account: "account-d35f1b129b54c235", stall: true }],
+      held: [
+        {
+          session: "root",
+          account: "account-d35f1b129b54c235",
+          kind: row.kind,
+          reason: row.reason,
+          release_at: hold.releaseAt,
+          reset_at: hold.resetAt,
+        },
+      ],
+    },
+  };
+  const { requests, layer } = fixture(control);
+  return Effect.gen(function* () {
+    const keepWarm = yield* ClaudeKeepWarm.ClaudeKeepWarm;
+    const stalled = fakeSession("root", 1);
+    const stalledThread = ThreadId.make(`${threadId}-1`);
+    yield* keepWarm.register(stalled.session);
+    yield* TestClock.adjust("30 seconds");
+    const actions = yield* ClaudeKeepWarmActions.make;
+    if (row.reason === "protected_reserve") {
+      const refused = yield* Effect.flip(
+        actions.run({ threadId: stalledThread, action: "stop_waiting" }),
+      );
+      assert.include(refused.detail, "usage reserve");
+    }
+    yield* actions.run({
+      threadId: stalledThread,
+      action: "release",
+      ...("timing" in row ? row.timing : {}),
+    });
+    const expiry = "expiry" in row ? row.expiry : "1970-01-01T00:30:30.000Z";
+    assert.deepInclude(stalled.shown.at(-1), { released: true, overrideUntil: expiry });
+    yield* actions.run({ threadId: stalledThread, action: "restore" });
+    assert.deepEqual(
+      requests.filter((request) => request.method !== "GET"),
+      [
+        {
+          method: "POST",
+          path: "/v0/management/control/keep-warm",
+          body: { sessions: ["root"], override: true, expires_at: expiry },
+        },
+        {
+          method: "DELETE",
+          path: "/v0/management/control/keep-warm",
+          body: { sessions: ["root"] },
+        },
+      ],
+    );
+    assert.isNull(yield* keepWarm.find(stalledThread));
+  }).pipe(
+    Effect.provide(Layer.merge(layer, Layer.mock(Orchestrator.OrchestratorV2)({}))),
     Effect.scoped,
   );
 });

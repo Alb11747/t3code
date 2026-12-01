@@ -99,13 +99,13 @@ const layer = (held: boolean, released: Array<[string, string | null]>) =>
     ),
   );
 
-it.effect("releases a held thread through the keep-warm actions", () => {
+it.effect("passes the requested release duration through the keep-warm actions", () => {
   const released: Array<[string, string | null]> = [];
   return Effect.gen(function* () {
-    const result = yield* call({ threadId, action: "release" });
+    const result = yield* call({ threadId, action: "release", forMinutes: 17 });
     expect(result.isError).not.toBe(true);
     expect(result.structuredContent).toEqual({ threadId, action: "release" });
-    expect(released).toEqual([["native-session", hold.resetAt]]);
+    expect(released).toEqual([["native-session", "1970-01-01T00:17:00.000Z"]]);
   }).pipe(Effect.provide(layer(true, released)));
 });
 

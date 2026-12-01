@@ -22,9 +22,15 @@ const pinHold = {
 
 describe("keepWarmStallBannerItem", () => {
   it("says a pin hold waits for the thread's chosen account", () => {
-    const item = bannerItem(pinHold);
+    const item = bannerItem({ ...pinHold, waitingForAccount: true });
     expect(item.title).toBe("Waiting for work@example.com");
     expect(item.description).toContain("This thread is set to wait for work@example.com");
+  });
+
+  it("names a reserve hold even when the pin allows fallback", () => {
+    const item = bannerItem({ ...pinHold, protectedReserve: true });
+    expect(item.description).toContain("protecting the usage reserve on work@example.com");
+    expect(item.description).not.toContain("set to wait");
   });
 
   // The router holds any shorter thread on a capped account, so no pin is implied.

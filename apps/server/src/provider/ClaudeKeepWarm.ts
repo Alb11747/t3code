@@ -120,6 +120,11 @@ export class ClaudeKeepWarm extends Context.Reference<{
   } | null>;
   /** Makes the next poll read the router again, after a change the hold may not survive. */
   readonly forget: Effect.Effect<void>;
+  /** Overrides a hold on the router that reported it. Null removes that override. */
+  readonly overrideUsageHold?: (
+    session: string,
+    expiresAt: string | null,
+  ) => Effect.Effect<void, UsageLimitSourceError>;
   /** Whether the actual inference endpoint advertises warm-only idle compaction. */
   readonly supportsIdleCompaction?: (baseUrl: string) => Effect.Effect<boolean>;
   /**
@@ -166,10 +171,13 @@ export const make = Effect.gen(function* () {
   // The router names accounts by alias only; emails come from the hub's account list. Keyed per
   // hub, since two hubs sharing a management key give different accounts the same alias.
   const accountNames = new Map<string, string>();
+  const overridden = new Map<string, { readonly url: string; readonly expiresAt: string }>();
   const nameKey = (config: { readonly url: string }, alias: string) => `${config.url}\n${alias}`;
   let cached: {
     readonly at: number;
-    readonly holds: ReadonlyArray<{ readonly session: string } & ClaudeKeepWarmHold>;
+    readonly holds: ReadonlyArray<
+      { readonly session: string; readonly hubUrl: string } & ClaudeKeepWarmHold
+    >;
   } | null = null;
 
   const sources = settingsService.getSettings.pipe(
@@ -230,6 +238,7 @@ export const make = Effect.gen(function* () {
     }
     return holds.map(({ account, ...hold }) => ({
       ...hold,
+      hubUrl: config.url,
       ...(account === undefined
         ? {}
         : { account: accountNames.get(nameKey(config, account)) ?? account }),
@@ -239,6 +248,9 @@ export const make = Effect.gen(function* () {
   // Shared by every running Claude turn: at most one control read per source per interval.
   const readHolds = Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
+    for (const [session, override] of overridden) {
+      if (Date.parse(override.expiresAt) <= now) overridden.delete(session);
+    }
     if (cached !== null && now - cached.at < READ_TTL_MS) return cached.holds;
     const holds = yield* Effect.forEach(
       yield* sources,
@@ -276,7 +288,7 @@ export const make = Effect.gen(function* () {
               left.releaseAt.localeCompare(right.releaseAt),
           )[0];
         if (held === undefined) return session.show(turn, null);
-        const { session: _session, ...hold } = held;
+        const { session: _session, hubUrl: _hubUrl, ...hold } = held;
         return session.show(turn, hold);
       },
       { discard: true },
@@ -303,6 +315,29 @@ export const make = Effect.gen(function* () {
       }
     }
     return null;
+  });
+
+  const overrideUsageHold = Effect.fn("ClaudeKeepWarm.overrideUsageHold")(function* (
+    session: string,
+    expiresAt: string | null,
+  ) {
+    const urls =
+      expiresAt === null
+        ? [overridden.get(session)?.url]
+        : (yield* readHolds)
+            .filter((hold) => hold.session === session && hold.usageHoldOverride)
+            .map((hold) => hold.hubUrl);
+    const matching = (yield* sources).filter((config) => urls.includes(config.url));
+    const [config] = matching;
+    if (matching.length !== 1 || config === undefined) {
+      return yield* new UsageLimitSourceError({
+        detail: "Could not identify the quota router for this usage hold.",
+      });
+    }
+    yield* api.overrideUsageHold(config, session, expiresAt);
+    if (expiresAt === null) overridden.delete(session);
+    else overridden.set(session, { url: config.url, expiresAt });
+    cached = null;
   });
 
   // The session's account is unknown here, so each hub records the release.
@@ -418,6 +453,7 @@ export const make = Effect.gen(function* () {
     find,
     forget,
     release,
+    overrideUsageHold,
     supportsIdleCompaction,
     endpointReachable,
     readCacheExpiry,
@@ -436,19 +472,28 @@ function formatWait(ms: number): string {
   return minutes === 0 ? `${hours}h` : `${hours}h ${minutes}m`;
 }
 
-// Timeline text stays true while the hold lasts; the banner shows its times.
 export function describeKeepWarmHold(hold: ClaudeKeepWarmHold): string {
+  const account = hold.account ?? "the chosen account";
+  const timing = hold.resetUnknown
+    ? `The router checks again at ${hold.releaseAt}.`
+    : `The usage window resets at ${hold.resetAt}.`;
+  if (hold.protectedReserve) {
+    return `The router is holding requests on ${account} to protect its usage reserve. ${timing}`;
+  }
   if (hold.reason === "short_cap") {
-    return `${hold.account ?? "This account"} reached its short-session cap, which keeps the rest of its 5-hour limit for long-running threads. Waiting until the cap allows this thread again.`;
+    return `${hold.account ?? "This account"} reached its short-session cap, which keeps the rest of its 5-hour limit for long-running threads. ${timing}`;
   }
   // The account has quota left; the router spreads it over the window, whatever the thread's pin.
   if (hold.paced) {
     return hold.kind === "pin"
-      ? `${hold.account ?? "This account"} is ahead of its usage pace, so this thread waits until it is back on pace.`
-      : `${hold.account ?? "This account"} is ahead of its usage pace. Holding requests until it is back on pace, sending one before the prompt cache expires.`;
+      ? `${hold.account ?? "This account"} is ahead of its usage pace. Expected back on pace at ${hold.resetAt}.`
+      : `${hold.account ?? "This account"} is ahead of its usage pace. Holding requests to keep the prompt cache warm until it is expected back on pace at ${hold.resetAt}.`;
   }
   if (hold.kind === "pin") {
-    return `Waiting for ${hold.account ?? "the chosen account"} to reset (this thread is set to wait for it).`;
+    const why = hold.waitingForAccount
+      ? `This thread is set to wait for ${account} when it runs out.`
+      : `The router is holding requests on ${account}.`;
+    return `${why} ${timing}`;
   }
   return hold.window === "7d"
     ? "Claude is nearly out of its weekly limit. Holding requests about once an hour to keep the prompt cache warm until the limit resets."
@@ -461,6 +506,8 @@ export function describeKeepWarmHoldEnd(
   nowMs: number,
 ): string {
   const waited = formatWait(nowMs - startedAtMs);
+  if (hold.protectedReserve)
+    return `Waited ${waited} on ${hold.account ?? "the account"}'s usage reserve.`;
   if (hold.reason === "short_cap")
     return `Waited ${waited} for ${hold.account ?? "the account"}'s short-session cap.`;
   if (hold.paced) return `Paced for ${waited} on ${hold.account ?? "the account"}.`;

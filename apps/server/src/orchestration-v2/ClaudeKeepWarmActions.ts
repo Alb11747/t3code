@@ -1,17 +1,39 @@
 import {
   ClaudeKeepWarmActionError,
   CommandId,
+  DEFAULT_CLAUDE_HOLD_OVERRIDE_MINUTES,
   IDLE_COMPACTION_TEXT,
   MessageId,
-  threadAccountChoiceStalls,
+  hasHoldAccountAlternative,
   type ClaudeKeepWarmActionInput,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import * as ClaudeKeepWarm from "../provider/ClaudeKeepWarm.ts";
 import * as ThreadAccountService from "../usage/ThreadAccountService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+
+const HOUR_MS = 60 * 60 * 1_000;
+
+const releaseExpiry = Effect.fn("ClaudeKeepWarmActions.releaseExpiry")(function* (
+  input: ClaudeKeepWarmActionInput,
+  hold: NonNullable<ClaudeKeepWarm.ClaudeKeepWarmTurn["hold"]>,
+) {
+  const now = yield* Clock.currentTimeMillis;
+  if (input.untilReset || (!hold.usageHoldOverride && input.forMinutes === undefined)) {
+    if (hold.resetUnknown || !(Date.parse(hold.resetAt) > now)) {
+      return yield* new ClaudeKeepWarmActionError({
+        threadId: input.threadId,
+        detail: "The router has no upcoming reset time for this hold.",
+      });
+    }
+    return hold.resetAt;
+  }
+  const minutes = input.forMinutes ?? DEFAULT_CLAUDE_HOLD_OVERRIDE_MINUTES;
+  return DateTime.formatIso(DateTime.makeUnsafe(now + minutes * 60_000));
+});
 
 /**
  * Fork: the composer actions for a turn the quota router holds, to keep Claude's cache warm,
@@ -26,8 +48,55 @@ export const make = Effect.gen(function* () {
     const { threadId } = input;
     const failWith = (cause: { readonly message: string }) =>
       new ClaudeKeepWarmActionError({ threadId, detail: cause.message });
+    const timed = input.forMinutes !== undefined || input.untilReset === true;
+    if (
+      (timed && input.action !== "release") ||
+      (input.forMinutes !== undefined && input.untilReset)
+    ) {
+      return yield* failWith({ message: "Use either forMinutes or untilReset on release." });
+    }
     const stalled = yield* keepWarm.find(threadId);
-    if (stalled?.turn.hold.kind === "pin") return yield* runPinHold(input, stalled, failWith);
+    if (
+      stalled?.turn.hold.usageHoldOverride &&
+      (input.action === "release" || input.action === "restore")
+    ) {
+      const { session, turn } = stalled;
+      const restoring = input.action === "restore";
+      if (!keepWarm.overrideUsageHold) {
+        return yield* new ClaudeKeepWarmActionError({
+          threadId,
+          detail: "The router's usage hold override is unavailable.",
+        });
+      }
+      if ((turn.hold.released === true) !== restoring) {
+        return yield* new ClaudeKeepWarmActionError({
+          threadId,
+          detail: restoring
+            ? "This usage hold has no active override."
+            : "This usage hold is already overridden.",
+        });
+      }
+      if (restoring) {
+        yield* keepWarm.overrideUsageHold(turn.session, null).pipe(Effect.mapError(failWith));
+        yield* session.restore(turn);
+        return;
+      }
+      const overrideUntil = yield* releaseExpiry(input, turn.hold);
+      // Mark before the request can wake and finish the turn.
+      yield* session.show(turn, { ...turn.hold, released: true, overrideUntil });
+      yield* keepWarm.overrideUsageHold(turn.session, overrideUntil).pipe(
+        Effect.tapError(() =>
+          session.restore(turn).pipe(Effect.andThen(session.show(turn, turn.hold))),
+        ),
+        Effect.mapError(failWith),
+      );
+      return;
+    }
+    if (stalled?.turn.hold.kind === "pin" && stalled.turn.hold.released !== true) {
+      if (timed)
+        return yield* failWith({ message: "This router cannot override this usage hold." });
+      return yield* runPinHold(input, stalled, failWith);
+    }
     if (input.action === "stop_waiting") {
       return yield* new ClaudeKeepWarmActionError({
         threadId,
@@ -49,17 +118,19 @@ export const make = Effect.gen(function* () {
     }
     const { session, turn } = stalled;
     switch (input.action) {
-      case "release":
+      case "release": {
+        const until = yield* releaseExpiry(input, turn.hold);
         // Marked first: the released request's response can end the notice before the router
         // answers, and an ended notice can no longer take the mark.
-        yield* session.show(turn, { ...turn.hold, released: true });
-        yield* keepWarm.release(turn.session, turn.hold.resetAt).pipe(
+        yield* session.show(turn, { ...turn.hold, released: true, overrideUntil: until });
+        yield* keepWarm.release(turn.session, until).pipe(
           Effect.tapError(() =>
             session.restore(turn).pipe(Effect.andThen(session.show(turn, turn.hold))),
           ),
           Effect.mapError(failWith),
         );
         return;
+      }
       case "switch":
         yield* keepWarm
           .release(turn.session, turn.hold.resetAt, true)
@@ -136,44 +207,48 @@ export const make = Effect.gen(function* () {
     switch (input.action) {
       case "release":
       case "stop_waiting": {
+        if (turn.hold.protectedReserve) {
+          return yield* refuse(
+            `The router's usage reserve is holding ${heldAccount}. This router cannot run this held request now. Choose another account or pause until reset.`,
+          );
+        }
         if (capped) {
           return yield* refuse(
             `${heldAccount} reached its short-session cap, which holds this thread whether or not it waits for the account. Switch accounts or pause until it resets instead.`,
           );
         }
-        const stored =
-          turn.hold.account === undefined || turn.hold.paced
-            ? yield* orchestrator.getThreadRecords(threadId, []).pipe(
-                Effect.map((records) => records.thread.accountChoice ?? null),
-                Effect.mapError(failWith),
-              )
-            : null;
-        // Pacing holds a thread that waits for the account until it is back on pace; without the
-        // wait the router would already have moved a cold request to an account on pace.
-        if (
-          turn.hold.paced &&
-          !(stored !== null && threadAccountChoiceStalls(stored, yield* Clock.currentTimeMillis))
-        ) {
+        if (!turn.hold.waitingForAccount) {
           return yield* refuse(
-            `${heldAccount} is ahead of its usage pace, and this thread does not wait for it, so stopping cannot help. Switch accounts or pause until it is back on pace instead.`,
+            `The pin does not wait for ${heldAccount}. Choose another account or pause until the hold ends.`,
           );
         }
-        // Keeps the held account, so the thread still prefers it; for a pin T3 did not set, T3
-        // now stores that account as its own thread's choice.
-        const account =
-          turn.hold.account ??
-          (stored ? (yield* threadAccounts.describeChoice(stored)).account : undefined);
+        const account = turn.hold.account;
         if (account === undefined) {
           return yield* refuse("The router did not say which account this thread waits for.");
         }
-        // Only until the hold's reset: the thread then waits for its account again. A hold whose
-        // reset the router does not know stops waiting for good.
+        const { thread } = yield* orchestrator
+          .getThreadRecords(threadId, [])
+          .pipe(Effect.mapError(failWith));
+        const modelSelection = thread.modelSelection;
+        const state = yield* threadAccounts
+          .state({ threadId, modelSelection })
+          .pipe(Effect.mapError(failWith));
+        const now = yield* Clock.currentTimeMillis;
+        if (state?.owner || !hasHoldAccountAlternative(state, account, modelSelection.model, now)) {
+          return yield* refuse(
+            "No other account is available for automatic fallback. Choose another account or pause until reset.",
+          );
+        }
+        // Restore the wait after the reset, or after an hour when the router has no reset time.
+        const stallResumesAt = turn.hold.resetUnknown
+          ? DateTime.formatIso(DateTime.makeUnsafe(now + HOUR_MS))
+          : turn.hold.resetAt;
         yield* threadAccounts
           .set({
             threadId,
             account,
             stall: false,
-            ...(turn.hold.resetUnknown === true ? {} : { stallResumesAt: turn.hold.resetAt }),
+            stallResumesAt,
           })
           .pipe(
             // The agent's dropThinking confirmation has no place here; the picker asks for it.
@@ -192,9 +267,7 @@ export const make = Effect.gen(function* () {
       case "pause":
         if (turn.hold.resetUnknown === true) {
           return yield* refuse(
-            capped
-              ? "The router does not know when this account resets. You can switch accounts."
-              : "The router does not know when this account resets. Switch accounts or stop waiting instead.",
+            "The router does not know when this account resets. You can switch accounts.",
           );
         }
         yield* session.pause(turn, turn.hold).pipe(Effect.mapError(failWith));
@@ -205,7 +278,7 @@ export const make = Effect.gen(function* () {
         );
       case "restore":
         return yield* refuse(
-          capped || turn.hold.paced
+          capped || turn.hold.paced || turn.hold.protectedReserve
             ? "This thread's hold was not released."
             : "This thread waits for its chosen account; it was not released.",
         );
@@ -213,9 +286,11 @@ export const make = Effect.gen(function* () {
         return yield* refuse(
           capped
             ? `${heldAccount} reached its short-session cap, so a compaction would wait too. Switch accounts or pause until it resets instead.`
-            : turn.hold.paced
-              ? `${heldAccount} is ahead of its usage pace, so a compaction would wait too. Switch accounts or pause until it is back on pace instead.`
-              : "This thread waits for its chosen account, which is out, so a compaction would wait too. Switch accounts or stop waiting instead.",
+            : turn.hold.protectedReserve
+              ? "The router's usage reserve would hold a compaction too. Choose another account or pause until reset."
+              : turn.hold.paced
+                ? `${heldAccount} is ahead of its usage pace, so a compaction would wait too. Switch accounts or pause until it is back on pace instead.`
+                : "This thread waits for its chosen account, which is out, so a compaction would wait too. Switch accounts or stop waiting instead.",
         );
     }
   });

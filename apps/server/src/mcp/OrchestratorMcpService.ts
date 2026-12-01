@@ -1052,6 +1052,9 @@ function threadStall(
     return {
       accountHold: {
         ...(hold.reason === undefined ? {} : { reason: hold.reason }),
+        ...(hold.protectedReserve ? { protectedReserve: true as const } : {}),
+        ...(hold.waitingForAccount ? { waitingForAccount: true as const } : {}),
+        ...(hold.usageHoldOverride ? { usageHoldOverride: true as const } : {}),
         ...(hold.paced ? { aheadOfPace: true as const } : {}),
         ...(hold.account === undefined ? {} : { account: hold.account }),
         resetAt: hold.resetUnknown ? null : hold.resetAt,
@@ -1062,6 +1065,9 @@ function threadStall(
   return {
     stalled: {
       kind: "keep_warm",
+      ...(hold.reason === undefined ? {} : { reason: hold.reason }),
+      ...(hold.protectedReserve ? { protectedReserve: true as const } : {}),
+      ...(hold.usageHoldOverride ? { usageHoldOverride: true as const } : {}),
       ...(hold.paced ? { aheadOfPace: true as const } : {}),
       resetAt: hold.resetAt,
       releaseAt: hold.releaseAt,

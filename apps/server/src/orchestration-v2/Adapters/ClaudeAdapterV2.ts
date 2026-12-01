@@ -6819,7 +6819,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
     nowMs: number,
   ) => {
     for (const [id, released] of releasedKeepWarmByConversation) {
-      if (Date.parse(released.resetAt) <= nowMs) releasedKeepWarmByConversation.delete(id);
+      if (Date.parse(released.overrideUntil ?? released.resetAt) <= nowMs) {
+        releasedKeepWarmByConversation.delete(id);
+      }
     }
     releasedKeepWarmByConversation.set(nativeThreadId, hold);
   };
@@ -10881,11 +10883,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const message =
             status === "running"
               ? ClaudeKeepWarm.describeKeepWarmHold(notice.hold)
-              : ClaudeKeepWarm.describeKeepWarmHoldEnd(
-                  notice.hold,
-                  DateTime.toEpochMillis(notice.startedAt),
-                  DateTime.toEpochMillis(completedAt),
-                );
+              : notice.hold.overrideUntil
+                ? notice.hold.released
+                  ? `Usage hold overridden until ${notice.hold.overrideUntil}.`
+                  : Date.parse(notice.hold.overrideUntil) <= DateTime.toEpochMillis(now)
+                    ? `Usage hold override expired at ${notice.hold.overrideUntil}.`
+                    : `Usage hold restored at ${DateTime.formatIso(now)}.`
+                : ClaudeKeepWarm.describeKeepWarmHoldEnd(
+                    notice.hold,
+                    DateTime.toEpochMillis(notice.startedAt),
+                    DateTime.toEpochMillis(completedAt),
+                  );
           yield* emitProviderEvent({
             type: "turn_item.updated",
             driver: CLAUDE_PROVIDER,
@@ -10943,7 +10951,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const hold = releasedKeepWarmByConversation.get(context.nativeThreadId);
           if (hold === undefined || context.keepWarm !== undefined) return;
           const now = yield* DateTime.now;
-          if (Date.parse(hold.resetAt) <= DateTime.toEpochMillis(now)) {
+          if (Date.parse(hold.overrideUntil ?? hold.resetAt) <= DateTime.toEpochMillis(now)) {
             releasedKeepWarmByConversation.delete(context.nativeThreadId);
             return;
           }
@@ -10970,6 +10978,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const notice = state.notice;
           if (state.ended) return;
           const nowMs = yield* Clock.currentTimeMillis;
+          const released = state.released?.hold;
+          const expiresAt = released?.overrideUntil ?? released?.resetAt;
+          if (expiresAt !== undefined && Date.parse(expiresAt) <= nowMs) {
+            yield* clearKeepWarmRelease(context);
+          }
           // The control poll can see an empty list between the old pick and its retry.
           const retryGraceMs = ClaudeKeepWarm.QUOTA_PIN_HOLD_GRACE_MS;
           if (hold === null || hold.released) {
@@ -10980,14 +10993,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 nowMs + retryGraceMs,
               );
             }
-            if (notice === null) {
-              // A release ends with the reset; each poll passes here, so clients need no clock.
-              const until = state.released?.hold.resetAt;
-              if (until !== undefined && Date.parse(until) <= nowMs) {
-                yield* clearKeepWarmRelease(context);
-              }
-              return;
-            }
+            if (notice === null) return;
             state.notice = null;
             const ended = { ...notice, hold: hold ?? notice.hold };
             const completedAt = yield* emitKeepWarmNotice(context, ended, "completed");
@@ -11004,6 +11010,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             shown.resetAt === hold.resetAt &&
             shown.kind === hold.kind &&
             shown.reason === hold.reason &&
+            shown.protectedReserve === hold.protectedReserve &&
+            shown.waitingForAccount === hold.waitingForAccount &&
+            shown.usageHoldOverride === hold.usageHoldOverride &&
             shown.paced === hold.paced &&
             shown.window === hold.window &&
             shown.account === hold.account &&
@@ -11028,6 +11037,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               notice !== null &&
               notice.hold.kind === hold.kind &&
               notice.hold.reason === hold.reason &&
+              notice.hold.protectedReserve === hold.protectedReserve &&
               notice.hold.paced === hold.paced
                 ? notice.startedAt
                 : yield* DateTime.now,
@@ -11065,13 +11075,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               message:
                 hold.reason === "short_cap"
                   ? `Paused until ${hold.account ?? "the account"}'s 5-hour limit resets.`
-                  : hold.paced
-                    ? `Paused until ${hold.account ?? "the account"} is back on its usage pace.`
-                    : hold.kind === "pin"
-                      ? `Paused until ${hold.account ?? "the chosen account"} has quota again.`
-                      : hold.window === "7d"
-                        ? "Paused to keep Claude's prompt cache warm until its weekly limit resets."
-                        : "Paused to keep Claude's prompt cache warm until its 5-hour limit resets.",
+                  : hold.protectedReserve
+                    ? `Paused until the usage window resets for ${hold.account ?? "the account"}'s reserve.`
+                    : hold.paced
+                      ? `Paused until ${hold.account ?? "the account"} is back on its usage pace.`
+                      : hold.kind === "pin"
+                        ? `Paused until ${hold.account ?? "the chosen account"} has quota again.`
+                        : hold.window === "7d"
+                          ? "Paused to keep Claude's prompt cache warm until its weekly limit resets."
+                          : "Paused to keep Claude's prompt cache warm until its 5-hour limit resets.",
               retryable: true,
               resetAt: hold.resetAt,
             }),

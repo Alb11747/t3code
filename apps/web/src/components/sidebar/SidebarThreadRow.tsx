@@ -331,7 +331,11 @@ function SidebarThreadTooltip({
           ) : null
         }
       >
-        {thread.keepWarmHold?.kind === "pin" ? (
+        {thread.keepWarmHold?.protectedReserve ? (
+          <div className="text-warning-foreground">
+            <T>Held by the router’s usage reserve.</T>
+          </div>
+        ) : thread.keepWarmHold?.kind === "pin" ? (
           <div className="text-warning-foreground">
             {thread.keepWarmHold.reason === "short_cap"
               ? gt("Held while {account} is at its short-session cap.", {

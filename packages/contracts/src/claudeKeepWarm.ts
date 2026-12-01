@@ -1,19 +1,25 @@
 import * as Schema from "effect/Schema";
 
 import { IsoDateTime, ThreadId } from "./baseSchemas.ts";
+import type { ThreadAccountState } from "./threadAccount.ts";
 
 /**
- * A CLIProxyAPI quota router holding a Claude turn's requests: by default to keep a nearly
- * exhausted account's prompt cache warm, or (`kind: "pin"`) because the thread's pin waits for its
- * account when it runs out. Clients without `kind` read every hold as keep-warm.
+ * A CLIProxyAPI quota router holding a Claude turn's requests. Warm stalls refresh the
+ * prompt cache periodically. A `kind: "pin"` hold blocks the request until placement changes
+ * or the account admits it. The cause can be a waiting pin or a router policy.
  */
 export const ClaudeKeepWarmHold = Schema.Struct({
   kind: Schema.optionalKey(Schema.Literal("pin")),
   /**
-   * With `kind: "pin"`: the account reached its short-session cap, which the router enforces on
-   * pinned and unpinned threads alike, so stopping a pin's wait cannot end it.
+   * The account reached its short-session cap, which can hold pinned and unpinned threads.
    */
   reason: Schema.optionalKey(Schema.Literal("short_cap")),
+  /** Separate from the reason enum so older clients can still decode the hold. */
+  protectedReserve: Schema.optionalKey(Schema.Literal(true)),
+  /** The active router pin was configured to wait for this account. */
+  waitingForAccount: Schema.optionalKey(Schema.Literal(true)),
+  /** The router can bypass all usage policies without changing the account pin. */
+  usageHoldOverride: Schema.optionalKey(Schema.Literal(true)),
   /**
    * The router paces this thread because its account is ahead of its usage pace, not out of
    * quota; `resetAt` is then when the account is back on pace. A flag rather than a `reason`, so
@@ -42,8 +48,37 @@ export const ClaudeKeepWarmHold = Schema.Struct({
   account: Schema.optionalKey(Schema.String),
   /** Set on the ended notice of a hold the user released, while holds stay off (until `resetAt`). */
   released: Schema.optionalKey(Schema.Boolean),
+  /** Explicit expiration of a usage-policy override. Legacy warm releases expire at resetAt. */
+  overrideUntil: Schema.optionalKey(IsoDateTime),
 });
 export type ClaudeKeepWarmHold = typeof ClaudeKeepWarmHold.Type;
+
+/** The picker needs a known alternative. Actual admission remains the router's decision. */
+export function hasHoldAccountAlternative(
+  state: ThreadAccountState | undefined,
+  heldAccount: string | undefined,
+  model: string,
+  now: number,
+): boolean {
+  if (!heldAccount) return false;
+  return (
+    state?.accounts.some((account) => {
+      const windows = account.usageLimits.windows.filter(
+        (window) => window.modelIds === undefined || window.modelIds.includes(model),
+      );
+      return (
+        account.routerAlias !== heldAccount &&
+        account.email?.toLowerCase() !== heldAccount.toLowerCase() &&
+        (account.models === undefined || account.models.includes(model)) &&
+        (account.subscriptionEndsAt === undefined ||
+          Date.parse(account.subscriptionEndsAt) > now) &&
+        account.usageLimits.unavailable === undefined &&
+        windows.length > 0 &&
+        windows.every((window) => window.usedPercent < 99)
+      );
+    }) ?? false
+  );
+}
 
 /**
  * What MCP thread summaries report while a running thread's requests are held: the turn is
@@ -51,6 +86,9 @@ export type ClaudeKeepWarmHold = typeof ClaudeKeepWarmHold.Type;
  */
 export const OrchestratorMcpThreadStall = Schema.Struct({
   kind: Schema.Literal("keep_warm"),
+  reason: Schema.optional(Schema.Literal("short_cap")),
+  protectedReserve: Schema.optional(Schema.Literal(true)),
+  usageHoldOverride: Schema.optional(Schema.Literal(true)),
   /**
    * The account is ahead of its usage pace, not nearly out; `resetAt` is when it is back on pace.
    * Not `paced`, which thread summaries use for the thread's own pacing.
@@ -63,12 +101,14 @@ export const OrchestratorMcpThreadStall = Schema.Struct({
 });
 
 /**
- * What MCP thread summaries report while a running thread waits for the account its pin names, or
- * (`reason: "short_cap"`) for an account at its short-session cap: a sibling of `stalled`, so
- * linked environments on older versions still decode the summary.
+ * What MCP thread summaries report while a router blocks the current request, whether because
+ * of a waiting pin or a router policy. Older environments decode this separately from `stalled`.
  */
 export const OrchestratorMcpThreadAccountHold = Schema.Struct({
   reason: Schema.optional(Schema.Literal("short_cap")),
+  protectedReserve: Schema.optional(Schema.Literal(true)),
+  waitingForAccount: Schema.optional(Schema.Literal(true)),
+  usageHoldOverride: Schema.optional(Schema.Literal(true)),
   /**
    * The router holds the thread because its account is ahead of its usage pace; `resetAt` is
    * when it is back on pace. Not `paced`, which thread summaries use for the thread's own pacing.
@@ -85,8 +125,8 @@ export const OrchestratorMcpThreadAccountHold = Schema.Struct({
 /**
  * Keep-warm: `release` stops holding until the reset (`restore` undoes it), `switch` moves to
  * another account, `compact` compacts on the warm account and continues, `pause` ends the turn as
- * a usage limit. Pin hold: `stop_waiting` (or `release`, from older clients) keeps the account but
- * stops waiting for it until the hold's reset, when the thread waits again. Short-cap holds support `pause` and explicit account switches.
+ * a usage limit. A router advertising usage hold overrides accepts `release` and `restore`
+ * for every kind. On older routers `stop_waiting` enables fallback for a waiting pin.
  */
 export const ClaudeKeepWarmAction = Schema.Literals([
   "release",
@@ -98,9 +138,13 @@ export const ClaudeKeepWarmAction = Schema.Literals([
 ]);
 export type ClaudeKeepWarmAction = typeof ClaudeKeepWarmAction.Type;
 
+export const DEFAULT_CLAUDE_HOLD_OVERRIDE_MINUTES = 30;
+
 export const ClaudeKeepWarmActionInput = Schema.Struct({
   threadId: ThreadId,
   action: ClaudeKeepWarmAction,
+  forMinutes: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10080 }))),
+  untilReset: Schema.optional(Schema.Boolean),
 });
 export type ClaudeKeepWarmActionInput = typeof ClaudeKeepWarmActionInput.Type;
 

@@ -1,6 +1,7 @@
 import {
   ClaudeKeepWarmAction,
   ClaudeKeepWarmActionError,
+  ClaudeKeepWarmActionInput,
   OrchestratorMcpFailure,
   ThreadAccountError,
   ThreadId,
@@ -18,10 +19,9 @@ import * as ThreadAccountService from "../../../usage/ThreadAccountService.ts";
 /** Fork: the keep-warm stall banner's actions, for agents. */
 const ThreadStallActionTool = Tool.make("t3_thread_stall_action", {
   description:
-    'Act on a thread whose `stalled.kind` is `keep_warm` (t3_thread_list/read): its Claude turn runs about one step per hour until `resetAt` to keep its prompt cache warm. Waiting is free. `release`: run at full speed on the nearly exhausted account until `resetAt`, which may hit the limit; `restore` undoes it. `switch`: move to another account, which rewrites the full context cache once (about one uncached prompt); `account` picks it (email or alias). Switching a conversation bound to its account drops its earlier thinking: pass `dropThinking: true` to switch anyway, and say in your reply that its earlier thinking was dropped. `compact`: stop, compact on the warm account, continue; best for a long conversation that must go on now. `pause`: end the turn as a usage limit that resumes at `resetAt`. To snooze instead, use t3_thread_organize. With `accountHold` instead, the thread waits for its account: `switch` with `account` moves the held request now (automatic: t3_thread_configure `account: null`), `stop_waiting` keeps the account but falls back now, until `resetAt` (then it waits again), `pause` as above. `accountHold.reason` `short_cap` means the account reached its short-session cap, which holds the thread whether or not it waits for that account: `stop_waiting` cannot help, so `switch` with `account` or `pause`. `aheadOfPace: true` (on `stalled` or `accountHold`) means the account still has quota but is ahead of its usage pace, so the router holds the thread until `resetAt`, when it is back on pace. If the thread\'s own summary has `paced`, t3_thread_configure `paced: "off"` lets it run; otherwise the router paces every worker thread on that account, so `switch` with `account` or `pause` (`stop_waiting` helps only a thread that waits for that account).',
+    "Act on a Claude turn held by the quota router. Read stalled or accountHold in t3_thread_list/read. protectedReserve indicates the router's reserve, reason short_cap indicates a short-session cap, aheadOfPace indicates pacing (resetAt is when the account is back on pace), and waitingForAccount indicates a pin set to wait for the chosen account. If usageHoldOverride is true, release runs now without changing the pin. The default is 30 minutes. Pass forMinutes (1–10080) or untilReset: true to choose the expiry. It may hit the provider's limit. Use restore to end the override early. Older routers support release and restore for warm stalls, with a default expiry at resetAt. For an older accountHold, stop_waiting temporarily allows fallback for an actual waiting pin with another account available. A cold reserve or cap hold requires an available alternative or pause. Switch with account (email or alias) moves the conversation and rewrites its cache. For an account-bound conversation pass dropThinking: true only with confirmation, and report that earlier thinking was dropped. Compact is available for ordinary warm stalls. Pause ends the turn as a usage limit with the known reset. To snooze instead, use t3_thread_organize.",
   parameters: Schema.Struct({
-    threadId: ThreadId,
-    action: ClaudeKeepWarmAction,
+    ...ClaudeKeepWarmActionInput.fields,
     account: Schema.optional(TrimmedNonEmptyString),
     dropThinking: Schema.optional(Schema.Boolean),
   }),

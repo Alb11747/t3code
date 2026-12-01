@@ -16,7 +16,12 @@ const make = Effect.gen(function* () {
       (input) =>
         Effect.gen(function* () {
           yield* readCaller();
-          if (input.action === "switch" && input.account !== undefined) {
+          if (
+            input.action === "switch" &&
+            input.account !== undefined &&
+            input.forMinutes === undefined &&
+            input.untilReset !== true
+          ) {
             // A keep-warm hold's turn stops and continues there; a pin hold's request just moves.
             yield* threadAccounts.set({
               threadId: input.threadId,
@@ -24,7 +29,7 @@ const make = Effect.gen(function* () {
               ...(input.dropThinking === undefined ? {} : { dropThinking: input.dropThinking }),
             });
           } else {
-            yield* keepWarmActions.run({ threadId: input.threadId, action: input.action });
+            yield* keepWarmActions.run(input);
           }
           return { threadId: input.threadId, action: input.action };
         }),
