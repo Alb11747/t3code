@@ -211,6 +211,65 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
     const [wake] = wakes;
     assert.include(wake!.text, "protect its usage reserve");
     assert.include(wake!.text, resetAt);
+    const firstWakeRun = parent.runs.find((row) => row.userMessageId === wake!.id)!;
+    assert.equal(firstWakeRun.status, "queued");
+
+    const reopened = {
+      ...hold,
+      id: EventId.make("event:delegated-usage-hold:reopened"),
+      payload: { ...hold.payload, id: TurnItemId.make("item:delegated-usage-hold:reopened") },
+    };
+    yield* eventSink.write({
+      events: [
+        {
+          ...hold,
+          id: EventId.make("event:delegated-usage-hold:cleared"),
+          payload: { ...hold.payload, status: "completed", completedAt: now },
+        },
+        reopened,
+      ],
+    });
+    yield* reactor.handle(reopened);
+    yield* reactor.handle(reopened);
+    const parentAfterReopen = yield* orchestrator.getThreadProjection(parentThreadId);
+    const wakesAfterReopen = heldWakes(parentAfterReopen, run.delegatedTaskId!);
+    assert.lengthOf(wakesAfterReopen, 2);
+    const reopenedWake = wakesAfterReopen.find((row) => row.id !== wake!.id)!;
+    const reopenedWakeRun = parentAfterReopen.runs.find(
+      (row) => row.userMessageId === reopenedWake.id,
+    )!;
+    assert.equal(reopenedWakeRun.status, "queued");
+
+    const endedSequence = yield* eventSink.latestSequence();
+    const ownerRun = parent.runs.find((row) => row.status === "running")!;
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("event:delegated-usage-hold:owner-ended"),
+          type: "run.updated",
+          threadId: parentThreadId,
+          runId: ownerRun.id,
+          occurredAt: now,
+          payload: { ...ownerRun, status: "completed", completedAt: now },
+        },
+      ],
+    });
+    const firstWakeOutcome = yield* eventSink
+      .stream({
+        afterSequence: endedSequence,
+        eventType: "run.updated",
+      })
+      .pipe(
+        Stream.filter(
+          (stored) =>
+            stored.event.type === "run.updated" && stored.event.payload.id === firstWakeRun.id,
+        ),
+        Stream.runHead,
+      );
+    const firstWakeEvent = Option.getOrThrow(firstWakeOutcome).event;
+    assert.isTrue(
+      firstWakeEvent.type === "run.updated" && firstWakeEvent.payload.status === "cancelled",
+    );
   }).pipe(
     Effect.provide(DelegatedTaskHoldReactor.layer.pipe(Layer.provide(ProjectionStore.layer))),
   );

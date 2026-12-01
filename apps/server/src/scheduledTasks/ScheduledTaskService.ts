@@ -1589,6 +1589,7 @@ export const layer = Layer.effect(
                     THEN ${runError} ELSE last_run_error END`
             }
         WHERE task_id = ${task.id}
+          AND updated_at = ${task.updatedAt}
           AND next_run_at IS ${task.nextRunAt}
           AND last_run_at IS ${task.lastRunAt}
         RETURNING task_id

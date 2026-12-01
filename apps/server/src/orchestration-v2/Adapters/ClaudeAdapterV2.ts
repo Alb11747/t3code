@@ -10964,6 +10964,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           return completedAt;
         });
 
+        const allocateKeepWarmNoticeId = (context: ActiveClaudeTurnContext) =>
+          random.uuidV4().pipe(Effect.map((id) => `keep-warm:${context.providerTurnId}:${id}`));
+
         // Re-emits a released hold's ended notice without its mark.
         const clearKeepWarmRelease = Effect.fnUntraced(function* (
           context: ActiveClaudeTurnContext,
@@ -10975,8 +10978,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           releasedKeepWarmByConversation.delete(context.nativeThreadId);
           if (rollback) {
             if (released.previousHold === undefined) return;
-            const { nativeItemId, startedAt, previousHold: hold } = released;
-            context.keepWarm.notice = { nativeItemId, startedAt, hold };
+            const { startedAt, previousHold: hold } = released;
+            context.keepWarm.notice = {
+              nativeItemId: yield* allocateKeepWarmNoticeId(context),
+              startedAt,
+              hold,
+            };
             const deadline = ClaudeKeepWarm.routerHoldDeadline(
               hold,
               DateTime.toEpochMillis(context.startedAt),
@@ -11083,8 +11090,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           releasedKeepWarmByConversation.delete(context.nativeThreadId);
           // A hold of another kind or reason is a new wait, so its duration starts again.
           state.notice = {
-            nativeItemId:
-              notice?.nativeItemId ?? `keep-warm:${context.providerTurnId}:${hold.releaseAt}`,
+            nativeItemId: notice?.nativeItemId ?? (yield* allocateKeepWarmNoticeId(context)),
             startedAt:
               notice !== null &&
               notice.hold.kind === hold.kind &&

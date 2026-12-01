@@ -15809,7 +15809,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
 
   // At its hold limit the router returns a 503 that Claude retries; T3 called it a server error
   // between the hold notices (2026-11-30).
-  it.effect("names a retry of a request the router held as part of the hold", () =>
+  it.effect("opens a new notice when the router holds a retried request again", () =>
     Effect.gen(function* () {
       const keepWarm = yield* ClaudeKeepWarm.ClaudeKeepWarm;
       const sessions: ClaudeKeepWarm.ClaudeKeepWarmSession[] = [];
@@ -15834,13 +15834,33 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const turn = yield* session.turn;
       assert.isNotNull(turn);
       const releaseAt = DateTime.formatIso(DateTime.add(now, { minutes: 5 }));
-      yield* session.show(turn!, {
-        kind: "pin",
-        paced: true,
+      const hold = {
+        kind: "pin" as const,
+        paced: true as const,
         quotaWaitSince: DateTime.formatIso(now),
         releaseAt,
         resetAt: DateTime.formatIso(DateTime.add(now, { hours: 14 })),
-      });
+      };
+      const notices = () =>
+        harness.events.flatMap((event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "system_notice" &&
+          event.turnItem.keepWarm !== undefined
+            ? [event.turnItem]
+            : [],
+        );
+      yield* session.show(turn!, hold);
+      const updated = { ...hold, account: "paced-account" };
+      yield* session.show(turn!, updated);
+      yield* session.show(turn!, null);
+      yield* session.show(turn!, updated);
+      yield* harness.until(() => notices().length === 4);
+      const [initial, refresh, cleared, reopened] = notices();
+      assert.equal(refresh?.id, initial?.id);
+      assert.equal(cleared?.id, initial?.id);
+      assert.equal(cleared?.status, "completed");
+      assert.equal(reopened?.status, "running");
+      assert.notEqual(reopened?.id, initial?.id);
       yield* offerApiRetry(harness, "00000000-0000-4000-8000-000000000231");
       const retry = harness.events.flatMap((event) =>
         event.type === "turn_item.updated" &&

@@ -80,6 +80,7 @@ const harness = Effect.gen(function* () {
   const models = yield* Ref.make<ReadonlyArray<ModelSelection | undefined>>([]);
   const sends = yield* Ref.make<ReadonlyArray<string>>([]);
   const runDueWork = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+  const beforeQueueRead = yield* Ref.make<Effect.Effect<void>>(Effect.void);
   const heldOccurrence = yield* Ref.make<{
     readonly run: OrchestrationV2Run;
     readonly message: OrchestrationV2ConversationMessage;
@@ -117,7 +118,9 @@ const harness = Effect.gen(function* () {
         }),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           getThreadRecords: () =>
-            Ref.get(heldOccurrence).pipe(
+            Ref.getAndSet(beforeQueueRead, Effect.void).pipe(
+              Effect.flatten,
+              Effect.andThen(Ref.get(heldOccurrence)),
               Effect.map(
                 (held) =>
                   ({
@@ -170,7 +173,18 @@ const harness = Effect.gen(function* () {
       ),
     ),
   );
-  return { launches, models, sends, next, seen, during, runDueWork, heldOccurrence, layer };
+  return {
+    launches,
+    models,
+    sends,
+    next,
+    seen,
+    during,
+    runDueWork,
+    heldOccurrence,
+    beforeQueueRead,
+    layer,
+  };
 });
 
 const run = <A, E>(
@@ -218,38 +232,69 @@ it.effect("a skipping script records its check and state and moves the next run"
   ),
 );
 
-it.effect("checks a recurring task while its previous occurrence is held", () =>
-  run((service, test) =>
-    Effect.gen(function* () {
-      const { task } = yield* service.upsert(
-        yield* decodeInput({ ...input, threadId: "thread-bound" }),
-      );
-      const messageId = MessageId.make("message:held-occurrence");
-      yield* Ref.set(test.heldOccurrence, {
-        run: {
-          id: RunId.make("run:held-occurrence"),
-          status: "queued",
-          queueHeld: true,
-          userMessageId: messageId,
-        } as OrchestrationV2Run,
-        message: { id: messageId, scheduledTaskId: task.id } as OrchestrationV2ConversationMessage,
-      });
-      const nextRunAt = NOW + 3 * 3_600_000;
-      yield* Ref.set(
-        test.next,
-        evaluation({ stateJson: '{"checked":true}', nextRunAtMs: nextRunAt }),
-      );
-      yield* TestClock.adjust("1 hour");
-      yield* Effect.flatten(Ref.get(test.runDueWork));
-      expect(yield* Ref.get(test.seen)).toHaveLength(1);
-      expect(yield* Ref.get(test.sends)).toEqual([]);
-      expect((yield* service.list()).tasks[0]).toMatchObject({
-        lastRunError: expect.stringContaining("held in the thread queue"),
-        nextRunAt: DateTime.formatIso(DateTime.makeUnsafe(nextRunAt)),
-        script: { state: '{"checked":true}', lastCheck: { outcome: "run" } },
-      });
-    }),
-  ),
+it.effect.each(["unchanged", "edited during lookup"] as const)(
+  "checks a recurring task while its previous occurrence is held (%s)",
+  (revision) =>
+    run((service, test) =>
+      Effect.gen(function* () {
+        const { task } = yield* service.upsert(
+          yield* decodeInput({ ...input, threadId: "thread-bound" }),
+        );
+        const messageId = MessageId.make("message:held-occurrence");
+        yield* Ref.set(test.heldOccurrence, {
+          run: {
+            id: RunId.make("run:held-occurrence"),
+            status: "queued",
+            queueHeld: true,
+            userMessageId: messageId,
+          } as OrchestrationV2Run,
+          message: {
+            id: messageId,
+            scheduledTaskId: task.id,
+          } as OrchestrationV2ConversationMessage,
+        });
+        const nextRunAt = NOW + 3 * 3_600_000;
+        yield* Ref.set(
+          test.next,
+          evaluation({ stateJson: '{"checked":true}', nextRunAtMs: nextRunAt }),
+        );
+        if (revision === "edited during lookup") {
+          yield* Ref.set(
+            test.beforeQueueRead,
+            Effect.gen(function* () {
+              yield* TestClock.adjust("1 millis");
+              const saved = yield* service.upsert(
+                yield* decodeInput({
+                  ...input,
+                  id: task.id,
+                  threadId: "thread-bound",
+                  script: "return false;",
+                }),
+              );
+              expect(saved.task.nextRunAt).toBe(task.nextRunAt);
+            }).pipe(Effect.orDie),
+          );
+        }
+        yield* TestClock.adjust("1 hour");
+        yield* Effect.flatten(Ref.get(test.runDueWork));
+        expect(yield* Ref.get(test.seen)).toHaveLength(1);
+        expect(yield* Ref.get(test.sends)).toEqual([]);
+        const stored = (yield* service.list()).tasks[0];
+        if (revision === "edited during lookup") {
+          expect(stored).toMatchObject({
+            nextRunAt: task.nextRunAt,
+            lastRunError: null,
+            script: { source: "return false;" },
+          });
+          return;
+        }
+        expect(stored).toMatchObject({
+          lastRunError: expect.stringContaining("held in the thread queue"),
+          nextRunAt: DateTime.formatIso(DateTime.makeUnsafe(nextRunAt)),
+          script: { state: '{"checked":true}', lastCheck: { outcome: "run" } },
+        });
+      }),
+    ),
 );
 
 it.effect("a running script can replace the prompt and the next run time", () =>
