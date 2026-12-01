@@ -702,12 +702,18 @@ export interface ProjectionStoreV2Shape {
   /**
    * Fork: every thread whose id has a segment starting with this lowercase hex text, deleted,
    * archived and settled ones included. Scans thread rows; MCP short-id resolution filters
-   * the matches by each id's trailing segment, so this must not cap them.
+   * the matches by each id's trailing segment, so this must not cap them. The optional native
+   * UUID match uses the same snapshot and is marked separately from prefix candidates.
    */
   readonly findThreadIdsContaining: (
     hex: string,
+    nativeOwner?: { readonly threadId: ThreadId; readonly providerInstanceId: ProviderInstanceId },
   ) => Effect.Effect<
-    ReadonlyArray<{ readonly threadId: ThreadId; readonly deleted: boolean }>,
+    ReadonlyArray<{
+      readonly threadId: ThreadId;
+      readonly deleted: boolean;
+      readonly nativeMatch?: true;
+    }>,
     ProjectionStoreV2Error
   >;
   readonly hasProviderThread: (
@@ -10498,23 +10504,45 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return rows[0] === undefined ? null : ThreadId.make(rows[0].thread_id);
     }, Effect.mapError(shellSnapshotReadError));
 
-    const findThreadIdsContaining = Effect.fn("ProjectionStore.findThreadIdsContaining")(function* (
-      hex: string,
-    ) {
+    const findThreadIdsContaining: ProjectionStoreV2Shape["findThreadIdsContaining"] = Effect.fn(
+      "ProjectionStore.findThreadIdsContaining",
+    )(function* (hex, nativeOwner) {
       // Only hex reaches here, so the text has no LIKE wildcards to escape. A segment starts the
       // id or follows `:`, raw or URL-encoded once (`%3a`) or twice (`%253a`).
       if (!/^[0-9a-f-]+$/.test(hex)) return [];
-      const rows = yield* sql<{ readonly thread_id: string; readonly deleted: number }>`
-        SELECT thread_id, deleted_at IS NOT NULL AS deleted
+      const nativeMatch =
+        nativeOwner === undefined
+          ? sql``
+          : sql`
+          UNION ALL
+          SELECT t.thread_id, 0 AS deleted, 1 AS native_match
+          FROM orchestration_v2_projection_threads AS t
+          WHERE t.thread_id = ${nativeOwner.threadId} AND t.deleted_at IS NULL
+            AND EXISTS (
+              SELECT 1
+              FROM orchestration_v2_projection_provider_threads AS p
+              WHERE p.thread_id = t.thread_id
+                AND json_extract(p.payload_json, '$.providerInstanceId') = ${nativeOwner.providerInstanceId}
+                AND lower(json_extract(p.payload_json, '$.nativeThreadRef.nativeId')) = ${hex}
+            )
+        `;
+      const rows = yield* sql<{
+        readonly thread_id: string;
+        readonly deleted: number;
+        readonly native_match: number;
+      }>`
+        SELECT thread_id, deleted_at IS NOT NULL AS deleted, 0 AS native_match
         FROM orchestration_v2_projection_threads
         WHERE lower(thread_id) LIKE ${`${hex}%`}
           OR lower(thread_id) LIKE ${`%:${hex}%`}
           OR lower(thread_id) LIKE ${`%3a${hex}%`}
+        ${nativeMatch}
         ORDER BY thread_id
       `;
       return rows.map((row) => ({
         threadId: ThreadId.make(row.thread_id),
         deleted: row.deleted === 1,
+        ...(row.native_match === 1 ? { nativeMatch: true as const } : {}),
       }));
     }, Effect.mapError(shellSnapshotReadError));
 

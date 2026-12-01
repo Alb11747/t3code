@@ -30,6 +30,8 @@ const client: McpInvocationContext.McpInvocationScope = {
 
 const linksHint =
   "Thread ids belong to one environment: for a thread on a linked one, find it with `t3_environment_links` and pass its `environmentId` to a tool that takes one.";
+const discoveryHint =
+  "Use t3_thread_search or t3_thread_list to find the thread's current address.";
 
 const readBare = (
   existing: ReadonlyArray<OrchestrationV2ThreadShell | ThreadId>,
@@ -84,13 +86,13 @@ it.effect("tells a caller with linked environments that the thread may be on one
     expect(error.message).toContain("environmentId");
 
     const linksOff = yield* readBare([], { ...client, linkedEnvironments: false });
-    expect(linksOff.message).toBe("The thread was not found.");
+    expect(linksOff.message).toBe(`The thread was not found. ${discoveryHint}`);
     const peerLink = yield* readBare([], {
       ...client,
       linkedEnvironments: true,
       client: { ...claudeCode, linked: true },
     });
-    expect(peerLink.message).toBe("The thread was not found.");
+    expect(peerLink.message).toBe(`The thread was not found. ${discoveryHint}`);
 
     // A thread a fenced link started may not use this environment's links.
     const fencedThread = ThreadId.make("thread:started-by-fenced-link");
@@ -112,7 +114,7 @@ it.effect("tells a caller with linked environments that the thread may be on one
         },
       },
     );
-    expect(fenced.message).toBe("The thread was not found.");
+    expect(fenced.message).toBe(`The thread was not found. ${discoveryHint}`);
   }),
 );
 

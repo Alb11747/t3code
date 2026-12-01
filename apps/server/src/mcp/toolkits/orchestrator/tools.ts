@@ -82,7 +82,7 @@ const threadMetadataDependencies = [
 
 const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
   description:
-    "List providers, models, options, and runtime modes for `delegate_task`. Short list. `search` finds others. Any catalog model works. A family name like gpt-sol or claude-opus picks its newest model.",
+    "List providers, models, options, and runtime modes for `delegate_task`. In a thread, `parentThreadId` is your own T3 thread ID. `search` finds more models. Any catalog model works. A family name like gpt-sol or claude-opus picks its newest model.",
   parameters: OrchestratorMcpCapabilitiesInput,
   success: OrchestratorMcpCapabilitiesResult,
   failure: OrchestratorMcpFailure,
@@ -124,7 +124,7 @@ const ThreadDelegateTool = Tool.make("t3_thread_delegate", {
 
 const TaskStatusTool = Tool.make("task_status", {
   description:
-    "Read one delegated task you started. Do not call it on a running task before its completion wakes you. `workState`: working, waiting_for_children, result_available. A finished turn with live child work is not done. `summary`: final result. Reading it marks it delivered.",
+    "Read one delegated task you started by taskId or its child thread's address. Use the exact taskId if the child has several tasks. Do not call it on a running task before its completion wakes you. `workState`: working, waiting_for_children, result_available. A finished turn with live child work is not done. `summary`: final result. Reading it marks it delivered.",
   parameters: OrchestratorMcpTaskStatusInput,
   success: OrchestratorMcpDelegateTaskResult,
   failure: OrchestratorMcpFailure,
@@ -139,7 +139,7 @@ const TaskStatusTool = Tool.make("task_status", {
 
 const TaskCancelTool = Tool.make("task_cancel", {
   description:
-    "Stop one delegated task by `taskId`. Stops its running and queued turns, its delegates, and its PR watches, including later runs in its child thread. A finished task keeps its result.",
+    "Stop one delegated task by taskId or its child thread's address. Use the exact taskId if the child has several tasks. Stops its running and queued turns, its delegates, and its PR watches, including later runs in its child thread. A finished task keeps its result.",
   parameters: OrchestratorMcpTaskCancelInput,
   success: OrchestratorMcpTaskCancelResult,
   failure: OrchestratorMcpFailure,
@@ -273,7 +273,7 @@ const ThreadListTool = Tool.make("t3_thread_list", {
 
 const ThreadReadTool = Tool.make("t3_thread_read", {
   description:
-    "Read any thread by id. Any tool takes a short id too: 8+ hex digits starting the uuid or hash an id ends with. View `messages` (default) or `activity` (all items). Newest first; older: `beforePosition=earlierPosition`; from the start: `afterPosition=-1`, then `nextPosition`. A thread note appears as reference context; replace mode omits opening messages only on a forward opening read. `includeOriginalMessages:true` reads that opening. Cut-off text: `itemId`, `textOffset=nextTextOffset`. Reading a child's final result marks it delivered. In your reply, name it as its `link` verbatim.",
+    "Read a thread. Pass a copied thread link verbatim as `threadId`. It can identify the linked environment too. Thread tools also accept a full ID, your local delegate's taskId, or 8+ hex digits from the ID's final UUID or hash that identify one thread at lookup time. View `messages` (default) or `activity` (all items). Newest first; older: `beforePosition=earlierPosition`; from the start: `afterPosition=-1`, then `nextPosition`. A thread note appears as reference context; replace mode omits opening messages only on a forward opening read. `includeOriginalMessages:true` reads that opening. Cut-off text: `itemId`, `textOffset=nextTextOffset`. Reading a child's final result marks it delivered. In your reply, name it as its `link` verbatim.",
   parameters: OrchestratorMcpThreadReadInput,
   success: OrchestratorMcpThreadReadResult,
   failure: OrchestratorMcpFailure,
@@ -305,7 +305,7 @@ const ThreadUpdateTool = Tool.make("t3_thread_update", {
 
 const ThreadSendTool = Tool.make("t3_thread_send", {
   description:
-    "Send a message to a thread by id or a configured @alias. `contextPolicy:'compact'` compacts Claude or Codex before delivery; another thread must be idle, your own thread compacts after your turn. Set maxPendingMessages to refuse compaction above that pending and queued message count. Large cold Claude conversations require a context policy: compact or keep (retains full history). The target cannot run with broader modes than yours. `mode:'auto'` starts an idle thread, steers a running turn, or queues. Claude reads steers between steps. At tool boundary keeps them in T3 until the tools finish or a new turn starts. `queue`: new turn. `steer`: mid-turn update. For `delivery:'queued'`, `deliveryNote` distinguishes a pending update eligible for a tool boundary from a message queued for a later turn. Neither confirms the message was read. `restart`: interrupt and restart. A send to a finished child thread starts a fresh task and returns its `taskId`. In your reply, name it as its `link` verbatim.",
+    "Send a message by thread ID, copied thread link, or configured @alias. Leave mode unset for ordinary delivery. The default `auto` starts an idle thread, steers a running turn, or queues. Use `steer` only when delivery must be limited to an existing turn. `queue`: new turn. `restart`: interrupt and restart. Claude reads steers between steps or after tools finish. For `delivery:'queued'`, `deliveryNote` says whether delivery may occur at a tool boundary or waits for a later turn. Neither confirms the message was read. `contextPolicy:'compact'` compacts Claude or Codex before delivery; another thread must be idle, your own thread compacts after your turn. Set maxPendingMessages to refuse compaction above that pending and queued message count. Large cold Claude conversations require a context policy: compact or keep (retains full history). The target cannot run with broader modes than yours. A send to a finished child thread starts a fresh task and returns its `taskId`. In your reply, name it as its `link` verbatim.",
   parameters: OrchestratorMcpThreadSendInput,
   success: OrchestratorMcpThreadSendResult,
   failure: OrchestratorMcpFailure,

@@ -160,6 +160,12 @@ import {
   taskPrompt,
 } from "./delegatedTaskModes.ts";
 import { assertTargetWithinLimits, isLiveCallerShell, threadNotFound } from "./threadAccess.ts";
+import {
+  delegatedTaskAddresses,
+  findScheduledTask,
+  readThreadAddressLink,
+  trailingIdMatches,
+} from "./mcpAddresses.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
@@ -2253,27 +2259,68 @@ const make = Effect.gen(function* () {
       `No delegated task with id ${taskId} exists on thread ${scope.thread.threadId}. ` +
         (open.length === 0
           ? "This thread has no open delegated tasks."
-          : `Open delegated tasks on this thread: ${listed}${more}.`),
+          : `Open delegated tasks on this thread: ${listed}${more}.`) +
+        " To read a thread you did not delegate, use t3_thread_read with its thread address.",
     );
+  });
+
+  const loadOwnedTask = Effect.fn("OrchestratorMcpService.loadOwnedTask")(function* (
+    scope: McpThreadInvocationScope,
+    taskId: NodeId,
+  ) {
+    const isOwned = (task: OrchestrationV2ThreadProjection["subagents"][number]) =>
+      task.origin === "app_owned" &&
+      task.threadId === scope.thread.threadId &&
+      (task.childThreadId !== null || task.remoteChild !== undefined);
+    const exact = (yield* loadTasks(scope.thread.threadId, [taskId])).find(
+      (task) => task.id === taskId && isOwned(task),
+    );
+    if (exact !== undefined) return exact;
+
+    const link = readThreadAddressLink(taskId);
+    const address = link?.threadId ?? taskId;
+    const localAddress = link?.environmentId == null || link.environmentId === scope.environmentId;
+    const canonical = delegatedTaskAddresses(address, "node");
+    const { subagents } = yield* loadThreadRecords(scope.thread.threadId, ["subagents"]);
+    const matches = subagents.filter((task) => {
+      if (!isOwned(task)) return false;
+      if (localAddress && (canonical.includes(task.id) || trailingIdMatches(address, task.id)))
+        return true;
+      if (
+        localAddress &&
+        task.childThreadId !== null &&
+        (task.childThreadId === address || trailingIdMatches(address, task.childThreadId))
+      )
+        return true;
+      return (
+        task.remoteChild !== undefined &&
+        (task.remoteChild.threadId === address ||
+          trailingIdMatches(address, task.remoteChild.threadId)) &&
+        (link?.environmentId == null || task.remoteChild.environmentId === link.environmentId)
+      );
+    });
+    if (matches.length > 1) {
+      return yield* failure(
+        "invalid_request",
+        "This address matches more than one of your delegated tasks. Pass the exact taskId from delegate_task.",
+      );
+    }
+    return matches[0];
   });
 
   const readTask = Effect.fn("OrchestratorMcpService.readTask")(function* (
     scope: McpThreadInvocationScope,
-    taskId: NodeId,
+    address: NodeId,
     waitTimedOut = false,
     acknowledgeTerminal = false,
     acknowledgementOperation = "task-status-acknowledge",
   ): Effect.fn.Return<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure> {
     yield* requireCapability(scope);
-    const task = (yield* loadTasks(scope.thread.threadId, [taskId])).find(
-      (candidate) =>
-        candidate.id === taskId &&
-        candidate.origin === "app_owned" &&
-        candidate.threadId === scope.thread.threadId,
-    );
+    const task = yield* loadOwnedTask(scope, address);
     if (task === undefined || (task.childThreadId === null && task.remoteChild === undefined)) {
-      return yield* taskNotFound(scope, taskId);
+      return yield* taskNotFound(scope, address);
     }
+    const taskId = task.id;
     if (task.childThreadId === null) {
       return yield* readRemoteTask(scope, task, waitTimedOut, acknowledgeTerminal);
     }
@@ -2842,9 +2889,12 @@ const make = Effect.gen(function* () {
           failure("orchestration_error", `Could not load scheduled task: ${error.message}`),
         ),
       );
-    const task = tasks.find((candidate) => candidate.id === scheduledTaskId);
+    const task = yield* findScheduledTask(tasks, scheduledTaskId);
     if (task === undefined) {
-      return yield* failure("task_not_found", `Scheduled task ${scheduledTaskId} was not found.`);
+      return yield* failure(
+        "task_not_found",
+        `Scheduled task ${scheduledTaskId} was not found. Find its scheduledTaskId with list_scheduled_tasks.`,
+      );
     }
     yield* requireScheduledTaskWithinLimits(task, limits);
     return task;
@@ -3315,15 +3365,18 @@ const make = Effect.gen(function* () {
               failure("orchestration_error", `Could not list scheduled tasks: ${error.message}`),
             ),
           );
-        return {
-          tasks: tasks
-            .filter(
-              (task) =>
-                (projectId === undefined || task.projectId === projectId) &&
-                (input.scheduledTaskId === undefined || task.id === input.scheduledTaskId),
-            )
-            .map((task) => scheduledTaskSummary(task, false)),
-        };
+        const inProject = tasks.filter(
+          (task) => projectId === undefined || task.projectId === projectId,
+        );
+        const match =
+          input.scheduledTaskId === undefined
+            ? undefined
+            : yield* findScheduledTask(tasks, input.scheduledTaskId);
+        const selected =
+          input.scheduledTaskId === undefined
+            ? inProject
+            : inProject.filter((task) => task.id === match?.id);
+        return { tasks: selected.map((task) => scheduledTaskSummary(task, false)) };
       },
     ),
     updateScheduledTask: Effect.fn("OrchestratorMcpService.updateScheduledTask")(
@@ -3889,9 +3942,10 @@ const make = Effect.gen(function* () {
       const scope = yield* requireThreadScope(callerScope, "task_status");
       return yield* readTask(scope, taskId, false, true);
     }),
-    cancelTask: Effect.fn("OrchestratorMcpService.cancelTask")(function* (callerScope, input) {
+    cancelTask: Effect.fn("OrchestratorMcpService.cancelTask")(function* (callerScope, request) {
       const scope = yield* requireThreadScope(callerScope, "task_cancel");
-      const current = yield* readTask(scope, input.taskId);
+      const current = yield* readTask(scope, request.taskId);
+      const input = { ...request, taskId: current.taskId };
       const childThreadId = current.childThreadId;
       if (childThreadId === null) {
         // The task runs in a linked environment: its thread there is stopped through the link.

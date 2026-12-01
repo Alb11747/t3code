@@ -246,7 +246,8 @@ describe("OrchestratorMcpService", () => {
 
       yield* Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        const pending = yield* service.taskStatus(scope, taskId);
+        const pending = yield* service.taskStatus(scope, NodeId.make(childThreadId));
+        assert.equal(pending.taskId, taskId);
         assert.equal(pending.status, "running");
         assert.equal(pending.workState, "waiting_for_children");
         assert.isNull(pending.summary);
@@ -5277,6 +5278,9 @@ describe("OrchestratorMcpService provider resolution", () => {
             .listScheduledTasks(supervisedClient, input)
             .pipe(Effect.map(({ tasks }) => tasks.map((summary) => summary.scheduledTaskId)));
         assert.deepEqual(yield* ids({ scheduledTaskId: second.id }), [second.id]);
+        assert.deepEqual(yield* ids({ scheduledTaskId: ScheduledTaskId.make("second") }), [
+          second.id,
+        ]);
         assert.deepEqual(yield* ids({ projectId, scheduledTaskId: elsewhere.id }), []);
       }),
     );
@@ -6779,6 +6783,28 @@ describe("OrchestratorMcpService thread lookup", () => {
     issuedAt: 1,
     linkedEnvironments: false,
   };
+  const dependencies = (
+    shells: ReadonlyArray<OrchestrationV2ThreadShell>,
+    overrides: Partial<ThreadManagementService.ThreadManagementService["Service"]> = {},
+  ) =>
+    Layer.mergeAll(
+      NodeServices.layer,
+      NodeCrypto.layer,
+      Layer.mock(ThreadManagementService.ThreadManagementService)({
+        getThreadShell: (threadId) =>
+          Effect.succeed(shells.find((shell) => shell.id === threadId) ?? null),
+        ...overrides,
+      }),
+      ServerSettings.layerTest(),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+      Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
+        list: () => Effect.succeed([]),
+      }),
+      Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+      Layer.mock(SecretRequests.SecretRequests)({}),
+      Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+      Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+    );
   const service = (
     shells: ReadonlyArray<OrchestrationV2ThreadShell>,
     sent: Ref.Ref<number>,
@@ -6786,27 +6812,82 @@ describe("OrchestratorMcpService thread lookup", () => {
   ) =>
     layerOrchestratorService.pipe(
       Layer.provide(
-        Layer.mergeAll(
-          NodeServices.layer,
-          NodeCrypto.layer,
-          Layer.mock(ThreadManagementService.ThreadManagementService)({
-            getThreadShell: (threadId) =>
-              Effect.succeed(shells.find((shell) => shell.id === threadId) ?? null),
-            sendToThread: () => Ref.update(sent, (count) => count + 1).pipe(Effect.as({} as never)),
-            ...overrides,
-          }),
-          ServerSettings.layerTest(),
-          Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-          Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
-            list: () => Effect.succeed([]),
-          }),
-          Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
-          Layer.mock(SecretRequests.SecretRequests)({}),
-          Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-          Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-        ),
+        dependencies(shells, {
+          sendToThread: () => Ref.update(sent, (count) => count + 1).pipe(Effect.as({} as never)),
+          ...overrides,
+        }),
       ),
     );
+
+  it.effect("reads a sibling delegate through MCP with either spelling of its ID", () => {
+    const parent = ThreadId.make("mcp:synthetic-parent");
+    const sibling = (request: string) => ({
+      ...liveThreadShell(ThreadId.make(`thread:delegated-task:${encodeURIComponent(request)}`)),
+      lineage: {
+        parentThreadId: parent,
+        rootThreadId: parent,
+        relationshipToParent: "subagent" as const,
+      },
+    });
+    const caller = sibling("command:mcp:synthetic-parent:delegate-task:caller");
+    const target = {
+      ...sibling("command:mcp:synthetic-parent:delegate-task:target"),
+      activeRunId: null,
+      status: "completed" as const,
+    };
+    const shells = [liveThreadShell(parent), caller, target];
+    const projection = (id: ThreadId) => {
+      const shell = shells.find((row) => row.id === id);
+      return shell === undefined
+        ? Effect.die(`Expected a canonical synthetic thread ID, got ${id}`)
+        : Effect.succeed(idleThreadProjection(shell));
+    };
+    const scope: McpInvocationScope = {
+      ...client,
+      thread: {
+        threadId: caller.id,
+        providerInstanceId: caller.providerInstanceId,
+        providerSessionId: "synthetic-sibling-session",
+      },
+      client: undefined,
+    };
+    const toolkit = OrchestratorToolkitTestkit.layerOrchestratorToolkit.pipe(
+      Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+      Layer.provide(
+        dependencies(shells, {
+          findThreadIdentity: (id) =>
+            Effect.succeed(shells.find((shell) => shell.id === id) ?? null),
+          getThreadRecords: projection,
+          getProjectThreadRecords: ({ threadId }) => projection(threadId),
+          getRunCount: () => Effect.succeed(0),
+          getTimelinePage: () =>
+            Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
+        }),
+      ),
+    );
+    return Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const decoded = decodeURIComponent(target.id);
+      assert.notEqual(decoded, target.id);
+      for (const threadId of [target.id, decoded]) {
+        const response = yield* server.callTool({
+          name: "t3_thread_read",
+          arguments: { threadId },
+        });
+        assert.isFalse(response.isError ?? false, JSON.stringify(response.content));
+        const result = yield* OrchestratorToolkitTestkit.decodeThreadReadResult(
+          response.structuredContent,
+        ).pipe(Effect.orDie);
+        assert.equal(result.thread.threadId, target.id);
+        assert.equal(result.thread.parentThreadId, parent);
+      }
+    }).pipe(
+      Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+      Effect.provideService(McpSchema.McpServerClient, OrchestratorToolkitTestkit.client),
+      Effect.provide(toolkit),
+    );
+  });
+
   const failuresFor = (shells: ReadonlyArray<OrchestrationV2ThreadShell>) =>
     Effect.gen(function* () {
       const sent = yield* Ref.make(0);
@@ -6856,13 +6937,15 @@ describe("OrchestratorMcpService thread lookup", () => {
     }),
   );
 
-  it.effect("keeps the plain message for an id that matches nothing", () =>
+  it.effect("suggests how to look up an address that matches nothing", () =>
     Effect.gen(function* () {
       const { read, send, wait } = yield* failuresFor([]);
       assert.equal(read.code, "thread_not_found");
-      assert.equal(read.message, `Thread ${bareId} is no longer available.`);
+      assert.include(read.message, `Thread ${bareId} is no longer available.`);
+      assert.include(read.message, "t3_thread_search");
       assert.equal(send.code, "thread_not_found");
-      assert.equal(send.message, `Thread ${bareId} was not found.`);
+      assert.include(send.message, `Thread ${bareId} was not found.`);
+      assert.include(send.message, "t3_thread_search");
       assert.equal(wait.code, "thread_not_found");
       assert.equal(wait.message, send.message);
     }),
@@ -6871,8 +6954,10 @@ describe("OrchestratorMcpService thread lookup", () => {
   it.effect("does not name an mcp: thread that was deleted", () =>
     Effect.gen(function* () {
       const { read, send, wait } = yield* failuresFor([deletedLaunched]);
-      assert.equal(read.message, `Thread ${bareId} is no longer available.`);
-      assert.equal(send.message, `Thread ${bareId} was not found.`);
+      assert.equal(read.code, "thread_not_found");
+      assert.equal(send.code, "thread_not_found");
+      assert.notInclude(read.message, deletedLaunched.id);
+      assert.notInclude(send.message, deletedLaunched.id);
       assert.equal(wait.message, send.message);
     }),
   );

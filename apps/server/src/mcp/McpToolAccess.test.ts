@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
+  NodeId,
   OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   ProviderInstanceId,
@@ -24,7 +25,7 @@ import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import { liveThreadShell } from "./McpToolAccess.testkit.ts";
-import { resolveShortThreadIds } from "./shortThreadIds.ts";
+import { resolveThreadAddresses } from "./mcpAddresses.ts";
 
 const supervisedThreadId = ThreadId.make("thread:supervised");
 const planThreadId = ThreadId.make("thread:plan");
@@ -364,17 +365,21 @@ it.effect.each([
 const delegatedId = ThreadId.make(
   "thread:delegated-task:command%3Amcp%3Ab362d26a-62cf-4fd7-992d-37d7b53b6132%3Adelegate-task%3A60114142-4ad8-4dea-90ab-bd290cf71bee",
 );
+const ownedTask = NodeId.make(delegatedId.replace(/^thread:/, "node:"));
+const literalTaskLikeId = ThreadId.make("node:delegated-task:literal");
 const archivedLaunchId = ThreadId.make("mcp:launch:5df7ed4e963ae24b4b373194a21939564ff761319eda72");
 // A deleted web thread whose whole id is the delegated thread's trailing uuid.
 const deletedWebId = ThreadId.make("60114142-4ad8-4dea-90ab-bd290cf71bee");
 const webId = ThreadId.make("7e3c9a10-5b2d-4f61-8a0e-3c4d5e6f7a8b");
+const ownNativeId = "01a20822-0000-4000-8000-000000000001";
 const twinIds = [
   ThreadId.make("mcp:abcdef12-0000-4000-8000-000000000001"),
   ThreadId.make("mcp:abcdef12-0000-4000-8000-000000000002"),
 ];
 const shortIdShells = new Map([
-  [supervisedThreadId, shells.get(supervisedThreadId)!],
+  ...shells,
   [delegatedId, liveThreadShell(delegatedId)],
+  [literalTaskLikeId, liveThreadShell(literalTaskLikeId)],
   [
     archivedLaunchId,
     {
@@ -387,16 +392,50 @@ const shortIdShells = new Map([
 ]);
 const shortIdThreads = Layer.mock(ThreadManagement.ThreadManagementService)({
   getThreadShell: (threadId) => Effect.succeed(shortIdShells.get(threadId) ?? null),
-  findThreadIdsContaining: (hex) =>
+  findThreadIdentity: (id) =>
     Effect.succeed(
-      [...shortIdShells.keys(), deletedWebId]
+      id === deletedWebId
+        ? { deletedAt: shortIdShells.get(delegatedId)!.updatedAt }
+        : (shortIdShells.get(id) ?? null),
+    ),
+  findThreadIdsContaining: (hex, nativeOwner) =>
+    Effect.succeed([
+      ...[...shortIdShells.keys(), deletedWebId]
         .filter((id) => id.toLowerCase().includes(hex))
         .map((threadId) => ({ threadId, deleted: threadId === deletedWebId })),
-    ),
+      ...(hex === ownNativeId && nativeOwner?.threadId === supervisedThreadId
+        ? [{ threadId: supervisedThreadId, deleted: false, nativeMatch: true as const }]
+        : []),
+    ]),
+  getThreadRecords: (id) =>
+    Effect.succeed({
+      subagents:
+        id === supervisedThreadId
+          ? [
+              {
+                id: ownedTask,
+                threadId: supervisedThreadId,
+                origin: "app_owned",
+                childThreadId: delegatedId,
+              },
+            ]
+          : [],
+    } as never),
 });
 
 it.effect.each([
   ["a unique short id", "60114142", "runtime_mode_escalation_denied"],
+  ["a labelled short id", "review-acme-60114142", "runtime_mode_escalation_denied"],
+  ["a decoded delegate id", decodeURIComponent(delegatedId), "runtime_mode_escalation_denied"],
+  ["an encoded full id", encodeURIComponent(delegatedId), "runtime_mode_escalation_denied"],
+  ["an owned node handle", ownedTask, "runtime_mode_escalation_denied"],
+  ["an exact ID shaped like a task handle", literalTaskLikeId, "runtime_mode_escalation_denied"],
+  [
+    "an owned turn-item handle",
+    ownedTask.replace(/^node:/, "turn-item:"),
+    "runtime_mode_escalation_denied",
+  ],
+  ["a Markdown link", `[Review](t3-thread://v1/${delegatedId})`, "runtime_mode_escalation_denied"],
   ["a URL-encoded longer prefix", "60114142-4ad8%2D4dea", "runtime_mode_escalation_denied"],
   ["an archived thread's hash prefix", "5DF7ED4E96", "runtime_mode_escalation_denied"],
   ["an ambiguous short id", "abcdef12", "invalid_request"],
@@ -411,8 +450,32 @@ it.effect.each([
   ),
 );
 
+it.effect.each([
+  ["another thread", fullAccess, ownedTask],
+  ["a client without a thread", clientCaller("full-access"), ownedTask],
+  ["another thread (turn item)", fullAccess, ownedTask.replace(/^node:/, "turn-item:")],
+  [
+    "a client without a thread (turn item)",
+    clientCaller("full-access"),
+    ownedTask.replace(/^node:/, "turn-item:"),
+  ],
+] as const)("refuses to resolve a delegate handle for %s", ([, scope, threadId]) =>
+  call("writes_threads", scope, { threadId }).pipe(
+    Effect.map((outcome) => expect(outcome).toBe("thread_not_found")),
+    Effect.provide(probeServer(shortIdThreads)),
+  ),
+);
+
+it.effect("resolves the caller's provider session UUID to its T3 thread", () =>
+  resolveThreadAddresses({ threadId: ownNativeId }).pipe(
+    Effect.map((params) => expect(params.threadId).toBe(supervisedThreadId)),
+    Effect.provideService(McpInvocationContext.McpInvocationContext, supervised),
+    Effect.provide(shortIdThreads),
+  ),
+);
+
 it.effect("lists an ambiguous short id's threads with their links", () =>
-  resolveShortThreadIds({ threadId: "abcdef12" }).pipe(
+  resolveThreadAddresses({ threadId: "abcdef12" }).pipe(
     Effect.flip,
     Effect.map((error) => {
       expect(error.code).toBe("invalid_request");
@@ -459,6 +522,7 @@ it.effect("refuses a change when the calling thread cannot be read", () =>
 
 const box = EnvironmentId.make("environment-box");
 const here = EnvironmentId.make("environment");
+const literalPeerAliasLink = "t3-thread://v2/environment-box/@review";
 const linkedProbe = {
   ...probe,
   parameters: Schema.Struct({
@@ -500,14 +564,35 @@ const linkedProbeServer = McpHttpServer.toolkitRegistration(
   // Stands in for the linked environment, answering with where the call went.
   Layer.provide(
     Layer.mock(PeerForwarding.PeerForwarding)({
-      call: (_scope, tool, environmentId) =>
-        Effect.succeed({ ran: `${tool.name} in ${environmentId}` } as never),
+      call: (_scope, tool, environmentId, params) =>
+        Effect.succeed({
+          ran:
+            typeof params === "object" &&
+            params !== null &&
+            "threadId" in params &&
+            params.threadId === literalPeerAliasLink
+              ? literalPeerAliasLink
+              : `${tool.name} in ${environmentId}`,
+        } as never),
     }),
   ),
 );
 
 it.effect.each([
   ["reads", supervised, { environmentId: box }, "reads in environment-box"],
+  ["reads", supervised, { threadId: literalPeerAliasLink }, literalPeerAliasLink],
+  [
+    "reads",
+    supervised,
+    { threadId: "t3-thread://v2/environment-box/thread-1" },
+    "reads in environment-box",
+  ],
+  [
+    "reads",
+    supervised,
+    { threadId: "t3-thread://v2/environment-box/thread-1", environmentId: here },
+    "invalid_request",
+  ],
   ["reads", supervised, { environmentId: here }, "here"],
   ["reads", supervised, {}, "here"],
 

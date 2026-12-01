@@ -40,6 +40,7 @@ import type * as ThreadManagement from "../../../orchestration-v2/ThreadManageme
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
+import { findScheduledTask } from "../../mcpAddresses.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import * as ThreadAccountService from "../../../usage/ThreadAccountService.ts";
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
@@ -130,13 +131,15 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     Effect.gen(function* () {
       const scheduler = yield* ScheduledTasks.ScheduledTaskService;
       const { tasks } = yield* scheduler.list().pipe(Effect.mapError(unavailable));
-      if (!tasks.some((task) => task.id === input.taskId))
+      const existing = yield* findScheduledTask(tasks, input.taskId);
+      if (existing === undefined)
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
-          message: "The scheduled task was not found.",
+          message:
+            "The scheduled task was not found. Find its scheduledTaskId with list_scheduled_tasks.",
         });
       const { task, threadId } = yield* scheduler
-        .runNow({ id: input.taskId })
+        .runNow({ id: existing.id })
         .pipe(
           Effect.mapError(
             (error) =>

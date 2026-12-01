@@ -32,7 +32,7 @@ import {
   callerLinkOrigin,
 } from "./linkOrigin.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
-import { resolveShortThreadIds } from "./shortThreadIds.ts";
+import { readThreadAddressLink, resolveThreadAddresses } from "./mcpAddresses.ts";
 import { stableCommandId, threadSendOperation } from "./OrchestratorMcpService.ts";
 import { isThreadAlias, resolveThreadAlias } from "../orchestration-v2/ThreadAlias.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
@@ -485,8 +485,7 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
 ) {
   // Optional so toolkits that never leave this environment build without it.
   const forwarding = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
-  // Fork: short thread ids resolve first, so the declaration's checks see the full id. A call
-  // for a linked environment is forwarded as given, and that environment resolves it.
+  // Resolve addresses on the destination, so target access checks see the canonical thread ID.
   const handlers: Record<string, unknown> = {};
   for (const [name, handle] of Object.entries(
     checked as unknown as Record<
@@ -501,7 +500,7 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         typeof params.threadId !== "string" ||
         !isThreadAlias(params.threadId)
       ) {
-        return resolveShortThreadIds(params).pipe(Effect.flatMap(handle));
+        return resolveThreadAddresses(params).pipe(Effect.flatMap(handle));
       }
       const { threadId: alias, clientRequestId } = params as OrchestratorMcpThreadSendInput;
       return Effect.gen(function* () {
@@ -550,10 +549,31 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
     const here = handlers[name] as (
       params: object,
     ) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>;
-    handlers[name] = ({ environmentId, ...params }: { readonly environmentId?: EnvironmentId }) =>
+    handlers[name] = ({
+      environmentId,
+      ...params
+    }: {
+      readonly environmentId?: EnvironmentId;
+      readonly threadId?: string;
+    }) =>
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
-        const target = PeerForwarding.remoteTarget(scope, environmentId);
+        const link =
+          params.threadId === undefined ? undefined : readThreadAddressLink(params.threadId);
+        const linkEnvironment = link?.environmentId ?? undefined;
+        if (
+          environmentId !== undefined &&
+          linkEnvironment !== undefined &&
+          environmentId !== linkEnvironment
+        ) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message:
+              "The thread link and environmentId name different environments. Omit environmentId to use the link's environment.",
+          });
+        }
+        const destination = environmentId ?? linkEnvironment;
+        const target = PeerForwarding.remoteTarget(scope, destination);
         if (target === undefined) return yield* here(params);
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
         yield* (remote as RemoteCheck<typeof params>)(params);
@@ -567,7 +587,11 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         }
         const result = yield* forwarding.value.call(scope, tool, target, {
           ...params,
-          environmentId,
+          // Keep the link when unwrapping it would turn a literal ID into a send alias on the peer.
+          ...(link === undefined || isThreadAlias(link.threadId)
+            ? {}
+            : { threadId: link.threadId }),
+          environmentId: destination,
         });
         return forwarded === undefined ? result : yield* forwarded(params, target, result);
       });

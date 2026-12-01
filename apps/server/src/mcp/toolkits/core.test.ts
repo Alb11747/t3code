@@ -1355,7 +1355,8 @@ it.effect.each([
     tasks: [],
     error: new ScheduledTaskError({ message: "must not run a missing task" }),
     code: "invalid_request",
-    message: "The scheduled task was not found.",
+    message:
+      "The scheduled task was not found. Find its scheduledTaskId with list_scheduled_tasks.",
   },
 ])("run_scheduled_task_now $scenario", ({ tasks, error, code, message }) =>
   Effect.gen(function* () {

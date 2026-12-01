@@ -625,11 +625,20 @@ export interface OrchestratorV2Shape {
   readonly findGuestShareThreadId: (
     shareId: GuestShareId,
   ) => Effect.Effect<ThreadId | null, OrchestratorV2Error>;
-  /** Fork: threads with an id segment starting with this lowercase hex text; see ProjectionStore. */
+  /** Exact id lookup, including deleted threads that still reserve their id. */
+  readonly findThreadIdentity: (
+    threadId: ThreadId,
+  ) => Effect.Effect<Pick<OrchestrationV2AppThread, "deletedAt"> | null, OrchestratorV2Error>;
+  /** Fork: prefix and optional native UUID lookup; see ProjectionStore. */
   readonly findThreadIdsContaining: (
     hex: string,
+    nativeOwner?: { readonly threadId: ThreadId; readonly providerInstanceId: ProviderInstanceId },
   ) => Effect.Effect<
-    ReadonlyArray<{ readonly threadId: ThreadId; readonly deleted: boolean }>,
+    ReadonlyArray<{
+      readonly threadId: ThreadId;
+      readonly deleted: boolean;
+      readonly nativeMatch?: true;
+    }>,
     OrchestratorV2Error
   >;
   /** Titles of the given threads that exist, archived ones included. */
@@ -20609,11 +20618,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .getThreadShell(threadId)
         .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
     }),
-    findThreadIdsContaining: Effect.fn("OrchestratorV2.findThreadIdsContaining")(function (hex) {
-      return projectionStore
-        .findThreadIdsContaining(hex)
-        .pipe(Effect.mapError(shellProjectionError));
+    findThreadIdentity: Effect.fn("OrchestratorV2.findThreadIdentity")(function (threadId) {
+      return findThread(threadId).pipe(
+        Effect.map((thread) => (thread === null ? null : { deletedAt: thread.deletedAt })),
+      );
     }),
+    findThreadIdsContaining: Effect.fn("OrchestratorV2.findThreadIdsContaining")(
+      function (hex, nativeOwner) {
+        return projectionStore
+          .findThreadIdsContaining(hex, nativeOwner)
+          .pipe(Effect.mapError(shellProjectionError));
+      },
+    ),
     findGuestShareThreadId: Effect.fn("OrchestratorV2.findGuestShareThreadId")(function (shareId) {
       return projectionStore
         .findGuestShareThreadId(shareId)

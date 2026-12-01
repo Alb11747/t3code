@@ -47,6 +47,9 @@ import * as Statement from "effect/sql/Statement";
 import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 
+import { resolveThreadAddresses } from "../mcp/mcpAddresses.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -3633,78 +3636,147 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
 );
 
 // Fork: MCP short thread ids.
-it.effect("SQL finds threads with an id segment starting with hex text", () =>
-  Effect.gen(function* () {
-    const store = yield* ProjectionStore.ProjectionStoreV2;
-    const now = yield* DateTime.now;
-    const providerInstanceId = ProviderInstanceId.make("codex");
-    const create = (threadId: ThreadId, deleted = false) =>
-      Effect.gen(function* () {
-        const payload = {
-          createdBy: "user" as const,
-          creationSource: "web" as const,
-          id: threadId,
-          projectId: ProjectId.make("project:a"),
-          title: threadId,
-          providerInstanceId,
-          modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
-          runtimeMode: "full-access" as const,
-          interactionMode: "default" as const,
-          branch: null,
-          worktreePath: null,
-          activeProviderThreadId: null,
-          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-          forkedFrom: null,
-          createdAt: now,
-          updatedAt: now,
-          archivedAt: null,
-          settledOverride: null,
-          settledAt: null,
-          snoozedUntil: null,
-          lastVisitedAt: null,
-          deletedAt: null,
-        };
-        yield* store.apply({
-          id: EventId.make(`event:short:${threadId}`),
-          type: "thread.created",
-          threadId,
-          occurredAt: now,
-          payload,
-        });
-        if (deleted)
+it.effect(
+  "MCP address lookup preserves exact deleted IDs and finds prefix and native candidates",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const providerInstanceId = ProviderInstanceId.make("codex");
+      const create = (threadId: ThreadId, deleted = false) =>
+        Effect.gen(function* () {
+          const payload = {
+            createdBy: "user" as const,
+            creationSource: "web" as const,
+            id: threadId,
+            projectId: ProjectId.make("project:a"),
+            title: threadId,
+            providerInstanceId,
+            modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
+            runtimeMode: "full-access" as const,
+            interactionMode: "default" as const,
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: null,
+            lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            snoozedUntil: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          };
           yield* store.apply({
-            id: EventId.make(`event:short-deleted:${threadId}`),
-            type: "thread.deleted",
+            id: EventId.make(`event:short:${threadId}`),
+            type: "thread.created",
             threadId,
             occurredAt: now,
-            payload: { ...payload, deletedAt: now },
+            payload,
           });
-      });
-    const delegated = ThreadId.make(
-      "thread:delegated-task:command%3Amcp%3Ab362d26a-62cf-4fd7-992d-37d7b53b6132%3Adelegate-task%3A60114142-4ad8-4dea-90ab-bd290cf71bee",
-    );
-    const deletedWeb = ThreadId.make("60114142-4ad8-4dea-90ab-bd290cf71bee");
-    const launch = ThreadId.make("mcp:launch:60114142ffff");
-    const midSegment = ThreadId.make("mcp:a60114142");
-    yield* create(delegated);
-    yield* create(deletedWeb, true);
-    yield* create(launch);
-    yield* create(midSegment);
+          if (deleted)
+            yield* store.apply({
+              id: EventId.make(`event:short-deleted:${threadId}`),
+              type: "thread.deleted",
+              threadId,
+              occurredAt: now,
+              payload: { ...payload, deletedAt: now },
+            });
+        });
+      const delegated = ThreadId.make(
+        "thread:delegated-task:command%3Amcp%3Ab362d26a-62cf-4fd7-992d-37d7b53b6132%3Adelegate-task%3A60114142-4ad8-4dea-90ab-bd290cf71bee",
+      );
+      const deletedWeb = ThreadId.make("60114142-4ad8-4dea-90ab-bd290cf71bee");
+      const launch = ThreadId.make("mcp:launch:60114142ffff");
+      const midSegment = ThreadId.make("mcp:a60114142");
+      yield* create(delegated);
+      yield* create(deletedWeb, true);
+      yield* create(launch);
+      yield* create(midSegment);
 
-    assert.sameDeepMembers(
-      [...(yield* store.findThreadIdsContaining("60114142"))],
-      [
-        { threadId: delegated, deleted: false },
-        { threadId: deletedWeb, deleted: true },
-        { threadId: launch, deleted: false },
-      ],
-    );
-    assert.deepEqual(
-      [...(yield* store.findThreadIdsContaining("b362d26a"))],
-      [{ threadId: delegated, deleted: false }],
-    );
-    assert.deepEqual([...(yield* store.findThreadIdsContaining("%"))], []);
-  }).pipe(Effect.provide(layerTest)),
+      assert.sameDeepMembers(
+        [...(yield* store.findThreadIdsContaining("60114142"))],
+        [
+          { threadId: delegated, deleted: false },
+          { threadId: deletedWeb, deleted: true },
+          { threadId: launch, deleted: false },
+        ],
+      );
+      assert.deepEqual(
+        [...(yield* store.findThreadIdsContaining("b362d26a"))],
+        [{ threadId: delegated, deleted: false }],
+      );
+      assert.deepEqual([...(yield* store.findThreadIdsContaining("%"))], []);
+
+      const nativeId = deletedWeb;
+      yield* store.apply({
+        id: EventId.make("event:short:native-owner"),
+        type: "provider-thread.updated",
+        threadId: midSegment,
+        occurredAt: now,
+        payload: {
+          id: ProviderThreadId.make("provider-thread:uuid-owner"),
+          appThreadId: midSegment,
+          driver,
+          providerInstanceId,
+          providerSessionId: null,
+          ownerNodeId: null,
+          nativeThreadRef: {
+            driver,
+            nativeId: nativeId.toUpperCase(),
+            strength: "strong",
+          },
+          nativeConversationHeadRef: null,
+          firstRunOrdinal: 1,
+          lastRunOrdinal: null,
+          handoffIds: [],
+          forkedFrom: null,
+          status: "active",
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      assert.sameDeepMembers(
+        [
+          ...(yield* store.findThreadIdsContaining(nativeId, {
+            threadId: midSegment,
+            providerInstanceId,
+          })),
+        ],
+        [
+          { threadId: delegated, deleted: false },
+          { threadId: deletedWeb, deleted: true },
+          { threadId: midSegment, deleted: false, nativeMatch: true },
+        ],
+      );
+
+      const tombstone = ThreadId.make("mcp%3Aliteral-target");
+      const liveAlternate = ThreadId.make("mcp:literal-target");
+      yield* create(tombstone, true);
+      yield* create(liveAlternate);
+      assert.isNull(yield* store.getThreadShell(tombstone));
+      const resolved = yield* resolveThreadAddresses({
+        threadId: `t3-thread://v1/${tombstone}`,
+      }).pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, {
+          environmentId: EnvironmentId.make("env-test"),
+          requestNamespace: "test",
+          thread: undefined,
+          client: undefined,
+          capabilities: new Set<McpInvocationContext.McpCapability>(["orchestration"]),
+          issuedAt: 0,
+        }),
+        Effect.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            findThreadIdentity: (id) => store.findThread(id).pipe(Effect.orDie),
+            getThreadShell: (id) => store.getThreadShell(id).pipe(Effect.orDie),
+          }),
+        ),
+      );
+      assert.equal(resolved.threadId, tombstone);
+    }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("SQL list older settled threads below a cursor", () =>

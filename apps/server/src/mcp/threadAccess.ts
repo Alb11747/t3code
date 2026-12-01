@@ -84,7 +84,10 @@ export const threadNotFound = Effect.fn("OrchestratorMcpService.threadNotFound")
       message: `\`${threadId}\` is a thread link, not a thread id. Pass \`${suggested}\` instead.`,
     });
   }
-  const mcpHint = suggested === null ? "" : ` Did you mean \`${suggested}\`?`;
+  const mcpHint =
+    suggested === null
+      ? " Use t3_thread_search or t3_thread_list to find the thread's current address."
+      : ` Did you mean \`${suggested}\`?`;
   const caller =
     scope.thread === undefined
       ? null
