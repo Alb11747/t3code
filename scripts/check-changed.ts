@@ -487,7 +487,12 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ...(code.length > 0
       ? [command("lint", ["lint", "--no-error-on-unmatched-pattern", ...code])]
       : []),
-    ...(runKnip ? [{ ...command("knip", ["run", "knip:check:all"]), exclusive: true }] : []),
+    ...(runKnip
+      ? [
+          { ...command("knip files", ["run", "knip:check:files"]), exclusive: true },
+          { ...command("knip exports", ["run", "knip:check:exports"]), exclusive: true },
+        ]
+      : []),
     ...graphql.map((dir) =>
       command(`graphql (${dir})`, ["run", "--filter", `./${dir}`, "generate", "--check"]),
     ),
