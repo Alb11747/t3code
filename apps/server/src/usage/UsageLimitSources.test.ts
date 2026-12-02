@@ -110,6 +110,111 @@ it.effect("keeps malformed source URLs encodable for config subscribers", () =>
   ),
 );
 
+it.effect("publishes a Codex credit policy through the server config subscription codec", () => {
+  const alias = "account-0123456789abcdef";
+  const sourceId = UsageLimitSourceId.make("offline-router");
+  const policy = {
+    enabled: true,
+    revision: "0",
+    expected_resets: [
+      {
+        account: alias,
+        window: "7d" as const,
+        expected_at: "2026-12-09T07:59:59Z",
+        date: "2026-12-08",
+        timezone: "America/Los_Angeles",
+        source: "Offline fixture",
+      },
+    ],
+  };
+  const replies: Record<string, unknown> = {
+    "auth-files": {
+      files: [
+        {
+          id: "forecast.json",
+          auth_index: "forecast-slot",
+          provider: "codex",
+          email: "forecast@example.test",
+        },
+      ],
+    },
+    "auth-files/models": { models: [{ id: "gpt-5.4" }] },
+    control: {
+      accounts: [{ provider: "codex", auth_index: "forecast-slot", account: alias }],
+      codex_credits: policy,
+    },
+    "api-call": {
+      status_code: 200,
+      body: JSON.stringify({
+        plan_type: "pro",
+        rate_limit: { primary_window: { used_percent: 1, limit_window_seconds: 18000 } },
+      }),
+    },
+    "oauth-model-alias": { "oauth-model-alias": {} },
+    "control/quota/t3": { version: 1, accounts: [] },
+  };
+  return Effect.gen(function* () {
+    const sources = yield* UsageLimitSources.make;
+    const snapshots = yield* sources.streamChanges.pipe(
+      Stream.filter((sources) => sources.length > 0),
+      Stream.runHead,
+      Effect.flatMap(Effect.fromOption),
+    );
+    expect(snapshots[0]?.accounts[0]?.routerAlias).toBe(alias);
+    expect(snapshots[0]?.codexCreditPolicy).toEqual(policy);
+
+    const encoded = yield* Schema.encodeEffect(ServerConfigStreamEvent)({
+      version: 1,
+      type: "usageLimitSourcesUpdated",
+      payload: { sources: snapshots },
+    });
+    const decoded = yield* Schema.decodeEffect(ServerConfigStreamEvent)(encoded);
+    expect(decoded).toMatchObject({
+      type: "usageLimitSourcesUpdated",
+      payload: {
+        sources: [{ id: sourceId, accounts: [{ routerAlias: alias }], codexCreditPolicy: policy }],
+      },
+    });
+  }).pipe(
+    Effect.provide([
+      ServerSettings.layerTest({
+        usageLimitSources: {
+          [sourceId]: {
+            kind: "cliproxy",
+            url: "http://127.0.0.1:18377",
+            managementKey: "fixture",
+            enabled: true,
+          },
+        },
+      }),
+      Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+        shouldRunScopeWork: () => Effect.succeed(false),
+      }),
+      Layer.succeed(SecretResolver.SecretResolver, {
+        label: (provider) => Effect.succeed(provider),
+        read: (references) => Effect.succeed(references.map(() => undefined)),
+        invalidate: () => Effect.void,
+      }),
+      Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.sync(() => {
+            const path = new URL(request.url).pathname.replace(/^\/v0\/management\//, "");
+            const response = replies[path];
+            return HttpClientResponse.fromWeb(
+              request,
+              response === undefined
+                ? new Response(null, { status: 404 })
+                : Response.json(response),
+            );
+          }),
+        ),
+      ),
+      NodeCrypto.layer,
+    ]),
+  );
+});
+
 it.effect("publishes validated HTTP quotas and refreshes only accounts that opt in", () => {
   const window = { id: "monthly", kind: "monthly", label: "Monthly", usedPercent: 35 };
   const accounts = [
