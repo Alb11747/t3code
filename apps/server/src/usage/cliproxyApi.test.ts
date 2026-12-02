@@ -387,56 +387,58 @@ describe("CLIProxyAPI built-in management API", () => {
     { endsAt: "2099-02-01T12:00:00+02:00", expected: "2099-02-01T10:00:00.000Z" },
     { endsAt: "2000-01-01T00:00:00Z", expected: "2000-01-01T00:00:00.000Z" },
     { endsAt: undefined, expected: undefined },
-    { endsAt: null, expected: undefined },
+    { endsAt: null, expected: undefined, tier: "default_claude_ultra_10x", plan: "Claude Ultra" },
     { endsAt: "invalid", expected: undefined },
     { endsAt: 123, expected: undefined },
-  ])("maps Claude scoped windows and subscription end $endsAt", ({ endsAt, expected }) =>
-    Effect.gen(function* () {
-      const test = fixture({
-        accounts: [
-          { ...accounts[0]!, provider: "claude", quota_router_subscription_ends_at: endsAt },
-        ],
-        // The usage endpoint answers 429 to requests without a Claude Code user agent.
-        upstream: (request) => ({
-          status: request.header?.["User-Agent"]?.startsWith("claude-code/") ? 200 : 429,
-          body: request.url?.endsWith("/oauth/profile")
-            ? {
-                organization: {
-                  organization_type: "claude_max",
-                  rate_limit_tier: "default_claude_max_5x",
-                },
-              }
-            : {
-                five_hour: { utilization: 10, resets_at: null },
-                seven_day: { utilization: 50, resets_at: "2099-01-01T00:00:00Z" },
-                limits: [
-                  {
-                    kind: "weekly_scoped",
-                    percent: 80,
-                    resets_at: null,
-                    scope: { model: { display_name: "Fable" } },
+  ])(
+    "maps Claude scoped windows and subscription end $endsAt",
+    ({ endsAt, expected, tier, plan }) =>
+      Effect.gen(function* () {
+        const test = fixture({
+          accounts: [
+            { ...accounts[0]!, provider: "claude", quota_router_subscription_ends_at: endsAt },
+          ],
+          // The usage endpoint answers 429 to requests without a Claude Code user agent.
+          upstream: (request) => ({
+            status: request.header?.["User-Agent"]?.startsWith("claude-code/") ? 200 : 429,
+            body: request.url?.endsWith("/oauth/profile")
+              ? {
+                  organization: {
+                    organization_type: "claude_max",
+                    rate_limit_tier: tier ?? "default_claude_max_5x",
                   },
-                ],
-              },
-        }),
-      });
-      const api = yield* test.api;
-      const { accounts: first } = yield* api.readAccounts(config);
-      // The plan is read beside the quota reading, so the next reading names it.
-      expect(first[0]?.plan).toBe("Claude Subscription");
-      yield* api.planReadsSettled;
-      const { accounts: result } = yield* api.readAccounts(config);
-      expect(result[0]?.plan).toBe("Claude Max 5x");
-      expect(result[0]?.subscriptionEndsAt).toBe(expected);
-      if (expected === undefined) expect(result[0]).not.toHaveProperty("subscriptionEndsAt");
-      expect(
-        result[0]?.usageLimits.windows.map((window) => [window.id, window.usedPercent]),
-      ).toEqual([
-        ["five_hour", 10],
-        ["seven_day", 50],
-        ["seven_day_fable", 80],
-      ]);
-    }),
+                }
+              : {
+                  five_hour: { utilization: 10, resets_at: null },
+                  seven_day: { utilization: 50, resets_at: "2099-01-01T00:00:00Z" },
+                  limits: [
+                    {
+                      kind: "weekly_scoped",
+                      percent: 80,
+                      resets_at: null,
+                      scope: { model: { display_name: "Fable" } },
+                    },
+                  ],
+                },
+          }),
+        });
+        const api = yield* test.api;
+        const { accounts: first } = yield* api.readAccounts(config);
+        // The plan is read beside the quota reading, so the next reading names it.
+        expect(first[0]?.plan).toBe("Claude Subscription");
+        yield* api.planReadsSettled;
+        const { accounts: result } = yield* api.readAccounts(config);
+        expect(result[0]?.plan).toBe(plan ?? "Claude Max 5x");
+        expect(result[0]?.subscriptionEndsAt).toBe(expected);
+        if (expected === undefined) expect(result[0]).not.toHaveProperty("subscriptionEndsAt");
+        expect(
+          result[0]?.usageLimits.windows.map((window) => [window.id, window.usedPercent]),
+        ).toEqual([
+          ["five_hour", 10],
+          ["seven_day", 50],
+          ["seven_day_fable", 80],
+        ]);
+      }),
   );
 
   it.effect.each([

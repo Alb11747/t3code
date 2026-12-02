@@ -295,6 +295,7 @@ export interface LimitAccount {
   readonly displayName: string | null;
   readonly email: string | undefined;
   readonly plan: string | undefined;
+  readonly claudePlanTier?: string | undefined;
   readonly subscriptionEndsAt?: string | undefined;
   readonly accentColor: string | undefined;
   readonly environments: ReadonlyArray<{
@@ -349,8 +350,27 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
   const accounts = new Map<string, LimitAccount>();
   const creditSources = new Map<string, LimitAccount>();
   const hubRedeems = new Map<string, LimitAccount>();
-  const planSources = new Map<string, LimitAccount>();
+  const planSources = new Map<string, LimitPlanEvidence>();
   const subscriptionSources = new Map<string, UsageLimitSourceAccount>();
+  const collectPlan = (
+    key: string,
+    driver: LimitAccount["driver"],
+    label: string | undefined,
+    checkedAt: string,
+    nativeType?: string,
+  ) => {
+    const next = limitPlanEvidence(driver, label, checkedAt, nativeType);
+    if (!next.label && !next.claudeTier) return;
+    const previous = planSources.get(key);
+    if (
+      !previous ||
+      next.specificity > previous.specificity ||
+      (next.specificity === previous.specificity &&
+        Date.parse(next.checkedAt) > Date.parse(previous.checkedAt))
+    ) {
+      planSources.set(key, next);
+    }
+  };
   const merge = (key: string, next: LimitAccount) => {
     // Prefer hub redemption to clear its routing cooldown too; displayed balance still follows the freshest read.
     const previousHub = hubRedeems.get(key);
@@ -368,10 +388,6 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         Date.parse(next.limits.checkedAt) > Date.parse(previousCredit.limits.checkedAt))
     ) {
       creditSources.set(key, next);
-    }
-    const previousPlan = planSources.get(key);
-    if (next.plan && (!previousPlan || preferPlanSource(next, previousPlan))) {
-      planSources.set(key, next);
     }
     const previous = accounts.get(key);
     if (!previous) {
@@ -400,7 +416,6 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         displayName?.toLowerCase() === PROVIDER_DISPLAY_NAMES[previous.driver]?.toLowerCase()
           ? null
           : displayName,
-      plan: planSources.get(key)?.plan ?? previous.plan ?? next.plan,
       accentColor: previous.accentColor ?? next.accentColor,
       environments,
       sourceLabel: environments.length > 0 ? null : (previous.sourceLabel ?? next.sourceLabel),
@@ -420,9 +435,24 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
   const resolveKey = limitAccountKeyResolver(presentations);
   for (const [environmentId, presentation] of presentations) {
     const label = presentation.entry.target.label;
-    for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
-      if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
-      merge(nativeRowKey(resolveKey, environmentId, provider), {
+    for (const provider of presentation.serverConfig?.providers ?? []) {
+      if (!provider.enabled || !provider.installed) continue;
+      const key = nativeRowKey(resolveKey, environmentId, provider);
+      const auth = provider.auth;
+      collectPlan(
+        key,
+        provider.driver,
+        auth.label,
+        provider.usageLimits?.checkedAt ?? provider.checkedAt,
+        auth.type,
+      );
+      if (
+        !isProviderAvailable(provider) ||
+        !provider.usageLimits ||
+        limitsNotice(provider.usageLimits) !== null
+      )
+        continue;
+      merge(key, {
         key: `${environmentId}:${provider.instanceId}`,
         driver: provider.driver,
         displayName: provider.displayName?.trim() || null,
@@ -456,6 +486,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         ) {
           subscriptionSources.set(resolvedKey, account);
         }
+        collectPlan(resolvedKey, account.driver, account.plan, account.usageLimits.checkedAt);
         if (limitsNotice(account.usageLimits) !== null) continue;
         merge(resolvedKey, {
           key,
@@ -483,8 +514,11 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
   }
   return [...accounts].map(([key, account]) => {
     const subscriptionEndsAt = subscriptionSources.get(key)?.subscriptionEndsAt;
+    const plan = planSources.get(key);
     return {
       ...account,
+      plan: plan?.label,
+      ...(plan?.claudeTier !== undefined && { claudePlanTier: plan.claudeTier }),
       subscriptionEndsAt,
       limits: subscriptionEndsAt
         ? {
@@ -678,26 +712,83 @@ function supportsPlanCapacity(
 
 function planCapacity(account: LimitAccount, kind: "session" | "weekly") {
   const plan = account.plan?.trim();
-  if (!plan) return undefined;
-  if (account.driver === "codex") return CODEX_PLAN_CAPACITY.get(plan);
+  if (account.driver === "codex" && plan) return CODEX_PLAN_CAPACITY.get(plan);
   if (account.driver === "claudeAgent") {
-    const label = plan
-      .toLowerCase()
-      .replace(/^claude\s+/, "")
-      .replace(/\s+subscription$/, "");
-    return CLAUDE_PLAN_CAPACITY.get(label)?.[kind];
+    const tier = account.claudePlanTier ?? claudePlanLabel(plan ?? "");
+    return CLAUDE_PLAN_CAPACITY.get(tier)?.[kind];
   }
   return undefined;
 }
 
-function preferPlanSource(next: LimitAccount, previous: LimitAccount) {
-  if (next.driver === "claudeAgent") {
-    // A generic hub label only identifies the provider, so it cannot supersede a named plan.
-    const nextGeneric = next.plan === "Claude Subscription";
-    const previousGeneric = previous.plan === "Claude Subscription";
-    if (nextGeneric !== previousGeneric) return !nextGeneric;
+interface LimitPlanEvidence {
+  readonly label: string | undefined;
+  readonly claudeTier?: string | undefined;
+  readonly specificity: number;
+  readonly checkedAt: string;
+}
+
+function claudePlanLabel(plan: string) {
+  return plan
+    .trim()
+    .toLowerCase()
+    .replace(/^claude\s+/, "")
+    .replace(/\s+subscription$/, "");
+}
+
+function explicitClaudeTier(nativeType: string | undefined) {
+  const type = nativeType
+    ?.trim()
+    .toLowerCase()
+    .replace(/[\s_-]+/g, "");
+  switch (type) {
+    case "claudemax5xsubscription":
+    case "max5":
+    case "max5x":
+      return "max 5x";
+    case "claudemax20xsubscription":
+    case "max20":
+    case "max20x":
+      return "max 20x";
+    case "claudeultrasubscription":
+    case "ultra":
+      return "ultra";
+    case "claudeprosubscription":
+    case "pro":
+      return "pro";
+    case "claudeteamsubscription":
+    case "team":
+      return "team";
+    case "claudeenterprisesubscription":
+    case "enterprise":
+      return "enterprise";
+    case "claudefreesubscription":
+    case "free":
+      return "free";
+    default:
+      return undefined;
   }
-  return Date.parse(next.limits.checkedAt) > Date.parse(previous.limits.checkedAt);
+}
+
+function limitPlanEvidence(
+  driver: LimitAccount["driver"],
+  label: string | undefined,
+  checkedAt: string,
+  nativeType?: string,
+): LimitPlanEvidence {
+  if (driver !== "claudeAgent") return { label, checkedAt, specificity: 0 };
+  const explicitTier = explicitClaudeTier(nativeType);
+  const name = claudePlanLabel(label ?? "");
+  // Native auth used the Ultra label for legacy Max 20x. The hub's explicit Ultra label comes
+  // directly from the OAuth profile, so it can supersede older legacy tier evidence.
+  const preciseLabel =
+    name === "max 5x" ||
+    name === "max 20x" ||
+    label === "Claude Ultra" ||
+    label === "Claude Pro" ||
+    label === "Claude Team" ||
+    label === "Claude Enterprise";
+  const specificity = explicitTier || preciseLabel ? 2 : name && name !== "subscription" ? 1 : 0;
+  return { label, checkedAt, claudeTier: explicitTier, specificity };
 }
 
 // Codex ids name slots, so pool by kind; other drivers' ids identify distinct allowances.

@@ -347,6 +347,7 @@ const PLAN_RETRY_MS = 30 * 60 * 1000;
 const CLAUDE_PLAN_NAMES: Record<string, string> = {
   claude_pro: "Claude Pro",
   claude_max: "Claude Max",
+  claude_ultra: "Claude Ultra",
   claude_team: "Claude Team",
   claude_enterprise: "Claude Enterprise",
 };
@@ -357,6 +358,7 @@ const CLAUDE_MAX_TIERS: Record<string, string> = {
 /** "Claude Max 5x" from a profile; undefined for a plan it does not name. */
 const claudePlanName = (profile: typeof ClaudeProfile.Type) => {
   const organization = profile.organization;
+  if (organization?.rate_limit_tier === "default_claude_ultra_10x") return "Claude Ultra";
   const plan = CLAUDE_PLAN_NAMES[organization?.organization_type ?? ""];
   if (plan === undefined) return undefined;
   const tier =

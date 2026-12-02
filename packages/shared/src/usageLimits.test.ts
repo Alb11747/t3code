@@ -1139,6 +1139,128 @@ describe("pools", () => {
     expect(fable?.hasEstimatedCapacity).toBe(false);
   });
 
+  it.each([
+    {
+      name: "legacy native tier with a fresher plain Max hub label",
+      nativeType: "claude_max_20x_subscription",
+      nativeLabel: "Claude Ultra Subscription",
+      hubPlan: "Claude Max",
+      sessionRemaining: 5,
+      weeklyRemaining: 9,
+    },
+    {
+      name: "explicit hub tier with a fresher ambiguous native Ultra label",
+      nativeNewer: true,
+      nativeLabel: "Claude Ultra Subscription",
+      hubPlan: "Claude Max 20x",
+      sessionRemaining: 5,
+      weeklyRemaining: 9,
+    },
+    {
+      name: "current Ultra hub tier replacing older explicit native legacy evidence",
+      nativeType: "max20",
+      nativeLabel: "Claude Ultra Subscription",
+      hubPlan: "Claude Ultra",
+      sessionRemaining: 50,
+      weeklyRemaining: 9,
+    },
+    {
+      name: "failed native reading with an explicit tier and a usable generic hub reading",
+      nativeType: "max5",
+      nativeLabel: "Claude Max Subscription",
+      nativeFailed: true,
+      hubPlan: "Claude Subscription",
+      sessionRemaining: 17,
+      weeklyRemaining: 17,
+    },
+    {
+      name: "missing native reading and failed explicit hub reading",
+      nativeType: "max5",
+      nativeLabel: "Claude Max Subscription",
+      nativeMissing: true,
+      hubFailed: true,
+      hubPlan: "Claude Max 5x",
+      sessionRemaining: 100,
+      weeklyRemaining: 100,
+    },
+  ])("collects the plan independently of quota for $name", (example) => {
+    const newer = "2026-09-03T11:30:00.000Z";
+    const missing = { checkedAt, windows: [], unavailable: { reason: "probeFailed" as const } };
+    const limits = (usedPercent: number, checkedAt: string) => ({
+      checkedAt,
+      windows: [
+        { ...window, usedPercent },
+        { ...weekly, usedPercent },
+      ],
+    });
+    const [pool] = collectLimitPools(
+      collectLimitAccounts(
+        new Map([
+          [
+            EnvironmentId.make("env-a"),
+            {
+              ...laptop,
+              serverConfig: {
+                providers: [
+                  provider({
+                    instanceId: ProviderInstanceId.make("pro"),
+                    driver: claude,
+                    auth: { status: "authenticated", label: "Claude Pro Subscription" },
+                    usageLimits: limits(0, checkedAt),
+                  }),
+                  provider({
+                    instanceId: ProviderInstanceId.make("other"),
+                    driver: claude,
+                    checkedAt: example.nativeNewer ? newer : checkedAt,
+                    auth: {
+                      status: "authenticated",
+                      email: "account@example.com",
+                      label: example.nativeLabel,
+                      ...(example.nativeType && { type: example.nativeType }),
+                    },
+                    usageLimits: example.nativeMissing
+                      ? undefined
+                      : example.nativeFailed
+                        ? missing
+                        : limits(
+                            example.nativeNewer ? 100 : 40,
+                            example.nativeNewer ? newer : checkedAt,
+                          ),
+                  }),
+                ],
+                usageLimitSources: [
+                  {
+                    ...source,
+                    accounts: [
+                      {
+                        id: "other",
+                        driver: claude,
+                        email: "account@example.com",
+                        plan: example.hubPlan,
+                        usageLimits: example.hubFailed
+                          ? missing
+                          : limits(
+                              example.nativeNewer ? 40 : 100,
+                              example.nativeNewer ? checkedAt : newer,
+                            ),
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          ],
+        ]),
+      ),
+      now,
+    );
+    expect(pool?.windows.map((window) => window.remainingPercent)).toEqual([
+      example.sessionRemaining,
+      example.weeklyRemaining,
+    ]);
+    expect(pool?.accounts).toHaveLength(example.nativeMissing && example.hubFailed ? 1 : 2);
+  });
+
   it("uses Ultra's weekly multiplier and marks mixed model-specific ratios as estimates", () => {
     const [pool] = collectLimitPools(
       ["Claude Max Subscription", "Claude Ultra Subscription"].map((plan, index) => ({
