@@ -50,19 +50,17 @@ describe("check:changed", () => {
   });
 
   it.effect(
-    "keeps weighted steps within the budget, in order, and serial steps one at a time",
+    "keeps weighted steps within the budget and gives exclusive steps the whole budget in order",
     () =>
       Effect.gen(function* () {
         const startedAt: Record<string, number> = {};
         let active = 0;
         let maxActive = 0;
-        let serialActive = 0;
-        let maxSerial = 0;
         const step = (
           name: string,
-          options: { weight?: number; serial?: boolean } = {},
+          options: { weight?: number; exclusive?: boolean } = {},
         ): Step<never> => {
-          const slots = Math.min(options.weight ?? 1, 3);
+          const slots = options.exclusive ? 3 : Math.min(options.weight ?? 1, 3);
           return {
             name,
             ...options,
@@ -70,10 +68,8 @@ describe("check:changed", () => {
               startedAt[name] = (yield* Clock.currentTimeMillis) / 1000;
               active += slots;
               maxActive = Math.max(maxActive, active);
-              if (options.serial) maxSerial = Math.max(maxSerial, ++serialActive);
               yield* Effect.sleep("1 second");
               active -= slots;
-              if (options.serial) serialActive--;
               return { ok: true, output: "" };
             }),
           };
@@ -85,8 +81,9 @@ describe("check:changed", () => {
             step("heavy", { weight: 5 }),
             step("pair", { weight: 2 }),
             step("light 2"),
-            step("test 1", { serial: true }),
-            step("test 2", { serial: true }),
+            step("test 1", { exclusive: true }),
+            step("light 3"),
+            step("test 2", { exclusive: true }),
           ],
           { concurrency: 3, timeoutSeconds: 60 },
         ).pipe(Effect.forkChild);
@@ -95,7 +92,7 @@ describe("check:changed", () => {
 
         assert.deepStrictEqual(
           results.map((result) => result.outcome),
-          ["pass", "pass", "pass", "pass", "pass", "pass"],
+          ["pass", "pass", "pass", "pass", "pass", "pass", "pass"],
         );
         assert.strictEqual(maxActive, 3);
         // Lighter steps queued behind the heavy one never start ahead of it.
@@ -105,9 +102,9 @@ describe("check:changed", () => {
           pair: 2,
           "light 2": 2,
           "test 1": 3,
-          "test 2": 4,
+          "light 3": 4,
+          "test 2": 5,
         });
-        assert.strictEqual(maxSerial, 1);
       }),
   );
 
@@ -385,16 +382,7 @@ function launcherFixture() {
   }
   write(".gitignore", "node_modules/\nrecords/\n");
   write("pnpm-workspace.yaml", "packages:\n  - packages/*\n");
-  write(
-    "package.json",
-    JSON.stringify({
-      type: "module",
-      scripts: {
-        "knip:check:files": "knip --include files",
-        "knip:check:exports": "knip --exports",
-      },
-    }),
-  );
+  write("package.json", JSON.stringify({ type: "module" }));
   write("packages/example/package.json", JSON.stringify({ name: "example" }));
   const source = "packages/example/space & (draft) %PATH% ! 研究.ts";
   write(source, "export const value = 1;\n");
@@ -500,9 +488,7 @@ it("lints an Astro component and runs knip when only it changed", () => {
     "--no-error-on-unmatched-pattern",
     page,
   ]);
-  const commands = calls.map(({ args }) => args);
-  expect(commands).toContainEqual(["exec", "knip", "--include", "files"]);
-  expect(commands).toContainEqual(["exec", "knip", "--exports"]);
+  expect(calls.map(({ args }) => args)).toContainEqual(["run", "knip:check:all"]);
 });
 
 it.each(["install", "lint"])("reports a failing %s step with its output", (step) => {

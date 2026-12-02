@@ -55,8 +55,8 @@ export interface Step<R> {
   readonly run: Effect.Effect<{ readonly ok: boolean; readonly output: string }, never, R>;
   // Budget slots the step holds: one per worker it runs in parallel.
   readonly weight?: number;
-  // Vitest runs started together race to rebuild node_modules/.vitest-cache (ENOTEMPTY).
-  readonly serial?: boolean;
+  // Knip and tests need the entire budget, even when the gate has multiple slots.
+  readonly exclusive?: boolean;
 }
 
 // Interrupting a step at its timeout closes the scopes of the processes it
@@ -69,7 +69,6 @@ export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
   // Steps claim budget one at a time, in order: Semaphore lets a light request
   // take free slots ahead of a waiting heavier one, which would delay typecheck.
   const admission = yield* Semaphore.make(1);
-  const serial = yield* Semaphore.make(1);
   return yield* Effect.forEach(
     steps,
     (step) => {
@@ -90,13 +89,14 @@ export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
         if (output) yield* Console.log(output);
         return { name: step.name, outcome, time };
       });
-      const slots = Math.min(step.weight ?? 1, options.concurrency);
-      const limited = Effect.acquireUseRelease(
+      const slots = step.exclusive
+        ? options.concurrency
+        : Math.min(step.weight ?? 1, options.concurrency);
+      return Effect.acquireUseRelease(
         admission.withPermit(budget.take(slots)),
         () => timed,
         () => budget.release(slots),
       );
-      return step.serial ? serial.withPermit(limited) : limited;
     },
     { concurrency: "unbounded" },
   );
@@ -107,17 +107,6 @@ const CacheEntry = Schema.fromJsonString(
 );
 const decodeCacheEntry = Schema.decodeEffect(CacheEntry);
 const encodeCacheEntry = Schema.encodeEffect(CacheEntry);
-const decodeRootPackageJson = Schema.decodeEffect(
-  Schema.fromJsonString(
-    Schema.Struct({
-      scripts: Schema.Struct({
-        "knip:check:files": Schema.String,
-        "knip:check:exports": Schema.String,
-      }),
-    }),
-  ),
-);
-
 const collectBytes = (stream: Stream.Stream<Uint8Array, PlatformError.PlatformError>) =>
   Stream.runCollect(stream).pipe(Effect.map((chunks) => Buffer.concat(chunks)));
 
@@ -407,23 +396,6 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   const runKnip = files.some(
     (file) => CODE.test(file) || path.basename(file) === "package.json" || file === "knip.jsonc",
   );
-  // CI runs knip:check as a task that depends on one script per pass. The passes
-  // do not depend on each other, so they run side by side here.
-  const rootPackage = yield* fs
-    .readFileString(inRoot("package.json"))
-    .pipe(Effect.flatMap(decodeRootPackageJson), Effect.orDie);
-  const knipPasses: Array<Array<string>> = [];
-  for (const command of [
-    rootPackage.scripts["knip:check:files"],
-    rootPackage.scripts["knip:check:exports"],
-  ]) {
-    const [bin, ...args] = command.trim().split(/\s+/);
-    if (bin !== "knip" || /["'$\\|;&<>]/.test(command)) {
-      return yield* Effect.fail(`check:changed cannot split knip:check: ${command}`);
-    }
-    knipPasses.push(["exec", "knip", ...args]);
-  }
-
   // A version bump can leave a patch unused, causing pnpm to reject the install
   // with ERR_PNPM_UNUSED_PATCH. Check it here as Release Smoke does in CI.
   const runPatchCheck = files.some(
@@ -515,9 +487,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     ...(code.length > 0
       ? [command("lint", ["lint", "--no-error-on-unmatched-pattern", ...code])]
       : []),
-    ...(runKnip
-      ? knipPasses.map((args, index) => command(`knip ${index + 1}/${knipPasses.length}`, args))
-      : []),
+    ...(runKnip ? [{ ...command("knip", ["run", "knip:check:all"]), exclusive: true }] : []),
     ...graphql.map((dir) =>
       command(`graphql (${dir})`, ["run", "--filter", `./${dir}`, "generate", "--check"]),
     ),
@@ -539,6 +509,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
           },
         ]
       : []),
+    // Tests take the full budget so Knip and typechecking cannot slow them into a timeout.
     // From the repo root, the root vite.config.ts hands each file to its package's config.
     ...(vitestTests.length > 0
       ? [
@@ -549,18 +520,21 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
               "--passWithNoTests",
               ...vitestTests,
             ]),
-            serial: true,
+            exclusive: true,
           },
         ]
       : []),
     ...(nodeTests.length > 0
       ? [
-          command(`node --test (${nodeTests.length} files)`, [
-            "exec",
-            "node",
-            "--test",
-            ...nodeTests,
-          ]),
+          {
+            ...command(`node --test (${nodeTests.length} files)`, [
+              "exec",
+              "node",
+              "--test",
+              ...nodeTests,
+            ]),
+            exclusive: true,
+          },
         ]
       : []),
     ...(compilerApps.length > 0
@@ -573,7 +547,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
               "-t",
               compilerApps.flatMap((app) => app.pattern).join("|"),
             ]),
-            serial: true,
+            exclusive: true,
           },
         ]
       : []),
