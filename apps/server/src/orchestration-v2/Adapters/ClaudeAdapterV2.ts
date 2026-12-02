@@ -5501,15 +5501,27 @@ const awaitClaudeUserInputAnswers = Effect.fn("awaitClaudeUserInputAnswers")(fun
   return yield* Effect.raceFirst(Deferred.await(answers), cancellation);
 });
 
-/** Exclude CLI-internal "[ede_diagnostic] ..." telemetry from error banners. */
+/** Claude Code reports a crashed session as a blank error followed by this diagnostic. */
+function claudeSessionCrashError(error: string): string | undefined {
+  const name = /^\[session_crash\] error_name=(\S+)/.exec(error)?.[1];
+  if (name === undefined) return undefined;
+  const next = "The conversation is kept; the next message resumes it.";
+  return name === "AbortError"
+    ? `Claude Code aborted the session (AbortError). This usually means a hook ran past Claude's timeout or the Claude process was stopped. ${next}`
+    : `Claude Code crashed (${name}). ${next}`;
+}
+
+/** Exclude CLI-internal "[ede_diagnostic] ..." telemetry and blank entries from error banners. */
 function resultUserFacingError(result: SDKResultMessage): string | undefined {
   const errors = "errors" in result && Array.isArray(result.errors) ? result.errors : [];
   if (result.subtype === "success" && !result.is_error) {
     return undefined;
   }
-  return errors.find(
-    (error): error is string => typeof error === "string" && !error.startsWith("[ede_diagnostic]"),
+  const listed = errors.find(
+    (error): error is string =>
+      typeof error === "string" && error.trim() !== "" && !error.startsWith("[ede_diagnostic]"),
   );
+  return listed === undefined ? undefined : (claudeSessionCrashError(listed) ?? listed);
 }
 
 const CONTEXT_WINDOW_FULL_ERROR =

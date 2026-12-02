@@ -1318,6 +1318,57 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       ),
   );
 
+  it.effect.each([
+    {
+      crash: "AbortError",
+      expected:
+        "Claude Code aborted the session (AbortError). This usually means a hook ran past Claude's timeout or the Claude process was stopped. The conversation is kept; the next message resumes it.",
+    },
+    {
+      crash: "TypeError",
+      expected:
+        "Claude Code crashed (TypeError). The conversation is kept; the next message resumes it.",
+    },
+  ])("explains a session crash ($crash) reported with a blank first error", ({ crash, expected }) =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("session-crash-attempt"),
+          text: "Work.",
+          attachments: [],
+        }),
+      );
+      yield* Queue.offer(
+        harness.sdkMessages,
+        makeResultFrame({
+          uuid: "00000000-0000-4000-8000-000000000931",
+          result: "",
+          subtype: "error_during_execution",
+          isError: true,
+          errors: ["", `[session_crash] error_name=${crash} api_error_status=none cause_name=none`],
+          terminalReason: null,
+        }),
+      );
+      const terminal = yield* Queue.take(harness.terminalReceipts);
+      assert.equal(terminal.status, "failed");
+      if (terminal.status !== "failed") return;
+      assert.equal(terminal.failure.message, expected);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect.each(["interrupted turn", "query exit", "session close"] as const)(
     "settles unreported handed-off input on %s",
     (ending) =>
