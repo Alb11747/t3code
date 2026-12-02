@@ -153,8 +153,23 @@ describe("check:changed", () => {
         vitestTests: ["apps/server/src/ws.test.ts", "scripts/check-changed.test.ts"],
         nodeTests: [
           ".github/scripts/ci-changes.test.cjs",
-          ".github\\scripts\\thread-transfer-report.test.cjs",
+          ".github/scripts/thread-transfer-report.test.cjs",
         ],
+      },
+    );
+  });
+
+  it("deduplicates test paths with mixed separators before splitting runners", () => {
+    assert.deepStrictEqual(
+      splitTests([
+        "apps/server/src/ws.test.ts",
+        "apps\\server\\src\\ws.test.ts",
+        ".github\\scripts\\ci-changes.test.cjs",
+        ".github/scripts/ci-changes.test.cjs",
+      ]),
+      {
+        vitestTests: ["apps/server/src/ws.test.ts"],
+        nodeTests: [".github/scripts/ci-changes.test.cjs"],
       },
     );
   });
