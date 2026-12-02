@@ -139,7 +139,12 @@ export const layer = McpToolAccess.toLayer(
               status: result.run.status,
             };
           }),
-        { parentMessage: (input) => ({ message: input.message ?? "" }) },
+        {
+          parentMessage: (input) => ({
+            message: input.message ?? "",
+            ...(input.contextPolicy === undefined ? {} : { contextPolicy: input.contextPolicy }),
+          }),
+        },
       ),
     };
   }),

@@ -236,7 +236,12 @@ export const writesThreads = <P, A, E, R>(
   threads: (params: P) => ReadonlyArray<ThreadId | undefined>,
   handle: (params: P) => Effect.Effect<A, E, R>,
   options?: {
-    readonly parentMessage: (params: P) => Pick<OrchestratorMcpThreadSendInput, "message" | "mode">;
+    readonly parentMessage: (
+      params: P,
+    ) => Pick<
+      OrchestratorMcpThreadSendInput,
+      "message" | "mode" | "contextPolicy" | "freshContext" | "outputSchema"
+    >;
   },
 ) =>
   declare(
@@ -253,12 +258,7 @@ export const writesThreads = <P, A, E, R>(
           if (target !== null && target.deletedAt === null) {
             if (
               parentMessage !== undefined &&
-              isSubagentParentMessage(
-                caller.caller,
-                threadId,
-                parentMessage.message,
-                parentMessage.mode,
-              )
+              isSubagentParentMessage(caller.caller, threadId, parentMessage)
             ) {
               yield* resolveInteractionMode(caller.limits.interactionMode, target.interactionMode);
               parentMessageSender = caller.caller?.id;

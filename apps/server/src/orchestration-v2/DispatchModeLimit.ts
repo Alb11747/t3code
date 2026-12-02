@@ -34,8 +34,10 @@ export interface DispatchModeLimitValue extends DispatchModes {
 export const isSubagentParentMessage = (
   caller: Pick<OrchestrationV2ThreadShell, "runtimeMode" | "lineage" | "reportTo"> | undefined,
   targetThreadId: ThreadId,
-  text: string,
-  mode: OrchestratorMcpThreadSendInput["mode"] = "auto",
+  input: Pick<
+    OrchestratorMcpThreadSendInput,
+    "message" | "mode" | "contextPolicy" | "freshContext" | "outputSchema"
+  >,
 ) =>
   caller?.runtimeMode === "auto" &&
   ((caller.lineage.relationshipToParent === "subagent" &&
@@ -43,8 +45,11 @@ export const isSubagentParentMessage = (
     (caller.reportTo != null &&
       caller.reportTo.environmentId === undefined &&
       caller.reportTo.threadId === targetThreadId)) &&
-  !text.trimStart().startsWith("/") &&
-  (mode === "auto" || mode === "queue");
+  !input.message.trimStart().startsWith("/") &&
+  (input.mode === undefined || input.mode === "auto" || input.mode === "queue") &&
+  input.contextPolicy !== "compact" &&
+  input.freshContext !== true &&
+  input.outputSchema === undefined;
 
 type ReportingThread = Pick<
   OrchestrationV2ThreadShell,

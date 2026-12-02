@@ -332,6 +332,21 @@ describe("orchestrator MCP toolkit", () => {
           createdBy: "agent",
         });
       }
+      for (const maintenance of [{ contextPolicy: "compact" }, { freshContext: true }]) {
+        const denied = yield* invoke("t3_thread_send", {
+          threadId: parentThreadId,
+          message: "Report progress",
+          ...maintenance,
+        });
+        expect(denied.isError).toBe(true);
+        expect(denied.content).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              text: expect.stringContaining("runtime_mode_escalation_denied"),
+            }),
+          ]),
+        );
+      }
       const updated = yield* orchestrator.getThreadProjection(parentThreadId);
       expect(updated.thread.runtimeMode).toBe("full-access");
       expect((yield* orchestrator.getThreadProjection(childThreadId)).thread.runtimeMode).toBe(

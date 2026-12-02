@@ -18,6 +18,7 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -151,6 +152,61 @@ it.effect("tells the owner once when the thread settles, not while work is queue
       source: { kind: "reporting_thread", childThreadId: childId },
       outcome: "completed",
     });
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each(["live", "recovery"] as const)(
+  "reports the last completed turn after a queued follow-up is cancelled (%s)",
+  (path) =>
+    Effect.gen(function* () {
+      const notices = yield* ReportToNotices.ReportToNotices;
+      const sink = yield* EventSink.EventSinkV2;
+      yield* setup({ threadId: ownerId });
+      yield* send(childId, "completed-before-cancellation");
+      yield* send(childId, "cancel-before-start");
+      const [first, second] = yield* childRuns;
+      yield* notices.handle(yield* endRun(first!, "completed"));
+      expect(yield* ownerNotices).toHaveLength(0);
+      const now = yield* DateTime.now;
+      const cancelled = {
+        id: EventId.make("cancelled:report-follow-up"),
+        type: "run.updated",
+        threadId: childId,
+        runId: second!.id,
+        occurredAt: now,
+        payload: { ...second!, status: "cancelled", queuePosition: null, completedAt: now },
+      } satisfies OrchestrationV2DomainEvent;
+      expect(second!.status).toBe("queued");
+      yield* sink.write({ events: [cancelled] });
+      if (path === "live") yield* notices.handle(cancelled);
+      else yield* notices.recover();
+      expect(yield* ownerNotices).toHaveLength(1);
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("recovers all missed per-turn notices since the current binding", () =>
+  Effect.gen(function* () {
+    const notices = yield* ReportToNotices.ReportToNotices;
+    const engine = yield* Orchestrator.OrchestratorV2;
+    yield* setup({ threadId: ownerId });
+    yield* send(childId, "previous-binding");
+    const [previous] = yield* childRuns;
+    yield* endRun(previous!, "completed");
+    yield* TestClock.adjust("1 second");
+    yield* engine.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("bind:per-turn"),
+      threadId: childId,
+      reportTo: { threadId: ownerId, on: "turn" },
+    });
+    for (const id of ["first-missed", "second-missed"]) {
+      yield* send(childId, id);
+      const run = (yield* childRuns).find((candidate) => candidate.userMessageId === id)!;
+      yield* endRun(run, "completed");
+    }
+    yield* notices.recover();
+    yield* notices.recover();
+    expect(yield* ownerNotices).toHaveLength(2);
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -321,7 +377,11 @@ it.effect("delivers a lower-mode reporter's notices and sends to its higher-mode
       interactionMode: "default",
       parentMessageSender: childId,
     } as const;
-    const explicit = (id: string, text: string, dispatchMode: { type: "queue_after_active" }) =>
+    const explicit = (
+      id: string,
+      text: string,
+      options: { compactFirst?: true; freshContext?: true } = {},
+    ) =>
       engine
         .dispatch({
           type: "message.dispatch",
@@ -331,19 +391,22 @@ it.effect("delivers a lower-mode reporter's notices and sends to its higher-mode
           senderThreadId: childId,
           text,
           attachments: [],
-          dispatchMode,
+          dispatchMode: { type: "queue_after_active" },
+          ...options,
           createdBy: "agent",
           creationSource: "mcp",
         })
         .pipe(Effect.provideService(DispatchModeLimit, reporterLimit));
-    yield* explicit("explicit-report", "Status update", { type: "queue_after_active" });
+    yield* explicit("explicit-report", "Status update");
     const { messages } = yield* engine.getThreadProjection(ownerId);
     expect(messages.some((message) => message.id === MessageId.make("explicit-report"))).toBe(true);
     // The saved owner grants reporting only: a slash command stays above the reporter's limit.
-    const refused = yield* Effect.flip(
-      explicit("explicit-slash", "/compact", { type: "queue_after_active" }),
-    );
+    const refused = yield* Effect.flip(explicit("explicit-slash", "/compact"));
     expect(refused._tag).toBe("OrchestratorThreadAboveModeLimitError");
+    for (const options of [{ compactFirst: true }, { freshContext: true }] as const) {
+      const denied = yield* Effect.flip(explicit("explicit-maintenance", "Status update", options));
+      expect(denied._tag).toBe("OrchestratorThreadAboveModeLimitError");
+    }
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -399,9 +462,39 @@ it.effect.each([
         expect.objectContaining({
           type: "system_notice",
           title: "Report delivery issue",
-          message: expect.stringContaining(`${action} before the queued report`),
+          message: expect.stringContaining(`${action} before the report`),
         }),
       ]),
     );
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each(["delete", "startup-failure"] as const)(
+  "records a visible notice when the receiving run ends before startup (%s)",
+  (outcome) =>
+    Effect.gen(function* () {
+      const notices = yield* ReportToNotices.ReportToNotices;
+      const engine = yield* Orchestrator.OrchestratorV2;
+      yield* setup({ threadId: ownerId });
+      yield* send(childId, "report-to-idle-owner");
+      const [source] = yield* childRuns;
+      const finished = yield* endRun(source!, "completed");
+      yield* notices.handle(finished);
+      const [report] = yield* ownerNotices;
+      const owner = yield* engine.getThreadProjection(ownerId);
+      const receiving = owner.runs.find((run) => run.userMessageId === report?.id)!;
+      expect(receiving).toMatchObject({ status: "starting", startedAt: null });
+      if (outcome === "delete") {
+        yield* engine.dispatch({
+          type: "thread.delete",
+          commandId: CommandId.make("delete:starting-report-owner"),
+          threadId: ownerId,
+        });
+      } else {
+        yield* notices.handle(yield* endRun(receiving, "failed", false));
+      }
+      yield* notices.handle(finished);
+      const { turnItems } = yield* engine.getThreadProjection(childId);
+      expect(turnItems.filter((item) => item.title === "Report delivery issue")).toHaveLength(1);
+    }).pipe(Effect.provide(layerTest)),
 );

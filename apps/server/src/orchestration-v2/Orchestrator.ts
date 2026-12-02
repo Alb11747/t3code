@@ -3042,7 +3042,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     runs: ReadonlyArray<OrchestrationV2Run>,
   ) {
     const messageIds = runs
-      .filter((run) => run.status === "queued" || run.status === "preparing")
+      .filter(
+        (run) =>
+          run.status === "queued" ||
+          run.status === "preparing" ||
+          (command.type === "thread.delete" && run.status === "starting" && run.startedAt === null),
+      )
       .map((run) => run.userMessageId);
     if (messageIds.length === 0) return [];
     const { messages } = yield* projectionStore
@@ -3056,7 +3061,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             reporterId: source.childThreadId,
             ownerId: command.threadId,
             messageId: message.id,
-            reason: `The owner thread was ${action} before the queued report could reach it.`,
+            reason: `The owner thread was ${action} before the report could reach it.`,
           }).pipe(mapDispatchError(command))
         : Effect.undefined;
     });
@@ -4895,7 +4900,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       interactionMode: command.interactionMode,
       ...(command.accountChoice === undefined ? {} : { accountChoice: command.accountChoice }),
       ...(command.paced == null ? {} : { paced: command.paced }),
-      ...(command.reportTo == null ? {} : { reportTo: command.reportTo }),
+      ...(command.reportTo == null
+        ? {}
+        : { reportTo: { ...command.reportTo, boundAt: DateTime.formatIso(now) } }),
       ...(command.foldChildren === false ? { foldChildren: false } : {}),
       ...(command.compactAfterIdle === undefined
         ? {}
@@ -6102,7 +6109,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ? {}
               : { paced: command.paced, ...(command.paced === null ? { pacedUntil: null } : {}) }),
             ...(command.pacedUntil === undefined ? {} : { pacedUntil: command.pacedUntil }),
-            ...(command.reportTo === undefined ? {} : { reportTo: command.reportTo }),
+            ...(command.reportTo === undefined
+              ? {}
+              : {
+                  reportTo:
+                    command.reportTo === null
+                      ? null
+                      : { ...command.reportTo, boundAt: DateTime.formatIso(now) },
+                }),
             ...(command.foldChildren === undefined
               ? {}
               : { foldChildren: command.foldChildren ?? true }),
@@ -6968,12 +6982,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         limit?.parentMessageSender !== undefined &&
         command.type === "message.dispatch" &&
         command.senderThreadId === limit.parentMessageSender &&
-        command.dispatchMode.type !== "restart_active"
+        command.dispatchMode.type !== "restart_active" &&
+        command.deliveryIntent !== "restart" &&
+        command.compactFirst !== true &&
+        command.freshContext !== true &&
+        command.modelSelection === undefined &&
+        command.outputSchema === undefined
       ) {
         const sender = yield* projectionStore
           .getThreadShell(limit.parentMessageSender)
           .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
-        if (sender !== null && isSubagentParentMessage(sender, threadId, command.text)) {
+        if (
+          sender !== null &&
+          isSubagentParentMessage(sender, threadId, { message: command.text })
+        ) {
           effectiveLimit = { ...limit, runtimeMode: modes.runtimeMode };
         }
       }

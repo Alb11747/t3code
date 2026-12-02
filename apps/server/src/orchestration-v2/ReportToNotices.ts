@@ -3,6 +3,7 @@ import {
   CommandId,
   MessageId,
   type OrchestrationV2AppThread,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Notification,
   type OrchestrationV2Run,
@@ -10,6 +11,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
@@ -31,7 +33,15 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 
 /** Results longer than this are left for the owner to read, as delegated results are. */
 const RESULT_INLINE_BYTES = 16 * 1024;
-const ACTIVE_RUN_STATUSES = ["queued", "starting", "running", "waiting"] as const;
+const ACTIVE_RUN_STATUSES = ["queued", "preparing", "starting", "running", "waiting"] as const;
+const REPORTABLE_RUN_STATUSES = ["completed", "failed", "interrupted"] as const;
+
+function isReportableRun(run: OrchestrationV2Run) {
+  return (
+    run.status === "failed" ||
+    ((run.status === "completed" || run.status === "interrupted") && run.startedAt !== null)
+  );
+}
 const ANSWERABLE_KINDS = new Set(["user_input"]);
 const USER_ONLY_KINDS = new Set(["auth_refresh"]);
 
@@ -90,6 +100,35 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const sink = yield* EventSinkV2;
 
+  const reconcileFailedDelivery = Effect.fnUntraced(function* (
+    run: OrchestrationV2Run,
+    message?: OrchestrationV2ConversationMessage,
+  ) {
+    if (run.status !== "failed" && run.status !== "interrupted") return;
+    const input = message ?? (yield* projections.getRunMessage(run.threadId, run.id));
+    const source = input?.notification?.source;
+    if (input == null || source?.kind !== "reporting_thread") return;
+    if (run.startedAt !== null) {
+      const { turnItems } = yield* projections.getThreadRecords(run.threadId, ["turnItems"], {
+        turnItemRunIds: [run.id],
+        turnItemTypes: [
+          "assistant_message",
+          "reasoning",
+          "command_execution",
+          "approval_request",
+          "user_input_request",
+        ],
+      });
+      if (turnItems.some((item) => item.providerTurnId !== null)) return;
+    }
+    yield* recordReportToDeliveryFailure(projections, sink, {
+      reporterId: source.childThreadId,
+      ownerId: run.threadId,
+      messageId: input.id,
+      reason: "The owner's run ended before T3 Code could confirm delivery.",
+    });
+  });
+
   const reportingThread = Effect.fnUntraced(function* (threadId: ThreadId) {
     const thread = yield* projections.findThread(threadId);
     const reportTo = thread?.reportTo;
@@ -125,7 +164,14 @@ const make = Effect.gen(function* () {
       const { messages } = yield* projections.getThreadRecords(input.ownerThreadId, ["messages"], {
         messageIds: [ids.messageId],
       });
-      if (messages.length > 0) return;
+      const [existing] = messages;
+      if (existing !== undefined) {
+        if (existing.runId !== null) {
+          const run = yield* projections.getRun(input.ownerThreadId, existing.runId);
+          if (run != null) yield* reconcileFailedDelivery(run, existing);
+        }
+        return;
+      }
     }
     if (owner == null || owner.deletedAt !== null) {
       yield* failed("The owner thread is unavailable.");
@@ -175,13 +221,16 @@ const make = Effect.gen(function* () {
   });
 
   const onRunEnded = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
-    if (run.status !== "completed" && run.status !== "failed" && run.status !== "interrupted")
-      return;
-    // Workspace preparation can fail before the provider starts.
-    if (run.status !== "failed" && run.startedAt === null) return;
+    if (!isReportableRun(run)) return;
     const context = yield* reportingThread(run.threadId);
     if (context === undefined) return;
     const { thread, reportTo } = context;
+    if (
+      reportTo.boundAt !== undefined &&
+      run.completedAt !== null &&
+      DateTime.toEpochMillis(run.completedAt) < Date.parse(reportTo.boundAt)
+    )
+      return;
     const failed = run.status === "failed";
     if (!failed) {
       const { runs } = yield* projections.getThreadRecords(thread.id, ["runs"], {
@@ -231,6 +280,18 @@ const make = Effect.gen(function* () {
       outcome: "failed",
       summary: `${threadName(thread)} failed`,
     });
+  });
+
+  const onQueueCancelled = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
+    if (run.startedAt !== null) return;
+    const context = yield* reportingThread(run.threadId);
+    if (context === undefined || context.reportTo.on === "turn") return;
+    const { runs } = yield* projections.getThreadRecords(run.threadId, ["runs"], {
+      includeLatestExecutedRun: true,
+      runStatuses: [],
+    });
+    const last = runs.at(-1);
+    if (last !== undefined) yield* onRunEnded(last);
   });
 
   const onRequest = Effect.fnUntraced(function* (
@@ -305,7 +366,10 @@ const make = Effect.gen(function* () {
     function* (event) {
       switch (event.type) {
         case "run.updated":
-          return yield* onRunEnded(event.payload);
+          yield* reconcileFailedDelivery(event.payload);
+          return yield* event.payload.status === "cancelled"
+            ? onQueueCancelled(event.payload)
+            : onRunEnded(event.payload);
         case "runtime-request.updated":
           return yield* onRequest(event.threadId, event.payload);
         case "turn-item.updated": {
@@ -338,13 +402,18 @@ const make = Effect.gen(function* () {
     function* () {
       const threads = yield* projections.getReportingThreads();
       for (const thread of threads) {
+        const perTurn = thread.reportTo?.on === "turn" && thread.reportTo.boundAt !== undefined;
         const { runs, runtimeRequests } = yield* projections.getThreadRecords(
           thread.id,
           ["runs", "runtimeRequests"],
-          { latestRunLimit: 1, runtimeRequestStatuses: ["pending"] },
+          {
+            ...(perTurn
+              ? { runStatuses: REPORTABLE_RUN_STATUSES }
+              : { includeLatestExecutedRun: true, runStatuses: [] }),
+            runtimeRequestStatuses: ["pending"],
+          },
         );
-        const latest = runs.toSorted((a, b) => b.ordinal - a.ordinal)[0];
-        if (latest !== undefined) yield* onRunEnded(latest);
+        for (const run of runs) yield* onRunEnded(run);
         for (const request of runtimeRequests) yield* onRequest(thread.id, request);
       }
     },
@@ -362,7 +431,8 @@ const make = Effect.gen(function* () {
           (event.type === "run.updated" &&
             (event.payload.status === "completed" ||
               event.payload.status === "failed" ||
-              event.payload.status === "interrupted")) ||
+              event.payload.status === "interrupted" ||
+              (event.payload.status === "cancelled" && event.payload.startedAt === null))) ||
           event.type === "runtime-request.updated" ||
           (event.type === "turn-item.updated" && event.payload.type === "system_notice")
             ? reactions.run(event.threadId, handle(event))

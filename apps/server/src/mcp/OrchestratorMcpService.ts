@@ -4891,7 +4891,7 @@ const make = Effect.gen(function* () {
       const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
       yield* assertLiveCallerForOtherThread(scope, parent, target);
       yield* assertTargetWithinLimits(
-        isSubagentParentMessage(parent?.thread, input.threadId, input.message, input.mode)
+        isSubagentParentMessage(parent?.thread, input.threadId, input)
           ? { ...limits, runtimeMode: target.thread.runtimeMode }
           : limits,
         target.thread,
