@@ -3082,7 +3082,9 @@ export function makeClaudeQueryOptions(input: {
             ...(deviceInstructions
               ? { SubagentStart: [{ hooks: [subagentDeviceInstructions] }] }
               : {}),
-            ...(input.onStop === undefined ? {} : { Stop: [{ hooks: [input.onStop] }] }),
+            ...(input.onStop === undefined
+              ? {}
+              : { Stop: [{ timeout: CLAUDE_HOOK_TIMEOUT_SECONDS, hooks: [input.onStop] }] }),
           },
         }
       : {}),
@@ -15727,7 +15729,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   adapterOptions.instanceId,
                 ))?.hasPendingWake;
                 return pendingWake !== undefined && (yield* pendingWake) ? { continue: false } : {};
-              }),
+              }).pipe(withinClaudeHookBudget(nativeThreadId, "Stop")),
             );
           const mcpOverrides = claudeMcpQueryOverrides({
             mcpSession,
@@ -15990,34 +15992,53 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     for (const [messageId, sender] of context.boundaryMessageSenders) {
                       if (sender !== null) context.boundaryMessageSenders.delete(messageId);
                     }
-                    const offers = yield* claim({
-                      threadId: context.input.threadId,
-                      runId: context.input.runId,
-                      providerTurnId: context.providerTurnId,
-                    });
-                    if (offers.length === 0) return {};
-                    const neverHandedOff = new Set(offers.map((offer) => offer.id));
+                    const neverHandedOff = new Set<string>();
                     const withdrawn = new Set<string>();
-                    yield* Effect.addFinalizer(() => {
-                      const withdraw = continuationRequests.withdrawAgentMessages;
-                      const unsent = offers.filter((offer) => neverHandedOff.has(offer.id));
-                      return withdraw === undefined || neverHandedOff.size === 0
-                        ? Effect.void
-                        : withdraw({
-                            threadId: context.input.threadId,
-                            runId: context.input.runId,
-                            offers: unsent,
-                          }).pipe(
-                            Effect.andThen(
-                              boundaryLock.withPermits(1)(
-                                Effect.sync(() => {
-                                  for (const offer of unsent) withdrawn.add(offer.id);
-                                  pruneBoundaryBatches(boundaryBatches);
-                                }),
+                    // The budget can interrupt the hook as the claim returns; registering the
+                    // withdrawal with the claimed offers keeps them from reading as delivered.
+                    const offers = yield* Effect.uninterruptibleMask((restore) =>
+                      restore(
+                        claim({
+                          threadId: context.input.threadId,
+                          runId: context.input.runId,
+                          providerTurnId: context.providerTurnId,
+                        }),
+                      ).pipe(
+                        Effect.tap((claimed) =>
+                          claimed.length === 0
+                            ? Effect.void
+                            : Effect.addFinalizer(() => {
+                                const withdraw = continuationRequests.withdrawAgentMessages;
+                                const unsent = claimed.filter((offer) =>
+                                  neverHandedOff.has(offer.id),
+                                );
+                                return withdraw === undefined || neverHandedOff.size === 0
+                                  ? Effect.void
+                                  : withdraw({
+                                      threadId: context.input.threadId,
+                                      runId: context.input.runId,
+                                      offers: unsent,
+                                    }).pipe(
+                                      Effect.andThen(
+                                        boundaryLock.withPermits(1)(
+                                          Effect.sync(() => {
+                                            for (const offer of unsent) withdrawn.add(offer.id);
+                                            pruneBoundaryBatches(boundaryBatches);
+                                          }),
+                                        ),
+                                      ),
+                                    );
+                              }).pipe(
+                                Effect.andThen(
+                                  Effect.sync(() => {
+                                    for (const offer of claimed) neverHandedOff.add(offer.id);
+                                  }),
+                                ),
                               ),
-                            ),
-                          );
-                    });
+                        ),
+                      ),
+                    );
+                    if (offers.length === 0) return {};
                     if (
                       signal.aborted ||
                       live.stopping ||
