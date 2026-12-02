@@ -1188,6 +1188,11 @@ export const make = Effect.gen(function* () {
   const reconcile = Effect.fn("ProviderRuntimeRecoveryService.reconcile")(function* (
     trigger: "startup" | "shutdown",
   ) {
+    const retiredReportSteers = yield* eventSink.retireReportSteersAfterProcessLoss.pipe(
+      Effect.mapError(
+        (cause) => new ProviderRuntimeRecoveryError({ operation: "drain-outbox", cause }),
+      ),
+    );
     const continueAfterRestart = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => null));
     const threadIds = yield* projections
       .getRecoveryThreadIds("runtime")
@@ -1199,7 +1204,7 @@ export const make = Effect.gen(function* () {
     let terminalizedRuns = 0;
     let stoppedSessions = 0;
     let closedRequests = 0;
-    let retiredEffects = 0;
+    let retiredEffects = retiredReportSteers;
     const resends: Array<EffectOutbox.PendingOrchestrationEffectV2> = [];
     const stoppedThisPass = new Map<string, RecoverySession>();
     const grouped = trigger === "shutdown" && threadIds.length > 1;

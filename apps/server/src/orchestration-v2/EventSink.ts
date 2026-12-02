@@ -1,5 +1,6 @@
 import {
   CommandId,
+  EventId,
   type OrchestrationV2Run,
   OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderThread,
@@ -34,6 +35,7 @@ import { replayAndBufferProjectedLiveEvents } from "./LiveStreamBudget.ts";
 import type { UnsequencedProjectEvent } from "../persistence/OrchestrationEventStore.ts";
 import { projectStoredEventForWire } from "./WireProjection.ts";
 import { makeRunOutcomeRecorder, type RunOutcome } from "./RunMetrics.ts";
+import { derive } from "@t3tools/provider-core/server/IdAllocator";
 
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -41,6 +43,10 @@ import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import {
+  REPORT_TO_NOTICE_MESSAGE_PREFIX,
+  reportToDeliveryFailuresForMessages,
+} from "./ReportToDeliveryFailure.ts";
 
 export class EventSinkWriteError extends Schema.TaggedError<EventSinkWriteError>()(
   "EventSinkWriteError",
@@ -151,6 +157,7 @@ export interface EventSinkV2Shape {
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
   }) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, EventSinkV2Error>;
+  readonly retireReportSteersAfterProcessLoss: Effect.Effect<number, EventSinkV2Error>;
   readonly writeIfRunCurrent: (input: {
     readonly runtimeRequestWrite?: "callback" | "cancellation";
     readonly commandId?: CommandId;
@@ -443,10 +450,60 @@ const layerBase: Layer.Layer<
         });
       });
 
-    const normalizeEvents = (
+    const normalizeEvents = Effect.fnUntraced(function* (
       events: ReadonlyArray<OrchestrationV2DomainEvent>,
       moveTurnItemToEnd?: OrchestrationV2TurnItem["id"],
-    ) => {
+    ) {
+      const reportFailures = [];
+      for (const event of events) {
+        if (
+          event.type !== "run.updated" ||
+          (event.payload.status !== "failed" && event.payload.status !== "interrupted")
+        )
+          continue;
+        const run = event.payload;
+        const messageIds = [run.userMessageId, ...(run.queuedReportMessageIds ?? [])].filter((id) =>
+          id.startsWith(REPORT_TO_NOTICE_MESSAGE_PREFIX),
+        );
+        if (messageIds.length === 0) continue;
+        if (run.startedAt !== null) {
+          const progressTypes = [
+            "assistant_message",
+            "reasoning",
+            "command_execution",
+            "approval_request",
+            "user_input_request",
+          ] as const;
+          const isProviderProgress = (item: OrchestrationV2TurnItem) =>
+            item.runId === run.id &&
+            item.providerTurnId !== null &&
+            progressTypes.some((type) => type === item.type);
+          if (
+            events.some(
+              (candidate) =>
+                candidate.type === "turn-item.updated" && isProviderProgress(candidate.payload),
+            )
+          )
+            continue;
+          const { turnItems } = yield* projectionStore.getThreadRecords(
+            run.threadId,
+            ["turnItems"],
+            {
+              turnItemRunIds: [run.id],
+              turnItemTypes: progressTypes,
+            },
+          );
+          if (turnItems.some(isProviderProgress)) continue;
+        }
+        const messages = yield* projectionStore.getMessagesById(run.threadId, messageIds);
+        reportFailures.push(
+          ...(yield* reportToDeliveryFailuresForMessages(
+            projectionStore,
+            messages.values(),
+            "The owner's run ended before T3 Code could confirm delivery.",
+          )),
+        );
+      }
       const runOrdinals = new Map(
         events.flatMap((event) =>
           event.type === "run.created" || event.type === "run.updated"
@@ -454,8 +511,8 @@ const layerBase: Layer.Layer<
             : [],
         ),
       );
-      return Effect.forEach(
-        events,
+      return yield* Effect.forEach(
+        [...events, ...reportFailures],
         (event): Effect.Effect<OrchestrationV2DomainEvent, unknown> =>
           event.type === "turn-item.updated"
             ? turnItemPositions
@@ -468,7 +525,7 @@ const layerBase: Layer.Layer<
             : Effect.succeed(event),
         { concurrency: 1 },
       );
-    };
+    });
 
     // The enclosing write or commit span already traces this projection bookkeeping.
     const recordProjectedSequence = Effect.fnUntraced(function* (sequence: number) {
@@ -1209,6 +1266,48 @@ const layerBase: Layer.Layer<
       return result;
     });
 
+    const retireReportSteersAfterProcessLoss = withProviderBatch(
+      Effect.gen(function* () {
+        const cancelled = yield* effectOutbox.cancelReportSteersAfterProcessLoss;
+        if (cancelled.length === 0) return [];
+        const now = yield* DateTime.now;
+        const events: OrchestrationV2DomainEvent[] = [];
+        const handled = new Set<string>();
+        for (const { threadId, messageId } of cancelled) {
+          if (handled.has(messageId)) continue;
+          handled.add(messageId);
+          const messages = yield* projectionStore.getMessagesById(threadId, [messageId]);
+          const message = messages.get(messageId);
+          if (message?.notification?.source.kind !== "reporting_thread") continue;
+          events.push(
+            ...(yield* reportToDeliveryFailuresForMessages(
+              projectionStore,
+              [message],
+              "The report may not have been delivered. Resend it if needed.",
+            )),
+          );
+          const itemId = derive.userTurnItem({ messageId });
+          const item = yield* projectionStore.getTurnItem({ threadId, itemId });
+          if (item?.type === "user_message" && item.status === "pending") {
+            events.push({
+              id: EventId.make(`event:restart-report-steer:${messageId}`),
+              type: "turn-item.updated",
+              threadId,
+              ...(item.runId === null ? {} : { runId: item.runId }),
+              occurredAt: now,
+              payload: { ...item, status: "cancelled", completedAt: now, updatedAt: now },
+            });
+          }
+        }
+        if (events.length > 0) yield* writeEffect({ events, effects: [] });
+        return cancelled.map(({ effectId }) => effectId);
+      }),
+    ).pipe(
+      Effect.tap(effectOutbox.signalCancellations),
+      Effect.map((ids) => ids.length),
+      Effect.mapError((cause) => new EventSinkWriteError({ eventCount: 0, cause })),
+    );
+
     const coordinator = yield* ProviderCommitBatch.make(
       (work) =>
         withProviderBatch(work).pipe(
@@ -1259,6 +1358,7 @@ const layerBase: Layer.Layer<
           .pipe(Effect.mapError((cause) => new EventSinkWriteError({ eventCount: 0, cause }))),
       consumeProviderEvents: coordinator.consume,
       withProviderBatch,
+      retireReportSteersAfterProcessLoss,
       write: (input) =>
         writeEffect({ ...input, effects: [] }).pipe(
           Effect.mapError(

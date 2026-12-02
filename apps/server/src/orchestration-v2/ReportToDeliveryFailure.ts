@@ -2,6 +2,7 @@ import {
   EventId,
   TurnItemId,
   type MessageId,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -21,6 +22,9 @@ type Failure = {
 export const REPORT_TO_DELIVERY_FAILURE_ITEM_PREFIX = "report-to-delivery-failed:";
 export const REPORT_TO_NOTICE_MESSAGE_PREFIX = "message:report-to:";
 
+export const reportToDeliveryFailureItemId = (messageId: MessageId) =>
+  TurnItemId.make(`${REPORT_TO_DELIVERY_FAILURE_ITEM_PREFIX}${messageId}`);
+
 export const reportToDeliveryFailureEvent = Effect.fn("ReportToDeliveryFailure.event")(function* (
   projections: Pick<ProjectionStoreV2Shape, "findThread" | "getTurnItem">,
   input: Failure,
@@ -28,7 +32,7 @@ export const reportToDeliveryFailureEvent = Effect.fn("ReportToDeliveryFailure.e
   const { reporterId: threadId, ownerId, messageId, reason } = input;
   const reporter = yield* projections.findThread(threadId);
   if (reporter == null || reporter.deletedAt !== null) return;
-  const id = TurnItemId.make(`${REPORT_TO_DELIVERY_FAILURE_ITEM_PREFIX}${messageId}`);
+  const id = reportToDeliveryFailureItemId(messageId);
   if ((yield* projections.getTurnItem({ threadId, itemId: id })) != null) return;
   const now = yield* DateTime.now;
   return {
@@ -55,6 +59,26 @@ export const reportToDeliveryFailureEvent = Effect.fn("ReportToDeliveryFailure.e
       updatedAt: now,
     },
   } satisfies OrchestrationV2DomainEvent;
+});
+
+export const reportToDeliveryFailuresForMessages = Effect.fnUntraced(function* (
+  projections: Parameters<typeof reportToDeliveryFailureEvent>[0],
+  messages: Iterable<OrchestrationV2ConversationMessage>,
+  reason: string,
+) {
+  const failures = [];
+  for (const message of messages) {
+    const source = message.notification?.source;
+    if (source?.kind !== "reporting_thread") continue;
+    const event = yield* reportToDeliveryFailureEvent(projections, {
+      reporterId: source.childThreadId,
+      ownerId: message.threadId,
+      messageId: message.id,
+      reason,
+    });
+    if (event !== undefined) failures.push(event);
+  }
+  return failures;
 });
 
 export const recordReportToDeliveryFailure = Effect.fn("ReportToDeliveryFailure.record")(function* (

@@ -10,6 +10,8 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
+  ProviderTurnId,
   RuntimeRequestId,
   ThreadId,
   type ThreadReportTo,
@@ -18,6 +20,7 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 
@@ -28,6 +31,7 @@ import * as Context from "effect/Context";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ServerSettings from "../serverSettings.ts";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -41,6 +45,9 @@ import * as ReportToNotices from "./ReportToNotices.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
+const layerRecovery = ProviderRuntimeRecovery.layer.pipe(
+  Layer.provide(Layer.mergeAll(IdAllocator.layer, ServerSettings.layerTest())),
+);
 const modelSelection = { instanceId, model: "test" };
 const layerDatabase = SqlitePersistence.layerMemory;
 const layerTest = ReportToNotices.layer.pipe(
@@ -111,7 +118,11 @@ const send = (threadId: ThreadId, id: string) =>
   );
 
 /** Ends `run` as the provider would, and returns the event the reactor sees. */
-const endRun = (run: OrchestrationV2Run, status: "completed" | "failed", started = true) =>
+const endRun = (
+  run: OrchestrationV2Run,
+  status: "completed" | "failed" | "interrupted",
+  started = true,
+) =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;
     const now = yield* DateTime.now;
@@ -293,23 +304,105 @@ it.effect("records uncertainty only for a receiving run abandoned by restart", (
     });
     yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService.use((service) =>
       service.reconcile("startup"),
-    ).pipe(
-      Effect.provide(
-        ProviderRuntimeRecovery.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
-              ServerSettings.layerTest(),
-            ),
-          ),
-        ),
-      ),
-    );
+    ).pipe(Effect.provide(layerRecovery));
     const { turnItems } = yield* engine.getThreadProjection(childId);
     const failures = turnItems.filter((item) => item.title === "Report delivery issue");
     expect(failures).toMatchObject([
       { message: expect.stringContaining("The report may not have been delivered.") },
     ]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("abandons a promoted report steer on restart without resending it", () =>
+  Effect.gen(function* () {
+    const engine = yield* Orchestrator.OrchestratorV2;
+    const notices = yield* ReportToNotices.ReportToNotices;
+    const sink = yield* EventSink.EventSinkV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    yield* setup({ threadId: ownerId, on: "turn" });
+    yield* send(ownerId, "owner-primary");
+    yield* send(childId, "report-to-promote");
+    const [childRun] = yield* childRuns;
+    yield* notices.handle(yield* endRun(childRun!, "completed"));
+    const [report] = yield* ownerNotices;
+    const owner = yield* engine.getThreadProjection(ownerId);
+    const run = owner.runs.find((entry) => entry.userMessageId === "owner-primary")!;
+    const queued = owner.runs.find((entry) => entry.userMessageId === report!.id)!;
+    const primary = owner.turnItems.find(
+      (item) => item.type === "user_message" && item.runId === run.id,
+    );
+    if (primary?.type !== "user_message") throw new Error("Missing primary user message.");
+    expect(queued.status).toBe("queued");
+    const now = yield* DateTime.now;
+    const providerTurnId = ProviderTurnId.make("provider-turn:report-steer");
+    const itemId = IdAllocator.derive.userTurnItem({ messageId: report!.id });
+    const commandId = CommandId.make("command:promoted-report-steer");
+    const effectId = "effect:promoted-report-steer";
+    yield* sink.writeWithEffects({
+      events: [
+        {
+          id: EventId.make("event:promoted-report-queue"),
+          type: "run.updated",
+          threadId: ownerId,
+          runId: queued.id,
+          occurredAt: now,
+          payload: { ...queued, status: "cancelled", queuePosition: null, completedAt: now },
+        },
+        {
+          id: EventId.make("event:promoted-report-message"),
+          type: "message.updated",
+          threadId: ownerId,
+          runId: run.id,
+          occurredAt: now,
+          payload: { ...report!, runId: run.id, nodeId: primary.nodeId, updatedAt: now },
+        },
+        {
+          id: EventId.make("event:promoted-report-item"),
+          type: "turn-item.updated",
+          threadId: ownerId,
+          runId: run.id,
+          occurredAt: now,
+          payload: {
+            ...primary,
+            id: itemId,
+            providerTurnId,
+            messageId: report!.id,
+            text: report!.text,
+            inputIntent: "promoted_queued_to_steer",
+            status: "pending",
+            completedAt: null,
+          },
+        },
+      ],
+      effects: [
+        {
+          id: effectId,
+          commandId,
+          threadId: ownerId,
+          request: {
+            type: "provider-turn.steer",
+            providerSessionId: ProviderSessionId.make("session:report-steer"),
+            providerThreadId: run.providerThreadId!,
+            providerTurnId,
+            messageId: report!.id,
+          },
+        },
+      ],
+    });
+    expect(Option.getOrThrow(yield* outbox.get(effectId)).status).toBe("pending");
+    yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService.use((service) =>
+      service.reconcile("startup"),
+    ).pipe(Effect.provide(layerRecovery));
+    yield* engine.recoverUnreadSteers;
+    yield* notices.recover();
+    const { turnItems } = yield* engine.getThreadProjection(childId);
+    expect(turnItems.filter((item) => item.title === "Report delivery issue")).toHaveLength(1);
+    expect(Option.getOrThrow(yield* outbox.get(effectId)).status).toBe("cancelled");
+    expect(
+      (yield* engine.getThreadProjection(ownerId)).turnItems.find((item) => item.id === itemId)
+        ?.status,
+    ).toBe("cancelled");
+    expect(yield* ownerNotices).toHaveLength(1);
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -594,13 +687,13 @@ it.effect.each([
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect.each(["delete", "startup-failure"] as const)(
+it.effect.each(["delete", "startup-failure", "startup-interruption"] as const)(
   "records a visible notice when the receiving run ends before startup (%s)",
   (outcome) =>
     Effect.gen(function* () {
       const notices = yield* ReportToNotices.ReportToNotices;
       const engine = yield* Orchestrator.OrchestratorV2;
-      yield* setup({ threadId: ownerId });
+      yield* setup({ threadId: ownerId, on: "turn" });
       yield* send(childId, "report-to-idle-owner");
       const [source] = yield* childRuns;
       const finished = yield* endRun(source!, "completed");
@@ -616,10 +709,11 @@ it.effect.each(["delete", "startup-failure"] as const)(
           threadId: ownerId,
         });
       } else {
-        yield* notices.handle(yield* endRun(receiving, "failed", false));
+        yield* endRun(receiving, outcome === "startup-failure" ? "failed" : "interrupted", false);
       }
-      yield* notices.handle(finished);
+      yield* notices.recover();
       const { turnItems } = yield* engine.getThreadProjection(childId);
       expect(turnItems.filter((item) => item.title === "Report delivery issue")).toHaveLength(1);
+      expect(yield* ownerNotices).toHaveLength(1);
     }).pipe(Effect.provide(layerTest)),
 );

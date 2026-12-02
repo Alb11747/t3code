@@ -55,6 +55,8 @@ it("uses the thread provider for stale background work without provider threads"
           getRuntimeRecoveryProjection: () => Effect.succeed(projection),
         }),
         Layer.mock(EventSink.EventSinkV2)({
+          retireReportSteersAfterProcessLoss: Effect.succeed(0),
+
           commitCommand: (input) => {
             committedInput = input;
             return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);

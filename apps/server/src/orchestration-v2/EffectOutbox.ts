@@ -18,6 +18,7 @@ import {
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
+import { REPORT_TO_NOTICE_MESSAGE_PREFIX } from "./ReportToDeliveryFailure.ts";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
@@ -266,6 +267,14 @@ export interface EffectOutboxV2Shape {
   readonly awaitSettled: (effectId: string) => Effect.Effect<void, EffectOutboxError>;
   readonly reconcileAfterProcessLoss: Effect.Effect<
     { readonly requeued: number; readonly cancelled: number },
+    EffectOutboxError
+  >;
+  readonly cancelReportSteersAfterProcessLoss: Effect.Effect<
+    ReadonlyArray<{
+      readonly effectId: string;
+      readonly threadId: ThreadId;
+      readonly messageId: MessageId;
+    }>,
     EffectOutboxError
   >;
   readonly claimNext: (input: {
@@ -567,6 +576,30 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         }
         yield* signalSettled([effectId]);
       }),
+      cancelReportSteersAfterProcessLoss: Effect.gen(function* () {
+        const now = DateTime.formatIso(yield* DateTime.now);
+        const rows = yield* sql<{
+          readonly effect_id: string;
+          readonly thread_id: string;
+          readonly message_id: string;
+        }>`
+          UPDATE orchestration_v2_effect_outbox
+          SET status = 'cancelled', lease_owner = NULL, completed_at = ${now}, updated_at = ${now},
+            last_error = 'Cancelled because the server process ended before the effect completed.'
+          WHERE status IN ('pending', 'running') AND effect_type = 'provider-turn.steer'
+            AND json_extract(payload_json, '$.messageId') GLOB ${REPORT_TO_NOTICE_MESSAGE_PREFIX + "*"}
+          RETURNING effect_id, thread_id, json_extract(payload_json, '$.messageId') AS message_id
+        `;
+        return rows.map((row) => ({
+          effectId: row.effect_id,
+          threadId: ThreadId.make(row.thread_id),
+          messageId: MessageId.make(row.message_id),
+        }));
+      }).pipe(
+        Effect.mapError(
+          (cause) => new EffectOutboxError({ operation: "reconcile-process-loss", cause }),
+        ),
+      ),
       reconcileAfterProcessLoss: Effect.gen(function* () {
         const now = DateTime.formatIso(yield* DateTime.now);
         const cancelledRows = yield* sql<{ readonly effect_id: string }>`

@@ -3,7 +3,6 @@ import {
   CommandId,
   MessageId,
   type OrchestrationV2AppThread,
-  type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Notification,
   type OrchestrationV2Run,
@@ -32,6 +31,7 @@ import {
   REPORT_TO_DELIVERY_FAILURE_ITEM_PREFIX,
   REPORT_TO_NOTICE_MESSAGE_PREFIX,
   recordReportToDeliveryFailure,
+  reportToDeliveryFailureItemId,
 } from "./ReportToDeliveryFailure.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -105,35 +105,6 @@ const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const sink = yield* EventSinkV2;
 
-  const reconcileFailedDelivery = Effect.fnUntraced(function* (
-    run: OrchestrationV2Run,
-    message?: OrchestrationV2ConversationMessage,
-  ) {
-    if (run.status !== "failed" && run.status !== "interrupted") return;
-    const input = message ?? (yield* projections.getRunMessage(run.threadId, run.id));
-    const source = input?.notification?.source;
-    if (input == null || source?.kind !== "reporting_thread") return;
-    if (run.startedAt !== null) {
-      const { turnItems } = yield* projections.getThreadRecords(run.threadId, ["turnItems"], {
-        turnItemRunIds: [run.id],
-        turnItemTypes: [
-          "assistant_message",
-          "reasoning",
-          "command_execution",
-          "approval_request",
-          "user_input_request",
-        ],
-      });
-      if (turnItems.some((item) => item.providerTurnId !== null)) return;
-    }
-    yield* recordReportToDeliveryFailure(projections, sink, {
-      reporterId: source.childThreadId,
-      ownerId: run.threadId,
-      messageId: input.id,
-      reason: "The owner's run ended before T3 Code could confirm delivery.",
-    });
-  });
-
   const reportingThread = Effect.fnUntraced(function* (threadId: ThreadId) {
     const thread = yield* projections.findThread(threadId);
     const reportTo = thread?.reportTo;
@@ -156,6 +127,11 @@ const make = Effect.gen(function* () {
     readonly summary: string;
   }) {
     const ids = reportToNoticeIds(input.thread.id, input.key);
+    const failureItem = yield* projections.getTurnItem({
+      threadId: input.thread.id,
+      itemId: reportToDeliveryFailureItemId(ids.messageId),
+    });
+    if (failureItem != null) return;
     const failed = (reason: string) =>
       recordReportToDeliveryFailure(projections, sink, {
         reporterId: input.thread.id,
@@ -169,14 +145,7 @@ const make = Effect.gen(function* () {
       const { messages } = yield* projections.getThreadRecords(input.ownerThreadId, ["messages"], {
         messageIds: [ids.messageId],
       });
-      const [existing] = messages;
-      if (existing !== undefined) {
-        if (existing.runId !== null) {
-          const run = yield* projections.getRun(input.ownerThreadId, existing.runId);
-          if (run != null) yield* reconcileFailedDelivery(run, existing);
-        }
-        return;
-      }
+      if (messages.length > 0) return;
     }
     if (owner == null || owner.deletedAt !== null) {
       yield* failed("The owner thread is unavailable.");
@@ -371,7 +340,6 @@ const make = Effect.gen(function* () {
     function* (event) {
       switch (event.type) {
         case "run.updated":
-          yield* reconcileFailedDelivery(event.payload);
           return yield* event.payload.status === "cancelled"
             ? onQueueCancelled(event.payload)
             : onRunEnded(event.payload);
