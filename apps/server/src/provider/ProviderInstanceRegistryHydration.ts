@@ -214,6 +214,7 @@ export const layer: Layer.Layer<
       Layer.provide(AcpRegistrySupport.layerFromHost),
       Layer.provide(providerHostLayer),
       Layer.provide(Layer.succeed(HostProcess.Environment, hostEnvironment)),
+      Layer.provide(Layer.succeed(Settings.ServerSettingsService, serverSettings)),
       Layer.provide(SecretResolver.layer),
     );
 

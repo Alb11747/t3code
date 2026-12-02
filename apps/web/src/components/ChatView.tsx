@@ -81,6 +81,7 @@ import { ChatBannerLane } from "./chat/ChatBannerLane";
 import * as Schema from "effect/Schema";
 import {
   AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
   AuthSourceControlWriteScope,
   AuthPreviewOperateScope,
   AuthTerminalOperateScope,
@@ -578,6 +579,10 @@ export default function ChatView(props: ChatViewProps) {
   const embedded = parentPanel !== undefined;
   const panelHostShell = useQuietThreadShell(parentPanel?.hostRef ?? null);
   const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const updateServerSettings = useAtomCommand(serverEnvironment.updateSettings, {
+    reportFailure: false,
+  });
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const draftId = routeKind === "draft" ? props.draftId : null;
   const handleNewThread = useNewThreadHandler();
@@ -2943,6 +2948,9 @@ export default function ChatView(props: ChatViewProps) {
           settled: activeThreadShell.settledOverride === "settled",
           requestPending: pendingApprovals.length > 0 || pendingUserInputs.length > 0,
           recovery: activeThreadShell.limitRecovery ?? null,
+          returnError:
+            activeProviderStatus?.driver === "codex" &&
+            activeThreadShell.source.codexQuotaWait === "return-error",
           snoozedUntil: activeThreadShell.snoozedUntil,
           timestampFormat,
           onUseCredits:
@@ -3000,6 +3008,15 @@ export default function ChatView(props: ChatViewProps) {
                 if (result._tag === "Failure") throw squashAtomCommandFailure(result);
               },
           messages,
+          canWriteSettings
+            ? async () => {
+                const result = await updateServerSettings({
+                  environmentId,
+                  input: { patch: { codexPaused: false } },
+                });
+                if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+              }
+            : null,
         )
       : null;
   const keepWarmHold = activeKeepWarmHold(

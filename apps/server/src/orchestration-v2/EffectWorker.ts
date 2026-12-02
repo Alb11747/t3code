@@ -69,6 +69,7 @@ function isNonRetryableProviderTurnControlFailure(effectType: string, errorText:
 // Keep an owner for starting runs when persistence or restart cleanup fails.
 const ownsStartingRun = (request: EffectOutbox.OrchestrationEffectV2["request"]) =>
   request.type === "provider-turn.start" ||
+  request.type === "provider-turn.admit" ||
   request.type === "provider-turn.restart" ||
   (request.type === "provider-session.detach" && request.handoffRunId !== undefined);
 
@@ -84,8 +85,8 @@ const cannotSettleRun = (cause: Cause.Cause<unknown>) =>
 export interface OrchestrationEffectExecutorV2Shape {
   readonly execute: (
     effect: EffectOutbox.OrchestrationEffectV2,
-    options?: { readonly willRetry: boolean },
-  ) => Effect.Effect<void, OrchestrationEffectExecutionError>;
+    options?: { readonly willRetry: boolean; readonly codexWakeRevision?: number },
+  ) => Effect.Effect<void | EffectOutbox.CodexAdmissionDelay, OrchestrationEffectExecutionError>;
 }
 
 export class OrchestrationEffectExecutorV2 extends Context.Service<
@@ -129,20 +130,22 @@ export const layerExecutor: Layer.Layer<
       effect: EffectOutbox.OrchestrationEffectV2,
       runId: RunId,
       willRetry: boolean,
+      codexWakeRevision?: number,
     ) =>
       providerTurnStart
         .start({
           threadId: effect.threadId,
           runId,
-          ...(effect.request.type === "provider-turn.start" &&
+          ...((effect.request.type === "provider-turn.start" ||
+            effect.request.type === "provider-turn.admit") &&
           effect.request.attemptId !== undefined
             ? { attemptId: effect.request.attemptId }
             : {}),
-          ...(effect.request.type === "provider-turn.start" &&
-          effect.request.codexHoldToken !== undefined
+          ...(effect.request.type === "provider-turn.admit"
             ? { codexHoldToken: effect.request.codexHoldToken }
             : {}),
           willRetry,
+          ...(codexWakeRevision === undefined ? {} : { codexWakeRevision }),
         })
         .pipe(
           Effect.catchCauseIf(
@@ -329,7 +332,13 @@ export const layerExecutor: Layer.Layer<
                 ),
               );
           case "provider-turn.start":
-            return startRun(effect, effect.request.runId, willRetry).pipe(
+          case "provider-turn.admit":
+            return startRun(
+              effect,
+              effect.request.runId,
+              willRetry,
+              options?.codexWakeRevision,
+            ).pipe(
               Effect.mapError(
                 (cause) =>
                   new OrchestrationEffectExecutionError({
@@ -579,7 +588,7 @@ export const layerExecutor: Layer.Layer<
                 ),
                 Effect.andThen(
                   // Failed interruption or detach must not report the old process stopped.
-                  startRun(effect, effect.request.runId, willRetry),
+                  startRun(effect, effect.request.runId, willRetry, options?.codexWakeRevision),
                 ),
                 Effect.mapError(
                   (cause) =>
@@ -832,7 +841,7 @@ const DELEGATED_TASKS_STOP_TIMEOUT = Duration.seconds(30);
 
 const boundExecution =
   (effect: EffectOutbox.OrchestrationEffectV2) =>
-  (execution: Effect.Effect<void, OrchestrationEffectExecutionError>) =>
+  <A>(execution: Effect.Effect<A, OrchestrationEffectExecutionError>) =>
     effect.request.type === "delegated-tasks.stop"
       ? execution.pipe(
           Effect.timeoutOrElse({
@@ -1043,9 +1052,10 @@ export const layerWithOptions = (
           }).pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
           if (cancelledBeforeExecution) return true;
 
+          const codexWakeRevision = yield* outbox.codexWakeRevision;
           const execution = executor
-            .execute(effect, { willRetry: effect.attemptCount < maxAttempts })
-            .pipe(boundExecution(effect), Effect.as("executed" as const));
+            .execute(effect, { willRetry: effect.attemptCount < maxAttempts, codexWakeRevision })
+            .pipe(boundExecution(effect));
           const exit = yield* Effect.exit(Effect.raceFirst(execution, cancellation)).pipe(
             Effect.ensuring(outbox.clearCancellation(effect.id)),
           );
@@ -1054,7 +1064,15 @@ export const layerWithOptions = (
           }
           if (Exit.isSuccess(exit)) {
             return yield* Effect.gen(function* () {
-              const completed = yield* outbox.succeed({ effectId: effect.id, workerId });
+              const completed = yield* exit.value === undefined
+                ? outbox.succeed({ effectId: effect.id, workerId })
+                : outbox.retry({
+                    effectId: effect.id,
+                    workerId,
+                    error: "",
+                    delayMs: 0,
+                    admission: exit.value,
+                  });
               if (!completed) {
                 if (yield* wasCancelled(effect.id)) return true;
                 return yield* new OrchestrationEffectWorkerError({

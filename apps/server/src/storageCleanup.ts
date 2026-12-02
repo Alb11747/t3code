@@ -201,14 +201,16 @@ function heldForLimitRecovery(
   if (
     thread.status !== "failed" ||
     thread.lastErrorClass !== "usage_limit" ||
-    !thread.usageLimitResetAt ||
     thread.archivedAt !== null ||
     thread.settledOverride === "settled"
   )
     return false;
-  const resetMs = Date.parse(thread.usageLimitResetAt);
+  const resetMs = Date.parse(thread.usageLimitResetAt ?? "");
   const recovery = thread.limitRecovery;
-  if (recovery?.runId === thread.latestRunId && recovery.resetAt === thread.usageLimitResetAt)
+  if (
+    recovery?.runId === thread.latestRunId &&
+    (recovery.resetAt === thread.usageLimitResetAt || recovery.resetAt === null)
+  )
     // An auto-resume holds until its continuation replaces the failed run.
     return recovery.autoResume || (recovery.snooze === true && resetMs > now);
   // The recovery worker arms this failure on a later tick; hold it until then.

@@ -1771,7 +1771,7 @@ export function ExistingThreadSettingsRouteScreen({
               </Text>
               {(
                 [
-                  ["default", gt("Default")],
+                  ["default", gt("Wait if reset is within an hour")],
                   ["until-reset", gt("Wait until reset")],
                   ["return-error", gt("Return usage limit error")],
                 ] as const

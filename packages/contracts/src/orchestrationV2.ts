@@ -499,7 +499,7 @@ export type OrchestrationV2ProviderCapabilities = typeof OrchestrationV2Provider
 export const OrchestrationV2LimitRecovery = Schema.Struct({
   requestId: Schema.optional(CommandId),
   runId: RunId,
-  resetAt: IsoDateTime,
+  resetAt: Schema.NullOr(IsoDateTime),
   nextCheckAt: Schema.optional(IsoDateTime),
   autoResume: Schema.Boolean,
   snooze: Schema.optional(Schema.Boolean),
@@ -519,14 +519,14 @@ const CodexUsagePolicy = {
 export const CodexUsageHold = Schema.Struct({
   token: EventId,
   reason: Schema.Literals(["paused", "usage-limit"]),
+  quotaLimited: Schema.optional(Schema.Literal(true)),
   resetAt: Schema.NullOr(IsoDateTime),
-  nextCheckAt: IsoDateTime,
 });
 export type CodexUsageHold = typeof CodexUsageHold.Type;
 
 export const OrchestrationV2LimitRecoveryUpdate = Schema.Struct({
   runId: RunId,
-  resetAt: IsoDateTime,
+  resetAt: Schema.NullOr(IsoDateTime),
   nextCheckAt: Schema.optional(IsoDateTime),
   autoResume: Schema.optional(Schema.Boolean),
   snooze: Schema.optional(Schema.Boolean),

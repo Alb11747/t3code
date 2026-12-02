@@ -1036,12 +1036,18 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     status === "working" || (status === "ready" && !isUnread && !showsWoke)
       ? (thread.stalledSubagentThreadIds?.length ?? 0)
       : 0;
+  const codexHold = status === "waiting" ? thread.source.codexUsageHold : null;
   const statusEntry =
-    stalling || stalledSubagentCount > 0
+    codexHold != null || stalling || stalledSubagentCount > 0
       ? {
-          label: stalling
-            ? msg({ context: "thread status" })`Stalling`
-            : msg`${{ count: stalledSubagentCount }} stalling`,
+          label:
+            codexHold != null
+              ? codexHold.reason === "paused"
+                ? msg("Codex is paused")
+                : msg("Waiting for Codex quota")
+              : stalling
+                ? msg("Stalling", { $context: "thread status" })
+                : msg("{count} stalling", { count: stalledSubagentCount }),
           icon: "pause" as const,
           className: "text-warning-foreground",
           iconTintClassName: "accent-warning-foreground",

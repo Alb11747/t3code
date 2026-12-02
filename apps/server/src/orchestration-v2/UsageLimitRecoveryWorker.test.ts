@@ -123,6 +123,21 @@ describe("limitRecoveryCommand arming", () => {
     const thread = failedThread(30 * HOUR_MS, 24 * HOUR_MS + 1);
     assert.isNull(limitRecoveryCommand(thread, true, nowMs));
   });
+
+  it("arms Until Reset without inventing a reset and leaves Return Error disarmed", () => {
+    const thread = {
+      ...failedThread(HOUR_MS, 0),
+      codex: true,
+      usageLimitResetAt: null,
+    };
+    const command = limitRecoveryCommand({ ...thread, codexQuotaWait: "until-reset" }, true, nowMs);
+    assert.equal(command?.type, "thread.metadata.update");
+    if (command?.type === "thread.metadata.update") {
+      assert.equal(command.limitRecovery?.resetAt, null);
+      assert.isAbove(Date.parse(command.limitRecovery?.nextCheckAt ?? ""), nowMs);
+    }
+    assert.isNull(limitRecoveryCommand({ ...thread, codexQuotaWait: "return-error" }, true, nowMs));
+  });
 });
 
 describe("usage recovery checks", () => {

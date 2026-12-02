@@ -465,7 +465,7 @@ export function buildThreadActionMenuItems(
             label: resolve(msg("When Codex quota runs out")),
             children: (
               [
-                ["default", msg("Default")],
+                ["default", msg("Wait if reset is within an hour")],
                 ["until-reset", msg("Wait until reset")],
                 ["return-error", msg("Return usage limit error")],
               ] as const

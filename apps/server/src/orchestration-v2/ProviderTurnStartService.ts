@@ -59,7 +59,7 @@ import {
 } from "../workspace/restoreMissingWorktree.ts";
 import type * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as EventSink from "./EventSink.ts";
-import { codexHoldStartEffect } from "./EffectOutbox.ts";
+import { codexHoldStartEffect, type CodexAdmissionDelay } from "./EffectOutbox.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { canForkBusySourceNatively, isActiveRun } from "./CommandPolicy.ts";
@@ -389,8 +389,9 @@ export interface ProviderTurnStartServiceV2Shape {
     readonly runId: RunId;
     readonly attemptId?: OrchestrationV2RunAttempt["id"];
     readonly codexHoldToken?: string;
+    readonly codexWakeRevision?: number;
     readonly willRetry?: boolean;
-  }) => Effect.Effect<void, ProviderTurnStartError>;
+  }) => Effect.Effect<void | CodexAdmissionDelay, ProviderTurnStartError>;
   readonly failStartingRun: (input: {
     readonly threadId: ThreadId;
     readonly runId: RunId;
@@ -478,17 +479,17 @@ export const layer: Layer.Layer<
               refresh: input.refresh,
             });
         const priorQuotaHold =
-          reading.status === "unknown" && input.prior?.reason === "usage-limit";
+          input.prior?.reason === "usage-limit" || input.prior?.quotaLimited === true;
         return {
           planUsageOnly,
           admission: codexUsageAdmission({
             now: DateTime.toEpochMillis(yield* DateTime.now),
-            paused: (yield* settings.getSettings).codexPaused,
+            paused: preferences.codexPaused || (yield* settings.getSettings).codexPaused,
             wait: input.thread.codexQuotaWait,
             legacyPlanOnly: input.thread.codexFunding === undefined && input.thread.planUsageOnly,
             priorQuotaHold,
             quota:
-              priorQuotaHold && planUsageOnly
+              reading.status === "unknown" && priorQuotaHold && planUsageOnly
                 ? { status: "limited", resetAt: input.prior?.resetAt ?? null }
                 : reading,
           }),
@@ -739,7 +740,7 @@ export const layer: Layer.Layer<
           expectedStatus: "starting",
           ...(expectedCodexHoldToken === undefined
             ? {}
-            : { expectedCodexHoldToken }),
+            : { expectedCodexHoldToken, expectedCodexCreditGrant: run.allowCodexCredits === true }),
           events,
         });
         // A steering restart that cannot start still ends a run whose earlier turns counted.
@@ -751,6 +752,7 @@ export const layer: Layer.Layer<
             childrenRunning: false,
           });
         }
+        return written.committed;
       },
     );
 
@@ -760,6 +762,7 @@ export const layer: Layer.Layer<
         readonly runId: RunId;
         readonly attemptId?: OrchestrationV2RunAttempt["id"];
         readonly codexHoldToken?: string;
+        readonly codexWakeRevision?: number;
         readonly willRetry?: boolean;
       },
       captureStartingRun: (run: OrchestrationV2Run) => void,
@@ -1214,34 +1217,64 @@ export const layer: Layer.Layer<
           allowCredits: run.allowCodexCredits,
           nativeSession: providerThread.nativeThreadRef?.nativeId ?? undefined,
           refresh:
-            !run.allowCodexCredits && prior != null && Date.parse(prior.nextCheckAt) <= nowMs,
+            !run.allowCodexCredits &&
+            (prior?.reason === "usage-limit" || prior?.quotaLimited === true) &&
+            (prior.resetAt === null || Date.parse(prior.resetAt) <= nowMs),
           prior,
         });
         resolvedRuntimePolicy = { ...resolvedRuntimePolicy, planUsageOnly };
         if (admission.kind === "hold") {
-          const token = yield* idAllocator.allocate.event({ threadId });
-          const hold = { ...admission.hold, token };
-          yield* eventSink.writeIfRunCurrent({
+          const codexWakeRevision = input.codexWakeRevision ?? 0;
+          const delay = {
+            availableAt: DateTime.makeUnsafe(admission.nextCheckAt),
+            codexWakeRevision,
+          };
+          if (
+            prior?.reason === admission.hold.reason &&
+            prior.resetAt === admission.hold.resetAt &&
+            prior.quotaLimited === admission.hold.quotaLimited
+          )
+            return delay;
+          const id = yield* idAllocator.allocate.event({ threadId });
+          const hold = { ...admission.hold, token: prior?.token ?? id };
+          const held = yield* eventSink.writeIfRunCurrent({
             threadId,
             runId,
             activeAttemptId: attempt.id,
             expectedStatus: "starting",
             expectedCodexHoldToken: prior?.token ?? null,
+            expectedCodexCreditGrant: run.allowCodexCredits === true,
             events: [
               {
                 type: "run.updated",
-                id: token,
+                id,
                 threadId,
                 runId,
                 occurredAt: now,
                 payload: { ...run, codexUsageHold: hold },
               },
             ],
-            effects: [codexHoldStartEffect({ threadId, runId, attemptId: attempt.id, ...hold })],
+            effects:
+              prior == null
+                ? [
+                    codexHoldStartEffect({
+                      threadId,
+                      runId,
+                      attemptId: attempt.id,
+                      token: hold.token,
+                      nextCheckAt: admission.nextCheckAt,
+                      codexWakeRevision,
+                    }),
+                  ]
+                : [],
           });
-          return;
+          return prior == null
+            ? undefined
+            : held.committed
+              ? delay
+              : { ...delay, availableAt: now };
         } else if (admission.kind === "limit") {
-          yield* settleRunBeforeStart({
+          const settled = yield* settleRunBeforeStart({
             run: { ...run, codexUsageHold: null },
             rootNode,
             attempt,
@@ -1262,6 +1295,9 @@ export const layer: Layer.Layer<
               }),
             },
           });
+          if (!settled && prior != null) {
+            return { availableAt: now, codexWakeRevision: input.codexWakeRevision ?? 0 };
+          }
           return;
         }
       } else if (projection.thread.planUsageOnly) {
@@ -2699,11 +2735,16 @@ export const layer: Layer.Layer<
         expectedStatus: "starting",
         ...(run.codexUsageHold == null
           ? {}
-          : { expectedCodexHoldToken: run.codexUsageHold.token }),
+          : {
+              expectedCodexHoldToken: run.codexUsageHold.token,
+              expectedCodexCreditGrant: run.allowCodexCredits === true,
+            }),
         events,
       });
       if (!runningWrite.committed) {
-        return;
+        return run.codexUsageHold == null
+          ? undefined
+          : { availableAt: now, codexWakeRevision: input.codexWakeRevision ?? 0 };
       }
       // Delegated (app_owned) children run their own runs; routing them here ingests their items twice.
       const routableSubagents = projection.subagents.filter(
@@ -3052,7 +3093,94 @@ export const layer: Layer.Layer<
                     );
               return shortest === null ? gap : Math.min(shortest, gap);
             }, null);
-      return runExecution.startRootRun({
+      let submissionDelay: CodexAdmissionDelay | undefined;
+      const beforeCodexSubmission = Effect.fnUntraced(
+        function* () {
+          if (!(yield* settings.getSettings).codexPaused) return;
+          const current = yield* projectionStore.getRun(threadId, runId);
+          if (current?.status !== "running" || current.activeAttemptId !== attempt.id) {
+            return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+              driver: "codex",
+              detail: "This Codex run no longer owns the turn.",
+            });
+          }
+          const id = yield* idAllocator.allocate.event({ threadId });
+          const heldAt = yield* DateTime.now;
+          const token = run.codexUsageHold?.token ?? id;
+          const nextCheckAt = "9999-12-31T00:00:00.000Z";
+          const hold = { token, reason: "paused" as const, resetAt: null };
+          const codexWakeRevision = input.codexWakeRevision ?? 0;
+          const committed = yield* eventSink.writeIfRunCurrent({
+            threadId,
+            runId,
+            activeAttemptId: attempt.id,
+            expectedStatus: "running",
+            events: [
+              {
+                id,
+                type: "run.updated",
+                threadId,
+                runId,
+                occurredAt: heldAt,
+                payload: {
+                  ...current,
+                  status: "starting",
+                  startedAt: run.startedAt,
+                  codexUsageHold: hold,
+                },
+              },
+              {
+                id: yield* idAllocator.allocate.event({ threadId }),
+                type: "run-attempt.updated",
+                threadId,
+                runId,
+                occurredAt: heldAt,
+                payload: attempt,
+              },
+              {
+                id: yield* idAllocator.allocate.event({ threadId }),
+                type: "node.updated",
+                threadId,
+                runId,
+                occurredAt: heldAt,
+                payload: rootNode,
+              },
+            ],
+            effects:
+              run.codexUsageHold == null
+                ? [
+                    codexHoldStartEffect({
+                      threadId,
+                      runId,
+                      attemptId: attempt.id,
+                      token,
+                      nextCheckAt,
+                      codexWakeRevision,
+                    }),
+                  ]
+                : [],
+          });
+          if (committed.committed && run.codexUsageHold != null) {
+            submissionDelay = {
+              availableAt: DateTime.makeUnsafe(nextCheckAt),
+              codexWakeRevision,
+            };
+          }
+          return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+            driver: "codex",
+            detail: "Codex is paused.",
+          });
+        },
+        Effect.mapError(
+          (cause) =>
+            new ProviderAdapter.ProviderAdapterProtocolError({
+              driver: "codex",
+              detail: cause.message,
+              cause,
+            }),
+        ),
+      );
+      const launching = runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
         providerSessionId,
@@ -3090,6 +3218,7 @@ export const layer: Layer.Layer<
         ...(warmOnlyCompaction ? { idleCompaction: true } : {}),
         ...(dropMismatchedThinking ? { dropMismatchedThinking } : {}),
         shouldStartProviderTurn: runControls.shouldStartProviderTurn,
+        ...(deliverySession.driver === "codex" ? { beforeCodexSubmission } : {}),
         ...(deliverySession.driver === "codex"
           ? {
               recheckCodexUsage: Effect.fnUntraced(
@@ -3105,7 +3234,11 @@ export const layer: Layer.Layer<
                     case "allow":
                       return { kind: "allow", planUsageOnly } as const;
                     case "hold":
-                      return { kind: "hold", nextCheckAt: admission.hold.nextCheckAt } as const;
+                      return {
+                        kind: "hold",
+                        nextCheckAt: admission.nextCheckAt,
+                        reason: admission.hold.reason,
+                      } as const;
                     case "limit":
                       return admission;
                   }
@@ -3177,6 +3310,7 @@ export const layer: Layer.Layer<
         modelSelection: run.modelSelection,
         runtimePolicy: resolvedRuntimePolicy,
       });
+      return launching.pipe(Effect.map(() => submissionDelay));
     });
 
     const startWithWorkspaceLease: ProviderTurnStartServiceV2Shape["start"] = Effect.fn(
@@ -3214,12 +3348,13 @@ export const layer: Layer.Layer<
                   ? startSettled
                   : withWorkspaceLease(path.resolve(thread.worktreePath), startSettled),
               );
+          if (providerTurn !== undefined && "availableAt" in providerTurn) return providerTurn;
           if (providerTurn !== undefined && "worktreeSetup" in providerTurn) {
             yield* providerTurn.worktreeSetup;
           } else if (providerTurn !== undefined) {
             // Run execution owns finalization after the running write. A later
             // failure must not settle a replacement attempt committed by steering.
-            yield* providerTurn.pipe(
+            return yield* providerTurn.pipe(
               Effect.catchCauseIf(
                 (cause) => !Cause.hasInterruptsOnly(cause),
                 (cause) =>

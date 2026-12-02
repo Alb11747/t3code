@@ -2,12 +2,15 @@ import { vi } from "vite-plus/test";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  EventId,
+  MessageId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -15,6 +18,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as EventSink from "./EventSink.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -166,4 +170,116 @@ it.effect("a command id reused concurrently for two threads succeeds for only on
       );
     }
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each([true, false])(
+  "claims a held Codex start once when the grant wins the race: %s",
+  (grantWins) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:credit-race");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:credit-race"),
+        threadId,
+        projectId: ProjectId.make("project:receipt-race"),
+        title: "Credit grant",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: "/tmp/credit-race",
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("send:credit-race"),
+        threadId,
+        messageId: MessageId.make("message:credit-race"),
+        text: "Review the patch.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      const now = yield* DateTime.now;
+      const token = EventId.make("event:credit-race:held");
+      const held = {
+        ...run,
+        codexUsageHold: { token, reason: "usage-limit", resetAt: null },
+      } as const;
+      const runEvent = (id: EventId, payload: typeof run) =>
+        ({
+          id,
+          type: "run.updated",
+          threadId,
+          runId: run.id,
+          occurredAt: now,
+          payload,
+        }) as const;
+      yield* sink.write({ events: [runEvent(token, held)] });
+      let submissions = 0;
+      const claim = (withCredits: boolean) =>
+        sink
+          .writeIfRunCurrent({
+            threadId,
+            runId: run.id,
+            activeAttemptId: run.activeAttemptId!,
+            expectedStatus: "starting",
+            expectedCodexHoldToken: token,
+            expectedCodexCreditGrant: withCredits,
+            events: [
+              runEvent(EventId.make("event:credit-race:running"), {
+                ...held,
+                status: "running",
+                codexUsageHold: null,
+                ...(withCredits ? { allowCodexCredits: true } : {}),
+              }),
+            ],
+          })
+          .pipe(
+            Effect.tap(({ committed }) =>
+              Effect.sync(() => {
+                if (committed) submissions += 1;
+              }),
+            ),
+          );
+      const grant = orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("grant:credit-race"),
+        threadId,
+        allowCodexCreditsForRunId: run.id,
+      });
+      if (grantWins) {
+        yield* grant;
+        assert.isFalse((yield* claim(false)).committed);
+        assert.isTrue((yield* claim(true)).committed);
+      } else {
+        const getRun = projections.getRun;
+        let planned = false;
+        using _read = vi.spyOn(projections, "getRun").mockImplementation((...args) =>
+          getRun(...args).pipe(
+            Effect.tap(() =>
+              Effect.suspend(() => {
+                if (planned) return Effect.void;
+                planned = true;
+                return claim(false).pipe(Effect.orDie, Effect.asVoid);
+              }),
+            ),
+          ),
+        );
+        assert.isTrue(Exit.isFailure(yield* Effect.exit(grant)));
+        assert.isTrue(planned);
+        assert.isFalse((yield* claim(true)).committed);
+      }
+      assert.equal(submissions, 1);
+      assert.equal(
+        (yield* projections.getRun(threadId, run.id))?.allowCodexCredits,
+        grantWins ? true : undefined,
+      );
+    }).pipe(Effect.provide(layerTest)),
 );

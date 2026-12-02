@@ -39,6 +39,7 @@ type RecoveryProps = {
   displayPassed?: boolean;
   onChange: (recovery: OrchestrationV2LimitRecoveryUpdate) => Promise<void>;
   onUseCredits?: (() => Promise<void>) | undefined;
+  returnError?: boolean;
 };
 
 export function codexUsageHoldBannerItem(
@@ -46,6 +47,7 @@ export function codexUsageHoldBannerItem(
   timestampFormat: TimestampFormat,
   onUseCredits: (() => Promise<void>) | null,
   resolve: MessageResolver,
+  onResume: (() => Promise<void>) | null = null,
 ): ComposerBannerStackItem {
   const reset =
     hold.resetAt === null
@@ -67,25 +69,29 @@ export function codexUsageHoldBannerItem(
           ? resolve(msg("This run will start when quota is available."))
           : resolve(msg("Reported reset {time}", { time: reset })),
     actions:
-      hold.reason === "usage-limit" && onUseCredits !== null ? (
-        <CodexCreditButton onUseCredits={onUseCredits} resolve={resolve} />
+      hold.reason === "paused" && onResume !== null ? (
+        <CodexHoldButton action="resume" run={onResume} resolve={resolve} />
+      ) : hold.reason === "usage-limit" && onUseCredits !== null ? (
+        <CodexHoldButton action="use-credits" run={onUseCredits} resolve={resolve} />
       ) : null,
   };
 }
 
-function CodexCreditButton(props: {
-  readonly onUseCredits: () => Promise<void>;
+function CodexHoldButton(props: {
+  readonly action: "resume" | "use-credits";
+  readonly run: () => Promise<void>;
   readonly resolve: MessageResolver;
 }) {
   const [pending, setPending] = useState(false);
-  async function useCredits() {
+  const resume = props.action === "resume";
+  async function performAction() {
     setPending(true);
     try {
-      await props.onUseCredits();
+      await props.run();
     } catch (cause) {
       toastManager.add({
         type: "error",
-        title: props.resolve(msg("Could not use credits")),
+        title: props.resolve(resume ? msg("Could not resume Codex") : msg("Could not use credits")),
         description:
           thrownErrorMessage(cause, props.resolve) ?? props.resolve(msg("An error occurred.")),
       });
@@ -94,8 +100,8 @@ function CodexCreditButton(props: {
     }
   }
   return (
-    <Button size="xs" variant="ghost" disabled={pending} onClick={() => void useCredits()}>
-      {props.resolve(msg("Use credits for this run"))}
+    <Button size="xs" variant="ghost" disabled={pending} onClick={() => void performAction()}>
+      {props.resolve(resume ? msg("Resume Codex") : msg("Use credits for this run"))}
     </Button>
   );
 }
@@ -165,7 +171,7 @@ export function usageLimitRecoveryBannerItem(
     <>
       {recoveryActions}
       {props.onUseCredits === undefined ? null : (
-        <CodexCreditButton onUseCredits={props.onUseCredits} resolve={resolve} />
+        <CodexHoldButton action="use-credits" run={props.onUseCredits} resolve={resolve} />
       )}
     </>
   );
@@ -175,13 +181,15 @@ export function usageLimitRecoveryBannerItem(
     ? formatUpcomingTimestamp(shownAt, timestampFormat, undefined, undefined, resolve)
     : null;
   const resetDescription =
-    formattedTime !== null
-      ? resumesUpcoming
-        ? resolve(msg`Resumes ${{ time: formattedTime }}`)
-        : resetPassed
-          ? resolve(msg`Reset ${{ time: formattedTime }}`)
-          : resolve(msg`Resets ${{ time: formattedTime }}`)
-      : resolve(msg("Reset time unavailable; retry manually"));
+    props.recovery?.runId === runId && props.recovery.resetAt === null && props.recovery.autoResume
+      ? resolve(msg("This run will start when quota is available."))
+      : formattedTime !== null
+        ? resumesUpcoming
+          ? resolve(msg("Resumes {time}", { time: formattedTime }))
+          : resetPassed
+            ? resolve(msg("Reset {time}", { time: formattedTime }))
+            : resolve(msg("Resets {time}", { time: formattedTime }))
+        : resolve(msg("Reset time unavailable; retry manually"));
   if (!chatGptLimit) {
     return {
       id: `usage-limit-recovery:${runId}`,
@@ -220,7 +228,14 @@ export function usageLimitRecoveryBannerItem(
   };
 }
 
-function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: RecoveryProps) {
+function RecoveryActions({
+  runId,
+  resetAt,
+  recovery,
+  snoozedUntil,
+  onChange,
+  returnError,
+}: RecoveryProps) {
   const gt = useGT();
   const [pending, setPending] = useState(false);
 
@@ -266,15 +281,17 @@ function RecoveryActions({ runId, resetAt, recovery, snoozedUntil, onChange }: R
   // Inline errors would widen the actions column and crush the title.
   return (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1">
-      <InlineButton touchTarget="padded" disabled={pending} onClick={() => void toggle("resume")}>
-        {pending
-          ? gt`Saving...`
-          : scheduled
-            ? gt`Cancel auto-resume`
-            : resetPassed
-              ? gt`Resume now`
-              : gt`Resume at reset`}
-      </InlineButton>
+      {returnError ? null : (
+        <InlineButton touchTarget="padded" disabled={pending} onClick={() => void toggle("resume")}>
+          {pending
+            ? gt("Saving...")
+            : scheduled
+              ? gt("Cancel auto-resume")
+              : resetPassed
+                ? gt("Resume now")
+                : gt("Resume at reset")}
+        </InlineButton>
+      )}
       <InlineButton
         touchTarget="padded"
         disabled={pending || (!snoozed && resetPassed)}

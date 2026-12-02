@@ -11,6 +11,8 @@ import * as DateTime from "effect/DateTime";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { fallbackTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
 import * as ServerSettings from "../serverSettings.ts";
+import { ThreadUsageCheck } from "../usage/ThreadUsageCheck.ts";
+import { CODEX_PAUSED_DETAIL, CODEX_PLAN_QUOTA_DETAIL } from "../usage/codexUsageAdmission.ts";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import { TextGenerationError } from "@t3tools/contracts";
 
@@ -75,6 +77,7 @@ export const make = Effect.gen(function* () {
   const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const sourceControl = yield* SourceControlProviderRegistry.SourceControlProviderRegistry;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const usage = yield* ThreadUsageCheck;
   const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
   const textGenerators = yield* TextGenerators.TextGenerators;
   const generate = Effect.fn("TextGeneration.generate")(function* <A>(
@@ -169,7 +172,40 @@ export const make = Effect.gen(function* () {
     return yield* installationGate.execute(
       selection.instanceId,
       resolveInstance(registry, operation, selection.instanceId).pipe(
-        Effect.flatMap((service) => invoke(service, selection)),
+        Effect.flatMap((service) =>
+          Effect.gen(function* () {
+            if (
+              snapshots.find((provider) => provider.instanceId === selection.instanceId)?.driver ===
+              "codex"
+            ) {
+              const preferences = yield* serverSettings.getSettings.pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new TextGenerationError({
+                      operation,
+                      detail: "Could not read Codex quota settings.",
+                      cause,
+                    }),
+                ),
+              );
+              const reading =
+                !preferences.codexPaused && preferences.codexPlanUsageOnly
+                  ? yield* usage.check({
+                      modelSelection: selection,
+                      planUsageOnly: true,
+                      retainCodexExhaustion: true,
+                    })
+                  : null;
+              if (preferences.codexPaused || reading?.status === "limited") {
+                return yield* new TextGenerationError({
+                  operation,
+                  detail: preferences.codexPaused ? CODEX_PAUSED_DETAIL : CODEX_PLAN_QUOTA_DETAIL,
+                });
+              }
+            }
+            return yield* invoke(service, selection);
+          }),
+        ),
       ),
     );
   });

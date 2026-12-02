@@ -37,6 +37,8 @@ import {
 } from "@t3tools/shared/model";
 import { getCodexServiceTierOptionValue } from "../codexModelOptions.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as ServerSettings from "../serverSettings.ts";
+import { CODEX_PAUSED_DETAIL } from "../usage/codexUsageAdmission.ts";
 
 const CODEX_TIMEOUT_MS = 180_000;
 const CODEX_MCP_LIST_TIMEOUT_MS = 10_000;
@@ -106,6 +108,9 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
   const path = yield* Path.Path;
   const commandSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const serverConfig = yield* Effect.service(ServerConfig.ServerConfig);
+  const settings = Option.getOrUndefined(
+    yield* Effect.serviceOption(ServerSettings.ServerSettingsService),
+  );
   const resolvedEnvironment = environment ?? process.env;
 
   const readStreamAsString = <E>(
@@ -267,6 +272,19 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     TextGenerationError,
     S["DecodingServices"]
   > {
+    const checkAdmission = Effect.gen(function* () {
+      if (settings === undefined) return;
+      const preferences = yield* settings.getSettings;
+      if (preferences.codexPaused)
+        return yield* new TextGenerationError({ operation, detail: CODEX_PAUSED_DETAIL });
+    }).pipe(
+      Effect.mapError((cause) =>
+        cause instanceof TextGenerationError
+          ? cause
+          : new TextGenerationError({ operation, detail: cause.message }),
+      ),
+    );
+    yield* checkAdmission;
     const imagePaths = yield* materializeImageAttachments(attachments);
     const schemaJson = yield* encodeJsonForOperation(
       operation,
@@ -384,6 +402,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         forceKillAfter: "1 second",
       });
 
+      yield* checkAdmission;
       const child = yield* commandSpawner
         .spawn(command)
         .pipe(

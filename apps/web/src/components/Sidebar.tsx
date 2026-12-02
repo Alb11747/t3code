@@ -3064,8 +3064,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               toastManager.add(
                 stackedThreadToast({
                   type: "error",
-                  title: gt`Failed to update plan usage`,
-                  description: error instanceof Error ? error.message : gt`An error occurred.`,
+                  title:
+                    clicked.value === "plan-usage-only"
+                      ? gt("Failed to update plan usage")
+                      : gt("Failed to update Codex quota policy"),
+                  description: error instanceof Error ? error.message : gt("An error occurred."),
                 }),
               );
             }

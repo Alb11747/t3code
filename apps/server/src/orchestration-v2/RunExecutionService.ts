@@ -675,6 +675,7 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly relatedProviderThreadIds?: ReadonlyArray<ProviderThreadId>;
   readonly shouldStartProviderTurn?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly recheckCodexUsage?: ProviderAdapter.ProviderAdapterV2TurnInput["recheckCodexUsage"];
+  readonly beforeCodexSubmission?: ProviderAdapter.ProviderAdapterV2TurnInput["beforeCodexSubmission"];
   readonly prepareProviderInput?: () => Effect.Effect<
     | boolean
     | {
@@ -2413,6 +2414,9 @@ export const layer: Layer.Layer<
           ...(input.recheckCodexUsage === undefined
             ? {}
             : { recheckCodexUsage: input.recheckCodexUsage }),
+          ...(input.beforeCodexSubmission === undefined
+            ? {}
+            : { beforeCodexSubmission: input.beforeCodexSubmission }),
           ...(appContext.length === 0 ? {} : { appContext }),
         };
         // Check after the context read: ingestion or Stop can settle the run while it awaits.
@@ -2495,6 +2499,16 @@ export const layer: Layer.Layer<
               Effect.raceFirst(touchMcpCredential.pipe(Effect.delay("1 hour"), Effect.forever)),
               Effect.forkDetach,
             ),
+          ),
+          Effect.catchCauseIf(
+            () => input.beforeCodexSubmission !== undefined,
+            (cause) =>
+              (input.shouldStartProviderTurn?.() ?? Effect.succeed(true)).pipe(
+                Effect.orElseSucceed(() => true),
+                Effect.flatMap((current) =>
+                  current ? Effect.failCause(cause) : Fiber.interrupt(providerEventFiber),
+                ),
+              ),
           ),
           Effect.catchCause((cause) =>
             Effect.logError("orchestration V2 provider turn start failed", {

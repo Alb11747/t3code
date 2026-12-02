@@ -344,7 +344,7 @@ export function useThreadActionMenu(input: {
         case "codex-quota-wait:default":
         case "codex-quota-wait:until-reset":
         case "codex-quota-wait:return-error":
-          await reportFailure(m(msg("Failed to update plan usage")), () =>
+          await reportFailure(m(msg("Failed to update Codex quota policy")), () =>
             updateThreadMetadata({
               environmentId: threadRef.environmentId,
               input: { threadId: threadRef.threadId, ...codexThreadPolicyAction(action) },

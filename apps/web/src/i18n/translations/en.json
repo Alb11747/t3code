@@ -22467,5 +22467,9 @@
   "71c9621bba03d6cd": "Use subscription quota unless a Codex thread explicitly allows paid credits.",
   "c31bfe95efc38d9c": "Hold new Codex runs until you resume. Requests already sent can finish.",
   "3322a8c37e7042f2": "Codex subscription paid credits",
-  "56cb4d4661fc2e51": "Codex pause resume quota"
+  "56cb4d4661fc2e51": "Codex pause resume quota",
+  "08fc7eb5b2f47059": "Failed to update Codex quota policy",
+  "479c2a8e09540efc": "Wait if reset is within an hour",
+  "817b3441387e2d76": "Could not resume Codex",
+  "e433b647950c8704": "Resume Codex"
 }

@@ -21,6 +21,8 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+import { ThreadUsageCheck } from "../usage/ThreadUsageCheck.ts";
 import { createModelSelection } from "@t3tools/shared/model";
 import { expect } from "vite-plus/test";
 
@@ -705,6 +707,9 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
 
 const PREFLIGHT_PRIMARY_STATES = [
   "ready",
+  "paused",
+  "plan quota blocked",
+  "credits allowed",
   "pending",
   "exhausted",
   "not installed",
@@ -835,6 +840,8 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
               Effect.succeed(instances.find((instance) => instance.instanceId === id)),
           }),
           ServerSettings.layerTest({
+            codexPaused: primaryState === "paused",
+            codexPlanUsageOnly: primaryState !== "credits allowed",
             providerInstances: {
               [fallback]: {
                 driver: ProviderDriverKind.make("claudeAgent"),
@@ -851,6 +858,15 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
               : {}),
           }),
           Layer.mock(TextGenerators.TextGenerators)({ runner: () => Effect.undefined }),
+          Layer.succeed(ThreadUsageCheck, {
+            changes: Stream.never,
+            check: () =>
+              Effect.succeed(
+                primaryState === "plan quota blocked" || primaryState === "credits allowed"
+                  ? { status: "limited", resetAt: null }
+                  : { status: "available" },
+              ),
+          }),
           Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
             resolveLink: () => Effect.die("unused"),
           }),
@@ -870,7 +886,11 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         projectId,
       })
       .pipe(Effect.exit);
-    if (primaryState === "disabled, fallback disabled for project") {
+    if (
+      primaryState === "disabled, fallback disabled for project" ||
+      primaryState === "paused" ||
+      primaryState === "plan quota blocked"
+    ) {
       expect(Exit.isFailure(generated)).toBe(true);
       expect(calls).toEqual([]);
       return;
@@ -878,6 +898,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
     expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));
     expect(calls).toEqual([
       primaryState === "ready" ||
+      primaryState === "credits allowed" ||
       primaryState === "pending" ||
       primaryState === "not installed, fallback disabled for project" ||
       primaryState === "signed out, fallback failed"

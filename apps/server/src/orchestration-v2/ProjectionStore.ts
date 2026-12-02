@@ -2018,6 +2018,18 @@ const waitsOnUser = (
 const linkCardStillAsks = (item: OrchestrationV2TurnItem, movedOnAt: DateTime.Utc | null) =>
   movedOnAt === null || !DateTime.isGreaterThan(movedOnAt, item.startedAt ?? item.updatedAt);
 
+function threadPlanUsageOnly(
+  thread: OrchestrationV2AppThread,
+  providerThreads: OrchestrationV2ThreadProjection["providerThreads"],
+): boolean {
+  const provider = providerThreads.findLast(
+    (candidate) => candidate.providerInstanceId === thread.providerInstanceId,
+  );
+  return thread.codexFunding !== undefined && (provider == null || provider.driver === "codex")
+    ? thread.codexFunding === "plan-only"
+    : (thread.planUsageOnly ?? false);
+}
+
 export function threadShellFromProjection(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadShell {
@@ -2116,7 +2128,7 @@ export function threadShellFromProjection(
     contextNote: projection.thread.contextNote ?? null,
     compactBeforeCacheExpires: projection.thread.compactBeforeCacheExpires ?? null,
     compactOnce: compactOnceApplies(projection.thread.compactOnceRequestedAt, projection.runs),
-    planUsageOnly: projection.thread.planUsageOnly ?? false,
+    planUsageOnly: threadPlanUsageOnly(projection.thread, projection.providerThreads),
     codexFunding:
       projection.thread.codexFunding ?? (projection.thread.planUsageOnly ? "plan-only" : "inherit"),
     codexQuotaWait:
@@ -2318,6 +2330,7 @@ function isActivityRunForShell(
 
 type ShellThreadState = {
   readonly thread: OrchestrationV2ThreadProjection["thread"];
+  readonly planUsageOnly: boolean;
   readonly latestRunId: RunId | null;
   readonly latestRunStatus: OrchestrationV2ShellThreadStatus;
   readonly latestRunRequestedAt: DateTime.Utc | null;
@@ -2471,7 +2484,7 @@ function shellFromState(input: {
     contextNote: input.state.thread.contextNote ?? null,
     compactBeforeCacheExpires: input.state.thread.compactBeforeCacheExpires ?? null,
     compactOnce: input.state.compactOnce,
-    planUsageOnly: input.state.thread.planUsageOnly ?? false,
+    planUsageOnly: input.state.planUsageOnly,
     codexFunding:
       input.state.thread.codexFunding ??
       (input.state.thread.planUsageOnly ? "plan-only" : "inherit"),
@@ -5394,6 +5407,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
+        const reportedReset = sql`json_extract(item.payload_json, '$.failure.resetAt')`;
+        const validReset = sql`CASE
+          WHEN julianday(${reportedReset}) > julianday(COALESCE(r.completed_at, json_extract(t.payload_json, '$.updatedAt')))
+          THEN ${reportedReset}
+          ELSE NULL
+        END`;
         const rows = yield* sql<{
           readonly payload_json: string;
           readonly run_id: string;
@@ -5403,12 +5422,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly last_error: string | null;
           readonly codex: number;
           readonly allow_codex_credits: number;
+          readonly valid_reset: string | null;
         }>`
           SELECT t.payload_json, r.run_id, r.completed_at,
             item.payload_json AS failure_payload_json,
             json_extract(native.payload_json, '$.nativeThreadRef.nativeId') AS native_session,
             json_extract(native.payload_json, '$.driver') IS 'codex' AS codex,
             json_extract(r.payload_json, '$.allowCodexCredits') IS 1 AS allow_codex_credits,
+            ${validReset} AS valid_reset,
             (
               SELECT json_extract(session.payload_json, '$.lastError')
               -- Keep bindings outermost: one provider instance can hold every session.
@@ -5460,12 +5481,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'
             AND json_valid(item.payload_json)
             AND json_extract(item.payload_json, '$.failure.class') = 'usage_limit'
-            AND json_extract(item.payload_json, '$.failure.resetAt') IS NOT NULL
-            AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(COALESCE(r.completed_at, json_extract(t.payload_json, '$.updatedAt')))
+            AND (
+              ${validReset} IS NOT NULL
+              OR (
+                json_extract(native.payload_json, '$.driver') IS 'codex'
+                AND COALESCE(
+                  json_extract(t.payload_json, '$.codexQuotaWait'),
+                  CASE WHEN json_extract(t.payload_json, '$.codexFunding') IS NULL
+                    AND json_extract(t.payload_json, '$.planUsageOnly') = 1
+                    THEN 'until-reset' ELSE 'default' END
+                ) = 'until-reset'
+              )
+            )
+            AND (json_extract(native.payload_json, '$.driver') IS NOT 'codex'
+              OR json_extract(t.payload_json, '$.codexQuotaWait') IS NOT 'return-error')
             AND (
               (
                 json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
-                AND json_extract(t.payload_json, '$.limitRecovery.resetAt') IS json_extract(item.payload_json, '$.failure.resetAt')
+                AND json_extract(t.payload_json, '$.limitRecovery.resetAt') IS ${validReset}
                 AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
                 AND (${booleanInt(options.includeWaiting === true)} OR julianday(COALESCE(json_extract(t.payload_json, '$.limitRecovery.nextCheckAt'), json_extract(item.payload_json, '$.failure.resetAt'))) <= julianday(${DateTime.formatIso(options.now)}))
                 AND (
@@ -5479,7 +5512,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               OR (
                 (
                   json_extract(t.payload_json, '$.limitRecovery.runId') IS NOT r.run_id
-                  OR json_extract(t.payload_json, '$.limitRecovery.resetAt') IS NOT json_extract(item.payload_json, '$.failure.resetAt')
+                  OR json_extract(t.payload_json, '$.limitRecovery.resetAt') IS NOT ${validReset}
                 )
                 AND (
                   ${booleanInt(options.autoResume)}
@@ -5518,7 +5551,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             id: thread.id,
             status: "failed",
             lastErrorClass: summary.lastErrorClass,
-            usageLimitResetAt: summary.usageLimitResetAt,
+            usageLimitResetAt: row.valid_reset,
             latestRunId: RunId.make(row.run_id),
             latestRunCompletedAt:
               row.completed_at === null ? null : DateTime.makeUnsafe(row.completed_at),
@@ -10291,6 +10324,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ];
         return {
           thread,
+          planUsageOnly: threadPlanUsageOnly(
+            thread,
+            providerThreadsByThreadId.get(thread.id) ?? [],
+          ),
           latestRunId,
           latestRunStatus:
             latestRunStatus === "starting" && row.codex_usage_hold_json !== null

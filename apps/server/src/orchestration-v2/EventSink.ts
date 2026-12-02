@@ -170,6 +170,7 @@ export interface EventSinkV2Shape {
     readonly activeAttemptId: RunAttemptId;
     readonly expectedStatus: OrchestrationV2Run["status"];
     readonly expectedCodexHoldToken?: string | null;
+    readonly expectedCodexCreditGrant?: boolean;
     /** Also refuse while this run interrupt request is stored without its result. */
     readonly unlessInterruptRequested?: {
       readonly requestId: OrchestrationV2TurnItem["id"];
@@ -695,11 +696,13 @@ const layerBase: Layer.Layer<
               readonly status: string;
               readonly active_attempt_id: string | null;
               readonly codex_hold_token: string | null;
+              readonly allow_codex_credits: number;
             }>`
             SELECT
               status,
               json_extract(payload_json, '$.activeAttemptId') AS active_attempt_id,
-              json_extract(payload_json, '$.codexUsageHold.token') AS codex_hold_token
+              json_extract(payload_json, '$.codexUsageHold.token') AS codex_hold_token,
+              COALESCE(json_extract(payload_json, '$.allowCodexCredits'), 0) AS allow_codex_credits
             FROM orchestration_v2_projection_runs
             WHERE run_id = ${input.runId}
               AND thread_id = ${input.threadId}
@@ -711,7 +714,9 @@ const layerBase: Layer.Layer<
               current.status !== input.expectedStatus ||
               current.active_attempt_id !== input.activeAttemptId ||
               (input.expectedCodexHoldToken !== undefined &&
-                current.codex_hold_token !== input.expectedCodexHoldToken)
+                current.codex_hold_token !== input.expectedCodexHoldToken) ||
+              (input.expectedCodexCreditGrant !== undefined &&
+                (current.allow_codex_credits === 1) !== input.expectedCodexCreditGrant)
             ) {
               return {
                 committed: false as const,

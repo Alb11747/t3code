@@ -532,7 +532,11 @@ export const make = Effect.gen(function* () {
           payload: run,
         });
       }
-      const keptRuns = [...retryableRuns, ...resentRuns];
+      const keptRuns = [
+        ...retryableRuns,
+        ...resentRuns,
+        ...runs.filter((run) => run.status === "starting" && run.codexUsageHold != null),
+      ];
       for (const run of keptRuns) {
         for (const attempt of projection.attempts.filter(
           (candidate) => candidate.id === run.activeAttemptId && candidate.status === "running",

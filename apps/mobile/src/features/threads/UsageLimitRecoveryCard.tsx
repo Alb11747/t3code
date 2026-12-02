@@ -3,7 +3,12 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { AsyncResult } from "effect/reactivity";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { limitRecoveryOwnsSnooze } from "@t3tools/client-runtime/state/thread-execution";
-import { AuthOrchestrationOperateScope, MessageId, type EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
+  MessageId,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 import { uuidv4 } from "../../lib/uuid";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
@@ -22,6 +27,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { useDeadlinePassed } from "../../lib/clock";
 import { threadEnvironment } from "../../state/threads";
 import { useEnvironmentScope } from "../../state/session";
+import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 export function UsageLimitRecoveryCard({
@@ -35,6 +41,8 @@ export function UsageLimitRecoveryCard({
 }) {
   const gt = useGT();
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata);
   const startTurn = useAtomCommand(threadEnvironment.startTurn);
   const [pending, setPending] = useState(false);
@@ -46,6 +54,8 @@ export function UsageLimitRecoveryCard({
     Date.parse(resetAt) > Date.parse(thread.latestRun?.completedAt ?? thread.updatedAt);
   const runId = thread.latestRun?.runId;
   const recovery = thread.limitRecovery;
+  const waitingForQuota =
+    recovery?.runId === runId && recovery?.resetAt === null && recovery.autoResume;
   const scheduled =
     recovery?.runId === runId && recovery?.resetAt === resetAt && recovery?.autoResume;
   const nextCheckAt =
@@ -83,7 +93,27 @@ export function UsageLimitRecoveryCard({
               ? gt("This run will start when quota is available.")
               : gt("Reported reset {time}", { time: new Date(hold.resetAt).toLocaleString() })}
         </Text>
-        {hold.reason === "usage-limit" && activeRunId !== null && canOperate ? (
+        {hold.reason === "paused" && canWriteSettings ? (
+          <RecoveryAction
+            label={gt("Resume Codex")}
+            disabled={actionPending}
+            onPress={async () => {
+              setActionPending(true);
+              setError(null);
+              const result = await updateSettings({
+                environmentId,
+                input: { patch: { codexPaused: false } },
+              });
+              if (AsyncResult.isFailure(result)) {
+                setError(
+                  errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+                    gt("Could not resume Codex"),
+                );
+              }
+              setActionPending(false);
+            }}
+          />
+        ) : hold.reason === "usage-limit" && activeRunId !== null && canOperate ? (
           <RecoveryAction
             label={gt("Use credits for this run")}
             disabled={actionPending}
@@ -221,17 +251,23 @@ export function UsageLimitRecoveryCard({
         >
           {workspaceLimit
             ? copied
-              ? gt`Request copied. Send it to your workspace admin.`
-              : gt`You've reached your workspace's limit for using your ChatGPT plan in other apps. Copy a request to ask your workspace admin for increased usage limits.`
-            : chatGptLimit
-              ? (resetText ?? gt`Review your usage settings in ChatGPT.`)
-              : resetDate !== null
-                ? resumesUpcoming
-                  ? gt`Usage limit reached. Resumes ${{ date: resetDate }}.`
-                  : resetPassed
-                    ? gt`Usage limit reached. Reset ${{ date: resetDate }}.`
-                    : gt`Usage limit reached. Resets ${{ date: resetDate }}.`
-                : gt`Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.`}
+              ? gt("Request copied. Send it to your workspace admin.")
+              : gt(
+                  "You've reached your workspace's limit for using your ChatGPT plan in other apps. Copy a request to ask your workspace admin for increased usage limits.",
+                )
+            : waitingForQuota
+              ? gt("This run will start when quota is available.")
+              : chatGptLimit
+                ? (resetText ?? gt("Review your usage settings in ChatGPT."))
+                : resetDate !== null
+                  ? resumesUpcoming
+                    ? gt("Usage limit reached. Resumes {date}.", { date: resetDate })
+                    : resetPassed
+                      ? gt("Usage limit reached. Reset {date}.", { date: resetDate })
+                      : gt("Usage limit reached. Resets {date}.", { date: resetDate })
+                  : gt(
+                      "Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.",
+                    )}
         </Text>
         {chatGptLimit || canSchedule || (canUseCodexCredits && canOperate) ? (
           // The margins cancel the 44pt touch height so the links sit 8pt under the text.
@@ -282,17 +318,19 @@ export function UsageLimitRecoveryCard({
             ) : null}
             {canSchedule ? (
               <>
-                <RecoveryAction
-                  label={
-                    scheduled
-                      ? gt`Cancel auto-resume`
-                      : resetPassed
-                        ? gt`Resume now`
-                        : gt`Resume at reset`
-                  }
-                  disabled={pending}
-                  onPress={() => void toggle("resume")}
-                />
+                {thread.source.codexQuotaWait === "return-error" ? null : (
+                  <RecoveryAction
+                    label={
+                      scheduled
+                        ? gt("Cancel auto-resume")
+                        : resetPassed
+                          ? gt("Resume now")
+                          : gt("Resume at reset")
+                    }
+                    disabled={pending}
+                    onPress={() => void toggle("resume")}
+                  />
+                )}
                 <RecoveryAction
                   label={snoozed ? gt`Wake now` : gt`Snooze until reset`}
                   disabled={pending || (!snoozed && resetPassed)}

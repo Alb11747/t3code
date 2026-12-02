@@ -18,6 +18,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
+const UNKNOWN_RESET_RECHECK_MS = 15 * 60 * 1000;
 
 export function limitRecoveryCommand(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
@@ -29,38 +30,51 @@ export function limitRecoveryCommand(
   if (
     thread.status !== "failed" ||
     thread.lastErrorClass !== "usage_limit" ||
+    (thread.codex === true && thread.codexQuotaWait === "return-error") ||
     !thread.latestRunId ||
-    !thread.usageLimitResetAt ||
+    (thread.usageLimitResetAt == null &&
+      !(
+        thread.codex === true &&
+        (thread.codexQuotaWait === "until-reset" ||
+          (thread.codexQuotaWait === undefined &&
+            thread.codexFunding === undefined &&
+            thread.planUsageOnly))
+      )) ||
     thread.archivedAt !== null ||
     thread.settledOverride === "settled" ||
     thread.pendingRuntimeRequest !== null
   )
     return null;
-  const resetMs = Date.parse(thread.usageLimitResetAt);
+  const resetAt = thread.usageLimitResetAt ?? null;
+  const resetMs = resetAt === null ? Infinity : Date.parse(resetAt);
   // An already-expired window reported with a fresh failure cannot start a retry loop.
   if (
-    !Number.isFinite(resetMs) ||
+    (resetAt !== null && !Number.isFinite(resetMs)) ||
     resetMs <= DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt)
   )
     return null;
   const identity = `${thread.id}:${thread.latestRunId}:${resetMs}`;
   const recovery = thread.limitRecovery;
-  if (recovery?.runId !== thread.latestRunId || recovery.resetAt !== thread.usageLimitResetAt) {
+  if (recovery?.runId !== thread.latestRunId || recovery.resetAt !== resetAt) {
     if (nowMs - resetMs > MAX_OVERDUE_ARM_MS) return null;
-    if (!autoResume && (!snooze || resetMs <= nowMs)) return null;
+    if (!autoResume && (resetAt === null || !snooze || resetMs <= nowMs)) return null;
     return {
       type: "thread.metadata.update",
       commandId: CommandId.make(`limit-arm:${identity}`),
       threadId: thread.id,
       limitRecovery: {
         runId: thread.latestRunId,
-        resetAt: thread.usageLimitResetAt,
+        resetAt,
+        ...(resetAt === null
+          ? { nextCheckAt: new Date(nowMs + UNKNOWN_RESET_RECHECK_MS).toISOString() }
+          : {}),
         autoResume,
-        snooze: snooze && resetMs > nowMs,
+        snooze: snooze && resetAt !== null && resetMs > nowMs,
       },
     };
   }
-  const nextCheckMs = Date.parse(recovery.nextCheckAt ?? recovery.resetAt);
+  const nextCheck = recovery.nextCheckAt ?? recovery.resetAt;
+  const nextCheckMs = nextCheck === null ? Infinity : Date.parse(nextCheck);
   const snoozedUntil =
     thread.snoozedUntil == null ? null : DateTime.toEpochMillis(thread.snoozedUntil);
   if (
@@ -147,11 +161,12 @@ const makeSweep = Effect.gen(function* () {
           quota: { status: "limited", resetAt: thread.usageLimitResetAt ?? null },
         }).kind === "hold";
       const codexReturnsError = thread.codex === true && thread.codexQuotaWait === "return-error";
+      if (codexReturnsError) continue;
       let command = limitRecoveryCommand(
         thread,
-        !codexReturnsError && (codexHold || preferences.autoResumeLimitedThreads),
+        codexHold || preferences.autoResumeLimitedThreads,
         nowMs,
-        !codexReturnsError && preferences.snoozeLimitedThreads,
+        preferences.snoozeLimitedThreads,
       );
       const recovery = thread.limitRecovery;
       if (
@@ -184,12 +199,14 @@ const makeSweep = Effect.gen(function* () {
           ),
           refresh,
         });
-        if (
-          reading.status === "limited" &&
-          isDue &&
-          reading.resetAt !== null &&
-          Date.parse(reading.resetAt) > nowMs
-        ) {
+        const resetAt = reading.status === "limited" ? reading.resetAt : null;
+        const nextCheckAt =
+          resetAt !== null && Date.parse(resetAt) > nowMs
+            ? resetAt
+            : thread.codex === true && reading.status !== "available"
+              ? new Date(nowMs + UNKNOWN_RESET_RECHECK_MS).toISOString()
+              : null;
+        if (isDue && nextCheckAt !== null) {
           acted = true;
           yield* orchestrator
             .autoArmLimitRecovery({
@@ -199,11 +216,11 @@ const makeSweep = Effect.gen(function* () {
                   ":" +
                   (recovery.requestId ?? recovery.runId) +
                   ":" +
-                  reading.resetAt,
+                  nextCheckAt,
               ),
               threadId: thread.id,
               expectedRequestId: recovery.requestId ?? null,
-              limitRecovery: { ...recovery, nextCheckAt: reading.resetAt },
+              limitRecovery: { ...recovery, nextCheckAt },
             })
             .pipe(
               Effect.catchCause((cause) =>
@@ -279,5 +296,6 @@ export const layerCodexHoldWake = Layer.effectDiscard(
         event.type === "thread.metadata-updated" ? wake(event.threadId) : Effect.void,
       ),
     );
+    yield* wake();
   }),
 );

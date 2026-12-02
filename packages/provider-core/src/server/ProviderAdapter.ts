@@ -649,13 +649,16 @@ export interface ProviderAdapterV2TurnInput {
   readonly inlineContextLength?: number;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapterV2RuntimePolicy;
-  readonly recheckCodexUsage?: (
-    model: ModelSelection,
-  ) => Effect.Effect<
+  readonly recheckCodexUsage?: (model: ModelSelection) => Effect.Effect<
     | { readonly kind: "allow"; readonly planUsageOnly: boolean }
-    | { readonly kind: "hold"; readonly nextCheckAt: string }
+    | {
+        readonly kind: "hold";
+        readonly nextCheckAt: string;
+        readonly reason: "paused" | "usage-limit";
+      }
     | { readonly kind: "limit"; readonly resetAt: string | null }
   >;
+  readonly beforeCodexSubmission?: () => Effect.Effect<void, ProviderAdapterProtocolError>;
   readonly appContext?: ReadonlyArray<{
     readonly key: string;
     readonly text: string;

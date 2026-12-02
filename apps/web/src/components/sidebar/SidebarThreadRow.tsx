@@ -973,6 +973,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     className: "text-warning-foreground",
   };
   const stalledSubagentCount = thread.stalledSubagentThreadIds?.length ?? 0;
+  const codexHold = thread.source.codexUsageHold;
   const runStatus =
     status === "preparing" || status === "working"
       ? status === "working" && (threadPacedWait(thread) || threadShowsKeepWarmStall(thread, false))
@@ -988,10 +989,15 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             className: "text-info-foreground",
           }
       : status === "waiting"
-        ? threadPacedWait(thread) || threadShowsKeepWarmStall(thread, true)
+        ? codexHold == null && (threadPacedWait(thread) || threadShowsKeepWarmStall(thread, true))
           ? stallingStatus
           : {
-              label: gt({ context: "thread status" })`Waiting`,
+              label:
+                codexHold?.reason === "paused"
+                  ? gt("Codex is paused")
+                  : codexHold?.reason === "usage-limit"
+                    ? gt("Waiting for Codex quota")
+                    : gt("Waiting", { $context: "thread status" }),
               icon: "waiting" as const,
               className: "text-muted-foreground",
             }

@@ -75,7 +75,12 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     type: Schema.Literal("provider-turn.start"),
     runId: RunId,
     attemptId: Schema.optional(RunAttemptId),
-    codexHoldToken: Schema.optional(Schema.String),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("provider-turn.admit"),
+    runId: RunId,
+    attemptId: RunAttemptId,
+    codexHoldToken: Schema.String,
   }),
   Schema.Struct({
     type: Schema.Literal("provider-turn.interrupt"),
@@ -163,6 +168,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
 export type OrchestrationEffectRequestV2 = typeof OrchestrationEffectRequestV2.Type;
 
 export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
+  "provider-turn.admit",
   "provider-runtime.continue",
   "provider-session.detach",
   "provider-thread.rollback",
@@ -221,7 +227,13 @@ export interface PendingOrchestrationEffectV2 {
   readonly threadId: ThreadId;
   readonly request: OrchestrationEffectRequestV2;
   readonly availableAt?: DateTime.Utc;
+  readonly codexWakeRevision?: number;
 }
+
+export type CodexAdmissionDelay = {
+  readonly availableAt: DateTime.Utc;
+  readonly codexWakeRevision: number;
+};
 
 export function codexHoldStartEffect(input: {
   readonly threadId: ThreadId;
@@ -229,18 +241,22 @@ export function codexHoldStartEffect(input: {
   readonly attemptId: RunAttemptId;
   readonly token: string;
   readonly nextCheckAt: string;
+  readonly codexWakeRevision?: number;
 }): PendingOrchestrationEffectV2 {
   return {
     id: `effect:codex-usage-hold:${input.token}`,
     commandId: CommandId.make(`codex-usage-hold:${input.token}`),
     threadId: input.threadId,
     request: {
-      type: "provider-turn.start",
+      type: "provider-turn.admit",
       runId: input.runId,
       attemptId: input.attemptId,
       codexHoldToken: input.token,
     },
     availableAt: DateTime.makeUnsafe(input.nextCheckAt),
+    ...(input.codexWakeRevision === undefined
+      ? {}
+      : { codexWakeRevision: input.codexWakeRevision }),
   };
 }
 
@@ -263,6 +279,7 @@ export interface EffectOutboxV2Shape {
   readonly awaitAvailable: Effect.Effect<void>;
   readonly notifyAvailable: (count?: number) => Effect.Effect<void>;
   readonly wakeCodexHolds: (threadId?: ThreadId) => Effect.Effect<void, EffectOutboxError>;
+  readonly codexWakeRevision: Effect.Effect<number>;
   /** Persist rows only. Notify workers after the surrounding transaction commits. */
   readonly enqueue: (
     effects: ReadonlyArray<PendingOrchestrationEffectV2>,
@@ -321,6 +338,7 @@ export interface EffectOutboxV2Shape {
     readonly workerId: string;
     readonly error: string;
     readonly delayMs: number;
+    readonly admission?: CodexAdmissionDelay;
   }) => Effect.Effect<boolean, EffectOutboxError>;
   readonly fail: (input: {
     readonly effectId: string;
@@ -418,7 +436,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               OR (
                 active.status = 'pending'
                 AND active.rowid < candidate.rowid
-                AND active.effect_id NOT GLOB 'effect:codex-usage-hold:*'
+                AND active.effect_type <> 'provider-turn.admit'
                 AND ${
                   excludeRestartContinuations
                     ? sql`active.effect_type != 'provider-runtime.continue'`
@@ -492,14 +510,18 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             : new EffectOutboxError({ operation: "first-steer", cause }),
         ),
       );
+    // A hold committed after a wake must be immediately claimable too.
+    let codexWakeRevision = 0;
     const service: EffectOutboxV2Shape = {
+      codexWakeRevision: Effect.sync(() => codexWakeRevision),
       wakeCodexHolds: Effect.fn("EffectOutbox.wakeCodexHolds")(
         function* (threadId) {
+          codexWakeRevision += 1;
           const now = DateTime.formatIso(yield* DateTime.now);
           const rows = yield* sql<{ readonly effect_id: string }>`
             UPDATE orchestration_v2_effect_outbox
             SET available_at = ${now}
-            WHERE effect_id GLOB 'effect:codex-usage-hold:*'
+            WHERE effect_type = 'provider-turn.admit'
               AND status = 'pending'
               AND available_at > ${now}
               AND ${threadId === undefined ? sql`1 = 1` : sql`thread_id = ${threadId}`}
@@ -536,7 +558,12 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                 ${encodeRequest(effect.request)},
                 'pending',
                 0,
-                ${DateTime.formatIso(effect.availableAt ?? now)},
+                ${DateTime.formatIso(
+                  effect.codexWakeRevision !== undefined &&
+                    effect.codexWakeRevision !== codexWakeRevision
+                    ? now
+                    : (effect.availableAt ?? now),
+                )},
                 ${nowIso},
                 ${nowIso}
               )
@@ -797,11 +824,15 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           ),
       ),
       retry: Effect.fn("EffectOutbox.retry")(
-        function* ({ effectId, workerId, error, delayMs }) {
+        function* ({ effectId, workerId, error, delayMs, admission }) {
           const now = yield* DateTime.now;
           const nowIso = DateTime.formatIso(now);
           const availableAt = DateTime.formatIso(
-            DateTime.add(now, { milliseconds: Math.max(0, delayMs) }),
+            admission === undefined
+              ? DateTime.add(now, { milliseconds: Math.max(0, delayMs) })
+              : admission.codexWakeRevision !== codexWakeRevision
+                ? now
+                : admission.availableAt,
           );
           const rows = yield* sql<{ readonly effect_id: string }>`
             UPDATE orchestration_v2_effect_outbox
@@ -809,8 +840,9 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               status = 'pending',
               available_at = ${availableAt},
               lease_owner = NULL,
+              attempt_count = attempt_count - ${admission === undefined ? 0 : 1},
               updated_at = ${nowIso},
-              last_error = ${error}
+              last_error = ${admission === undefined ? error : null}
             WHERE effect_id = ${effectId}
               AND status = 'running'
               AND lease_owner = ${workerId}
@@ -822,8 +854,8 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           }
           return rows.length === 1;
         },
-        (effect, { effectId }) =>
-          effect.pipe(
+        (effect, { effectId, admission }) =>
+          (admission === undefined ? effect : sql.withTransaction(effect)).pipe(
             Effect.mapError(
               (cause) => new EffectOutboxError({ operation: "retry", effectId, cause }),
             ),

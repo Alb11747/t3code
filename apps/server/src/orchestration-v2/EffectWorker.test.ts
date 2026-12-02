@@ -374,6 +374,7 @@ it.effect("requeues a claim when a pre-execution worker check fails", () =>
     >([]);
     const executionCount = yield* Ref.make(0);
     const layerOutbox = Layer.mock(EffectOutbox.EffectOutboxV2)({
+      codexWakeRevision: Effect.succeed(0),
       claimNext: () => Effect.succeedSome(claimedEffect),
       get: () =>
         Effect.fail(
@@ -439,6 +440,7 @@ it.effect("keeps requeueing a failed claim while the database is locked", () =>
     const requeued = yield* Ref.make(false);
     const firstLockTimeout = yield* Deferred.make<void>();
     const layerOutbox = Layer.mock(EffectOutbox.EffectOutboxV2)({
+      codexWakeRevision: Effect.succeed(0),
       claimNext: () => Effect.succeedSome(claimedEffect),
       get: () => Effect.succeedSome(claimedEffect),
       awaitCancellation: () => Effect.never,
@@ -514,6 +516,7 @@ it.effect.each([
       });
     });
     const layerOutbox = Layer.mock(EffectOutbox.EffectOutboxV2)({
+      codexWakeRevision: Effect.succeed(0),
       claimNext: () => Effect.succeedSome(claimedEffect),
       get: () => Effect.succeedSome(claimedEffect),
       awaitCancellation: () => Effect.never,
@@ -572,6 +575,7 @@ it.effect("arms cancellation before the durable pre-execution check", () =>
     const executionCount = yield* Ref.make(0);
     const settlementCount = yield* Ref.make(0);
     const layerOutbox = Layer.mock(EffectOutbox.EffectOutboxV2)({
+      codexWakeRevision: Effect.succeed(0),
       claimNext: () => Effect.succeedSome(claimedEffect),
       awaitCancellation: () => {
         cancellationArmed = true;
@@ -638,6 +642,7 @@ it.effect("terminalizes a process-bound claim when success settlement fails", ()
     const terminalErrors = yield* Ref.make<ReadonlyArray<string>>([]);
     const executionCount = yield* Ref.make(0);
     const layerOutbox = Layer.mock(EffectOutbox.EffectOutboxV2)({
+      codexWakeRevision: Effect.succeed(0),
       claimNext: () => Effect.succeedSome(claimedEffect),
       get: () => Effect.succeedSome(claimedEffect),
       awaitCancellation: () => Effect.never,
@@ -791,55 +796,78 @@ it.effect.each(["confirmed", "unconfirmed", "failed"] as const)(
     }),
 );
 
-it.effect("wakes a held Codex start once without blocking other effects before the wake", () =>
-  Effect.gen(function* () {
-    const outbox = yield* EffectOutbox.EffectOutboxV2;
-    yield* TestClock.setTime(Date.parse("2026-12-02T12:00:00Z"));
-    const now = yield* DateTime.now;
-    const threadId = ThreadId.make("thread:held-codex");
-    const runId = RunId.make("run:held-codex");
-    const holdEffectId = "effect:codex-usage-hold:event:held-codex";
-    const workerId = "test-worker";
-    yield* outbox.enqueue([
-      {
-        id: holdEffectId,
-        commandId: CommandId.make("command:held-codex"),
-        threadId,
-        request: { type: "provider-turn.start", runId, codexHoldToken: "event:held-codex" },
-        availableAt: DateTime.add(now, { minutes: 15 }),
-      },
-      {
-        id: "effect:unrelated",
-        commandId: CommandId.make("command:unrelated"),
-        threadId,
-        request: { type: "terminal.cleanup" },
-      },
-    ]);
-    const beforeWake = yield* outbox.claimNext({ workerId });
-    assert.equal(Option.getOrThrow(beforeWake).id, "effect:unrelated");
-    yield* outbox.succeed({ effectId: "effect:unrelated", workerId });
-    assert.isTrue(Option.isNone(yield* outbox.claimNext({ workerId })));
+it.effect(
+  "wakes a held Codex start across restart and rechecks without blocking other effects",
+  () =>
+    Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      yield* TestClock.setTime(Date.parse("2026-12-02T12:00:00Z"));
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:held-codex");
+      const runId = RunId.make("run:held-codex");
+      const holdEffectId = "effect:codex-usage-hold:event:held-codex";
+      const workerId = "test-worker";
+      yield* outbox.enqueue([
+        {
+          id: holdEffectId,
+          commandId: CommandId.make("command:held-codex"),
+          threadId,
+          request: {
+            type: "provider-turn.admit",
+            runId,
+            attemptId: RunAttemptId.make("attempt:held-codex"),
+            codexHoldToken: "event:held-codex",
+          },
+          availableAt: DateTime.add(now, { minutes: 15 }),
+        },
+        {
+          id: "effect:unrelated",
+          commandId: CommandId.make("command:unrelated"),
+          threadId,
+          request: { type: "terminal.cleanup" },
+        },
+      ]);
+      const beforeWake = yield* outbox.claimNext({ workerId });
+      assert.equal(Option.getOrThrow(beforeWake).id, "effect:unrelated");
+      yield* outbox.succeed({ effectId: "effect:unrelated", workerId });
+      assert.deepEqual(yield* outbox.reconcileAfterProcessLoss, { requeued: 0, cancelled: 0 });
+      assert.isTrue(Option.isNone(yield* outbox.claimNext({ workerId })));
 
-    yield* outbox.wakeCodexHolds(threadId);
-    yield* outbox.wakeCodexHolds(threadId);
-    const resumed = Option.getOrThrow(yield* outbox.claimNext({ workerId }));
-    assert.equal(resumed.id, holdEffectId);
-    assert.deepEqual(resumed.request, {
-      type: "provider-turn.start",
-      runId,
-      codexHoldToken: "event:held-codex",
-    });
-    yield* outbox.succeed({ effectId: holdEffectId, workerId });
-    yield* outbox.wakeCodexHolds(threadId);
-    assert.isTrue(Option.isNone(yield* outbox.claimNext({ workerId })));
-  }).pipe(
-    Effect.provide(
-      Layer.mergeAll(
-        EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
-        TestClock.layer(),
+      yield* outbox.wakeCodexHolds(threadId);
+      yield* outbox.wakeCodexHolds(threadId);
+      const resumed = Option.getOrThrow(yield* outbox.claimNext({ workerId }));
+      assert.equal(resumed.id, holdEffectId);
+      assert.deepEqual(resumed.request, {
+        type: "provider-turn.admit",
+        runId,
+        attemptId: RunAttemptId.make("attempt:held-codex"),
+        codexHoldToken: "event:held-codex",
+      });
+      const codexWakeRevision = yield* outbox.codexWakeRevision;
+      yield* outbox.wakeCodexHolds(threadId);
+      yield* outbox.retry({
+        effectId: holdEffectId,
+        workerId,
+        error: "",
+        delayMs: 0,
+        admission: { availableAt: DateTime.add(now, { minutes: 15 }), codexWakeRevision },
+      });
+      const rechecked = Option.getOrThrow(yield* outbox.claimNext({ workerId }));
+      assert.equal(rechecked.id, holdEffectId);
+      assert.equal(rechecked.attemptCount, 1);
+      assert.deepEqual(yield* outbox.reconcileAfterProcessLoss, { requeued: 1, cancelled: 0 });
+      assert.equal(Option.getOrThrow(yield* outbox.claimNext({ workerId })).id, holdEffectId);
+      yield* outbox.succeed({ effectId: holdEffectId, workerId });
+      yield* outbox.wakeCodexHolds(threadId);
+      assert.isTrue(Option.isNone(yield* outbox.claimNext({ workerId })));
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+          TestClock.layer(),
+        ),
       ),
     ),
-  ),
 );
 
 it.effect("frees a worker from an effect that outlives its lease", () =>

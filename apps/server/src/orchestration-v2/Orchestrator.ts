@@ -4985,6 +4985,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       nativeThreadId: ref.nativeId,
     });
 
+  const initialPlanUsagePolicy = (codex: boolean, legacy: boolean | undefined) => {
+    if (legacy === undefined) return {};
+    if (!codex) return { planUsageOnly: legacy };
+    return legacy
+      ? ({ codexFunding: "plan-only", codexQuotaWait: "until-reset" } as const)
+      : ({ codexFunding: "inherit" } as const);
+  };
+
   const dispatchThreadCreate = Effect.fn("orchestrationV2.dispatch.threadCreate")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "thread.create" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -5007,6 +5015,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
+    const codex =
+      command.planUsageOnly !== undefined &&
+      Option.exists(
+        yield* providerAdapters.get(command.modelSelection.instanceId).pipe(Effect.option),
+        (adapter) => adapter.driver === "codex",
+      );
     const thread: OrchestrationV2AppThread = {
       createdBy: command.createdBy,
       creationSource: command.creationSource,
@@ -5030,7 +5044,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(command.autoCompactLimit === undefined
         ? {}
         : { autoCompactLimit: command.autoCompactLimit }),
-      ...(command.planUsageOnly === undefined ? {} : { planUsageOnly: command.planUsageOnly }),
+      ...initialPlanUsagePolicy(codex, command.planUsageOnly),
       branch: command.branch,
       worktreePath: command.worktreePath,
       ...(command.toolOverrides === undefined ? {} : { toolOverrides: command.toolOverrides }),
@@ -5939,13 +5953,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         thread.limitRecovery.resetAt === command.limitRecovery.resetAt
           ? thread.limitRecovery
           : null;
-      const resetMs = Date.parse(command.limitRecovery.resetAt);
-      const nextCheckMs = Date.parse(
+      const reportedReset = failure?.resetAt ?? null;
+      const failedAt =
+        run === null ? Infinity : DateTime.toEpochMillis(run.completedAt ?? run.requestedAt);
+      const resetAt =
+        reportedReset !== null && Date.parse(reportedReset) > failedAt ? reportedReset : null;
+      const nextCheckAt =
         command.limitRecovery.nextCheckAt ??
-          previousRecovery?.nextCheckAt ??
-          command.limitRecovery.resetAt,
-      );
-      if (command.limitRecovery.snooze === true && nextCheckMs <= DateTime.toEpochMillis(now)) {
+        previousRecovery?.nextCheckAt ??
+        command.limitRecovery.resetAt;
+      if (
+        command.limitRecovery.snooze === true &&
+        (resetAt === null ||
+          nextCheckAt === null ||
+          Date.parse(nextCheckAt) <= DateTime.toEpochMillis(now))
+      ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -5960,12 +5982,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       if (
-        !Number.isFinite(resetMs) ||
+        (resetAt === null && nextCheckAt === null) ||
         thread.archivedAt !== null ||
         run?.id !== command.limitRecovery.runId ||
         failure?.class !== "usage_limit" ||
-        failure.resetAt !== command.limitRecovery.resetAt ||
-        resetMs <= DateTime.toEpochMillis(run.completedAt ?? run.requestedAt) ||
+        resetAt !== command.limitRecovery.resetAt ||
         projection.runtimeRequests.some((request) => request.status === "pending")
       ) {
         return yield* new OrchestratorDispatchError({
@@ -6077,6 +6098,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       markUnreadVisitedAt = DateTime.subtract(latestRunCompletedAt, { milliseconds: 1 });
     }
+    const codexUsageAlias =
+      command.type === "thread.metadata.update" &&
+      command.planUsageOnly !== undefined &&
+      Option.exists(
+        yield* providerAdapters.get(thread.providerInstanceId).pipe(Effect.option),
+        (adapter) => adapter.driver === "codex",
+      );
     const updatedThread: OrchestrationV2AppThread = (() => {
       switch (command.type) {
         case "thread.archive":
@@ -6246,21 +6274,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ? thread.limitRecovery
               : null;
           const limitRecovery =
-            command.limitRecovery === undefined
-              ? thread.limitRecovery
-              : command.limitRecovery === null
-                ? null
-                : {
-                    ...command.limitRecovery,
-                    ...(command.limitRecovery.nextCheckAt === undefined &&
-                    previousRecovery?.nextCheckAt !== undefined
-                      ? { nextCheckAt: previousRecovery.nextCheckAt }
-                      : {}),
-                    autoResume:
-                      command.limitRecovery.autoResume ?? previousRecovery?.autoResume ?? false,
-                    snooze: command.limitRecovery.snooze ?? previousRecovery?.snooze ?? false,
-                    requestId: command.commandId,
-                  };
+            command.codexQuotaWait === "return-error" && thread.limitRecovery
+              ? { ...thread.limitRecovery, autoResume: false }
+              : command.limitRecovery === undefined
+                ? thread.limitRecovery
+                : command.limitRecovery === null
+                  ? null
+                  : {
+                      ...command.limitRecovery,
+                      ...(command.limitRecovery.nextCheckAt === undefined &&
+                      previousRecovery?.nextCheckAt !== undefined
+                        ? { nextCheckAt: previousRecovery.nextCheckAt }
+                        : {}),
+                      autoResume:
+                        thread.codexQuotaWait !== "return-error" &&
+                        (command.limitRecovery.autoResume ?? previousRecovery?.autoResume ?? false),
+                      snooze: command.limitRecovery.snooze ?? previousRecovery?.snooze ?? false,
+                      requestId: command.commandId,
+                    };
+          const limitRecoveryCheckAt = limitRecovery?.nextCheckAt ?? limitRecovery?.resetAt;
           return {
             ...thread,
             ...(command.title === undefined ? {} : { title: command.title, titleRenamed: true }),
@@ -6286,16 +6318,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(command.autoCompactLimit === undefined
               ? {}
               : { autoCompactLimit: command.autoCompactLimit }),
-            ...(command.planUsageOnly === undefined
+            ...(command.planUsageOnly === undefined || codexUsageAlias
               ? {}
               : { planUsageOnly: command.planUsageOnly }),
-            ...(command.codexFunding === undefined && command.planUsageOnly === undefined
+            ...(command.codexFunding === undefined && !codexUsageAlias
               ? {}
               : {
                   codexFunding:
                     command.codexFunding ?? (command.planUsageOnly ? "plan-only" : "inherit"),
-                  ...(command.planUsageOnly !== undefined && command.codexQuotaWait === undefined
-                    ? { codexQuotaWait: command.planUsageOnly ? "until-reset" as const : "default" as const }
+                  ...(codexUsageAlias &&
+                  command.planUsageOnly === true &&
+                  thread.codexQuotaWait === undefined
+                    ? { codexQuotaWait: "until-reset" as const }
                     : {}),
                 }),
             ...(command.codexQuotaWait === undefined
@@ -6317,15 +6351,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(command.foldChildren === undefined
               ? {}
               : { foldChildren: command.foldChildren ?? true }),
-            ...(command.limitRecovery === undefined ? {} : { limitRecovery }),
+            ...(command.limitRecovery === undefined && command.codexQuotaWait !== "return-error"
+              ? {}
+              : { limitRecovery }),
             ...(command.limitRecovery !== undefined &&
             limitRecovery?.snooze === true &&
-            Date.parse(limitRecovery.nextCheckAt ?? limitRecovery.resetAt) >
-              DateTime.toEpochMillis(now)
+            limitRecoveryCheckAt != null &&
+            Date.parse(limitRecoveryCheckAt) > DateTime.toEpochMillis(now)
               ? {
-                  snoozedUntil: DateTime.makeUnsafe(
-                    limitRecovery.nextCheckAt ?? limitRecovery.resetAt,
-                  ),
+                  snoozedUntil: DateTime.makeUnsafe(limitRecoveryCheckAt),
                   // Recovery updates acknowledge the same stopped run; their timestamps must not trigger fresh failure wakes.
                   snoozedAt: now,
                 }
@@ -6333,7 +6367,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   thread.limitRecovery?.snooze &&
                   thread.snoozedUntil != null &&
                   DateTime.toEpochMillis(thread.snoozedUntil) ===
-                    Date.parse(thread.limitRecovery.nextCheckAt ?? thread.limitRecovery.resetAt)
+                    Date.parse(
+                      thread.limitRecovery.nextCheckAt ?? thread.limitRecovery.resetAt ?? "",
+                    )
                 ? { snoozedUntil: null, snoozedAt: null, lastSnoozeWakeAt: now }
                 : {}),
             ...(command.branch === undefined ? {} : { branch: command.branch }),
@@ -6835,51 +6871,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
     // Archiving ends the guest share, so its waiting files go too.
     yield* releaseGuestAttachments(command, thread.guestShare, updatedThread.guestShare, effects);
-
-    if (
-      command.type === "thread.metadata.update" &&
-      command.allowCodexCreditsForRunId !== undefined
-    ) {
-      const run = yield* projectionStore
-        .getRun(command.threadId, command.allowCodexCreditsForRunId)
-        .pipe(mapDispatchError(command));
-      if (
-        run?.status !== "starting" ||
-        run.activeAttemptId === null ||
-        run.codexUsageHold?.reason !== "usage-limit"
-      ) {
-        return yield* new OrchestratorDispatchError({
-          commandId: command.commandId,
-          commandType: command.type,
-          cause: "This Codex run is no longer waiting for plan quota.",
-        });
-      }
-      const codexUsageHold = {
-        ...run.codexUsageHold,
-        token: yield* idAllocator.allocate.event({
-          threadId: command.threadId,
-          commandId: command.commandId,
-        }),
-        nextCheckAt: DateTime.formatIso(now),
-      };
-      yield* emit(
-        events,
-        command,
-      )({
-        type: "run.updated",
-        threadId: command.threadId,
-        runId: run.id,
-        occurredAt: now,
-        payload: { ...run, allowCodexCredits: true, codexUsageHold },
-      });
-      const start = EffectOutbox.codexHoldStartEffect({
-        threadId: command.threadId,
-        runId: run.id,
-        attemptId: run.activeAttemptId,
-        ...codexUsageHold,
-      });
-      yield* Ref.update(effects, (pending) => [...pending, start]);
-    }
 
     if (
       command.type === "thread.model-selection.set" &&
@@ -8828,9 +8819,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const recovery = projection.thread.limitRecovery;
       const now = yield* DateTime.now;
       const nextCheckAt = recovery?.nextCheckAt ?? recovery?.resetAt;
+      const reportedReset = failure?.resetAt ?? null;
+      const expectedReset =
+        reportedReset !== null &&
+        run !== null &&
+        Date.parse(reportedReset) > DateTime.toEpochMillis(run.completedAt ?? run.requestedAt)
+          ? reportedReset
+          : null;
       const recoveryOwnsSnooze =
         recovery?.snooze === true &&
-        nextCheckAt !== undefined &&
+        nextCheckAt != null &&
         projection.thread.snoozedUntil != null &&
         DateTime.toEpochMillis(projection.thread.snoozedUntil) === Date.parse(nextCheckAt);
       if (
@@ -8838,11 +8836,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         failure?.class !== "usage_limit" ||
         threadShellFromProjection(projection).lastErrorClass !== "usage_limit" ||
         !recovery?.autoResume ||
+        projection.thread.codexQuotaWait === "return-error" ||
         recovery.requestId !== command.usageLimitRecoveryRequestId ||
         recovery.runId !== run.id ||
-        recovery.resetAt !== failure.resetAt ||
+        recovery.resetAt !== expectedReset ||
         ((command.usageLimitReady !== true || command.creationSource !== "server") &&
-          Date.parse(recovery.nextCheckAt ?? recovery.resetAt) > DateTime.toEpochMillis(now)) ||
+          (nextCheckAt == null || Date.parse(nextCheckAt) > DateTime.toEpochMillis(now))) ||
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
         projection.thread.settledOverride === "settled" ||
@@ -12073,7 +12072,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.autoCompactLimit === undefined
           ? {}
           : { autoCompactLimit: command.autoCompactLimit }),
-        ...(command.planUsageOnly === undefined ? {} : { planUsageOnly: command.planUsageOnly }),
+        ...initialPlanUsagePolicy(targetAdapter.driver === "codex", command.planUsageOnly),
       };
       const task: OrchestrationV2Subagent = {
         id: taskNodeId,
@@ -17384,7 +17383,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (command.preserveDelegatedTasks !== true) yield* stopRemainingWork();
       yield* Ref.update(effects, (existing) => [...existing, ...otherProviderInterrupts]);
       return {
-        effectTypes: ["provider-turn.start", "provider-turn.restart"],
+        effectTypes: ["provider-turn.start", "provider-turn.admit", "provider-turn.restart"],
         reason: `Run ${run.id} was interrupted before its provider turn started.`,
       } satisfies {
         readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
@@ -19461,6 +19460,45 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           yield* refuseMovedThread(command, thread.handoff);
         }
         yield* dispatchThreadMutation(command, events, effects);
+        if (command.allowCodexCreditsForRunId !== undefined) {
+          const run = yield* projectionStore
+            .getRun(command.threadId, command.allowCodexCreditsForRunId)
+            .pipe(mapDispatchError(command));
+          if (
+            run?.status !== "starting" ||
+            run.activeAttemptId === null ||
+            run.codexUsageHold?.reason !== "usage-limit"
+          ) {
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: "This Codex run is no longer waiting for plan quota.",
+            });
+          }
+          validatePlan = projectionStore
+            .getRun(command.threadId, run.id)
+            .pipe(
+              Effect.map(
+                (current) =>
+                  current?.status === "starting" &&
+                  current.activeAttemptId === run.activeAttemptId &&
+                  current.codexUsageHold?.token === run.codexUsageHold?.token &&
+                  current.codexUsageHold?.reason === "usage-limit" &&
+                  current.codexUsageHold.resetAt === run.codexUsageHold?.resetAt,
+              ),
+            );
+          const now = yield* DateTime.now;
+          yield* emit(
+            events,
+            command,
+          )({
+            type: "run.updated",
+            threadId: command.threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, allowCodexCredits: true },
+          });
+        }
         if (continuation !== undefined) {
           cancelUnsettledEffects = yield* dispatchMessage(continuation, events, effects);
           yield* recordSubagentFollowup(continuation, events).pipe(mapDispatchError(command));
@@ -21430,6 +21468,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             );
           // Stop or an explicit recovery choice can commit after the sweep reads its candidate.
           const { expectedRequestId, ...update } = input;
+          if (thread.codexQuotaWait === "return-error") return;
           const sameFailure =
             thread.limitRecovery?.runId === update.limitRecovery.runId &&
             thread.limitRecovery.resetAt === update.limitRecovery.resetAt;

@@ -325,7 +325,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             : (thread.compactBeforeCacheExpires ?? null),
           compactAfterIdle: thread.compactAfterIdle ?? null,
           autoCompactLimit: thread.autoCompactLimit ?? null,
-          planUsageOnly: thread.planUsageOnly ?? false,
+          planUsageOnly: shell.planUsageOnly ?? false,
           ...(shell.codexFunding === undefined ? {} : { codexFunding: shell.codexFunding }),
           ...(shell.codexQuotaWait === undefined ? {} : { codexQuotaWait: shell.codexQuotaWait }),
           paced: pacedChoiceOf(thread.paced),

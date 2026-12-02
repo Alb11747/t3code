@@ -11,6 +11,7 @@ import {
   CommandId,
   ContextHandoffId,
   ContextTransferId,
+  DEFAULT_SERVER_SETTINGS,
   GitCommandError,
   MessageId,
   NodeId,
@@ -105,11 +106,22 @@ const normalize = (target: string) => {
   }
   return `/${parts.join("/")}`;
 };
-const layerWorktreeLocation = (worktreesDir = managedWorktreesDir, path?: Path.Path) =>
+const layerWorktreeLocation = (
+  worktreesDir = managedWorktreesDir,
+  path?: Path.Path,
+  codexPaused?: () => boolean,
+) =>
   Layer.mergeAll(
     path === undefined ? Path.layer : Layer.succeed(Path.Path, path),
     Layer.mock(ServerConfig.ServerConfig)({ worktreesDir } as ServerConfig.ServerConfig["Service"]),
-    ServerSettings.layerTest(),
+    codexPaused === undefined
+      ? ServerSettings.layerTest()
+      : Layer.mock(ServerSettings.ServerSettingsService)({
+          getSettings: Effect.sync(() => ({
+            ...DEFAULT_SERVER_SETTINGS,
+            codexPaused: codexPaused(),
+          })),
+        }),
   );
 
 function startWithMissingWorktree(
@@ -478,6 +490,7 @@ it.each([
 
 function makeLocalCommandHarness(input: {
   readonly checkUsage?: (typeof ThreadUsage.ThreadUsageCheck)["Service"]["check"];
+  readonly codexPaused?: () => boolean;
   readonly text: string;
   readonly manualContinuation?: boolean;
   readonly nativeResumeUnsupported?: boolean;
@@ -1308,7 +1321,13 @@ function makeLocalCommandHarness(input: {
         ),
   );
   const writeIfRunCurrent = vi.fn<EventSink.EventSinkV2["Service"]["writeIfRunCurrent"]>(
-    ({ events: incoming, activeAttemptId, expectedStatus }) =>
+    ({
+      events: incoming,
+      activeAttemptId,
+      expectedStatus,
+      expectedCodexHoldToken,
+      expectedCodexCreditGrant,
+    }) =>
       "writeFailure" in input
         ? Effect.fail(
             new EventSink.EventSinkWriteError({
@@ -1321,7 +1340,11 @@ function makeLocalCommandHarness(input: {
             const committed =
               current !== undefined &&
               current.activeAttemptId === activeAttemptId &&
-              current.status === expectedStatus;
+              current.status === expectedStatus &&
+              (expectedCodexHoldToken === undefined ||
+                (current.codexUsageHold?.token ?? null) === expectedCodexHoldToken) &&
+              (expectedCodexCreditGrant === undefined ||
+                (current.allowCodexCredits === true) === expectedCodexCreditGrant);
             if (committed) {
               for (const event of incoming) {
                 expect(isDomainEvent(event)).toBe(true);
@@ -1432,7 +1455,7 @@ function makeLocalCommandHarness(input: {
               };
             }),
         }),
-        layerWorktreeLocation(input.worktreesDir, input.path),
+        layerWorktreeLocation(input.worktreesDir, input.path, input.codexPaused),
         layerNoTaskFolders,
         input.fileSystem === undefined
           ? FileSystem.layerNoop({ exists: () => Effect.succeed(true) })
@@ -1550,17 +1573,24 @@ function makeLocalCommandHarness(input: {
 }
 
 effectIt.effect(
-  "holds the original Codex start and executes it once when quota returns early",
+  "holds the original Codex start across failed reads and executes it once when quota returns",
   () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(Date.parse("2026-12-02T12:00:00Z"));
       const resetAt = "2026-12-03T12:00:00.000Z";
       let exhausted = true;
+      let usageUnavailable = false;
       const harness = makeLocalCommandHarness({
         text: "Continue after the reset.",
         nativeTurn: true,
         checkUsage: () =>
-          Effect.sync(() => (exhausted ? { status: "limited", resetAt } : { status: "available" })),
+          Effect.sync(() =>
+            usageUnavailable
+              ? { status: "unknown" }
+              : exhausted
+                ? { status: "limited", resetAt }
+                : { status: "available" },
+          ),
       });
       harness.updateProjection((projection) => ({
         ...projection,
@@ -1574,11 +1604,23 @@ effectIt.effect(
       expect(hold).toMatchObject({ reason: "usage-limit", resetAt });
       expect(harness.startRootRun).not.toHaveBeenCalled();
       expect(harness.writeIfRunCurrent.mock.calls.at(-1)?.[0].effects?.[0]?.request).toMatchObject({
-        type: "provider-turn.start",
+        type: "provider-turn.admit",
         runId: original.id,
         codexHoldToken: hold?.token,
       });
 
+      usageUnavailable = true;
+      yield* TestClock.setTime(Date.parse(resetAt));
+      const replay = { threadId: held.threadId, runId: held.id, codexHoldToken: hold!.token };
+      const delayed = yield* ProviderTurnStart.ProviderTurnStartServiceV2.pipe(
+        Effect.flatMap((service) => service.start(replay)),
+        Effect.provide(harness.layer),
+      );
+      expect(delayed).toMatchObject({ availableAt: expect.anything() });
+      expect(harness.projection().runs[0]?.codexUsageHold?.token).toBe(hold!.token);
+      expect(harness.startRootRun).not.toHaveBeenCalled();
+
+      usageUnavailable = false;
       exhausted = false;
       yield* harness.start;
       expect(harness.startRootRun).not.toHaveBeenCalled();
@@ -1615,6 +1657,44 @@ effectIt.effect(
       expect(harness.projection().runs[0]?.id).toBe(original.id);
       expect(harness.projection().runs[0]?.codexUsageHold).toBeNull();
     }),
+);
+
+effectIt.effect("holds a Codex run when paused during provider setup", () =>
+  Effect.gen(function* () {
+    let paused = false;
+    const harness = makeLocalCommandHarness({
+      text: "Start when resumed.",
+      nativeTurn: true,
+      codexPaused: () => paused,
+    });
+    harness.startRootRun.mockImplementationOnce((input) =>
+      Effect.sync(() => {
+        paused = true;
+      }).pipe(
+        Effect.andThen(input.beforeCodexSubmission!),
+        Effect.flip,
+        Effect.tap(() => Effect.sync(() => expect(harness.startTurn).not.toHaveBeenCalled())),
+        Effect.orDie,
+        Effect.asVoid,
+      ),
+    );
+    yield* harness.start;
+    const run = harness.projection().runs[0]!;
+    expect(run.status).toBe("starting");
+    expect(run.codexUsageHold?.reason).toBe("paused");
+    paused = false;
+    yield* ProviderTurnStart.ProviderTurnStartServiceV2.pipe(
+      Effect.flatMap((service) =>
+        service.start({
+          threadId: run.threadId,
+          runId: run.id,
+          codexHoldToken: run.codexUsageHold!.token,
+        }),
+      ),
+      Effect.provide(harness.layer),
+    );
+    expect(harness.startTurn).toHaveBeenCalledTimes(1);
+  }),
 );
 
 effectIt.effect.each([false, true])(
