@@ -32,6 +32,7 @@ it.effect("settles every offer left open at startup as delivered in its original
           IdAllocator.layer,
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
             getRecoveryThreadIds: () => Effect.succeed([threadId]),
+            getMessagesById: () => Effect.succeed(new Map()),
           }),
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             getThreadRecords: () => Effect.succeed(projection),

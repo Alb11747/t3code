@@ -6,9 +6,8 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 
-// An offer still open at startup lost the process that held it, and whether the agent read it
-// is unknowable. It counts as delivered so it is never sent twice, which loses an update the
-// server stopped before writing, or one Claude never read before it exited.
+// Startup treats open ordinary offers as delivered to avoid sending them twice.
+// Open report offers are cancelled with a delivery-uncertain notice to the reporter.
 export const makeClaudeBoundaryReceiptRecovery = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const threads = yield* ThreadManagementService.ThreadManagementService;
