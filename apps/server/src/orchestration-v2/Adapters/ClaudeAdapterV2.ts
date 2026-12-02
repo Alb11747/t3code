@@ -16020,7 +16020,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const boundaryLock = yield* Semaphore.make(1);
           const hookLock = yield* Semaphore.make(1);
           let ownedQuery: ClaudeLiveQueryContext | undefined;
-          // The callback outlives the turn that opened this process.
+          // The callback outlives the first turn, and a fresh MCP retry may change the session ID.
           const onUserPromptSubmit: HookCallback = (hookInput, _toolUseId, { signal }) =>
             runPromise(
               Effect.gen(function* () {
@@ -16031,10 +16031,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   hookInput.hook_event_name !== "UserPromptSubmit" ||
                   (hookInput.source !== undefined && hookInput.source !== "sdk") ||
                   hookInput.agent_id !== undefined ||
-                  hookInput.session_id !== nativeThreadId ||
                   signal.aborted ||
                   live === undefined ||
                   live.stopping ||
+                  (yield* Ref.get(queryContext)) !== live ||
                   live.lastTurn !== context ||
                   context === null ||
                   idleBeforeMessageMs === undefined

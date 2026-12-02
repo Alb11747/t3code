@@ -4599,6 +4599,150 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  it.effect(
+    "gives the first prompt a compaction reminder after a fresh MCP registration retry",
+    () =>
+      Effect.gen(function* () {
+        const registrationStarted = Promise.withResolvers<void>();
+        const querySpy = vi.spyOn(ClaudeSdk, "query").mockImplementation(() => {
+          const firstLaunch = querySpy.mock.calls.length === 1;
+          const messages = Promise.withResolvers<IteratorResult<SDKMessage>>();
+          const endMessages = () => messages.resolve({ done: true, value: undefined });
+          return {
+            initializationResult: async () => ({}),
+            setMcpServers: () => {
+              registrationStarted.resolve();
+              return firstLaunch
+                ? new Promise<ClaudeSdk.McpSetServersResult>(() => {})
+                : Promise.resolve({ added: ["t3-code"], removed: [], errors: {} });
+            },
+            next: () => messages.promise,
+            return: async () => {
+              endMessages();
+              return messages.promise;
+            },
+            close: endMessages,
+            [Symbol.asyncDispose]: async () => {},
+          } as unknown as ClaudeQuery;
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(() => querySpy.mockRestore()));
+        const fileSystem = yield* FileSystem.FileSystem;
+        const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-mcp-retry-" });
+        const queryRunner = yield* ClaudeAdapterV2.ClaudeAgentSdkQueryRunner.pipe(
+          Effect.provide(
+            ClaudeAdapterV2.layerQueryRunner.pipe(
+              Layer.provide(PortScanner.layerTest),
+              Layer.provide(
+                Layer.succeed(ProviderEventLoggers.ProviderEventLoggers, {
+                  native: undefined,
+                  canonical: undefined,
+                }),
+              ),
+            ),
+          ),
+        );
+        const threadId = ThreadId.make("thread-claude-reminder-retry");
+        yield* (yield* McpProviderSessions.McpProviderSessions).set({
+          environmentId: EnvironmentId.make("environment-claude-reminder-retry"),
+          threadId,
+          providerSessionId: "mcp-session-claude-reminder-retry",
+          providerInstanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+          endpoint: "http://127.0.0.1:43123/mcp",
+          authorizationHeader: "Bearer test",
+          browserToolsAvailable: true,
+        });
+        const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
+          instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+          settings: DEFAULT_CLAUDE_SETTINGS,
+          environment: { CLAUDE_CONFIG_DIR: cwd },
+          attachmentsDir: cwd,
+          fileSystem,
+          path: yield* Path.Path,
+          random: yield* SecureRandom.SecureRandom,
+          idAllocator: yield* IdAllocator.IdAllocatorV2,
+          queryRunner,
+        });
+        const modelSelection = { ...CLAUDE_TEST_MODEL_SELECTION, options: [] };
+        const runtimePolicy = { ...CLAUDE_TEST_RUNTIME_POLICY, cwd };
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-claude-reminder-retry"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const starting = yield* runtime
+          .startTurn({
+            ...makeClaudeTestTurnInput({
+              threadId,
+              providerThread,
+              now: yield* DateTime.now,
+              attemptId: RunAttemptId.make("attempt-claude-reminder-retry"),
+              text: "First prompt after registration.",
+              attachments: [],
+              modelSelection,
+              runtimePolicy,
+            }),
+            threadIdleBeforeMessageMs: null,
+          })
+          .pipe(Effect.forkChild);
+        yield* Effect.promise(() => registrationStarted.promise);
+        yield* TestClock.adjust("90 seconds");
+        yield* Fiber.join(starting);
+
+        assert.lengthOf(querySpy.mock.calls, 2);
+        const first = querySpy.mock.calls[0]![0];
+        const replacement = querySpy.mock.calls[1]![0];
+        const sessionId = replacement.options?.sessionId;
+        assert.isString(sessionId);
+        assert.notEqual(sessionId, first.options?.sessionId);
+        assert.isUndefined(replacement.options?.resume);
+        if (typeof replacement.prompt === "string") throw new Error("Expected streaming input");
+        const promptStream = replacement.prompt;
+        const { value: message } = yield* Effect.promise(() =>
+          promptStream[Symbol.asyncIterator]().next(),
+        );
+        assert.equal(message?.message.content, "First prompt after registration.");
+        const hook = replacement.options?.hooks?.UserPromptSubmit?.[0]?.hooks[0];
+        assert.isDefined(hook);
+        const result = yield* Effect.promise(() =>
+          hook!(
+            {
+              hook_event_name: "UserPromptSubmit",
+              prompt: "First prompt after registration.",
+              session_id: sessionId!,
+              source: "sdk",
+              transcript_path: "",
+              cwd,
+            },
+            undefined,
+            { signal: new AbortController().signal },
+          ),
+        );
+        assert.deepEqual(result, {
+          hookSpecificOutput: {
+            hookEventName: "UserPromptSubmit",
+            additionalContext:
+              'Last reported context: unknown tokens used. Advisory compaction threshold: 120000 tokens. Idle before this message: no earlier turn recorded. At a useful milestone, you can compact and continue by queuing a message to your own thread with contextPolicy:"compact".',
+          },
+        });
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
   it.effect("enqueues a claimed Claude report batch before startup interruption settles", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarness;
