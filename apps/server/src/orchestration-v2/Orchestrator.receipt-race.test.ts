@@ -2,6 +2,7 @@ import { vi } from "vite-plus/test";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  EnvironmentId,
   EventId,
   IsoDateTime,
   MessageId,
@@ -38,6 +39,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { presentThreadShell } from "../../../../packages/client-runtime/src/state/models.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId, model: "gpt-5.1-codex" };
@@ -303,6 +305,15 @@ it.effect.each([true, false])(
         }) as const;
       providerStart.mockClear();
       yield* sink.write({ events: [runEvent(token, held)] });
+      const environment = EnvironmentId.make("environment:credit-race");
+      const snapshot = yield* projections.getShellSnapshot();
+      const storedShell = snapshot.threads.find((shell) => shell.id === threadId);
+      const projectedShell = ProjectionStore.threadShellFromProjection(
+        yield* orchestrator.getThreadProjection(threadId),
+      );
+      assert.isDefined(storedShell);
+      assert.equal(presentThreadShell(environment, storedShell).runtime?.status, "waiting");
+      assert.equal(presentThreadShell(environment, projectedShell).runtime?.status, "waiting");
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
       const outbox = yield* EffectOutboxV2;
       yield* outbox.enqueue([

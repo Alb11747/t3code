@@ -2196,7 +2196,10 @@ export function threadShellFromProjection(
     activeRunId: activeRun?.id ?? null,
     blockedOnThreadWait: deriveBlockedOnThreadWait({ activeRun, turnItems: projection.turnItems }),
     ...keepWarmShellFields(activeRun?.id ?? null, projection.turnItems),
-    activityRunStatus: activityRun?.status ?? null,
+    activityRunStatus:
+      activityRun?.status === "starting" && activityRun.codexUsageHold != null
+        ? "waiting"
+        : (activityRun?.status ?? null),
     activityRunStartedAt:
       activityRun === null ? null : orchestrationV2RunWorkStartedAt(activityRun),
     status:
@@ -9330,7 +9333,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 THEN json_extract(active.payload_json, '$.codexUsageHold')
               END AS codex_usage_hold_json,
               (
-                SELECT r.status
+                SELECT CASE
+                  WHEN r.status = 'starting'
+                    AND json_extract(r.payload_json, '$.codexUsageHold') IS NOT NULL
+                    THEN 'waiting'
+                  ELSE r.status
+                END
                 -- Read active runs by status. Walking the ordinal index to skip this sort
                 -- reads every run of a thread with none active.
                 FROM orchestration_v2_projection_runs r
