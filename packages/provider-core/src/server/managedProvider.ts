@@ -27,6 +27,7 @@ import type { ManagedServerProvider } from "./snapshot.ts";
 interface ProviderSnapshotState {
   readonly snapshot: ServerProvider;
   readonly enrichmentGeneration: number;
+  readonly accountGeneration: number;
   // null preserves an explicitly cleared plan across probes and enrichment.
   readonly usageAuthLabel: string | null | undefined;
   readonly checked: boolean;
@@ -79,12 +80,16 @@ function isNewerPlan(observedAt: string, previous: string | undefined) {
 
 function keepNewerPlan(probed: ServerProvider, published: ServerProvider): ServerProvider {
   const { type, label, planObservedAt } = published.auth;
+  const probedType = probed.auth.type;
+  const changedAuthMethod =
+    probedType !== type &&
+    (probedType === "apiKey" || probedType === "customEndpoint" || probedType === "bedrock");
   if (
     !type ||
     !label ||
     !planObservedAt ||
     probed.auth.status !== "authenticated" ||
-    (probed.auth.planObservedAt === undefined && probed.auth.type !== type) ||
+    changedAuthMethod ||
     !isNewerPlan(planObservedAt, probed.auth.planObservedAt)
   )
     return probed;
@@ -152,6 +157,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   const snapshotStateRef = yield* Ref.make<ProviderSnapshotState>({
     snapshot: initialSnapshot,
     enrichmentGeneration: 0,
+    accountGeneration: 0,
     usageAuthLabel: undefined,
     checked: false,
   });
@@ -250,7 +256,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     }
 
     // A probe without usage must not erase a report published while its I/O was in flight.
-    const usageBeforeProbe = (yield* Ref.get(snapshotStateRef)).snapshot.usageLimits;
+    const beforeProbe = yield* Ref.get(snapshotStateRef);
     const probedSnapshot = yield* input.checkProvider.pipe(
       Effect.provideService(DeferringFailedCheck, options?.deferFailure === true),
     );
@@ -266,60 +272,76 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         return snapshot;
       }
     }
-    const { snapshot: nextSnapshot, generation: nextGeneration } = yield* Ref.modify(
-      snapshotStateRef,
-      (state) => {
-        const generation = input.enrichSnapshot
-          ? state.enrichmentGeneration + 1
-          : state.enrichmentGeneration;
-        // Failed reads retain limits only for the same account and original workspace.
-        const previous = state.snapshot.auth;
-        const differs = (a: string | undefined, b: string | undefined) =>
-          a !== undefined && b !== undefined && a !== b;
-        const switchedAccount =
-          differs(probedSnapshot.auth.email?.toLowerCase(), previous.email?.toLowerCase()) ||
-          (probedSnapshot.auth.workspaceId !== undefined &&
-            probedSnapshot.auth.workspaceId !== previous.workspaceId);
-        const usageLimits = switchedAccount
-          ? probedSnapshot.usageLimits
-          : probedSnapshot.usageLimits === undefined &&
-              state.snapshot.usageLimits !== usageBeforeProbe
-            ? state.snapshot.usageLimits
-            : resolveUsageLimitsAfterProbe({
-                published: state.snapshot.usageLimits,
-                probed: probedSnapshot.usageLimits,
-              });
-        const workspaceId =
-          usageLimits === probedSnapshot.usageLimits ? undefined : state.snapshot.auth.workspaceId;
-        const usageAuthLabel =
-          !switchedAccount && usageLimits?.checkedAt === state.snapshot.usageLimits?.checkedAt
-            ? state.usageAuthLabel
-            : undefined;
-        const planSnapshot = switchedAccount
-          ? probedSnapshot
-          : keepNewerPlan(probedSnapshot, state.snapshot);
-        const labeledProbe =
-          usageAuthLabel === undefined || planSnapshot.auth.planObservedAt !== undefined
-            ? planSnapshot
-            : {
-                ...planSnapshot,
-                auth: { ...planSnapshot.auth, label: usageAuthLabel ?? undefined },
-              };
-        const usageSnapshot = withUsageLimits(
-          workspaceId && !probedSnapshot.auth.workspaceId
-            ? { ...labeledProbe, auth: { ...labeledProbe.auth, workspaceId } }
-            : labeledProbe,
-          usageLimits,
-        );
-        const snapshot = input.enrichSnapshot
-          ? keepKnownLatestVersion(state.snapshot, usageSnapshot)
-          : usageSnapshot;
-        return [
-          { snapshot, generation },
-          { snapshot, enrichmentGeneration: generation, usageAuthLabel, checked: true },
-        ] as const;
-      },
-    );
+    const applied = yield* Ref.modify(snapshotStateRef, (state) => {
+      const generation = input.enrichSnapshot
+        ? state.enrichmentGeneration + 1
+        : state.enrichmentGeneration;
+      // Failed reads retain limits only for the same account and original workspace.
+      const previous = state.snapshot.auth;
+      const differs = (a: string | undefined, b: string | undefined) =>
+        a !== undefined && b !== undefined && a !== b;
+      const switchedAccount =
+        differs(probedSnapshot.auth.email?.toLowerCase(), previous.email?.toLowerCase()) ||
+        (probedSnapshot.auth.workspaceId !== undefined &&
+          probedSnapshot.auth.workspaceId !== previous.workspaceId);
+      // A usage-only probe can publish a switch while a full probe is in flight.
+      if (
+        state.accountGeneration !== beforeProbe.accountGeneration &&
+        (switchedAccount ||
+          (previous.email !== undefined &&
+            previous.email.toLowerCase() !== probedSnapshot.auth.email?.toLowerCase()) ||
+          (previous.workspaceId !== undefined &&
+            previous.workspaceId !== probedSnapshot.auth.workspaceId))
+      ) {
+        return [null, state] as const;
+      }
+      const usageLimits = switchedAccount
+        ? probedSnapshot.usageLimits
+        : probedSnapshot.usageLimits === undefined &&
+            state.snapshot.usageLimits !== beforeProbe.snapshot.usageLimits
+          ? state.snapshot.usageLimits
+          : resolveUsageLimitsAfterProbe({
+              published: state.snapshot.usageLimits,
+              probed: probedSnapshot.usageLimits,
+            });
+      const workspaceId =
+        usageLimits === probedSnapshot.usageLimits ? undefined : state.snapshot.auth.workspaceId;
+      const usageAuthLabel =
+        !switchedAccount && usageLimits?.checkedAt === state.snapshot.usageLimits?.checkedAt
+          ? state.usageAuthLabel
+          : undefined;
+      const planSnapshot = switchedAccount
+        ? probedSnapshot
+        : keepNewerPlan(probedSnapshot, state.snapshot);
+      const labeledProbe =
+        usageAuthLabel === undefined || planSnapshot.auth.planObservedAt !== undefined
+          ? planSnapshot
+          : {
+              ...planSnapshot,
+              auth: { ...planSnapshot.auth, label: usageAuthLabel ?? undefined },
+            };
+      const usageSnapshot = withUsageLimits(
+        workspaceId && !probedSnapshot.auth.workspaceId
+          ? { ...labeledProbe, auth: { ...labeledProbe.auth, workspaceId } }
+          : labeledProbe,
+        usageLimits,
+      );
+      const snapshot = input.enrichSnapshot
+        ? keepKnownLatestVersion(state.snapshot, usageSnapshot)
+        : usageSnapshot;
+      return [
+        { snapshot, generation },
+        {
+          snapshot,
+          enrichmentGeneration: generation,
+          accountGeneration: state.accountGeneration + (switchedAccount ? 1 : 0),
+          usageAuthLabel,
+          checked: true,
+        },
+      ] as const;
+    });
+    if (!applied) return (yield* Ref.get(snapshotStateRef)).snapshot;
+    const { snapshot: nextSnapshot, generation: nextGeneration } = applied;
     yield* Ref.set(settingsRef, nextSettings);
     if (input.retryCheckSoon !== undefined) {
       const retry = input.retryCheckSoon(nextSnapshot);
@@ -422,7 +444,14 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       const baseAuth = state.snapshot.auth;
       let nextAuth = baseAuth;
       if (probedSwitched && probedAuth) {
-        const { email: _e, workspaceId: _w, label: _l, planObservedAt: _p, ...restAuth } = baseAuth;
+        const {
+          email: _e,
+          workspaceId: _w,
+          type: _t,
+          label: _l,
+          planObservedAt: _p,
+          ...restAuth
+        } = baseAuth;
         nextAuth = {
           ...restAuth,
           ...(probedAuth.email ? { email: probedAuth.email } : {}),
@@ -462,7 +491,16 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       }
       // Enrichment still running for the previous account must not republish its auth.
       const enrichmentGeneration = state.enrichmentGeneration + (probedSwitched ? 1 : 0);
-      return [snapshot, { ...state, snapshot, usageAuthLabel, enrichmentGeneration }] as const;
+      return [
+        snapshot,
+        {
+          ...state,
+          snapshot,
+          usageAuthLabel,
+          enrichmentGeneration,
+          accountGeneration: state.accountGeneration + (probedSwitched ? 1 : 0),
+        },
+      ] as const;
     });
     if (next !== null) {
       yield* PubSub.publish(changesPubSub, next);
