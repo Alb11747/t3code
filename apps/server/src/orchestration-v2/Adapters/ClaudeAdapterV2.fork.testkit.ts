@@ -1063,12 +1063,14 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         const steers = harness.offeredMessages.slice(1);
         assert.lengthOf(steers, 1);
         const content = steers[0]!.message.content;
-        const text =
-          typeof content === "string"
-            ? content
-            : content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
-        assert.match(text, /thread:sender-0.*\n\n\[from: agent-0\]\nResult 0/);
-        assert.match(text, /Result 0\n\n.*thread:sender-1.*\n\n\[from: agent-1\]\nResult 1/);
+        if (typeof content === "string") {
+          throw new Error("Expected separate text blocks for the two agent reports");
+        }
+        assert.lengthOf(content, 2);
+        const blocks = content.flatMap((part) => (part.type === "text" ? [part.text] : []));
+        assert.lengthOf(blocks, 2);
+        assert.match(blocks[0]!, /thread:sender-0.*\n\n\[from: agent-0\]\nResult 0$/);
+        assert.match(blocks[1]!, /thread:sender-1.*\n\n\[from: agent-1\]\nResult 1$/);
         yield* harness.offerAndWait(
           claudeSdkFrame({
             type: "command_lifecycle",
