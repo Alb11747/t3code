@@ -1010,10 +1010,8 @@ const make = Effect.gen(function* () {
       steerableRun === undefined &&
       target.runs.some((run) => run.status === "queued" && run.queueHeld === true);
     // Automatic sends to a router-held turn must stay out of the provider's input queue.
-    // Kept history runs as its own turn, so it does not steer a running one.
     const mode =
       queuesForRouterHold ||
-      (input.contextPolicy === "keep" && !restartsAfterStop) ||
       input.outputSchema !== undefined ||
       (input.freshContext && (input.mode === "steer" || input.mode === "restart"))
         ? "queue"

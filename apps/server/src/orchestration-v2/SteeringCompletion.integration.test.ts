@@ -42,6 +42,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as Tracer from "effect/Tracer";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
@@ -77,6 +78,7 @@ it.effect.each(
       [true, "without native steering"],
       [true, "with interrupting native steering"],
       [true, "with native Claude steering", "claudeAgent"],
+      [true, "at the next tool boundary", "claudeAgent"],
       [true, "settled only"],
       [true, "settled only", "claudeAgent"],
       [false, "during continuation"],
@@ -368,6 +370,56 @@ it.effect.each(
                 (run) => run.userMessageId === messageId && run.status === "queued",
               ),
             );
+            if (timing === "at the next tool boundary") {
+              const queued = projection.runs.find((run) => run.userMessageId === messageId)!;
+              const providerTurnId = projection.providerTurns.find(
+                (turn) => turn.runAttemptId === projection.runs[0]?.activeAttemptId,
+              )!.id;
+              const statements: string[] = [];
+              const tracer = Tracer.make({
+                span(options) {
+                  const span = new Tracer.NativeSpan(options);
+                  const end = span.end.bind(span);
+                  span.end = (time, exit) => {
+                    end(time, exit);
+                    const query = span.attributes.get("db.query.text");
+                    if (typeof query === "string") statements.push(query);
+                  };
+                  return span;
+                },
+              });
+              const offerId = "delegated-completion-offer";
+              yield* orchestrator
+                .dispatch({
+                  type: "queued-message.promote-to-steer",
+                  commandId: CommandId.make("offer-completion"),
+                  threadId,
+                  queuedRunId: queued.id,
+                  targetRunId: first.runId,
+                  boundaryOffer: { id: offerId, step: "offer", providerTurnId },
+                })
+                .pipe(Effect.withTracer(tracer));
+              const historyReads = statements.filter((query) =>
+                query.includes("FROM orchestration_v2_projection_messages"),
+              );
+              assert.isNotEmpty(historyReads);
+              assert.isTrue(historyReads.every((query) => query.includes("message_id IN")));
+              yield* orchestrator.dispatch({
+                type: "queued-message.promote-to-steer",
+                commandId: CommandId.make("receive-completion"),
+                threadId,
+                queuedRunId: queued.id,
+                targetRunId: first.runId,
+                boundaryOffer: { id: offerId, step: "receipt" },
+              });
+              const delivered = yield* orchestrator.getThreadProjection(threadId);
+              assert.equal(
+                delivered.messages.find((row) => row.id === messageId)?.runId,
+                first.runId,
+              );
+              assert.equal(delivered.subagents[0]?.completionDelivery?.state, "delivered");
+              return;
+            }
           }
           if (timing === "during continuation") {
             const projection = yield* orchestrator.getThreadProjection(threadId);
@@ -4462,6 +4514,61 @@ it.effect("keeps goal control commands queued instead of offering them as hook c
       }).pipe(Effect.provide(layer));
     }),
   ),
+);
+
+it.effect("keeping full history preserves Claude's requested delivery", () =>
+  Effect.gen(function* () {
+    const name = "claude-keep-history-delivery";
+    const providerDriver = ProviderDriverKind.make("claudeAgent");
+    const { layer, started, startFirstTurn } = yield* nextTurnSelectionHarness(name, {
+      providerDriver,
+      settingsLayer: claudeSteerSettings("toolBoundary"),
+    });
+    yield* Effect.gen(function* () {
+      const manager = yield* ThreadManagement.ThreadManagementService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const threadId = yield* startFirstTurn;
+      const firstRunId = started[0]!.runId;
+      const send = (mode: "auto" | "steer" | "queue") =>
+        manager.sendToThread({
+          projectId: ProjectId.make(`project:${name}`),
+          threadId,
+          commandId: CommandId.make(`command:keep-history:${mode}`),
+          messageId: MessageId.make(`message:keep-history:${mode}`),
+          text: `Update sent with ${mode}`,
+          attachments: [],
+          mode,
+          contextPolicy: "keep",
+          createdBy: "agent",
+          creationSource: "mcp",
+          senderThreadId: ThreadId.make("thread:keep-history-sender"),
+        });
+      const auto = yield* send("auto");
+      const steer = yield* send("steer");
+      const queue = yield* send("queue");
+      for (const result of [auto, steer, queue]) {
+        assert.equal(result.delivery, "queued");
+        assert.isTrue(result.run.keepFullHistory);
+      }
+      const offers = yield* offerAtToolBoundary(threadId, firstRunId);
+      assert.deepEqual(
+        offers.map((row) => row.messageId),
+        [auto.message.id, steer.message.id],
+      );
+      yield* receiveAtToolBoundary(threadId, firstRunId, offers);
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      for (const result of [auto, steer]) {
+        assert.equal(
+          projection.messages.find((row) => row.id === result.message.id)?.runId,
+          firstRunId,
+        );
+      }
+      assert.deepEqual(
+        projection.runs.filter((row) => row.status === "queued").map((row) => row.id),
+        [queue.run.id],
+      );
+    }).pipe(Effect.provide(layer));
+  }),
 );
 
 it.effect("an agent update joins the running turn at its next tool boundary, once", () =>

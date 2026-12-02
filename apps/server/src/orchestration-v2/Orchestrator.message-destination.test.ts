@@ -357,7 +357,7 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
         });
       const firstReport = yield* send("first report");
       const secondReport = yield* send("second report");
-      const keep = yield* send("retain full history", { contextPolicy: "keep", mode: "auto" });
+      const keep = yield* send("retain full history", { contextPolicy: "keep", mode: "queue" });
       const later = yield* send("later report");
       const compact = yield* send("resume after compaction", {
         contextPolicy: "compact",

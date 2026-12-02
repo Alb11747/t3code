@@ -13797,22 +13797,54 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     | undefined,
     OrchestratorV2Error
   > {
+    const boundary = command.boundaryOffer;
+    const boundaryRuns =
+      boundary?.step === "offer" || boundary?.step === "withdraw"
+        ? (yield* loadProjectionForCommand(command, ["runs"], {
+            runIds: [command.queuedRunId, command.targetRunId],
+          })).runs
+        : undefined;
+    // The SDK is waiting on an offer. Read the two involved runs by ID so a long
+    // conversation cannot spend the tool boundary decoding unrelated history.
+    const boundaryFilter: ProjectionRecordFilter | undefined =
+      boundaryRuns !== undefined &&
+      !boundaryRuns.some(
+        (run) => run.id === command.queuedRunId && run.afterCompactionMessageId !== undefined,
+      )
+        ? {
+            runIds: [command.queuedRunId, command.targetRunId],
+            nodeIds: boundaryRuns.flatMap((run) =>
+              run.rootNodeId === null ? [] : [run.rootNodeId],
+            ),
+            attemptIds: boundaryRuns.flatMap((run) =>
+              run.activeAttemptId === null ? [] : [run.activeAttemptId],
+            ),
+            messageIds: boundaryRuns.map((run) => run.userMessageId),
+            providerTurnIds: boundary?.step === "offer" ? [boundary.providerTurnId] : [],
+          }
+        : undefined;
     const projection = yield* loadProjectionForCommand(
       command,
-      [
-        "runs",
-        "nodes",
-        "attempts",
-        "messages",
-        "providerThreads",
-        "providerTurns",
-        "providerSessions",
-        "turnItems",
-        "runtimeRequests",
-        "subagents",
-      ],
+      boundaryFilter === undefined
+        ? [
+            "runs",
+            "nodes",
+            "attempts",
+            "messages",
+            "providerThreads",
+            "providerTurns",
+            "providerSessions",
+            "turnItems",
+            "runtimeRequests",
+            "subagents",
+          ]
+        : ["runs", "nodes", "attempts", "messages", "providerTurns"],
       // User messages measure a restart's model switch. Steering reads root and live nodes only.
-      { turnItemTypes: ["user_message"], messageRoles: ["user"], omitSettledLeafNodes: true },
+      boundaryFilter ?? {
+        turnItemTypes: ["user_message"],
+        messageRoles: ["user"],
+        omitSettledLeafNodes: true,
+      },
     );
     const storedQueuedRun = projection.runs.find(
       (candidate) => candidate.id === command.queuedRunId,
