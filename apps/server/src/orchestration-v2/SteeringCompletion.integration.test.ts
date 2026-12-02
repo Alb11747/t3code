@@ -4571,110 +4571,133 @@ it.effect("keeping full history preserves Claude's requested delivery", () =>
   }),
 );
 
-it.effect("offers a held delegated task notice at Claude's next tool boundary", () =>
-  Effect.gen(function* () {
-    const name = "claude-held-notice-boundary";
-    const { layer, started, startFirstTurn } = yield* nextTurnSelectionHarness(name, {
-      providerDriver: ProviderDriverKind.make("claudeAgent"),
-      settingsLayer: claudeSteerSettings("toolBoundary"),
-    });
-    yield* Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const threadId = yield* startFirstTurn;
-      const parent = yield* orchestrator.getThreadProjection(threadId);
-      const parentRun = parent.runs.find((run) => run.id === started[0]!.runId)!;
-      const taskId = NodeId.make("task:held-notice");
-      const childThreadId = ThreadId.make("thread:held-notice-child");
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        commandId: CommandId.make("create-held-notice-child"),
-        threadId: childThreadId,
-        projectId: parent.thread.projectId,
-        title: "Held child",
-        modelSelection: parent.thread.modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-        createdBy: "agent",
-        creationSource: "mcp",
+it.effect.each(["still held", "released"] as const)(
+  "at Claude's next tool boundary, a delegated task notice whose task is %s keeps later steers moving",
+  (state) =>
+    Effect.gen(function* () {
+      const name = `claude-held-notice-boundary-${state.replace(" ", "-")}`;
+      const { layer, started, startFirstTurn } = yield* nextTurnSelectionHarness(name, {
+        providerDriver: ProviderDriverKind.make("claudeAgent"),
+        settingsLayer: claudeSteerSettings("toolBoundary"),
       });
-      const now = yield* DateTime.now;
-      // The task's message waits in its child thread's held queue, as DelegatedTaskHoldReactor sees it.
-      yield* (yield* EventSink.EventSinkV2).write({
-        events: [
-          {
-            id: EventId.make("held-notice:task"),
-            type: "subagent.updated",
-            threadId,
-            runId: parentRun.id,
-            nodeId: taskId,
-            occurredAt: now,
-            payload: {
-              id: taskId,
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = yield* startFirstTurn;
+        const parent = yield* orchestrator.getThreadProjection(threadId);
+        const parentRun = parent.runs.find((run) => run.id === started[0]!.runId)!;
+        const taskId = NodeId.make("task:held-notice");
+        const childThreadId = ThreadId.make("thread:held-notice-child");
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create-held-notice-child"),
+          threadId: childThreadId,
+          projectId: parent.thread.projectId,
+          title: "Held child",
+          modelSelection: parent.thread.modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        const now = yield* DateTime.now;
+        // The task's message waits in its child thread's held queue, as DelegatedTaskHoldReactor sees it.
+        yield* (yield* EventSink.EventSinkV2).write({
+          events: [
+            {
+              id: EventId.make("held-notice:task"),
+              type: "subagent.updated",
               threadId,
               runId: parentRun.id,
-              parentNodeId: parentRun.rootNodeId!,
-              origin: "app_owned",
-              createdBy: "agent",
-              driver: ProviderDriverKind.make("claudeAgent"),
-              providerInstanceId: parentRun.providerInstanceId,
-              providerThreadId: null,
-              childThreadId,
-              nativeTaskRef: null,
-              prompt: "Do delegated work",
-              title: "Held task",
-              model: null,
-              completionWake: "always",
-              status: "idle",
-              result: null,
-              startedAt: now,
-              completedAt: null,
-              updatedAt: now,
+              nodeId: taskId,
+              occurredAt: now,
+              payload: {
+                id: taskId,
+                threadId,
+                runId: parentRun.id,
+                parentNodeId: parentRun.rootNodeId!,
+                origin: "app_owned",
+                createdBy: "agent",
+                driver: ProviderDriverKind.make("claudeAgent"),
+                providerInstanceId: parentRun.providerInstanceId,
+                providerThreadId: null,
+                childThreadId,
+                nativeTaskRef: null,
+                prompt: "Do delegated work",
+                title: "Held task",
+                model: null,
+                completionWake: "always",
+                status: "idle",
+                result: null,
+                startedAt: now,
+                completedAt: null,
+                updatedAt: now,
+              },
             },
-          },
-          {
-            id: EventId.make("held-notice:child-run"),
-            type: "run.updated",
-            threadId: childThreadId,
-            runId: RunId.make("run:held-notice-child"),
-            occurredAt: now,
-            payload: {
-              ...parentRun,
-              id: RunId.make("run:held-notice-child"),
+            {
+              id: EventId.make("held-notice:child-run"),
+              type: "run.updated",
               threadId: childThreadId,
-              status: "queued",
-              queueHeld: true,
-              delegatedTaskId: taskId,
+              runId: RunId.make("run:held-notice-child"),
+              occurredAt: now,
+              payload: {
+                ...parentRun,
+                id: RunId.make("run:held-notice-child"),
+                threadId: childThreadId,
+                status: "queued",
+                queueHeld: true,
+                delegatedTaskId: taskId,
+              },
             },
+          ],
+        });
+        const key = `${taskId}:run:held-notice-child:1`;
+        const messageId = MessageId.make(`message:delegated-task-held:${key}`);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`server:delegated-task-held:${key}`),
+          threadId,
+          messageId,
+          text: `Delegated task ${taskId} has not run.`,
+          notification: {
+            source: { kind: "delegated_task", taskIds: [taskId], childThreadId },
+            outcome: "updated",
+            summary: "Delegated task is held",
           },
-        ],
-      });
-      const key = `${taskId}:run:held-notice-child:1`;
-      const messageId = MessageId.make(`message:delegated-task-held:${key}`);
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make(`server:delegated-task-held:${key}`),
-        threadId,
-        messageId,
-        text: `Delegated task ${taskId} has not run.`,
-        notification: {
-          source: { kind: "delegated_task", taskIds: [taskId], childThreadId },
-          outcome: "updated",
-          summary: "Delegated task is held",
-        },
-        attachments: [],
-        dispatchMode: { type: "queue_after_active" },
-        createdBy: "agent",
-        creationSource: "server",
-      });
-      const offers = yield* offerAtToolBoundary(threadId, parentRun.id);
-      assert.deepEqual(
-        offers.map((offer) => offer.messageId),
-        [messageId],
-      );
-    }).pipe(Effect.provide(layer));
-  }),
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+        });
+        if (state === "released") {
+          // The child ran its message after the notice was queued, so the notice is obsolete.
+          const childRun = (yield* orchestrator.getThreadProjection(childThreadId)).runs[0]!;
+          yield* (yield* EventSink.EventSinkV2).write({
+            events: [
+              {
+                id: EventId.make("held-notice:child-released"),
+                type: "run.updated",
+                threadId: childThreadId,
+                runId: childRun.id,
+                occurredAt: yield* DateTime.now,
+                payload: { ...childRun, queueHeld: false },
+              },
+            ],
+          });
+        }
+        const update = yield* sendUpdate(threadId, "agent", "auto");
+        const offers = yield* offerAtToolBoundary(threadId, parentRun.id);
+        assert.deepEqual(
+          offers.map((offer) => offer.messageId),
+          state === "released" ? [update.message.id] : [messageId, update.message.id],
+        );
+        const notice = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (run) => run.userMessageId === messageId,
+        );
+        assert.equal(notice?.status, state === "released" ? "cancelled" : "queued");
+      }).pipe(Effect.provide(layer));
+    }),
 );
 
 it.effect("an agent update joins the running turn at its next tool boundary, once", () =>

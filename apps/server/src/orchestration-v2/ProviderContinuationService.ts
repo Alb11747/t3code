@@ -373,6 +373,15 @@ export const layer = Layer.effectDiscard(
             }).pipe(
               Effect.catch((cause) =>
                 Effect.gen(function* () {
+                  // The offer cancelled an obsolete notice; it holds no place for later steers.
+                  const { runs: rejected } = yield* threads
+                    .getThreadRecords(input.threadId, ["runs"], { runIds: [run.id] })
+                    .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
+                  if (rejected.some((row) => row.status === "cancelled")) {
+                    const index = unhanded.findIndex((ref) => ref.id === offerId);
+                    if (index !== -1) unhanded.splice(index, 1);
+                    return null;
+                  }
                   yield* Effect.logWarning(
                     "orchestration-v2.provider-continuation.agent-message-offer-failed",
                     {
@@ -408,6 +417,7 @@ export const layer = Layer.effectDiscard(
               ),
             );
             if (offered === undefined) break;
+            if (offered === null) continue;
             offers.push(offered);
           }
           return offers;

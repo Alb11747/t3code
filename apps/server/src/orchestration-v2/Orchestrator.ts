@@ -13951,14 +13951,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         queuedRun.freshContext === true ||
         queuedRun.delegatedTaskId !== undefined ||
         queuedRun.queueHeld === true ||
-        (yield* stopReachedRun(command, command.threadId, command.targetRunId)) ||
-        (queuedMessage.id.startsWith("message:delegated-task-held:") &&
-          (yield* isStaleQuestionWake(projection, queuedMessage.id, queuedMessage.notification)))
+        (yield* stopReachedRun(command, command.threadId, command.targetRunId))
       ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
           cause: `Queued run ${queuedRun.id} cannot join the running turn at a tool boundary.`,
+        });
+      }
+      // A held notice whose task has run or settled is obsolete; drop it so the
+      // boundary's claim moves on to the steers queued behind it.
+      if (
+        queuedMessage.id.startsWith("message:delegated-task-held:") &&
+        (yield* isStaleQuestionWake(projection, queuedMessage.id, queuedMessage.notification))
+      ) {
+        yield* writeSystemEvents(
+          queuedRunCancellationEvents(projection, storedQueuedRun, yield* DateTime.now),
+        ).pipe(mapDispatchError(command));
+        yield* Effect.logInfo("orchestration-v2.stale-held-notice-cancelled", {
+          threadId: command.threadId,
+          runId: storedQueuedRun.id,
+          messageId: queuedMessage.id,
+        });
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Queued run ${queuedRun.id} was a stale held-task notice and was cancelled.`,
         });
       }
     } else if (
