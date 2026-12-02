@@ -2,6 +2,7 @@ import {
   AgentToolsListError,
   GitCommandError,
   OrchestrationDispatchCommandError,
+  UsageLimitSourceError,
 } from "@t3tools/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
@@ -2847,6 +2848,14 @@ export const layerWsRpc = (
         [WS_METHODS.threadAccountSteer]: (input) => threadAccounts.steer(input),
         [WS_METHODS.threadAccountRouting]: (input) => threadAccounts.routing(input),
         [WS_METHODS.refreshHttpQuota]: usageLimitSources.refreshHttpQuota,
+        [WS_METHODS.setCodexCreditProtection]: ({ sourceId, enabled }) =>
+          usageLimitSources.updateCodexCreditPolicy?.(sourceId, {
+            method: "PUT",
+            body: { enabled },
+          }) ??
+          Effect.fail(
+            new UsageLimitSourceError({ detail: "Codex credit protection is unavailable." }),
+          ),
         [WS_METHODS.providerConsumeResetCredit]: (input) =>
           threadAccounts.consumeResetCredit(input),
         [WS_METHODS.providerAuthStart]: (input) => providerAuth.start(input, currentSessionId),

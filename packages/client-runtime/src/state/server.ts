@@ -1856,6 +1856,14 @@ export function createServerEnvironmentAtoms<R, E>(
           ),
         ),
     }),
+    setCodexCreditProtection: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:set-codex-credit-protection",
+      tag: WS_METHODS.setCodexCreditProtection,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) => JSON.stringify([environmentId, input.sourceId]),
+      },
+    }),
     refreshHttpQuota: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:refresh-http-quota",
       tag: WS_METHODS.refreshHttpQuota,

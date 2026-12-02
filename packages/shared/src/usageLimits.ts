@@ -326,6 +326,29 @@ export function groupHttpQuotaWindows(windows: ReadonlyArray<ServerProviderUsage
   return [...groups];
 }
 
+export function collectCodexCreditPolicies(
+  presentations: Parameters<typeof collectLimitAccounts>[0],
+) {
+  return [...presentations].flatMap(([environmentId, presentation]) =>
+    (presentation.serverConfig?.usageLimitSources ?? []).flatMap((source) =>
+      source.codexCreditPolicy === undefined
+        ? []
+        : [
+            {
+              environmentId,
+              id: source.id,
+              key: `${environmentId}:${source.id}`,
+              label:
+                presentations.size > 1
+                  ? `${presentation.entry.target.label} · ${source.label}`
+                  : source.label,
+              policy: source.codexCreditPolicy,
+            },
+          ],
+    ),
+  );
+}
+
 export function collectHttpQuotaSources(presentations: Parameters<typeof collectLimitAccounts>[0]) {
   return [...presentations].flatMap(([environmentId, presentation]) =>
     (presentation.serverConfig?.usageLimitSources ?? []).flatMap((source) =>

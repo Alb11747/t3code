@@ -4,6 +4,7 @@ import { IsoDateTime, NonNegativeInt, ThreadId } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 import {
+  CodexCreditPolicy,
   RouterAccountAlias,
   ServerProviderUsageLimits,
   UsageLimitSourceAccount,
@@ -352,6 +353,7 @@ export const ThreadAccountUsage = Schema.Struct({
     Schema.Struct({
       sourceId: UsageLimitSourceId,
       label: Schema.String,
+      codexCreditPolicy: Schema.optional(CodexCreditPolicy),
       error: Schema.optional(Schema.String),
       accounts: Schema.Array(AccountUsageSummary),
       /** Fork: an HTTP quota source's readings, which it keeps apart from `accounts`. */

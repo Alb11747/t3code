@@ -65,6 +65,7 @@ export type ProviderAdapterV2RuntimeWorkspace = typeof ProviderAdapterV2RuntimeW
 
 export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   planUsageOnly: Schema.optional(Schema.Boolean),
+  allowCodexCredits: Schema.optional(Schema.Boolean),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   cwd: Schema.NullOr(Schema.String),
@@ -650,7 +651,11 @@ export interface ProviderAdapterV2TurnInput {
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapterV2RuntimePolicy;
   readonly recheckCodexUsage?: (model: ModelSelection) => Effect.Effect<
-    | { readonly kind: "allow"; readonly planUsageOnly: boolean }
+    | {
+        readonly kind: "allow";
+        readonly planUsageOnly: boolean;
+        readonly allowCodexCredits?: boolean;
+      }
     | {
         readonly kind: "hold";
         readonly nextCheckAt: string;

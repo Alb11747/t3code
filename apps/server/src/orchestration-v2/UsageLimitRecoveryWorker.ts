@@ -3,6 +3,7 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
 import * as DueHint from "../scheduling/DueHint.ts";
@@ -185,6 +186,7 @@ const makeSweep = Effect.gen(function* () {
         const reading = yield* usage.check({
           modelSelection: thread.modelSelection,
           accountChoice: thread.accountChoice,
+          allowCodexCredits: thread.allowCodexCredits || thread.codexFunding === "allow-credits",
           planUsageOnly:
             thread.codex === true
               ? usesCodexPlanQuota({
@@ -286,6 +288,18 @@ export const layerCodexHoldWake = Layer.effectDiscard(
         .wakeCodexHolds(threadId)
         .pipe(Effect.catch((cause) => Effect.logWarning("Could not wake held Codex runs", cause)));
     yield* forkParked(Stream.runForEach(usage.codexChanges ?? Stream.never, () => wake()));
+    const refresh = usage.refreshCodexCreditPolicies;
+    if (refresh !== undefined) {
+      yield* forkParked(
+        outbox.hasCodexQuotaHolds.pipe(
+          Effect.flatMap((held) => (held ? refresh : Effect.void)),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not refresh Codex quota policy", cause),
+          ),
+          Effect.repeat(Schedule.spaced("45 seconds")),
+        ),
+      );
+    }
     yield* forkParked(
       settings.streamChanges.pipe(
         Stream.map(({ codexPaused, codexPlanUsageOnly }) => `${codexPaused}:${codexPlanUsageOnly}`),

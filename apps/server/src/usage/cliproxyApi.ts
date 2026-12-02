@@ -1,4 +1,6 @@
 import {
+  CodexCreditPolicy,
+  IsoDateTime,
   ProviderDriverKind,
   UsageLimitSourceError,
   type PacedWindow,
@@ -159,6 +161,7 @@ const movesHeldOnPinChange = (version: string | undefined) => {
 };
 
 const Control = Schema.Struct({
+  codex_credits: Schema.optional(CodexCreditPolicy),
   idle_compaction: Schema.optional(Schema.Boolean),
   usage_override: Schema.optional(Schema.Boolean),
   keep_warm_releases: Schema.optional(
@@ -272,6 +275,18 @@ export type RouterListing = (typeof Control.Type)["accounts"];
 
 // Fork: quota-router 0.22 previews the account its next pick for a session would use.
 const NextPick = Schema.Struct({
+  codex_quota: Schema.optional(
+    Schema.Struct({
+      protected: Schema.Boolean,
+      state: Schema.Literals(["unknown", "available", "limited"]),
+      account: Schema.optional(Schema.String),
+      reset_at: Schema.optional(IsoDateTime),
+      expected_at: Schema.optional(IsoDateTime),
+      expires_at: Schema.optional(IsoDateTime),
+      hold_for_expectation: Schema.Boolean,
+      revision: Schema.String,
+    }),
+  ),
   account: Schema.optional(Schema.NullOr(Schema.String)),
   basis: Schema.optional(Schema.String),
   reset_at: Schema.optional(Schema.NullOr(Schema.String)),
@@ -1218,6 +1233,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
     input: {
       readonly provider: RouterProvider;
       readonly session?: string;
+      readonly account?: string;
       readonly model?: string;
       readonly kind?: "compaction";
       readonly keepWarm?: boolean;
@@ -1225,6 +1241,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
   ) {
     const query = new URLSearchParams({ provider: input.provider });
     if (input.session) query.set("session", input.session);
+    if (input.account) query.set("account", input.account);
     if (input.model) query.set("model", input.model);
     if (input.kind) query.set("kind", input.kind);
     if (input.keepWarm) query.set("keep_warm", "1");
@@ -1241,6 +1258,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
       : null;
     return {
       account: pick.value.account ?? null,
+      ...(pick.value.codex_quota === undefined ? {} : { codexQuota: pick.value.codex_quota }),
       owner: pick.value.owner ?? null,
       resetsAt,
       basis: pick.value.basis ?? null,
@@ -1272,6 +1290,40 @@ export const makeCliproxyApi = Effect.gen(function* () {
           promptCacheTtlMs: evidence.ttl_ms,
           promptCacheExpiresAt: DateTime.formatIso(expiresAt),
         };
+  });
+
+  const codexCreditPolicy = Effect.fn("CliproxyApi.codexCreditPolicy")(function* (
+    config: CliproxyHub,
+    change?: {
+      readonly method: "PUT" | "DELETE";
+      readonly body: {
+        readonly enabled?: boolean;
+        readonly expected_reset?: {
+          readonly account?: string;
+          readonly window: "5h" | "7d";
+          readonly expected_at?: string;
+          readonly date?: string;
+          readonly timezone?: string;
+          readonly source?: string;
+        };
+      };
+    },
+  ) {
+    return yield* management(
+      config,
+      "control/codex-credits",
+      change?.body,
+      change === undefined ? {} : { method: change.method },
+    ).pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(CodexCreditPolicy)),
+      Effect.mapError((error) =>
+        Schema.is(UsageLimitSourceError)(error)
+          ? error
+          : new UsageLimitSourceError({
+              detail: "The router returned an invalid Codex credit policy.",
+            }),
+      ),
+    );
   });
 
   const control = Effect.fn("CliproxyApi.control")(function* (config: CliproxyHub) {
@@ -1449,6 +1501,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
     restoreKeepWarm,
     nextPickReset,
     nextPick,
+    codexCreditPolicy,
     cacheExpiry,
     control,
     pin,

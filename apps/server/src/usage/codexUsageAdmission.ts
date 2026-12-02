@@ -26,7 +26,11 @@ export function codexUsageAdmission(input: {
   readonly legacyPlanOnly?: boolean | undefined;
   readonly quota:
     | { readonly status: "unknown" | "available" }
-    | { readonly status: "limited"; readonly resetAt: string | null };
+    | {
+        readonly status: "limited";
+        readonly resetAt: string | null;
+        readonly expectedResetAt?: string;
+      };
   readonly priorQuotaHold?: boolean | undefined;
 }):
   | { readonly kind: "allow" }
@@ -37,12 +41,21 @@ export function codexUsageAdmission(input: {
       readonly nextCheckAt: string;
     } {
   const iso = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
+  const quota = input.quota.status === "limited" ? input.quota : null;
+  const expectedAt = quota?.expectedResetAt;
+  const expectedMs = expectedAt === undefined ? NaN : Date.parse(expectedAt);
+  const expectedExpiry = expectedMs + 24 * HOUR_MS;
+  const holdExpected =
+    expectedAt !== undefined && input.now >= expectedMs - 2 * HOUR_MS && input.now < expectedExpiry;
+  const holdReset = holdExpected
+    ? { resetAt: expectedAt, expectedResetAt: expectedAt, reportedResetAt: quota?.resetAt ?? null }
+    : { resetAt: quota?.resetAt ?? null };
   if (input.paused)
     return {
       kind: "hold",
       hold: {
         reason: "paused",
-        resetAt: input.quota.status === "limited" ? input.quota.resetAt : null,
+        ...holdReset,
         ...(input.quota.status === "limited" ? { quotaLimited: true } : {}),
       },
       nextCheckAt: "9999-12-31T00:00:00.000Z",
@@ -53,15 +66,22 @@ export function codexUsageAdmission(input: {
   const reported = resetAt === null ? NaN : Date.parse(resetAt);
   const normalResetNear = reported > input.now && reported - input.now < HOUR_MS;
   const wait = input.wait ?? (input.legacyPlanOnly ? "until-reset" : "default");
-  if (wait === "return-error" || (wait === "default" && !normalResetNear && !input.priorQuotaHold))
+  if (
+    wait === "return-error" ||
+    (wait === "default" && !holdExpected && !normalResetNear && !input.priorQuotaHold)
+  )
     return { kind: "limit", resetAt };
 
-  const nextCheckAt = Math.min(input.now + RECHECK_MS, reported > input.now ? reported : Infinity);
+  const nextCheckAt = Math.min(
+    input.now + RECHECK_MS,
+    reported > input.now ? reported : Infinity,
+    holdExpected ? expectedExpiry : Infinity,
+  );
   return {
     kind: "hold",
     hold: {
       reason: "usage-limit",
-      resetAt,
+      ...holdReset,
     },
     nextCheckAt: iso(nextCheckAt),
   };

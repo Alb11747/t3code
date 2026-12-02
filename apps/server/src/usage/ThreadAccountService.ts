@@ -1371,6 +1371,9 @@ export const make = Effect.gen(function* () {
             return {
               sourceId: source.id,
               label: source.label,
+              ...(input.detail && source.codexCreditPolicy
+                ? { codexCreditPolicy: source.codexCreditPolicy }
+                : {}),
               ...(source.error ? { error: source.error } : {}),
               accounts: accounts.map((account): AccountUsageSummary => ({
                 driver: account.driver,

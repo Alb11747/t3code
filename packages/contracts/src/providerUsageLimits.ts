@@ -153,6 +153,25 @@ export const HttpQuotaResponse = Schema.Struct({
   accounts: Schema.Array(HttpQuotaAccount),
 });
 
+export const CodexExpectedReset = Schema.Struct({
+  account: Schema.optional(TrimmedNonEmptyString),
+  window: Schema.Literals(["5h", "7d"]),
+  expected_at: IsoDateTime,
+  date: Schema.optional(TrimmedNonEmptyString),
+  timezone: Schema.optional(TrimmedNonEmptyString),
+  source: TrimmedNonEmptyString,
+});
+export const CodexCreditPolicy = Schema.Struct({
+  enabled: Schema.Boolean,
+  expected_resets: Schema.Array(CodexExpectedReset),
+  revision: TrimmedNonEmptyString,
+});
+export type CodexCreditPolicy = typeof CodexCreditPolicy.Type;
+export const CodexCreditProtectionInput = Schema.Struct({
+  sourceId: UsageLimitSourceId,
+  enabled: Schema.Boolean,
+});
+
 export const UsageLimitSourceSnapshot = Schema.Struct({
   id: UsageLimitSourceId,
   kind: Schema.Literals(["cliproxy", "http"]),
@@ -163,6 +182,7 @@ export const UsageLimitSourceSnapshot = Schema.Struct({
   endpoint: Schema.optional(TrimmedNonEmptyString),
   checkedAt: IsoDateTime,
   accounts: ForwardCompatibleArray(UsageLimitSourceAccount),
+  codexCreditPolicy: Schema.optional(CodexCreditPolicy),
   quotaAccounts: Schema.optional(ForwardCompatibleArray(HttpQuotaAccount)),
   /** Hub provider names of enabled accounts that T3 Code cannot read. */
   unreadProviders: Schema.optional(Schema.Array(TrimmedNonEmptyString)),

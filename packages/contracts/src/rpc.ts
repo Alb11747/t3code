@@ -439,6 +439,8 @@ import {
   ResourceTelemetrySnapshot,
 } from "./resourceTelemetry.ts";
 import {
+  CodexCreditPolicy,
+  CodexCreditProtectionInput,
   HttpQuotaRefreshInput,
   HttpQuotaRefreshResult,
   UsageLimitSourceError,
@@ -566,6 +568,7 @@ export const WS_METHODS = {
   providerMcpSignInComplete: "provider.mcpSignIn.complete",
   providerAuthStart: "provider.auth.start",
   refreshHttpQuota: "provider.refreshHttpQuota",
+  setCodexCreditProtection: "provider.setCodexCreditProtection",
   providerConsumeResetCredit: "provider.consumeResetCredit",
   claudeKeepWarmAction: "provider.claude.keepWarmAction",
   threadAccountState: "provider.threadAccount.state",
@@ -889,6 +892,12 @@ const WsServerUpdateProviderRpc = Rpc.make(WS_METHODS.serverUpdateProvider, {
 });
 
 const ProviderSetupRpcError = Schema.Union([ProviderSetupError, EnvironmentAuthorizationError]);
+
+const WsSetCodexCreditProtectionRpc = Rpc.make(WS_METHODS.setCodexCreditProtection, {
+  payload: CodexCreditProtectionInput,
+  success: CodexCreditPolicy,
+  error: Schema.Union([UsageLimitSourceError, EnvironmentAuthorizationError]),
+});
 
 const WsRefreshHttpQuotaRpc = Rpc.make(WS_METHODS.refreshHttpQuota, {
   payload: HttpQuotaRefreshInput,
@@ -2716,6 +2725,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerUpdateProviderRpc,
   WsProviderConsumeResetCreditRpc,
   WsRefreshHttpQuotaRpc,
+  WsSetCodexCreditProtectionRpc,
   WsClaudeKeepWarmActionRpc,
   WsProviderResolveUsageResetSnoozeRpc,
   WsThreadAccountStateRpc,

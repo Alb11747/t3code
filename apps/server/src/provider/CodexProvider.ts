@@ -133,24 +133,35 @@ export function codexCustomEndpoint(config: unknown): string | undefined {
     : undefined;
 }
 
-export function codexPlanOnlyConfig(config: Readonly<Record<string, unknown>>) {
+export type CodexRequestFunding = "plan-only" | "allow-credits";
+
+export function codexFundingConfig(
+  config: Readonly<Record<string, unknown>>,
+  funding: CodexRequestFunding,
+) {
   if (codexCustomEndpoint(config) === undefined) return undefined;
+  const header = funding === "plan-only" ? "X-T3-Plan-Only" : "X-T3-Allow-Credits";
   const selected = config.model_provider;
   if (typeof selected === "string" && selected !== "openai") {
-    return { [`model_providers.${selected}.http_headers.X-T3-Plan-Only`]: "1" };
+    return { [`model_providers.${selected}.http_headers.${header}`]: "1" };
   }
   // Codex reserves its built-in provider ID; represent the custom base URL under a session override.
   if (typeof config.openai_base_url !== "string") return undefined;
+  const name = `t3-${funding}-openai`;
   return {
-    model_provider: "t3-plan-only-openai",
-    "model_providers.t3-plan-only-openai": {
+    model_provider: name,
+    [`model_providers.${name}`]: {
       name: "OpenAI",
       base_url: config.openai_base_url,
       wire_api: "responses",
       requires_openai_auth: true,
-      http_headers: { "X-T3-Plan-Only": "1" },
+      http_headers: { [header]: "1" },
     },
   };
+}
+
+export function codexPlanOnlyConfig(config: Readonly<Record<string, unknown>>) {
+  return codexFundingConfig(config, "plan-only");
 }
 
 // A stored login does not mean this provider's traffic spends that login's quota.

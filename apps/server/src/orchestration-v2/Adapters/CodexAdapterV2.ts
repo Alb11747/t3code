@@ -36,7 +36,8 @@ import { classifyCodexManagedError } from "../../provider/CodexManagedErrors.ts"
 import {
   buildCodexInitializeParams,
   codexAppServerEnvironment,
-  codexPlanOnlyConfig,
+  codexFundingConfig,
+  type CodexRequestFunding,
   codexDefaultReasoningEffortOverride,
   resolveCodexAppServerArgs,
 } from "../../provider/CodexProvider.ts";
@@ -2538,6 +2539,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 },
               }),
             );
+        const requestedFunding = (
+          policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy | undefined,
+        ): CodexRequestFunding | null =>
+          policy?.planUsageOnly ? "plan-only" : policy?.allowCodexCredits ? "allow-credits" : null;
         // The effective workspace config sets both thread-local MCP servers and proxy funding.
         const readThreadConfig = (
           cwd: string | null | undefined,
@@ -2552,10 +2557,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ),
             Effect.map(({ config }) => ({
               stdioMcpServers: codexStdioMcpServerNames(config.mcp_servers),
-              planOnlyConfig: policy?.planUsageOnly ? codexPlanOnlyConfig(config) : undefined,
+              planOnlyConfig: (() => {
+                const funding = requestedFunding(policy);
+                return funding === null ? undefined : codexFundingConfig(config, funding);
+              })(),
             })),
             Effect.catch((cause) =>
-              policy?.planUsageOnly
+              requestedFunding(policy) !== null
                 ? Effect.fail(cause)
                 : Effect.logDebug("Codex config read failed.").pipe(
                     Effect.as({ stdioMcpServers: [], planOnlyConfig: undefined }),
@@ -2563,12 +2571,25 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ),
             withAppServerDeadline("config/read"),
           );
-        const loadedPlanOnly = new Map<string, boolean>();
-        const hasPlanOnly = (config: unknown) =>
-          config != null &&
-          typeof config === "object" &&
-          (Reflect.get(config, "model_provider") === "t3-plan-only-openai" ||
-            Object.keys(config).some((key) => key.endsWith(".http_headers.X-T3-Plan-Only")));
+        const loadedFunding = new Map<string, CodexRequestFunding | null>();
+        const fundingFromConfig = (config: unknown): CodexRequestFunding | null => {
+          if (config == null || typeof config !== "object") return null;
+          const provider = Reflect.get(config, "model_provider");
+          const keys = Object.keys(config);
+          if (
+            provider === "t3-plan-only-openai" ||
+            keys.some((key) => key.endsWith(".http_headers.X-T3-Plan-Only"))
+          ) {
+            return "plan-only";
+          }
+          if (
+            provider === "t3-allow-credits-openai" ||
+            keys.some((key) => key.endsWith(".http_headers.X-T3-Allow-Credits"))
+          ) {
+            return "allow-credits";
+          }
+          return null;
+        };
         const now = yield* DateTime.now;
         const session = providerSession({
           providerSessionId: input.providerSessionId,
@@ -6603,7 +6624,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         yield* client.handleServerNotification("thread/closed", (payload) =>
           Effect.gen(function* () {
             mcpSessionByNativeThread.delete(payload.threadId);
-            loadedPlanOnly.delete(payload.threadId);
+            loadedFunding.delete(payload.threadId);
             const closing = threadClosings.get(payload.threadId);
             threadClosings.delete(payload.threadId);
             pinnedStdioMcpServers.delete(payload.threadId);
@@ -7747,7 +7768,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           const retryable = codexFailureRetryable({
             errorInfo: input.failureErrorInfo ?? notified,
             notified,
-            usageLimitResetAt: codexUsageLimitResetAt(yield* Ref.get(rateLimitSnapshot)),
+            usageLimitResetAt: failureResetAt(failure, yield* Ref.get(rateLimitSnapshot), {
+              failedAt: now,
+              zone: codexZone,
+            }),
             nowMs: DateTime.toEpochMillis(now),
           });
           if (
@@ -7908,7 +7932,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               ? input
               : {
                   ...input,
-                  runtimePolicy: { ...input.runtimePolicy, planUsageOnly: quota.planUsageOnly },
+                  runtimePolicy: {
+                    ...input.runtimePolicy,
+                    planUsageOnly: quota.planUsageOnly,
+                    allowCodexCredits: quota.allowCodexCredits ?? false,
+                  },
                 };
           const turnInput =
             appliedServiceTier === undefined
@@ -8807,11 +8835,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             if (
               context.subagent === null &&
               failure?.class === "usage_limit" &&
-              failure.resetAt == null &&
               !classifyCodexManagedError(failure.code)?.usageLimit &&
               // Only accounts advertising native usage support this read.
               nativeUsageAdvertised &&
-              codexUsageLimitResetAt(yield* Ref.get(rateLimitSnapshot)) === null
+              failureResetAt(failure, yield* Ref.get(rateLimitSnapshot), {
+                failedAt: terminal.completedAt,
+                zone: codexZone,
+              }) === null
             ) {
               // Read before choosing a reset-less retry, without blocking response routing.
               yield* readUsageLimitReset.pipe(
@@ -9001,9 +9031,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           params: Record<string, unknown>,
           mcpSessionId: string | undefined,
         ) {
-          const previousPlanOnly = loadedPlanOnly.get(threadId);
-          const planOnly = hasPlanOnly(params.config);
-          if (previousPlanOnly !== undefined && previousPlanOnly !== planOnly) {
+          const previousFunding = loadedFunding.get(threadId);
+          const funding = fundingFromConfig(params.config);
+          if (previousFunding !== undefined && previousFunding !== funding) {
             // A loaded Codex thread ignores resume overrides. Wait for its runtime to
             // close before proceeding so neither direction of the toggle uses old headers.
             const closing = yield* unsubscribeNativeThread(threadId, true);
@@ -9063,7 +9093,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             Effect.tap(() =>
               Effect.sync(() => {
                 pinStdioMcpServers(threadId, stdioMcpServers);
-                loadedPlanOnly.set(threadId, planOnly);
+                loadedFunding.set(threadId, funding);
                 if (!mcpSessionByNativeThread.has(threadId)) {
                   mcpSessionByNativeThread.set(threadId, mcpSessionId);
                 }
@@ -9091,7 +9121,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               }
               mcpSessionByNativeThread.delete(nativeThreadId);
               pinnedStdioMcpServers.delete(nativeThreadId);
-              if (status === "notLoaded") loadedPlanOnly.delete(nativeThreadId);
+              if (status === "notLoaded") loadedFunding.delete(nativeThreadId);
               yield* Deferred.succeed(closing, undefined);
             }
             return closing;
@@ -9105,12 +9135,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           const threadId = yield* getNativeThreadId(turnInput.providerThread);
           const mcpSession = yield* readMcpSession(turnInput.threadId);
           const models = adapterOptions.models === undefined ? [] : yield* adapterOptions.models;
+          const funding = requestedFunding(turnInput.runtimePolicy);
+          const previous = loadedFunding.get(threadId) ?? null;
           const config = yield* client
             .request("config/read", { cwd: turnInput.runtimePolicy.cwd, includeLayers: false })
             .pipe(
               Effect.map((response) => response.config),
               Effect.catch((cause) =>
-                turnInput.runtimePolicy.planUsageOnly && loadedPlanOnly.get(threadId) !== true
+                funding !== previous && (funding !== null || previous === "allow-credits")
                   ? Effect.fail(cause)
                   : Effect.logDebug("Codex config read failed.").pipe(Effect.as(undefined)),
               ),
@@ -9121,12 +9153,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             config === undefined ? undefined : codexStdioMcpServerNames(config.mcp_servers);
           const pinned = pinnedStdioMcpServers.get(threadId);
           const planConfig =
-            turnInput.runtimePolicy.planUsageOnly && config !== undefined
-              ? codexPlanOnlyConfig(config)
+            funding !== null && config !== undefined
+              ? codexFundingConfig(config, funding)
               : undefined;
           const planChanged =
-            (!turnInput.runtimePolicy.planUsageOnly || config !== undefined) &&
-            (planConfig !== undefined) !== (loadedPlanOnly.get(threadId) === true);
+            (funding === null || config !== undefined) &&
+            (planConfig === undefined ? null : funding) !== previous;
           if (
             planChanged ||
             (stdioMcpServers !== undefined &&
@@ -9461,7 +9493,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           const [mcpSession, { stdioMcpServers, planOnlyConfig }] = yield* Effect.all([
             readMcpSession(providerThread.appThreadId),
             readThreadConfig(
-              runtimePolicy?.planUsageOnly ? runtimePolicy.cwd : undefined,
+              requestedFunding(runtimePolicy) === null ? undefined : runtimePolicy?.cwd,
               runtimePolicy,
             ),
           ]);
@@ -9725,7 +9757,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     Effect.tap((response) =>
                       Effect.sync(() => {
                         pinStdioMcpServers(response.thread.id, stdioMcpServers);
-                        loadedPlanOnly.set(response.thread.id, hasPlanOnly(params.config));
+                        loadedFunding.set(response.thread.id, fundingFromConfig(params.config));
                         mcpSessionByNativeThread.set(
                           response.thread.id,
                           mcpSession?.providerSessionId,
@@ -9851,6 +9883,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           compactThread: Effect.fn("CodexAdapterV2.compactThread")(
             function* (turnInput) {
               const threadId = yield* getNativeThreadId(turnInput.providerThread);
+              const previousFunding = loadedFunding.get(threadId);
+              const funding = requestedFunding(turnInput.runtimePolicy);
+              if (
+                previousFunding !== funding &&
+                (previousFunding === "allow-credits" || funding === "allow-credits")
+              ) {
+                yield* nativeTurnStartParams(turnInput, []);
+              }
               yield* submitNativeTurn(
                 turnInput,
                 "thread/compact/start",
@@ -10080,7 +10120,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 yield* client.request("thread/archive", { threadId: nativeThreadId });
                 mcpSessionByNativeThread.delete(nativeThreadId);
                 pinnedStdioMcpServers.delete(nativeThreadId);
-                loadedPlanOnly.delete(nativeThreadId);
+                loadedFunding.delete(nativeThreadId);
               } else {
                 const closing = yield* unsubscribeNativeThread(nativeThreadId);
                 if (unloadInput.awaitClosed === true) yield* Deferred.await(closing);
@@ -11031,7 +11071,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ),
               );
               mcpSessionByNativeThread.set(response.thread.id, mcpSession?.providerSessionId);
-              loadedPlanOnly.set(response.thread.id, hasPlanOnly(params.config));
+              loadedFunding.set(response.thread.id, fundingFromConfig(params.config));
               pinStdioMcpServers(response.thread.id, stdioMcpServers);
               let forkedThread = response.thread;
               if (boundary.rollbackTurnCount > 0) {

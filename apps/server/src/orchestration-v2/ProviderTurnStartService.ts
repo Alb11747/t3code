@@ -468,12 +468,15 @@ export const layer: Layer.Layer<
           defaultPlanOnly: preferences.codexPlanUsageOnly,
           creditGrant: input.allowCredits,
         });
+        const allowCodexCredits =
+          input.allowCredits === true || input.thread.codexFunding === "allow-credits";
         const reading = preferences.codexPaused
           ? { status: "unknown" as const }
           : yield* threadUsage.check({
               modelSelection: input.modelSelection,
               accountChoice: input.thread.accountChoice,
               planUsageOnly,
+              allowCodexCredits,
               retainCodexExhaustion: planUsageOnly,
               nativeSession: input.nativeSession,
               refresh: input.refresh,
@@ -482,15 +485,29 @@ export const layer: Layer.Layer<
           input.prior?.reason === "usage-limit" || input.prior?.quotaLimited === true;
         return {
           planUsageOnly,
+          allowCodexCredits,
           admission: codexUsageAdmission({
             now: DateTime.toEpochMillis(yield* DateTime.now),
             paused: preferences.codexPaused || (yield* settings.getSettings).codexPaused,
             wait: input.thread.codexQuotaWait,
             legacyPlanOnly: input.thread.codexFunding === undefined && input.thread.planUsageOnly,
-            priorQuotaHold,
+            priorQuotaHold: priorQuotaHold && input.prior?.expectedResetAt === undefined,
             quota:
-              reading.status === "unknown" && priorQuotaHold && planUsageOnly
-                ? { status: "limited", resetAt: input.prior?.resetAt ?? null }
+              reading.status === "unknown" &&
+              priorQuotaHold &&
+              (planUsageOnly || (input.prior?.expectedResetAt !== undefined && !allowCodexCredits))
+                ? {
+                    status: "limited",
+                    resetAt:
+                      input.prior?.expectedResetAt === undefined
+                        ? (input.prior?.resetAt ?? null)
+                        : (input.prior.reportedResetAt ?? null),
+                    ...(input.prior?.expectedResetAt === undefined
+                      ? {}
+                      : {
+                          expectedResetAt: input.prior.expectedResetAt,
+                        }),
+                  }
                 : reading,
           }),
         };
@@ -1211,7 +1228,7 @@ export const layer: Layer.Layer<
         const prior = run.codexUsageHold;
         const now = yield* DateTime.now;
         const nowMs = DateTime.toEpochMillis(now);
-        const { planUsageOnly, admission } = yield* checkCodexUsage({
+        const { planUsageOnly, allowCodexCredits, admission } = yield* checkCodexUsage({
           thread: projection.thread,
           modelSelection: run.modelSelection,
           allowCredits: run.allowCodexCredits,
@@ -1222,7 +1239,7 @@ export const layer: Layer.Layer<
             (prior.resetAt === null || Date.parse(prior.resetAt) <= nowMs),
           prior,
         });
-        resolvedRuntimePolicy = { ...resolvedRuntimePolicy, planUsageOnly };
+        resolvedRuntimePolicy = { ...resolvedRuntimePolicy, planUsageOnly, allowCodexCredits };
         if (admission.kind === "hold") {
           const codexWakeRevision = input.codexWakeRevision ?? 0;
           const delay: CodexAdmissionDelay = {
@@ -1233,6 +1250,8 @@ export const layer: Layer.Layer<
           if (
             prior?.reason === admission.hold.reason &&
             prior.resetAt === admission.hold.resetAt &&
+            prior.expectedResetAt === admission.hold.expectedResetAt &&
+            prior.reportedResetAt === admission.hold.reportedResetAt &&
             prior.quotaLimited === admission.hold.quotaLimited
           )
             return delay;
@@ -3275,7 +3294,7 @@ export const layer: Layer.Layer<
               recheckCodexUsage: Effect.fnUntraced(
                 function* (modelSelection: OrchestrationV2Run["modelSelection"]) {
                   const current = yield* projectionStore.getThreadRecords(threadId, []);
-                  const { admission, planUsageOnly } = yield* checkCodexUsage({
+                  const { admission, planUsageOnly, allowCodexCredits } = yield* checkCodexUsage({
                     thread: current.thread,
                     modelSelection,
                     allowCredits: runningRun.allowCodexCredits,
@@ -3283,7 +3302,7 @@ export const layer: Layer.Layer<
                   });
                   switch (admission.kind) {
                     case "allow":
-                      return { kind: "allow", planUsageOnly } as const;
+                      return { kind: "allow", planUsageOnly, allowCodexCredits } as const;
                     case "hold":
                       return {
                         kind: "hold",
@@ -3299,6 +3318,7 @@ export const layer: Layer.Layer<
                     Effect.as({
                       kind: "allow",
                       planUsageOnly: resolvedRuntimePolicy.planUsageOnly === true,
+                      allowCodexCredits: resolvedRuntimePolicy.allowCodexCredits === true,
                     } as const),
                   ),
                 ),

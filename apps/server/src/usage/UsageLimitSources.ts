@@ -78,6 +78,11 @@ export class UsageLimitSources extends Context.Service<
     readonly current: Effect.Effect<ReadonlyArray<UsageLimitSourceSnapshot>>;
     readonly streamChanges: Stream.Stream<ReadonlyArray<UsageLimitSourceSnapshot>>;
     readonly refresh: Effect.Effect<void>;
+    readonly refreshCodexCreditPolicies?: Effect.Effect<void>;
+    readonly updateCodexCreditPolicy?: (
+      sourceId: UsageLimitSourceId,
+      change: NonNullable<Parameters<CliproxyApi["codexCreditPolicy"]>[1]>,
+    ) => ReturnType<CliproxyApi["codexCreditPolicy"]>;
     readonly refreshHttpQuota: (
       input: HttpQuotaRefreshInput,
     ) => Effect.Effect<typeof HttpQuotaRefreshResult.Type, UsageLimitSourceError>;
@@ -242,12 +247,19 @@ export const make = Effect.gen(function* () {
   };
   // A failed or slow read keeps the last listing; a hub never read (or without a router) computes
   // aliases. Bounded like other control reads, since every account read of the refresh waits on it.
+  const codexCreditPolicies = new Map<
+    UsageLimitSourceId,
+    UsageLimitSourceSnapshot["codexCreditPolicy"]
+  >();
   const listingOf = (sourceId: UsageLimitSourceId, hub: CliproxyHub) =>
     api.control(hub).pipe(
       Effect.timeout(LISTING_TIMEOUT),
       Effect.option,
       Effect.map((control) => {
-        if (Option.isSome(control)) observe(sourceId, control.value.accounts);
+        if (Option.isSome(control)) {
+          observe(sourceId, control.value.accounts);
+          codexCreditPolicies.set(sourceId, control.value.codex_credits);
+        }
         return routerNames.get(sourceId)?.listing;
       }),
     );
@@ -357,7 +369,9 @@ export const make = Effect.gen(function* () {
       ],
       { concurrency: 3 },
     );
+    const codexCreditPolicy = codexCreditPolicies.get(id);
     const extras = {
+      ...(codexCreditPolicy === undefined ? {} : { codexCreditPolicy }),
       ...(modelAliases === undefined ? {} : { modelAliases }),
       ...(quota?.accounts.length
         ? {
@@ -568,6 +582,60 @@ export const make = Effect.gen(function* () {
     return { url: config.url, managementKey };
   });
 
+  const refreshCodexCreditPolicies = Effect.fn("UsageLimitSources.refreshCodexCreditPolicies")(
+    function* () {
+      const current = yield* Ref.get(stateRef);
+      const snapshots = yield* Effect.forEach(
+        current,
+        (source) =>
+          Effect.gen(function* () {
+            if (source.codexCreditPolicy === undefined) return source;
+            const config = yield* hub(source.id);
+            if (config === null) return source;
+            const result = yield* api
+              .codexCreditPolicy(config)
+              .pipe(Effect.timeout(LISTING_TIMEOUT), Effect.option);
+            if (
+              Option.isNone(result) ||
+              result.value.revision === source.codexCreditPolicy.revision
+            ) {
+              return source;
+            }
+            codexCreditPolicies.set(source.id, result.value);
+            return { ...source, codexCreditPolicy: result.value };
+          }),
+        { concurrency: 3 },
+      );
+      yield* publish(snapshots);
+    },
+    refreshLock.withPermits(1),
+  );
+
+  const updateCodexCreditPolicy = Effect.fn("UsageLimitSources.updateCodexCreditPolicy")(
+    function* (
+      sourceId: UsageLimitSourceId,
+      change: NonNullable<Parameters<CliproxyApi["codexCreditPolicy"]>[1]>,
+    ) {
+      const config = yield* hub(sourceId);
+      if (config === null)
+        return yield* new UsageLimitSourceError({ detail: "The selected hub is unavailable." });
+      const codexCreditPolicy = yield* api.codexCreditPolicy(config, change);
+      codexCreditPolicies.set(sourceId, codexCreditPolicy);
+      yield* publish(
+        (yield* Ref.get(stateRef)).map((source) =>
+          source.id === sourceId ? { ...source, codexCreditPolicy } : source,
+        ),
+      );
+      return codexCreditPolicy;
+    },
+    refreshLock.withPermits(1),
+    Effect.mapError((error) =>
+      Schema.is(UsageLimitSourceError)(error)
+        ? error
+        : new UsageLimitSourceError({ detail: "Could not update the Codex credit policy." }),
+    ),
+  );
+
   const control = Effect.fn("UsageLimitSources.control")(function* (
     sourceId: UsageLimitSourceId,
     config: CliproxyHub,
@@ -674,6 +742,8 @@ export const make = Effect.gen(function* () {
     margin: api.margin,
     subscriptionEnd: api.subscriptionEnd,
     refresh,
+    refreshCodexCreditPolicies: refreshCodexCreditPolicies(),
+    updateCodexCreditPolicy,
     get streamChanges() {
       return Stream.unwrap(
         Effect.gen(function* () {

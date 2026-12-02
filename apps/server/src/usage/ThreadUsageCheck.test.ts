@@ -193,3 +193,94 @@ it.effect.each([
     }).pipe(Effect.provide(layer));
   }),
 );
+
+it.effect("uses scoped router quota for an expected reset and its early release", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(NOW);
+    const instanceId = ProviderInstanceId.make("codex");
+    const endpoint = "https://proxy.example";
+    const provider = {
+      instanceId,
+      driver: "codex",
+      auth: { status: "authenticated", type: "customEndpoint", endpoint },
+    } as unknown as ServerProvider;
+    const account = "account-0000000000000001";
+    let exhausted = true;
+    const hub = {
+      id: "hub",
+      label: "Fixture",
+      kind: "cliproxy",
+      origin: endpoint,
+      checkedAt: CHECKED,
+      codexCreditPolicy: {
+        enabled: true,
+        revision: "fixture",
+        expected_resets: [{ window: "7d", expected_at: RESET, source: "fixture" }],
+      },
+      accounts: [
+        {
+          id: "C",
+          driver: "codex",
+          routerAlias: account,
+          usageLimits: {
+            checkedAt: CHECKED,
+            windows: [window("secondary", 100)],
+            usageCredits: { hasCredits: true, unlimited: false },
+          },
+        },
+      ],
+    } as unknown as UsageLimitSourceSnapshot;
+    const layer = ThreadUsage.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.mock(ProviderRegistry.ProviderRegistry)({
+            getProviders: Effect.succeed([provider]),
+            streamChanges: Stream.never,
+          }),
+          Layer.mock(UsageLimitSources.UsageLimitSources)({
+            current: Effect.succeed([hub]),
+            refresh: Effect.void,
+            streamChanges: Stream.never,
+            hub: () => Effect.succeed({ url: endpoint, managementKey: "fixture" }),
+            routerAlias: () => Effect.succeed((value) => value),
+            nextPick: () =>
+              Effect.sync(() => ({
+                account,
+                owner: null,
+                current: null,
+                kind: null,
+                basis: null,
+                resetsAt: RESET,
+                switchBelowContextTokens: null,
+                codexQuota: {
+                  account,
+                  protected: true,
+                  state: exhausted ? "limited" : "available",
+                  reset_at: RESET,
+                  expected_at: RESET,
+                  hold_for_expectation: exhausted,
+                  revision: exhausted ? "exhausted" : "refilled",
+                },
+              })),
+          }),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const usage = yield* ThreadUsage.ThreadUsageCheck;
+      const modelSelection = { instanceId, model: "gpt-5" };
+      expect(yield* usage.check({ modelSelection })).toEqual({
+        status: "limited",
+        resetAt: RESET,
+        expectedResetAt: RESET,
+      });
+      expect(yield* usage.check({ modelSelection, allowCodexCredits: true })).toEqual({
+        status: "available",
+      });
+      exhausted = false;
+      expect(yield* usage.check({ modelSelection, refresh: true })).toEqual({
+        status: "available",
+      });
+    }).pipe(Effect.provide(layer));
+  }),
+);

@@ -280,6 +280,7 @@ export interface EffectOutboxV2Shape {
   readonly awaitAvailable: Effect.Effect<void>;
   readonly notifyAvailable: (count?: number) => Effect.Effect<void>;
   readonly wakeCodexHolds: (threadId?: ThreadId) => Effect.Effect<void, EffectOutboxError>;
+  readonly hasCodexQuotaHolds: Effect.Effect<boolean, EffectOutboxError>;
   readonly codexWakeRevision: Effect.Effect<number>;
   /** Persist rows only. Notify workers after the surrounding transaction commits. */
   readonly enqueue: (
@@ -515,6 +516,18 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
     let codexWakeRevision = 0;
     const service: EffectOutboxV2Shape = {
       codexWakeRevision: Effect.sync(() => codexWakeRevision),
+      hasCodexQuotaHolds: sql<{ readonly present: number }>`
+        SELECT 1 AS present
+        FROM orchestration_v2_effect_outbox
+        WHERE effect_type = 'provider-turn.admit' AND status = 'pending'
+          AND available_at < '9999-12-31T00:00:00.000Z'
+        LIMIT 1
+      `.pipe(
+        Effect.map((rows) => rows.length > 0),
+        Effect.mapError(
+          (cause) => new EffectOutboxError({ operation: "check-codex-holds", cause }),
+        ),
+      ),
       wakeCodexHolds: Effect.fn("EffectOutbox.wakeCodexHolds")(
         function* (threadId) {
           codexWakeRevision += 1;

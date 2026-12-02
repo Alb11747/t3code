@@ -6,6 +6,7 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
+  collectCodexCreditPolicies,
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
@@ -34,6 +35,7 @@ import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScroll
 import { Defs, Path, Pattern, Rect, Svg } from "react-native-svg";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
@@ -45,6 +47,42 @@ import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import { refillLabel, ResetCredits, resetLabels, WindowRow } from "./UsageLimitsSection";
 import { usageProviderKind, useProviderColors } from "./usageProviders";
 import { routesThreads, UsageRouting } from "./UsageRouting";
+
+type CodexCreditSource = ReturnType<typeof collectCodexCreditPolicies>[number];
+
+function CodexCreditProtection({ source }: { readonly source: CodexCreditSource }) {
+  const command = serverEnvironment.setCodexCreditProtection;
+  const allowed = useAtomValue(command.permissionAtom(source.environmentId));
+  const update = useAtomCommand(command);
+  const [busy, setBusy] = useState(false);
+  const gt = useGT();
+  const label = gt("Codex plan usage only by default");
+  const change = async (enabled: boolean) => {
+    setBusy(true);
+    try {
+      await update({
+        environmentId: source.environmentId,
+        input: { sourceId: source.id, enabled },
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <View className="gap-3 rounded-[24px] bg-grouped-card p-4">
+      <Text className="text-base font-t3-medium text-foreground">{source.label}</Text>
+      <View className="flex-row items-center justify-between gap-3">
+        <Text className="shrink text-sm text-foreground">{label}</Text>
+        <ThemedSwitch
+          accessibilityLabel={label}
+          disabled={!allowed || busy}
+          value={source.policy.enabled}
+          onValueChange={(enabled) => void change(enabled)}
+        />
+      </View>
+    </View>
+  );
+}
 
 type HttpQuotaSource = ReturnType<typeof collectHttpQuotaSources>[number];
 type HttpQuotaAccount = NonNullable<HttpQuotaSource["quotaAccounts"]>[number];
@@ -543,6 +581,7 @@ export function UsageLimitsSection({
       : new Map([...presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
   const pools = collectLimitPools(collectLimitAccounts(selected), now);
   const quotaSources = collectHttpQuotaSources(selected);
+  const codexCreditSources = collectCodexCreditPolicies(selected);
   const m = useMessages();
   const notices = collectLimitNotices(selected, m);
   const externalLinks = collectExternalUsageLinks(selected, m);
@@ -554,13 +593,17 @@ export function UsageLimitsSection({
       notices.length === 0 &&
       failedLabels.length === 0 &&
       externalLinks.length === 0 &&
-      quotaSources.length === 0 ? (
+      quotaSources.length === 0 &&
+      codexCreditSources.length === 0 ? (
         <Text className="py-12 text-center text-base text-foreground-muted">
           {selected.size === 0
             ? gt`Select an environment to see limits.`
             : gt`No provider on the selected environments reports subscription limits.`}
         </Text>
       ) : null}
+      {codexCreditSources.map((source) => (
+        <CodexCreditProtection key={source.key} source={source} />
+      ))}
       {quotaSources.map((source) => (
         <View key={source.key} className="gap-3 rounded-[24px] bg-grouped-card p-4">
           <Text className="text-base font-t3-medium text-foreground">{source.label}</Text>

@@ -4,6 +4,7 @@ import { ProviderDriverKind } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import {
   CHATGPT_USAGE_URL,
+  collectCodexCreditPolicies,
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
@@ -42,6 +43,7 @@ import { QuotaReadAt } from "./QuotaReadAt";
 import { providerClients } from "../settings/providerDriverMeta";
 import { RedactedSensitiveText } from "../settings/RedactedSensitiveText";
 import { Button } from "../ui/button";
+import { Switch } from "../ui/switch";
 import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -63,6 +65,42 @@ import {
   resetCreditChoices,
   poolCapacityNote,
 } from "@t3tools/shared/usageLimitsCopy";
+
+type CodexCreditSource = ReturnType<typeof collectCodexCreditPolicies>[number];
+
+function CodexCreditProtection({ source }: { readonly source: CodexCreditSource }) {
+  const command = serverEnvironment.setCodexCreditProtection;
+  const allowed = useAtomValue(command.permissionAtom(source.environmentId));
+  const update = useAtomCommand(command);
+  const [busy, setBusy] = useState(false);
+  const gt = useGT();
+  const label = gt("Codex plan usage only by default");
+  const change = async (enabled: boolean) => {
+    setBusy(true);
+    try {
+      await update({
+        environmentId: source.environmentId,
+        input: { sourceId: source.id, enabled },
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="space-y-3 rounded-xl border p-4">
+      <h2 className="text-sm font-medium">{source.label}</h2>
+      <div className="flex items-center justify-between gap-3">
+        <span className="text-sm">{label}</span>
+        <Switch
+          aria-label={label}
+          checked={source.policy.enabled}
+          disabled={!allowed || busy}
+          onCheckedChange={(enabled) => void change(enabled)}
+        />
+      </div>
+    </section>
+  );
+}
 
 type HttpQuotaSource = ReturnType<typeof collectHttpQuotaSources>[number];
 type HttpQuotaAccount = NonNullable<HttpQuotaSource["quotaAccounts"]>[number];
@@ -786,6 +824,7 @@ export function UsageLimitsPooled({
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
   const quotaSources = collectHttpQuotaSources(presentations);
+  const codexCreditSources = collectCodexCreditPolicies(presentations);
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
   return (
@@ -793,7 +832,8 @@ export function UsageLimitsPooled({
       {pools.length === 0 &&
       notices.length === 0 &&
       externalLinks.length === 0 &&
-      quotaSources.length === 0 ? (
+      quotaSources.length === 0 &&
+      codexCreditSources.length === 0 ? (
         <p className="text-sm text-muted-foreground">
           <T>No provider on the selected environments reports subscription limits.</T>
         </p>
@@ -818,6 +858,9 @@ export function UsageLimitsPooled({
           ) : null
         }
       </Popover>
+      {codexCreditSources.map((source) => (
+        <CodexCreditProtection key={source.key} source={source} />
+      ))}
       {quotaSources.map((source) => (
         <section key={source.key} className="space-y-3 rounded-xl border p-4">
           <h2 className="text-sm font-medium">{source.label}</h2>

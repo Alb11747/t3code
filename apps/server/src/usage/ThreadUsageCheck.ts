@@ -20,15 +20,21 @@ import { accountResetAtMs } from "./usageResetSnooze.ts";
 
 type UsageVerdict =
   | { readonly status: "unknown" | "available" }
-  | { readonly status: "limited"; readonly resetAt: string | null };
+  | {
+      readonly status: "limited";
+      readonly resetAt: string | null;
+      readonly expectedResetAt?: string;
+    };
 
 export class ThreadUsageCheck extends Context.Reference<{
   readonly changes: Stream.Stream<void>;
   readonly codexChanges?: Stream.Stream<void>;
+  readonly refreshCodexCreditPolicies?: Effect.Effect<void>;
   readonly check: (input: {
     readonly modelSelection: ModelSelection;
     readonly accountChoice?: ThreadAccountChoice | null | undefined;
     readonly planUsageOnly?: boolean | undefined;
+    readonly allowCodexCredits?: boolean | undefined;
     readonly nativeSession?: string | undefined;
     readonly after?: number | undefined;
     readonly refresh?: boolean | undefined;
@@ -136,11 +142,12 @@ export const layer = Layer.effect(
       sources.streamChanges.pipe(
         Stream.map((items) =>
           JSON.stringify(
-            items.flatMap((hub) =>
-              hub.accounts
+            items.flatMap((hub) => [
+              hub.codexCreditPolicy?.revision,
+              ...hub.accounts
                 .filter((account) => account.driver === "codex")
                 .map((account) => [hub.id, account.id, codexWindows(account.usageLimits)]),
-            ),
+            ]),
           ),
         ),
         Stream.changes,
@@ -149,6 +156,11 @@ export const layer = Layer.effect(
     return {
       changes,
       codexChanges,
+      ...(sources.refreshCodexCreditPolicies === undefined
+        ? {}
+        : {
+            refreshCodexCreditPolicies: sources.refreshCodexCreditPolicies,
+          }),
       check: Effect.fn("ThreadUsageCheck.check")(function* (input) {
         const { instanceId, model } = input.modelSelection;
         const getProvider = providers.getProviders.pipe(
@@ -179,6 +191,17 @@ export const layer = Layer.effect(
           ).pipe(Effect.timeoutOption("8 seconds"));
           if (refreshed._tag === "None") return { status: "unknown" } as const;
         }
+        const hubs = hubBacked ? yield* getHubs : [];
+        const choice = threadAccountChoiceFor(input.accountChoice, instanceId);
+        const routerProtected =
+          provider.driver === "codex" &&
+          !input.allowCodexCredits &&
+          hubs.some(
+            (hub) =>
+              (choice === undefined || choice === null || hub.id === choice.sourceId) &&
+              hub.codexCreditPolicy?.enabled === true,
+          );
+        const planOnly = input.planUsageOnly === true || routerProtected;
         const now = yield* Clock.currentTimeMillis;
         const after = input.refresh ? startedAt : (input.after ?? 0);
         const read = (limits: ServerProviderUsageLimits | undefined) =>
@@ -188,12 +211,11 @@ export const layer = Layer.effect(
             limits,
             now,
             after,
-            input.planUsageOnly === true,
-            provider.driver === "codex" && input.retainCodexExhaustion === true,
+            planOnly,
+            provider.driver === "codex" &&
+              (input.retainCodexExhaustion === true || routerProtected),
           );
         if (!hubBacked) return read((yield* getProvider)?.usageLimits);
-        const hubs = yield* getHubs;
-        const choice = threadAccountChoiceFor(input.accountChoice, instanceId);
         const routes = hubRoutes(hubs, provider.driver, model);
         let bindingUnknown = false;
         const selected = (yield* Effect.forEach(
@@ -250,6 +272,53 @@ export const layer = Layer.effect(
                 );
           }),
         )).flat();
+        if (provider.driver === "codex" && planOnly && !input.allowCodexCredits) {
+          const possible = hubs.filter(
+            (hub) => hub.codexCreditPolicy !== undefined && (!choice || hub.id === choice.sourceId),
+          );
+          const source = possible.length === 1 ? possible[0] : undefined;
+          if (
+            source !== undefined &&
+            (input.refresh || (source.codexCreditPolicy?.expected_resets.length ?? 0) > 0)
+          ) {
+            const config = yield* sources.hub(source.id);
+            if (config !== null) {
+              const rename = yield* sources.routerAlias(source.id);
+              const pick = yield* sources
+                .nextPick(config, {
+                  provider: "codex",
+                  model,
+                  ...(choice ? { account: rename(choice.account) } : {}),
+                  ...(input.nativeSession === undefined ? {} : { session: input.nativeSession }),
+                })
+                .pipe(
+                  Effect.timeoutOption("3 seconds"),
+                  Effect.map((value) => (value._tag === "Some" ? value.value : null)),
+                );
+              const quota = pick?.codexQuota;
+              const expectedResetAt = quota?.hold_for_expectation ? quota.expected_at : undefined;
+              if (quota?.state === "limited") {
+                return {
+                  status: "limited",
+                  resetAt: quota.reset_at ?? null,
+                  ...(expectedResetAt === undefined ? {} : { expectedResetAt }),
+                } as const;
+              }
+              if (
+                input.refresh &&
+                quota?.state === "available" &&
+                quota.account &&
+                selected.some(
+                  (account) =>
+                    account.routerAlias !== undefined &&
+                    rename(account.routerAlias) === quota.account,
+                )
+              ) {
+                return { status: "available" } as const;
+              }
+            }
+          }
+        }
         if (bindingUnknown && input.nativeSession !== undefined) {
           return { status: "unknown" } as const;
         }

@@ -25,10 +25,25 @@ import {
   applyPreferredCodexDefaultModel,
   checkCodexProviderStatus,
   codexCustomEndpoint,
+  codexFundingConfig,
   codexRoutesSpendNativeQuota,
   makeCodexSkillsProbe,
   mapCodexModelCapabilities,
 } from "./CodexProvider.ts";
+
+it("puts explicit credit permission on a custom Codex route only", () => {
+  assert.deepStrictEqual(
+    codexFundingConfig(
+      {
+        model_provider: "proxy",
+        model_providers: { proxy: { base_url: "https://proxy.example.test/v1" } },
+      },
+      "allow-credits",
+    ),
+    { "model_providers.proxy.http_headers.X-T3-Allow-Credits": "1" },
+  );
+  assert.strictEqual(codexFundingConfig({ model_provider: "openai" }, "allow-credits"), undefined);
+});
 
 function makeFakeCodexAppServers() {
   const helpers: Array<{

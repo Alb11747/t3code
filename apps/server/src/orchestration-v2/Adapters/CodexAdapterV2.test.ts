@@ -11609,6 +11609,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       expectedClass: "usage_limit",
     },
     {
+      name: "router-429-without-rate-limit-headers",
+      code: "usageLimitExceeded",
+      message: "You’ve hit your usage limit. Try again at May 19th, 2099 12:03 PM.",
+      notification: false,
+      expectedClass: "usage_limit",
+    },
+    {
       name: "newer-reset-during-read",
       code: "usageLimitExceeded",
       notification: false,
@@ -12219,6 +12226,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         assert.equal(terminal?.status, "failed");
         if (terminal?.status !== "failed") return;
         assert.equal(terminal.failure.class, scenario.expectedClass);
+        if (scenario.name === "router-429-without-rate-limit-headers") {
+          assert.equal(terminal.failure.code, "usageLimitExceeded");
+          assert.match(terminal.failure.resetAt ?? "", /^2099-05-19T/);
+          assert.notInclude(methods, "account/rateLimits/read");
+        }
         assert.notInclude(terminal.failure.message, "dummy-sensitive");
         assert.equal(terminal.threadDisposition, "reusable");
         if (scenario.name === "deferred-reset" || scenario.name === "first-request-reset")
