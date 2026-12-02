@@ -12,8 +12,10 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -27,6 +29,19 @@ import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 
 const decodeUpsertInput = Schema.decodeUnknownEffect(ScheduledTaskUpsertInput);
+
+// Drive the poll directly so the test can assert behavior at an exact virtual time.
+const captureSchedulePoll = (poll: Ref.Ref<Effect.Effect<void>>) =>
+  Layer.mock(Scheduler.Scheduler)({
+    register: (name, work) =>
+      name !== "scheduled-tasks"
+        ? Effect.void
+        : Effect.context<Effect.Services<typeof work>>().pipe(
+            Effect.flatMap((context) =>
+              Ref.set(poll, work.pipe(Effect.provideContext(context), Effect.orDie)),
+            ),
+          ),
+  });
 
 it.effect("recalculates zone edits, preserves omitted zones and clears explicit null", () =>
   Effect.gen(function* () {
@@ -315,17 +330,7 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
       NodeCrypto.layer,
       ManagedPolicy.layerTest(),
       Layer.mock(ProviderRegistry.ProviderRegistry)({}),
-      // Capture the poll pass so the test drives each due interval directly.
-      Layer.mock(Scheduler.Scheduler)({
-        register: (name, work) =>
-          name !== "scheduled-tasks"
-            ? Effect.void
-            : Effect.context<Effect.Services<typeof work>>().pipe(
-                Effect.flatMap((context) =>
-                  Ref.set(runDueWork, work.pipe(Effect.provideContext(context), Effect.ignore)),
-                ),
-              ),
-      }),
+      captureSchedulePoll(runDueWork),
       Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
         namedProjectsRoot: "/projects",
@@ -387,6 +392,7 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
           title: "Check progress",
           prompt: "Check progress",
           enabled: true,
+          delivery: "queue",
           schedule: { type: "interval", everyMs: 60_000 },
           projectId: "project-busy-thread",
           threadId: "thread:busy",
@@ -473,6 +479,7 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
           title: "Check once",
           prompt: "Check once",
           enabled: true,
+          delivery: "queue",
           schedule: { type: "once", runAt: "2026-07-01T09:07:00.000Z" },
           projectId: "project-busy-thread",
           threadId: "thread:busy",
@@ -486,6 +493,132 @@ it.effect("keeps one queued occurrence of a recurring task while its bound threa
       yield* TestClock.adjust("61 seconds");
       yield* Effect.flatten(Ref.get(runDueWork));
       expect(yield* queuedOccurrencesOf(once.id)).toBe(2);
+    }).pipe(Effect.provide(ScheduledTaskService.layer.pipe(Layer.provide(layerDependencies))));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("skips overdue Auto intervals after a held occurrence settles", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-07-01T09:00:00.000Z"));
+    const runDueWork = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+    const tick = Effect.flatten(Ref.get(runDueWork));
+    const held = yield* Deferred.make<void>();
+    const settled = yield* Deferred.make<OrchestrationV2Run>();
+    const occurrences = yield* Ref.make<
+      ReadonlyArray<{ run: OrchestrationV2Run; message: OrchestrationV2ConversationMessage }>
+    >([]);
+    const layerDependencies = Layer.mergeAll(
+      NodeCrypto.layer,
+      ManagedPolicy.layerTest(),
+      captureSchedulePoll(runDueWork),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+      Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+        namedProjectsRoot: "/projects",
+        isScratchProject: () => Effect.succeed(false),
+      }),
+      Layer.mock(ThreadManagementService.ThreadManagementService)({
+        getThreadShell: () =>
+          Effect.succeed({ projectId: "project-auto", deletedAt: null, archivedAt: null } as never),
+        sendToThread: (input) =>
+          Effect.gen(function* () {
+            expect(input.mode).toBe("auto");
+            const run = {
+              id: RunId.make("run:" + input.messageId),
+              status: "queued",
+              queueHeld: true,
+              userMessageId: input.messageId,
+            } as OrchestrationV2Run;
+            const message = {
+              id: input.messageId,
+              runId: run.id,
+              scheduledTaskId: input.scheduledTaskId,
+            } as OrchestrationV2ConversationMessage;
+            yield* Ref.update(occurrences, (current) => [...current, { run, message }]);
+            return {
+              delivery: "queued",
+              run,
+              message,
+            } as ThreadManagementService.ThreadManagementSendResult;
+          }),
+        getThreadRecords: () =>
+          Ref.get(occurrences).pipe(
+            Effect.map((current) => ({ runs: current.map(({ run }) => run) }) as never),
+          ),
+        getProjectThreadRecords: (_thread, _fields, filter) =>
+          Ref.get(occurrences).pipe(
+            Effect.map(
+              (current) =>
+                ({
+                  messages: current
+                    .map(({ message }) => message)
+                    .filter((message) => filter?.messageIds?.includes(message.id)),
+                }) as never,
+            ),
+          ),
+        waitForThread: ({ runId }) =>
+          Effect.gen(function* () {
+            yield* Deferred.succeed(held, undefined);
+            const run = yield* Deferred.await(settled);
+            if (run.id !== runId) return yield* Effect.never;
+            return { run } as never;
+          }),
+      }),
+      Layer.mock(SecretRequests.SecretRequests)({}),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert(
+        yield* decodeUpsertInput({
+          id: "scheduled-task:held-auto",
+          title: "Check progress",
+          prompt: "Check progress",
+          enabled: true,
+          delivery: "auto",
+          schedule: { type: "interval", everyMs: 60_000 },
+          projectId: "project-auto",
+          threadId: "thread:auto",
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        }),
+      );
+
+      yield* TestClock.adjust("1 minute");
+      yield* tick;
+      yield* Deferred.await(held);
+      const [first] = yield* Ref.get(occurrences);
+      expect(first?.run.queueHeld).toBe(true);
+      for (let interval = 0; interval < 3; interval++) {
+        yield* TestClock.adjust("1 minute");
+        yield* tick;
+      }
+      expect(yield* Ref.get(occurrences)).toHaveLength(1);
+      expect((yield* service.list()).tasks[0]?.lastRunStatus).toBe("running");
+
+      const completed: OrchestrationV2Run = {
+        ...first!.run,
+        status: "completed",
+        queueHeld: false,
+      };
+      yield* Ref.set(occurrences, [{ run: completed, message: first!.message }]);
+      yield* Deferred.succeed(settled, completed);
+      const outcome = yield* service.subscribeList().pipe(
+        Stream.flatMap(({ tasks }) => Stream.fromIterable(tasks)),
+        Stream.filter((row) => row.id === task.id && row.lastRunStatus === "succeeded"),
+        Stream.runHead,
+      );
+
+      yield* tick;
+      expect(yield* Ref.get(occurrences)).toHaveLength(1);
+      expect(Option.getOrThrow(outcome).nextRunAt).toBe("2026-07-01T09:05:00.000Z");
+      yield* TestClock.adjust("59 seconds");
+      yield* tick;
+      expect(yield* Ref.get(occurrences)).toHaveLength(1);
+      yield* TestClock.adjust("1 second");
+      yield* tick;
+      expect(yield* Ref.get(occurrences)).toHaveLength(2);
     }).pipe(Effect.provide(ScheduledTaskService.layer.pipe(Layer.provide(layerDependencies))));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

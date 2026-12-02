@@ -1054,10 +1054,28 @@ export const layerWithOutbox = Layer.effect(
       const changed = yield* sql.withTransaction(
         Effect.gen(function* () {
           if (awaitsOutcome) {
+            const [row] = yield* getRows(taskId);
+            if (row?.last_run_at !== startedAtIso || row.last_run_status !== "running") {
+              return false;
+            }
+            let nextRunAtIso = row.next_run_at;
+            const now = yield* localNow;
+            // No interval was eligible while this Auto occurrence was running.
+            if (
+              row.enabled === 1 &&
+              nextRunAtIso !== null &&
+              Date.parse(nextRunAtIso) <= DateTime.toEpochMillis(now)
+            ) {
+              const schedule = yield* decodeScheduleJson(row.schedule_json);
+              if (schedule.type === "interval") {
+                nextRunAtIso = nextRunAt({ enabled: true, schedule }, now);
+              }
+            }
             const updated = yield* sql`
               UPDATE scheduled_tasks
               SET last_run_status = ${error === "" ? "succeeded" : "failed"},
                   last_run_error = ${error || null},
+                  next_run_at = ${nextRunAtIso},
                   run_count = run_count + 1
               WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
                 AND last_run_status = 'running'
