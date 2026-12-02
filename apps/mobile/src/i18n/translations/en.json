@@ -12914,7 +12914,7 @@
   "45620c368c340876": "Could not resume Codex",
   "b4f727ba6f6803f5": "Use credits for this run",
   "2255d8f83c53873c": "Could not use credits",
-  "60be05e9aff0292a": "Expected reset {date} ({timezone}) · {account} · {window}",
   "0867d8e744abe668": "All Codex accounts",
-  "7dfce259a8dfdc40": "Block paid Codex credits on this hub by default"
+  "7dfce259a8dfdc40": "Block paid Codex credits on this hub by default",
+  "76aa4a353f5b5b19": "Expected reset {date} ({timezone}) · {window}"
 }

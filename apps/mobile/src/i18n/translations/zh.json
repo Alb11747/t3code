@@ -12002,7 +12002,7 @@
   "45620c368c340876": "无法恢复 Codex",
   "b4f727ba6f6803f5": "为此次运行使用点数",
   "2255d8f83c53873c": "无法使用点数",
-  "60be05e9aff0292a": "预计重置时间为 {date}（{timezone}）· {account} · {window}",
   "0867d8e744abe668": "所有 Codex 账户",
-  "7dfce259a8dfdc40": "默认阻止此中心使用 Codex 付费额度"
+  "7dfce259a8dfdc40": "默认阻止此中心使用 Codex 付费额度",
+  "76aa4a353f5b5b19": "预计重置时间为 {date}（{timezone}） · {window}"
 }

@@ -21233,7 +21233,7 @@
   "a82391fb6097d383": "恢复前暂停新的 Codex 运行。已发送的请求可以继续完成。",
   "a8eeacfd2f0dde0e": "Codex 订阅 付费点数",
   "8cda06b6262a3119": "Codex 暂停 恢复 额度",
-  "60be05e9aff0292a": "预计重置时间为 {date}（{timezone}）· {account} · {window}",
   "0867d8e744abe668": "所有 Codex 账户",
-  "7dfce259a8dfdc40": "默认阻止此中心使用 Codex 付费额度"
+  "7dfce259a8dfdc40": "默认阻止此中心使用 Codex 付费额度",
+  "76aa4a353f5b5b19": "预计重置时间为 {date}（{timezone}） · {window}"
 }

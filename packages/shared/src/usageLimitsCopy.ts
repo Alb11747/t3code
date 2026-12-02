@@ -29,17 +29,18 @@ export function formatCodexExpectedReset(
 ) {
   const calendarDate = reset.date === undefined ? NaN : Date.parse(reset.date);
   const isCalendarDate = Number.isFinite(calendarDate);
-  const date = new Intl.DateTimeFormat(locale, {
-    dateStyle: "medium",
-    ...(isCalendarDate ? {} : { timeStyle: "short" }),
-    timeZone: "UTC",
-  }).format(isCalendarDate ? calendarDate : Date.parse(reset.expected_at));
+  const formatter = new Intl.DateTimeFormat(
+    locale,
+    isCalendarDate
+      ? { dateStyle: "medium", timeZone: "UTC" }
+      : { dateStyle: "medium", timeStyle: "short" },
+  );
+  const date = formatter.format(isCalendarDate ? calendarDate : Date.parse(reset.expected_at));
   return resolve(
-    msg("Expected reset {date} ({timezone}) · {account} · {window}", {
+    msg("Expected reset {date} ({timezone}) · {window}", {
       date,
-      timezone: isCalendarDate ? (reset.timezone ?? "UTC") : "UTC",
-      account: reset.account ?? resolve(msg("All Codex accounts")),
-      window: reset.window,
+      timezone: isCalendarDate ? (reset.timezone ?? "UTC") : formatter.resolvedOptions().timeZone,
+      window: resolve(reset.window === "5h" ? msg("5-hour window") : msg("Weekly window")),
     }),
   );
 }

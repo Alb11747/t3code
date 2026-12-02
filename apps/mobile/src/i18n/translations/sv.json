@@ -12994,7 +12994,7 @@
   "45620c368c340876": "Det gick inte att återuppta Codex",
   "b4f727ba6f6803f5": "Använd krediter för den här körningen",
   "2255d8f83c53873c": "Det gick inte att använda krediter",
-  "60be05e9aff0292a": "Förväntad återställning {date} ({timezone}) · {account} · {window}",
   "0867d8e744abe668": "Alla Codex-konton",
-  "7dfce259a8dfdc40": "Blockera betalda Codex-krediter på den här hubben som standard"
+  "7dfce259a8dfdc40": "Blockera betalda Codex-krediter på den här hubben som standard",
+  "76aa4a353f5b5b19": "Förväntad återställning {date} ({timezone}) · {window}"
 }

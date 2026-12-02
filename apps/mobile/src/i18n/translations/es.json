@@ -13129,7 +13129,9 @@
   "45620c368c340876": "No se pudo reanudar Codex",
   "b4f727ba6f6803f5": "Usar créditos en esta ejecución",
   "2255d8f83c53873c": "No se pudieron usar los créditos",
-  "60be05e9aff0292a": "Reinicio previsto {date} ({timezone}) · {account} · {window}",
   "0867d8e744abe668": "Todas las cuentas de Codex",
-  "7dfce259a8dfdc40": "Bloquear por defecto el uso de créditos de pago de Codex en este hub"
+  "7dfce259a8dfdc40": "Bloquear por defecto el uso de créditos de pago de Codex en este hub",
+  "f8a9ced202b79202": "Ocultar etiqueta de la cuenta",
+  "e4b6c8eab1e48ee2": "Mostrar etiqueta de la cuenta",
+  "76aa4a353f5b5b19": "Reinicio previsto {date} ({timezone}) · {window}"
 }

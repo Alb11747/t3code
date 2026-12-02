@@ -22774,7 +22774,7 @@
   "a82391fb6097d383": "Suspende novas execuções do Codex até você retomar. Solicitações já enviadas podem ser concluídas.",
   "a8eeacfd2f0dde0e": "Assinatura do Codex créditos pagos",
   "8cda06b6262a3119": "Codex pausar retomar cota",
-  "60be05e9aff0292a": "Redefinição prevista em {date} ({timezone}) · {account} · {window}",
   "0867d8e744abe668": "Todas as contas do Codex",
-  "7dfce259a8dfdc40": "Bloquear por padrão os créditos pagos do Codex neste hub"
+  "7dfce259a8dfdc40": "Bloquear por padrão os créditos pagos do Codex neste hub",
+  "76aa4a353f5b5b19": "Redefinição prevista em {date} ({timezone}) · {window}"
 }

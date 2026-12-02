@@ -24403,7 +24403,7 @@
   "a82391fb6097d383": "Wstrzymaj nowe uruchomienia Codex do czasu wznowienia. Wysłane żądania mogą się zakończyć.",
   "a8eeacfd2f0dde0e": "Subskrypcja Codex płatne kredyty",
   "8cda06b6262a3119": "Codex wstrzymaj wznów limit",
-  "60be05e9aff0292a": "Przewidywany reset {date} ({timezone}) · {account} · {window}",
   "0867d8e744abe668": "Wszystkie konta Codex",
-  "7dfce259a8dfdc40": "Domyślnie blokuj płatne kredyty Codex w tym hubie"
+  "7dfce259a8dfdc40": "Domyślnie blokuj płatne kredyty Codex w tym hubie",
+  "76aa4a353f5b5b19": "Przewidywany reset {date} ({timezone}) · {window}"
 }

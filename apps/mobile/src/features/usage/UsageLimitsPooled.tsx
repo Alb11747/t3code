@@ -84,14 +84,49 @@ function CodexCreditProtection({ source }: { readonly source: CodexCreditSource 
         />
       </View>
       {source.policy.expected_resets.map((reset) => (
-        <Text
-          key={`${reset.account ?? ""}:${reset.window}`}
-          className="text-sm text-foreground-muted"
-        >
-          {formatCodexExpectedReset(reset, locale, m)}
-        </Text>
+        <View key={`${reset.account ?? ""}:${reset.window}`}>
+          <Text className="text-sm text-foreground-muted">
+            {formatCodexExpectedReset(reset, locale, m)}
+          </Text>
+          {reset.account === undefined ? (
+            <Text className="text-sm text-foreground-muted">{gt("All Codex accounts")}</Text>
+          ) : (
+            <RedactedAccountLabel value={reset.account} />
+          )}
+        </View>
       ))}
     </View>
+  );
+}
+
+function RedactedAccountLabel({
+  value,
+  email = false,
+}: {
+  readonly value: string;
+  readonly email?: boolean;
+}) {
+  const [revealed, setRevealed] = useState(false);
+  const gt = useGT();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={
+        email
+          ? revealed
+            ? gt("Hide account email")
+            : gt("Reveal account email")
+          : revealed
+            ? gt("Hide account label")
+            : gt("Reveal account label")
+      }
+      onPress={() => setRevealed((value) => !value)}
+      className="min-h-[44px] justify-center"
+    >
+      <Text className="text-sm text-foreground-muted">
+        {revealed ? value : email || value.includes("@") ? "••••••@••••••" : "••••••"}
+      </Text>
+    </Pressable>
   );
 }
 
@@ -788,7 +823,6 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const window = pool?.members.find((member) => member.account.key === accountKey)?.window;
   const evenPace = window ? paceRemainingPercent(window, now) : null;
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
-  const [revealed, setRevealed] = useState(false);
   const gt = useGT();
   const m = useMessages();
   return (
@@ -813,18 +847,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                     account.driver}
                 </Text>
               </View>
-              {account.email ? (
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={revealed ? gt`Hide account email` : gt`Reveal account email`}
-                  onPress={() => setRevealed((value) => !value)}
-                  className="min-h-[44px] justify-center"
-                >
-                  <Text className="text-sm text-foreground-muted">
-                    {revealed ? account.email : "••••••@••••••"}
-                  </Text>
-                </Pressable>
-              ) : null}
+              {account.email ? <RedactedAccountLabel value={account.email} email /> : null}
               {account.plan ? (
                 <Text selectable className="text-sm text-foreground-muted">
                   {account.plan}

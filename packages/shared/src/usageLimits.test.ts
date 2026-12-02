@@ -29,7 +29,7 @@ import {
   usesChatGptSharing,
   resolveNewThreadModelSelection,
 } from "./usageLimits.ts";
-import { collectLimitNotices } from "./usageLimitsCopy.ts";
+import { collectLimitNotices, formatCodexExpectedReset } from "./usageLimitsCopy.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
 
@@ -2449,5 +2449,32 @@ describe("ChatGPT sharing presentation", () => {
         auth: { status: "unauthenticated", subscriptionSharing: true },
       }),
     ).toBe(false);
+  });
+});
+
+describe("expected Codex reset copy", () => {
+  it("shows the viewer's local time for an exact reset and translates its window label", () => {
+    const expected_at = "2026-12-09T02:00:00.000Z";
+    const local = new Intl.DateTimeFormat("en-US", { dateStyle: "medium", timeStyle: "short" });
+    expect(
+      formatCodexExpectedReset({ expected_at, window: "5h", source: "fixture" }, "en-US"),
+    ).toBe(
+      `Expected reset ${local.format(Date.parse(expected_at))} (${local.resolvedOptions().timeZone}) · 5-hour window`,
+    );
+  });
+
+  it("keeps a dated reset on the announced calendar day and timezone", () => {
+    expect(
+      formatCodexExpectedReset(
+        {
+          expected_at: "2026-12-09T07:59:59.000Z",
+          date: "2026-12-08",
+          timezone: "America/Los_Angeles",
+          window: "7d",
+          source: "fixture",
+        },
+        "en-US",
+      ),
+    ).toBe("Expected reset Dec 8, 2026 (America/Los_Angeles) · Weekly window");
   });
 });

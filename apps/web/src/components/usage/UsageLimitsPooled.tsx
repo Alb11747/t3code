@@ -102,9 +102,23 @@ function CodexCreditProtection({ source }: { readonly source: CodexCreditSource 
         />
       </div>
       {source.policy.expected_resets.map((reset) => (
-        <p key={`${reset.account ?? ""}:${reset.window}`} className="text-sm text-muted-foreground">
-          {formatCodexExpectedReset(reset, locale, m)}
-        </p>
+        <div
+          key={`${reset.account ?? ""}:${reset.window}`}
+          className="flex flex-wrap items-baseline gap-x-2 text-sm text-muted-foreground"
+        >
+          <span>{formatCodexExpectedReset(reset, locale, m)}</span>
+          {reset.account === undefined ? (
+            <span>{gt("All Codex accounts")}</span>
+          ) : (
+            <RedactedSensitiveText
+              value={reset.account}
+              ariaLabel={gt("Toggle account label visibility")}
+              revealTooltip={gt("Click to reveal account")}
+              hideTooltip={gt("Click to hide account")}
+              className="max-w-full truncate"
+            />
+          )}
+        </div>
       ))}
     </section>
   );
