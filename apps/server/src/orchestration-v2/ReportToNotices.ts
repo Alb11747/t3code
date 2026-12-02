@@ -28,13 +28,16 @@ import { forkParked } from "../serverActivation.ts";
 import { canDeliverReportTo } from "./DispatchModeLimit.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
-import { recordReportToDeliveryFailure } from "./ReportToDeliveryFailure.ts";
+import {
+  REPORT_TO_DELIVERY_FAILURE_ITEM_PREFIX,
+  REPORT_TO_NOTICE_MESSAGE_PREFIX,
+  recordReportToDeliveryFailure,
+} from "./ReportToDeliveryFailure.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 /** Results longer than this are left for the owner to read, as delegated results are. */
 const RESULT_INLINE_BYTES = 16 * 1024;
 const ACTIVE_RUN_STATUSES = ["queued", "preparing", "starting", "running", "waiting"] as const;
-const REPORTABLE_RUN_STATUSES = ["completed", "failed", "interrupted"] as const;
 
 function isReportableRun(run: OrchestrationV2Run) {
   return (
@@ -51,7 +54,9 @@ export type ReportToNoticeKind = "finished" | "failed" | "request" | "hold";
 function reportToNoticeIds(childThreadId: ThreadId, key: string) {
   return {
     commandId: CommandId.make(`server:report-to:${encodeURIComponent(childThreadId)}:${key}`),
-    messageId: MessageId.make(`message:report-to:${encodeURIComponent(childThreadId)}:${key}`),
+    messageId: MessageId.make(
+      `${REPORT_TO_NOTICE_MESSAGE_PREFIX}${encodeURIComponent(childThreadId)}:${key}`,
+    ),
   };
 }
 
@@ -402,19 +407,53 @@ const make = Effect.gen(function* () {
     function* () {
       const threads = yield* projections.getReportingThreads();
       for (const thread of threads) {
-        const perTurn = thread.reportTo?.on === "turn" && thread.reportTo.boundAt !== undefined;
-        const { runs, runtimeRequests } = yield* projections.getThreadRecords(
-          thread.id,
-          ["runs", "runtimeRequests"],
-          {
-            ...(perTurn
-              ? { runStatuses: REPORTABLE_RUN_STATUSES }
-              : { includeLatestExecutedRun: true, runStatuses: [] }),
-            runtimeRequestStatuses: ["pending"],
-          },
+        const keepGoing = <A, E>(effect: Effect.Effect<A, E>) =>
+          effect.pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("recovering a reportTo notice failed", {
+                threadId: thread.id,
+                cause,
+              }),
+            ),
+          );
+        yield* keepGoing(
+          Effect.gen(function* () {
+            const reportTo = thread.reportTo;
+            if (reportTo?.on === "turn" && reportTo.boundAt !== undefined) {
+              let afterOrdinal = 0;
+              for (;;) {
+                const runs = yield* projections.getPendingReportToRuns({
+                  reporterId: thread.id,
+                  ownerId: reportTo.threadId,
+                  boundAt: reportTo.boundAt,
+                  messagePrefix: `${REPORT_TO_NOTICE_MESSAGE_PREFIX}${encodeURIComponent(thread.id)}:`,
+                  issuePrefix: REPORT_TO_DELIVERY_FAILURE_ITEM_PREFIX,
+                  afterOrdinal,
+                });
+                const last = runs.at(-1);
+                if (last === undefined) break;
+                for (const run of runs) yield* keepGoing(onRunEnded(run));
+                afterOrdinal = last.ordinal;
+              }
+            } else {
+              const { runs } = yield* projections.getThreadRecords(thread.id, ["runs"], {
+                includeLatestExecutedRun: true,
+                runStatuses: [],
+              });
+              for (const run of runs) yield* keepGoing(onRunEnded(run));
+            }
+          }),
         );
-        for (const run of runs) yield* onRunEnded(run);
-        for (const request of runtimeRequests) yield* onRequest(thread.id, request);
+        yield* keepGoing(
+          Effect.gen(function* () {
+            const { runtimeRequests } = yield* projections.getThreadRecords(
+              thread.id,
+              ["runtimeRequests"],
+              { runtimeRequestStatuses: ["pending"] },
+            );
+            for (const request of runtimeRequests) yield* keepGoing(onRequest(thread.id, request));
+          }),
+        );
       }
     },
     Effect.catchCause((cause) =>

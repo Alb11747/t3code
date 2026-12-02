@@ -788,6 +788,14 @@ export interface ProjectionStoreV2Shape {
   readonly getReportingThreads: (
     ownerThreadId?: ThreadId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2AppThread>, ProjectionStoreV2Error>;
+  readonly getPendingReportToRuns: (input: {
+    readonly reporterId: ThreadId;
+    readonly ownerId: ThreadId;
+    readonly boundAt: string;
+    readonly messagePrefix: string;
+    readonly issuePrefix: string;
+    readonly afterOrdinal: number;
+  }) => Effect.Effect<ReadonlyArray<OrchestrationV2Run>, ProjectionStoreV2Error>;
   /** Fork: threads whose provider threads carry these native session ids, archived ones included. */
   readonly getThreadsByNativeIds: (
     nativeIds: ReadonlyArray<string>,
@@ -9775,6 +9783,39 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );
 
+    const getPendingReportToRuns: ProjectionStoreV2Shape["getPendingReportToRuns"] = Effect.fn(
+      "ProjectionStore.getPendingReportToRuns",
+    )(
+      function* ({ reporterId, ownerId, boundAt, messagePrefix, issuePrefix, afterOrdinal }) {
+        const rows = yield* sql<PayloadRow>`
+        SELECT run.payload_json
+        FROM orchestration_v2_projection_runs AS run
+        WHERE run.thread_id = ${reporterId}
+          AND run.ordinal > ${afterOrdinal}
+          AND run.status IN ('completed', 'interrupted', 'failed')
+          AND run.completed_at >= ${boundAt}
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_messages AS message
+            WHERE message.thread_id = ${ownerId}
+              AND message.message_id = ${messagePrefix} || run.run_id ||
+                CASE WHEN run.status = 'failed' THEN ':failed' ELSE ':finished' END
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_turn_items AS issue
+            WHERE issue.turn_item_id = ${issuePrefix + messagePrefix} || run.run_id ||
+              CASE WHEN run.status = 'failed' THEN ':failed' ELSE ':finished' END
+          )
+        ORDER BY run.ordinal
+        LIMIT 32
+      `;
+        return yield* Effect.forEach(rows, (row) => decodeRunPayload(row.payload_json));
+      },
+      (effect, { reporterId }) =>
+        effect.pipe(
+          Effect.mapError((cause) => new ProjectionStoreReadError({ threadId: reporterId, cause })),
+        ),
+    );
+
     // No index on the native id; only explicit routing reads ask, for the few sessions a hub lists.
     const getThreadsByNativeIds = Effect.fn("ProjectionStore.getThreadsByNativeIds")(
       function* (nativeIds: ReadonlyArray<string>) {
@@ -10741,6 +10782,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadsWithAccountChoices: readOnReader(getThreadsWithAccountChoices),
       getPacedThreads: readOnReader(getPacedThreads),
       getReportingThreads: readOnReader(getReportingThreads),
+      getPendingReportToRuns: readOnReader(getPendingReportToRuns),
       getThreadsByNativeIds: readOnReader(getThreadsByNativeIds),
       getThreadTitles: readOnReader(getThreadTitles),
       getThreadLinkMetadata: readOnReader(getThreadLinkMetadata),

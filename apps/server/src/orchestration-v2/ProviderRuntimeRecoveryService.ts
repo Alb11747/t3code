@@ -33,6 +33,10 @@ import {
   restartStopRequested,
 } from "./RestartContinuation.ts";
 import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
+import {
+  REPORT_TO_NOTICE_MESSAGE_PREFIX,
+  reportToDeliveryFailureEvent,
+} from "./ReportToDeliveryFailure.ts";
 import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import {
   endOrphanedNativeSubagent,
@@ -710,6 +714,41 @@ export const make = Effect.gen(function* () {
             resolvedAt: now,
           },
         });
+      }
+      const reportIds = runs
+        .map((run) => run.userMessageId)
+        .filter((id) => id.startsWith(REPORT_TO_NOTICE_MESSAGE_PREFIX));
+      if (reportIds.length > 0) {
+        const reports = yield* projections.getMessagesById(projection.thread.id, reportIds).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProviderRuntimeRecoveryError({
+                operation: "read-projections",
+                threadId: projection.thread.id,
+                cause,
+              }),
+          ),
+        );
+        for (const report of reports.values()) {
+          const source = report.notification?.source;
+          if (source?.kind !== "reporting_thread") continue;
+          const failure = yield* reportToDeliveryFailureEvent(projections, {
+            reporterId: source.childThreadId,
+            ownerId: projection.thread.id,
+            messageId: report.id,
+            reason: "The report may not have been delivered. Resend it if needed.",
+          }).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderRuntimeRecoveryError({
+                  operation: "read-projections",
+                  threadId: projection.thread.id,
+                  cause,
+                }),
+            ),
+          );
+          if (failure !== undefined) events.push(failure);
+        }
       }
       for (const run of runs) {
         events.push({

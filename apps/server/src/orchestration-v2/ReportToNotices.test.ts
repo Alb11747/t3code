@@ -24,11 +24,19 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import * as Context from "effect/Context";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as ServerSettings from "../serverSettings.ts";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
+import {
+  REPORT_TO_DELIVERY_FAILURE_ITEM_PREFIX,
+  reportToDeliveryFailureEvent,
+} from "./ReportToDeliveryFailure.ts";
 import * as ReportToNotices from "./ReportToNotices.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 
@@ -199,14 +207,131 @@ it.effect("recovers all missed per-turn notices since the current binding", () =
       threadId: childId,
       reportTo: { threadId: ownerId, on: "turn" },
     });
-    for (const id of ["first-missed", "second-missed"]) {
+    for (const id of ["already-delivered", "first-missed", "second-missed"]) {
+      yield* send(childId, id);
+      const run = (yield* childRuns).find((candidate) => candidate.userMessageId === id)!;
+      const ended = yield* endRun(run, "completed");
+      if (id === "already-delivered") yield* notices.handle(ended);
+    }
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const reporter = yield* engine.getThreadShell(childId);
+    const pending = yield* store.getPendingReportToRuns({
+      reporterId: childId,
+      ownerId,
+      boundAt: reporter!.reportTo!.boundAt!,
+      messagePrefix: `message:report-to:${encodeURIComponent(childId)}:`,
+      issuePrefix: REPORT_TO_DELIVERY_FAILURE_ITEM_PREFIX,
+      afterOrdinal: 0,
+    });
+    expect(pending.map((run) => run.userMessageId)).toEqual(["first-missed", "second-missed"]);
+    yield* notices.recover();
+    yield* notices.recover();
+    expect(yield* ownerNotices).toHaveLength(3);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("continues recovering later notices after one dispatch fails", () =>
+  Effect.gen(function* () {
+    const engine = yield* Orchestrator.OrchestratorV2;
+    let firstReport = true;
+    const context = yield* Layer.build(Layer.fresh(ReportToNotices.layer)).pipe(
+      Effect.provideService(Orchestrator.OrchestratorV2, {
+        ...engine,
+        dispatch: (command) => {
+          if (
+            command.type === "message.dispatch" &&
+            command.notification?.source.kind === "reporting_thread" &&
+            firstReport
+          ) {
+            firstReport = false;
+            return Effect.fail(
+              new Orchestrator.OrchestratorDispatchError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause: "Injected failure",
+              }),
+            );
+          }
+          return engine.dispatch(command);
+        },
+      }),
+    );
+    const notices = Context.get(context, ReportToNotices.ReportToNotices);
+    yield* setup({ threadId: ownerId, on: "turn" });
+    for (const id of ["fail-this-report", "deliver-next-report"]) {
       yield* send(childId, id);
       const run = (yield* childRuns).find((candidate) => candidate.userMessageId === id)!;
       yield* endRun(run, "completed");
     }
     yield* notices.recover();
-    yield* notices.recover();
-    expect(yield* ownerNotices).toHaveLength(2);
+    expect(yield* ownerNotices).toHaveLength(1);
+    const { turnItems } = yield* engine.getThreadProjection(childId);
+    expect(turnItems.filter((item) => item.title === "Report delivery issue")).toHaveLength(1);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("records uncertainty only for a receiving run abandoned by restart", () =>
+  Effect.gen(function* () {
+    const engine = yield* Orchestrator.OrchestratorV2;
+    const notices = yield* ReportToNotices.ReportToNotices;
+    yield* setup({ threadId: ownerId, on: "turn" });
+    yield* send(childId, "report-near-restart");
+    const [first] = yield* childRuns;
+    yield* notices.handle(yield* endRun(first!, "completed"));
+    yield* send(childId, "report-owner-cancels");
+    const [, second] = yield* childRuns;
+    yield* notices.handle(yield* endRun(second!, "completed"));
+    const [, manual] = yield* ownerNotices;
+    const owner = yield* engine.getThreadProjection(ownerId);
+    const queued = owner.runs.find((run) => run.userMessageId === manual?.id)!;
+    expect(queued.status).toBe("queued");
+    yield* engine.dispatch({
+      type: "queued-run.cancel",
+      commandId: CommandId.make("manual-report-cancel"),
+      threadId: ownerId,
+      runId: queued.id,
+    });
+    yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService.use((service) =>
+      service.reconcile("startup"),
+    ).pipe(
+      Effect.provide(
+        ProviderRuntimeRecovery.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+              ServerSettings.layerTest(),
+            ),
+          ),
+        ),
+      ),
+    );
+    const { turnItems } = yield* engine.getThreadProjection(childId);
+    const failures = turnItems.filter((item) => item.title === "Report delivery issue");
+    expect(failures).toMatchObject([
+      { message: expect.stringContaining("The report may not have been delivered.") },
+    ]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("stores one failure if two paths prepare the same reporter notice", () =>
+  Effect.gen(function* () {
+    yield* setup({ threadId: ownerId });
+    const sink = yield* EventSink.EventSinkV2;
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const make = reportToDeliveryFailureEvent(store, {
+      reporterId: childId,
+      ownerId,
+      messageId: MessageId.make("report-race"),
+      reason: "Delivery could not be confirmed.",
+    });
+    const [first, second] = yield* Effect.all([make, make]);
+    expect(first?.id).toBe(second?.id);
+    yield* Effect.all([sink.write({ events: [first!] }), sink.write({ events: [second!] })], {
+      concurrency: "unbounded",
+    });
+    const engine = yield* Orchestrator.OrchestratorV2;
+    const { turnItems } = yield* engine.getThreadProjection(childId);
+    expect(turnItems.filter((item) => item.title === "Report delivery issue")).toHaveLength(1);
   }).pipe(Effect.provide(layerTest)),
 );
 

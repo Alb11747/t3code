@@ -459,6 +459,10 @@ const makeEventStore = Effect.gen(function* () {
       input.events,
       (event) =>
         Effect.gen(function* () {
+          const reportToFailure =
+            event.type === "turn-item.updated" &&
+            event.payload.type === "system_notice" &&
+            event.id.startsWith("event:report-to-delivery-failed:");
           const encoded = yield* encodeV2EventJson(event);
           const subagent =
             encoded.type === "subagent.updated"
@@ -521,6 +525,7 @@ const makeEventStore = Effect.gen(function* () {
               ${yield* encodeJson(metadataForV2Event(event))},
               2
             )
+            ${reportToFailure ? sql`ON CONFLICT(event_id) DO NOTHING` : sql``}
             RETURNING sequence${
               hint === undefined
                 ? sql``
@@ -528,6 +533,7 @@ const makeEventStore = Effect.gen(function* () {
             }
           `;
           const row = rows[0];
+          if (reportToFailure && row === undefined) return undefined;
           if (promptKey !== undefined && row !== undefined) {
             promptHints.delete(promptKey);
             promptHints.set(
@@ -547,6 +553,7 @@ const makeEventStore = Effect.gen(function* () {
         }),
       { concurrency: 1 },
     ).pipe(
+      Effect.map((events) => events.filter((event) => event !== undefined)),
       Effect.mapError(
         toPersistenceSqlOrDecodeError(
           "OrchestrationEventStore.appendAgentEvents:insert",

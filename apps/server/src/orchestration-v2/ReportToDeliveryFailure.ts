@@ -18,6 +18,9 @@ type Failure = {
   readonly reason: string;
 };
 
+export const REPORT_TO_DELIVERY_FAILURE_ITEM_PREFIX = "report-to-delivery-failed:";
+export const REPORT_TO_NOTICE_MESSAGE_PREFIX = "message:report-to:";
+
 export const reportToDeliveryFailureEvent = Effect.fn("ReportToDeliveryFailure.event")(function* (
   projections: Pick<ProjectionStoreV2Shape, "findThread" | "getTurnItem">,
   input: Failure,
@@ -25,7 +28,7 @@ export const reportToDeliveryFailureEvent = Effect.fn("ReportToDeliveryFailure.e
   const { reporterId: threadId, ownerId, messageId, reason } = input;
   const reporter = yield* projections.findThread(threadId);
   if (reporter == null || reporter.deletedAt !== null) return;
-  const id = TurnItemId.make(`report-to-delivery-failed:${messageId}`);
+  const id = TurnItemId.make(`${REPORT_TO_DELIVERY_FAILURE_ITEM_PREFIX}${messageId}`);
   if ((yield* projections.getTurnItem({ threadId, itemId: id })) != null) return;
   const now = yield* DateTime.now;
   return {
