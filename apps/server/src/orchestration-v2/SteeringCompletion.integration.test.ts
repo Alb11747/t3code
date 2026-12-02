@@ -4329,7 +4329,7 @@ it.effect("abandons an open Claude report offer on startup without a delivery re
         reporter.turnItems.filter((item) => item.title === "Report delivery issue"),
         1,
       );
-    }).pipe(Effect.provide(recoveryLayer), Effect.provide(layer));
+    }).pipe(Effect.provide(Layer.merge(recoveryLayer, layer)));
   }),
 );
 
