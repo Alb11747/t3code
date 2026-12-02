@@ -637,6 +637,55 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("publishes the Claude plan and its observation when refreshing only usage", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-12-02T00:00:00.000Z"));
+      const fs = yield* FileSystem.FileSystem;
+      const homePath = yield* fs.makeTempDirectoryScoped();
+      const instanceId = ProviderInstanceId.make("claude_usage_plan");
+      let subscriptionType = "pro";
+      const query = vi.spyOn(ClaudeSdk, "query").mockImplementation(
+        () =>
+          ({
+            initializationResult: async () => ({
+              account: { email: "account@example.com", subscriptionType, tokenSource: "oauth" },
+              commands: [],
+            }),
+            usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => ({
+              rate_limits_available: true,
+              rate_limits: { five_hour: { utilization: 12, resets_at: null } },
+            }),
+          }) as ReturnType<typeof ClaudeSdk.query>,
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(() => query.mockRestore()));
+      const { registry } = yield* makeProviderInstanceRegistry({
+        drivers: [ClaudeDriver],
+        configMap: {
+          [instanceId]: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+            enabled: true,
+            config: makeClaudeConfig({ enabled: true, binaryPath: process.execPath, homePath }),
+          },
+        },
+      });
+      const instance = yield* registry.getInstance(instanceId);
+      const before = yield* instance!.snapshot.refresh;
+      expect(before.auth).toMatchObject({ type: "pro", label: "Claude Pro Subscription" });
+      expect(before.auth.planObservedAt).toBeDefined();
+
+      subscriptionType = "max";
+      const planObservedAt = "2026-12-02T00:00:01.000Z";
+      yield* TestClock.adjust("1 second");
+      yield* instance!.snapshot.refreshUsage!;
+      const after = yield* instance!.snapshot.getSnapshot;
+      expect(after.auth).toMatchObject({
+        type: "max",
+        label: "Claude Max Subscription",
+        planObservedAt,
+      });
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("scopes Claude's one-probe fallback to the logged-in organization", () =>
     Effect.gen(function* () {
       if (yield* HostProcess.isWindows) return;

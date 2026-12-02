@@ -1164,6 +1164,7 @@ describe("makeManagedServerProvider", () => {
         Effect.gen(function* () {
           const providerChecks = yield* Ref.make(0);
           const usageChecks = yield* Ref.make(0);
+          const maintenanceChecks = yield* Ref.make(0);
           const updatedLimits = {
             checkedAt: "2026-04-10T00:05:00.000Z",
             windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 42 }],
@@ -1176,15 +1177,31 @@ describe("makeManagedServerProvider", () => {
           const probeResults = yield* Ref.make<
             ReadonlyArray<{
               readonly usageLimits: ServerProvider["usageLimits"];
-              readonly auth: { readonly email: string; readonly label?: string };
+              readonly auth: {
+                readonly email: string;
+                readonly plan?: {
+                  readonly type: string;
+                  readonly label: string;
+                  readonly planObservedAt: string;
+                };
+              };
             }>
           >([
-            { usageLimits: updatedLimits, auth: { email: "a@example.com", label: "Pro" } },
+            {
+              usageLimits: updatedLimits,
+              auth: {
+                email: "a@example.com",
+                plan: { type: "max5", label: "Max", planObservedAt: updatedLimits.checkedAt },
+              },
+            },
             { usageLimits: switchedFailure, auth: { email: "b@example.com" } },
           ]);
           const staleEnrichment = yield* Deferred.make<() => Effect.Effect<void>>();
           const provider = yield* makeManagedServerProvider<TestSettings>({
-            resolveMaintenance: () => Effect.die("usage refresh must not resolve maintenance"),
+            resolveMaintenance: () =>
+              Ref.update(maintenanceChecks, (count) => count + 1).pipe(
+                Effect.as(maintenanceCapabilities),
+              ),
             getSettings: Effect.succeed({ enabled: true }),
             streamSettings: Stream.empty,
             haveSettingsChanged: () => false,
@@ -1192,7 +1209,13 @@ describe("makeManagedServerProvider", () => {
             checkProvider: Ref.update(providerChecks, (count) => count + 1).pipe(
               Effect.as({
                 ...refreshedSnapshot,
-                auth: { status: "authenticated", email: "a@example.com", label: "Plus" },
+                auth: {
+                  status: "authenticated",
+                  email: "a@example.com",
+                  type: "pro",
+                  label: "Pro",
+                  planObservedAt: "2026-04-10T00:00:00.000Z",
+                },
                 usageLimits: {
                   checkedAt: "2026-04-10T00:00:01.000Z",
                   windows: [],
@@ -1211,12 +1234,25 @@ describe("makeManagedServerProvider", () => {
           yield* provider.refreshUsage!;
           assert.strictEqual(yield* Ref.get(providerChecks), 1);
           assert.strictEqual(yield* Ref.get(usageChecks), 1);
+          assert.strictEqual(yield* Ref.get(maintenanceChecks), 0);
           const sameAccount = yield* provider.getSnapshot;
           assert.deepStrictEqual(sameAccount.usageLimits, updatedLimits);
-          assert.strictEqual(sameAccount.auth.label, "Pro");
+          const expectFreshPlan = (snapshot: ServerProvider) => {
+            assert.strictEqual(snapshot.auth.label, "Max");
+            assert.strictEqual(snapshot.auth.type, "max5");
+            assert.strictEqual(snapshot.auth.planObservedAt, updatedLimits.checkedAt);
+          };
+          expectFreshPlan(sameAccount);
+          yield* (yield* Deferred.await(staleEnrichment))();
+          expectFreshPlan(yield* provider.getSnapshot);
+          expectFreshPlan(yield* provider.refresh);
+          const afterFullProbe = yield* Ref.get(maintenanceChecks);
           yield* provider.refreshUsage!;
+          assert.strictEqual(yield* Ref.get(maintenanceChecks), afterFullProbe);
           const switched = yield* provider.getSnapshot;
           assert.strictEqual(switched.auth.email, "b@example.com");
+          assert.strictEqual(switched.auth.label, undefined);
+          assert.strictEqual(switched.auth.planObservedAt, undefined);
           assert.deepStrictEqual(switched.usageLimits, switchedFailure);
           yield* (yield* Deferred.await(staleEnrichment))();
           assert.strictEqual((yield* provider.getSnapshot).auth.email, "b@example.com");

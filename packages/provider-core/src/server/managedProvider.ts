@@ -67,6 +67,30 @@ export const DeferringFailedCheck = Context.Reference<boolean>("t3/provider/Defe
   defaultValue: () => false,
 });
 
+type ObservedAuthPlan = {
+  readonly type: string;
+  readonly label: string;
+  readonly planObservedAt: string;
+};
+
+function isNewerPlan(observedAt: string, previous: string | undefined) {
+  return previous === undefined || Date.parse(observedAt) > Date.parse(previous);
+}
+
+function keepNewerPlan(probed: ServerProvider, published: ServerProvider): ServerProvider {
+  const { type, label, planObservedAt } = published.auth;
+  if (
+    !type ||
+    !label ||
+    !planObservedAt ||
+    probed.auth.status !== "authenticated" ||
+    (probed.auth.planObservedAt === undefined && probed.auth.type !== type) ||
+    !isNewerPlan(planObservedAt, probed.auth.planObservedAt)
+  )
+    return probed;
+  return { ...probed, auth: { ...probed.auth, type, label, planObservedAt } };
+}
+
 type UsageLimitsProbeResult =
   | ServerProvider["usageLimits"]
   | {
@@ -75,6 +99,7 @@ type UsageLimitsProbeResult =
         readonly email?: string | undefined;
         readonly workspaceId?: string | undefined;
         readonly label?: string | undefined;
+        readonly plan?: ObservedAuthPlan;
       };
     };
 
@@ -145,12 +170,13 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         return [null, state] as const;
       }
       // Enrichment must not revert usage updates newer than its input snapshot.
+      const planSnapshot = keepNewerPlan(nextSnapshot, state.snapshot);
       const merged = withUsageLimits(
-        state.usageAuthLabel === undefined
-          ? nextSnapshot
+        state.usageAuthLabel === undefined || planSnapshot.auth.planObservedAt !== undefined
+          ? planSnapshot
           : {
-              ...nextSnapshot,
-              auth: { ...nextSnapshot.auth, label: state.usageAuthLabel ?? undefined },
+              ...planSnapshot,
+              auth: { ...planSnapshot.auth, label: state.usageAuthLabel ?? undefined },
             },
         state.snapshot.usageLimits,
       );
@@ -269,12 +295,15 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           !switchedAccount && usageLimits?.checkedAt === state.snapshot.usageLimits?.checkedAt
             ? state.usageAuthLabel
             : undefined;
+        const planSnapshot = switchedAccount
+          ? probedSnapshot
+          : keepNewerPlan(probedSnapshot, state.snapshot);
         const labeledProbe =
-          usageAuthLabel === undefined
-            ? probedSnapshot
+          usageAuthLabel === undefined || planSnapshot.auth.planObservedAt !== undefined
+            ? planSnapshot
             : {
-                ...probedSnapshot,
-                auth: { ...probedSnapshot.auth, label: usageAuthLabel ?? undefined },
+                ...planSnapshot,
+                auth: { ...planSnapshot.auth, label: usageAuthLabel ?? undefined },
               };
         const usageSnapshot = withUsageLimits(
           workspaceId && !probedSnapshot.auth.workspaceId
@@ -416,6 +445,10 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             ...(label ? { label } : {}),
           };
         }
+      }
+      const plan = probedAuth?.plan;
+      if (plan && (probedSwitched || isNewerPlan(plan.planObservedAt, baseAuth.planObservedAt))) {
+        nextAuth = { ...nextAuth, ...plan };
       }
       const snapshot = withUsageLimits(
         nextAuth === baseAuth ? state.snapshot : { ...state.snapshot, auth: nextAuth },

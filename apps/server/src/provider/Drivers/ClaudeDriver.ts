@@ -34,6 +34,7 @@ import * as ClaudeResetCredits from "../claudeResetCredits.ts";
 import * as ResetCreditCoordinator from "../resetCreditCoordinator.ts";
 import {
   checkClaudeProviderStatus,
+  claudeAuthMetadata,
   makePendingClaudeProvider,
   probeClaudeCapabilities,
   probeClaudeWorkspaceSnapshot,
@@ -355,11 +356,28 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
         !capabilities.apiKeySource &&
         !processEnv.CLAUDE_CODE_OAUTH_TOKEN?.trim();
       const workspaceId = usesSavedOAuth ? yield* readOrganizationId : undefined;
+      const planMetadata =
+        capabilities.planObservedAt &&
+        current?.auth.type !== "customEndpoint" &&
+        (capabilities.apiProvider === undefined || capabilities.apiProvider === "firstParty")
+          ? claudeAuthMetadata({
+              subscriptionType: capabilities.subscriptionType,
+              authMethod: capabilities.tokenSource,
+              apiKeySource: capabilities.apiKeySource,
+            })
+          : undefined;
+      const plan =
+        planMetadata &&
+        planMetadata.type === capabilities.subscriptionType &&
+        capabilities.planObservedAt
+          ? { ...planMetadata, planObservedAt: capabilities.planObservedAt }
+          : undefined;
       const auth =
-        capabilities.email || workspaceId
+        capabilities.email || workspaceId || plan
           ? {
               ...(capabilities.email ? { email: capabilities.email } : {}),
               ...(workspaceId ? { workspaceId } : {}),
+              ...(plan ? { plan } : {}),
             }
           : undefined;
       const switchedAccount =

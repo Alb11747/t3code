@@ -350,19 +350,14 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
   const accounts = new Map<string, LimitAccount>();
   const creditSources = new Map<string, LimitAccount>();
   const hubRedeems = new Map<string, LimitAccount>();
-  const planSources = new Map<string, LimitPlanEvidence>();
+  const planSources = new Map<string, LimitPlanEvidence[]>();
   const subscriptionSources = new Map<string, UsageLimitSourceAccount>();
   const collectPlan = (key: string, driver: LimitAccount["driver"], reading: PlanReading) => {
     const next = limitPlanEvidence(driver, reading);
-    if (!next.label && !next.claudeTier) return;
+    if (!next) return;
     const previous = planSources.get(key);
-    if (
-      !previous ||
-      next.specificity > previous.specificity ||
-      (next.specificity === previous.specificity && next.observedAt > previous.observedAt)
-    ) {
-      planSources.set(key, next);
-    }
+    if (previous) previous.push(next);
+    else planSources.set(key, [next]);
   };
   const merge = (key: string, next: LimitAccount) => {
     // Prefer hub redemption to clear its routing cooldown too; displayed balance still follows the freshest read.
@@ -435,7 +430,9 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       collectPlan(key, provider.driver, {
         source: "native",
         label: auth.label,
-        observedAt: auth.planObservedAt ?? provider.checkedAt,
+        observedAt:
+          auth.planObservedAt ??
+          (provider.driver === "claudeAgent" ? undefined : provider.checkedAt),
         type: auth.label ? auth.type : undefined,
       });
       if (
@@ -512,10 +509,11 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
   }
   return [...accounts].map(([key, account]) => {
     const subscriptionEndsAt = subscriptionSources.get(key)?.subscriptionEndsAt;
-    const plan = planSources.get(key);
+    const readings = planSources.get(key);
+    const plan = readings && selectPlan(readings);
     return {
       ...account,
-      plan: plan?.label,
+      plan: readings ? plan?.label : account.plan,
       ...(plan?.claudeTier !== undefined && { claudePlanTier: plan.claudeTier }),
       subscriptionEndsAt,
       limits: subscriptionEndsAt
@@ -726,7 +724,6 @@ type PlanReading = {
 interface LimitPlanEvidence {
   readonly label: string | undefined;
   readonly claudeTier?: string | undefined;
-  readonly specificity: number;
   readonly observedAt: number;
 }
 
@@ -775,25 +772,39 @@ function explicitClaudeTier(nativeType: string | undefined) {
 function limitPlanEvidence(
   driver: LimitAccount["driver"],
   reading: PlanReading,
-): LimitPlanEvidence {
+): LimitPlanEvidence | undefined {
   const { label } = reading;
-  const parsedTime = Date.parse(reading.observedAt ?? "");
-  const observedAt = Number.isFinite(parsedTime) ? parsedTime : Number.NEGATIVE_INFINITY;
-  if (driver !== "claudeAgent") return { label, observedAt, specificity: 0 };
+  if (!label) return undefined;
+  const observedAt = Date.parse(reading.observedAt ?? "");
+  if (driver !== "claudeAgent") return { label, observedAt };
   const explicitTier = reading.source === "native" ? explicitClaudeTier(reading.type) : undefined;
-  const name = claudePlanLabel(label ?? "");
-  // Native auth used the Ultra label for legacy Max 20x. The hub's explicit Ultra label comes
-  // directly from the OAuth profile, so it can supersede older legacy tier evidence.
-  const preciseLabel =
-    name === "max 5x" ||
-    name === "max 20x" ||
-    (reading.source === "hub" &&
-      (label === "Claude Ultra" ||
-        label === "Claude Pro" ||
-        label === "Claude Team" ||
-        label === "Claude Enterprise"));
-  const specificity = explicitTier || preciseLabel ? 2 : name && name !== "subscription" ? 1 : 0;
-  return { label, observedAt, claudeTier: explicitTier, specificity };
+  const claudeTier = explicitTier ?? claudePlanLabel(label);
+  return claudeTier && claudeTier !== "subscription"
+    ? { label, observedAt, claudeTier }
+    : undefined;
+}
+
+function selectPlan(readings: readonly LimitPlanEvidence[]) {
+  const dated = readings
+    .filter(({ observedAt }) => Number.isFinite(observedAt))
+    .sort((left, right) => right.observedAt - left.observedAt);
+  const latest = dated[0];
+  if (!latest) {
+    const first = readings[0];
+    const name = first?.claudeTier ?? first?.label;
+    return readings.every((reading) => (reading.claudeTier ?? reading.label) === name)
+      ? first
+      : undefined;
+  }
+  if (latest.claudeTier !== "max") return latest;
+  // A bare Max can use a dated Max tier until an observation of another plan separates them.
+  for (const older of dated.slice(1)) {
+    if (older.claudeTier === "max 5x" || older.claudeTier === "max 20x") {
+      return { ...latest, claudeTier: older.claudeTier };
+    }
+    if (older.claudeTier !== "max") break;
+  }
+  return latest;
 }
 
 // Codex ids name slots, so pool by kind; other drivers' ids identify distinct allowances.

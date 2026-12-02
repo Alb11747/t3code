@@ -344,7 +344,12 @@ describe("pools", () => {
       provider({
         driver: claude,
         checkedAt,
-        auth: { status: "authenticated", email: "same@example.com", label },
+        auth: {
+          status: "authenticated",
+          email: "same@example.com",
+          label,
+          planObservedAt: checkedAt,
+        },
         usageLimits: { checkedAt, windows: [{ ...window, usedPercent }] },
       });
     const stale = snapshot("Claude Team Subscription", checkedAt, 40);
@@ -1105,6 +1110,7 @@ describe("pools", () => {
                       email: `${id}@example.com`,
                       driver: ProviderDriverKind.make("claudeAgent"),
                       plan,
+                      ...(plan && { planObservedAt: "2026-09-03T11:30:00.000Z" }),
                       usageLimits: {
                         checkedAt: "2026-09-03T11:30:00.000Z",
                         windows: [
@@ -1150,15 +1156,25 @@ describe("pools", () => {
       weeklyRemaining: 9,
     },
     {
-      name: "explicit hub tier with a fresher ambiguous native Ultra label",
+      name: "a newer Ultra plan cannot be refined by legacy Max",
       nativeNewer: true,
       nativeLabel: "Claude Ultra Subscription",
       hubPlan: "Claude Max 20x",
-      sessionRemaining: 5,
+      sessionRemaining: 50,
       weeklyRemaining: 9,
     },
     {
       name: "current Ultra hub tier replacing older explicit native legacy evidence",
+      nativeType: "max20",
+      nativeLabel: "Claude Ultra Subscription",
+      hubPlan: "Claude Ultra",
+      sessionRemaining: 50,
+      weeklyRemaining: 9,
+    },
+    {
+      name: "an undated native legacy tier cannot replace dated hub Ultra",
+      nativeNewer: true,
+      nativeUndated: true,
       nativeType: "max20",
       nativeLabel: "Claude Ultra Subscription",
       hubPlan: "Claude Ultra",
@@ -1175,13 +1191,33 @@ describe("pools", () => {
       weeklyRemaining: 17,
     },
     {
-      name: "a newer native Max plan alongside a newer quota poll with cached hub Pro",
-      nativeType: "max5",
+      name: "newer native Max beats dated cached hub Pro",
+      nativeType: "max",
       nativeLabel: "Claude Max Subscription",
       hubPlan: "Claude Pro",
       cachedHubPlan: true,
       sessionRemaining: 17,
       weeklyRemaining: 17,
+    },
+    {
+      name: "newer native Max beats undated hub Pro",
+      nativeType: "max",
+      nativeLabel: "Claude Max Subscription",
+      hubPlan: "Claude Pro",
+      cachedHubPlan: true,
+      hubUndated: true,
+      sessionRemaining: 17,
+      weeklyRemaining: 17,
+    },
+    {
+      name: "conflicting undated plans leave the plan unknown",
+      nativeType: "max5",
+      nativeLabel: "Claude Max Subscription",
+      nativeUndated: true,
+      hubPlan: "Claude Pro",
+      hubUndated: true,
+      sessionRemaining: 50,
+      weeklyRemaining: 50,
     },
     {
       name: "missing native reading and failed explicit hub reading",
@@ -1227,7 +1263,12 @@ describe("pools", () => {
                       email: "account@example.com",
                       label: example.nativeLabel,
                       ...(example.nativeType && { type: example.nativeType }),
-                      ...(example.cachedHubPlan && { planObservedAt: newer }),
+                      ...(example.nativeUndated
+                        ? {}
+                        : {
+                            planObservedAt:
+                              example.nativeNewer || example.cachedHubPlan ? newer : checkedAt,
+                          }),
                     },
                     usageLimits: example.nativeMissing
                       ? undefined
@@ -1248,11 +1289,15 @@ describe("pools", () => {
                         driver: claude,
                         email: "account@example.com",
                         plan: example.hubPlan,
-                        planObservedAt: example.cachedHubPlan
-                          ? "2026-09-03T11:20:00.000Z"
-                          : example.nativeNewer
-                            ? checkedAt
-                            : newer,
+                        ...(example.hubUndated
+                          ? {}
+                          : {
+                              planObservedAt: example.cachedHubPlan
+                                ? "2026-09-03T11:20:00.000Z"
+                                : example.nativeNewer
+                                  ? checkedAt
+                                  : newer,
+                            }),
                         usageLimits: example.hubFailed
                           ? missing
                           : limits(
