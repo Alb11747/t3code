@@ -89,6 +89,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderTurnStart from "./ProviderTurnStartService.ts";
+import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
@@ -1259,30 +1260,36 @@ function makeLocalCommandHarness(input: {
           : turn.session.startTurn(turn as never)
         ).pipe(Effect.orDie)
       : input.nativeTurn === true
-        ? turn.session
-            .startTurn({
-              appThread: turn.appThread,
-              threadId,
-              runId: turn.run.id,
-              runOrdinal: turn.run.ordinal,
-              providerTurnOrdinal: turn.run.ordinal,
-              attemptId: turn.attemptId,
-              rootNodeId: turn.rootNode.id,
-              providerThread: turn.providerThread,
-              message: {
-                messageId,
-                text: input.text,
-                attachments: [],
-                createdBy: "user",
-                creationSource: "web",
-              },
-              modelSelection: turn.run.modelSelection,
-              runtimePolicy: {
-                cwd: "/tmp/native-account-command",
-                runtimeMode: "full-access",
-                interactionMode: "default",
-              },
-            })
+        ? Effect.suspend(() => turn.beforeCodexSubmission?.() ?? Effect.void)
+            .pipe(
+              Effect.andThen(
+                Effect.suspend(() =>
+                  turn.session.startTurn({
+                    appThread: turn.appThread,
+                    threadId,
+                    runId: turn.run.id,
+                    runOrdinal: turn.run.ordinal,
+                    providerTurnOrdinal: turn.run.ordinal,
+                    attemptId: turn.attemptId,
+                    rootNodeId: turn.rootNode.id,
+                    providerThread: turn.providerThread,
+                    message: {
+                      messageId,
+                      text: input.text,
+                      attachments: [],
+                      createdBy: "user",
+                      creationSource: "web",
+                    },
+                    modelSelection: turn.run.modelSelection,
+                    runtimePolicy: {
+                      cwd: "/tmp/native-account-command",
+                      runtimeMode: "full-access",
+                      interactionMode: "default",
+                    },
+                  }),
+                ),
+              ),
+            )
             .pipe(
               Effect.mapError(
                 (cause) =>
@@ -1695,6 +1702,84 @@ effectIt.effect("holds a Codex run when paused during provider setup", () =>
     );
     expect(harness.startTurn).toHaveBeenCalledTimes(1);
   }),
+);
+
+effectIt.effect(
+  "reclaims an admitted Codex start after process loss during prompt preparation",
+  () =>
+    Effect.gen(function* () {
+      let paused = true;
+      const harness = makeLocalCommandHarness({
+        text: "Send this once.",
+        nativeTurn: true,
+        codexPaused: () => paused,
+      });
+      yield* harness.start;
+      const held = harness.projection().runs[0]!;
+      const replay = {
+        threadId: held.threadId,
+        runId: held.id,
+        codexHoldToken: held.codexUsageHold!.token,
+      };
+      const start = ProviderTurnStart.ProviderTurnStartServiceV2.pipe(
+        Effect.flatMap((service) => service.start(replay)),
+        Effect.provide(harness.layer),
+      );
+      paused = false;
+      const preparing = yield* Deferred.make<void>();
+      harness.startRootRun.mockImplementationOnce(() =>
+        Deferred.succeed(preparing, undefined).pipe(Effect.andThen(Effect.never)),
+      );
+      const process = yield* start.pipe(Effect.forkChild);
+      yield* Deferred.await(preparing);
+      expect(harness.projection().runs[0]).toMatchObject({
+        status: "running",
+        codexUsageHold: { token: replay.codexHoldToken },
+      });
+      yield* Fiber.interrupt(process);
+      expect(harness.startTurn).not.toHaveBeenCalled();
+
+      yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService.use((service) =>
+        service.reconcile("startup"),
+      ).pipe(
+        Effect.provide(
+          ProviderRuntimeRecovery.layer.pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                ServerSettings.layerTest(),
+                IdAllocator.layer,
+                Layer.mock(ProjectionStore.ProjectionStoreV2)({
+                  getRecoveryThreadIds: () => Effect.succeed([held.threadId]),
+                  getRuntimeRecoveryProjection: () => Effect.sync(harness.projection),
+                }),
+                Layer.mock(EventSink.EventSinkV2)({
+                  commitCommand: ({ events }) =>
+                    Effect.sync(() => {
+                      harness.updateProjection((projection) =>
+                        events.reduce(ProjectionStore.applyToProjection, projection),
+                      );
+                      return { committed: true, cancelledEffectCount: 0 } as never;
+                    }),
+                }),
+                Layer.mock(EffectOutbox.EffectOutboxV2)({
+                  reconcileAfterProcessLoss: Effect.succeed({ requeued: 1, cancelled: 0 }),
+                }),
+                Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({
+                  runRecoveryOnce: Effect.succeed(false),
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(harness.projection().runs[0]).toMatchObject({
+        status: "starting",
+        codexUsageHold: { token: replay.codexHoldToken },
+      });
+      yield* start;
+      yield* start;
+      expect(harness.startTurn).toHaveBeenCalledTimes(1);
+    }),
 );
 
 effectIt.effect.each([false, true])(

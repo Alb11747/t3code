@@ -133,6 +133,26 @@ export function codexCustomEndpoint(config: unknown): string | undefined {
     : undefined;
 }
 
+export function codexPlanOnlyConfig(config: Readonly<Record<string, unknown>>) {
+  if (codexCustomEndpoint(config) === undefined) return undefined;
+  const selected = config.model_provider;
+  if (typeof selected === "string" && selected !== "openai") {
+    return { [`model_providers.${selected}.http_headers.X-T3-Plan-Only`]: "1" };
+  }
+  // Codex reserves its built-in provider ID; represent the custom base URL under a session override.
+  if (typeof config.openai_base_url !== "string") return undefined;
+  return {
+    model_provider: "t3-plan-only-openai",
+    "model_providers.t3-plan-only-openai": {
+      name: "OpenAI",
+      base_url: config.openai_base_url,
+      wire_api: "responses",
+      requires_openai_auth: true,
+      http_headers: { "X-T3-Plan-Only": "1" },
+    },
+  };
+}
+
 // A stored login does not mean this provider's traffic spends that login's quota.
 export const codexRoutesSpendNativeQuota = (
   account: CodexSchema.V2GetAccountResponse,

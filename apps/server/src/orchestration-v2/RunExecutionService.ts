@@ -892,6 +892,7 @@ export const layer: Layer.Layer<
           input.run;
         const finalizedRun: OrchestrationV2Run = {
           ...runWithoutDelegatedCompletion,
+          ...(input.run.codexUsageHold == null ? {} : { codexUsageHold: null }),
           status: persistedStatus,
           completedAt,
         };

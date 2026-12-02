@@ -336,6 +336,27 @@ export const CodexDriver: ProviderDriver<
       effectiveConfig,
       processEnv,
       snapshot.getSnapshot,
+      undefined,
+      (cwd) =>
+        codexHelper
+          .withClient(
+            {
+              binaryPath: effectiveConfig.binaryPath,
+              homePath: effectiveConfig.homePath,
+              launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
+              environment: processEnv,
+            },
+            (client) => client.request("config/read", { cwd, includeLayers: false }),
+          )
+          .pipe(
+            Effect.map(({ config }) => config),
+            Effect.timeout("3 seconds"),
+            Effect.catch((cause) =>
+              Effect.logWarning("Could not read Codex text generation routing config", {
+                cause,
+              }).pipe(Effect.as(undefined)),
+            ),
+          ),
     );
     const probeSkills = yield* makeCodexSkillsProbe(codexHelper).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),

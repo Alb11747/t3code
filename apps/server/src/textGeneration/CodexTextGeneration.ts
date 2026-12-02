@@ -24,7 +24,7 @@ import {
   codexMcpListLaunchArgs,
   resolveCodexLaunchArgs,
 } from "../provider/codexLaunchArgs.ts";
-import { codexAppServerEnvironment } from "../provider/CodexProvider.ts";
+import { codexAppServerEnvironment, codexPlanOnlyConfig } from "../provider/CodexProvider.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import {
   normalizeCliError,
@@ -103,6 +103,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     import("@t3tools/contracts").ProviderSetupError,
     Scope.Scope
   >,
+  readRoutingConfig?: (cwd: string) => Effect.Effect<Readonly<Record<string, unknown>> | undefined>,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -273,10 +274,11 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     S["DecodingServices"]
   > {
     const checkAdmission = Effect.gen(function* () {
-      if (settings === undefined) return;
+      if (settings === undefined) return false;
       const preferences = yield* settings.getSettings;
       if (preferences.codexPaused)
         return yield* new TextGenerationError({ operation, detail: CODEX_PAUSED_DETAIL });
+      return preferences.codexPlanUsageOnly;
     }).pipe(
       Effect.mapError((cause) =>
         cause instanceof TextGenerationError
@@ -284,7 +286,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           : new TextGenerationError({ operation, detail: cause.message }),
       ),
     );
-    yield* checkAdmission;
+    const planOnly = yield* checkAdmission;
     const imagePaths = yield* materializeImageAttachments(attachments);
     const schemaJson = yield* encodeJsonForOperation(
       operation,
@@ -354,6 +356,18 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       });
       const mcpServersOff = codexMcpServersOff(enabledMcpServers);
       const execLaunchArgs = codexExecLaunchArgs(launchArgs);
+      const routing =
+        planOnly && readRoutingConfig !== undefined ? yield* readRoutingConfig(cwd) : undefined;
+      const planConfig = routing === undefined ? undefined : codexPlanOnlyConfig(routing);
+      const tomlInline = (value: unknown): string =>
+        typeof value === "object" && value !== null
+          ? `{${Object.entries(value)
+              .map(([key, entry]) => `${JSON.stringify(key)}=${tomlInline(entry)}`)
+              .join(",")}}`
+          : JSON.stringify(value);
+      const planArgs = Object.entries(planConfig ?? {}).flatMap(([key, value]) =>
+        value === undefined ? [] : ["--config", `${key}=${tomlInline(value)}`],
+      );
       // A launch-arg mcp_servers={...} table replaces ours and can re-enable dotted names.
       const launchArgsSetMcpTable = execLaunchArgs.some((arg) => /\bmcp_servers\s*=/.test(arg));
       const spawnCommand = yield* resolveSpawnCommand(
@@ -363,6 +377,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           // Before launch args: a later table would replace servers their -c flags define.
           ...(mcpServersOff ? ["--config", mcpServersOff] : []),
           ...execLaunchArgs,
+          ...planArgs,
           // A user's MCP server could act on the text-generation prompt.
           ...CODEX_NO_PLUGIN_ARGS,
           ...(mcpServersOff && launchArgsSetMcpTable ? ["--config", mcpServersOff] : []),

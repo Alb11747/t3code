@@ -3,11 +3,17 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   EventId,
+  IsoDateTime,
   MessageId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderThreadId,
+  RunId,
   ThreadId,
+  OrchestrationV2ShellSnapshotJson,
+  OrchestrationV2ThreadShellJson,
+  OrchestrationV2LimitRecovery,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -15,8 +21,15 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as ThreadUsage from "../usage/ThreadUsageCheck.ts";
+import * as EffectWorker from "./EffectWorker.ts";
+import { codexHoldStartEffect, EffectOutboxV2 } from "./EffectOutbox.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as EventSink from "./EventSink.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
@@ -30,13 +43,65 @@ const instanceId = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId, model: "gpt-5.1-codex" };
 // Holds model-selection planning until both racing commands have read no receipt.
 let capabilityGate: Effect.Effect<void> | undefined;
+const providerStart = vi.fn(() => Effect.void);
 const adapter = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
   getCapabilities: () =>
     (capabilityGate ?? Effect.void).pipe(Effect.as(CodexProviderCapabilitiesV2)),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
-  openSession: () => Effect.die("No provider process needed for metadata controls"),
+  openSession: (
+    input: Parameters<ProviderAdapter.ProviderAdapterV2["Service"]["openSession"]>[0],
+  ) =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const driver = ProviderDriverKind.make("codex");
+      return {
+        instanceId,
+        driver,
+        providerSessionId: input.providerSessionId,
+        providerSession: {
+          id: input.providerSessionId,
+          driver,
+          providerInstanceId: instanceId,
+          status: "ready",
+          cwd: input.runtimePolicy.cwd,
+          model: modelSelection.model,
+          capabilities: CodexProviderCapabilitiesV2,
+          createdAt: now,
+          updatedAt: now,
+          lastError: null,
+        },
+        events: Stream.never,
+        ensureThread: (request: ProviderAdapter.ProviderAdapterV2EnsureThreadInput) =>
+          Effect.succeed({
+            id:
+              request.existingProviderThread?.id ??
+              ProviderThreadId.make("provider-thread:credit-race"),
+            driver,
+            providerInstanceId: instanceId,
+            providerSessionId: input.providerSessionId,
+            appThreadId: request.threadId,
+            ownerNodeId: null,
+            nativeThreadRef: { driver, nativeId: "credit-race", strength: "strong" },
+            nativeConversationHeadRef: null,
+            status: "idle",
+            firstRunOrdinal: null,
+            lastRunOrdinal: null,
+            handoffIds: [],
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+          } as const),
+        resumeThread: (request: {
+          readonly providerThread: import("@t3tools/contracts").OrchestrationV2ProviderThread;
+        }) => Effect.succeed(request.providerThread),
+        startTurn: (turn: ProviderAdapter.ProviderAdapterV2TurnInput) =>
+          Effect.suspend(() => turn.beforeCodexSubmission?.() ?? Effect.void).pipe(
+            Effect.andThen(() => providerStart()),
+          ),
+      } as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+    }),
 } as ProviderAdapter.ProviderAdapterV2["Service"];
 const layerDatabase = SqlitePersistence.layerMemory;
 const layerTest = Layer.mergeAll(
@@ -46,6 +111,13 @@ const layerTest = Layer.mergeAll(
     { name: "receipt-race" },
     ProviderAdapterRegistry.layerFromAdapters([adapter]),
     { databaseLayer: layerDatabase, runEffectWorker: false },
+  ).pipe(
+    Layer.provide(
+      Layer.succeed(ThreadUsage.ThreadUsageCheck, {
+        changes: Stream.never,
+        check: () => Effect.succeed({ status: "available" }),
+      }),
+    ),
   ),
 );
 
@@ -180,6 +252,8 @@ it.effect.each([true, false])(
       const sink = yield* EventSink.EventSinkV2;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const threadId = ThreadId.make("thread:credit-race");
+      const worktreePath = yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped());
+
       yield* orchestrator.dispatch({
         type: "thread.create",
         commandId: CommandId.make("create:credit-race"),
@@ -190,7 +264,7 @@ it.effect.each([true, false])(
         runtimeMode: "full-access",
         interactionMode: "default",
         branch: null,
-        worktreePath: "/tmp/credit-race",
+        worktreePath,
         createdBy: "user",
         creationSource: "web",
       });
@@ -221,33 +295,23 @@ it.effect.each([true, false])(
           occurredAt: now,
           payload,
         }) as const;
+      providerStart.mockClear();
       yield* sink.write({ events: [runEvent(token, held)] });
-      let submissions = 0;
-      const claim = (withCredits: boolean) =>
-        sink
-          .writeIfRunCurrent({
-            threadId,
-            runId: run.id,
-            activeAttemptId: run.activeAttemptId!,
-            expectedStatus: "starting",
-            expectedCodexHoldToken: token,
-            expectedCodexCreditGrant: withCredits,
-            events: [
-              runEvent(EventId.make("event:credit-race:running"), {
-                ...held,
-                status: "running",
-                codexUsageHold: null,
-                ...(withCredits ? { allowCodexCredits: true } : {}),
-              }),
-            ],
-          })
-          .pipe(
-            Effect.tap(({ committed }) =>
-              Effect.sync(() => {
-                if (committed) submissions += 1;
-              }),
-            ),
-          );
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const outbox = yield* EffectOutboxV2;
+      yield* outbox.enqueue([
+        codexHoldStartEffect({
+          threadId,
+          runId: run.id,
+          attemptId: run.activeAttemptId!,
+          token,
+          nextCheckAt: DateTime.formatIso(DateTime.add(now, { hours: 1 })),
+        }),
+      ]);
+      while (yield* worker.runOnce()) {
+        // Drain the original start and any title effects while the admission is still parked.
+      }
+      yield* outbox.wakeCodexHolds(threadId);
       const grant = orchestrator.dispatch({
         type: "thread.metadata.update",
         commandId: CommandId.make("grant:credit-race"),
@@ -255,9 +319,26 @@ it.effect.each([true, false])(
         allowCodexCreditsForRunId: run.id,
       });
       if (grantWins) {
-        yield* grant;
-        assert.isFalse((yield* claim(false)).committed);
-        assert.isTrue((yield* claim(true)).committed);
+        const write = sink.writeIfRunCurrent;
+        let granted = false;
+        using _write = vi.spyOn(sink, "writeIfRunCurrent").mockImplementation((input) => {
+          if (
+            granted ||
+            !input.events.some(
+              (event) => event.type === "run.updated" && event.payload.status === "running",
+            )
+          )
+            return write(input);
+          granted = true;
+          return grant.pipe(Effect.orDie, Effect.andThen(write(input)));
+        });
+        yield* worker.runOnce();
+        assert.isTrue(
+          granted,
+          JSON.stringify(yield* outbox.get(`effect:codex-usage-hold:${token}`)),
+        );
+        assert.equal(providerStart.mock.calls.length, 0);
+        yield* worker.runOnce();
       } else {
         const getRun = projections.getRun;
         let planned = false;
@@ -267,19 +348,90 @@ it.effect.each([true, false])(
               Effect.suspend(() => {
                 if (planned) return Effect.void;
                 planned = true;
-                return claim(false).pipe(Effect.orDie, Effect.asVoid);
+                return worker.runOnce().pipe(Effect.orDie, Effect.asVoid);
               }),
             ),
           ),
         );
         assert.isTrue(Exit.isFailure(yield* Effect.exit(grant)));
         assert.isTrue(planned);
-        assert.isFalse((yield* claim(true)).committed);
       }
-      assert.equal(submissions, 1);
+      assert.equal(providerStart.mock.calls.length, 1);
       assert.equal(
         (yield* projections.getRun(threadId, run.id))?.allowCodexCredits,
         grantWins ? true : undefined,
       );
-    }).pipe(Effect.provide(layerTest)),
+    }).pipe(Effect.provide(Layer.merge(layerTest, NodeServices.layer))),
+);
+
+it.effect("decodes a snapshot with an unknown Codex reset using the old recovery schema", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:unknown-codex-reset");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      threadId,
+      commandId: CommandId.make("command:unknown-codex-reset"),
+      projectId: ProjectId.make("project:receipt-race"),
+      title: "Unknown reset",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const thread = yield* projections.getThread(threadId);
+    const now = yield* DateTime.now;
+    const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 15 }));
+    yield* sink.write({
+      events: [
+        {
+          type: "thread.metadata-updated",
+          id: EventId.make("unknown-codex-reset"),
+          threadId,
+          occurredAt: now,
+          payload: {
+            ...thread,
+            limitRecovery: {
+              runId: RunId.make("run:unknown-codex-reset"),
+              resetUnknown: true,
+              resetAt,
+              autoResume: true,
+            },
+          },
+        },
+      ],
+    });
+    const snapshot = yield* projections.getShellSnapshot();
+    const candidate = Schema.encodeSync(OrchestrationV2ShellSnapshotJson)({
+      ...snapshot,
+      projects: [],
+    });
+    const oldRecovery = Schema.Struct({
+      requestId: OrchestrationV2LimitRecovery.fields.requestId,
+      runId: RunId,
+      resetAt: IsoDateTime,
+      nextCheckAt: Schema.optional(IsoDateTime),
+      autoResume: Schema.Boolean,
+      snooze: Schema.optional(Schema.Boolean),
+    });
+    const oldThread = OrchestrationV2ThreadShellJson.mapFields((fields) => ({
+      ...fields,
+      limitRecovery: Schema.optional(Schema.NullOr(oldRecovery)),
+    }));
+    const oldSnapshot = OrchestrationV2ShellSnapshotJson.mapFields((fields) => ({
+      ...fields,
+      threads: Schema.Array(oldThread),
+      archivedThreads: Schema.Array(oldThread),
+    }));
+    const decoded = Schema.decodeUnknownSync(oldSnapshot)(candidate);
+    assert.equal(
+      decoded.threads.find((row) => row.id === threadId)?.limitRecovery?.resetAt,
+      resetAt,
+    );
+  }).pipe(Effect.provide(layerTest)),
 );

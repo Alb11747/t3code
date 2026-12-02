@@ -718,7 +718,7 @@ function ThreadDetailBody(
     const recovery = props.selectedThread.limitRecovery;
     const recoveryOwnsSnooze =
       recovery?.snooze === true &&
-      recovery.resetAt !== null &&
+      !recovery.resetUnknown &&
       recovery.runId === props.selectedThread.latestRun?.runId &&
       snoozedUntil !== null &&
       Date.parse(snoozedUntil) === Date.parse(recovery.resetAt);

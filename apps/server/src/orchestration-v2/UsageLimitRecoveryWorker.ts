@@ -55,7 +55,10 @@ export function limitRecoveryCommand(
     return null;
   const identity = `${thread.id}:${thread.latestRunId}:${resetMs}`;
   const recovery = thread.limitRecovery;
-  if (recovery?.runId !== thread.latestRunId || recovery.resetAt !== resetAt) {
+  if (
+    recovery?.runId !== thread.latestRunId ||
+    (recovery.resetUnknown ? null : recovery.resetAt) !== resetAt
+  ) {
     if (nowMs - resetMs > MAX_OVERDUE_ARM_MS) return null;
     if (!autoResume && (resetAt === null || !snooze || resetMs <= nowMs)) return null;
     return {
@@ -64,17 +67,15 @@ export function limitRecoveryCommand(
       threadId: thread.id,
       limitRecovery: {
         runId: thread.latestRunId,
-        resetAt,
-        ...(resetAt === null
-          ? { nextCheckAt: new Date(nowMs + UNKNOWN_RESET_RECHECK_MS).toISOString() }
-          : {}),
+        // Keep the old ISO field decodable. This timestamp is a check, not a reported reset.
+        resetAt: resetAt ?? new Date(nowMs + UNKNOWN_RESET_RECHECK_MS).toISOString(),
+        ...(resetAt === null ? { resetUnknown: true as const } : {}),
         autoResume,
         snooze: snooze && resetAt !== null && resetMs > nowMs,
       },
     };
   }
-  const nextCheck = recovery.nextCheckAt ?? recovery.resetAt;
-  const nextCheckMs = nextCheck === null ? Infinity : Date.parse(nextCheck);
+  const nextCheckMs = Date.parse(recovery.nextCheckAt ?? recovery.resetAt);
   const snoozedUntil =
     thread.snoozedUntil == null ? null : DateTime.toEpochMillis(thread.snoozedUntil);
   if (

@@ -181,7 +181,9 @@ export function usageLimitRecoveryBannerItem(
     ? formatUpcomingTimestamp(shownAt, timestampFormat, undefined, undefined, resolve)
     : null;
   const resetDescription =
-    props.recovery?.runId === runId && props.recovery.resetAt === null && props.recovery.autoResume
+    props.recovery?.runId === runId &&
+    props.recovery.resetUnknown === true &&
+    props.recovery.autoResume
       ? resolve(msg("This run will start when quota is available."))
       : formattedTime !== null
         ? resumesUpcoming

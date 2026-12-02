@@ -2136,7 +2136,9 @@ export function threadShellFromProjection(
       (projection.thread.codexFunding === undefined && projection.thread.planUsageOnly
         ? "until-reset"
         : "default"),
-    ...(activeRun?.codexUsageHold == null ? {} : { codexUsageHold: activeRun.codexUsageHold }),
+    ...(activeRun?.status !== "starting" || activeRun.codexUsageHold == null
+      ? {}
+      : { codexUsageHold: activeRun.codexUsageHold }),
     ...(projection.thread.accountChoice ? { accountChoice: projection.thread.accountChoice } : {}),
     // Always sent, so clients can tell a server without pacing (absent) from an unpaced thread.
     paced: projection.thread.paced ?? null,
@@ -5413,6 +5415,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           THEN ${reportedReset}
           ELSE NULL
         END`;
+        const recoveryReset = sql`CASE WHEN json_extract(t.payload_json, '$.limitRecovery.resetUnknown') IS NOT 1
+          THEN json_extract(t.payload_json, '$.limitRecovery.resetAt') END`;
         const rows = yield* sql<{
           readonly payload_json: string;
           readonly run_id: string;
@@ -5498,13 +5502,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             AND (
               (
                 json_extract(t.payload_json, '$.limitRecovery.runId') IS r.run_id
-                AND json_extract(t.payload_json, '$.limitRecovery.resetAt') IS ${validReset}
+                AND ${recoveryReset} IS ${validReset}
                 AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
-                AND (${booleanInt(options.includeWaiting === true)} OR julianday(COALESCE(json_extract(t.payload_json, '$.limitRecovery.nextCheckAt'), json_extract(item.payload_json, '$.failure.resetAt'))) <= julianday(${DateTime.formatIso(options.now)}))
+                AND (${booleanInt(options.includeWaiting === true)} OR julianday(COALESCE(json_extract(t.payload_json, '$.limitRecovery.nextCheckAt'), json_extract(t.payload_json, '$.limitRecovery.resetAt'))) <= julianday(${DateTime.formatIso(options.now)}))
                 AND (
                   (${booleanInt(options.includeWaiting === true)}
                     AND json_extract(t.payload_json, '$.limitRecovery.snooze') = 1
-                    AND julianday(json_extract(t.payload_json, '$.snoozedUntil')) = julianday(COALESCE(json_extract(t.payload_json, '$.limitRecovery.nextCheckAt'), json_extract(item.payload_json, '$.failure.resetAt'))))
+                    AND julianday(json_extract(t.payload_json, '$.snoozedUntil')) = julianday(COALESCE(json_extract(t.payload_json, '$.limitRecovery.nextCheckAt'), json_extract(t.payload_json, '$.limitRecovery.resetAt'))))
                   OR json_extract(t.payload_json, '$.snoozedUntil') IS NULL
                   OR julianday(json_extract(t.payload_json, '$.snoozedUntil')) <= julianday(${DateTime.formatIso(options.now)})
                 )
@@ -5512,7 +5516,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               OR (
                 (
                   json_extract(t.payload_json, '$.limitRecovery.runId') IS NOT r.run_id
-                  OR json_extract(t.payload_json, '$.limitRecovery.resetAt') IS NOT ${validReset}
+                  OR ${recoveryReset} IS NOT ${validReset}
                 )
                 AND (
                   ${booleanInt(options.autoResume)}
@@ -9322,7 +9326,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ${isBackgroundWakeShellRun("presented")} AS latest_run_background_wake,
               active.run_id AS active_run_id,
               active.status AS active_run_status,
-              json_extract(active.payload_json, '$.codexUsageHold') AS codex_usage_hold_json,
+              CASE WHEN active.status = 'starting'
+                THEN json_extract(active.payload_json, '$.codexUsageHold')
+              END AS codex_usage_hold_json,
               (
                 SELECT r.status
                 -- Read active runs by status. Walking the ordinal index to skip this sort

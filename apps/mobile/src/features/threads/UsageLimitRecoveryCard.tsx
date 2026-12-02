@@ -55,7 +55,7 @@ export function UsageLimitRecoveryCard({
   const runId = thread.latestRun?.runId;
   const recovery = thread.limitRecovery;
   const waitingForQuota =
-    recovery?.runId === runId && recovery?.resetAt === null && recovery.autoResume;
+    recovery?.runId === runId && recovery?.resetUnknown === true && recovery.autoResume;
   const scheduled =
     recovery?.runId === runId && recovery?.resetAt === resetAt && recovery?.autoResume;
   const nextCheckAt =

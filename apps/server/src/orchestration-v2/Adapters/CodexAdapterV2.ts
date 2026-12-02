@@ -36,7 +36,7 @@ import { classifyCodexManagedError } from "../../provider/CodexManagedErrors.ts"
 import {
   buildCodexInitializeParams,
   codexAppServerEnvironment,
-  codexCustomEndpoint,
+  codexPlanOnlyConfig,
   codexDefaultReasoningEffortOverride,
   resolveCodexAppServerArgs,
 } from "../../provider/CodexProvider.ts";
@@ -2552,25 +2552,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ),
             withAppServerDeadline("config/read"),
           );
-        const planOnlyConfig = (config: Readonly<Record<string, unknown>>) => {
-          if (codexCustomEndpoint(config) === undefined) return undefined;
-          const selected = config.model_provider;
-          if (typeof selected === "string" && selected !== "openai") {
-            return { [`model_providers.${selected}.http_headers.X-T3-Plan-Only`]: "1" };
-          }
-          // Codex reserves its built-in provider ID; represent the custom base URL under a session override.
-          if (typeof config.openai_base_url !== "string") return undefined;
-          return {
-            model_provider: "t3-plan-only-openai",
-            "model_providers.t3-plan-only-openai": {
-              name: "OpenAI",
-              base_url: config.openai_base_url,
-              wire_api: "responses",
-              requires_openai_auth: true,
-              http_headers: { "X-T3-Plan-Only": "1" },
-            },
-          };
-        };
         const configuredPlanOnlyConfig = (
           policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy | undefined,
         ) =>
@@ -2579,7 +2560,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 Effect.andThen(
                   client.request("config/read", { cwd: policy.cwd, includeLayers: false }),
                 ),
-                Effect.map((result) => planOnlyConfig(result.config)),
+                Effect.map((result) => codexPlanOnlyConfig(result.config)),
                 withAppServerDeadline("config/read"),
               )
             : Effect.undefined;
@@ -2650,6 +2631,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           readonly hold?: CodexGoalHold;
           abandoned: boolean;
           submitted: boolean;
+          requestSent?: true;
           promptSubmission?: Deferred.Deferred<void>;
           nativeTurnId?: string;
           nativeStarted: boolean;
@@ -6342,7 +6324,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               }
               return;
             }
-            if (acceptance !== undefined && acceptance.nativeTurnId === undefined) {
+            const paused = yield* codexPaused;
+            if (
+              acceptance !== undefined &&
+              acceptance.nativeTurnId === undefined &&
+              (!paused || acceptance.requestSent)
+            ) {
               yield* acceptNativeTurn(payload.threadId, acceptance, {
                 id: payload.turn.id,
                 startedAt: codexTimestamp(payload.turn.startedAt),
@@ -6353,13 +6340,23 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               return;
             }
             const goalHold = goalHolds.get(payload.threadId);
+            if (paused && rootProviderThreads.has(payload.threadId)) {
+              const claimed =
+                goalHold === undefined
+                  ? undefined
+                  : claimGoalHold(payload.threadId, goalHold.event);
+              yield* Effect.all(
+                [
+                  claimed === undefined
+                    ? pauseNativeGoal(payload.threadId)
+                    : pauseClaimedGoal(payload.threadId, claimed, true),
+                  stopAbandonedTurn(payload.threadId, payload.turn.id),
+                ],
+                { concurrency: 2, discard: true },
+              ).pipe(Effect.forkIn(scope));
+              return;
+            }
             if (goalHold !== undefined) {
-              if (
-                goalsByNativeThread.get(payload.threadId)?.status === "active" &&
-                (yield* codexPaused)
-              ) {
-                yield* pauseNativeGoal(payload.threadId).pipe(Effect.forkIn(scope));
-              }
               yield* registerHeldTurn(payload.threadId, goalHold, {
                 id: payload.turn.id,
                 startedAt: codexTimestamp(payload.turn.startedAt),
@@ -7936,7 +7933,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               Effect.flatMap((params) =>
                 codexPaused.pipe(
                   Effect.flatMap((paused) =>
-                    paused ? Effect.fail(pausedSubmission) : client.request("turn/start", params),
+                    paused
+                      ? Effect.fail(pausedSubmission)
+                      : Effect.suspend(() => {
+                          const acceptance = nativeTurnAcceptances.get(nativeThreadId);
+                          if (acceptance !== undefined) acceptance.requestSent = true;
+                          return client.request("turn/start", params);
+                        }),
                   ),
                 ),
               ),
@@ -9018,7 +9021,32 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               }),
             );
           }
-          const resume = client.raw.request("thread/resume", { threadId, ...params });
+          const resume = Effect.gen(function* () {
+            if (yield* codexPaused) {
+              const { goal } = yield* client.request("thread/goal/get", { threadId }).pipe(
+                Effect.catchIf(
+                  (cause) =>
+                    isCodexAppServerRequestError(cause) &&
+                    (cause.code === -32601 || cause.errorMessage === "goals feature is disabled"),
+                  () => Effect.succeed({ goal: null }),
+                ),
+              );
+              if (goal?.status === "active") {
+                const paused = yield* client.request("thread/goal/set", {
+                  threadId,
+                  status: "paused",
+                });
+                goalsByNativeThread.set(threadId, providerGoalFromCodex(paused.goal));
+                if (paused.goal.status === "active") {
+                  return yield* toProtocolError(
+                    "The Codex goal is still active while Codex is paused.",
+                  );
+                }
+                if (paused.goal.status === "paused") goalsPausedForWake.add(threadId);
+              }
+            }
+            return yield* client.raw.request("thread/resume", { threadId, ...params });
+          });
           return yield* resume.pipe(
             Effect.catchTags({
               CodexAppServerRequestError: (cause) => {
@@ -9100,7 +9128,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           const pinned = pinnedStdioMcpServers.get(threadId);
           const planConfig =
             turnInput.runtimePolicy.planUsageOnly && config !== undefined
-              ? planOnlyConfig(config)
+              ? codexPlanOnlyConfig(config)
               : undefined;
           const planChanged =
             (!turnInput.runtimePolicy.planUsageOnly || config !== undefined) &&
@@ -9210,6 +9238,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               const { turn } = yield* Effect.gen(function* () {
                 const prepared = yield* turnInput.preparePrompt?.() ?? Effect.undefined;
                 yield* turnInput.beforeCodexSubmission?.() ?? Effect.void;
+                if (acceptance !== undefined) acceptance.requestSent = true;
                 return yield* client.request(
                   "turn/start",
                   prepared === undefined || prepared.blocks.length === 0
@@ -9826,7 +9855,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               yield* submitNativeTurn(
                 turnInput,
                 "thread/compact/start",
-                Effect.suspend(() => turnInput.beforeCodexSubmission?.() ?? Effect.void).pipe(
+                Effect.gen(function* () {
+                  yield* turnInput.beforeCodexSubmission?.() ?? Effect.void;
+                  const acceptance = nativeTurnAcceptances.get(threadId);
+                  if (acceptance !== undefined) acceptance.requestSent = true;
+                }).pipe(
                   Effect.andThen(client.request("thread/compact/start", { threadId })),
                   Effect.as(undefined),
                 ),
@@ -11062,7 +11095,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 goalsByNativeThread,
                 ([threadId, goal]) =>
                   goal?.status === "active" ? pauseNativeGoal(threadId) : Effect.void,
-                { discard: true },
+                { concurrency: "unbounded", discard: true },
               ),
             ),
             Effect.forkIn(scope),

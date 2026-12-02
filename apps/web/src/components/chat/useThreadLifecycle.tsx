@@ -295,7 +295,7 @@ export function useThreadLifecycle(input: ThreadLifecycleInput) {
     const recovery = activeThreadShell?.limitRecovery;
     const recoveryOwnsSnooze =
       recovery?.snooze === true &&
-      recovery.resetAt !== null &&
+      !recovery.resetUnknown &&
       recovery.runId === activeThreadShell?.latestRun?.runId &&
       activeThreadShell?.snoozedUntil != null &&
       Date.parse(activeThreadShell.snoozedUntil) === Date.parse(recovery.resetAt);

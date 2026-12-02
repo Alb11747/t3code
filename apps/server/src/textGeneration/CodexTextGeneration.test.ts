@@ -214,6 +214,7 @@ function withFakeCodexEnv<A, E, R>(
     customModels?: ReadonlyArray<string>;
     managedRuntime?: boolean;
     cliVersion?: string | null;
+    routingConfig?: Readonly<Record<string, unknown>>;
   },
   effectFn: (textGeneration: TextGeneration.TextGeneration["Service"]) => Effect.Effect<A, E, R>,
 ) {
@@ -246,12 +247,39 @@ function withFakeCodexEnv<A, E, R>(
             revision: "test",
           })
         : undefined,
+      input.routingConfig === undefined ? undefined : () => Effect.succeed(input.routingConfig),
     );
     return yield* effectFn(textGeneration);
   }).pipe(Effect.scoped);
 }
 
 it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
+  it.effect.each([
+    {
+      routingConfig: {
+        model_provider: "hub",
+        model_providers: { hub: { base_url: "https://hub.test/v1" } },
+      },
+      requireArg: 'model_providers.hub.http_headers.X-T3-Plan-Only="1"',
+    },
+    {
+      routingConfig: { openai_base_url: "https://hub.test/v1" },
+      requireArg:
+        'model_providers.t3-plan-only-openai={"name"="OpenAI","base_url"="https://hub.test/v1","wire_api"="responses","requires_openai_auth"=true,"http_headers"={"X-T3-Plan-Only"="1"}}',
+    },
+  ])(
+    "passes the plan-only header to codex exec for $routingConfig",
+    ({ routingConfig, requireArg }) =>
+      withFakeCodexEnv(
+        { output: JSON.stringify({ title: "Live title" }), routingConfig, requireArg },
+        (service) =>
+          service.generateThreadTitle({
+            cwd: process.cwd(),
+            message: "Review the patch.",
+            modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+          }),
+      ).pipe(Effect.provide(ServerSettings.layerTest({ codexPlanUsageOnly: true }))),
+  );
   it.effect.each(["exec", "mcp list"] as const)(
     "kills a stalled %s CLI when its request is interrupted",
     (command) =>

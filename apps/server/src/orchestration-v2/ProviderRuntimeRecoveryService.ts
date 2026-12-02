@@ -216,12 +216,22 @@ export const make = Effect.gen(function* () {
       const runIdByAttempt = new Map(
         projection.runs.flatMap((run) =>
           (run.status === "running" || (run.status === "starting" && run.startedAt !== null)) &&
+          run.codexUsageHold == null &&
+          run.codexSubmissionAttemptId !== run.activeAttemptId &&
           run.activeAttemptId !== null
             ? [[run.activeAttemptId, run.id] as const]
             : [],
         ),
       );
-      if (runIdByAttempt.size === 0) return projection;
+      const rewind = (unaccepted: ReadonlySet<RunId>) => ({
+        ...projection,
+        runs: projection.runs.map((run) =>
+          unaccepted.has(run.id) || (run.status === "running" && run.codexUsageHold != null)
+            ? { ...run, status: "starting" as const, startedAt: null }
+            : run,
+        ),
+      });
+      if (runIdByAttempt.size === 0) return rewind(new Set());
       const unaccepted = new Set(runIdByAttempt.values());
       const accept = (turns: ReadonlyArray<{ readonly runAttemptId: RunAttemptId | null }>) => {
         for (const turn of turns) {
@@ -231,7 +241,7 @@ export const make = Effect.gen(function* () {
         }
       };
       accept(projection.providerTurns);
-      if (unaccepted.size === 0) return projection;
+      if (unaccepted.size === 0) return rewind(unaccepted);
       for (const attempt of projection.attempts) {
         if (unaccepted.has(attempt.runId)) runIdByAttempt.set(attempt.id, attempt.runId);
       }
@@ -254,12 +264,7 @@ export const make = Effect.gen(function* () {
             ),
           )).providerTurns,
       );
-      return {
-        ...projection,
-        runs: projection.runs.map((run) =>
-          unaccepted.has(run.id) ? { ...run, status: "starting" as const, startedAt: null } : run,
-        ),
-      };
+      return rewind(unaccepted);
     },
   );
 
@@ -538,6 +543,19 @@ export const make = Effect.gen(function* () {
         ...runs.filter((run) => run.status === "starting" && run.codexUsageHold != null),
       ];
       for (const run of keptRuns) {
+        if (
+          run.codexUsageHold != null &&
+          stored.runs.some((saved) => saved.id === run.id && saved.status === "running")
+        ) {
+          events.push({
+            id: yield* allocateEventId(),
+            type: "run.updated",
+            threadId: projection.thread.id,
+            runId: run.id,
+            occurredAt: now,
+            payload: run,
+          });
+        }
         for (const attempt of projection.attempts.filter(
           (candidate) => candidate.id === run.activeAttemptId && candidate.status === "running",
         )) {

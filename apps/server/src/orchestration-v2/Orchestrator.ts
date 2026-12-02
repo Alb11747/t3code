@@ -5982,11 +5982,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       if (
-        (resetAt === null && nextCheckAt === null) ||
         thread.archivedAt !== null ||
         run?.id !== command.limitRecovery.runId ||
         failure?.class !== "usage_limit" ||
-        resetAt !== command.limitRecovery.resetAt ||
+        resetAt !== (command.limitRecovery.resetUnknown ? null : command.limitRecovery.resetAt) ||
         projection.runtimeRequests.some((request) => request.status === "pending")
       ) {
         return yield* new OrchestratorDispatchError({
@@ -8839,7 +8838,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection.thread.codexQuotaWait === "return-error" ||
         recovery.requestId !== command.usageLimitRecoveryRequestId ||
         recovery.runId !== run.id ||
-        recovery.resetAt !== expectedReset ||
+        (recovery.resetUnknown ? null : recovery.resetAt) !== expectedReset ||
         ((command.usageLimitReady !== true || command.creationSource !== "server") &&
           (nextCheckAt == null || Date.parse(nextCheckAt) > DateTime.toEpochMillis(now))) ||
         projection.thread.archivedAt !== null ||

@@ -499,7 +499,8 @@ export type OrchestrationV2ProviderCapabilities = typeof OrchestrationV2Provider
 export const OrchestrationV2LimitRecovery = Schema.Struct({
   requestId: Schema.optional(CommandId),
   runId: RunId,
-  resetAt: Schema.NullOr(IsoDateTime),
+  resetAt: IsoDateTime,
+  resetUnknown: Schema.optional(Schema.Literal(true)),
   nextCheckAt: Schema.optional(IsoDateTime),
   autoResume: Schema.Boolean,
   snooze: Schema.optional(Schema.Boolean),
@@ -526,7 +527,8 @@ export type CodexUsageHold = typeof CodexUsageHold.Type;
 
 export const OrchestrationV2LimitRecoveryUpdate = Schema.Struct({
   runId: RunId,
-  resetAt: Schema.NullOr(IsoDateTime),
+  resetAt: IsoDateTime,
+  resetUnknown: Schema.optional(Schema.Literal(true)),
   nextCheckAt: Schema.optional(IsoDateTime),
   autoResume: Schema.optional(Schema.Boolean),
   snooze: Schema.optional(Schema.Boolean),
@@ -980,6 +982,7 @@ export const OrchestrationV2Run = Schema.Struct({
   queuePosition: Schema.optional(Schema.NullOr(PositiveInt)),
   queueHeld: Schema.optional(Schema.Boolean),
   codexUsageHold: Schema.optional(Schema.NullOr(CodexUsageHold)),
+  codexSubmissionAttemptId: Schema.optional(RunAttemptId),
   allowCodexCredits: Schema.optional(Schema.Literal(true)),
   /** Native input may already be saved; an outstanding offer must never automatically execute. */
   boundaryOffer: Schema.optional(

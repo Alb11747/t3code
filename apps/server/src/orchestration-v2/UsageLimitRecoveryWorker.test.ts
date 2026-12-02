@@ -133,8 +133,8 @@ describe("limitRecoveryCommand arming", () => {
     const command = limitRecoveryCommand({ ...thread, codexQuotaWait: "until-reset" }, true, nowMs);
     assert.equal(command?.type, "thread.metadata.update");
     if (command?.type === "thread.metadata.update") {
-      assert.equal(command.limitRecovery?.resetAt, null);
-      assert.isAbove(Date.parse(command.limitRecovery?.nextCheckAt ?? ""), nowMs);
+      assert.isTrue(command.limitRecovery?.resetUnknown);
+      assert.isAbove(Date.parse(command.limitRecovery?.resetAt ?? ""), nowMs);
     }
     assert.isNull(limitRecoveryCommand({ ...thread, codexQuotaWait: "return-error" }, true, nowMs));
   });

@@ -80,6 +80,7 @@ import * as ModelManifest from "../../provider/ModelManifest.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
 import * as CodexAdapterV2 from "./CodexAdapterV2.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import { withCodexReplayChildMetadata } from "./CodexAdapterV2.testkit.ts";
 import * as CodexAdapterV2Testkit from "./CodexAdapterV2.testkit.ts";
 import { runCodexAdapterForkSuite } from "./CodexAdapterV2.fork.testkit.ts";
@@ -16942,6 +16943,169 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           ),
         ),
       ),
+    );
+
+    it.effect("interrupts a paused goal follow-up before the pause is acknowledged", () =>
+      Effect.gen(function* () {
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const prompt = "Keep going";
+        const [pause, pauseAck] = request(
+          4,
+          "thread/goal/set",
+          { threadId: nativeThreadId, status: "paused" },
+          { goal: codexGoal("paused", 10) },
+        );
+        const transcript = makeCodexReplayTranscript({
+          scenario: "paused-held-goal",
+          entries: [
+            ...codexReplayPreamble({ nativeThreadId, nativeTurnId: "goal-turn-a", prompt }),
+            notification("goal active", "thread/goal/updated", {
+              threadId: nativeThreadId,
+              turnId: "goal-turn-a",
+              goal: codexGoal("active", 10),
+            }),
+            notification("first turn done", "turn/completed", {
+              threadId: nativeThreadId,
+              turn: makeCodexReplayTurn({ id: "goal-turn-a", status: "completed" }),
+            }),
+            notification("late follow-up", "turn/started", {
+              threadId: nativeThreadId,
+              turn: makeCodexReplayTurn({ id: "goal-turn-b", status: "inProgress" }),
+            }),
+            pause!,
+            ...request(
+              5,
+              "turn/interrupt",
+              { threadId: nativeThreadId, turnId: "goal-turn-b" },
+              {},
+            ),
+            pauseAck!,
+          ],
+        });
+        const harness = yield* makeCodexReplayHarness(
+          transcript,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          (entry) =>
+            entry.label === "late follow-up"
+              ? settings.updateSettings({ codexPaused: true }).pipe(Effect.orDie, Effect.asVoid)
+              : Effect.void,
+        );
+        yield* harness.runtime.startTurn(
+          makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("paused-held-goal"),
+            text: prompt,
+          }),
+        );
+        yield* harness.firstTerminal;
+        assert.deepEqual(
+          harness.terminalEvents().map((event) => event.status),
+          ["completed"],
+        );
+        assert.isFalse(
+          harness.events.some(
+            (event) =>
+              event.type === "provider_turn.updated" &&
+              event.providerTurn.nativeTurnRef?.nativeId === "goal-turn-b",
+          ),
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+            ServerSettings.layerTest(),
+          ),
+        ),
+      ),
+    );
+
+    it.effect(
+      "pauses a goal before resume and interrupts late turns before the pause response",
+      () =>
+        Effect.gen(function* () {
+          const [pauseRequest, pauseResponse] = request(
+            7,
+            "thread/goal/set",
+            { threadId: nativeThreadId, status: "paused" },
+            { goal: codexGoal("paused", 10) },
+          );
+          const lateTurn = "late-goal-turn";
+          const transcript = makeCodexReplayTranscript({
+            scenario: "globally-paused-goal-resume",
+            entries: [
+              ...sessionStart,
+              ...request(
+                3,
+                "config/read",
+                { cwd: "/workspace", includeLayers: false },
+                { config: {}, origins: {} },
+              ),
+              ...request(
+                4,
+                "thread/goal/get",
+                { threadId: nativeThreadId },
+                { goal: codexGoal("active", 10) },
+              ),
+              ...request(
+                5,
+                "thread/goal/set",
+                { threadId: nativeThreadId, status: "paused" },
+                { goal: codexGoal("paused", 10) },
+              ),
+              ...request(
+                6,
+                "thread/resume",
+                {
+                  threadId: nativeThreadId,
+                  excludeTurns: true,
+                  config: CodexAdapterV2.CODEX_THREAD_CONFIG,
+                },
+                { thread: { id: nativeThreadId, updatedAt: 1782622450 } },
+              ),
+              notification("late continuation", "turn/started", {
+                threadId: nativeThreadId,
+                turn: makeCodexReplayTurn({ id: lateTurn, status: "inProgress" }),
+              }),
+              pauseRequest!,
+              ...request(8, "turn/interrupt", { threadId: nativeThreadId, turnId: lateTurn }, {}),
+              pauseResponse!,
+            ],
+          });
+          const interruptSent = yield* Deferred.make<void>();
+          const harness = yield* makeCodexReplayHarness(transcript, undefined, (method) =>
+            method === "turn/interrupt"
+              ? Deferred.succeed(interruptSent, undefined).pipe(Effect.asVoid)
+              : Effect.void,
+          );
+          yield* harness.runtime.resumeThread({
+            providerThread: harness.providerThread,
+            modelSelection: CODEX_TEST_MODEL_SELECTION,
+            runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+          });
+          yield* Deferred.await(interruptSent);
+          assert.isFalse(harness.events.some((event) => event.type === "provider_turn.updated"));
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            Layer.mergeAll(
+              IdAllocator.layer,
+              McpProviderSessions.layer,
+              NodeServices.layer,
+              NodeCrypto.layer,
+              ServerSettings.layerTest({ codexPaused: true }),
+            ),
+          ),
+        ),
     );
 
     // regression: #21865 goal turns Codex continues after a server restart ran with no UI

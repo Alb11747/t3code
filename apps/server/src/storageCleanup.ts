@@ -209,7 +209,7 @@ function heldForLimitRecovery(
   const recovery = thread.limitRecovery;
   if (
     recovery?.runId === thread.latestRunId &&
-    (recovery.resetAt === thread.usageLimitResetAt || recovery.resetAt === null)
+    (recovery.resetAt === thread.usageLimitResetAt || recovery.resetUnknown === true)
   )
     // An auto-resume holds until its continuation replaces the failed run.
     return recovery.autoResume || (recovery.snooze === true && resetMs > now);
