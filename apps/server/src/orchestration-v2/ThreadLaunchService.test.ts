@@ -70,6 +70,7 @@ import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
@@ -364,6 +365,7 @@ function makeHarness(options: HarnessOptions = {}) {
       layerDatabase,
       layerExternalServices,
     ),
+    layerOrchestrator,
     createWorktree,
     removeWorktree,
     deleteLocalBranch,
@@ -424,6 +426,39 @@ const forkSideChat = (
     .pipe(Effect.as(targetThreadId));
 };
 
+const completeScheduledRun = Effect.fn("completeScheduledRun")(function* (
+  taskId: ScheduledTaskId,
+  threadId: ThreadId,
+) {
+  const threads = yield* ThreadManagement.ThreadManagementService;
+  const tasks = yield* ScheduledTasks.ScheduledTaskService;
+  const sink = yield* EventSink.EventSinkV2;
+  const projection = yield* threads.getThreadProjection(threadId);
+  const message = projection.messages.find((candidate) => candidate.scheduledTaskId === taskId);
+  const run = projection.runs.find((candidate) => candidate.id === message?.runId);
+  assert.isDefined(run);
+  const completedAt = yield* DateTime.now;
+  // This harness disables provider execution. Commit its terminal event explicitly.
+  yield* sink.write({
+    events: [
+      {
+        id: EventId.make(`scheduled-prompt-completed:${run!.id}`),
+        type: "run.updated",
+        threadId,
+        runId: run!.id,
+        occurredAt: completedAt,
+        payload: { ...run!, status: "completed", completedAt },
+      },
+    ],
+  });
+  const settled = yield* tasks.subscribeList().pipe(
+    Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === taskId)),
+    Stream.filter((task) => task !== undefined && task.lastRunStatus !== "running"),
+    Stream.runHead,
+  );
+  assert.equal(Option.getOrThrow(settled)?.lastRunStatus, "succeeded");
+});
+
 it.effect.each(
   (["new", "existing"] as const).flatMap((target) =>
     (["user", "agent"] as const).map((createdBy) => ({ target, createdBy })),
@@ -470,7 +505,7 @@ it.effect.each(
         creationSource: createdBy === "agent" ? "mcp" : "web",
       });
       const result = yield* tasks.runNow({ id: task.id });
-      assert.equal(result.task.lastRunStatus, "succeeded");
+      assert.equal(result.task.lastRunStatus, target === "existing" ? "running" : "succeeded");
       const projectThreads = yield* threads.listProjectThreads({
         projectId,
         includeSubagents: false,
@@ -491,7 +526,10 @@ it.effect.each(
       );
       assert.equal(turnItem?.text, task.prompt);
       assert.equal(turnItem?.scheduledTaskId, task.id);
-    }).pipe(Effect.provide(Layer.mergeAll(harness.layer, layerScheduledTasks)));
+      if (target === "existing") yield* completeScheduledRun(task.id, thread!.id);
+    }).pipe(
+      Effect.provide(Layer.mergeAll(harness.layer, layerScheduledTasks, harness.layerOrchestrator)),
+    );
   },
 );
 
@@ -630,13 +668,16 @@ it.effect("runs a thread-bound automation on the provider the thread uses now", 
     });
 
     const result = yield* tasks.runNow({ id: task.id });
-    assert.equal(result.task.lastRunStatus, "succeeded");
+    assert.equal(result.task.lastRunStatus, "running");
     const projection = yield* threads.getThreadProjection(launched.threadId);
     const message = projection.messages.find((item) => item.scheduledTaskId === task.id);
     const run = projection.runs.find((item) => item.id === message?.runId);
     assert.deepStrictEqual(run?.modelSelection, claudeModelSelection);
     assert.deepStrictEqual(projection.thread.modelSelection, claudeModelSelection);
-  }).pipe(Effect.provide(Layer.mergeAll(harness.layer, layerScheduledTasks)));
+    yield* completeScheduledRun(task.id, launched.threadId);
+  }).pipe(
+    Effect.provide(Layer.mergeAll(harness.layer, layerScheduledTasks, harness.layerOrchestrator)),
+  );
 });
 
 it.effect("stores a draft's account choice under the alias the hub's router uses now", () => {
