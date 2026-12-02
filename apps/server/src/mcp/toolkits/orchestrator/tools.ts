@@ -99,7 +99,7 @@ const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
 
 const DelegateTaskTool = Tool.make("delegate_task", {
   description:
-    "Start one child agent with only `task`. No parent history. Async mode observes `startOutcome` for up to 15 seconds. A hold or failure observed in that window can end wait mode early. Wait mode otherwise waits for the result for 30 seconds by default, capped at 45 seconds. Separate checkout or PR per child: `isolation:'worktree'`. Set a requested compaction threshold with `target.autoCompactLimit`. Codex treats it as advice. Keep `taskId` for `task_status` and `task_cancel`. Use `target.planUsageOnly:true` to wait for Codex subscription quota. No secrets in `task`.",
+    "Start one child agent with only `task`. No parent history. Async mode observes `startOutcome` for up to 15 seconds. A hold or failure observed in that window can end wait mode early. Wait mode otherwise waits for the result for 30 seconds by default, capped at 45 seconds. Separate checkout or PR per child: `isolation:'worktree'`. Set a requested compaction threshold with `target.autoCompactLimit`. Codex treats it as advice. Keep `taskId` for `task_status` and `task_cancel`. Use `target.planUsageOnly:true` to wait for Codex subscription quota. Use `target.planUsageOnly:true` to wait for Codex subscription quota. No secrets in `task`.",
   parameters: OrchestratorMcpDelegateTaskInput,
   success: OrchestratorMcpDelegateTaskResult,
   failure: OrchestratorMcpFailure,
