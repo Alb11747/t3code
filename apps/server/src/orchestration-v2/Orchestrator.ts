@@ -2599,7 +2599,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : cause;
     const backlogExceeded = isCompactionBacklogError(cause);
     // A refusal before execution must not replace the provider run that owns the queue's hold.
-    const status = backlogExceeded ? "cancelled" : "failed";
+    const status: OrchestrationV2Run["status"] = backlogExceeded ? "cancelled" : "failed";
     const failure = makeProviderFailure({
       cause: failureCause,
       ...(backlogExceeded ? { message: cause.message } : {}),

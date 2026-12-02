@@ -647,14 +647,29 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       const query = vi.spyOn(ClaudeSdk, "query").mockImplementation(
         () =>
           ({
-            initializationResult: async () => ({
+            initializationResult: async (): Promise<ClaudeSdk.SDKControlInitializeResponse> => ({
               account: { email: "account@example.com", subscriptionType, tokenSource: "oauth" },
               commands: [],
+              agents: [],
+              output_style: "default",
+              available_output_styles: ["default"],
+              models: [],
             }),
-            usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => ({
-              rate_limits_available: true,
-              rate_limits: { five_hour: { utilization: 12, resets_at: null } },
-            }),
+            usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET:
+              async (): Promise<ClaudeSdk.SDKControlGetUsageResponse> => ({
+                session: {
+                  total_cost_usd: 0,
+                  total_api_duration_ms: 0,
+                  total_duration_ms: 0,
+                  total_lines_added: 0,
+                  total_lines_removed: 0,
+                  model_usage: {},
+                },
+                subscription_type: subscriptionType,
+                rate_limits_available: true,
+                rate_limits: { five_hour: { utilization: 12, resets_at: null } },
+                behaviors: null,
+              }),
           }) as ReturnType<typeof ClaudeSdk.query>,
       );
       yield* Effect.addFinalizer(() => Effect.sync(() => query.mockRestore()));

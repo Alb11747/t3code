@@ -1623,7 +1623,9 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         keepWarm: hold,
       });
       yield* session.show(turn, hold);
-      assert.deepInclude((yield* Queue.take(harness.systemNoticeReceipts)).turnItem, {
+      const reopened = (yield* Queue.take(harness.systemNoticeReceipts)).turnItem;
+      assert.notEqual(reopened.id, running.id);
+      assert.deepInclude(reopened, {
         status: "running",
         keepWarm: hold,
       });
@@ -1633,7 +1635,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       assert.equal(terminal.status, "failed");
       assert.deepInclude(terminal.failure, { class: "usage_limit", resetAt: hold.resetAt });
       const completed = (yield* Queue.take(harness.systemNoticeReceipts)).turnItem;
-      assert.deepInclude(completed, { id: running.id, status: "completed", keepWarm: hold });
+      assert.deepInclude(completed, { id: reopened.id, status: "completed", keepWarm: hold });
       // A poll that read the hold before the turn ended cannot reopen its notice.
       yield* session.show(turn, hold);
       assert.isNull(yield* session.turn);
@@ -1713,8 +1715,9 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       yield* session.show(turn, released);
       yield* Queue.take(harness.systemNoticeReceipts);
       yield* session.restore(turn, true);
-      assert.deepInclude((yield* Queue.take(harness.systemNoticeReceipts)).turnItem, {
-        id: running.id,
+      const restored = (yield* Queue.take(harness.systemNoticeReceipts)).turnItem;
+      assert.notEqual(restored.id, running.id);
+      assert.deepInclude(restored, {
         startedAt: running.startedAt,
         status: "running",
         keepWarm: hold,
@@ -1725,7 +1728,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       yield* Queue.take(harness.systemNoticeReceipts);
       yield* session.restore(turn);
       assert.deepInclude((yield* Queue.take(harness.systemNoticeReceipts)).turnItem, {
-        id: running.id,
+        id: restored.id,
         message: `Usage hold restored at ${DateTime.formatIso(now)}.`,
       });
       yield* session.show(turn, hold);
