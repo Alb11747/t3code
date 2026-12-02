@@ -5187,16 +5187,16 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           const eventSink = yield* EventSink.EventSinkV2;
           const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
           const now = yield* DateTime.now;
-          const parentThreadId = ThreadId.make(`thread:followup-${outcome}`);
-          const projectId = ProjectId.make(`project:followup-${outcome}`);
-          const parentRunId = RunId.make(`run:followup-${outcome}`);
-          const rootNodeId = NodeId.make(`node:followup-${outcome}`);
+          const parentThreadId = ThreadId.make(`thread:followup-${scenario}`);
+          const projectId = ProjectId.make(`project:followup-${scenario}`);
+          const parentRunId = RunId.make(`run:followup-${scenario}`);
+          const rootNodeId = NodeId.make(`node:followup-${scenario}`);
           yield* seedParentWithTerminalTask({
             threadId: parentThreadId,
             projectId,
             runId: parentRunId,
             rootNodeId,
-            taskId: NodeId.make(`node:seed-${outcome}`),
+            taskId: NodeId.make(`node:seed-${scenario}`),
             deliveryState: "acknowledged",
             now,
           });
@@ -5205,7 +5205,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
             projectId,
             parentRunId,
             rootNodeId,
-            name: `followup-child-${outcome}`,
+            name: `followup-child-${scenario}`,
             completionWake: "always",
             continuationPending: false,
             runStatus: "completed",
@@ -5217,7 +5217,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           assert.equal(firstWake.delegatedCompletion?.parentRunId, parentRunId);
           yield* orchestrator.dispatch({
             type: "delegated_task.completion-delivery.acknowledge",
-            commandId: CommandId.make(`command:followup-ack-${outcome}`),
+            commandId: CommandId.make(`command:followup-ack-${scenario}`),
             parentThreadId,
             taskId: child.taskId,
             observedByRunId: parentRunId,
@@ -5249,10 +5249,10 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
             (run) => run.id === parentRunId,
           )!;
           yield* eventSink.write({
-            commandId: reconcileCommandId(`followup-parent-finished-${outcome}`),
+            commandId: reconcileCommandId(`followup-parent-finished-${scenario}`),
             events: [
               {
-                id: EventId.make(`event:followup-parent-finished-${outcome}`),
+                id: EventId.make(`event:followup-parent-finished-${scenario}`),
                 type: "run.updated",
                 threadId: parentThreadId,
                 runId: parentRunId,
@@ -5261,13 +5261,13 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
               },
             ],
           });
-          const siblingThreadId = ThreadId.make("thread:followup-failed-sibling");
+          const siblingThreadId = ThreadId.make(`thread:followup-${scenario}:sender`);
           if (siblingSend) {
             const target = (yield* orchestrator.getThreadProjection(child.childThreadId)).thread;
             yield* eventSink.write({
               events: [
                 {
-                  id: EventId.make("event:followup-failed-sibling-created"),
+                  id: EventId.make(`event:followup-${scenario}:sender-created`),
                   type: "thread.created",
                   threadId: siblingThreadId,
                   occurredAt: now,
@@ -5276,12 +5276,12 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
               ],
             });
           }
-          const messageId = MessageId.make(`message:followup-${outcome}`);
+          const messageId = MessageId.make(`message:followup-${scenario}`);
           yield* orchestrator.dispatch({
             type: "message.dispatch",
             createdBy: scenario === "failed" ? "user" : "agent",
             creationSource: scenario === "failed" ? "web" : "mcp",
-            commandId: CommandId.make(`command:followup-send-${outcome}`),
+            commandId: CommandId.make(`command:followup-send-${scenario}`),
             threadId: child.childThreadId,
             // `t3 thread send` and unscoped MCP sessions carry no sender thread.
             ...(outcome === "completed"
@@ -5366,7 +5366,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
             yield* orchestrator.dispatch({
               type: "thread.stop",
               threadId: parentThreadId,
-              commandId: CommandId.make(`command:followup-stop-${outcome}`),
+              commandId: CommandId.make(`command:followup-stop-${scenario}`),
             });
           }
           if (outcome === "cancelled") {
@@ -5389,7 +5389,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
               taskId: run.delegatedTaskId!,
               command: {
                 type: "thread.stop",
-                commandId: CommandId.make(`cancel-followup-${outcome}`),
+                commandId: CommandId.make(`cancel-followup-${scenario}`),
                 threadId: child.childThreadId,
                 stopDelegatedTasks: false,
               },
@@ -5397,16 +5397,16 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
             });
           }
           yield* eventSink.write({
-            commandId: reconcileCommandId(`followup-finish-${outcome}`),
+            commandId: reconcileCommandId(`followup-finish-${scenario}`),
             events: [
               {
-                id: EventId.make(`event:followup-question-${outcome}`),
+                id: EventId.make(`event:followup-question-${scenario}`),
                 type: "runtime-request.updated",
                 threadId: child.childThreadId,
                 runId: run.id,
                 occurredAt: now,
                 payload: {
-                  id: RuntimeRequestId.make(`request:followup-${outcome}`),
+                  id: RuntimeRequestId.make(`request:followup-${scenario}`),
                   nodeId: run.rootNodeId!,
                   providerTurnId: null,
                   nativeRequestRef: null,
@@ -5418,7 +5418,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
                 },
               },
               {
-                id: EventId.make(`event:followup-finish-${outcome}`),
+                id: EventId.make(`event:followup-finish-${scenario}`),
                 type: "run.updated",
                 threadId: child.childThreadId,
                 runId: run.id,

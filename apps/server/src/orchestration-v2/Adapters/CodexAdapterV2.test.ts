@@ -1931,6 +1931,17 @@ describe("CodexAdapterV2 session initialize", () => {
       if (Option.isSome(settled)) {
         if (response !== "none") {
           assert.isTrue(Exit.isSuccess(settled.value), "Codex should eventually confirm the start");
+          const notice = yield* session.runtime.events.pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "turn_item.updated" &&
+                event.turnItem.type === "system_notice" &&
+                event.turnItem.title === "Codex confirmed startup" &&
+                event.turnItem.level === "info",
+            ),
+            Stream.runHead,
+          );
+          assert.isTrue(Option.isSome(notice));
         } else {
           assert.isTrue(failedOnDeadline(settled.value), "startTurn did not fail on the deadline");
         }

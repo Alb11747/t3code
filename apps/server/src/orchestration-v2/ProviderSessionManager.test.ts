@@ -23,6 +23,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderSessionId,
+  ProviderThreadId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -1708,18 +1709,53 @@ it.effect("reports provider start bursts by instance and clears them on success 
     const health = ProviderSessionManager.makeProviderStartHealth();
     const codex = ProviderInstanceId.make("codex");
     const claude = ProviderInstanceId.make("claudeAgent");
-    health.failed(codex, 0);
-    health.failed(codex, 1);
-    health.failed(claude, 2);
+    const failure = new ProviderAdapter.ProviderAdapterProtocolError({
+      driver: CODEX_DRIVER,
+      detail: "The provider did not answer the turn start",
+    });
+    health.failed(codex, 0, failure);
+    health.failed(codex, 1, failure);
+    health.failed(claude, 2, failure);
+    const providerThreadId = ProviderThreadId.make("provider-thread:health");
+    for (const cause of [
+      new ProviderAdapter.ProviderAdapterThreadInUseError({
+        driver: CODEX_DRIVER,
+        providerThreadId,
+        detail: "Another client owns the conversation",
+        cause: "test conflict",
+      }),
+      new ProviderAdapter.ProviderAdapterProtocolError({
+        driver: CODEX_DRIVER,
+        detail: "The previous turn is running",
+        reason: "previous_turn_active",
+      }),
+      new ProviderAdapter.ProviderAdapterProtocolError({
+        driver: CODEX_DRIVER,
+        detail: "The attachment could not be read",
+        reason: "attachment_unreadable",
+      }),
+    ]) {
+      health.failed(
+        codex,
+        2,
+        new ProviderAdapter.ProviderAdapterTurnStartError({
+          driver: CODEX_DRIVER,
+          threadId: ThreadId.make("thread:health"),
+          providerThreadId,
+          runId: RunId.make("run:health"),
+          cause,
+        }),
+      );
+    }
     assert.isFalse(health.degraded(2));
-    health.failed(codex, 3);
+    health.failed(codex, 3, failure);
     assert.isTrue(health.degraded(3));
     health.succeeded(claude);
     assert.isTrue(health.degraded(3));
     assert.isFalse(health.degraded(300_000));
-    health.failed(codex, 300_001);
-    health.failed(codex, 300_002);
-    health.failed(codex, 300_003);
+    health.failed(codex, 300_001, failure);
+    health.failed(codex, 300_002, failure);
+    health.failed(codex, 300_003, failure);
     assert.isTrue(health.degraded(300_003));
     health.succeeded(codex);
     assert.isFalse(health.degraded(300_003));

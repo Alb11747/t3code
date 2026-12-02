@@ -271,6 +271,28 @@ export type ProviderSessionManagerV2Error = typeof ProviderSessionManagerV2Error
 
 const PROVIDER_START_HEALTH_WINDOW_MS = 5 * 60_000;
 const PROVIDER_START_HEALTH_FAILURES = 3;
+const isTurnStartError = Schema.is(ProviderAdapter.ProviderAdapterTurnStartError);
+const isProtocolError = Schema.is(ProviderAdapter.ProviderAdapterProtocolError);
+const isNonProviderStartRejection = Schema.is(
+  Schema.Union([
+    ProviderAdapter.ProviderAdapterThreadInUseError,
+    ProviderAdapter.ProviderAdapterSessionStoppedError,
+    ProviderAdapter.ProviderResumeUnsupportedError,
+  ]),
+);
+
+function isProviderStartFailure(error: unknown): boolean {
+  if (isTurnStartError(error)) {
+    return isProviderStartFailure(error.cause);
+  }
+  if (isProtocolError(error)) {
+    if (error.reason === "previous_turn_active" || error.reason === "attachment_unreadable") {
+      return false;
+    }
+    return error.cause === undefined || isProviderStartFailure(error.cause);
+  }
+  return !isNonProviderStartRejection(error);
+}
 
 export function makeProviderStartHealth() {
   const failures = new Map<ProviderInstanceId, number[]>();
@@ -282,7 +304,8 @@ export function makeProviderStartHealth() {
     }
   };
   return {
-    failed(provider: ProviderInstanceId, now: number) {
+    failed(provider: ProviderInstanceId, now: number, error: unknown) {
+      if (!isProviderStartFailure(error)) return;
       prune(now);
       failures.set(
         provider,
@@ -722,9 +745,9 @@ export const layerWithOptions = (
       ) =>
         effect.pipe(
           Effect.tap(() => Effect.sync(() => startHealth.succeeded(providerInstanceId))),
-          Effect.tapError(() =>
+          Effect.tapError((error) =>
             Effect.map(Clock.currentTimeMillis, (now) =>
-              startHealth.failed(providerInstanceId, now),
+              startHealth.failed(providerInstanceId, now, error),
             ),
           ),
         );
@@ -3128,9 +3151,9 @@ export const layerWithOptions = (
               Effect.map(({ loaded }) => loaded),
             ),
           startTurn: (input) =>
-            observeStart(
-              runtime.instanceId,
-              busyTurn(input, () =>
+            busyTurn(input, () =>
+              observeStart(
+                runtime.instanceId,
                 startWithAcceptanceDeadline(input, "turn start", (submitted) =>
                   agentFeedbackMode.pipe(
                     Effect.flatMap((agentFeedback) =>
@@ -3144,9 +3167,9 @@ export const layerWithOptions = (
             ? {}
             : {
                 resumeTurn: (input: ProviderAdapter.ProviderAdapterV2ResumeTurnInput) =>
-                  observeStart(
-                    runtime.instanceId,
-                    busyTurn(input, () =>
+                  busyTurn(input, () =>
+                    observeStart(
+                      runtime.instanceId,
                       startWithAcceptanceDeadline(input, "resume", runtime.resumeTurn!).pipe(
                         turnMetrics("resume", input.modelSelection.model),
                       ),

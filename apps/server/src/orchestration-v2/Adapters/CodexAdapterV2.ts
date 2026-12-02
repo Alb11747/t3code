@@ -2656,6 +2656,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           submitted: boolean;
           requestSent?: true;
           promptSubmission?: Deferred.Deferred<void>;
+          startNotice?: Extract<OrchestrationV2TurnItem, { type: "system_notice" }>;
           nativeTurnId?: string;
           nativeStarted: boolean;
         }
@@ -3326,42 +3327,61 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             if (acceptance.nativeStarted && context.nativeStartReady !== undefined) {
               yield* Deferred.succeed(context.nativeStartReady, undefined);
             }
+            if (acceptance.startNotice !== undefined) {
+              const now = yield* DateTime.now;
+              yield* emitProviderEvent({
+                type: "turn_item.updated",
+                driver: CODEX_PROVIDER,
+                turnItem: {
+                  ...acceptance.startNotice,
+                  level: "info",
+                  title: "Codex confirmed startup",
+                  message: "Codex accepted the turn start.",
+                  completedAt: now,
+                  updatedAt: now,
+                },
+              });
+            }
           }
           yield* Deferred.succeed(acceptance.accepted, undefined);
         });
 
         const emitStartWaiting = Effect.fnUntraced(function* (
-          input: ProviderAdapter.ProviderAdapterV2TurnInput,
+          acceptance: NativeTurnAcceptance,
           message: string,
         ) {
+          if (acceptance.abandoned || acceptance.nativeTurnId !== undefined) return;
+          const { input } = acceptance;
           const now = yield* DateTime.now;
+          const turnItem = {
+            id: idAllocator.derive.runSignalTurnItem({
+              runId: input.runId,
+              signal: "codex-start-confirmation",
+            }),
+            threadId: input.threadId,
+            runId: input.runId,
+            nodeId: input.rootNodeId,
+            providerThreadId: input.providerThread.id,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: input.providerTurnOrdinal * 100,
+            type: "system_notice",
+            status: "completed",
+            level: "warning",
+            title: "Waiting for Codex to confirm startup",
+            message,
+            startedAt: acceptance.startNotice?.startedAt ?? now,
+            completedAt: now,
+            updatedAt: now,
+          } satisfies NonNullable<NativeTurnAcceptance["startNotice"]>;
+          acceptance.startNotice = turnItem;
           yield* emitProviderEvent({
             type: "turn_item.updated",
             driver: CODEX_PROVIDER,
-            turnItem: {
-              id: idAllocator.derive.runSignalTurnItem({
-                runId: input.runId,
-                signal: "codex-start-confirmation",
-              }),
-              threadId: input.threadId,
-              runId: input.runId,
-              nodeId: input.rootNodeId,
-              providerThreadId: input.providerThread.id,
-              providerTurnId: null,
-              nativeItemRef: null,
-              parentItemId: null,
-              ordinal: input.providerTurnOrdinal * 100,
-              type: "system_notice",
-              status: "completed",
-              level: "warning",
-              title: "Waiting for Codex to confirm startup",
-              message,
-              startedAt: now,
-              completedAt: now,
-              updatedAt: now,
-            },
+            turnItem,
           });
-        });
+        }, turnTerminalizationPermit.withPermits(1));
 
         const awaitTurnStart = Effect.fn("CodexAdapterV2.awaitTurnStart")(function* (
           acceptance: NativeTurnAcceptance,
@@ -3374,7 +3394,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             if (Option.isSome(confirmed)) return;
             if (check < CODEX_START_CONFIRMATION_CHECKS) {
               yield* emitStartWaiting(
-                acceptance.input,
+                acceptance,
                 "Codex is still starting. T3 will check again for its response.",
               );
             }
@@ -9289,7 +9309,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         });
 
         const requestTurnStart = Effect.fnUntraced(function* (
-          input: ProviderAdapter.ProviderAdapterV2TurnInput,
           params: CodexTurnStartParams,
           acceptance: NativeTurnAcceptance | undefined,
           finishPromptSubmission: Effect.Effect<void> | undefined,
@@ -9317,7 +9336,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 cause: result.failure,
               });
             }
-            yield* emitStartWaiting(input, "Codex is busy. T3 will retry the turn start.");
+            if (acceptance !== undefined) {
+              yield* emitStartWaiting(acceptance, "Codex is busy. T3 will retry the turn start.");
+            }
             yield* Effect.sleep("5 seconds");
             if (stopped()) return yield* result.failure;
           }
@@ -9371,7 +9392,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 yield* turnInput.beforeCodexSubmission?.() ?? Effect.void;
                 if (acceptance !== undefined) acceptance.requestSent = true;
                 return yield* requestTurnStart(
-                  turnInput,
                   prepared === undefined || prepared.blocks.length === 0
                     ? turnStartParams
                     : {
@@ -9435,16 +9455,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               goalsPausedForWake.add(threadId);
               return;
             }
-            const { goal } = yield* client.request("thread/goal/set", {
-              threadId,
-              status: "active",
-            });
+            const { goal } = yield* client
+              .request("thread/goal/set", { threadId, status: "active" })
+              .pipe(withAppServerDeadline("thread/goal/set"));
             goalsByNativeThread.set(threadId, providerGoalFromCodex(goal));
             if (activation.stopped || (yield* codexPaused)) {
-              const paused = yield* client.request("thread/goal/set", {
-                threadId,
-                status: "paused",
-              });
+              const paused = yield* client
+                .request("thread/goal/set", { threadId, status: "paused" })
+                .pipe(withAppServerDeadline("thread/goal/set"));
               goalsByNativeThread.set(threadId, providerGoalFromCodex(paused.goal));
               if (!activation.stopped && paused.goal.status === "paused")
                 goalsPausedForWake.add(threadId);
@@ -10094,15 +10112,21 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 !continuation ? yield* toCodexInput(turnInput) : [],
               );
             }).pipe(
-              Effect.mapError(
-                (cause) =>
-                  new ProviderAdapter.ProviderAdapterTurnStartError({
-                    driver: CODEX_PROVIDER,
-                    threadId: turnInput.threadId,
-                    providerThreadId: turnInput.providerThread.id,
-                    runId: turnInput.runId,
-                    cause,
-                  }),
+              Effect.mapError((cause) =>
+                isCodexActiveWriterError(cause)
+                  ? new ProviderAdapter.ProviderAdapterThreadInUseError({
+                      driver: CODEX_PROVIDER,
+                      providerThreadId: turnInput.providerThread.id,
+                      detail: CODEX_THREAD_IN_USE_MESSAGE,
+                      cause,
+                    })
+                  : new ProviderAdapter.ProviderAdapterTurnStartError({
+                      driver: CODEX_PROVIDER,
+                      threadId: turnInput.threadId,
+                      providerThreadId: turnInput.providerThread.id,
+                      runId: turnInput.runId,
+                      cause,
+                    }),
               ),
             );
           },
