@@ -1,7 +1,6 @@
 import {
   type OrchestrationV2Run,
   type OrchestratorMcpRunStartOutcome,
-  type OrchestrationV2TurnItem,
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -12,6 +11,12 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import {
+  isProviderProgress,
+  providerProgressTypes,
+  providerTurnConfirmsAcceptance,
+  rootProviderTurns,
+} from "../orchestration-v2/ProviderTurnAcceptance.ts";
+import {
   isTerminalRunStatus,
   type ThreadManagementService,
 } from "../orchestration-v2/ThreadManagementService.ts";
@@ -21,14 +26,6 @@ const stillStarting: OrchestratorMcpRunStartOutcome = {
   state: "still-starting",
   reason: "The provider has not confirmed the turn yet. It may still start.",
 };
-
-const isProviderProgress = (item: OrchestrationV2TurnItem) =>
-  item.providerTurnId !== null &&
-  (item.type === "assistant_message" ||
-    item.type === "reasoning" ||
-    item.type === "command_execution" ||
-    item.type === "approval_request" ||
-    item.type === "user_input_request");
 
 type StartupQueries = Pick<
   ThreadManagementService["Service"],
@@ -55,25 +52,13 @@ export const waitForRunStart = Effect.fn("RunStartOutcome.waitForRunStart")(func
       const { providerTurns } = yield* threads.getThreadRecords(threadId, ["providerTurns"], {
         providerTurnAttemptIds: [run.activeAttemptId],
       });
-      const startedTurns = providerTurns.filter(
-        (candidate) =>
-          candidate.nodeId === run.rootNodeId &&
-          candidate.startedAt !== null &&
-          !candidate.promptDropped,
-      );
+      const startedTurns = rootProviderTurns(run, providerTurns);
       const started = { state: "started", reason: "The provider accepted the turn." } as const;
-      if (startedTurns.some((turn) => turn.nativeTurnRef?.driver !== "claudeAgent")) return started;
+      if (startedTurns.some(providerTurnConfirmsAcceptance)) return started;
       if (startedTurns.length > 0) {
-        // Claude attaches a local turn before the API accepts its request.
         const { turnItems } = yield* threads.getThreadRecords(threadId, ["turnItems"], {
           turnItemRunIds: [runId],
-          turnItemTypes: [
-            "assistant_message",
-            "reasoning",
-            "command_execution",
-            "approval_request",
-            "user_input_request",
-          ],
+          turnItemTypes: providerProgressTypes,
         });
         if (
           turnItems.some(

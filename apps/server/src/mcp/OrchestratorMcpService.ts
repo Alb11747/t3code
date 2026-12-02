@@ -2683,7 +2683,7 @@ const make = Effect.gen(function* () {
     requestedTimeoutMs: number | undefined,
     restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R> = (effect) =>
       effect,
-    observeStart?: Effect.Effect<OrchestratorMcpRunStartOutcome | undefined>,
+    observeStart?: (waitMs?: number) => Effect.Effect<OrchestratorMcpRunStartOutcome | undefined>,
   ): Effect.fn.Return<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure> {
     const timeoutMs = Math.min(
       MAX_WAIT_TIMEOUT_MS,
@@ -2726,7 +2726,7 @@ const make = Effect.gen(function* () {
     // restored, so a cancel just before or after the wait still upgrades without the read
     // acknowledging a result the caller never receives.
     const taskWait = waitForTask(scope, taskId, timeoutMs);
-    const startupBlock = observeStart?.pipe(
+    const startupBlock = observeStart?.(requestedTimeoutMs).pipe(
       Effect.flatMap((startOutcome) =>
         startOutcome !== undefined &&
         (startOutcome.state === "held" || startOutcome.state === "failed")
@@ -2746,11 +2746,17 @@ const make = Effect.gen(function* () {
     const selected = Option.getOrUndefined(waited);
     if (selected?.startOutcome !== undefined && !isTerminalTaskStatus(selected.status))
       return selected;
-    // The race only observes. This one read acknowledges the terminal result being returned.
-    const receipt = yield* restore(readTask(scope, taskId, Option.isNone(waited), true));
-    return selected?.startOutcome === undefined
-      ? receipt
-      : { ...receipt, startOutcome: selected.startOutcome };
+    return yield* Effect.gen(function* () {
+      const startOutcome =
+        selected?.startOutcome ?? (yield* restore(observeStart?.(1) ?? Effect.undefined));
+      // Both raced branches only observe. This read acknowledges the terminal result we return.
+      const receipt = yield* restore(readTask(scope, taskId, Option.isNone(waited), true));
+      return startOutcome === undefined ? receipt : { ...receipt, startOutcome };
+    }).pipe(
+      Effect.onExit((exit) =>
+        delivered(waited) && Exit.isFailure(exit) ? upgradeWake : Effect.void,
+      ),
+    );
   });
 
   /**
@@ -3993,7 +3999,7 @@ const make = Effect.gen(function* () {
               taskId,
               input.timeoutMs,
               undefined,
-              startOutcome === undefined ? undefined : Effect.succeed(startOutcome),
+              startOutcome === undefined ? undefined : () => Effect.succeed(startOutcome),
             )
           : readTask(scope, taskId, false, true);
         return { ...result, ...(startOutcome === undefined ? {} : { startOutcome }) };
@@ -4029,18 +4035,14 @@ const make = Effect.gen(function* () {
                 ...(waitMs === undefined ? {} : { waitMs }),
               });
             if (input.mode === "wait") {
-              const result = yield* awaitTask(
+              return yield* awaitTask(
                 scope,
                 taskId,
                 started.key,
                 input.timeoutMs,
                 restore,
-                readStart(input.timeoutMs),
+                readStart,
               );
-              if (result.startOutcome !== undefined || isTerminalTaskStatus(result.status))
-                return result;
-              const startOutcome = yield* restore(readStart(1));
-              return startOutcome === undefined ? result : { ...result, startOutcome };
             }
             const startOutcome = yield* restore(readStart());
             const result = yield* restore(readTask(scope, taskId, false, true));

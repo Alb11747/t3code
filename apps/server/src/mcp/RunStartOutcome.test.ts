@@ -13,7 +13,10 @@ const threadId = ThreadId.make("thread:startup");
 const runId = RunId.make("run:startup");
 const resetAt = "2026-12-01T23:30:00.000Z";
 
-const setup = (provider?: "claudeAgent" | "codex") =>
+const setup = (
+  provider?: "claudeAgent" | "codex" | "muse" | "acpRegistry",
+  strength: "strong" | "weak" = provider === "acpRegistry" ? "weak" : "strong",
+) =>
   Effect.gen(function* () {
     const listening = yield* Deferred.make<void>();
     const progress = {
@@ -49,9 +52,11 @@ const setup = (provider?: "claudeAgent" | "codex") =>
                   {
                     id: "turn:startup",
                     nodeId: "node:startup",
+                    runAttemptId: "attempt:startup",
                     startedAt: resetAt,
-                    status: state === "accepted-failed" ? "failed" : "running",
-                    nativeTurnRef: { driver: provider },
+                    status:
+                      state === "accepted-failed" || state === "failed" ? "failed" : "running",
+                    nativeTurnRef: { driver: provider, strength },
                   },
                 ],
           turnItems:
@@ -133,29 +138,55 @@ it.effect.each(["codex", "claudeAgent"] as const)(
     }),
 );
 
-it.effect("leaves Claude pending when it only has a synthesized provider turn", () =>
-  Effect.gen(function* () {
-    const harness = yield* setup("claudeAgent");
-    const waiting = yield* Effect.forkScoped(harness.wait);
-    yield* Deferred.await(harness.listening);
-    yield* TestClock.adjust("15 seconds");
-    assert.equal((yield* Fiber.join(waiting)).state, "still-starting");
-  }),
+it.effect.each(["claudeAgent", "acpRegistry", "muse"] as const)(
+  "leaves %s pending while only its local provider turn exists",
+  (provider) =>
+    Effect.gen(function* () {
+      const harness = yield* setup(provider);
+      const waiting = yield* Effect.forkScoped(harness.wait);
+      yield* Deferred.await(harness.listening);
+      yield* TestClock.adjust("15 seconds");
+      assert.equal((yield* Fiber.join(waiting)).state, "still-starting");
+    }),
 );
 
-it.effect("reports a Claude start after progress is observed for its provider turn", () =>
-  Effect.gen(function* () {
-    const harness = yield* setup("claudeAgent");
-    const waiting = yield* Effect.forkScoped(harness.wait);
-    yield* Deferred.await(harness.listening);
-    yield* harness.move("started");
-    assert.equal((yield* Fiber.join(waiting)).state, "started");
-  }),
+it.effect.each(["acpRegistry", "muse"] as const)(
+  "reports a rejection after %s publishes its local provider turn",
+  (provider) =>
+    Effect.gen(function* () {
+      const harness = yield* setup(provider);
+      const waiting = yield* Effect.forkScoped(harness.wait);
+      yield* Deferred.await(harness.listening);
+      yield* harness.move("failed");
+      assert.deepEqual(yield* Fiber.join(waiting), {
+        state: "failed",
+        reason: "Account refused the request.",
+      });
+    }),
+);
+
+it.effect.each(["claudeAgent", "acpRegistry", "muse"] as const)(
+  "reports a %s start after progress is observed for its provider turn",
+  (provider) =>
+    Effect.gen(function* () {
+      const harness = yield* setup(provider);
+      const waiting = yield* Effect.forkScoped(harness.wait);
+      yield* Deferred.await(harness.listening);
+      yield* harness.move("started");
+      assert.equal((yield* Fiber.join(waiting)).state, "started");
+    }),
 );
 
 it.effect("reports a Codex start from the provider turn acknowledgement", () =>
   Effect.gen(function* () {
     const harness = yield* setup("codex");
+    assert.equal((yield* harness.wait).state, "started");
+  }),
+);
+
+it.effect("reports an ACP start after the provider supplies the prompt ID", () =>
+  Effect.gen(function* () {
+    const harness = yield* setup("acpRegistry", "strong");
     assert.equal((yield* harness.wait).state, "started");
   }),
 );

@@ -1906,6 +1906,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             {
               id: childRunId,
               ordinal: 1,
+              activeAttemptId: null,
               status:
                 wake === "nested child completion" || (ready && terminal) ? "completed" : "running",
               startedAt: DateTime.makeUnsafe(0),
@@ -1940,8 +1941,10 @@ describe("OrchestratorMcpService provider resolution", () => {
           isProviderInstanceEnabledForProject: () => Effect.succeed(true),
           getThreadRecords: (threadId) =>
             Effect.sync(() => (threadId === parentThreadId ? parentProjection([task()]) : child())),
+          getThreadShell: (threadId) =>
+            Effect.succeed(liveThreadShell(threadId, { activeRunId: childRunId })),
           getThreadEventSequence: (threadId) =>
-            threadId === childThreadId
+            threadId === childThreadId && wake === "parent completion"
               ? Effect.fail(
                   new OrchestratorProjectionError({
                     threadId,
@@ -1965,7 +1968,7 @@ describe("OrchestratorMcpService provider resolution", () => {
                 sequence: 1,
                 storedEvents: [
                   { event: { type: "subagent.updated", payload: task() } },
-                  ...(wake === "parent completion"
+                  ...(wake === "parent completion" || wake === "child run completion"
                     ? [
                         {
                           event: {
@@ -2044,6 +2047,13 @@ describe("OrchestratorMcpService provider resolution", () => {
           if (wake === "parent completion") {
             assert.equal(result.summary, "done");
             assert.isUndefined(result.startOutcome);
+            assert.equal(acknowledgements, 1);
+          }
+          if (wake === "child run completion") {
+            assert.deepEqual(result.startOutcome, {
+              state: "started",
+              reason: "The turn has already completed.",
+            });
             assert.equal(acknowledgements, 1);
           }
         } else {
