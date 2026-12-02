@@ -2367,6 +2367,117 @@ const restartCancelledWorkSurvivesStaleRunUpdate = Effect.gen(function* () {
   assert.deepEqual(updated?.restartCancelledBackgroundWork, work);
 });
 
+const threadPathCandidatesUseTheWorktreeKeyIndex = Effect.gen(function* () {
+  const store = yield* ProjectionStore.ProjectionStoreV2;
+  const sql = yield* SqlClient.SqlClient;
+  const now = yield* DateTime.now;
+  const create = (
+    id: string,
+    input: {
+      readonly projectId: string;
+      readonly worktreePath: string | null;
+      readonly archived?: boolean;
+      readonly settled?: boolean;
+    },
+  ) => {
+    const threadId = ThreadId.make(id);
+    const thread = {
+      createdBy: "user" as const,
+      creationSource: "web" as const,
+      id: threadId,
+      projectId: ProjectId.make(input.projectId),
+      title: `Title for ${id}`,
+      providerInstanceId,
+      modelSelection,
+      runtimeMode: "full-access" as const,
+      interactionMode: "default" as const,
+      branch: input.worktreePath === null ? null : id,
+      worktreePath: input.worktreePath,
+      activeProviderThreadId: null,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+      forkedFrom: null,
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: input.archived === true ? now : null,
+      settledOverride: input.settled === true ? ("settled" as const) : null,
+      settledAt: input.settled === true ? now : null,
+      lastVisitedAt: null,
+      deletedAt: null,
+    };
+    return store
+      .apply({
+        id: EventId.make(`event:${id}:created`),
+        type: "thread.created",
+        threadId,
+        occurredAt: now,
+        payload: thread,
+      })
+      .pipe(Effect.as(thread));
+  };
+  const nowIso = DateTime.formatIso(now);
+  yield* sql`
+    INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at)
+    VALUES ('project:repo', 'Repo', 'C:\\Repos\\app', '[]', ${nowIso}, ${nowIso})
+  `;
+  yield* create("thread:wt", { projectId: "project:repo", worktreePath: "C:\\Work\\T3\\wt-1" });
+  yield* create("thread:wt-archived", {
+    projectId: "project:repo",
+    worktreePath: "c:/work/t3/wt-1/",
+    archived: true,
+    settled: true,
+  });
+  yield* create("thread:sibling", {
+    projectId: "project:repo",
+    worktreePath: "C:\\Work\\T3\\wt-10",
+  });
+  yield* create("thread:root", { projectId: "project:repo", worktreePath: null });
+  const deleted = yield* create("thread:deleted", {
+    projectId: "project:repo",
+    worktreePath: "C:\\Work\\T3\\wt-1\\nested",
+  });
+  yield* store.apply({
+    id: EventId.make("event:thread:deleted:deleted"),
+    type: "thread.deleted",
+    threadId: deleted.id,
+    occurredAt: now,
+    payload: { ...deleted, deletedAt: now },
+  });
+
+  const candidates = (key: string, ancestorKeys: ReadonlyArray<string>) =>
+    store
+      .listThreadPathCandidates({ key, ancestorKeys })
+      .pipe(
+        Effect.map((rows) =>
+          rows
+            .map((row) => [row.threadId, row.field, row.archived, row.deleted, row.settled])
+            .toSorted((left, right) => String(left[0]).localeCompare(String(right[0]))),
+        ),
+      );
+  // The loose key range keeps wt-10 out of wt-1 and finds archived and deleted threads.
+  assert.deepEqual(yield* candidates("c:/work/t3/wt-1", ["c:", "c:/work", "c:/work/t3"]), [
+    ["thread:deleted", "worktreePath", false, true, false],
+    ["thread:wt", "worktreePath", false, false, false],
+    ["thread:wt-archived", "worktreePath", true, false, true],
+  ]);
+  // A path inside the project root finds the thread working at the root.
+  assert.deepEqual(yield* candidates("c:/repos/app/src", ["c:", "c:/repos", "c:/repos/app"]), [
+    ["thread:root", "projectRoot", false, false, false],
+  ]);
+
+  const { tracer, statements } = traceSqlStatements();
+  yield* store
+    .listThreadPathCandidates({ key: "c:/work", ancestorKeys: ["c:"] })
+    .pipe(Effect.withTracer(tracer));
+  const query = statements.find((statement) => statement.includes("projection_projects"));
+  assert.isDefined(query);
+  const plan = (yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${query}`))
+    .map((row) => row.detail)
+    .join("\n");
+  // Worktree matches read the key index; only the small project table is scanned.
+  assert.include(plan, "worktree_path_key_idx");
+  assert.notMatch(plan, /SCAN t/);
+});
+
 const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
   const store = yield* ProjectionStore.ProjectionStoreV2;
   const now = yield* DateTime.now;
@@ -4538,6 +4649,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
   it.effect(
     "worktree path and title lookups skip deleted threads, and can include archived ones",
     () => threadWorktreePathsIncludeArchivedOnRequest,
+  );
+  it.effect(
+    "path candidates come from the worktree key index and include archived and deleted threads",
+    () => threadPathCandidatesUseTheWorktreeKeyIndex,
   );
 
   it.effect(

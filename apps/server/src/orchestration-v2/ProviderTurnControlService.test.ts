@@ -165,6 +165,7 @@ function layerProjectionStore(
       getPendingReportToRuns: () => Effect.die("unused getPendingReportToRuns"),
       getThreadsByNativeIds: () => Effect.die("unused getThreadsByNativeIds"),
       getThreadWorktreePaths: () => Effect.die("unused getThreadWorktreePaths"),
+      listThreadPathCandidates: () => Effect.die("unused listThreadPathCandidates"),
       getThreadProjection: () => Effect.die("control effects must not load transcript"),
       getTurnStartContext: () => Effect.die("unused"),
       getTurnStartHistory: () => Effect.die("unused"),

@@ -569,6 +569,18 @@ export interface ActiveShellIndexEntry extends Pick<
   readonly hasRemoteTasks: boolean;
 }
 
+export interface ThreadPathCandidate {
+  readonly threadId: ThreadId;
+  readonly projectId: ProjectId;
+  readonly title: string;
+  readonly updatedAt: DateTime.Utc;
+  readonly archived: boolean;
+  readonly deleted: boolean;
+  readonly settled: boolean;
+  readonly field: "worktreePath" | "projectRoot";
+  readonly path: string;
+}
+
 /** What thread listings filter and order an active thread by, without building its shell. */
 export type ActiveThreadListEntry = Pick<
   OrchestrationV2ThreadShell,
@@ -836,6 +848,15 @@ export interface ProjectionStoreV2Shape {
     ReadonlyArray<{ readonly threadId: ThreadId; readonly worktreePath: string }>,
     ProjectionStoreV2Error
   >;
+  /**
+   * Every retained thread (archived and deleted included) whose worktree, or whose project's root
+   * when it has no worktree, may sit at, under or above a path. Keys are `looseThreadPathKey`s;
+   * callers refine the loose match.
+   */
+  readonly listThreadPathCandidates: (input: {
+    readonly key: string;
+    readonly ancestorKeys: ReadonlyArray<string>;
+  }) => Effect.Effect<ReadonlyArray<ThreadPathCandidate>, ProjectionStoreV2Error>;
   /**
    * Delegated tasks in a linked environment with work left for this one: no
    * result yet, or cancelled or stopped here without that stop reaching there,
@@ -10200,6 +10221,64 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
       );
 
+    const listThreadPathCandidates: ProjectionStoreV2Shape["listThreadPathCandidates"] = ({
+      key,
+      ancestorKeys,
+    }) => {
+      // Both expressions match orchestration_v2_projection_threads_worktree_path_key_idx's.
+      const worktreeKey = sql.literal(
+        "CASE WHEN json_valid(t.payload_json) THEN lower(rtrim(replace(trim(json_extract(t.payload_json, '$.worktreePath')), '\\', '/'), '/')) END",
+      );
+      const rootKey = sql.literal("lower(rtrim(replace(trim(p.workspace_root), '\\', '/'), '/'))");
+      // '0' sorts right after '/', so the range holds exactly the keys under `key/`.
+      const matches = (column: Statement.Fragment) =>
+        sql`(${column} = ${key} OR (${column} >= ${`${key}/`} AND ${column} < ${`${key}0`})${
+          ancestorKeys.length === 0 ? sql`` : sql` OR ${column} IN ${sql.in(ancestorKeys)}`
+        })`;
+      return sql<{
+        readonly thread_id: string;
+        readonly project_id: string;
+        readonly title: string;
+        readonly updated_at: string;
+        readonly archived_at: string | null;
+        readonly deleted_at: string | null;
+        readonly settled_override: string | null;
+        readonly field: "worktreePath" | "projectRoot";
+        readonly path: string;
+      }>`
+        SELECT t.thread_id, t.project_id, t.title, t.updated_at, t.archived_at, t.deleted_at,
+          json_extract(t.payload_json, '$.settledOverride') AS settled_override,
+          'worktreePath' AS field,
+          json_extract(t.payload_json, '$.worktreePath') AS path
+        FROM orchestration_v2_projection_threads t
+        WHERE ${matches(worktreeKey)}
+        UNION ALL
+        SELECT t.thread_id, t.project_id, t.title, t.updated_at, t.archived_at, t.deleted_at,
+          json_extract(t.payload_json, '$.settledOverride') AS settled_override,
+          'projectRoot' AS field,
+          p.workspace_root AS path
+        FROM projection_projects p
+        JOIN orchestration_v2_projection_threads t ON t.project_id = p.project_id
+        WHERE ${matches(rootKey)}
+          AND json_extract(t.payload_json, '$.worktreePath') IS NULL
+      `.pipe(
+        Effect.map((rows) =>
+          rows.map((row): ThreadPathCandidate => ({
+            threadId: ThreadId.make(row.thread_id),
+            projectId: ProjectId.make(row.project_id),
+            title: row.title,
+            updatedAt: DateTime.makeUnsafe(row.updated_at),
+            archived: row.archived_at !== null,
+            deleted: row.deleted_at !== null,
+            settled: row.settled_override === "settled",
+            field: row.field,
+            path: row.path,
+          })),
+        ),
+        Effect.mapError(shellSnapshotReadError),
+      );
+    };
+
     const shellThreadStateFromRow =
       /* Runs once per shell row; the enclosing snapshot or thread read owns the span. */
       Effect.fnUntraced(function* (input: {
@@ -11137,6 +11216,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadTitles: readOnReader(getThreadTitles),
       getThreadLinkMetadata: readOnReader(getThreadLinkMetadata),
       getThreadWorktreePaths: readOnReader(getThreadWorktreePaths),
+      listThreadPathCandidates: readOnReader(listThreadPathCandidates),
       getOpenRemoteDelegatedTasks: getOpenRemoteDelegatedTasks.pipe(NodeSqliteClient.readOnly),
       getThreadProjection: readOnReader(getThreadProjection),
       getTurnStartContext: readOnReader(getTurnStartContext),

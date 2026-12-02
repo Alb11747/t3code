@@ -229,6 +229,7 @@ import {
   type ActiveShellIndexEntry,
   type ActiveThreadListEntry,
   type OlderSettledThreadsQuery,
+  type ThreadPathCandidate,
   type ShellSnapshotOptions,
 } from "./ProjectionStore.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
@@ -684,6 +685,10 @@ export interface OrchestratorV2Shape {
   readonly getThreadTitles: (
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<Record<ThreadId, string>, OrchestratorV2Error>;
+  readonly listThreadPathCandidates: (input: {
+    readonly key: string;
+    readonly ancestorKeys: ReadonlyArray<string>;
+  }) => Effect.Effect<ReadonlyArray<ThreadPathCandidate>, OrchestratorV2Error>;
   /** Fork: unarchived threads whose reportTo names this thread. */
   readonly getReportingThreads: (
     ownerThreadId: ThreadId,
@@ -21775,6 +21780,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     getThreadTitles: Effect.fn("OrchestratorV2.getThreadTitles")(function (threadIds) {
       return projectionStore.getThreadTitles(threadIds).pipe(Effect.mapError(shellProjectionError));
     }),
+    listThreadPathCandidates: Effect.fn("OrchestratorV2.listThreadPathCandidates")(
+      function (input) {
+        return projectionStore
+          .listThreadPathCandidates(input)
+          .pipe(Effect.mapError(shellProjectionError));
+      },
+    ),
     getReportingThreads: Effect.fn("OrchestratorV2.getReportingThreads")(function (ownerThreadId) {
       return projectionStore
         .getReportingThreads(ownerThreadId)

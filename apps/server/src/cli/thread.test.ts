@@ -154,6 +154,112 @@ it.effect("list includes delegated threads across pages and still leaves out sub
   ),
 );
 
+it.effect("list --path prints the folder and every thread using it as JSON", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-path-" });
+    yield* persistServerRuntimeState({
+      path: path.join(baseDir, "userdata", "server-runtime.json"),
+      state: yield* makePersistedServerRuntimeState({
+        config: { host: "127.0.0.1", devUrl: undefined },
+        port: 3_773,
+      }),
+    });
+    const folder = path.join(baseDir, "wt-1");
+    yield* fs.makeDirectory(folder);
+    const match = (id: string, deleted: boolean) => ({
+      threadId: id,
+      projectId: "project-1",
+      title: id,
+      status: "idle",
+      archived: deleted,
+      deleted,
+      settled: deleted,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      matchedField: "worktreePath",
+      matchedPath: folder,
+      relation: "exact",
+    });
+    const calls: Array<Record<string, unknown>> = [];
+    using _session = vi.spyOn(McpBridge, "mcpToolSession").mockReturnValue(
+      Effect.succeed({
+        call: (tool, args) => {
+          if (tool !== "t3_thread_list") return Effect.die(`unexpected ${tool} call`);
+          calls.push(args);
+          const all = [match("gone", true), match("live", false)];
+          const cursor = Number(args.cursor);
+          return Effect.succeed({
+            structuredContent: {
+              projectId: null,
+              currentThreadId: null,
+              threads: [],
+              pathMatches: all.slice(cursor, cursor + 1),
+              nextCursor: cursor + 1 < all.length ? cursor + 1 : null,
+              total: all.length,
+            },
+          });
+        },
+      }),
+    );
+    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "list",
+      "--path",
+      folder,
+      "--include-archived",
+      "--json",
+      "--base-dir",
+      baseDir,
+    ]);
+    const listed = JSON.parse(String((yield* TestConsole.logLines).at(-1))) as {
+      readonly path: string;
+      readonly exists: boolean;
+      readonly empty: boolean | null;
+      readonly bound: boolean;
+      readonly threads: ReadonlyArray<{ readonly threadId: string }>;
+    };
+    assert.deepStrictEqual(
+      [listed.path, listed.exists, listed.empty, listed.bound],
+      [folder, true, true, true],
+    );
+    assert.deepStrictEqual(
+      listed.threads.map((thread) => thread.threadId),
+      ["gone", "live"],
+    );
+    assert.deepStrictEqual(
+      calls.map((args) => [args.path, args.includeArchived]),
+      [
+        [folder, true],
+        [folder, true],
+      ],
+    );
+    yield* Command.runWith(threadCommand, { version: "0.0.0" })([
+      "list",
+      "--path",
+      folder,
+      "--json",
+      "--base-dir",
+      baseDir,
+    ]);
+    const active = JSON.parse(String((yield* TestConsole.logLines).at(-1))) as typeof listed;
+    // Without --include-archived only live threads print, but every claim still counts.
+    assert.deepStrictEqual(
+      [active.bound, active.threads.map((thread) => thread.threadId)],
+      [true, ["live"]],
+    );
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(
+      Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        NetService.layer,
+        ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_PORT: "3773" } })),
+      ),
+    ),
+  ),
+);
+
 it.effect(
   "start resolves project ids and registered aliases through absolute, relative, and home-relative paths",
   () =>

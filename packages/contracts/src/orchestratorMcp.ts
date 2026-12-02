@@ -580,6 +580,8 @@ export const OrchestratorMcpThreadListInput = Schema.Struct({
   snoozed: Schema.optional(Schema.Boolean),
   stalled: Schema.optional(Schema.Literal(true)),
   includeSubagents: Schema.optional(Schema.Boolean),
+  path: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(4096))),
+  includeArchived: Schema.optional(Schema.Boolean),
   cursor: Schema.optional(NonNegativeInt),
   limit: Schema.optional(clampedPositiveInt(100)),
 });
@@ -650,11 +652,34 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
 });
 export type OrchestratorMcpThreadListItem = typeof OrchestratorMcpThreadListItem.Type;
 
+/**
+ * Fork: a thread whose folder (its worktree, else its project's root) is a listed `path`
+ * (`exact`), inside it (`inside`), or above it (`contains`).
+ */
+export const OrchestratorMcpThreadPathMatch = Schema.Struct({
+  threadId: ThreadId,
+  projectId: ProjectId,
+  title: Schema.String,
+  link: Schema.optional(Schema.String),
+  /** Deleted threads report `idle`. */
+  status: OrchestratorMcpThreadStatus,
+  archived: Schema.Boolean,
+  deleted: Schema.Boolean,
+  settled: Schema.Boolean,
+  updatedAt: IsoDateTime,
+  matchedField: Schema.Literals(["worktreePath", "projectRoot"]),
+  matchedPath: Schema.String,
+  relation: Schema.Literals(["exact", "inside", "contains"]),
+});
+export type OrchestratorMcpThreadPathMatch = typeof OrchestratorMcpThreadPathMatch.Type;
+
 export const OrchestratorMcpThreadListResult = Schema.Struct({
   /** null with `allProjects`. */
   projectId: Schema.NullOr(ProjectId),
   currentThreadId: Schema.NullOr(ThreadId),
   threads: Schema.Array(OrchestratorMcpThreadListItem),
+  /** Fork: present only with `path`, which leaves `threads` empty. */
+  pathMatches: Schema.optional(Schema.Array(OrchestratorMcpThreadPathMatch)),
   nextCursor: Schema.NullOr(NonNegativeInt),
   total: NonNegativeInt,
 });

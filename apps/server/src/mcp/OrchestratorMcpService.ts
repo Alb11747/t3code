@@ -49,6 +49,7 @@ import {
   type OrchestratorMcpThreadListInput,
   type OrchestratorMcpThreadListItem,
   type OrchestratorMcpThreadListResult,
+  type OrchestratorMcpThreadPathMatch,
   type OrchestratorMcpThreadReadInput,
   type OrchestratorMcpThreadReadResult,
   type OrchestratorMcpThreadRun,
@@ -87,6 +88,7 @@ import {
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
+import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
 import {
   normalizeThreadPullRequestKey,
@@ -1765,6 +1767,73 @@ const make = Effect.gen(function* () {
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
   const threadAccounts = yield* ThreadAccountService.ThreadAccounts;
   const threadAccountRouting = yield* ThreadAccountRouting.ThreadAccountRouting;
+
+  // Fork: maps a folder to the threads using it, across projects, so cleanup tools can tell
+  // which checkouts are still claimed.
+  const listThreadsUsingPath = Effect.fn("OrchestratorMcpService.listThreadsUsingPath")(function* (
+    scope: McpInvocationScope,
+    currentThreadId: ThreadId | null,
+    input: OrchestratorMcpThreadListInput,
+    path: string,
+  ) {
+    if (!isWindowsAbsolutePath(path) && !path.startsWith("/")) {
+      return yield* failure("invalid_request", "`path` must be an absolute path.");
+    }
+    const listFailure = (error: unknown) =>
+      failure("orchestration_error", `Unable to list threads: ${errorMessage(error)}`);
+    const uses = (yield* threadManagement
+      .findThreadsUsingPath(path)
+      .pipe(Effect.mapError(listFailure))).filter(
+      (use) => input.includeArchived === true || (!use.archived && !use.deleted),
+    );
+    const cursor = input.cursor ?? 0;
+    const limit = input.limit ?? DEFAULT_THREAD_LIST_LIMIT;
+    const page = uses.slice(cursor, cursor + limit);
+    const shellsIn = (location: "active" | "archive", threadIds: ReadonlyArray<ThreadId>) =>
+      threadIds.length === 0
+        ? Effect.succeed([])
+        : threadManagement.getShellSnapshot({ location, threadIds }).pipe(
+            Effect.map((snapshot) => snapshot.threads),
+            Effect.mapError(listFailure),
+          );
+    const retained = page.filter((use) => !use.deleted);
+    const shells = new Map(
+      [
+        ...(yield* shellsIn(
+          "active",
+          retained.flatMap((use) => (use.archived ? [] : [use.threadId])),
+        )),
+        ...(yield* shellsIn(
+          "archive",
+          retained.flatMap((use) => (use.archived ? [use.threadId] : [])),
+        )),
+      ].map((shell) => [shell.id, shell] as const),
+    );
+    return {
+      projectId: null,
+      currentThreadId,
+      threads: [],
+      pathMatches: page.map((use): OrchestratorMcpThreadPathMatch => {
+        const shell = shells.get(use.threadId);
+        return {
+          threadId: use.threadId,
+          projectId: use.projectId,
+          title: use.title,
+          link: threadLinkFor(scope, use.threadId, use.title),
+          status: shell === undefined ? "idle" : threadStatus(shell),
+          archived: use.archived,
+          deleted: use.deleted,
+          settled: use.settled,
+          updatedAt: DateTime.formatIso(use.updatedAt),
+          matchedField: use.field,
+          matchedPath: use.path,
+          relation: use.relation,
+        };
+      }),
+      nextCursor: cursor + limit < uses.length ? cursor + limit : null,
+      total: uses.length,
+    } satisfies OrchestratorMcpThreadListResult;
+  });
 
   const requireProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(
@@ -4764,6 +4833,9 @@ const make = Effect.gen(function* () {
     ),
     listThreads: Effect.fn("OrchestratorMcpService.listThreads")(function* (scope, input) {
       const { parent } = yield* loadCaller(scope, []);
+      if (input.path !== undefined) {
+        return yield* listThreadsUsingPath(scope, parent?.thread.id ?? null, input, input.path);
+      }
       const projectId = input.allProjects
         ? null
         : yield* resolveProjectTarget(

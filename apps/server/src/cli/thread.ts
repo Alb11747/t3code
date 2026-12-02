@@ -12,6 +12,7 @@ import {
   TrimmedNonEmptyString,
   type OrchestratorMcpThreadDetail,
   type OrchestratorMcpThreadListItem,
+  type OrchestratorMcpThreadPathMatch,
   type OrchestratorMcpThreadRun,
   type OrchestratorMcpThreadStatus,
   type OrchestratorMcpThreadTimelineItem,
@@ -953,11 +954,78 @@ const decodeThreadId = (value: string) =>
     Effect.mapError(() => new ThreadUsageError({ detail: `'${value}' is not a thread id.` })),
   );
 
+/**
+ * Fork: which threads use a folder, for cleanup tools. The folder facts come from
+ * this machine, which is the server's: the CLI only reaches a server it runs beside.
+ */
+const listThreadsUsingPath = Effect.fn("cli.thread.listThreadsUsingPath")(function* (
+  tools: ThreadTools,
+  options: { readonly path: string; readonly includeArchived: boolean; readonly json: boolean },
+) {
+  const path = yield* Path.Path;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const target = path.resolve(
+    yield* HostProcess.WorkingDirectory,
+    yield* expandHomePath(options.path),
+  );
+  const matches: Array<OrchestratorMcpThreadPathMatch> = [];
+  let cursor: number | null = 0;
+  while (cursor !== null) {
+    const page: OrchestratorMcpThreadListResult = yield* tools.call(
+      "t3_thread_list",
+      // Always fetch archived and deleted threads so `bound` sees every claim.
+      { path: target, includeArchived: true, limit: 100, cursor },
+      OrchestratorMcpThreadListResult,
+    );
+    matches.push(...(page.pathMatches ?? []));
+    cursor = page.nextCursor;
+  }
+  const entries = yield* fileSystem.readDirectory(target).pipe(Effect.option);
+  const exists =
+    Option.isSome(entries) ||
+    (yield* fileSystem.exists(target).pipe(Effect.orElseSucceed(() => false)));
+  const folder = {
+    path: target,
+    exists,
+    // null when the path is missing or not a readable directory.
+    empty: Option.isSome(entries) ? entries.value.length === 0 : null,
+    // Bound: a thread that is not deleted (archived included) works in this folder or inside it.
+    bound: matches.some((match) => !match.deleted && match.relation !== "contains"),
+  };
+  const listed = options.includeArchived
+    ? matches
+    : matches.filter((match) => !match.archived && !match.deleted);
+  if (options.json) {
+    return yield* printJson({ ...folder, threads: listed });
+  }
+  yield* Console.log(
+    `${folder.path}  ${folder.exists ? (folder.empty === true ? "empty" : "exists") : "missing"}  ${folder.bound ? "bound" : "unbound"}`,
+  );
+  for (const match of listed) {
+    const flags = [match.archived ? "archived" : "", match.deleted ? "deleted" : ""]
+      .filter((flag) => flag !== "")
+      .join(",");
+    yield* Console.log(
+      `${match.threadId}  ${match.relation.padEnd(8)}  ${match.status.padEnd(11)}  ${flags === "" ? "" : `[${flags}] `}${match.title}  ${match.matchedPath}`,
+    );
+  }
+});
+
 const threadListCommand = Command.make("list", {
   ...projectLocationFlags,
   project: Flag.String("project").pipe(
     Flag.withDescription("Project id or a path inside the project. Defaults to this directory."),
     Flag.withDefault("."),
+  ),
+  path: Flag.String("path").pipe(
+    Flag.withDescription(
+      "Instead list threads in any project whose folder (worktree, else project root) is this path, inside it, or above it.",
+    ),
+    Flag.optional,
+  ),
+  includeArchived: Flag.Boolean("include-archived").pipe(
+    Flag.withDescription("With --path, also list archived and deleted threads."),
+    Flag.withDefault(false),
   ),
   json: jsonFlag,
 }).pipe(
@@ -966,6 +1034,13 @@ const threadListCommand = Command.make("list", {
     withThreadTools(
       flags,
       Effect.fn("cli.thread.list")(function* (tools) {
+        if (Option.isSome(flags.path)) {
+          return yield* listThreadsUsingPath(tools, {
+            path: flags.path.value,
+            includeArchived: flags.includeArchived,
+            json: flags.json,
+          });
+        }
         const project = yield* resolveProject(tools, flags.project);
         const threads: Array<OrchestratorMcpThreadListItem> = [];
         let cursor: number | null = 0;

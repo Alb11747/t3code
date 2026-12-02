@@ -53,6 +53,7 @@ t3 thread list
 
 - Pass `--worktree <base-branch>`, `--title` / `--generate-title`, `--provider <id> --model <slug>`, `--option id=value` (e.g. `reasoningEffort=high` for Codex, `effort=high` for Claude), or `-` to read the prompt from stdin.
 - `--wait` prints the reply and exits `1` on failure/stop or `2` when waiting for user input. Add `--json` for structured output including the thread ID.
+- `t3 thread list --path <dir> --json` lists the threads in any project working in, under, or above that folder, and says whether the folder exists, is empty, or is still bound to a thread. Add `--include-archived` for archived and deleted threads. Agents use `t3_thread_list` with `path`.
 
 ### Delegate from an existing thread
 

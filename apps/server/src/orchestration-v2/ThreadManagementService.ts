@@ -8,7 +8,14 @@ import type {
   ProjectionRecordFilter,
   ProjectionRecords,
   ShellSnapshotOptions,
+  ThreadPathCandidate,
 } from "./ProjectionStore.ts";
+import {
+  looseAncestorKeys,
+  looseThreadPathKey,
+  threadPathRelation,
+  type ThreadPathRelation,
+} from "./threadPathUse.ts";
 import {
   type ChatAttachment,
   CommandId,
@@ -446,6 +453,10 @@ export type ThreadManagementError = typeof ThreadManagementError.Type;
 
 type ThreadManagementFailure = ThreadManagementError | Orchestrator.OrchestratorV2Error;
 
+export interface ThreadPathUse extends ThreadPathCandidate {
+  readonly relation: ThreadPathRelation;
+}
+
 export interface ThreadManagementServiceShape {
   readonly searchThreadStream: (
     input: OrchestrationV2SearchThreadInput,
@@ -520,6 +531,13 @@ export interface ThreadManagementServiceShape {
   readonly getThreadLinkMetadata: Orchestrator.OrchestratorV2["Service"]["getThreadLinkMetadata"];
   readonly getThreadTitles: Orchestrator.OrchestratorV2["Service"]["getThreadTitles"];
   readonly getReportingThreads: Orchestrator.OrchestratorV2["Service"]["getReportingThreads"];
+  /**
+   * Every retained thread, archived and deleted included, whose folder (its worktree, else its
+   * project's root) is `path`, inside it, or contains it. Most recently active first.
+   */
+  readonly findThreadsUsingPath: (
+    path: string,
+  ) => Effect.Effect<ReadonlyArray<ThreadPathUse>, Orchestrator.OrchestratorV2Error>;
   /** Omit `projectId` to list every project's threads. Side chats are never listed. */
   readonly listProjectThreads: (input: {
     readonly projectId?: ProjectId | undefined;
@@ -933,6 +951,26 @@ const make = Effect.gen(function* () {
           ),
       ),
     );
+
+  const findThreadsUsingPath: ThreadManagementServiceShape["findThreadsUsingPath"] = Effect.fn(
+    "ThreadManagementService.findThreadsUsingPath",
+  )(function* (path) {
+    const key = looseThreadPathKey(path.trim());
+    const candidates = yield* orchestrator.listThreadPathCandidates({
+      key,
+      ancestorKeys: looseAncestorKeys(key),
+    });
+    return candidates
+      .flatMap((candidate): Array<ThreadPathUse> => {
+        const relation = threadPathRelation(candidate.path, path);
+        return relation === null ? [] : [{ ...candidate, relation }];
+      })
+      .toSorted(
+        (left, right) =>
+          DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt) ||
+          right.threadId.localeCompare(left.threadId),
+      );
+  });
 
   const sendToThread: ThreadManagementServiceShape["sendToThread"] = Effect.fn(
     "ThreadManagementService.sendToThread",
@@ -2319,6 +2357,7 @@ const make = Effect.gen(function* () {
     getThreadTitles: orchestrator.getThreadTitles,
     getReportingThreads: orchestrator.getReportingThreads,
     getThreadLinkMetadata: orchestrator.getThreadLinkMetadata,
+    findThreadsUsingPath,
     listProjectThreads,
     sendToThread,
     submitRunOutput,
