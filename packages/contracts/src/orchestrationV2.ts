@@ -902,6 +902,7 @@ export const OrchestrationV2Run = Schema.Struct({
   ),
   /** This message cannot run until the referenced compaction succeeds. */
   afterCompactionMessageId: Schema.optional(MessageId),
+  maxPendingMessages: Schema.optional(NonNegativeInt),
   keepFullHistory: Schema.optional(Schema.Literal(true)),
   /** The sender asked for a separate turn; it is not an ordering barrier for a later auto send. */
   explicitQueue: Schema.optional(Schema.Literal(true)),
@@ -3783,6 +3784,7 @@ export const OrchestrationV2Command = Schema.Union([
     afterCompactionMessageId: Schema.optional(MessageId),
     /** Queues `/compact` and this message after it in one step; the message runs once it succeeds. */
     compactFirst: Schema.optional(Schema.Literal(true)),
+    maxPendingMessages: Schema.optional(NonNegativeInt),
     keepFullHistory: Schema.optional(Schema.Literal(true)),
     ...OrchestrationV2CreationFields,
     scheduledTaskId: Schema.optional(ScheduledTaskId),

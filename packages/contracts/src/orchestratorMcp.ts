@@ -727,11 +727,17 @@ export const AgentMessageContextPolicy = Schema.Literals(["compact", "keep"]).an
     "compact: compact an existing Claude or Codex conversation before the message; another thread must be idle, your own thread compacts after your turn. keep: retain full history. Required for large cold Claude conversations; otherwise optional.",
 });
 
+export const CompactionMaxPendingMessages = NonNegativeInt.annotate({
+  description:
+    "With contextPolicy:'compact' or a /compact message, refuse compaction if pending steers, queued turns, and held messages total more than this limit. Checked again before deferred compaction starts.",
+});
+
 export const OrchestratorMcpThreadSendInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId,
   message: OrchestratorMcpPrompt,
   contextPolicy: Schema.optional(AgentMessageContextPolicy),
+  maxPendingMessages: Schema.optional(CompactionMaxPendingMessages),
   mode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
   freshContext: Schema.optional(
     Schema.Boolean.annotate({

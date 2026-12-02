@@ -4557,6 +4557,9 @@ const make = Effect.gen(function* () {
           text: input.message,
           attachments: [],
           ...(input.contextPolicy === undefined ? {} : { contextPolicy: input.contextPolicy }),
+          ...(input.maxPendingMessages === undefined
+            ? {}
+            : { maxPendingMessages: input.maxPendingMessages }),
           mode,
           ...(input.freshContext ? { freshContext: true } : {}),
           ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),

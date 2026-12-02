@@ -68,6 +68,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
+import { readCompactionBacklogError } from "./CompactionBacklog.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { projectedRowEncodedBytes } from "./threadHistoryPaging.ts";
@@ -180,6 +181,7 @@ export interface ThreadManagementSendInput {
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly modelSelection?: ModelSelection;
   readonly contextPolicy?: "compact" | "keep";
+  readonly maxPendingMessages?: number;
   readonly mode: ThreadManagementSendMode;
   /** Start a new provider session; the orchestrator queues it instead of steering. */
   readonly freshContext?: boolean;
@@ -963,6 +965,27 @@ const make = Effect.gen(function* () {
       input.contextPolicy === "compact" &&
       !input.freshContext &&
       !isCompactCommand;
+    const guardedCompactCommand =
+      input.maxPendingMessages !== undefined && isCompactCommand && input.contextPolicy !== "keep";
+    if (input.maxPendingMessages !== undefined && !(yield* hasReceipt(input.commandId))) {
+      if ((!compactBeforeSend && !guardedCompactCommand) || input.freshContext) {
+        return yield* new ThreadManagementContextPolicyError({
+          threadId: input.threadId,
+          message: 'maxPendingMessages requires contextPolicy:"compact" or a /compact message.',
+        });
+      }
+      const problem = yield* readCompactionBacklogError(
+        orchestrator,
+        input.threadId,
+        input.maxPendingMessages,
+      );
+      if (problem !== undefined) {
+        return yield* new ThreadManagementContextPolicyError({
+          threadId: input.threadId,
+          message: problem,
+        });
+      }
+    }
     if (compactBeforeSend && !(yield* hasReceipt(input.commandId))) {
       const providerThread = yield* orchestrator.resolveMessageProviderThread(
         input.threadId,
@@ -1034,7 +1057,7 @@ const make = Effect.gen(function* () {
       OrchestrationV2Command,
       { readonly type: "message.dispatch" }
     >["dispatchMode"];
-    if (compactBeforeSend) {
+    if (compactBeforeSend || guardedCompactCommand) {
       dispatchMode = { type: "queue_after_active" };
     } else if ((explicitSteer || mode === "auto") && steeringTarget !== undefined) {
       dispatchMode = {
@@ -1073,6 +1096,9 @@ const make = Effect.gen(function* () {
       threadId: input.threadId,
       messageId: input.messageId,
       ...(compactBeforeSend ? { compactFirst: true } : {}),
+      ...(input.maxPendingMessages === undefined
+        ? {}
+        : { maxPendingMessages: input.maxPendingMessages }),
       ...(compactBeforeSend && restartAfterHold ? { deliveryIntent: "restart" } : {}),
       ...(input.contextPolicy === "keep" ? { keepFullHistory: true } : {}),
       ...(input.scheduledTaskId === undefined ? {} : { scheduledTaskId: input.scheduledTaskId }),
@@ -1100,7 +1126,8 @@ const make = Effect.gen(function* () {
       creationSource: input.creationSource,
     }).pipe(
       Effect.mapError((error) =>
-        error._tag === "OrchestratorContextPolicyRequiredError"
+        error._tag === "OrchestratorContextPolicyRequiredError" ||
+        error._tag === "OrchestratorCompactionBacklogError"
           ? new ThreadManagementContextPolicyError({
               threadId: error.threadId,
               message: error.message,

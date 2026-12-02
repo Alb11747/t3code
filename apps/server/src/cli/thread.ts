@@ -1083,6 +1083,13 @@ const threadSendCommand = Command.make("send", {
     ),
     Flag.optional,
   ),
+  maxPendingMessages: Flag.Int("max-pending-messages").pipe(
+    Flag.withSchema(NonNegativeInt),
+    Flag.withDescription(
+      "With --context-policy compact or a /compact message, refuse compaction above this pending and queued message count. Pass 0 to require an empty backlog.",
+    ),
+    Flag.optional,
+  ),
   outputSchema: outputSchemaFlag,
   wait: waitFlag,
   json: jsonFlag,
@@ -1110,6 +1117,10 @@ const threadSendCommand = Command.make("send", {
               ...Option.match(flags.contextPolicy, {
                 onNone: () => ({}),
                 onSome: (contextPolicy) => ({ contextPolicy }),
+              }),
+              ...Option.match(flags.maxPendingMessages, {
+                onNone: () => ({}),
+                onSome: (maxPendingMessages) => ({ maxPendingMessages }),
               }),
             },
             OrchestratorMcpThreadSendResult,

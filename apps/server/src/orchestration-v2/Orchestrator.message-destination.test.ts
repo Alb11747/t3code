@@ -136,6 +136,8 @@ const scenarios = [
   "busy-queue",
   "busy-same-conversation",
   "busy-self-compact",
+  "compact-backlog-refused",
+  "compact-backlog-grew",
   "queued-context-policies",
   "warm",
   "small",
@@ -159,7 +161,10 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
   Effect.gen(function* () {
     const queuedContextPolicies = scenario === "queued-context-policies";
     const busySameConversation = scenario === "busy-same-conversation";
+    const guardedCompact =
+      scenario === "compact-backlog-refused" || scenario === "compact-backlog-grew";
     const busyQueue =
+      guardedCompact ||
       scenario === "busy-queue" ||
       busySameConversation ||
       scenario === "busy-self-compact" ||
@@ -182,7 +187,7 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
       targetInstanceId,
       scenario === "small"
         ? 199_999
-        : scenario === "busy-preparing" || queuedContextPolicies
+        : scenario === "busy-preparing" || queuedContextPolicies || guardedCompact
           ? 1_000
           : 500_000,
       20,
@@ -387,6 +392,99 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
         const lead = { ...policy.run, status: "running" as const };
         expect(queuedAgentReportBatch(suffix, lead, policy.message)).toEqual([]);
       }
+      return;
+    }
+    if (guardedCompact) {
+      const enqueue = (text: string) =>
+        messages.sendToThread({
+          ...input,
+          commandId: CommandId.make(`send:${text}`),
+          messageId: MessageId.make(`message:${text}`),
+          text,
+          mode: "queue",
+        });
+      if (scenario === "compact-backlog-refused") {
+        const steer = yield* enqueue("Waiting at a tool boundary");
+        const held = yield* enqueue("Held after Stop");
+        yield* enqueue("Queued for a later turn");
+        const now = yield* DateTime.now;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("event:mark-boundary-steer"),
+              type: "message.updated",
+              threadId,
+              runId: steer.run.id,
+              occurredAt: now,
+              payload: { ...steer.message, atToolBoundary: true },
+            },
+            {
+              id: EventId.make("event:hold-queued-run"),
+              type: "run.updated",
+              threadId,
+              runId: held.run.id,
+              occurredAt: now,
+              payload: { ...held.run, queueHeld: true },
+            },
+          ],
+        });
+        const request = { ...input, contextPolicy: "compact", senderThreadId: threadId } as const;
+        const failure = yield* Effect.flip(
+          messages.sendToThread({ ...request, maxPendingMessages: 2 }),
+        );
+        expect(failure).toBeInstanceOf(ThreadManagement.ThreadManagementContextPolicyError);
+        expect(failure.message).toContain("3 pending or queued messages");
+        expect(failure.message).toContain("1 pending steers, 1 queued turns, 1 held messages");
+        expect(
+          (yield* orchestrator.getThreadRecords(threadId, ["messages"])).messages,
+        ).toHaveLength(4);
+        const sent = yield* messages.sendToThread({ ...request, maxPendingMessages: 3 });
+        expect(sent.delivery).toBe("queued");
+        return;
+      }
+      const sent = yield* messages.sendToThread({
+        ...input,
+        senderThreadId: threadId,
+        contextPolicy: "compact",
+        maxPendingMessages: 0,
+      });
+      const later = yield* enqueue("Arrived after the guarded request");
+      const { runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
+      const active = runs.find((run) => run.userMessageId === "message:busy-work")!;
+      const now = yield* DateTime.now;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("event:guarded-compaction-calling-turn-ended"),
+            type: "run.updated",
+            threadId,
+            runId: active.id,
+            occurredAt: now,
+            payload: { ...active, status: "completed", completedAt: now },
+          },
+        ],
+      });
+      yield* orchestrator.resumeQueuedRuns;
+      const result = yield* orchestrator.getThreadRecords(threadId, ["runs", "turnItems"]);
+      const compact = result.runs.find(
+        (run) => run.userMessageId === sent.run.afterCompactionMessageId,
+      );
+      expect(compact).toMatchObject({ status: "failed", startedAt: null });
+      expect(result.turnItems).toContainEqual(
+        expect.objectContaining({
+          type: "error",
+          runId: compact?.id,
+          failure: expect.objectContaining({
+            code: "compaction_backlog",
+            message: expect.stringContaining("0 pending steers, 1 queued turns, 0 held messages"),
+          }),
+        }),
+      );
+      expect(result.runs.find((run) => run.id === sent.run.id)).toMatchObject({
+        status: "queued",
+        queueHeld: true,
+      });
+      expect(result.runs.find((run) => run.id === later.run.id)?.queueHeld).not.toBe(true);
       return;
     }
     if (scenario === "busy-self-compact") {
