@@ -729,7 +729,7 @@ export const AgentMessageContextPolicy = Schema.Literals(["compact", "keep"]).an
 
 export const CompactionMaxPendingMessages = NonNegativeInt.annotate({
   description:
-    "With contextPolicy:'compact' or a /compact message, refuse compaction if pending steers, queued turns, and held messages total more than this limit. Checked again before deferred compaction starts.",
+    "With contextPolicy:'compact' or a /compact message, refuse compaction if pending steers, queued turns, and held messages total more than this limit. Checked again before deferred compaction starts. If a prerequisite compaction is refused then, waiting on the exact follow-up runId reports the refusal and the message stays held.",
 });
 
 export const OrchestratorMcpThreadSendInput = Schema.Struct({

@@ -97,7 +97,10 @@ import { threadToolOverridesEqual } from "@t3tools/shared/agentTools";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { modelSwitchSince } from "./modelSwitch.ts";
-import { readCompactionBacklogError } from "./CompactionBacklog.ts";
+import {
+  COMPACTION_BACKLOG_FAILURE_CODE,
+  readCompactionBacklogError,
+} from "./CompactionBacklog.ts";
 import { queuedRunCancellationEvents } from "./QueuedAgentReportDelivery.ts";
 import { claudeThinkingRecoveryTarget } from "@t3tools/shared/orchestrationV2ClaudeThinkingRecovery";
 import {
@@ -2592,7 +2595,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       cause: failureCause,
       ...(backlogExceeded ? { message: cause.message } : {}),
       code: backlogExceeded
-        ? "compaction_backlog"
+        ? COMPACTION_BACKLOG_FAILURE_CODE
         : handoffUnsupported
           ? "context_handoff_unsupported"
           : "queued_start_failed",

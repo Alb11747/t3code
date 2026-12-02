@@ -68,7 +68,10 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
-import { readCompactionBacklogError } from "./CompactionBacklog.ts";
+import {
+  COMPACTION_BACKLOG_FAILURE_CODE,
+  readCompactionBacklogError,
+} from "./CompactionBacklog.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { projectedRowEncodedBytes } from "./threadHistoryPaging.ts";
@@ -1323,6 +1326,32 @@ const make = Effect.gen(function* () {
           : undefined;
       const current = runs.find((candidate) => candidate.id === takenBy) ?? selected;
       const run = latestRestartContinuation(runs, current);
+      if (
+        input.runId !== undefined &&
+        run.status === "queued" &&
+        run.queueHeld === true &&
+        run.afterCompactionMessageId !== undefined
+      ) {
+        const compaction = runs.find(
+          (candidate) => candidate.userMessageId === run.afterCompactionMessageId,
+        );
+        if (compaction?.status === "cancelled" && compaction.maxPendingMessages !== undefined) {
+          const { turnItems } = yield* getProjectThreadRecords(input, ["turnItems"], {
+            turnItemRunIds: [compaction.id],
+            turnItemTypes: ["error"],
+          });
+          const error = turnItems.find(
+            (item) =>
+              item.type === "error" && item.failure.code === COMPACTION_BACKLOG_FAILURE_CODE,
+          );
+          if (error?.type === "error") {
+            return yield* new ThreadManagementContextPolicyError({
+              threadId: input.threadId,
+              message: `${error.failure.message} The follow-up message is held in the queue. Cancel it before sending a replacement.`,
+            });
+          }
+        }
+      }
       const pending =
         isTerminalRunStatus(run.status) && (yield* orchestrator.restartContinuationPending(run));
       const owesOutput =

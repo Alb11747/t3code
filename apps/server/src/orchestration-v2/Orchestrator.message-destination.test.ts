@@ -19,6 +19,7 @@ import {
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -140,6 +141,7 @@ const scenarios = [
   "compact-backlog-refused",
   "compact-backlog-grew",
   "compact-backlog-provider-failed",
+  "compact-backlog-usage-limit",
   "queued-context-policies",
   "warm",
   "small",
@@ -163,7 +165,8 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
   Effect.gen(function* () {
     const queuedContextPolicies = scenario === "queued-context-policies";
     const busySameConversation = scenario === "busy-same-conversation";
-    const providerFailed = scenario === "compact-backlog-provider-failed";
+    const usageLimited = scenario === "compact-backlog-usage-limit";
+    const providerFailed = usageLimited || scenario === "compact-backlog-provider-failed";
     const guardedCompact =
       providerFailed ||
       scenario === "compact-backlog-refused" ||
@@ -487,7 +490,7 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
                     completedAt: now,
                     updatedAt: now,
                     failure: {
-                      class: "unknown" as const,
+                      class: usageLimited ? ("usage_limit" as const) : ("unknown" as const),
                       code: null,
                       message: "The provider failed during the active turn.",
                       retryable: null,
@@ -521,7 +524,11 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
           result.runs.find((run) => run.id === sent.run.id),
           result.runs.find((run) => run.id === later.run.id),
         ]) {
-          expect(run).toMatchObject({ status: "queued", queueHeld: true, startedAt: null });
+          expect(run).toMatchObject({
+            status: "queued",
+            startedAt: null,
+            ...(usageLimited ? {} : { queueHeld: true }),
+          });
         }
         return;
       }
@@ -541,6 +548,14 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
         queueHeld: true,
       });
       expect(result.runs.find((run) => run.id === later.run.id)?.queueHeld).not.toBe(true);
+      const waiting = yield* messages
+        .waitForThread({ projectId, threadId, runId: sent.run.id, timeoutMs: 100 })
+        .pipe(Effect.flip, Effect.forkChild);
+      yield* TestClock.adjust("100 millis");
+      const refusal = yield* Fiber.join(waiting);
+      expect(refusal).toBeInstanceOf(ThreadManagement.ThreadManagementContextPolicyError);
+      expect(refusal.message).toContain("exceed maxPendingMessages 0");
+      expect(refusal.message).toContain("The follow-up message is held in the queue.");
       return;
     }
     if (scenario === "busy-self-compact") {

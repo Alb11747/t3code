@@ -6,6 +6,8 @@ import type {
   ProjectionRecords,
 } from "./ProjectionStore.ts";
 
+export const COMPACTION_BACKLOG_FAILURE_CODE = "compaction_backlog";
+
 export const readCompactionBacklogError = Effect.fn("readCompactionBacklogError")(function* <E>(
   store: {
     readonly getThreadRecords: <K extends ProjectionRecordField>(
