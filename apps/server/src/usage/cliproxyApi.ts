@@ -368,28 +368,24 @@ const CLAUDE_PLAN_NAMES: Record<string, string> = {
   claude_team: "Claude Team",
   claude_enterprise: "Claude Enterprise",
 };
-const CLAUDE_MAX_TIERS: Record<string, string> = {
-  default_claude_max_5x: "5x",
-  default_claude_max_20x: "20x",
-};
 /** "Claude Max 5x" from a profile; undefined for a plan it does not name. */
 const claudePlanName = (profile: typeof ClaudeProfile.Type) => {
   const organization = profile.organization;
-  const displayName = organization?.plan_display_name?.trim().toLowerCase();
-  // Current Ultra profiles can still carry the historical Max 20x tier.
+  const displayName = organization?.plan_display_name
+    ?.trim()
+    .toLowerCase()
+    .replace(/^claude\s+/, "");
+  const tier = organization?.rate_limit_tier;
   if (
     displayName === "ultra" ||
-    displayName === "claude ultra" ||
-    organization?.rate_limit_tier === "default_claude_ultra_10x"
+    displayName === "max 20x" ||
+    tier === "default_claude_ultra_10x" ||
+    tier === "default_claude_max_20x"
   )
     return "Claude Ultra";
-  const plan = CLAUDE_PLAN_NAMES[organization?.organization_type ?? ""];
-  if (plan === undefined) return undefined;
-  const tier =
-    organization?.organization_type === "claude_max"
-      ? CLAUDE_MAX_TIERS[organization.rate_limit_tier ?? ""]
-      : undefined;
-  return tier === undefined ? plan : `${plan} ${tier}`;
+  if (organization?.organization_type === "claude_max" && tier === "default_claude_max_5x")
+    return "Claude Max 5x";
+  return CLAUDE_PLAN_NAMES[organization?.organization_type ?? ""];
 };
 const decodeCodexUsage = Schema.decodeUnknownEffect(Schema.fromJsonString(CodexUsage));
 const GROK_USAGE_URL = "https://cli-chat-proxy.grok.com/v1/billing?format=credits";

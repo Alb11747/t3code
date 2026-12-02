@@ -712,11 +712,16 @@ export function collectLimitPools(
   }
   return [...byDriver].map(([driver, members]) => {
     const orderWindow = members
-      .flatMap((account) => account.limits.windows)
+      .flatMap((account) =>
+        account.limits.windows.filter(({ kind }) => hasPooledWindow(account, kind)),
+      )
       .sort(compareUsageWindowKinds)[0];
     const orderReset = (account: LimitAccount) => {
       const window = account.limits.windows.find(
-        (window) => orderWindow && poolKey(driver, window) === poolKey(driver, orderWindow),
+        (window) =>
+          orderWindow &&
+          hasPooledWindow(account, window.kind) &&
+          poolKey(driver, window) === poolKey(driver, orderWindow),
       );
       return (
         (window ? resetMillis(poolMember(account, window, now).window) : null) ??
@@ -743,15 +748,15 @@ const CODEX_PLAN_CAPACITY = new Map([
   ["ChatGPT Pro 200 Subscription", 20],
 ]);
 
-// Anthropic publishes Max at 5× Pro in both windows and Ultra (formerly Max 20x) at 10× weekly.
-// The legacy Max 20x session cap was 20×. The session cap for unverified Ultra is unpublished.
+// Anthropic's Max plan has 5× Pro capacity in both windows:
+// https://support.claude.com/en/articles/11049741-what-is-the-max-plan
+// Ultra (formerly Max 20x) has 10× weekly and no standard session allowance:
+// https://support.claude.com/en/articles/17728952-what-is-the-ultra-plan
 const CLAUDE_PLAN_CAPACITY = new Map(
   Object.entries({
     pro: { session: 1, weekly: 1 },
     max: { session: 5, weekly: 5 },
-    "max 5x": { session: 5, weekly: 5 },
-    "max 20x": { session: 20, weekly: 10 },
-    ultra: { session: undefined, weekly: 10 },
+    ultra: { session: null, weekly: 10 },
   }),
 );
 
@@ -774,6 +779,10 @@ function planCapacity(account: LimitAccount, kind: "session" | "weekly") {
   return undefined;
 }
 
+function hasPooledWindow(account: LimitAccount, kind: ServerProviderUsageWindow["kind"]) {
+  return kind !== "session" || planCapacity(account, kind) !== null;
+}
+
 type PlanReading = {
   readonly label: string | undefined;
   readonly observedAt: string | undefined;
@@ -786,11 +795,21 @@ interface LimitPlanEvidence {
 }
 
 function claudePlanLabel(plan: string) {
-  return plan
+  const label = plan
     .trim()
     .toLowerCase()
     .replace(/^claude\s+/, "")
     .replace(/\s+subscription$/, "");
+  switch (label) {
+    case "max 5x":
+      return "max";
+    case "max 20x":
+    case "default_claude_max_20x":
+    case "default_claude_ultra_10x":
+      return "ultra";
+    default:
+      return label;
+  }
 }
 
 function explicitClaudeTier(nativeType: string | undefined) {
@@ -802,11 +821,12 @@ function explicitClaudeTier(nativeType: string | undefined) {
     case "claudemax5xsubscription":
     case "max5":
     case "max5x":
-      return "max 5x";
+      return "max";
     case "claudemax20xsubscription":
     case "max20":
     case "max20x":
-      return "max 20x";
+    case "defaultclaudemax20x":
+    case "defaultclaudeultra10x":
     case "claudeultrasubscription":
     case "ultra":
       return "ultra";
@@ -853,14 +873,6 @@ function selectPlan(readings: readonly LimitPlanEvidence[]) {
     return readings.every((reading) => (reading.claudeTier ?? reading.label) === name)
       ? first
       : undefined;
-  }
-  if (latest.claudeTier !== "max") return latest;
-  // A bare Max can use a dated Max tier until an observation of another plan separates them.
-  for (const older of dated.slice(1)) {
-    if (older.claudeTier === "max 5x" || older.claudeTier === "max 20x") {
-      return { ...latest, claudeTier: older.claudeTier };
-    }
-    if (older.claudeTier !== "max") break;
   }
   return latest;
 }
@@ -930,6 +942,7 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
   const byKey = new Map<string, ReturnType<typeof poolMember>[]>();
   for (const account of accounts) {
     for (const reported of account.limits.windows) {
+      if (!hasPooledWindow(account, reported.kind)) continue;
       const member = poolMember(account, reported, now);
       const { window } = member;
       const pooled = poolKey(account.driver, window);
@@ -990,9 +1003,9 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       kind,
       label: first.window.label,
       members,
-      columns: accounts.map(
-        (account) => memberByAccount.get(account.key) ?? { account, window: null },
-      ),
+      columns: accounts
+        .filter((account) => hasPooledWindow(account, kind))
+        .map((account) => memberByAccount.get(account.key) ?? { account, window: null }),
       usedPercent: Math.round(usedPercent),
       remainingPercent: Math.round(100 - usedPercent),
       pace: meanElapsed === null ? null : paceOfShares(timedUsed, meanElapsed),

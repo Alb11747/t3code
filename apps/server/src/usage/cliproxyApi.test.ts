@@ -394,6 +394,12 @@ describe("CLIProxyAPI built-in management API", () => {
       tier: "default_claude_max_20x",
       plan: "Claude Ultra",
     },
+    {
+      endsAt: undefined,
+      expected: undefined,
+      tier: "default_claude_max_20x",
+      plan: "Claude Ultra",
+    },
     { endsAt: "invalid", expected: undefined },
     { endsAt: 123, expected: undefined },
   ])(

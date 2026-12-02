@@ -1196,38 +1196,40 @@ describe("pools", () => {
 
   it.each([
     {
-      name: "legacy native tier with a fresher plain Max hub label",
+      name: "newer Max is separate from the old Max 20x plan",
       nativeType: "claude_max_20x_subscription",
       nativeLabel: "Claude Ultra Subscription",
       hubPlan: "Claude Max",
-      sessionRemaining: 5,
-      weeklyRemaining: 9,
+      sessionRemaining: 17,
+      weeklyRemaining: 17,
     },
     {
-      name: "a newer Ultra plan cannot be refined by legacy Max",
-      nativeNewer: true,
-      nativeLabel: "Claude Ultra Subscription",
-      hubPlan: "Claude Max 20x",
-      sessionRemaining: 50,
-      weeklyRemaining: 9,
-    },
-    {
-      name: "current Ultra hub tier replacing older explicit native legacy evidence",
-      nativeType: "max20",
-      nativeLabel: "Claude Ultra Subscription",
-      hubPlan: "Claude Ultra",
-      sessionRemaining: 50,
-      weeklyRemaining: 9,
-    },
-    {
-      name: "an undated native legacy tier cannot replace dated hub Ultra",
+      name: "the native legacy tier and the hub Ultra label agree even when undated",
       nativeNewer: true,
       nativeUndated: true,
+      hubUndated: true,
       nativeType: "max20",
       nativeLabel: "Claude Ultra Subscription",
-      hubPlan: "Claude Ultra",
-      sessionRemaining: 50,
+      hubPlan: "Ultra",
+      sessionRemaining: 100,
       weeklyRemaining: 9,
+      excludesSession: true,
+    },
+    {
+      name: "a legacy Max 20x hub label gets Ultra capacity",
+      nativeLabel: "Claude Max Subscription",
+      hubPlan: "Claude Max 20x",
+      sessionRemaining: 100,
+      weeklyRemaining: 9,
+      excludesSession: true,
+    },
+    {
+      name: "a raw legacy hub tier gets Ultra capacity",
+      nativeLabel: "Claude Max Subscription",
+      hubPlan: "default_claude_max_20x",
+      sessionRemaining: 100,
+      weeklyRemaining: 9,
+      excludesSession: true,
     },
     {
       name: "failed native reading with an explicit tier and a usable generic hub reading",
@@ -1371,6 +1373,13 @@ describe("pools", () => {
       example.sessionRemaining,
       example.weeklyRemaining,
     ]);
+    if (example.excludesSession) {
+      const [session, allModels] = pool!.windows;
+      expect(session?.columns).toHaveLength(1);
+      expect(session?.hasUnknownCapacity).toBe(false);
+      expect(allModels?.hasUnknownCapacity).toBe(false);
+      expect(allModels?.members.map(({ weight }) => weight).sort((a, b) => a - b)).toEqual([1, 10]);
+    }
     expect(pool?.accounts).toHaveLength(example.nativeMissing && example.hubFailed ? 1 : 2);
   });
 
@@ -1389,6 +1398,7 @@ describe("pools", () => {
         limits: {
           checkedAt,
           windows: [
+            ...(index === 1 ? [{ ...window, usedPercent: 100 }] : []),
             { ...weekly, usedPercent: index * 100 },
             { ...weekly, id: "seven_day_fable", usedPercent: index * 100 },
           ],
@@ -1398,6 +1408,7 @@ describe("pools", () => {
     );
 
     const [allModels, fable] = pool!.windows;
+    expect(pool?.windows.map(({ kind }) => kind)).toEqual(["weekly", "weekly"]);
     expect(allModels?.remainingPercent).toBe(33);
     expect(allModels?.hasEstimatedCapacity).toBe(false);
     expect(fable?.remainingPercent).toBe(33);
