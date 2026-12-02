@@ -9,6 +9,11 @@ import {
   revertCodexThreadFromKnownTurns,
 } from "../../provider/CodexThreadRevert.ts";
 import { resolveAutoCompactLimit } from "../../provider/autoCompactLimit.ts";
+import {
+  DEFAULT_ADVISORY_COMPACTION_THRESHOLD,
+  formatCompactionReminder,
+  type CompactionReminder,
+} from "./compactionReminder.ts";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
 import { codexFailureRetryable, codexOverloadRetryDelayMs } from "./CodexRetryPolicy.ts";
@@ -939,11 +944,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     readonly deviceToolsAvailable?: boolean;
     readonly subscriptionSharing?: boolean;
     readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
-    readonly compaction?: {
-      readonly usedTokens: number | undefined;
-      readonly threshold: number;
-      readonly idleBeforeMessageMs: number | null;
-    };
+    readonly compaction?: CompactionReminder;
     /** Set only for a model that offers Cyber Access; custom models never do. */
     readonly cyberAccess?: { readonly defaultProgram: string | undefined } | undefined;
     /** The user's `model_reasoning_summary` from the Codex config, when set. */
@@ -1021,18 +1022,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
         : {
             t3_code_compaction: {
               kind: "application" as const,
-              value: [
-                `Last reported context: ${compaction.usedTokens ?? "unknown"} tokens used.`,
-                `Advisory compaction threshold: ${compaction.threshold} tokens.`,
-                compaction.idleBeforeMessageMs === null
-                  ? "Idle before this message: no earlier turn recorded."
-                  : `Idle before this message: ${Math.floor(compaction.idleBeforeMessageMs / 1000)} seconds.`,
-                ...(input.hasT3Mcp === true
-                  ? [
-                      'At a useful milestone, you can compact and continue by queuing a message to your own thread with contextPolicy:"compact".',
-                    ]
-                  : []),
-              ].join(" "),
+              value: formatCompactionReminder(compaction, input.hasT3Mcp === true),
             },
           };
     const additionalContext =
@@ -8905,7 +8895,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                         turnInput.runtimePolicy.autoCompactLimit,
                         adapterOptions.settings.autoCompactLimits,
                         [turnInput.modelSelection.model],
-                      ) ?? 120_000,
+                      ) ?? DEFAULT_ADVISORY_COMPACTION_THRESHOLD,
                   },
                 }),
             cyberAccess: codexCyberAccess(models, turnInput.modelSelection.model),

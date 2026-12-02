@@ -225,6 +225,10 @@ import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { resolveAutoCompactLimit } from "../../provider/autoCompactLimit.ts";
+import {
+  DEFAULT_ADVISORY_COMPACTION_THRESHOLD,
+  formatCompactionReminder,
+} from "./compactionReminder.ts";
 import * as ClaudeKeepWarm from "../../provider/ClaudeKeepWarm.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
@@ -6184,6 +6188,7 @@ interface ActiveClaudeTurnContext {
   readonly subagentsByTaskId: Map<string, ActiveClaudeSubagent>;
   readonly subagentsByToolUseId: Map<string, ActiveClaudeSubagent>;
   promptUuid: string | null;
+  compactionReminderIdleMs: number | null | undefined;
   overloadRetry: Deferred.Deferred<void> | null;
   readonly pendingRetrySteers: Array<ProviderAdapter.ProviderAdapterV2SteerInput["message"]>;
   // Steers held through a backoff that rode an input, by its uuid, until Claude reads that input.
@@ -6788,20 +6793,21 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
       compileClaudeModelSelection(modelSelection, modelCatalog).apiModelId,
     ) ??
     null;
-  // Fork: the thread's own limit, else this instance's default for the model, as a window.
-  const threadAutoCompactWindow = (turnInput: {
+  const threadAutoCompactLimit = (turnInput: {
     readonly modelSelection: ModelSelection;
     readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
   }) =>
+    resolveAutoCompactLimit(
+      turnInput.runtimePolicy.autoCompactLimit,
+      adapterOptions.settings.autoCompactLimits,
+      [
+        resolveClaudeModelSlug(modelCatalog, turnInput.modelSelection.model),
+        turnInput.modelSelection.model,
+      ],
+    );
+  const threadAutoCompactWindow = (turnInput: Parameters<typeof threadAutoCompactLimit>[0]) =>
     claudeAutoCompactWindow(
-      resolveAutoCompactLimit(
-        turnInput.runtimePolicy.autoCompactLimit,
-        adapterOptions.settings.autoCompactLimits,
-        [
-          resolveClaudeModelSlug(modelCatalog, turnInput.modelSelection.model),
-          turnInput.modelSelection.model,
-        ],
-      ),
+      threadAutoCompactLimit(turnInput),
       claudeContextWindow(turnInput.modelSelection),
     );
   const continuationRequests = adapterOptions.continuationRequests ?? {
@@ -16014,6 +16020,44 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const boundaryLock = yield* Semaphore.make(1);
           const hookLock = yield* Semaphore.make(1);
           let ownedQuery: ClaudeLiveQueryContext | undefined;
+          // The callback outlives the turn that opened this process.
+          const onUserPromptSubmit: HookCallback = (hookInput, _toolUseId, { signal }) =>
+            runPromise(
+              Effect.gen(function* () {
+                const live = ownedQuery;
+                const context = yield* Ref.get(activeTurn);
+                const idleBeforeMessageMs = context?.compactionReminderIdleMs;
+                if (
+                  hookInput.hook_event_name !== "UserPromptSubmit" ||
+                  (hookInput.source !== undefined && hookInput.source !== "sdk") ||
+                  hookInput.agent_id !== undefined ||
+                  hookInput.session_id !== nativeThreadId ||
+                  signal.aborted ||
+                  live === undefined ||
+                  live.stopping ||
+                  live.lastTurn !== context ||
+                  context === null ||
+                  idleBeforeMessageMs === undefined
+                )
+                  return {};
+                context.compactionReminderIdleMs = undefined;
+                return {
+                  hookSpecificOutput: {
+                    hookEventName: "UserPromptSubmit" as const,
+                    additionalContext: formatCompactionReminder(
+                      {
+                        usedTokens: context.input.providerThread.contextUsage?.usedTokens,
+                        threshold:
+                          threadAutoCompactLimit(context.input) ??
+                          DEFAULT_ADVISORY_COMPACTION_THRESHOLD,
+                        idleBeforeMessageMs,
+                      },
+                      mcpSession !== undefined,
+                    ),
+                  },
+                };
+              }),
+            );
           const runHook = <A, E>(hook: Effect.Effect<A, E>) =>
             runPromise(withinClaudeHookBudget(nativeThreadId, "PostToolBatch")(hook));
           const postToolBatch: HookCallback = (hookInput, _toolUseId, { signal }) =>
@@ -16387,6 +16431,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
           queryOptions.hooks = {
             ...queryOptions.hooks,
+            UserPromptSubmit: [{ hooks: [onUserPromptSubmit] }],
             PostToolBatch: [{ timeout: CLAUDE_HOOK_TIMEOUT_SECONDS, hooks: [postToolBatch] }],
           };
           const resolvedTurnCwd = yield* fileSystem
@@ -17149,6 +17194,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               subagentsByTaskId: new Map(),
               subagentsByToolUseId: new Map(),
               promptUuid,
+              compactionReminderIdleMs:
+                promptUuid !== null &&
+                !turnInput.resume &&
+                turnInput.recovery !== "drop_thinking" &&
+                turnInput.message.text.trim().toLowerCase() !== "/compact"
+                  ? turnInput.threadIdleBeforeMessageMs
+                  : undefined,
               overloadRetry: null,
               pendingRetrySteers: [],
               retryRiders: new Map(),

@@ -4489,6 +4489,116 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     });
   const makeWakeHarness = makeWakeHarnessWithOptions();
 
+  it.effect("gives reused Claude queries the current turn's compaction reminder", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarnessWithOptions({
+        settings: {
+          ...DEFAULT_CLAUDE_SETTINGS,
+          autoCompactLimits: { [CLAUDE_TEST_MODEL_SELECTION.model]: 150_000 },
+        },
+      });
+      const now = yield* DateTime.now;
+      const turn = (ordinal: number) =>
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make(`attempt-claude-reminder:${ordinal}`),
+          text: `Request ${ordinal}`,
+          attachments: [],
+          providerTurnOrdinal: ordinal,
+          modelSelection: { ...CLAUDE_TEST_MODEL_SELECTION, options: [] },
+        });
+      const submit = (
+        hooks: NonNullable<ClaudeAdapterV2.ClaudeAgentSdkQueryOptions["hooks"]>,
+        prompt: string,
+        source: "sdk" | "system" = "sdk",
+      ) =>
+        Effect.promise(() => {
+          const hook = hooks.UserPromptSubmit?.[0]?.hooks[0];
+          assert.isDefined(hook, "Expected a Claude prompt-submit hook");
+          return hook!(
+            {
+              hook_event_name: "UserPromptSubmit",
+              session_id: WAKE_NATIVE_SESSION,
+              transcript_path: "",
+              cwd: "",
+              prompt,
+              source,
+            },
+            undefined,
+            { signal: new AbortController().signal },
+          );
+        });
+      yield* harness.runtime.startTurn({ ...turn(1), threadIdleBeforeMessageMs: null });
+      const options = harness.getOpenedOptions()!;
+      const hooks = options.hooks!;
+      assert.deepEqual(yield* submit(hooks, "Wake", "system"), {});
+      assert.deepEqual(yield* submit(hooks, "Request 1"), {
+        hookSpecificOutput: {
+          hookEventName: "UserPromptSubmit",
+          additionalContext:
+            "Last reported context: unknown tokens used. Advisory compaction threshold: 150000 tokens. Idle before this message: no earlier turn recorded.",
+        },
+      });
+      assert.deepEqual(yield* submit(hooks, "A steer"), {});
+      yield* harness.offerAndWait(turnOneResult);
+      yield* Queue.take(harness.terminalReceipts);
+
+      yield* harness.runtime.startTurn({
+        ...turn(2),
+        providerThread: { ...harness.providerThread, contextUsage: { usedTokens: 155_123 } },
+        threadIdleBeforeMessageMs: 42_999,
+      });
+      assert.strictEqual(harness.getOpenedOptions(), options);
+      assert.deepEqual(yield* submit(hooks, "Request 2"), {
+        hookSpecificOutput: {
+          hookEventName: "UserPromptSubmit",
+          additionalContext:
+            "Last reported context: 155123 tokens used. Advisory compaction threshold: 150000 tokens. Idle before this message: 42 seconds.",
+        },
+      });
+      assert.deepEqual(
+        harness.offeredMessages.map((message) => message.message.content),
+        ["Request 1", "Request 2"],
+      );
+      yield* harness.offerAndWait(turnOneResult);
+      yield* Queue.take(harness.terminalReceipts);
+
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("environment-claude-reminder"),
+        threadId: harness.threadId,
+        providerSessionId: "mcp-session-claude-reminder",
+        providerInstanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer test",
+        browserToolsAvailable: true,
+      });
+      yield* harness.runtime.startTurn({
+        ...turn(3),
+        runtimePolicy: { ...CLAUDE_TEST_RUNTIME_POLICY, autoCompactLimit: 100_000 },
+        threadIdleBeforeMessageMs: 0,
+      });
+      assert.deepEqual(yield* submit(harness.getOpenedOptions()!.hooks!, "Request 3"), {
+        hookSpecificOutput: {
+          hookEventName: "UserPromptSubmit",
+          additionalContext:
+            'Last reported context: unknown tokens used. Advisory compaction threshold: 100000 tokens. Idle before this message: 0 seconds. At a useful milestone, you can compact and continue by queuing a message to your own thread with contextPolicy:"compact".',
+        },
+      });
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("enqueues a claimed Claude report batch before startup interruption settles", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarness;

@@ -2867,7 +2867,7 @@ export const layer: Layer.Layer<
       });
       // Use the message's arrival time, so time in a queue cannot count as idle time.
       const threadIdleBeforeMessageMs =
-        deliverySession.driver !== "codex"
+        deliverySession.driver !== "codex" && deliverySession.driver !== "claudeAgent"
           ? undefined
           : projection.runs.reduce<number | null>((shortest, previous) => {
               if (

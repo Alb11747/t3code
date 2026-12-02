@@ -52,6 +52,7 @@ import { projectComposerContextForProvider } from "@t3tools/shared/composerConte
 import { THEME_GUIDE } from "@t3tools/shared/themeCss";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
+import { formatCompactionReminder } from "../../apps/server/src/orchestration-v2/Adapters/compactionReminder.ts";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
 import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
@@ -369,6 +370,13 @@ export const McpToolUseCase = Schema.Struct({
     /** delegate_task `role` for a delegated child. T3 builds the child's first message from it. */
     delegateRole: Schema.optional(OrchestratorMcpTaskRole),
     context: Schema.optional(Schema.String),
+    compactionReminder: Schema.optional(
+      Schema.Struct({
+        usedTokens: Schema.Number,
+        threshold: Schema.Number,
+        idleBeforeMessageMs: Schema.NullOr(Schema.Number),
+      }),
+    ),
     priorTurns: Schema.optional(
       Schema.Array(
         Schema.Struct({
@@ -1291,8 +1299,18 @@ export const buildMessages = (sample: Sample) => {
     sideChatContext === undefined ? userText : withInlineContext(sideChatContext, userText);
   const childPrompt = () => taskPrompt({ task: prompt, role: delegateRole });
   const steered = testCase.steer === "claude" ? formatClaudeSteerText(prompt) : prompt;
-  if (testCase.prompt !== "")
+  if (testCase.prompt !== "") {
     push("user", text(role === "delegated-child" ? childPrompt() : steered));
+    const compaction = testCase.setup.compactionReminder;
+    if (!base.codex && !native && testCase.steer === undefined && compaction !== undefined) {
+      push(
+        "user",
+        reminder(
+          `UserPromptSubmit hook additional context: ${formatCompactionReminder(compaction, true)}`,
+        ),
+      );
+    }
+  }
   // Claude Code gives a subagent its SubagentStart hooks' context as a reminder after the task.
   if (native && base.subagentContext) {
     push("user", reminder(`SubagentStart hook additional context: ${base.subagentContext}`));
