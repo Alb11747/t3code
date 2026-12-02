@@ -43,6 +43,7 @@ import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import { receivingTurnAccepted } from "./ProviderTurnAcceptance.ts";
 import {
   REPORT_TO_NOTICE_MESSAGE_PREFIX,
   reportToDeliveryFailuresForMessages,
@@ -456,17 +457,32 @@ const layerBase: Layer.Layer<
     ) {
       const reportFailures = [];
       for (const event of events) {
+        if (event.type !== "run.updated") continue;
+        const run = event.payload;
+        const members = run.queuedReportMessageIds ?? [];
+        const isBatch = members.length > 0;
         if (
-          event.type !== "run.updated" ||
-          (event.payload.status !== "failed" && event.payload.status !== "interrupted")
+          run.status !== "failed" &&
+          run.status !== "interrupted" &&
+          !(isBatch && run.status === "cancelled")
         )
           continue;
-        const run = event.payload;
-        const messageIds = [run.userMessageId, ...(run.queuedReportMessageIds ?? [])].filter((id) =>
-          id.startsWith(REPORT_TO_NOTICE_MESSAGE_PREFIX),
-        );
+        const messageIds = isBatch
+          ? [run.userMessageId, ...members]
+          : run.userMessageId.startsWith(REPORT_TO_NOTICE_MESSAGE_PREFIX)
+            ? [run.userMessageId]
+            : [];
         if (messageIds.length === 0) continue;
-        if (run.startedAt !== null) {
+        const messages = yield* projectionStore.getMessagesById(run.threadId, messageIds);
+        const reports = [...messages.values()].filter(
+          (message) =>
+            message.notification?.source.kind === "reporting_thread" &&
+            (!isBatch || message.runId === run.id),
+        );
+        if (reports.length === 0) continue;
+        if (isBatch) {
+          if (yield* receivingTurnAccepted(projectionStore, run, events)) continue;
+        } else if (run.startedAt !== null) {
           const progressTypes = [
             "assistant_message",
             "reasoning",
@@ -495,11 +511,10 @@ const layerBase: Layer.Layer<
           );
           if (turnItems.some(isProviderProgress)) continue;
         }
-        const messages = yield* projectionStore.getMessagesById(run.threadId, messageIds);
         reportFailures.push(
           ...(yield* reportToDeliveryFailuresForMessages(
             projectionStore,
-            messages.values(),
+            reports,
             "The owner's run ended before T3 Code could confirm delivery.",
           )),
         );

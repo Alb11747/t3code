@@ -1,8 +1,11 @@
 import type {
+  OrchestrationV2DomainEvent,
   OrchestrationV2ProviderTurn,
   OrchestrationV2Run,
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 
 export const providerProgressTypes = [
   "assistant_message",
@@ -43,3 +46,40 @@ export function providerTurnConfirmsAcceptance(turn: OrchestrationV2ProviderTurn
       ref.driver === "kiro")
   );
 }
+
+export const receivingTurnAccepted = Effect.fnUntraced(function* (
+  store: Pick<ProjectionStoreV2Shape, "getThreadRecords">,
+  run: OrchestrationV2Run,
+  pending: ReadonlyArray<OrchestrationV2DomainEvent> = [],
+) {
+  if (run.status === "completed") return true;
+  if (run.activeAttemptId === null) return false;
+  const { providerTurns, turnItems } = yield* store.getThreadRecords(
+    run.threadId,
+    ["providerTurns", "turnItems"],
+    {
+      providerTurnAttemptIds: [run.activeAttemptId],
+      turnItemRunIds: [run.id],
+      turnItemTypes: providerProgressTypes,
+    },
+  );
+  const turnsById = new Map(providerTurns.map((turn) => [turn.id, turn]));
+  const items = [...turnItems];
+  for (const event of pending) {
+    if (event.threadId !== run.threadId) continue;
+    if (
+      event.type === "provider-turn.updated" &&
+      event.payload.runAttemptId === run.activeAttemptId
+    )
+      turnsById.set(event.payload.id, event.payload);
+    if (event.type === "turn-item.updated" && event.payload.runId === run.id)
+      items.push(event.payload);
+  }
+  const turns = rootProviderTurns(run, [...turnsById.values()]);
+  return (
+    turns.some(providerTurnConfirmsAcceptance) ||
+    items.some(
+      (item) => isProviderProgress(item) && turns.some((turn) => turn.id === item.providerTurnId),
+    )
+  );
+});

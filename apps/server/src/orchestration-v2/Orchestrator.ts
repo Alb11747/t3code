@@ -237,12 +237,7 @@ import * as RunExecutionService from "./RunExecutionService.ts";
 import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
-import {
-  isProviderProgress,
-  providerProgressTypes,
-  providerTurnConfirmsAcceptance,
-  rootProviderTurns,
-} from "./ProviderTurnAcceptance.ts";
+import { receivingTurnAccepted } from "./ProviderTurnAcceptance.ts";
 import {
   isAutomaticCompletionRun,
   queuedAgentReportBatch,
@@ -18419,27 +18414,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       OrchestrationV2Subagent["id"],
       OrchestrationV2Subagent["completionDelivery"]
     >();
-    let deliveryUncertain = false;
-    if (deliveryRun.userMessageId !== messageId && deliveryRun.status !== "completed") {
-      const { providerTurns, turnItems } = yield* projectionStore.getThreadRecords(
-        threadId,
-        ["providerTurns", "turnItems"],
-        {
-          providerTurnAttemptIds:
-            deliveryRun.activeAttemptId === null ? [] : [deliveryRun.activeAttemptId],
-          turnItemRunIds: [deliveryRun.id],
-          turnItemTypes: providerProgressTypes,
-        },
-      );
-      const turns = rootProviderTurns(deliveryRun, providerTurns);
-      deliveryUncertain = !(
-        turns.some(providerTurnConfirmsAcceptance) ||
-        turnItems.some(
-          (item) =>
-            isProviderProgress(item) && turns.some((turn) => turn.id === item.providerTurnId),
-        )
-      );
-    }
+    const deliveryUncertain =
+      deliveryRun.userMessageId !== messageId &&
+      !(yield* receivingTurnAccepted(projectionStore, deliveryRun));
     const failureEvents = [];
     for (const task of projection.subagents) {
       if (

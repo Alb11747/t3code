@@ -636,7 +636,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     extraAdapters = [],
     beforeFirstTurnStarts = () => Effect.void,
     beforePrompt = () => Effect.void,
-    rejectPreparedPrompt = false,
+    rejectPrompt = () => false,
   }: {
     canRestart?: boolean;
     canSteer?: boolean;
@@ -661,7 +661,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
       Orchestrator.OrchestratorV2 | ServerSettings.ServerSettingsService
     >;
     beforePrompt?: (turn: ProviderAdapter.ProviderAdapterV2TurnInput) => Effect.Effect<void>;
-    rejectPreparedPrompt?: boolean;
+    rejectPrompt?: (turn: ProviderAdapter.ProviderAdapterV2TurnInput) => boolean;
   } = {},
 ) {
   const driver =
@@ -736,7 +736,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
                     },
                   },
             );
-            if (rejectPreparedPrompt && prepared !== undefined) {
+            if (rejectPrompt(turn)) {
               return yield* new ProviderAdapter.ProviderAdapterTurnStartError({
                 driver,
                 threadId: turn.threadId,
@@ -3093,7 +3093,7 @@ it.effect.each(["live", "restart", "rejected"] as const)(
     Effect.gen(function* () {
       const harness = yield* nextTurnSelectionHarness("joined-delegated-completion", {
         canSteer: false,
-        rejectPreparedPrompt: path === "rejected",
+        rejectPrompt: (turn) => path === "rejected" && turn.runOrdinal === 3,
       });
       const store = ProjectionStore.layer.pipe(
         Layer.provide(NodeCrypto.layerDigest),
@@ -3180,7 +3180,7 @@ it.effect.each(["live", "restart", "rejected"] as const)(
             ?.taskIds,
           [siblingTaskId],
         );
-      }).pipe(Effect.provide(store), Effect.provide(harness.layer));
+      }).pipe(Effect.provide(Layer.merge(store, harness.layer)));
     }),
 );
 
@@ -5080,15 +5080,18 @@ it.effect("an agent update joins the running turn at its next tool boundary, onc
   ),
 );
 
-it.effect(
-  "batches agent notices for a text-only provider and leaves human prompts independent",
-  () =>
+it.effect.each(["accepted", "rejected", "rejected with an unprefixed message id"] as const)(
+  "batches only agent notices for a text-only provider (%s)",
+  (path) =>
     Effect.scoped(
       Effect.gen(function* () {
         const textDriver = ProviderDriverKind.make("opencode");
         const { events, started, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
           "text-only-message-batch",
-          { providerDriver: textDriver },
+          {
+            providerDriver: textDriver,
+            rejectPrompt: (turn) => path !== "accepted" && turn.runOrdinal === 2,
+          },
         );
         yield* Effect.gen(function* () {
           const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -5098,7 +5101,11 @@ it.effect(
           const owner = (yield* orchestrator.getThreadProjection(threadId)).thread;
           assert.equal(owner.runtimeMode, "full-access");
           const leadMessageId = MessageId.make("message:report-to:fixture:lead");
-          const memberMessageId = MessageId.make("message:report-to:fixture:member");
+          const memberMessageId = MessageId.make(
+            path === "rejected with an unprefixed message id"
+              ? "message:fixture:member"
+              : "message:report-to:fixture:member",
+          );
           yield* queueReportingNotice(threadId, leadMessageId, "Lead report");
           const memberReporter = yield* queueReportingNotice(
             threadId,
@@ -5174,23 +5181,11 @@ it.effect(
           );
           const receiving = ownerProjection.runs.find((run) => run.id === started[1]!.runId)!;
           assert.deepEqual(receiving.queuedReportMessageIds, [memberMessageId]);
-          const failedAt = yield* DateTime.now;
-          yield* (yield* EventSink.EventSinkV2).write({
-            events: [
-              {
-                id: EventId.make("event:batch-receiving-run-failed"),
-                type: "run.updated",
-                threadId,
-                runId: receiving.id,
-                occurredAt: failedAt,
-                payload: { ...receiving, status: "failed", completedAt: failedAt },
-              },
-            ],
-          });
+          assert.equal(receiving.status, path === "accepted" ? "running" : "failed");
           const reporter = yield* orchestrator.getThreadProjection(memberReporter);
           assert.lengthOf(
             reporter.turnItems.filter((item) => item.title === "Report delivery issue"),
-            1,
+            path === "accepted" ? 0 : 1,
           );
         }).pipe(Effect.provide(layer));
       }),
