@@ -117,6 +117,7 @@ function layerExecutorFor(input: {
     Layer.succeed(
       ProviderSessionManager.ProviderSessionManagerV2,
       ProviderSessionManager.ProviderSessionManagerV2.of({
+        providerStartDegraded: Effect.succeed(false),
         shutdown: Effect.void,
         checkCompatible: () => Effect.void,
         open: () => Effect.die("unused open"),

@@ -532,7 +532,9 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
     readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
     readonly backgroundTasksEndWithProcess?: boolean;
     readonly hangSessionScopeClose?: boolean;
-    readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
+    readonly startTurn?: (
+      input: Pick<ProviderAdapter.ProviderAdapterV2TurnInput, "preparePrompt">,
+    ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
     readonly interruptTurn?: Effect.Effect<void>;
     readonly beforeUnload?: Effect.Effect<void>;
     readonly unloads?: Queue.Queue<string>;
@@ -669,9 +671,9 @@ const makeProviderAdapter = Effect.fnUntraced(function* (
               ...current,
               resumeCount: current.resumeCount + 1,
             })).pipe(Effect.as(threadInput.providerThread)),
-          startTurn: () => options.startTurn ?? Effect.void,
-          resumeTurn: () => options.startTurn ?? Effect.void,
-          compactThread: () => options.startTurn ?? Effect.void,
+          startTurn: (input) => options.startTurn?.(input) ?? Effect.void,
+          resumeTurn: () => options.startTurn?.({}) ?? Effect.void,
+          compactThread: (input) => options.startTurn?.(input) ?? Effect.void,
           steerTurn: () => Effect.void,
           interruptTurn: () =>
             Ref.update(state, (current) => ({
@@ -738,7 +740,9 @@ function layerTest(input: {
   readonly hasPendingBackgroundWorkForThread?: Effect.Effect<boolean>;
   readonly backgroundTasksEndWithProcess?: boolean;
   readonly hangSessionScopeClose?: boolean;
-  readonly startTurn?: Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
+  readonly startTurn?: (
+    input: Pick<ProviderAdapter.ProviderAdapterV2TurnInput, "preparePrompt">,
+  ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
   readonly interruptTurn?: Effect.Effect<void>;
   readonly beforeUnload?: Effect.Effect<void>;
   readonly unloads?: Queue.Queue<string>;
@@ -1699,72 +1703,115 @@ it.effect("ProviderSessionManagerV2 cleans up an interrupted open whose scope cl
   }),
 );
 
-it.effect("ProviderSessionManagerV2 fails a turn start the provider never answers", () =>
-  Effect.gen(function* () {
-    const state = yield* Ref.make(emptyState);
-    const startTurnReached = yield* Deferred.make<void>();
-    yield* Effect.gen(function* () {
-      const eventSink = yield* EventSink.EventSinkV2;
-      const idAllocator = yield* IdAllocator.IdAllocatorV2;
-      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
-      const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
-      const now = yield* DateTime.now;
-      const threadId = ThreadId.make("thread-provider-session-manager-unanswered-turn-start");
-      const providerSessionId = yield* idAllocator.allocate.providerSession({
-        providerInstanceId: modelSelection.instanceId,
-        threadId,
-      });
-      yield* eventSink.write({
-        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
-      });
-      const runtime = yield* manager.open({
-        threadId,
-        providerSessionId,
-        modelSelection,
-        runtimePolicy,
-      });
-      const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
-      const starting = yield* runtime
-        .startTurn({
-          appThread: (yield* projectionStore.getThreadProjection(threadId)).thread,
+it.effect("reports provider start bursts by instance and clears them on success or expiry", () =>
+  Effect.sync(() => {
+    const health = ProviderSessionManager.makeProviderStartHealth();
+    const codex = ProviderInstanceId.make("codex");
+    const claude = ProviderInstanceId.make("claudeAgent");
+    health.failed(codex, 0);
+    health.failed(codex, 1);
+    health.failed(claude, 2);
+    assert.isFalse(health.degraded(2));
+    health.failed(codex, 3);
+    assert.isTrue(health.degraded(3));
+    health.succeeded(claude);
+    assert.isTrue(health.degraded(3));
+    assert.isFalse(health.degraded(300_000));
+    health.failed(codex, 300_001);
+    health.failed(codex, 300_002);
+    health.failed(codex, 300_003);
+    assert.isTrue(health.degraded(300_003));
+    health.succeeded(codex);
+    assert.isFalse(health.degraded(300_003));
+  }),
+);
+
+it.effect.each(["unanswered", "Claude before report claim", "Claude during report claim"] as const)(
+  "ProviderSessionManagerV2 applies the turn start deadline at the submission boundary (%s)",
+  (scenario) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const startTurnReached = yield* Deferred.make<void>();
+      const releaseClaim = yield* Deferred.make<void>();
+      const claude = scenario !== "unanswered";
+      const claimsReport = scenario === "Claude during report claim";
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-unanswered-turn-start");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
           threadId,
-          runId,
-          runOrdinal: 1,
-          providerTurnOrdinal: 1,
-          attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
-          rootNodeId: idAllocator.derive.rootNode({ runId }),
-          providerThread: makeProviderThread({ idAllocator, threadId, providerSessionId, now }),
-          message: {
-            createdBy: "user",
-            creationSource: "web",
-            messageId: yield* idAllocator.allocate.message({ threadId, ordinal: 1 }),
-            text: "sent to a provider that stopped answering",
-            attachments: [],
-          },
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
           modelSelection,
           runtimePolicy,
-        })
-        .pipe(Effect.forkChild);
-      yield* Deferred.await(startTurnReached);
+        });
+        const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+        const starting = yield* runtime
+          .startTurn({
+            appThread: (yield* projectionStore.getThreadProjection(threadId)).thread,
+            threadId,
+            runId,
+            runOrdinal: 1,
+            providerTurnOrdinal: 1,
+            attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+            rootNodeId: idAllocator.derive.rootNode({ runId }),
+            providerThread: makeProviderThread({ idAllocator, threadId, providerSessionId, now }),
+            message: {
+              createdBy: "user",
+              creationSource: "web",
+              messageId: yield* idAllocator.allocate.message({ threadId, ordinal: 1 }),
+              text: "sent to a provider that stopped answering",
+              attachments: [],
+            },
+            ...(claude
+              ? {
+                  preparePrompt: () =>
+                    Deferred.succeed(startTurnReached, undefined).pipe(
+                      Effect.andThen(Deferred.await(releaseClaim)),
+                      Effect.as({ blocks: ["Batched reports"], leadPrefix: "" }),
+                    ),
+                }
+              : {}),
+            modelSelection,
+            runtimePolicy,
+          })
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(startTurnReached);
 
-      yield* TestClock.adjust("2 minutes");
-      const exit = yield* Fiber.await(starting);
-      assert.isTrue(Exit.isFailure(exit));
-      if (Exit.isFailure(exit)) {
-        assert.include(Cause.pretty(exit.cause), "did not answer the turn start within 2 minutes");
-      }
-    }).pipe(
-      Effect.provide(
-        layerTest({
-          state,
-          idleTimeoutMs: 60_000,
-          startTurn: Deferred.succeed(startTurnReached, undefined).pipe(
-            Effect.andThen(Effect.never),
-          ),
-        }),
-      ),
-    );
-  }),
+        yield* TestClock.adjust("2 minutes");
+        yield* Deferred.succeed(releaseClaim, undefined);
+        const exit = yield* Fiber.await(starting);
+        assert.equal(Exit.isSuccess(exit), claimsReport);
+        if (Exit.isFailure(exit)) {
+          assert.include(
+            Cause.pretty(exit.cause),
+            "did not answer the turn start within 2 minutes",
+          );
+        }
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 60_000,
+            ...(claude ? { driver: ProviderDriverKind.make("claudeAgent") } : {}),
+            startTurn: (input) =>
+              claimsReport
+                ? input.preparePrompt!().pipe(Effect.asVoid, Effect.uninterruptible)
+                : Deferred.succeed(startTurnReached, undefined).pipe(Effect.andThen(Effect.never)),
+          }),
+        ),
+      );
+    }),
 );
 
 it.effect(
@@ -1967,13 +2014,14 @@ it.effect(
           layerTest({
             state,
             idleTimeoutMs: 1000,
-            startTurn: Ref.get(holdStart).pipe(
-              Effect.flatMap((hold) =>
-                hold
-                  ? Deferred.succeed(startHeld, undefined).pipe(Effect.andThen(Effect.never))
-                  : Effect.void,
+            startTurn: () =>
+              Ref.get(holdStart).pipe(
+                Effect.flatMap((hold) =>
+                  hold
+                    ? Deferred.succeed(startHeld, undefined).pipe(Effect.andThen(Effect.never))
+                    : Effect.void,
+                ),
               ),
-            ),
           }),
         ),
       );
@@ -2087,12 +2135,13 @@ it.effect("ProviderSessionManagerV2 resumes a thread natively again after its st
         layerTest({
           state,
           idleTimeoutMs: 60_000,
-          startTurn: Effect.fail(
-            new ProviderAdapter.ProviderAdapterProtocolError({
-              driver: CODEX_DRIVER,
-              detail: "query ended before the turn could start",
-            }),
-          ),
+          startTurn: () =>
+            Effect.fail(
+              new ProviderAdapter.ProviderAdapterProtocolError({
+                driver: CODEX_DRIVER,
+                detail: "query ended before the turn could start",
+              }),
+            ),
         }),
       ),
     );

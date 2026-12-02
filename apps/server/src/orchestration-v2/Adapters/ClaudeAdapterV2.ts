@@ -11914,7 +11914,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   pendingBackgroundWork: owedWakeTasks.length > 0,
                 });
               }),
-              emitProviderEvent(terminalEvent),
             ],
             { concurrency: 1 },
           );
@@ -11934,7 +11933,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               Effect.forkIn(sessionScope),
             );
           }
-          yield* reportCliGone;
           yield* clearUnansweredRequestWatch(input.context);
           if (input.status === "completed") {
             settledTurnByNativeThread.set(input.context.nativeThreadId, input.context);
@@ -11946,6 +11944,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             next.delete(input.context.providerTurnId);
             return next;
           });
+          // Terminal publication lets the orchestrator submit the next queued message.
+          yield* emitProviderEvent(terminalEvent);
+          // The turn reads as ended before the session reports no running CLI.
+          yield* reportCliGone;
         });
 
         // SDK blocks arrive before their message's final stop reason.

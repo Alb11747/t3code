@@ -228,6 +228,10 @@ another attempt at the previous one.
   tooling follow-up does not rebuild an app or invalidate a build in progress.
   A change elsewhere, including a rename across that boundary, still counts.
 
+## No silent agent drops
+
+A restart or crash must leave each affected agent visible. Resume its turn when the provider can safely continue. Otherwise alert its parent or show the failed thread with an error in the sidebar. If delivery is uncertain, keep that state visible so an agent can check what ran before retrying.
+
 ## Adding a change
 
 Authorized fork work (features, bug fixes, and workflow fixes) includes pushing the finished, validated commits to `main`; pushes don't start a release (_Adding a change_, step 6); do not ask for separate confirmation just to push unless asked to stop at a local commit or the scope or release target is unclear.

@@ -653,14 +653,18 @@ function codexMcpToolOutput(
 
 // A hung MCP resource read must not hold run ingestion open.
 const MCP_APP_CAPTURE_TIMEOUT = "20 seconds";
-// Session setup and turn start requests answer promptly; silence this long means a wedged app-server.
+// Session setup is bounded by one window. Public starts keep ownership across several checks.
 const CODEX_APP_SERVER_REQUEST_DEADLINE = "2 minutes";
+const CODEX_START_CONFIRMATION_CHECKS = 3;
 
 class CodexAppServerUnresponsiveError extends Schema.TaggedError<CodexAppServerUnresponsiveError>()(
   "CodexAppServerUnresponsiveError",
-  { method: Schema.String },
+  { method: Schema.String, checks: Schema.optionalKey(Schema.Int) },
 ) {
   override get message() {
+    if (this.checks !== undefined) {
+      return "Codex did not confirm the turn start after three checks over six minutes. Check the thread for work that may have started before retrying.";
+    }
     return `Codex app-server did not answer ${this.method} within ${CODEX_APP_SERVER_REQUEST_DEADLINE}.`;
   }
 }
@@ -3326,6 +3330,63 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           yield* Deferred.succeed(acceptance.accepted, undefined);
         });
 
+        const emitStartWaiting = Effect.fnUntraced(function* (
+          input: ProviderAdapter.ProviderAdapterV2TurnInput,
+          message: string,
+        ) {
+          const now = yield* DateTime.now;
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver: CODEX_PROVIDER,
+            turnItem: {
+              id: idAllocator.derive.runSignalTurnItem({
+                runId: input.runId,
+                signal: "codex-start-confirmation",
+              }),
+              threadId: input.threadId,
+              runId: input.runId,
+              nodeId: input.rootNodeId,
+              providerThreadId: input.providerThread.id,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: input.providerTurnOrdinal * 100,
+              type: "system_notice",
+              status: "completed",
+              level: "warning",
+              title: "Waiting for Codex to confirm startup",
+              message,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+            },
+          });
+        });
+
+        const awaitTurnStart = Effect.fn("CodexAdapterV2.awaitTurnStart")(function* (
+          acceptance: NativeTurnAcceptance,
+        ) {
+          // While delivery is uncertain, retry confirmation of the owned request. Resending can duplicate work.
+          for (let check = 1; check <= CODEX_START_CONFIRMATION_CHECKS; check++) {
+            const confirmed = yield* Deferred.await(acceptance.accepted).pipe(
+              Effect.timeoutOption(CODEX_APP_SERVER_REQUEST_DEADLINE),
+            );
+            if (Option.isSome(confirmed)) return;
+            if (check < CODEX_START_CONFIRMATION_CHECKS) {
+              yield* emitStartWaiting(
+                acceptance.input,
+                "Codex is still starting. T3 will check again for its response.",
+              );
+            }
+          }
+          const error = new CodexAppServerUnresponsiveError({
+            method: "turn/start",
+            checks: CODEX_START_CONFIRMATION_CHECKS,
+          });
+          yield* retireAppServer(error);
+          return yield* error;
+        });
+
         /** Holds ownership of pending starts after the caller leaves, until Codex answers or the app-server is retired. */
         const submitNativeTurn = (
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
@@ -3361,6 +3422,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       yield* Deferred.succeed(acceptance.accepted, undefined);
                       return;
                     }
+                    if (method === "turn/start" && turnInput.claimStartDeadline?.() === false) {
+                      return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                        driver: CODEX_PROVIDER,
+                        detail: "The turn start expired before Codex could receive it.",
+                      });
+                    }
                     acceptance.submitted = true;
                     nativeTurnAcceptances.set(threadId, acceptance);
                     yield* request.pipe(
@@ -3390,7 +3457,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     );
                     const accepted = Deferred.await(acceptance.accepted);
                     const startResponse =
-                      hold === undefined ? accepted.pipe(withAppServerDeadline(method)) : accepted;
+                      hold !== undefined
+                        ? accepted
+                        : method === "turn/start"
+                          ? awaitTurnStart(acceptance)
+                          : accepted.pipe(withAppServerDeadline(method));
                     yield* Effect.raceFirst(
                       startResponse.pipe(Effect.andThen(Effect.never)),
                       Effect.gen(function* () {
@@ -7972,8 +8043,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ),
             { hold },
           ).pipe(
-            // The same acceptance bound ProviderSessionManager puts on public
-            // starts. Timing out abandons the start, so a late turn is stopped.
+            // A running goal owns its retry separately from a public start.
+            // Timing out abandons this start, so a late turn is stopped.
             Effect.timeout("2 minutes"),
             Effect.raceFirst(
               Deferred.await(hold.next).pipe(
@@ -9217,6 +9288,41 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           });
         });
 
+        const requestTurnStart = Effect.fnUntraced(function* (
+          input: ProviderAdapter.ProviderAdapterV2TurnInput,
+          params: CodexTurnStartParams,
+          acceptance: NativeTurnAcceptance | undefined,
+          finishPromptSubmission: Effect.Effect<void> | undefined,
+        ) {
+          for (let attempt = 1; ; attempt++) {
+            const result = yield* Effect.result(
+              client.request("turn/start", params, finishPromptSubmission),
+            );
+            if (result._tag === "Success") return result.success;
+            const stopped = () =>
+              retired || acceptance?.abandoned || acceptance?.nativeTurnId !== undefined;
+            // Only an explicit overload refusal proves that resending the prepared prompt is safe.
+            if (
+              stopped() ||
+              !isCodexAppServerRequestError(result.failure) ||
+              result.failure.code !== -32001
+            ) {
+              return yield* result.failure;
+            }
+            if (attempt >= CODEX_START_CONFIRMATION_CHECKS) {
+              return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                driver: CODEX_PROVIDER,
+                detail: "Codex remained busy after three turn start attempts",
+                reason: "provider_start_busy",
+                cause: result.failure,
+              });
+            }
+            yield* emitStartWaiting(input, "Codex is busy. T3 will retry the turn start.");
+            yield* Effect.sleep("5 seconds");
+            if (stopped()) return yield* result.failure;
+          }
+        });
+
         /** Starts a native turn with this run's full turn configuration. */
         const startNativeTurn = Effect.fn("CodexAdapterV2.startNativeTurn")(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
@@ -9264,8 +9370,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 const prepared = yield* turnInput.preparePrompt?.() ?? Effect.undefined;
                 yield* turnInput.beforeCodexSubmission?.() ?? Effect.void;
                 if (acceptance !== undefined) acceptance.requestSent = true;
-                return yield* client.request(
-                  "turn/start",
+                return yield* requestTurnStart(
+                  turnInput,
                   prepared === undefined || prepared.blocks.length === 0
                     ? turnStartParams
                     : {
@@ -9280,6 +9386,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                           ...prepared.blocks.map((text) => ({ type: "text" as const, text })),
                         ],
                       },
+                  acceptance,
                   finishPromptSubmission,
                 );
               }).pipe(Effect.ensuring(finishPromptSubmission ?? Effect.void));

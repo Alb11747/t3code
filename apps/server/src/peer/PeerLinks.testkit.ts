@@ -28,6 +28,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as CloudLink from "../cloud/CloudLink.ts";
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
 import * as ServerHttp from "../http.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
@@ -138,7 +139,15 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
           ),
         ),
         Layer.provide(PeerHttp.layer.pipe(Layer.provide(PeerClientPairing.layerIssuer))),
-        Layer.provide(ServerHttp.layerServerEnvironmentHttpApi),
+        Layer.provide(
+          ServerHttp.layerServerEnvironmentHttpApi.pipe(
+            Layer.provide(
+              Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+                providerStartDegraded: Effect.succeed(false),
+              }),
+            ),
+          ),
+        ),
         Layer.provide(AuthHttp.layerAuthenticatedAuth),
       ),
       McpHttpServer.layerMcpTransport(tools).pipe(

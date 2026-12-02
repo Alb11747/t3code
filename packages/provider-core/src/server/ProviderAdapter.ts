@@ -540,6 +540,7 @@ export class ProviderAdapterEventStreamError extends Schema.TaggedError<Provider
 const ProviderAdapterFailureReason = Schema.Literals([
   "previous_turn_active",
   "attachment_unreadable",
+  "provider_start_busy",
 ]);
 export type ProviderAdapterFailureReason = typeof ProviderAdapterFailureReason.Type;
 
@@ -648,6 +649,8 @@ export interface ProviderAdapterV2TurnInput {
   >;
   /** Leading characters of `message.text` that are inline handoff context, not the user's words. */
   readonly inlineContextLength?: number;
+  /** Claim the acceptance deadline immediately before the adapter submits a managed start. */
+  readonly claimStartDeadline?: () => boolean;
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapterV2RuntimePolicy;
   readonly recheckCodexUsage?: (model: ModelSelection) => Effect.Effect<

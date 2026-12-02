@@ -269,7 +269,38 @@ export const ProviderSessionManagerV2Error = Schema.Union([
 ]);
 export type ProviderSessionManagerV2Error = typeof ProviderSessionManagerV2Error.Type;
 
+const PROVIDER_START_HEALTH_WINDOW_MS = 5 * 60_000;
+const PROVIDER_START_HEALTH_FAILURES = 3;
+
+export function makeProviderStartHealth() {
+  const failures = new Map<ProviderInstanceId, number[]>();
+  const prune = (now: number) => {
+    for (const [provider, times] of failures) {
+      const recent = times.filter((time) => time > now - PROVIDER_START_HEALTH_WINDOW_MS);
+      if (recent.length === 0) failures.delete(provider);
+      else failures.set(provider, recent);
+    }
+  };
+  return {
+    failed(provider: ProviderInstanceId, now: number) {
+      prune(now);
+      failures.set(
+        provider,
+        [...(failures.get(provider) ?? []), now].slice(-PROVIDER_START_HEALTH_FAILURES),
+      );
+    },
+    succeeded(provider: ProviderInstanceId) {
+      failures.delete(provider);
+    },
+    degraded(now: number) {
+      prune(now);
+      return [...failures.values()].some((times) => times.length >= PROVIDER_START_HEALTH_FAILURES);
+    },
+  };
+}
+
 export interface ProviderSessionManagerV2Shape {
+  readonly providerStartDegraded: Effect.Effect<boolean>;
   readonly shutdown: Effect.Effect<void>;
   readonly open: (input: {
     readonly threadId: ThreadId;
@@ -684,6 +715,19 @@ export const layerWithOptions = (
           }),
       );
       const sessions = yield* Ref.make(new Map<string, LiveSessionEntry>());
+      const startHealth = makeProviderStartHealth();
+      const observeStart = <A, E, R>(
+        providerInstanceId: ProviderInstanceId,
+        effect: Effect.Effect<A, E, R>,
+      ) =>
+        effect.pipe(
+          Effect.tap(() => Effect.sync(() => startHealth.succeeded(providerInstanceId))),
+          Effect.tapError(() =>
+            Effect.map(Clock.currentTimeMillis, (now) =>
+              startHealth.failed(providerInstanceId, now),
+            ),
+          ),
+        );
       const startingSessions = new Map<ProviderSessionId, number>();
       // Retry per released entry; reusing ids must not lose cleanup for earlier threads.
       const releaseRecordRetries = yield* FiberSet.make();
@@ -2815,6 +2859,65 @@ export const layerWithOptions = (
                   ),
               }),
             );
+        const startWithAcceptanceDeadline = <
+          Input extends
+            | ProviderAdapter.ProviderAdapterV2ResumeTurnInput
+            | ProviderAdapter.ProviderAdapterV2TurnInput,
+        >(
+          input: Input,
+          request: string,
+          send: (input: Input) => Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error>,
+        ) => {
+          const { preparePrompt } = input;
+          const protectsReportClaim =
+            runtime.driver === "claudeAgent" && preparePrompt !== undefined;
+          if (runtime.driver !== "codex" && !protectsReportClaim) {
+            return send(input).pipe(withinDeadline(request));
+          }
+          return Effect.suspend(() => {
+            let phase: "preparing" | "submitting" | "expired" = "preparing";
+            const claimStartDeadline = () => {
+              if (phase === "expired") return false;
+              phase = "submitting";
+              return true;
+            };
+            const timeout = () =>
+              new ProviderAdapter.ProviderAdapterProtocolError({
+                driver: runtime.driver,
+                detail: `the provider did not answer the ${request} within 2 minutes`,
+              });
+            return Effect.raceFirst(
+              send({
+                ...input,
+                claimStartDeadline,
+                ...(protectsReportClaim
+                  ? {
+                      // Claude claims the reports and submits the prompt as one uninterruptible operation.
+                      preparePrompt: () =>
+                        Effect.suspend(() =>
+                          claimStartDeadline() ? preparePrompt() : Effect.fail(timeout()),
+                        ),
+                    }
+                  : {}),
+              }),
+              Effect.sleep(Duration.millis(PROVIDER_REQUEST_TIMEOUT_MS)).pipe(
+                Effect.flatMap(() => {
+                  if (phase === "submitting") return Effect.never;
+                  phase = "expired";
+                  return Effect.fail(
+                    new ProviderAdapter.ProviderAdapterTurnStartError({
+                      driver: runtime.driver,
+                      threadId: input.threadId,
+                      providerThreadId: input.providerThread.id,
+                      runId: input.runId,
+                      cause: timeout(),
+                    }),
+                  );
+                }),
+              ),
+            );
+          });
+        };
         // A start, continuation or compaction keeps the session busy until its turn.terminal.
         const busyTurn = <E>(
           input: Pick<
@@ -3025,21 +3128,28 @@ export const layerWithOptions = (
               Effect.map(({ loaded }) => loaded),
             ),
           startTurn: (input) =>
-            busyTurn(input, () =>
-              agentFeedbackMode.pipe(
-                Effect.flatMap((agentFeedback) => runtime.startTurn({ ...input, agentFeedback })),
-                withinDeadline("turn start"),
-                turnMetrics("send", input.modelSelection.model),
+            observeStart(
+              runtime.instanceId,
+              busyTurn(input, () =>
+                startWithAcceptanceDeadline(input, "turn start", (submitted) =>
+                  agentFeedbackMode.pipe(
+                    Effect.flatMap((agentFeedback) =>
+                      runtime.startTurn({ ...submitted, agentFeedback }),
+                    ),
+                  ),
+                ).pipe(turnMetrics("send", input.modelSelection.model)),
               ),
             ),
           ...(runtime.resumeTurn === undefined
             ? {}
             : {
                 resumeTurn: (input: ProviderAdapter.ProviderAdapterV2ResumeTurnInput) =>
-                  busyTurn(input, () =>
-                    runtime.resumeTurn!(input).pipe(
-                      withinDeadline("resume"),
-                      turnMetrics("resume", input.modelSelection.model),
+                  observeStart(
+                    runtime.instanceId,
+                    busyTurn(input, () =>
+                      startWithAcceptanceDeadline(input, "resume", runtime.resumeTurn!).pipe(
+                        turnMetrics("resume", input.modelSelection.model),
+                      ),
                     ),
                   ),
               }),
@@ -4235,6 +4345,7 @@ export const layerWithOptions = (
             ),
             Stream.changes,
           ),
+        providerStartDegraded: Effect.map(Clock.currentTimeMillis, startHealth.degraded),
       } satisfies ProviderSessionManagerV2Shape);
     }),
   );

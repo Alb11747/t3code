@@ -5169,6 +5169,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
     const outcomes = [
       "completed",
       "failed",
+      "sibling-failed",
       "interrupted",
       "restarted",
       "stopped",
@@ -5178,8 +5179,10 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
     ] as const;
     it.effect.each(outcomes)(
       "delivers a %s follow-up independently of the original task",
-      (outcome) =>
+      (scenario) =>
         Effect.gen(function* () {
+          const siblingSend = scenario === "sibling-failed";
+          const outcome = siblingSend ? "failed" : scenario;
           const orchestrator = yield* Orchestrator.OrchestratorV2;
           const eventSink = yield* EventSink.EventSinkV2;
           const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
@@ -5258,15 +5261,32 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
               },
             ],
           });
+          const siblingThreadId = ThreadId.make("thread:followup-failed-sibling");
+          if (siblingSend) {
+            const target = (yield* orchestrator.getThreadProjection(child.childThreadId)).thread;
+            yield* eventSink.write({
+              events: [
+                {
+                  id: EventId.make("event:followup-failed-sibling-created"),
+                  type: "thread.created",
+                  threadId: siblingThreadId,
+                  occurredAt: now,
+                  payload: { ...target, id: siblingThreadId, activeProviderThreadId: null },
+                },
+              ],
+            });
+          }
           const messageId = MessageId.make(`message:followup-${outcome}`);
           yield* orchestrator.dispatch({
             type: "message.dispatch",
-            createdBy: outcome === "failed" ? "user" : "agent",
-            creationSource: outcome === "failed" ? "web" : "mcp",
+            createdBy: scenario === "failed" ? "user" : "agent",
+            creationSource: scenario === "failed" ? "web" : "mcp",
             commandId: CommandId.make(`command:followup-send-${outcome}`),
             threadId: child.childThreadId,
             // `t3 thread send` and unscoped MCP sessions carry no sender thread.
-            ...(outcome === "completed" ? {} : { senderThreadId: parentThreadId }),
+            ...(outcome === "completed"
+              ? {}
+              : { senderThreadId: siblingSend ? siblingThreadId : parentThreadId }),
             messageId,
             text: "Check the same work again.",
             attachments: [],

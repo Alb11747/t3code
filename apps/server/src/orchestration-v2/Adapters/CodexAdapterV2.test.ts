@@ -906,6 +906,7 @@ function codexReplayPreamble(input: {
 function withConfigReadBeforeTurnStart(
   entries: ReadonlyArray<CodexReplay.CodexAppServerReplayEntry>,
   threadName = CODEX_TEST_THREAD_TITLE,
+  preparedStartRetries = false,
 ): Array<CodexReplay.CodexAppServerReplayEntry> {
   const result: Array<CodexReplay.CodexAppServerReplayEntry> = [];
   let offset = 0;
@@ -946,7 +947,10 @@ function withConfigReadBeforeTurnStart(
           { config: {}, origins: {} },
         ]);
       }
-      if (frame.method === "turn/start") {
+      if (
+        frame.method === "turn/start" &&
+        !(preparedStartRetries && failedMethod === frame.method)
+      ) {
         if (!namedThreads.has(params.threadId)) {
           namedThreads.add(params.threadId);
           exchanges.push(["thread/name/set", { threadId: params.threadId, name: threadName }, {}]);
@@ -991,8 +995,12 @@ function withConfigReadBeforeTurnStart(
 function withConfigReads(
   transcript: CodexReplay.CodexAppServerReplayTranscript,
   threadName?: string,
+  preparedStartRetries?: boolean,
 ): CodexReplay.CodexAppServerReplayTranscript {
-  return { ...transcript, entries: withConfigReadBeforeTurnStart(transcript.entries, threadName) };
+  return {
+    ...transcript,
+    entries: withConfigReadBeforeTurnStart(transcript.entries, threadName, preparedStartRetries),
+  };
 }
 
 function withOrchestratorConfigReads(
@@ -1336,10 +1344,11 @@ describe("CodexAdapterV2 session initialize", () => {
     transcript: CodexReplay.CodexAppServerReplayTranscript,
     beforeEmitInbound?: CodexReplay.CodexAppServerReplayDriver["beforeEmitInbound"],
     compatibility?: CodexAdapterV2.CodexAdapterV2Options["compatibility"],
+    preparedStartRetries?: boolean,
   ) =>
     Effect.gen(function* () {
       const driver = yield* CodexReplay.makeReplayDriver(
-        withConfigReads(transcript),
+        withConfigReads(transcript, undefined, preparedStartRetries),
         beforeEmitInbound === undefined ? {} : { beforeEmitInbound },
       );
       let initializeRequests = 0;
@@ -1786,6 +1795,7 @@ describe("CodexAdapterV2 session initialize", () => {
   it.effect.each([
     {
       method: "config/read",
+      response: "none",
       entries: [
         ...turnPreamble.slice(0, 5),
         {
@@ -1813,45 +1823,122 @@ describe("CodexAdapterV2 session initialize", () => {
         } satisfies CodexReplay.CodexAppServerReplayEntry,
       ],
     },
-    { method: "turn/start", entries: turnPreamble.slice(0, 6) },
-  ])("fails a turn whose $method the shared app-server never answers", ({ entries }) =>
+    { method: "turn/start", response: "none", entries: turnPreamble.slice(0, 6) },
+    { method: "turn/start", response: "late", entries: turnPreamble.slice(0, 6) },
+    { method: "turn/start", response: "busy", entries: turnPreamble.slice(0, 6) },
+  ])("checks the Codex $method deadline ($response)", ({ method, entries, response }) =>
     Effect.gen(function* () {
       const written = yield* Deferred.make<void>();
+      const reply = yield* Deferred.make<void>();
+      let reportClaims = 0;
+      let creditGates = 0;
+      const requestEntry = turnPreamble[5];
+      const replyEntry = turnPreamble[6];
+      if (
+        requestEntry?.type !== "expect_outbound" ||
+        replyEntry?.type !== "emit_inbound" ||
+        !Predicate.isObject(requestEntry.frame) ||
+        !Predicate.isObject(replyEntry.frame)
+      ) {
+        return yield* Effect.die("Expected replay request and reply");
+      }
+      const subsequent: ReadonlyArray<CodexReplay.CodexAppServerReplayEntry> =
+        response === "busy"
+          ? [
+              {
+                type: "emit_inbound",
+                label: "busy",
+                frame: { id: 3, error: { code: -32001, message: "Server busy" } },
+              },
+              { ...requestEntry, frame: { ...requestEntry.frame, id: 4 } },
+              { ...replyEntry, frame: { ...replyEntry.frame, id: 4 } },
+            ]
+          : response === "late"
+            ? [replyEntry]
+            : [];
       const session = yield* openReplaySession(
         makeCodexReplayTranscript({
           scenario: "turn-start-unanswered",
-          entries: [...entries, requestWritten],
+          entries: [...entries, requestWritten, ...subsequent],
         }),
-        awaitRequestWritten(written),
+        (entry) =>
+          response === "late" && entry.label === "turn/start"
+            ? Deferred.await(reply)
+            : awaitRequestWritten(written)(entry),
+        undefined,
+        response === "busy",
       );
       const threadId = ThreadId.make("thread-turn-start-unanswered");
       const providerThread = yield* session.ensureThread(threadId);
 
+      const budget = method === "turn/start" ? "7 minutes" : UNANSWERED_REQUEST_BUDGET;
       const outcome = yield* session.runtime
-        .startTurn(
-          makeCodexTestTurnInput({
+        .startTurn({
+          ...makeCodexTestTurnInput({
             threadId,
             providerThread,
             now: yield* DateTime.now,
             attemptId: RunAttemptId.make("turn-start-unanswered-attempt"),
             text: "Hello",
           }),
-        )
+          ...(response === "busy"
+            ? {
+                preparePrompt: () =>
+                  Effect.sync(() => {
+                    reportClaims++;
+                    return { blocks: [], leadPrefix: "" };
+                  }),
+                beforeCodexSubmission: () =>
+                  Effect.sync(() => {
+                    creditGates++;
+                  }),
+              }
+            : {}),
+        })
         .pipe(
           Effect.exit,
-          Effect.timeoutOption(UNANSWERED_REQUEST_BUDGET),
+          Effect.timeoutOption(budget),
           Effect.forkChild({ startImmediately: true }),
         );
       yield* Deferred.await(written);
-      yield* TestClock.adjust(UNANSWERED_REQUEST_BUDGET);
+      if (method === "turn/start") {
+        const firstNotice = yield* session.runtime.events.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "system_notice" &&
+              event.turnItem.title === "Waiting for Codex to confirm startup",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+        if (response !== "busy") yield* TestClock.adjust("2 minutes");
+        yield* Fiber.join(firstNotice);
+        if (response === "late") {
+          yield* Deferred.succeed(reply, undefined);
+        } else if (response === "busy") {
+          yield* TestClock.adjust("5 seconds");
+        } else {
+          yield* TestClock.adjust("5 minutes");
+        }
+      } else {
+        yield* TestClock.adjust(budget);
+      }
       const settled = yield* Fiber.join(outcome);
 
-      assert.isTrue(
-        Option.isSome(settled),
-        `startTurn was still waiting after ${UNANSWERED_REQUEST_BUDGET}`,
-      );
+      assert.isTrue(Option.isSome(settled), `startTurn was still waiting after ${budget}`);
       if (Option.isSome(settled)) {
-        assert.isTrue(failedOnDeadline(settled.value), "startTurn did not fail on the deadline");
+        if (response !== "none") {
+          assert.isTrue(Exit.isSuccess(settled.value), "Codex should eventually confirm the start");
+        } else {
+          assert.isTrue(failedOnDeadline(settled.value), "startTurn did not fail on the deadline");
+        }
+      }
+      if (response === "busy") {
+        assert.equal(reportClaims, 1);
+        // The credit gate admits the prepared prompt once; overload retries resend it.
+        assert.equal(creditGates, 1);
       }
     }).pipe(
       Effect.scoped,
