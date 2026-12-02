@@ -2535,8 +2535,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 },
               }),
             );
-        // Read per thread: a workspace's project config can add its own servers.
-        const readStdioMcpServers = (cwd: string | null | undefined) =>
+        // The effective workspace config sets both thread-local MCP servers and proxy funding.
+        const readThreadConfig = (
+          cwd: string | null | undefined,
+          policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy | undefined,
+        ) =>
           ensureInitialized.pipe(
             Effect.andThen(
               client.request("config/read", {
@@ -2544,26 +2547,19 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 includeLayers: false,
               }),
             ),
-            Effect.map((response) => codexStdioMcpServerNames(response.config.mcp_servers)),
-            Effect.catch(() =>
-              Effect.logDebug("Codex config read failed.").pipe(
-                Effect.as<ReadonlyArray<string>>([]),
-              ),
+            Effect.map(({ config }) => ({
+              stdioMcpServers: codexStdioMcpServerNames(config.mcp_servers),
+              planOnlyConfig: policy?.planUsageOnly ? codexPlanOnlyConfig(config) : undefined,
+            })),
+            Effect.catch((cause) =>
+              policy?.planUsageOnly
+                ? Effect.fail(cause)
+                : Effect.logDebug("Codex config read failed.").pipe(
+                    Effect.as({ stdioMcpServers: [], planOnlyConfig: undefined }),
+                  ),
             ),
             withAppServerDeadline("config/read"),
           );
-        const configuredPlanOnlyConfig = (
-          policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy | undefined,
-        ) =>
-          policy?.planUsageOnly === true
-            ? ensureInitialized.pipe(
-                Effect.andThen(
-                  client.request("config/read", { cwd: policy.cwd, includeLayers: false }),
-                ),
-                Effect.map((result) => codexPlanOnlyConfig(result.config)),
-                withAppServerDeadline("config/read"),
-              )
-            : Effect.undefined;
         const loadedPlanOnly = new Map<string, boolean>();
         const hasPlanOnly = (config: unknown) =>
           config != null &&
@@ -9459,9 +9455,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             latest?.modelSelection ??
             providerThread.nativeMetadata?.modelSelection;
           const runtimePolicy = overrides?.runtimePolicy ?? latest?.runtimePolicy;
-          const [mcpSession, stdioMcpServers] = yield* Effect.all([
+          const [mcpSession, { stdioMcpServers, planOnlyConfig }] = yield* Effect.all([
             readMcpSession(providerThread.appThreadId),
-            readStdioMcpServers(undefined),
+            readThreadConfig(
+              runtimePolicy?.planUsageOnly ? runtimePolicy.cwd : undefined,
+              runtimePolicy,
+            ),
           ]);
           const { config } = codexThreadRuntimeParams({
             threadId: providerThread.appThreadId,
@@ -9469,7 +9468,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             stdioMcpServers,
             ...(modelSelection === undefined ? {} : { modelSelection }),
             ...(runtimePolicy === undefined ? {} : { runtimePolicy }),
-            planOnlyConfig: yield* configuredPlanOnlyConfig(runtimePolicy),
+            planOnlyConfig,
           });
           yield* resumeNativeThread(
             threadId,
@@ -9697,19 +9696,18 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               Effect.andThen(
                 Effect.all([
                   mcpSessions.read(threadInput.threadId, adapterOptions.instanceId),
-                  readStdioMcpServers(threadInput.runtimePolicy.cwd),
-                  configuredPlanOnlyConfig(threadInput.runtimePolicy),
+                  readThreadConfig(threadInput.runtimePolicy.cwd, threadInput.runtimePolicy),
                   adapterOptions.models ?? Effect.succeed([]),
                 ]),
               ),
-              Effect.flatMap(([mcpSession, stdioMcpServers, scopedPlanConfig, models]) => {
+              Effect.flatMap(([mcpSession, { stdioMcpServers, planOnlyConfig }, models]) => {
                 const params = codexThreadRuntimeParams({
                   threadId: threadInput.threadId,
                   mcpSession,
                   stdioMcpServers,
                   modelSelection: threadInput.modelSelection,
                   runtimePolicy: threadInput.runtimePolicy,
-                  planOnlyConfig: scopedPlanConfig,
+                  planOnlyConfig,
                   reasoningEffort: codexReasoningEffort(models, threadInput.modelSelection),
                 });
                 return client
@@ -9769,7 +9767,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 threadInput.runtimePolicy,
               );
               const mcpSession = yield* readMcpSession(appThreadId);
-              const stdioMcpServers = yield* readStdioMcpServers(threadInput.runtimePolicy?.cwd);
+              const { stdioMcpServers, planOnlyConfig } = yield* readThreadConfig(
+                threadInput.runtimePolicy?.cwd,
+                threadInput.runtimePolicy,
+              );
               const resume = resumeNativeThread(
                 nativeThreadId,
                 stdioMcpServers,
@@ -9779,7 +9780,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     threadId: appThreadId,
                     mcpSession,
                     stdioMcpServers,
-                    planOnlyConfig: yield* configuredPlanOnlyConfig(threadInput.runtimePolicy),
+                    planOnlyConfig,
                     ...(threadInput.modelSelection === undefined
                       ? {}
                       : { modelSelection: threadInput.modelSelection }),
@@ -10982,12 +10983,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 threadInput.runtimePolicy,
               );
               const mcpSession = yield* readMcpSession(threadInput.targetThreadId);
-              const stdioMcpServers = yield* readStdioMcpServers(threadInput.runtimePolicy?.cwd);
+              const { stdioMcpServers, planOnlyConfig } = yield* readThreadConfig(
+                threadInput.runtimePolicy?.cwd,
+                threadInput.runtimePolicy,
+              );
               const params = codexThreadRuntimeParams({
                 threadId: threadInput.targetThreadId,
                 mcpSession,
                 stdioMcpServers,
-                planOnlyConfig: yield* configuredPlanOnlyConfig(threadInput.runtimePolicy),
+                planOnlyConfig,
                 ...(threadInput.modelSelection === undefined
                   ? {}
                   : { modelSelection: threadInput.modelSelection }),

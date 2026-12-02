@@ -6874,7 +6874,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         };
         for (const [index, planUsageOnly] of [false, true, false].entries()) {
           exchange("config/read", configRead, proxyConfig);
-          if (planUsageOnly) exchange("config/read", configRead, proxyConfig);
           if (index > 0) {
             exchange(
               "thread/unsubscribe",
