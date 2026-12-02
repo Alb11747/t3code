@@ -13821,6 +13821,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ),
             messageIds: boundaryRuns.map((run) => run.userMessageId),
             providerTurnIds: boundary?.step === "offer" ? [boundary.providerTurnId] : [],
+            // isStaleQuestionWake reads tasks by ID when the projection carries none.
+            subagentIds: [],
           }
         : undefined;
     const projection = yield* loadProjectionForCommand(
@@ -13838,7 +13840,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             "runtimeRequests",
             "subagents",
           ]
-        : ["runs", "nodes", "attempts", "messages", "providerTurns"],
+        : ["runs", "nodes", "attempts", "messages", "providerTurns", "subagents"],
       // User messages measure a restart's model switch. Steering reads root and live nodes only.
       boundaryFilter ?? {
         turnItemTypes: ["user_message"],
