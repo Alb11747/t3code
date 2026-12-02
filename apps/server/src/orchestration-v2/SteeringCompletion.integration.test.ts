@@ -6251,7 +6251,8 @@ it.effect("restarts the turn for a slash command sent as an explicit restart", (
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
       const threadId = yield* startFirstTurn;
-      yield* orchestrator.dispatch({
+      const rootNodeId = started[0]!.rootNodeId;
+      const restart = yield* orchestrator.dispatch({
         type: "message.dispatch",
         commandId: CommandId.make("restart-context"),
         threadId,
@@ -6263,6 +6264,14 @@ it.effect("restarts the turn for a slash command sent as an explicit restart", (
         createdBy: "user",
         creationSource: "web",
       });
+      assert.isTrue(
+        restart.storedEvents.some(
+          ({ event }) =>
+            event.type === "node.updated" &&
+            event.payload.id === rootNodeId &&
+            event.payload.status === "interrupted",
+        ),
+      );
       yield* worker.drain();
 
       assert.deepEqual(steered, []);

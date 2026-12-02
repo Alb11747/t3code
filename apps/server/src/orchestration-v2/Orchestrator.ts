@@ -2067,11 +2067,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return false;
   });
 
-  // Runs in every command transaction; avoid reading thousands of finished leaf nodes.
-  const readCommandProjection = (
-    threadId: ThreadId,
-    recent?: ProjectionRecordFilter["sinceLastCompaction"],
-  ) =>
+  type CommandProjectionRead = {
+    readonly sinceLastCompaction?: ProjectionRecordFilter["sinceLastCompaction"];
+    readonly omitNodes?: true;
+  };
+
+  // Commands sharing this read skip finished leaf nodes.
+  const readCommandProjection = (threadId: ThreadId, read?: CommandProjectionRead) =>
     projectionStore
       .getThreadRecords(
         threadId,
@@ -2100,7 +2102,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           omitSettledSubagentRecords: true,
           // Commands act on pending forks and merge-backs only; consumed ones stay unread.
           contextTransferStatuses: ["pending"],
-          ...(recent === undefined ? {} : { sinceLastCompaction: recent }),
+          ...(read?.sinceLastCompaction === undefined
+            ? {}
+            : { sinceLastCompaction: read.sinceLastCompaction }),
+          ...(read?.omitNodes === true ? { nodeIds: [] } : {}),
         },
       )
       .pipe(
@@ -2200,7 +2205,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     Effect.fnUntraced(function* (
       threadId: ThreadId,
       events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
-      recent?: ProjectionRecordFilter["sinceLastCompaction"],
+      read?: CommandProjectionRead,
     ) {
       const pending = (yield* Ref.get(events)).filter((event) => event.threadId === threadId);
       const created = pending.find(
@@ -2212,7 +2217,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // A thread created here has no stored row: create and fork refuse used ids, delegation derives a fresh one.
       let projection: OrchestrationV2ThreadProjection;
       if (created === undefined) {
-        projection = yield* readCommandProjection(threadId, recent);
+        projection = yield* readCommandProjection(threadId, read);
       } else {
         projection = emptyProjection(created);
       }
@@ -2734,7 +2739,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
     const { compactFirst: _compactFirst, deliveryIntent, maxPendingMessages, ...message } = command;
-    const projection = yield* getProjectionWithPendingEvents(command.threadId, events);
+    const projection = yield* getProjectionWithPendingEvents(command.threadId, events, {
+      omitNodes: true,
+    });
     const { pendingCompactionMessageId } = yield* compactionDependents(
       command.threadId,
       projection.runs,
@@ -2803,8 +2810,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     )
       return false;
     const projection = yield* getProjectionWithPendingEvents(command.threadId, events, {
-      keepRunIds: [],
-      keepMessageId: command.messageId,
+      omitNodes: true,
+      sinceLastCompaction: { keepRunIds: [], keepMessageId: command.messageId },
     });
     // Only a wake that starts a turn on its own; a busy or held thread keeps its order.
     if (
@@ -7634,7 +7641,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const currentAttempt = input.projection.attempts.find(
       (candidate) => candidate.id === targetRun.activeAttemptId,
     );
-    const currentRootNode = input.projection.nodes.find((candidate) => candidate.id === rootNodeId);
+    const currentRootNode =
+      input.projection.nodes.find((candidate) => candidate.id === rootNodeId) ??
+      (yield* loadProjectionForCommand(input.command, ["nodes"], { nodeIds: [rootNodeId] }))
+        .nodes[0];
     const attemptOrdinal =
       Math.max(
         0,
@@ -8203,12 +8213,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: "Codex compacts as needed during the next turn. Its idle timer has been retired.",
       });
     }
-    // A compacted thread reads every run, but attempts, nodes, messages, provider turns and prompts
-    // only for its recent runs and the runs this command names. An idle compaction reads in full:
-    // its busy check below looks for a delegated result's message under any old run.
-    let projection = yield* getProjectionWithPendingEvents(
-      command.threadId,
-      events,
+    // Idle compaction checks for a delegated result's message under any old run.
+    const sinceLastCompaction =
       command.idleCompaction === undefined
         ? {
             keepRunIds: [
@@ -8223,8 +8229,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ].flatMap((runId) => (runId === undefined ? [] : [runId])),
             keepMessageId: command.messageId,
           }
-        : undefined,
-    );
+        : undefined;
+    // The send snapshot needs no node history. A restart looks up the previous root by id.
+    let projection = yield* getProjectionWithPendingEvents(command.threadId, events, {
+      omitNodes: true,
+      sinceLastCompaction,
+    });
     if (command.steerFollowUpOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
       if (
@@ -8335,7 +8345,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       activeProviderInstanceId !==
         (command.modelSelection ?? projection.thread.modelSelection).instanceId
     ) {
-      projection = yield* getProjectionWithPendingEvents(command.threadId, events);
+      projection = yield* getProjectionWithPendingEvents(command.threadId, events, {
+        omitNodes: true,
+      });
     }
     if (command.manualContinuationOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.manualContinuationOfRunId);
@@ -9736,7 +9748,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command,
           events,
           effects,
-          projection: yield* getProjectionWithPendingEvents(command.threadId, events),
+          projection: yield* getProjectionWithPendingEvents(command.threadId, events, {
+            omitNodes: true,
+          }),
           queuedRunId: runId,
           targetRunId: queuedRunStop.runId,
           reason: queuedRunStop.reason,

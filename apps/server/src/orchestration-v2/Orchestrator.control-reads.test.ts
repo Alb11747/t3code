@@ -1546,6 +1546,8 @@ it.effect(
       yield* sql`INSERT INTO orchestration_v2_projection_nodes
         (node_id, thread_id, run_id, root_node_id, kind, status, payload_json)
         VALUES ('obsolete-task', ${threadId}, 'old-run', 'old-node', 'subagent', 'completed',
+          '{"obsolete":true}'),
+          ('obsolete-root', ${threadId}, 'old-run', 'obsolete-root', 'root_turn', 'completed',
           '{"obsolete":true}')`;
       yield* sql`INSERT INTO orchestration_v2_projection_provider_threads
         (provider_thread_id, thread_id, provider, status, updated_at, payload_json)
@@ -1572,7 +1574,8 @@ it.effect(
       // Archiving reads every task of the thread to stop the ones still running.
       yield* sql`DELETE FROM orchestration_v2_projection_subagents
         WHERE subagent_id = 'obsolete-task'`;
-      yield* sql`DELETE FROM orchestration_v2_projection_nodes WHERE node_id = 'obsolete-task'`;
+      yield* sql`DELETE FROM orchestration_v2_projection_nodes
+        WHERE node_id IN ('obsolete-task', 'obsolete-root')`;
       yield* sql`DELETE FROM orchestration_v2_projection_provider_threads
         WHERE provider_thread_id = 'obsolete-task-thread'`;
       yield* orchestrator.dispatch({
