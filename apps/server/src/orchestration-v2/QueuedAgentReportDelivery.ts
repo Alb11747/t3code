@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import type { IdAllocatorV2 } from "@t3tools/provider-core/server/IdAllocator";
+import { notificationTurnItem } from "@t3tools/provider-core/server/notification";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type { EventSinkV2Shape } from "./EventSink.ts";
@@ -103,13 +104,22 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
       threadId,
       itemId: ids.derive.userTurnItem({ messageId: message.id }),
     });
-    if (rootItem?.type !== "user_message") return undefined;
-    const { nodes, attempts } = yield* store.getThreadRecords(threadId, ["nodes", "attempts"], {
-      nodeIds: batch.flatMap(({ run }) => (run.rootNodeId === null ? [] : [run.rootNodeId])),
-      attemptIds: batch.flatMap(({ run }) =>
-        run.activeAttemptId === null ? [] : [run.activeAttemptId],
-      ),
-    });
+    if (rootItem === null) return undefined;
+    const { nodes, attempts, subagents } = yield* store.getThreadRecords(
+      threadId,
+      ["nodes", "attempts", "subagents"],
+      {
+        nodeIds: batch.flatMap(({ run }) => (run.rootNodeId === null ? [] : [run.rootNodeId])),
+        attemptIds: batch.flatMap(({ run }) =>
+          run.activeAttemptId === null ? [] : [run.activeAttemptId],
+        ),
+        subagentRunIds: batch.flatMap(({ message }) =>
+          message.delegatedCompletion === undefined
+            ? []
+            : [message.delegatedCompletion.parentRunId],
+        ),
+      },
+    );
     const now = yield* DateTime.now;
     const receivingRun: OrchestrationV2Run = {
       ...run,
@@ -143,22 +153,35 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
             ...received,
             id: yield* ids.allocate.event({ threadId }),
             type: "turn-item.updated",
-            payload: {
-              ...rootItem,
-              id: ids.derive.userTurnItem({ messageId: report.id }),
-              ordinal: rootItem.ordinal + index + 1,
-              messageId: report.id,
-              text: report.text,
-              attachments: report.attachments,
-              createdBy: report.createdBy,
-              creationSource: report.creationSource,
-              scheduledTaskId: report.scheduledTaskId,
-              context: report.context,
-              idleCompaction: report.idleCompaction,
-              senderThreadId: report.senderThreadId,
-              linkedSender: report.linkedSender,
-              modelSwitch: undefined,
-            },
+            payload: notificationTurnItem(
+              {
+                id: ids.derive.userTurnItem({ messageId: report.id }),
+                threadId,
+                runId: run.id,
+                nodeId: rootNodeId,
+                providerThreadId: run.providerThreadId,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: rootItem.ordinal + index + 1,
+                status: "completed",
+                title: null,
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+                type: "user_message",
+                messageId: report.id,
+                text: report.text,
+                attachments: report.attachments,
+                createdBy: report.createdBy,
+                creationSource: report.creationSource,
+                senderThreadId: report.senderThreadId,
+                linkedSender: report.linkedSender,
+                inputIntent: "queued_turn",
+              },
+              report,
+              subagents,
+            ),
           },
         ] satisfies ReadonlyArray<OrchestrationV2DomainEvent>;
       }),

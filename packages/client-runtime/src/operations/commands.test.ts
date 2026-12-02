@@ -42,7 +42,6 @@ import {
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
-import { resolveComposerDispatchMode } from "../state/composerDispatch.ts";
 import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
 import {
   archiveThread,
@@ -347,11 +346,6 @@ describe("V2 environment commands", () => {
             titleSeed: mode,
             dispatchMode: { type: expectedType },
           });
-          if (mode === "queue") {
-            expect(commands.at(-1)).toHaveProperty("explicitQueue", true);
-          } else {
-            expect(commands.at(-1)).not.toHaveProperty("explicitQueue");
-          }
           if (mode === "queue" || mode === "start") {
             expect(commands.at(-1)).not.toHaveProperty("deliveryIntent");
           } else {
@@ -360,37 +354,6 @@ describe("V2 environment commands", () => {
         }
         expect(projectionRequests).toEqual([]);
       }).pipe(Effect.provide(layerTestRandom)),
-  );
-
-  it.effect("preserves Queue when Stop has disabled steering", () =>
-    Effect.gen(function* () {
-      const commands: OrchestrationV2Command[] = [];
-      const supervisor = yield* makeSupervisor({ commands, projects: [] });
-      const dispatchMode = resolveComposerDispatchMode({
-        running: true,
-        canSteer: false,
-        activeTurnDefault: "steer",
-      });
-      yield* startThreadTurn({
-        commandId: CommandId.make("queue-after-stop"),
-        threadId: v2ThreadId,
-        message: {
-          messageId: MessageId.make("message-queue-after-stop"),
-          role: "user",
-          text: "Follow up",
-          attachments: [],
-        },
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        dispatchMode,
-      }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
-
-      expect(commands.at(-1)).toMatchObject({
-        type: "message.dispatch",
-        dispatchMode: { type: "queue_after_active" },
-        explicitQueue: true,
-      });
-    }).pipe(Effect.provide(layerTestRandom)),
   );
 
   it.effect(

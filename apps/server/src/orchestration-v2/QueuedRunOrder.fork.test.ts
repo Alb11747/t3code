@@ -5,6 +5,12 @@ import { expect, it } from "vite-plus/test";
 
 import { queuedAgentReportBatch, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 
+const reportNotification = {
+  source: { kind: "reporting_thread", childThreadId: "sender" },
+  outcome: "completed",
+  summary: "Report ready",
+};
+
 it.each([
   { label: "follows the reordered queue", text: "Earlier report", expected: ["earlier"] },
   {
@@ -38,7 +44,8 @@ it.each([
   ].map((message) => ({
     ...message,
     createdBy: "agent",
-    creationSource: "mcp",
+    creationSource: "server",
+    notification: reportNotification,
     senderThreadId: "sender",
     attachments: [],
   }));
@@ -63,13 +70,28 @@ it.each([
   expect(batch.map(({ message }) => message.id)).toEqual(expected);
 });
 
-// Fork: every waiting item can share the turn, unless it needs its own.
 it.each([
   { label: "a delegated completion notice", message: { delegatedCompletion: {} }, joins: true },
+  { label: "a reportTo notice", joins: true },
   {
-    label: "a server notice",
-    message: { notification: {}, creationSource: "server" },
-    joins: true,
+    label: "an unrelated server notice",
+    message: { notification: { source: { kind: "command" } } },
+    joins: false,
+  },
+  {
+    label: "a buffered provider wake as a member",
+    message: { creationSource: "provider" },
+    joins: false,
+  },
+  {
+    label: "a buffered provider wake as a lead",
+    leadMessage: { creationSource: "provider" },
+    joins: false,
+  },
+  {
+    label: "an ordinary agent message",
+    message: { creationSource: "mcp", notification: undefined },
+    joins: false,
   },
   { label: "a scheduled prompt", message: { scheduledTaskId: "task" }, joins: false },
   {
@@ -78,31 +100,28 @@ it.each([
     joins: false,
   },
   {
-    label: "a person's auto message",
-    message: { createdBy: "user", creationSource: "web", senderThreadId: undefined },
-    // Auto messages are delivered first, so the lead is one too.
-    run: { deliveryIntent: "auto" },
-    leadRun: { deliveryIntent: "auto" },
-    joins: true,
+    label: "a human lead",
+    leadMessage: { createdBy: "user", creationSource: "web", notification: undefined },
+    joins: false,
   },
   {
     label: "a person's explicitly queued message",
-    message: { createdBy: "user", creationSource: "web", senderThreadId: undefined },
-    run: { explicitQueue: true },
+    message: { createdBy: "user", creationSource: "web", notification: undefined },
     joins: false,
   },
   { label: "an explicitly queued agent message", run: { explicitQueue: true }, joins: false },
   { label: "a slash command", message: { text: "/review" }, joins: false },
   { label: "a message with attachments", message: { attachments: [{ id: "a" }] }, joins: false },
   { label: "a fresh-context message", run: { freshContext: true }, joins: false },
-] as const)("$label joins a shared turn: $joins", ({ message, run, leadRun, joins }) => {
+] as const)("$label joins a shared turn: $joins", ({ message, run, leadMessage, joins }) => {
   const messages = [
-    { id: "lead", text: "Lead report" },
+    { id: "lead", text: "Lead report", ...leadMessage },
     { id: "next", text: "Next item", ...message },
   ].map((row) => ({
     createdBy: "agent",
-    creationSource: "mcp",
+    creationSource: "server",
     senderThreadId: "sender",
+    notification: reportNotification,
     attachments: [],
     ...row,
   }));
@@ -117,7 +136,7 @@ it.each([
     requestedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
     modelSelection: { instanceId: "claude", model: "model" },
     status: "queued",
-    ...(index === 1 ? run : leadRun),
+    ...(index === 1 ? run : {}),
   }));
   const batch = queuedAgentReportBatch(
     { runs, messages } as never,

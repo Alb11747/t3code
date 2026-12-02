@@ -372,9 +372,8 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
           ...overrides,
         });
       const firstReport = yield* send("first report");
-      const secondReport = yield* send("second report");
+      yield* send("second report");
       const keep = yield* send("retain full history", { contextPolicy: "keep", mode: "queue" });
-      const later = yield* send("later report");
       const compact = yield* send("resume after compaction", {
         contextPolicy: "compact",
         senderThreadId: threadId,
@@ -393,17 +392,7 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
       expect(structured.run.outputSchema).toEqual(outputSchema);
 
       const persisted = yield* orchestrator.getThreadRecords(threadId, ["runs", "messages"]);
-      const batch = queuedAgentReportBatch(persisted, firstReport.run, firstReport.message);
-      expect(batch.map(({ run }) => run.id)).toEqual([secondReport.run.id, later.run.id]);
-      expect(keep.run.explicitQueue).toBe(true);
-      const suffix = {
-        ...persisted,
-        runs: persisted.runs.filter((run) => run.id === later.run.id),
-      };
-      for (const policy of [keep, compact, fresh, structured]) {
-        const lead = { ...policy.run, status: "running" as const };
-        expect(queuedAgentReportBatch(suffix, lead, policy.message)).toEqual([]);
-      }
+      expect(queuedAgentReportBatch(persisted, firstReport.run, firstReport.message)).toEqual([]);
       return;
     }
     if (guardedCompact) {

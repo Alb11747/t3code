@@ -652,7 +652,12 @@ describe("ProviderContinuationService", () => {
         atToolBoundary: true,
         attachments: [],
         createdBy: "agent",
-        creationSource: "mcp",
+        creationSource: "server",
+        notification: {
+          source: { kind: "reporting_thread", childThreadId: ThreadId.make(`sender-${index}`) },
+          outcome: "completed",
+          summary: "Report ready",
+        },
         senderThreadId: ThreadId.make(`sender-${index}`),
       }));
       yield* Effect.gen(function* () {

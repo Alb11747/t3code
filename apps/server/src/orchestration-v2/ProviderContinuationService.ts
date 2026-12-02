@@ -1,4 +1,4 @@
-import { isPullRequestWatchNotice } from "./AgentMessageBatch.ts";
+import { isBatchableAgentReport } from "./AgentMessageBatch.ts";
 import {
   CommandId,
   parseGoalCommand,
@@ -363,13 +363,9 @@ export const layer = Layer.effectDiscard(
                 ...(committed.linkedSender === undefined
                   ? {}
                   : { linkedSender: committed.linkedSender }),
-                ...(committed.scheduledTaskId === undefined
-                  ? {}
-                  : { scheduledTaskId: committed.scheduledTaskId }),
                 ...(run.keepFullHistory !== true &&
-                !isPullRequestWatchNotice(committed) &&
                 run.afterCompactionMessageId === undefined &&
-                committed.context === undefined &&
+                isBatchableAgentReport(committed) &&
                 text === committed.text
                   ? { batchable: true as const }
                   : {}),

@@ -183,6 +183,7 @@ import {
   isUndeliveredMailboxSteer,
 } from "./NotificationMailbox.ts";
 import { EventSinkV2 } from "./EventSink.ts";
+import { isBatchableAgentReport } from "./AgentMessageBatch.ts";
 import {
   recordReportToDeliveryFailure,
   reportToDeliveryFailureEvent,
@@ -236,6 +237,12 @@ import * as RunExecutionService from "./RunExecutionService.ts";
 import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
+import {
+  isProviderProgress,
+  providerProgressTypes,
+  providerTurnConfirmsAcceptance,
+  rootProviderTurns,
+} from "./ProviderTurnAcceptance.ts";
 import {
   isAutomaticCompletionRun,
   queuedAgentReportBatch,
@@ -3764,6 +3771,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const next = orderedQueue[1];
       let batchQueuedReports = false;
       if (
+        isBatchableAgentReport(queuedMessage) &&
         orderedQueue[0]?.id === storedQueuedRun.id &&
         next !== undefined &&
         canJoinQueuedBatch(storedQueuedRun, next)
@@ -9504,8 +9512,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.afterCompactionMessageId === undefined &&
         goalCommand === null &&
         !isSlashCommand(command) &&
-        // Fork: a scheduled prompt sent with auto delivery steers like any message; one its task
-        // queues carries no delivery intent, so it still waits for its own turn.
+        command.scheduledTaskId === undefined &&
         mayParkSteer &&
         (atToolBoundary ||
           command.deliveryIntent === "auto" ||
@@ -18412,6 +18419,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       OrchestrationV2Subagent["id"],
       OrchestrationV2Subagent["completionDelivery"]
     >();
+    let deliveryUncertain = false;
+    if (deliveryRun.userMessageId !== messageId && deliveryRun.status !== "completed") {
+      const { providerTurns, turnItems } = yield* projectionStore.getThreadRecords(
+        threadId,
+        ["providerTurns", "turnItems"],
+        {
+          providerTurnAttemptIds:
+            deliveryRun.activeAttemptId === null ? [] : [deliveryRun.activeAttemptId],
+          turnItemRunIds: [deliveryRun.id],
+          turnItemTypes: providerProgressTypes,
+        },
+      );
+      const turns = rootProviderTurns(deliveryRun, providerTurns);
+      deliveryUncertain = !(
+        turns.some(providerTurnConfirmsAcceptance) ||
+        turnItems.some(
+          (item) =>
+            isProviderProgress(item) && turns.some((turn) => turn.id === item.providerTurnId),
+        )
+      );
+    }
+    const failureEvents = [];
     for (const task of projection.subagents) {
       if (
         task.origin !== "app_owned" ||
@@ -18422,9 +18451,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         continue;
       }
       nextTaskStates.set(task.id, {
-        state: deliveryRun.status === "cancelled" ? "pending" : "delivered",
+        state: deliveryUncertain
+          ? "disposed"
+          : deliveryRun.status === "cancelled"
+            ? "pending"
+            : "delivered",
         observedByRunId: null,
       });
+      if (deliveryUncertain) {
+        const notice = yield* reportToDeliveryFailureEvent(projectionStore, {
+          reporterId: task.childThreadId ?? threadId,
+          ownerId: threadId,
+          messageId: MessageId.make(`${messageId}:${task.id}`),
+          reason:
+            "The receiving turn ended before T3 Code could confirm the delegated result was delivered. Check the transcript before resending.",
+        });
+        if (notice !== undefined) failureEvents.push(notice);
+      }
     }
     const pendingTaskIds = projection.subagents
       .filter(
@@ -18495,6 +18538,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ];
     });
     yield* writeSystemEvents([
+      ...failureEvents,
       ...taskEvents,
       {
         type: "run.updated",
@@ -20467,12 +20511,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           threadId,
           Effect.gen(function* () {
             const message = yield* projectionStore.getRunMessage(threadId, completedRunId);
-            if (message?.delegatedCompletion === undefined) return;
             // A prior attempt may have committed the next generation before offering its wake.
-            yield* offerDelegatedCompletionDelivery(
-              threadId,
-              message.delegatedCompletion.parentRunId,
-            );
+            if (message?.delegatedCompletion !== undefined) {
+              yield* offerDelegatedCompletionDelivery(
+                threadId,
+                message.delegatedCompletion.parentRunId,
+              );
+            }
             yield* finalizeDelegatedCompletionDelivery(threadId, completedRunId);
           }),
         );

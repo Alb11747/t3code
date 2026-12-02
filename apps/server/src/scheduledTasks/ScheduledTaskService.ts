@@ -1351,9 +1351,7 @@ export const layer = Layer.effect(
               scheduledTaskId: active.id,
               text,
               attachments: [],
-              // Fork: the compaction and a fresh session need their own turn; otherwise the
-              // task's delivery choice applies.
-              mode: active.delivery === "queue" || freshSession || compactFirst ? "queue" : "auto",
+              mode: "queue",
               ...(freshSession ? { freshContext: true } : {}),
               ...(boundSelection === undefined ? {} : { modelSelection: boundSelection }),
               createdBy: active.createdBy,
@@ -1973,9 +1971,6 @@ export const layer = Layer.effect(
           : input.reportTo === null
             ? {}
             : { reportTo: input.reportTo }),
-        ...((input.delivery ?? existingTask?.delivery) === "queue"
-          ? { delivery: "queue" as const }
-          : {}),
       };
       const bindingCheck =
         requireUnbound && threadMode !== "new_thread"
