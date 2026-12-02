@@ -391,6 +391,7 @@ describe("CLIProxyAPI built-in management API", () => {
       endsAt: null,
       expected: undefined,
       displayName: "Ultra",
+      sessionOnly: true,
       tier: "default_claude_max_20x",
       plan: "Claude Ultra",
     },
@@ -404,7 +405,7 @@ describe("CLIProxyAPI built-in management API", () => {
     { endsAt: 123, expected: undefined },
   ])(
     "maps Claude scoped windows and subscription end $endsAt",
-    ({ endsAt, expected, displayName, tier, plan }) =>
+    ({ endsAt, expected, displayName, tier, plan, sessionOnly }) =>
       Effect.gen(function* () {
         const test = fixture({
           accounts: [
@@ -421,18 +422,20 @@ describe("CLIProxyAPI built-in management API", () => {
                     rate_limit_tier: tier ?? "default_claude_max_5x",
                   },
                 }
-              : {
-                  five_hour: { utilization: 10, resets_at: null },
-                  seven_day: { utilization: 50, resets_at: "2099-01-01T00:00:00Z" },
-                  limits: [
-                    {
-                      kind: "weekly_scoped",
-                      percent: 80,
-                      resets_at: null,
-                      scope: { model: { display_name: "Fable" } },
-                    },
-                  ],
-                },
+              : sessionOnly
+                ? { five_hour: { utilization: 10, resets_at: "2099-01-01T00:00:00Z" } }
+                : {
+                    five_hour: { utilization: 10, resets_at: null },
+                    seven_day: { utilization: 50, resets_at: "2099-01-01T00:00:00Z" },
+                    limits: [
+                      {
+                        kind: "weekly_scoped",
+                        percent: 80,
+                        resets_at: null,
+                        scope: { model: { display_name: "Fable" } },
+                      },
+                    ],
+                  },
           }),
         });
         const api = yield* test.api;
@@ -446,11 +449,16 @@ describe("CLIProxyAPI built-in management API", () => {
         if (expected === undefined) expect(result[0]).not.toHaveProperty("subscriptionEndsAt");
         expect(
           result[0]?.usageLimits.windows.map((window) => [window.id, window.usedPercent]),
-        ).toEqual([
-          ["five_hour", 10],
-          ["seven_day", 50],
-          ["seven_day_fable", 80],
-        ]);
+        ).toEqual(
+          sessionOnly
+            ? [["five_hour", 10]]
+            : [
+                ["five_hour", 10],
+                ["seven_day", 50],
+                ["seven_day_fable", 80],
+              ],
+        );
+        expect(result[0]?.usageLimits.unavailable).toBeUndefined();
       }),
   );
 

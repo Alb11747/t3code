@@ -62,6 +62,7 @@ export interface SubscriptionUsageSnapshot {
     windows: Array<{
       kind?: string;
       label: string;
+      detail?: string;
       remaining: number;
       reset: string;
       capacityNote?: string;
@@ -116,13 +117,11 @@ function clockLabel(at: number, from: number) {
   );
 }
 
-function widgetAccounts(window: LimitPoolWindow, resolve: MessageResolver): WidgetLimitAccount[] {
-  const bases = window.columns.map((column) => accountName(column.account, resolve));
-  // Redacted initials can collide, and the widget keys segments by name.
+// Redacted names can collide, and the widget keys segments and windows by their labels.
+function uniqueLabels(bases: readonly string[]): string[] {
   const taken = new Set(bases);
   const used = new Set<string>();
-  return window.columns.map((column, index) => {
-    const base = bases[index] ?? "";
+  return bases.map((base) => {
     let name = base;
     if (used.has(name)) {
       let count = 2;
@@ -131,6 +130,14 @@ function widgetAccounts(window: LimitPoolWindow, resolve: MessageResolver): Widg
       taken.add(name);
     }
     used.add(name);
+    return name;
+  });
+}
+
+function widgetAccounts(window: LimitPoolWindow, resolve: MessageResolver): WidgetLimitAccount[] {
+  const names = uniqueLabels(window.columns.map((column) => accountName(column.account, resolve)));
+  return window.columns.map((column, index) => {
+    const name = names[index]!;
     const color = normalizeProviderAccentColor(column.account.accentColor);
     // expo-widgets cannot convert an explicit undefined into a Kotlin value.
     const account = { name, ...(color && { color }) };
@@ -265,28 +272,47 @@ function subscriptionUsageProps(
           .filter((window) => window !== undefined)
           .slice(0, maxWindowsPerProvider)
           .sort((a, b) => a.remainingPercent - b.remainingPercent);
-        return {
-          name,
-          colors,
-          detail: !fresh
-            ? resolve(msg`Open ${{ app: "T3" }} to refresh`)
-            : pool.accounts.length > 1
+        const subscriptionRemaining = resolve(msg("Subscription remaining"));
+        const labels = uniqueLabels(
+          selectedWindows.map((window) =>
+            window.scopedAccount
+              ? `${window.label} · ${accountName(window.scopedAccount, resolve)}`
+              : window.label,
+          ),
+        );
+        const rows = selectedWindows.map((window, index) => ({
+          window,
+          label: labels[index]!,
+          detail:
+            window.members.length > 1
               ? resolve(
                   msg`${plural(
-                    { count: pool.accounts.length },
+                    { count: window.members.length },
                     {
-                      one: part`${{ count: pool.accounts.length }} account · pooled`,
-                      other: part`${{ count: pool.accounts.length }} accounts · pooled`,
+                      one: part`${{ count: window.members.length }} account · pooled`,
+                      other: part`${{ count: window.members.length }} accounts · pooled`,
                     },
                   )}`,
                 )
-              : resolve(msg("Subscription remaining")),
+              : subscriptionRemaining,
+        }));
+        const commonDetail = rows[0]?.detail;
+        const detail = !fresh
+          ? resolve(msg`Open ${{ app: "T3" }} to refresh`)
+          : commonDetail && rows.every((row) => row.detail === commonDetail)
+            ? commonDetail
+            : subscriptionRemaining;
+        return {
+          name,
+          colors,
+          detail,
           expiresAt: fresh ? expiresAt : 0,
           totalWindows: fresh ? pool.windows.length : 0,
           windows: fresh
-            ? selectedWindows.map((window) => ({
+            ? rows.map(({ window, label, detail: rowDetail }) => ({
                 kind: window.kind,
-                label: window.label,
+                label,
+                ...(rowDetail !== detail && { detail: rowDetail }),
                 remaining: Math.round(window.remainingPercent),
                 reset: window.resets[0]
                   ? isUpcoming(window.resets[0])

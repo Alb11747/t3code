@@ -328,6 +328,18 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const left = window.remainingPercent;
   const accounts = window.members.length;
+  const scoped = window.scopedAccount;
+  const accountName = scoped?.displayName ?? scoped?.email;
+  const name = accountName?.includes("@")
+    ? accountName
+        .split("@")
+        .map((part) => part[0] ?? "")
+        .join("")
+        .toUpperCase()
+    : accountName;
+  const label = scoped
+    ? [window.label, name ?? scoped.plan].filter(Boolean).join(" · ")
+    : window.label;
   const capacityNote = poolCapacityNote(window, m);
   const from = poolSources(window);
   const sourceLabels = [...from.hubs, ...(from.signedIn ? [gt`Signed-in accounts`] : [])];
@@ -352,7 +364,7 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
   ].filter((detail) => detail !== null);
   return (
     <UsageRow
-      label={window.label}
+      label={label}
       fill={left}
       tone={limitTone(left)}
       tick={window.paceRemainingPercent}
@@ -364,8 +376,8 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
         <>
           <span className="text-foreground">
             {accounts > 1
-              ? gt`${{ label: window.label }}: ${{ left }}% left across ${{ accounts }} accounts`
-              : gt`${{ label: window.label }}: ${{ left }}% left`}
+              ? gt`${{ label }}: ${{ left }}% left across ${{ accounts }} accounts`
+              : gt`${{ label }}: ${{ left }}% left`}
           </span>
           {details.map((detail) => (
             <span key={detail} className="text-muted-foreground">

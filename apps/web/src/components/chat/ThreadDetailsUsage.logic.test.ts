@@ -68,6 +68,7 @@ interface HubAccountInput {
   readonly id: string;
   readonly driver?: ProviderDriverKind;
   readonly models?: readonly string[];
+  readonly plan?: string;
   readonly limits: ServerProviderUsageLimits;
 }
 
@@ -86,6 +87,7 @@ function hub(
       id: account.id,
       driver: account.driver ?? claude,
       ...(account.models ? { models: account.models } : {}),
+      ...(account.plan ? { plan: account.plan } : {}),
       usageLimits: account.limits,
     })),
   };
@@ -134,6 +136,32 @@ describe("resolveThreadDetailsLimits", () => {
       kind: "instance",
       limits: unsupported,
     });
+  });
+
+  it("shows a partial Ultra hub reading and falls back when the cap is absent", () => {
+    const source = (limits: ServerProviderUsageLimits) =>
+      hub("Hub", [{ id: "ultra.json", plan: "Claude Ultra", limits }]);
+    expect(
+      resolveThreadDetailsLimits(
+        instanceId,
+        null,
+        [claudeInstance(unsupported)],
+        [source(limitsAt(70))],
+        now,
+      ),
+    ).toMatchObject({
+      kind: "pool",
+      windows: [{ scopedAccount: { plan: "Claude Ultra" }, remainingPercent: 30 }],
+    });
+    expect(
+      resolveThreadDetailsLimits(
+        instanceId,
+        null,
+        [claudeInstance(unsupported)],
+        [source({ checkedAt, windows: [] })],
+        now,
+      ),
+    ).toEqual({ kind: "instance", limits: unsupported });
   });
 
   it("pools only the accounts the hub routes the model to, even of another driver", () => {

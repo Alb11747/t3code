@@ -767,7 +767,10 @@ function PoolWindowCard({
     <div className="grid items-center gap-x-6 gap-y-3 rounded-lg border border-border/60 p-4 md:grid-cols-[11rem_minmax(0,1fr)]">
       <div className="flex flex-col gap-1">
         {label !== null ? (
-          <span className="text-sm font-medium text-foreground">{label ?? pool.label}</span>
+          <span className="flex items-center gap-1.5 text-sm font-medium text-foreground">
+            {label ?? pool.label}
+            {pool.scopedAccount && <AccountName account={pool.scopedAccount} />}
+          </span>
         ) : null}
         <span className="flex items-baseline gap-2">
           <span className="text-3xl font-semibold text-foreground tabular-nums">

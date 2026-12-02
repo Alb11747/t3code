@@ -64,6 +64,36 @@ describe("subscription widget snapshots", () => {
     expect(snapshot.url).toBe(deepLink);
     expect(JSON.stringify(snapshot)).not.toContain("private@example.com");
   });
+  it("uses the members of each window for its detail and redacts a temporary cap's account", () => {
+    const weekly = { ...window, id: "seven_day", kind: "weekly", label: "Weekly" } as const;
+    const snapshot = buildSubscriptionUsageSnapshot(
+      presentations(
+        ["Pro", "Ultra"].map((plan) =>
+          provider({
+            instanceId: ProviderInstanceId.make(plan),
+            driver: ProviderDriverKind.make("claudeAgent"),
+            auth: {
+              status: "authenticated",
+              label: `Claude ${plan}`,
+              email: `${plan}@example.com`,
+            },
+            usageLimits: { checkedAt, windows: [window, weekly] },
+          }),
+        ),
+      ),
+      deepLink,
+    );
+    expect(snapshot.providers[0]).toMatchObject({
+      detail: "Subscription remaining",
+      windows: [
+        { label: "5 hours", accounts: [{ name: "PE" }] },
+        { label: "Weekly", detail: "2 accounts · pooled" },
+        { label: "5 hours · UE", accounts: [{ name: "UE" }] },
+      ],
+    });
+    expect(JSON.stringify(snapshot)).not.toContain("example.com");
+  });
+
   it("splits a pooled window by account without exposing emails", () => {
     const claude = (id: string, overrides: Partial<ServerProvider>) =>
       provider({

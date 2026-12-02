@@ -109,8 +109,10 @@ function hubPool(
       },
     ],
   ]);
-  const pools = collectLimitPools(collectLimitAccounts(presentations), now);
-  return pools.length > 0 ? { kind: "pool", windows: pools.flatMap(displayLimitWindows) } : null;
+  const windows = collectLimitPools(collectLimitAccounts(presentations), now).flatMap(
+    displayLimitWindows,
+  );
+  return windows.length > 0 ? { kind: "pool", windows } : null;
 }
 
 export function poolSources(window: LimitPoolWindow) {

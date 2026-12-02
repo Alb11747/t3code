@@ -634,6 +634,7 @@ export interface LimitPoolWindow {
   readonly kind: ServerProviderUsageWindow["kind"];
   readonly label: string;
   readonly members: readonly LimitPoolMember[];
+  readonly scopedAccount?: LimitAccount;
   readonly columns: ReadonlyArray<
     LimitPoolMember | { readonly account: LimitAccount; readonly window: null }
   >;
@@ -710,7 +711,7 @@ export function collectLimitPools(
     if (list) list.push(account);
     else byDriver.set(account.driver, [account]);
   }
-  return [...byDriver].map(([driver, members]) => {
+  return [...byDriver].flatMap(([driver, members]) => {
     const orderWindow = members
       .flatMap((account) =>
         account.limits.windows.filter(({ kind }) => hasPooledWindow(account, kind)),
@@ -734,7 +735,8 @@ export function collectLimitPools(
         accountSortName(left).localeCompare(accountSortName(right)) ||
         left.key.localeCompare(right.key),
     );
-    return { driver, accounts: sorted, windows: poolWindows(sorted, now) };
+    const windows = poolWindows(sorted, now);
+    return windows.length > 0 ? [{ driver, accounts: sorted, windows }] : [];
   });
 }
 
@@ -942,7 +944,12 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
   const byKey = new Map<string, ReturnType<typeof poolMember>[]>();
   for (const account of accounts) {
     for (const reported of account.limits.windows) {
-      if (!hasPooledWindow(account, reported.kind)) continue;
+      if (!hasPooledWindow(account, reported.kind)) {
+        // A reported Ultra session cap is temporary and has no comparable plan weight.
+        const key = JSON.stringify([reported.kind, reported.id, account.key]);
+        byKey.set(key, [{ account, window: reported, refillPercent: reported.usedPercent }]);
+        continue;
+      }
       const member = poolMember(account, reported, now);
       const { window } = member;
       const pooled = poolKey(account.driver, window);
@@ -958,8 +965,9 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
     const first = readings[0]!;
     const { kind } = first.window;
     const { driver } = first.account;
-    const id = driver === "codex" ? key : first.window.id;
-    const weighted = supportsPlanCapacity(driver, kind);
+    const scopedAccount = hasPooledWindow(first.account, kind) ? undefined : first.account;
+    const id = scopedAccount || driver === "codex" ? key : first.window.id;
+    const weighted = scopedAccount === undefined && supportsPlanCapacity(driver, kind);
     const capacities = readings.map(({ account }) => (weighted ? planCapacity(account, kind) : 1));
     const members = readings.map((member, index) => ({
       ...member,
@@ -1003,9 +1011,12 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       kind,
       label: first.window.label,
       members,
-      columns: accounts
-        .filter((account) => hasPooledWindow(account, kind))
-        .map((account) => memberByAccount.get(account.key) ?? { account, window: null }),
+      ...(scopedAccount && { scopedAccount }),
+      columns: scopedAccount
+        ? members
+        : accounts
+            .filter((account) => hasPooledWindow(account, kind))
+            .map((account) => memberByAccount.get(account.key) ?? { account, window: null }),
       usedPercent: Math.round(usedPercent),
       remainingPercent: Math.round(100 - usedPercent),
       pace: meanElapsed === null ? null : paceOfShares(timedUsed, meanElapsed),
@@ -1020,7 +1031,11 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       resets,
     };
   });
-  return pools.sort(compareUsageWindowKinds);
+  return pools.sort(
+    (left, right) =>
+      compareUsageWindowKinds(left, right) ||
+      Number(Boolean(left.scopedAccount)) - Number(Boolean(right.scopedAccount)),
+  );
 }
 
 function limitsNotice(limits: ServerProviderUsageLimits): string | null {

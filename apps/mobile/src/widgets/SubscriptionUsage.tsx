@@ -137,7 +137,7 @@ function SubscriptionUsage(
                     .replace("{window}", tightest.label)
                     .replace("{remaining}", String(tightest.remaining))
                     .replace("{reset}", tightest.reset)
-                    .replace("{detail}", provider.detail) +
+                    .replace("{detail}", tightest.detail ?? provider.detail) +
                     (tightest.capacityNote ? " " + tightest.capacityNote : "")
                 : text.providerAccessibility
                     .replace("{provider}", provider.name)
@@ -220,7 +220,7 @@ function SubscriptionUsage(
                   .replace("{window}", window.label)
                   .replace("{remaining}", String(window.remaining))
                   .replace("{reset}", window.reset)
-                  .replace("{detail}", provider.detail) +
+                  .replace("{detail}", window.detail ?? provider.detail) +
                   (window.capacityNote ? " " + window.capacityNote : ""),
               ),
             ]}

@@ -1369,18 +1369,72 @@ describe("pools", () => {
       ),
       now,
     );
-    expect(pool?.windows.map((window) => window.remainingPercent)).toEqual([
+    const standard = pool?.windows.filter((window) => !window.scopedAccount);
+    expect(standard?.map((window) => window.remainingPercent)).toEqual([
       example.sessionRemaining,
       example.weeklyRemaining,
     ]);
     if (example.excludesSession) {
-      const [session, allModels] = pool!.windows;
+      const [session, allModels] = standard!;
       expect(session?.columns).toHaveLength(1);
+      expect(pool?.windows.find((window) => window.scopedAccount)).toMatchObject({
+        remainingPercent: 0,
+        columns: [{ window: { usedPercent: 100 } }],
+        hasUnknownCapacity: false,
+      });
       expect(session?.hasUnknownCapacity).toBe(false);
       expect(allModels?.hasUnknownCapacity).toBe(false);
       expect(allModels?.members.map(({ weight }) => weight).sort((a, b) => a - b)).toEqual([1, 10]);
     }
     expect(pool?.accounts).toHaveLength(example.nativeMissing && example.hubFailed ? 1 : 2);
+  });
+
+  it("keeps individual reported caps and a shared weekly window in an Ultra-only pool", () => {
+    const account: LimitAccount = {
+      key: "ultra",
+      driver: claude,
+      plan: "Claude Ultra",
+      displayName: null,
+      email: undefined,
+      accentColor: undefined,
+      environments: [],
+      sourceLabel: null,
+      redeem: null,
+      limits: { checkedAt, windows: [window, { ...weekly, usedPercent: 20 }] },
+    };
+    const second = {
+      ...account,
+      key: "legacy",
+      plan: "Claude Max 20x",
+      limits: {
+        checkedAt,
+        windows: [
+          { ...window, usedPercent: 65 },
+          { ...weekly, usedPercent: 40 },
+        ],
+      },
+    };
+    const [pool] = collectLimitPools([account, second], now);
+    const caps = pool?.windows.filter((window) => window.kind === "session") ?? [];
+    expect(new Set(caps.map(({ id }) => id)).size).toBe(2);
+    expect(caps).toMatchObject([
+      {
+        scopedAccount: { key: "legacy" },
+        remainingPercent: 35,
+        resets: [{ at: Date.parse(window.resetsAt) }],
+      },
+      {
+        scopedAccount: { key: "ultra" },
+        remainingPercent: 60,
+        resets: [{ at: Date.parse(window.resetsAt) }],
+      },
+    ]);
+    expect(
+      pool?.windows.find(({ kind }) => kind === "weekly")?.members.map(({ weight }) => weight),
+    ).toEqual([10, 10]);
+    expect(collectLimitPools([{ ...account, limits: { checkedAt, windows: [] } }], now)).toEqual(
+      [],
+    );
   });
 
   it("uses Ultra's weekly multiplier and marks mixed model-specific ratios as estimates", () => {
@@ -1398,7 +1452,6 @@ describe("pools", () => {
         limits: {
           checkedAt,
           windows: [
-            ...(index === 1 ? [{ ...window, usedPercent: 100 }] : []),
             { ...weekly, usedPercent: index * 100 },
             { ...weekly, id: "seven_day_fable", usedPercent: index * 100 },
           ],
