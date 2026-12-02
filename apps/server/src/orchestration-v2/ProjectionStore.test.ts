@@ -3752,14 +3752,15 @@ it.effect(
         ],
       );
 
-      const tombstone = ThreadId.make("mcp%3Aliteral-target");
-      const liveAlternate = ThreadId.make("mcp:literal-target");
+      const tombstone = ThreadId.make("thread:delegated-task:command%3Amcp%3Aexample%253Akey");
+      const liveAlternate = ThreadId.make("thread:delegated-task:command%3Amcp%3Aexample%3Akey");
       yield* create(tombstone, true);
       yield* create(liveAlternate);
       assert.isNull(yield* store.getThreadShell(tombstone));
-      const resolved = yield* resolveThreadAddresses({
-        threadId: `t3-thread://v1/${tombstone}`,
-      }).pipe(
+      const resolved = yield* Effect.forEach(
+        [`t3-thread://v1/${tombstone}`, tombstone.slice("thread:".length)],
+        (threadId) => resolveThreadAddresses({ threadId }),
+      ).pipe(
         Effect.provideService(McpInvocationContext.McpInvocationContext, {
           environmentId: EnvironmentId.make("env-test"),
           requestNamespace: "test",
@@ -3775,7 +3776,10 @@ it.effect(
           }),
         ),
       );
-      assert.equal(resolved.threadId, tombstone);
+      assert.deepEqual(
+        resolved.map((params) => params.threadId),
+        [tombstone, tombstone],
+      );
     }).pipe(Effect.provide(layerTest)),
 );
 

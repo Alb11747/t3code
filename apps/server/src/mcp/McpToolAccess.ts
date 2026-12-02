@@ -587,10 +587,6 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         }
         const result = yield* forwarding.value.call(scope, tool, target, {
           ...params,
-          // Keep the link when unwrapping it would turn a literal ID into a send alias on the peer.
-          ...(link === undefined || isThreadAlias(link.threadId)
-            ? {}
-            : { threadId: link.threadId }),
           environmentId: destination,
         });
         return forwarded === undefined ? result : yield* forwarded(params, target, result);

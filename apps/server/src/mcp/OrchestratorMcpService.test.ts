@@ -533,7 +533,7 @@ describe("OrchestratorMcpService", () => {
     Effect.gen(function* () {
       const parentThreadId = ThreadId.make("thread:mcp-report-parent");
       const childThreadId = ThreadId.make(
-        "thread:delegated-task:command%3Amcp%3Amcp-report-parent%3Adelegate-task%3Amcp-report-child",
+        "thread:delegated-task:command%3Amcp%3Amcp-report-parent%3Adelegate-task%3A60114142-4ad8-4dea-90ab-bd290cf71bee",
       );
       const taskA = NodeId.make(childThreadId.replace(/^thread:/, "node:"));
       const taskB = NodeId.make("node:mcp-report-task-b");
@@ -618,7 +618,11 @@ describe("OrchestratorMcpService", () => {
 
       yield* Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-        for (const address of [childThreadId, decodeURIComponent(childThreadId)]) {
+        for (const address of [
+          childThreadId,
+          decodeURIComponent(childThreadId),
+          childThreadId.slice("thread:".length),
+        ]) {
           const taskId = NodeId.make(address);
           const readError = yield* service.taskStatus(scope, taskId).pipe(Effect.flip);
           const cancelError = yield* service.cancelTask(scope, { taskId }).pipe(Effect.flip);
@@ -626,6 +630,24 @@ describe("OrchestratorMcpService", () => {
             assert.equal(error.code, "invalid_request");
             assert.include(error.message, "Pass the exact taskId");
           }
+        }
+        for (const address of [
+          "unrelated-60114142",
+          decodeURIComponent(childThreadId).slice("thread:".length),
+          hostedThreadLink({
+            environmentId: scope.environmentId,
+            threadId: ThreadId.make("60114142"),
+          }),
+        ]) {
+          const taskId = NodeId.make(address);
+          assert.equal(
+            (yield* service.taskStatus(scope, taskId).pipe(Effect.flip)).code,
+            "task_not_found",
+          );
+          assert.equal(
+            (yield* service.cancelTask(scope, { taskId }).pipe(Effect.flip)).code,
+            "task_not_found",
+          );
         }
         // Task A reported, then a run queued behind the report ended without text.
         reports = [[1, "REPORT-A"]];
@@ -6887,18 +6909,24 @@ describe("OrchestratorMcpService thread lookup", () => {
       const encoded = target.id.slice("thread:".length);
       const decoded = decodeURIComponent(encoded);
       assert.notEqual(decoded, encoded);
-      for (const threadId of [encoded, decoded]) {
-        const response = yield* server.callTool({
-          name: "t3_thread_read",
-          arguments: { threadId },
-        });
-        assert.isFalse(response.isError ?? false, JSON.stringify(response.content));
-        const result = yield* OrchestratorToolkitTestkit.decodeThreadReadResult(
-          response.structuredContent,
-        ).pipe(Effect.orDie);
-        assert.equal(result.thread.threadId, target.id);
-        assert.equal(result.thread.parentThreadId, parent);
-      }
+      const response = yield* server.callTool({
+        name: "t3_thread_read",
+        arguments: { threadId: encoded },
+      });
+      assert.isFalse(response.isError ?? false, JSON.stringify(response.content));
+      const result = yield* OrchestratorToolkitTestkit.decodeThreadReadResult(
+        response.structuredContent,
+      ).pipe(Effect.orDie);
+      assert.equal(result.thread.threadId, target.id);
+      assert.equal(result.thread.parentThreadId, parent);
+
+      const miss = yield* server.callTool({
+        name: "t3_thread_read",
+        arguments: { threadId: decoded },
+      });
+      assert.isTrue(miss.isError);
+      assert.match(JSON.stringify(miss.content), /thread_not_found/);
+      assert.include(JSON.stringify(miss.content), `thread:${decoded}`);
     }).pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
       Effect.provideService(McpSchema.McpServerClient, OrchestratorToolkitTestkit.client),

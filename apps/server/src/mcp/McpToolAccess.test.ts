@@ -9,6 +9,7 @@ import {
   RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
+import { hostedThreadLink } from "@t3tools/shared/threadLinks";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -434,7 +435,7 @@ const shortIdThreads = Layer.mock(ThreadManagement.ThreadManagementService)({
 
 it.effect.each([
   ["a unique short id", "60114142", "runtime_mode_escalation_denied"],
-  ["a labelled short id", "review-acme-60114142", "runtime_mode_escalation_denied"],
+  ["an unrelated label", "unrelated-60114142", "ran"],
   ["a decoded delegate id", decodeURIComponent(delegatedId), "runtime_mode_escalation_denied"],
   ["an encoded full id", encodeURIComponent(delegatedId), "runtime_mode_escalation_denied"],
   ["an owned node handle", ownedTask, "runtime_mode_escalation_denied"],
@@ -445,7 +446,7 @@ it.effect.each([
     "runtime_mode_escalation_denied",
   ],
   ["a Markdown link", `[Review](t3-thread://v1/${delegatedId})`, "runtime_mode_escalation_denied"],
-  ["a URL-encoded longer prefix", "60114142-4ad8%2D4dea", "runtime_mode_escalation_denied"],
+  ["a hyphenated and escaped prefix", "60114142-4ad8%2D4dea", "ran"],
   ["an archived thread's hash prefix", "5DF7ED4E96", "runtime_mode_escalation_denied"],
   ["an ambiguous short id", "abcdef12", "invalid_request"],
   ["a uuid that is not the trailing one", "b362d26a", "ran"],
@@ -482,6 +483,17 @@ it.effect.each([webId, labelId])("preserves exact thread ID %s ahead of a tail m
     Effect.provide(shortIdThreads),
   ),
 );
+
+it.effect("keeps the exact ID inside a hosted link that looks like a short ID", () => {
+  const threadId = ThreadId.make("60114142");
+  return resolveThreadAddresses({
+    threadId: hostedThreadLink({ environmentId: supervised.environmentId, threadId }),
+  }).pipe(
+    Effect.map((params) => expect(params.threadId).toBe(threadId)),
+    Effect.provideService(McpInvocationContext.McpInvocationContext, supervised),
+    Effect.provide(shortIdThreads),
+  );
+});
 
 it.effect("resolves the caller's provider session UUID to its T3 thread", () =>
   resolveThreadAddresses({ threadId: ownNativeId }).pipe(
@@ -540,6 +552,10 @@ it.effect("refuses a change when the calling thread cannot be read", () =>
 const box = EnvironmentId.make("environment-box");
 const here = EnvironmentId.make("environment");
 const literalPeerAliasLink = "t3-thread://v2/environment-box/@review";
+const hostedPeerLink = hostedThreadLink({
+  environmentId: box,
+  threadId: ThreadId.make("60114142"),
+});
 const linkedProbe = {
   ...probe,
   parameters: Schema.Struct({
@@ -587,8 +603,8 @@ const linkedProbeServer = McpHttpServer.toolkitRegistration(
             typeof params === "object" &&
             params !== null &&
             "threadId" in params &&
-            params.threadId === literalPeerAliasLink
-              ? literalPeerAliasLink
+            (params.threadId === literalPeerAliasLink || params.threadId === hostedPeerLink)
+              ? params.threadId
               : `${tool.name} in ${environmentId}`,
         } as never),
     }),
@@ -598,6 +614,7 @@ const linkedProbeServer = McpHttpServer.toolkitRegistration(
 it.effect.each([
   ["reads", supervised, { environmentId: box }, "reads in environment-box"],
   ["reads", supervised, { threadId: literalPeerAliasLink }, literalPeerAliasLink],
+  ["reads", supervised, { threadId: hostedPeerLink }, hostedPeerLink],
   [
     "reads",
     supervised,

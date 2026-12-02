@@ -36,8 +36,10 @@ const delegatedTaskPrefixes = [
   delegatedTaskThreadPrefix,
   delegatedTaskNodePrefix,
   delegatedTaskItemPrefix,
-  "delegated-task:",
 ];
+
+export const prefixlessDelegatedThreadId = (address: string): ThreadId | undefined =>
+  address.startsWith("delegated-task:") ? ThreadId.make(`thread:${address}`) : undefined;
 
 export const readThreadAddressLink = (address: string) => {
   if (!hasThreadLinks(address)) return undefined;
@@ -72,14 +74,8 @@ export const delegatedTaskAddresses = (address: string, kind: "thread" | "node")
 };
 
 /** The lowercase hex prefix a short id names, or null when the text is not one. */
-const shortThreadIdPrefix = (text: string): string | null => {
-  const decoded = decodeFully(text.trim()).toLowerCase();
-  if (/^[0-9a-f][0-9a-f-]*$/.test(decoded)) {
-    return decoded.replaceAll("-", "").length >= SHORT_THREAD_ID_MIN_HEX ? decoded : null;
-  }
-  const labelled = /^(?:[a-z][\w-]*-|delegate-task:)([0-9a-f]{8,})$/.exec(decoded);
-  return labelled?.[1] ?? null;
-};
+const shortThreadIdPrefix = (text: string): string | null =>
+  text.length >= SHORT_THREAD_ID_MIN_HEX && !/[^0-9a-f]/i.test(text) ? text.toLowerCase() : null;
 
 /** The uuid or hash a thread id ends with, decoded and lowercase. */
 const trailingThreadIdToken = (threadId: string): string =>
@@ -101,7 +97,7 @@ export const findScheduledTask = <Task extends { readonly id: ScheduledTaskId }>
     (task) =>
       task.id === decoded ||
       task.id === `scheduled-task:${decoded}` ||
-      trailingIdMatches(decoded, task.id),
+      trailingIdMatches(address, task.id),
   );
   return matches.length <= 1
     ? Effect.succeed(matches[0])
@@ -136,30 +132,49 @@ export const resolveThreadAddresses = Effect.fn("mcp.resolveThreadAddresses")(fu
   for (const [key, value] of Object.entries(params)) {
     if (!THREAD_ID_PARAMETERS.has(key) || typeof value !== "string") continue;
     const link = readThreadAddressLink(value);
-    const address = link?.threadId ?? value;
+    if (link !== undefined) {
+      if (link.environmentId !== null) {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        if (scope.environmentId !== link.environmentId) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message:
+              "This tool takes a thread on the current environment. Run the tool in the link's environment.",
+          });
+        }
+      }
+      resolved = { ...(resolved ?? params), [key]: link.threadId };
+      continue;
+    }
+
+    const address = value;
+    const restoredId = prefixlessDelegatedThreadId(address);
     const decoded = decodeFully(address);
     const isTaskHandle =
       decoded.startsWith(delegatedTaskNodePrefix) || decoded.startsWith(delegatedTaskItemPrefix);
     const alternates = isTaskHandle ? [] : delegatedTaskAddresses(address, "thread");
     const prefix = shortThreadIdPrefix(address);
-    const hasLabel = prefix !== null && prefix !== decoded.trim().toLowerCase();
+    const uuid = UUID.test(address) ? address.toLowerCase() : null;
+    const search = prefix ?? uuid;
     const hasAlternate = decoded !== address || alternates.some((id) => id !== address);
-    if (prefix === null && !hasAlternate && link === undefined && !isTaskHandle) continue;
+    if (search === null && restoredId === undefined && !hasAlternate && !isTaskHandle) continue;
     // Toolkits that never read threads do not provide the service; their ids stay as given.
     const threads = yield* Effect.serviceOption(ThreadManagement.ThreadManagementService);
     if (Option.isNone(threads)) return params;
-    if (link?.environmentId != null) {
-      const scope = yield* McpInvocationContext.McpInvocationContext;
-      if (scope.environmentId !== link.environmentId) {
+    if (restoredId !== undefined) {
+      const identity = yield* threads.value
+        .findThreadIdentity(restoredId)
+        .pipe(Effect.mapError(unavailable));
+      if (identity === null) {
         return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message:
-            "This tool takes a thread on the current environment. Run the tool in the link's environment.",
+          code: "thread_not_found",
+          message: `The delegated thread was not found. Check the full ID \`${restoredId}\`.`,
         });
       }
+      resolved = { ...(resolved ?? params), [key]: restoredId };
+      continue;
     }
-    // The suffix scan uses colon-delimited segments. Check literal label-shaped IDs by key.
-    if (link !== undefined || hasAlternate || isTaskHandle || hasLabel) {
+    if (hasAlternate || isTaskHandle) {
       const identity = yield* threads.value
         .findThreadIdentity(ThreadId.make(address))
         .pipe(Effect.mapError(unavailable));
@@ -213,18 +228,15 @@ export const resolveThreadAddresses = Effect.fn("mcp.resolveThreadAddresses")(fu
             "This spelling matches more than one thread. Find its exact id with t3_thread_list or t3_thread_search.",
         });
       }
-      if (matches.length === 1 || prefix === null) {
-        resolved = { ...(resolved ?? params), [key]: matches[0] ?? address };
-        continue;
-      }
+      if (matches[0] !== undefined) resolved = { ...(resolved ?? params), [key]: matches[0] };
+      continue;
     }
-    if (prefix === null) continue;
+    if (search === null) continue;
     // Uniqueness is checked at lookup. Dispatch uses the selected exact ID even if a new prefix match appears.
-    const nativeOwner = UUID.test(prefix)
-      ? (yield* McpInvocationContext.McpInvocationContext).thread
-      : undefined;
+    const nativeOwner =
+      uuid === null ? undefined : (yield* McpInvocationContext.McpInvocationContext).thread;
     const contained = yield* threads.value
-      .findThreadIdsContaining(prefix, nativeOwner)
+      .findThreadIdsContaining(search, nativeOwner)
       .pipe(Effect.mapError(unavailable));
     // A thread's own id, even a deleted one's, keeps its meaning: the tool answers for it.
     // Ids compare byte for byte, as every lookup does; another spelling resolves below.
@@ -234,7 +246,9 @@ export const resolveThreadAddresses = Effect.fn("mcp.resolveThreadAddresses")(fu
         (row) =>
           !row.nativeMatch &&
           !row.deleted &&
-          trailingThreadIdToken(row.threadId).startsWith(prefix),
+          (prefix === null
+            ? row.threadId.toLowerCase() === uuid
+            : trailingThreadIdToken(row.threadId).startsWith(prefix)),
       )
       .map((row) => row.threadId);
     if (matches.length > 1) {
@@ -245,7 +259,7 @@ export const resolveThreadAddresses = Effect.fn("mcp.resolveThreadAddresses")(fu
       const more = matches.length > CANDIDATE_LIMIT ? "\n- (more not listed)" : "";
       return yield* new OrchestratorMcpFailure({
         code: "invalid_request",
-        message: `\`${value}\` is the short id of more than one thread. Pass a longer prefix or one of these full ids:\n${listed.join("\n")}${more}`,
+        message: `\`${value}\` matches more than one thread. Pass one of these full IDs:\n${listed.join("\n")}${more}`,
       });
     }
     const selected = matches[0] ?? contained.find((row) => row.nativeMatch)?.threadId;

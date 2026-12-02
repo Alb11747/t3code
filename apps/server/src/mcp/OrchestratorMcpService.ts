@@ -163,6 +163,7 @@ import { assertTargetWithinLimits, isLiveCallerShell, threadNotFound } from "./t
 import {
   delegatedTaskAddresses,
   findScheduledTask,
+  prefixlessDelegatedThreadId,
   readThreadAddressLink,
   trailingIdMatches,
 } from "./mcpAddresses.ts";
@@ -2280,23 +2281,29 @@ const make = Effect.gen(function* () {
     const link = readThreadAddressLink(taskId);
     const address = link?.threadId ?? taskId;
     const localAddress = link?.environmentId == null || link.environmentId === scope.environmentId;
-    const canonical = delegatedTaskAddresses(address, "node");
-    const childAddresses = new Set([address, ...delegatedTaskAddresses(address, "thread")]);
+    const restoredId = link === undefined ? prefixlessDelegatedThreadId(address) : undefined;
+    const allowFallback = link === undefined && restoredId === undefined;
+    const nodeAddresses = allowFallback ? delegatedTaskAddresses(address, "node") : [];
+    const childAddresses = new Set([
+      restoredId ?? address,
+      ...(allowFallback ? delegatedTaskAddresses(address, "thread") : []),
+    ]);
+    const matchesChild = (id: ThreadId) =>
+      childAddresses.has(id) || (allowFallback && trailingIdMatches(address, id));
     const { subagents } = yield* loadThreadRecords(scope.thread.threadId, ["subagents"]);
     const matches = subagents.filter((task) => {
       if (!isOwned(task)) return false;
-      if (localAddress && (canonical.includes(task.id) || trailingIdMatches(address, task.id)))
-        return true;
       if (
         localAddress &&
-        task.childThreadId !== null &&
-        (childAddresses.has(task.childThreadId) || trailingIdMatches(address, task.childThreadId))
+        allowFallback &&
+        (nodeAddresses.includes(task.id) || trailingIdMatches(address, task.id))
       )
+        return true;
+      if (localAddress && task.childThreadId !== null && matchesChild(task.childThreadId))
         return true;
       return (
         task.remoteChild !== undefined &&
-        (childAddresses.has(task.remoteChild.threadId) ||
-          trailingIdMatches(address, task.remoteChild.threadId)) &&
+        matchesChild(task.remoteChild.threadId) &&
         (link?.environmentId == null || task.remoteChild.environmentId === link.environmentId)
       );
     });
