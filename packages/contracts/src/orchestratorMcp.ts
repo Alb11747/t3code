@@ -1017,7 +1017,7 @@ const OrchestratorMcpScheduledTaskScript = Schema.optional(
 const OrchestratorMcpScheduledDelivery = Schema.optional(
   Schema.Literals(["auto", "queue"]).annotate({
     description:
-      'In bound tasks, "auto" may steer into a live turn or share a queued turn. "queue" gives each prompt its own turn. New bound tasks default to "auto". Edits preserve the stored choice and older tasks without a choice use "queue".',
+      'In bound tasks, "auto" may steer into a live turn or share a queued turn. "queue" gives each prompt its own turn. New bound tasks default to "auto". Edits preserve the stored choice and older tasks without a choice use "queue". Auto shows "running" and blocks refiring while waiting up to 24h for the receiving run to end.',
   }),
 );
 
