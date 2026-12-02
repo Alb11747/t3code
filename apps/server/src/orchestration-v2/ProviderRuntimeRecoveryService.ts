@@ -716,7 +716,9 @@ export const make = Effect.gen(function* () {
         });
       }
       const reportIds = runs
-        .flatMap((run) => [run.userMessageId, ...(run.queuedReportMessageIds ?? [])])
+        // EventSink settles prepared batches against the receiving turn's acceptance evidence.
+        .filter((run) => !run.queuedReportMessageIds?.length)
+        .map((run) => run.userMessageId)
         .filter((id) => id.startsWith(REPORT_TO_NOTICE_MESSAGE_PREFIX));
       if (reportIds.length > 0) {
         const reports = yield* projections.getMessagesById(projection.thread.id, reportIds).pipe(

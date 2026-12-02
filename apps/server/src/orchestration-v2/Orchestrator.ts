@@ -18414,9 +18414,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       OrchestrationV2Subagent["id"],
       OrchestrationV2Subagent["completionDelivery"]
     >();
+    const batchedDelivery = (deliveryRun.queuedReportMessageIds?.length ?? 0) > 0;
     const deliveryUncertain =
-      deliveryRun.userMessageId !== messageId &&
-      !(yield* receivingTurnAccepted(projectionStore, deliveryRun));
+      batchedDelivery && !(yield* receivingTurnAccepted(projectionStore, deliveryRun));
+    const deliveryState = deliveryUncertain
+      ? "disposed"
+      : !batchedDelivery && deliveryRun.status === "cancelled"
+        ? "pending"
+        : "delivered";
     const failureEvents = [];
     for (const task of projection.subagents) {
       if (
@@ -18428,11 +18433,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         continue;
       }
       nextTaskStates.set(task.id, {
-        state: deliveryUncertain
-          ? "disposed"
-          : deliveryRun.status === "cancelled"
-            ? "pending"
-            : "delivered",
+        state: deliveryState,
         observedByRunId: null,
       });
       if (deliveryUncertain) {

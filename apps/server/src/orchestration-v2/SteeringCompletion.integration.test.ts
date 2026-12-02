@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { AcpRequestError } from "effect-acp/errors";
 import {
   type ChatAttachment,
   type ModelSelection,
@@ -51,6 +52,7 @@ import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import { makeClaudeBoundaryReceiptRecovery } from "./ClaudeBoundaryReceipts.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import { groupAgentReportOffers } from "./AgentMessageBatch.ts";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
@@ -637,6 +639,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     beforeFirstTurnStarts = () => Effect.void,
     beforePrompt = () => Effect.void,
     rejectPrompt = () => false,
+    replacementNativeThreadId,
   }: {
     canRestart?: boolean;
     canSteer?: boolean;
@@ -660,8 +663,11 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
       Orchestrator.OrchestratorV2Error,
       Orchestrator.OrchestratorV2 | ServerSettings.ServerSettingsService
     >;
-    beforePrompt?: (turn: ProviderAdapter.ProviderAdapterV2TurnInput) => Effect.Effect<void>;
+    beforePrompt?: (
+      turn: ProviderAdapter.ProviderAdapterV2TurnInput,
+    ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error>;
     rejectPrompt?: (turn: ProviderAdapter.ProviderAdapterV2TurnInput) => boolean;
+    replacementNativeThreadId?: string;
   } = {},
 ) {
   const driver =
@@ -764,7 +770,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
             lastError: null,
           },
           events: Stream.fromQueue(events),
-          ensureThread: ({ threadId }) =>
+          ensureThread: ({ threadId, forceNewNativeThread }) =>
             Effect.succeed({
               id: ProviderThreadId.make(`provider-thread:${threadId}`),
               driver,
@@ -772,7 +778,11 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
               providerSessionId: input.providerSessionId,
               appThreadId: threadId,
               ownerNodeId: null,
-              nativeThreadRef: { driver, nativeId: "native-thread", strength: "strong" },
+              nativeThreadRef: {
+                driver,
+                nativeId: (forceNewNativeThread && replacementNativeThreadId) || "native-thread",
+                strength: "strong",
+              },
               nativeConversationHeadRef: null,
               status: "idle",
               firstRunOrdinal: null,
@@ -2940,9 +2950,10 @@ const startCompletionWake = Effect.fn("startCompletionWake")(function* (
       result: `${taskId} finished`,
       stoppedThere: "ran-out",
     });
-  if (batchLead !== undefined) {
-    yield* queueReportingNotice(threadId, batchLead, "A reporting thread finished.");
-  }
+  const batchReporterId =
+    batchLead === undefined
+      ? undefined
+      : yield* queueReportingNotice(threadId, batchLead, "A reporting thread finished.");
   yield* completeTask(firstTaskId);
   const firstDelivery = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
     (run) => run.id === origin.runId,
@@ -3020,6 +3031,7 @@ const startCompletionWake = Effect.fn("startCompletionWake")(function* (
     finishTurn,
     completeTask,
     firstDelivery,
+    batchReporterId,
   };
 });
 
@@ -3087,7 +3099,7 @@ const restartCompletionWake = Effect.fn("restartCompletionWake")(function* (
   };
 });
 
-it.effect.each(["live", "restart", "rejected"] as const)(
+it.effect.each(["live", "restart", "accepted before restart", "rejected"] as const)(
   "settles a delegated completion that joined a report turn (%s)",
   (path) =>
     Effect.gen(function* () {
@@ -3110,6 +3122,7 @@ it.effect.each(["live", "restart", "rejected"] as const)(
           finishTurn,
           completeTask,
           firstDelivery,
+          batchReporterId,
         } = yield* startCompletionWake(
           harness,
           true,
@@ -3138,6 +3151,37 @@ it.effect.each(["live", "restart", "rejected"] as const)(
                 item.message?.includes("could confirm the delegated result was delivered"),
             ),
           );
+          return;
+        }
+        if (path === "accepted before restart") {
+          const recovery = yield* ProviderRuntimeRecovery.make.pipe(
+            Effect.provide(IdAllocator.layer),
+          );
+          yield* recovery.reconcile("startup");
+          yield* engine.recoverDelegatedTasks;
+          yield* engine.resumeQueuedRuns;
+          yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+
+          const settled = yield* engine.getThreadProjection(threadId);
+          assert.equal(settled.runs.find((run) => run.id === receiving.id)?.status, "cancelled");
+          assert.equal(
+            settled.subagents.find((task) => task.id === firstTaskId)?.completionDelivery?.state,
+            "delivered",
+          );
+          assert.lengthOf(
+            settled.messages.filter((message) =>
+              message.delegatedCompletion?.taskIds.includes(firstTaskId),
+            ),
+            1,
+          );
+          assert.isNull(
+            settled.runs.find((run) => run.id === origin.runId)?.delegatedCompletion?.delivery,
+          );
+          for (const projection of [settled, yield* engine.getThreadProjection(batchReporterId!)]) {
+            assert.isFalse(
+              projection.turnItems.some((item) => item.title === "Report delivery issue"),
+            );
+          }
           return;
         }
         yield* completeTask(siblingTaskId);
@@ -5080,116 +5124,153 @@ it.effect("an agent update joins the running turn at its next tool boundary, onc
   ),
 );
 
-it.effect.each(["accepted", "rejected", "rejected with an unprefixed message id"] as const)(
-  "batches only agent notices for a text-only provider (%s)",
-  (path) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const textDriver = ProviderDriverKind.make("opencode");
-        const { events, started, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
-          "text-only-message-batch",
-          {
-            providerDriver: textDriver,
-            rejectPrompt: (turn) => path !== "accepted" && turn.runOrdinal === 2,
-          },
+it.effect.each([
+  "accepted",
+  "rejected",
+  "rejected with an unprefixed message id",
+  "recovered ACP session",
+] as const)("batches only agent notices for a text-only provider (%s)", (path) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const recovering = path === "recovered ACP session";
+      const accepted = path === "accepted" || recovering;
+      const textDriver = ProviderDriverKind.make(recovering ? "acpRegistry" : "opencode");
+      const attempts: ProviderAdapter.ProviderAdapterV2TurnInput[] = [];
+      const { events, started, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
+        "text-only-message-batch",
+        {
+          providerDriver: textDriver,
+          rejectPrompt: (turn) => !accepted && turn.runOrdinal === 2,
+          ...(recovering
+            ? {
+                replacementNativeThreadId: "recovered-native-thread",
+                beforePrompt: (turn: ProviderAdapter.ProviderAdapterV2TurnInput) =>
+                  Effect.gen(function* () {
+                    if (turn.runOrdinal !== 2) return;
+                    attempts.push(turn);
+                    if (attempts.length !== 1) return;
+                    return yield* new ProviderAdapter.ProviderAdapterTurnStartError({
+                      driver: textDriver,
+                      threadId: turn.threadId,
+                      providerThreadId: turn.providerThread.id,
+                      runId: turn.runId,
+                      refusedBeforePrompt: true,
+                      cause: new AcpRequestError({
+                        code: -32602,
+                        errorMessage: "The ACP session is gone",
+                        method: "session/load",
+                      }),
+                    });
+                  }),
+              }
+            : {}),
+        },
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = yield* startFirstTurn;
+        const first = started[0]!;
+        const owner = (yield* orchestrator.getThreadProjection(threadId)).thread;
+        assert.equal(owner.runtimeMode, "full-access");
+        const leadMessageId = MessageId.make("message:report-to:fixture:lead");
+        const memberMessageId = MessageId.make(
+          path === "rejected with an unprefixed message id"
+            ? "message:fixture:member"
+            : "message:report-to:fixture:member",
         );
-        yield* Effect.gen(function* () {
-          const orchestrator = yield* Orchestrator.OrchestratorV2;
-          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-          const threadId = yield* startFirstTurn;
-          const first = started[0]!;
-          const owner = (yield* orchestrator.getThreadProjection(threadId)).thread;
-          assert.equal(owner.runtimeMode, "full-access");
-          const leadMessageId = MessageId.make("message:report-to:fixture:lead");
-          const memberMessageId = MessageId.make(
-            path === "rejected with an unprefixed message id"
-              ? "message:fixture:member"
-              : "message:report-to:fixture:member",
-          );
-          yield* queueReportingNotice(threadId, leadMessageId, "Lead report");
-          const memberReporter = yield* queueReportingNotice(
-            threadId,
-            memberMessageId,
-            "Agent follow-up",
-          );
-          const withdrawnId = yield* queueReportingNotice(
-            threadId,
-            MessageId.make("message:report-to:fixture:withdrawn"),
-            "Withdrawn report",
-          );
-          const humanMessageId = MessageId.make("human-follow-up");
-          yield* orchestrator.dispatch({
-            type: "message.dispatch",
-            commandId: CommandId.make("human-follow-up"),
-            threadId,
-            messageId: humanMessageId,
-            text: "Human follow-up",
-            attachments: [],
-            dispatchMode: { type: "queue_after_active" },
-            createdBy: "user",
-            creationSource: "web",
-          });
-          yield* orchestrator.dispatch({
-            type: "thread.metadata.update",
-            commandId: CommandId.make("withdraw-report-to"),
-            threadId: withdrawnId,
-            reportTo: null,
-          });
-          const completed = yield* orchestrator.streamDomainEvents.pipe(
-            Stream.filter(
-              (event) =>
-                event.type === "run.updated" &&
-                event.payload.id === first.runId &&
-                event.payload.status === "completed",
-            ),
-            Stream.take(1),
-            Stream.runDrain,
-            Effect.forkScoped,
-          );
-          const turn = (yield* orchestrator.getThreadProjection(threadId)).providerTurns[0]!;
-          yield* Queue.offer(events, {
-            type: "provider_turn.updated",
-            driver: textDriver,
-            providerTurn: { ...turn, status: "completed", completedAt: yield* DateTime.now },
-          });
-          yield* Queue.offer(events, {
-            type: "turn.terminal",
-            driver: textDriver,
-            providerThreadId: turn.providerThreadId,
-            providerTurnId: turn.id,
-            runOrdinal: first.runOrdinal,
-            status: "completed",
-            failure: null,
-            threadDisposition: "reusable",
-          });
-          yield* Fiber.join(completed);
-          yield* worker.drain();
-          yield* orchestrator.resumeQueuedRuns;
-          yield* worker.drain();
+        yield* queueReportingNotice(threadId, leadMessageId, "Lead report");
+        const memberReporter = yield* queueReportingNotice(
+          threadId,
+          memberMessageId,
+          "Agent follow-up",
+        );
+        const withdrawnId = yield* queueReportingNotice(
+          threadId,
+          MessageId.make("message:report-to:fixture:withdrawn"),
+          "Withdrawn report",
+        );
+        const humanMessageId = MessageId.make("human-follow-up");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("human-follow-up"),
+          threadId,
+          messageId: humanMessageId,
+          text: "Human follow-up",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("withdraw-report-to"),
+          threadId: withdrawnId,
+          reportTo: null,
+        });
+        const completed = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "run.updated" &&
+              event.payload.id === first.runId &&
+              event.payload.status === "completed",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+        const turn = (yield* orchestrator.getThreadProjection(threadId)).providerTurns[0]!;
+        yield* Queue.offer(events, {
+          type: "provider_turn.updated",
+          driver: textDriver,
+          providerTurn: { ...turn, status: "completed", completedAt: yield* DateTime.now },
+        });
+        yield* Queue.offer(events, {
+          type: "turn.terminal",
+          driver: textDriver,
+          providerThreadId: turn.providerThreadId,
+          providerTurnId: turn.id,
+          runOrdinal: first.runOrdinal,
+          status: "completed",
+          failure: null,
+          threadDisposition: "reusable",
+        });
+        yield* Fiber.join(completed);
+        yield* worker.drain();
+        yield* orchestrator.resumeQueuedRuns;
+        yield* worker.drain();
 
-          assert.lengthOf(started, 2);
-          assert.include(started[1]!.message.text, "Lead report");
-          assert.notInclude(started[1]!.message.text, "Human follow-up");
-          assert.include(started[1]!.message.text, "Agent follow-up");
-          assert.notInclude(started[1]!.message.text, "Withdrawn report");
-          const { turnItems } = yield* orchestrator.getThreadProjection(withdrawnId);
-          assert.isTrue(turnItems.some((item) => item.title === "Report delivery issue"));
-          const ownerProjection = yield* orchestrator.getThreadProjection(threadId);
-          assert.equal(
-            ownerProjection.runs.find((run) => run.userMessageId === humanMessageId)?.status,
-            "queued",
+        assert.lengthOf(started, 2);
+        if (recovering) {
+          assert.deepEqual(
+            attempts.map((turn) => turn.providerThread.nativeThreadRef?.nativeId),
+            ["native-thread", "recovered-native-thread"],
           );
-          const receiving = ownerProjection.runs.find((run) => run.id === started[1]!.runId)!;
-          assert.deepEqual(receiving.queuedReportMessageIds, [memberMessageId]);
-          assert.equal(receiving.status, path === "accepted" ? "running" : "failed");
-          const reporter = yield* orchestrator.getThreadProjection(memberReporter);
-          assert.lengthOf(
-            reporter.turnItems.filter((item) => item.title === "Report delivery issue"),
-            path === "accepted" ? 0 : 1,
-          );
-        }).pipe(Effect.provide(layer));
-      }),
-    ),
+          assert.include(attempts[0]!.message.text, "Lead report");
+          assert.include(attempts[0]!.message.text, "Agent follow-up");
+        }
+        assert.include(started[1]!.message.text, "Lead report");
+        assert.notInclude(started[1]!.message.text, "Human follow-up");
+        assert.include(started[1]!.message.text, "Agent follow-up");
+        assert.notInclude(started[1]!.message.text, "Withdrawn report");
+        const { turnItems } = yield* orchestrator.getThreadProjection(withdrawnId);
+        assert.isTrue(turnItems.some((item) => item.title === "Report delivery issue"));
+        const ownerProjection = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(
+          ownerProjection.runs.find((run) => run.userMessageId === humanMessageId)?.status,
+          "queued",
+        );
+        const receiving = ownerProjection.runs.find((run) => run.id === started[1]!.runId)!;
+        assert.deepEqual(receiving.queuedReportMessageIds, [memberMessageId]);
+        assert.equal(receiving.status, accepted ? "running" : "failed");
+        const reporter = yield* orchestrator.getThreadProjection(memberReporter);
+        assert.lengthOf(
+          reporter.turnItems.filter((item) => item.title === "Report delivery issue"),
+          accepted ? 0 : 1,
+        );
+      }).pipe(Effect.provide(layer));
+    }),
+  ),
 );
 
 it.effect.each(["delivered", "stopped"] as const)(
