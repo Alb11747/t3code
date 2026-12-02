@@ -20,6 +20,7 @@ import {
   NodeId,
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   type OrchestratorMcpCapabilitiesResult,
+  type OrchestratorMcpCreateThreadsResult,
   type OrchestratorMcpListScheduledTasksInput,
   type Project,
   OrchestratorMcpTarget,
@@ -41,6 +42,7 @@ import {
 } from "@t3tools/contracts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import { formatThreadLink, hostedThreadLink } from "@t3tools/shared/threadLinks";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -105,6 +107,41 @@ const layerOrchestratorService = OrchestratorMcpService.layer.pipe(
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
   Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
 );
+
+const createWithStoppedWorker = <E, R>(
+  create: Effect.Effect<OrchestratorMcpCreateThreadsResult, E, R>,
+  expectedStarts: number,
+) =>
+  Effect.gen(function* () {
+    const clock = yield* Clock.Clock;
+    const startWait = Duration.seconds(15);
+    const timers = yield* Queue.unbounded<void>();
+    const advance = Queue.takeN(timers, expectedStarts).pipe(
+      Effect.andThen(TestClock.adjust(startWait)),
+    );
+    const result = yield* Effect.gen(function* () {
+      yield* Effect.forkScoped(advance);
+      return yield* create.pipe(
+        Effect.provideService(Clock.Clock, {
+          ...clock,
+          sleep: (duration) =>
+            !Duration.equals(duration, startWait)
+              ? clock.sleep(duration)
+              : Effect.gen(function* () {
+                  // Advance only after the stopped worker's startup timer is registered.
+                  const sleeper = yield* Effect.forkChild(clock.sleep(duration), {
+                    startImmediately: true,
+                  });
+                  yield* Queue.offer(timers, undefined);
+                  yield* Fiber.join(sleeper);
+                }),
+        }),
+      );
+    }).pipe(Effect.scoped);
+    assert.lengthOf(result.threads, expectedStarts);
+    for (const thread of result.threads) assert.equal(thread.startOutcome?.state, "still-starting");
+    return result;
+  });
 
 describe("OrchestratorMcpService", () => {
   it.effect("retries terminal acknowledgement with a fresh command id", () =>
@@ -4533,7 +4570,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           ],
           clientRequestId: "create-account",
         };
-        const first = yield* service.createThreads(scope, request);
+        const first = yield* createWithStoppedWorker(service.createThreads(scope, request), 2);
         const [chosen, automatic] = yield* Effect.forEach(first.threads, (thread) =>
           orchestrator.getThreadProjection(thread.threadId),
         );
@@ -4543,7 +4580,10 @@ describe("OrchestratorMcpService provider resolution", () => {
         assert.equal(hub.resolved, 1);
 
         hub.renamed = true;
-        assert.deepEqual(yield* service.createThreads(scope, request), first);
+        assert.deepEqual(
+          yield* createWithStoppedWorker(service.createThreads(scope, request), 2),
+          first,
+        );
         assert.equal(hub.resolved, 1);
         // A new batch still resolves first, and creates nothing when its account is gone.
         const refused = yield* service
@@ -4675,7 +4715,10 @@ describe("OrchestratorMcpService provider resolution", () => {
             ...request,
             threads: [{ ...request.threads[0]!, prompt: "Start work." }],
           };
-          const started = yield* service.createThreads(scope, withPrompt);
+          const started = yield* createWithStoppedWorker(
+            service.createThreads(scope, withPrompt),
+            1,
+          );
           assert.equal(started.threads[0]?.threadId, child.threadId);
           const before = yield* orchestrator.getThreadProjection(child.threadId);
           assert.equal(before.thread.projectId, projectId);
@@ -4702,10 +4745,13 @@ describe("OrchestratorMcpService provider resolution", () => {
           assert.equal(rejected.code, "runtime_mode_escalation_denied");
           assert.equal((yield* orchestrator.getThreadProjection(raisedId)).runs.length, 0);
 
-          const emojiAtLimit = yield* service.createThreads(scope, {
-            threads: [{ ...request.threads[0]!, prompt: `${"a".repeat(76)}😀 and more work.` }],
-            clientRequestId: "emoji-title",
-          });
+          const emojiAtLimit = yield* createWithStoppedWorker(
+            service.createThreads(scope, {
+              threads: [{ ...request.threads[0]!, prompt: `${"a".repeat(76)}😀 and more work.` }],
+              clientRequestId: "emoji-title",
+            }),
+            1,
+          );
           const titled = yield* orchestrator.getThreadProjection(emojiAtLimit.threads[0]!.threadId);
           assert.equal(titled.thread.title, `${"a".repeat(76)}...`);
           // One commit holds a prompted thread and its run, so no client sees it idle between.
@@ -4748,16 +4794,19 @@ describe("OrchestratorMcpService provider resolution", () => {
               expected: "Auth review",
             },
           ].entries()) {
-            const created = yield* service.createThreads(scope, {
-              threads: [
-                {
-                  ...request.threads[0]!,
-                  ...(titleCase.title === undefined ? {} : { title: titleCase.title }),
-                  prompt: titleCase.prompt,
-                },
-              ],
-              clientRequestId: `first-line-title-${index}`,
-            });
+            const created = yield* createWithStoppedWorker(
+              service.createThreads(scope, {
+                threads: [
+                  {
+                    ...request.threads[0]!,
+                    ...(titleCase.title === undefined ? {} : { title: titleCase.title }),
+                    prompt: titleCase.prompt,
+                  },
+                ],
+                clientRequestId: `first-line-title-${index}`,
+              }),
+              1,
+            );
             const projection = yield* orchestrator.getThreadProjection(
               created.threads[0]!.threadId,
             );
@@ -4774,7 +4823,10 @@ describe("OrchestratorMcpService provider resolution", () => {
               },
             },
           });
-          assert.deepEqual(yield* service.createThreads(scope, withPrompt), started);
+          assert.deepEqual(
+            yield* createWithStoppedWorker(service.createThreads(scope, withPrompt), 1),
+            started,
+          );
           const after = yield* orchestrator.getThreadProjection(child.threadId);
           assert.deepEqual(after.thread.modelSelection, selection);
           assert.deepEqual(after.runs, before.runs);
@@ -6999,6 +7051,7 @@ describe("OrchestratorMcpService thread lookup", () => {
             Effect.succeed(shells.find((shell) => shell.id === id) ?? null),
           getThreadRecords: projection,
           getProjectThreadRecords: ({ threadId }) => projection(threadId),
+          getReportingThreads: () => Effect.succeed([]),
           getRunCount: () => Effect.succeed(0),
           getTimelinePage: () =>
             Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),

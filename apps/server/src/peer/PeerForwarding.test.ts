@@ -113,6 +113,7 @@ const boxThreads = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) => {
     getThreadShell: shellOf,
     getProjectThreadRecords: (input) => projectionOf(input.threadId),
     getThreadRecords: (threadId) => projectionOf(threadId),
+    getReportingThreads: () => Effect.succeed([]),
     getRunCount: () => Effect.succeed(1),
     getTimelinePage: (_threadId, options) =>
       Ref.update(seen, (current) => ({ ...current, reads: [...current.reads, options] })).pipe(

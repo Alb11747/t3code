@@ -583,6 +583,8 @@ const boxToolkitLayer = (
       )) as never,
     getThreadRecords: ((...args: Parameters<Threads["getThreadRecords"]>) =>
       there(mocked.getThreadRecords(args[0]), (real) => real.getThreadRecords(...args))) as never,
+    getReportingThreads: (threadId) =>
+      there(Effect.succeed([]), (real) => real.getReportingThreads(threadId)),
     getRunCount: (threadId) =>
       there(mocked.getRunCount(threadId), (real) => real.getRunCount(threadId)),
     waitForThread: (input) =>

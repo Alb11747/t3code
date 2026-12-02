@@ -222,6 +222,7 @@ it("readThread preserves caller access errors and prefers activity-run status ov
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getReportingThreads: () => Effect.succeed([]),
           getTimelinePage: (_, input) => {
             const matches = rows.filter((row) =>
               input.itemId === undefined
@@ -477,6 +478,7 @@ it("readThread pages cut-off text without splitting an emoji across pages", asyn
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getReportingThreads: () => Effect.succeed([]),
           getTimelinePage: (_threadId, options) => {
             const remaining = rows.filter(
               (candidate) =>
@@ -650,6 +652,7 @@ it("readThread includes completed user input answers in activity text", async ()
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getReportingThreads: () => Effect.succeed([]),
           getTimelinePage: (_threadId, options) => {
             const filtered = rows.filter(
               (row) =>
@@ -822,6 +825,7 @@ it("readThread does not attribute the /compact T3 Code sends before a stale send
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getReportingThreads: () => Effect.succeed([]),
           getTimelinePage: () =>
             Effect.succeed({
               items: rows as unknown as OrchestrationV2ThreadProjection["visibleTurnItems"],
@@ -903,6 +907,7 @@ it("readThread returns the newest items that fit the response budget", async () 
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getReportingThreads: () => Effect.succeed([]),
           getTimelinePage: (_threadId, options) => {
             pageOptions.push(options);
             return Effect.succeed({
@@ -1031,6 +1036,7 @@ it("readThread keeps an activity page within an MCP client's output limit and pa
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getReportingThreads: () => Effect.succeed([]),
           getTimelinePage: (_threadId, options) => {
             const after =
               options.itemId === undefined
@@ -1310,6 +1316,7 @@ it("readThread and sendToThread reach threads in other projects", async () => {
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getReportingThreads: () => Effect.succeed([]),
           getThreadRecords: (threadId) => {
             if (threadId === parentThreadId) return Effect.succeed(parentProjection);
             if (threadId === foreignThreadId) return Effect.succeed(foreignProjection(threadId));
