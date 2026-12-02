@@ -376,7 +376,14 @@ export const layer = Layer.effectDiscard(
                   // The offer cancelled an obsolete notice; it holds no place for later steers.
                   const { runs: rejected } = yield* threads
                     .getThreadRecords(input.threadId, ["runs"], { runIds: [run.id] })
-                    .pipe(Effect.orElseSucceed(() => ({ runs: [] })));
+                    .pipe(
+                      Effect.catch((readCause) =>
+                        Effect.logWarning(
+                          "orchestration-v2.provider-continuation.rejected-offer-read-failed",
+                          { threadId: input.threadId, offerId, cause: readCause },
+                        ).pipe(Effect.as({ runs: [] })),
+                      ),
+                    );
                   if (rejected.some((row) => row.status === "cancelled")) {
                     const index = unhanded.findIndex((ref) => ref.id === offerId);
                     if (index !== -1) unhanded.splice(index, 1);
