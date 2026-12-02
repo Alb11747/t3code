@@ -2281,6 +2281,7 @@ const make = Effect.gen(function* () {
     const address = link?.threadId ?? taskId;
     const localAddress = link?.environmentId == null || link.environmentId === scope.environmentId;
     const canonical = delegatedTaskAddresses(address, "node");
+    const childAddresses = new Set([address, ...delegatedTaskAddresses(address, "thread")]);
     const { subagents } = yield* loadThreadRecords(scope.thread.threadId, ["subagents"]);
     const matches = subagents.filter((task) => {
       if (!isOwned(task)) return false;
@@ -2289,12 +2290,12 @@ const make = Effect.gen(function* () {
       if (
         localAddress &&
         task.childThreadId !== null &&
-        (task.childThreadId === address || trailingIdMatches(address, task.childThreadId))
+        (childAddresses.has(task.childThreadId) || trailingIdMatches(address, task.childThreadId))
       )
         return true;
       return (
         task.remoteChild !== undefined &&
-        (task.remoteChild.threadId === address ||
+        (childAddresses.has(task.remoteChild.threadId) ||
           trailingIdMatches(address, task.remoteChild.threadId)) &&
         (link?.environmentId == null || task.remoteChild.environmentId === link.environmentId)
       );
@@ -3371,11 +3372,9 @@ const make = Effect.gen(function* () {
         const match =
           input.scheduledTaskId === undefined
             ? undefined
-            : yield* findScheduledTask(tasks, input.scheduledTaskId);
+            : yield* findScheduledTask(inProject, input.scheduledTaskId);
         const selected =
-          input.scheduledTaskId === undefined
-            ? inProject
-            : inProject.filter((task) => task.id === match?.id);
+          input.scheduledTaskId === undefined ? inProject : match === undefined ? [] : [match];
         return { tasks: selected.map((task) => scheduledTaskSummary(task, false)) };
       },
     ),

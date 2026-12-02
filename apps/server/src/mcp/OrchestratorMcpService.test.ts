@@ -532,8 +532,10 @@ describe("OrchestratorMcpService", () => {
   it.effect("takes a silent run's report only from the same task's earlier runs", () =>
     Effect.gen(function* () {
       const parentThreadId = ThreadId.make("thread:mcp-report-parent");
-      const childThreadId = ThreadId.make("thread:mcp-report-child");
-      const taskA = NodeId.make("node:mcp-report-task-a");
+      const childThreadId = ThreadId.make(
+        "thread:delegated-task:command%3Amcp%3Amcp-report-parent%3Adelegate-task%3Amcp-report-child",
+      );
+      const taskA = NodeId.make(childThreadId.replace(/^thread:/, "node:"));
       const taskB = NodeId.make("node:mcp-report-task-b");
       const silent = "Child task completed without an assistant result.";
       const parentProjection = {
@@ -616,6 +618,15 @@ describe("OrchestratorMcpService", () => {
 
       yield* Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        for (const address of [childThreadId, decodeURIComponent(childThreadId)]) {
+          const taskId = NodeId.make(address);
+          const readError = yield* service.taskStatus(scope, taskId).pipe(Effect.flip);
+          const cancelError = yield* service.cancelTask(scope, { taskId }).pipe(Effect.flip);
+          for (const error of [readError, cancelError]) {
+            assert.equal(error.code, "invalid_request");
+            assert.include(error.message, "Pass the exact taskId");
+          }
+        }
         // Task A reported, then a run queued behind the report ended without text.
         reports = [[1, "REPORT-A"]];
         const reported = yield* service.taskStatus(scope, taskA);
@@ -5265,9 +5276,9 @@ describe("OrchestratorMcpService provider resolution", () => {
       Effect.gen(function* () {
         const upserted = yield* Ref.make(0);
         const first = task({});
-        const second = task({ id: ScheduledTaskId.make("scheduled-task:second") });
+        const second = task({ id: ScheduledTaskId.make("scheduled-task:abcdef12a") });
         const elsewhere = task({
-          id: ScheduledTaskId.make("scheduled-task:elsewhere"),
+          id: ScheduledTaskId.make("scheduled-task:abcdef12b"),
           projectId: ProjectId.make("project:elsewhere"),
         });
         const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
@@ -5278,10 +5289,16 @@ describe("OrchestratorMcpService provider resolution", () => {
             .listScheduledTasks(supervisedClient, input)
             .pipe(Effect.map(({ tasks }) => tasks.map((summary) => summary.scheduledTaskId)));
         assert.deepEqual(yield* ids({ scheduledTaskId: second.id }), [second.id]);
-        assert.deepEqual(yield* ids({ scheduledTaskId: ScheduledTaskId.make("second") }), [
+        assert.deepEqual(yield* ids({ scheduledTaskId: ScheduledTaskId.make("abcdef12a") }), [
           second.id,
         ]);
         assert.deepEqual(yield* ids({ projectId, scheduledTaskId: elsewhere.id }), []);
+        const sharedPrefix = ScheduledTaskId.make("abcdef12");
+        assert.equal(
+          (yield* ids({ scheduledTaskId: sharedPrefix }).pipe(Effect.flip)).code,
+          "invalid_request",
+        );
+        assert.deepEqual(yield* ids({ projectId, scheduledTaskId: sharedPrefix }), [second.id]);
       }),
     );
 
@@ -6819,7 +6836,7 @@ describe("OrchestratorMcpService thread lookup", () => {
       ),
     );
 
-  it.effect("reads a sibling delegate through MCP with either spelling of its ID", () => {
+  it.effect("reads a sibling by its prefixless delegate ID through MCP", () => {
     const parent = ThreadId.make("mcp:synthetic-parent");
     const sibling = (request: string) => ({
       ...liveThreadShell(ThreadId.make(`thread:delegated-task:${encodeURIComponent(request)}`)),
@@ -6867,9 +6884,10 @@ describe("OrchestratorMcpService thread lookup", () => {
     );
     return Effect.gen(function* () {
       const server = yield* McpServer.McpServer;
-      const decoded = decodeURIComponent(target.id);
-      assert.notEqual(decoded, target.id);
-      for (const threadId of [target.id, decoded]) {
+      const encoded = target.id.slice("thread:".length);
+      const decoded = decodeURIComponent(encoded);
+      assert.notEqual(decoded, encoded);
+      for (const threadId of [encoded, decoded]) {
         const response = yield* server.callTool({
           name: "t3_thread_read",
           arguments: { threadId },

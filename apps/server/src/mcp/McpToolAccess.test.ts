@@ -370,8 +370,10 @@ const literalTaskLikeId = ThreadId.make("node:delegated-task:literal");
 const archivedLaunchId = ThreadId.make("mcp:launch:5df7ed4e963ae24b4b373194a21939564ff761319eda72");
 // A deleted web thread whose whole id is the delegated thread's trailing uuid.
 const deletedWebId = ThreadId.make("60114142-4ad8-4dea-90ab-bd290cf71bee");
-const webId = ThreadId.make("7e3c9a10-5b2d-4f61-8a0e-3c4d5e6f7a8b");
-const ownNativeId = "01a20822-0000-4000-8000-000000000001";
+const webId = ThreadId.make("a1234567-5b2d-4f61-8a0e-9876543210ab");
+const uuidTailThreadId = ThreadId.make("mcp:9876543210ab");
+const labelId = ThreadId.make("review-acme-9876543210ab");
+const ownNativeId = "a1a20822-0000-4000-8000-000000000001";
 const twinIds = [
   ThreadId.make("mcp:abcdef12-0000-4000-8000-000000000001"),
   ThreadId.make("mcp:abcdef12-0000-4000-8000-000000000002"),
@@ -388,6 +390,8 @@ const shortIdShells = new Map([
     },
   ],
   [webId, liveThreadShell(webId)],
+  [uuidTailThreadId, liveThreadShell(uuidTailThreadId)],
+  [labelId, liveThreadShell(labelId)],
   ...twinIds.map((id) => [id, liveThreadShell(id)] as const),
 ]);
 const shortIdThreads = Layer.mock(ThreadManagement.ThreadManagementService)({
@@ -401,7 +405,12 @@ const shortIdThreads = Layer.mock(ThreadManagement.ThreadManagementService)({
   findThreadIdsContaining: (hex, nativeOwner) =>
     Effect.succeed([
       ...[...shortIdShells.keys(), deletedWebId]
-        .filter((id) => id.toLowerCase().includes(hex))
+        .filter((id) =>
+          id
+            .toLowerCase()
+            .split(/:|%3a|%253a/)
+            .some((segment) => segment.startsWith(hex)),
+        )
         .map((threadId) => ({ threadId, deleted: threadId === deletedWebId })),
       ...(hex === ownNativeId && nativeOwner?.threadId === supervisedThreadId
         ? [{ threadId: supervisedThreadId, deleted: false, nativeMatch: true as const }]
@@ -463,6 +472,14 @@ it.effect.each([
   call("writes_threads", scope, { threadId }).pipe(
     Effect.map((outcome) => expect(outcome).toBe("thread_not_found")),
     Effect.provide(probeServer(shortIdThreads)),
+  ),
+);
+
+it.effect.each([webId, labelId])("preserves exact thread ID %s ahead of a tail match", (threadId) =>
+  resolveThreadAddresses({ threadId }).pipe(
+    Effect.map((params) => expect(params.threadId).toBe(threadId)),
+    Effect.provideService(McpInvocationContext.McpInvocationContext, supervised),
+    Effect.provide(shortIdThreads),
   ),
 );
 

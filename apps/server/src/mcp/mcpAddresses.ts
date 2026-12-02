@@ -36,6 +36,7 @@ const delegatedTaskPrefixes = [
   delegatedTaskThreadPrefix,
   delegatedTaskNodePrefix,
   delegatedTaskItemPrefix,
+  "delegated-task:",
 ];
 
 export const readThreadAddressLink = (address: string) => {
@@ -73,10 +74,11 @@ export const delegatedTaskAddresses = (address: string, kind: "thread" | "node")
 /** The lowercase hex prefix a short id names, or null when the text is not one. */
 const shortThreadIdPrefix = (text: string): string | null => {
   const decoded = decodeFully(text.trim()).toLowerCase();
+  if (/^[0-9a-f][0-9a-f-]*$/.test(decoded)) {
+    return decoded.replaceAll("-", "").length >= SHORT_THREAD_ID_MIN_HEX ? decoded : null;
+  }
   const labelled = /^(?:[a-z][\w-]*-|delegate-task:)([0-9a-f]{8,})$/.exec(decoded);
-  if (labelled !== null) return labelled[1] ?? null;
-  if (!/^[0-9a-f][0-9a-f-]*$/.test(decoded)) return null;
-  return decoded.replaceAll("-", "").length >= SHORT_THREAD_ID_MIN_HEX ? decoded : null;
+  return labelled?.[1] ?? null;
 };
 
 /** The uuid or hash a thread id ends with, decoded and lowercase. */
@@ -140,6 +142,7 @@ export const resolveThreadAddresses = Effect.fn("mcp.resolveThreadAddresses")(fu
       decoded.startsWith(delegatedTaskNodePrefix) || decoded.startsWith(delegatedTaskItemPrefix);
     const alternates = isTaskHandle ? [] : delegatedTaskAddresses(address, "thread");
     const prefix = shortThreadIdPrefix(address);
+    const hasLabel = prefix !== null && prefix !== decoded.trim().toLowerCase();
     const hasAlternate = decoded !== address || alternates.some((id) => id !== address);
     if (prefix === null && !hasAlternate && link === undefined && !isTaskHandle) continue;
     // Toolkits that never read threads do not provide the service; their ids stay as given.
@@ -155,7 +158,8 @@ export const resolveThreadAddresses = Effect.fn("mcp.resolveThreadAddresses")(fu
         });
       }
     }
-    if (link !== undefined || hasAlternate || isTaskHandle) {
+    // The suffix scan uses colon-delimited segments. Check literal label-shaped IDs by key.
+    if (link !== undefined || hasAlternate || isTaskHandle || hasLabel) {
       const identity = yield* threads.value
         .findThreadIdentity(ThreadId.make(address))
         .pipe(Effect.mapError(unavailable));
