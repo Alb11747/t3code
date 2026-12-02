@@ -76,6 +76,8 @@ it.effect("reports a deleted worktree's scan as finished, not pending", () =>
 
 it.effect("keeps the probe subprocess alive while gateway model discovery can finish", () =>
   Effect.gen(function* () {
+    const observedAt = "2026-12-02T00:00:00.000Z";
+    yield* TestClock.setTime(Date.parse(observedAt));
     let abortSignal: AbortSignal | undefined;
     const query = vi.spyOn(ClaudeSdk, "query").mockImplementation(({ options }) => {
       abortSignal = options?.abortController?.signal;
@@ -106,6 +108,7 @@ it.effect("keeps the probe subprocess alive while gateway model discovery can fi
       yield* decodeClaudeSettings({ binaryPath: "claude" }),
       { PATH: (yield* HostProcess.Environment).PATH, CLAUDE_CONFIG_DIR: configDir },
     );
+    assert.equal(capabilities.planObservedAt, observedAt);
     assert.deepEqual(
       capabilities.models?.map((model) => model.value),
       ["gateway/claude-relay"],

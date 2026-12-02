@@ -343,6 +343,7 @@ describe("pools", () => {
     const snapshot = (label: string | undefined, checkedAt: string, usedPercent: number) =>
       provider({
         driver: claude,
+        checkedAt,
         auth: { status: "authenticated", email: "same@example.com", label },
         usageLimits: { checkedAt, windows: [{ ...window, usedPercent }] },
       });
@@ -1174,6 +1175,15 @@ describe("pools", () => {
       weeklyRemaining: 17,
     },
     {
+      name: "a newer native Max plan alongside a newer quota poll with cached hub Pro",
+      nativeType: "max5",
+      nativeLabel: "Claude Max Subscription",
+      hubPlan: "Claude Pro",
+      cachedHubPlan: true,
+      sessionRemaining: 17,
+      weeklyRemaining: 17,
+    },
+    {
       name: "missing native reading and failed explicit hub reading",
       nativeType: "max5",
       nativeLabel: "Claude Max Subscription",
@@ -1217,6 +1227,7 @@ describe("pools", () => {
                       email: "account@example.com",
                       label: example.nativeLabel,
                       ...(example.nativeType && { type: example.nativeType }),
+                      ...(example.cachedHubPlan && { planObservedAt: newer }),
                     },
                     usageLimits: example.nativeMissing
                       ? undefined
@@ -1237,11 +1248,20 @@ describe("pools", () => {
                         driver: claude,
                         email: "account@example.com",
                         plan: example.hubPlan,
+                        planObservedAt: example.cachedHubPlan
+                          ? "2026-09-03T11:20:00.000Z"
+                          : example.nativeNewer
+                            ? checkedAt
+                            : newer,
                         usageLimits: example.hubFailed
                           ? missing
                           : limits(
                               example.nativeNewer ? 40 : 100,
-                              example.nativeNewer ? checkedAt : newer,
+                              example.cachedHubPlan
+                                ? "2026-09-03T11:45:00.000Z"
+                                : example.nativeNewer
+                                  ? checkedAt
+                                  : newer,
                             ),
                       },
                     ],

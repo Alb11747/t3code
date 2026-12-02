@@ -387,12 +387,18 @@ describe("CLIProxyAPI built-in management API", () => {
     { endsAt: "2099-02-01T12:00:00+02:00", expected: "2099-02-01T10:00:00.000Z" },
     { endsAt: "2000-01-01T00:00:00Z", expected: "2000-01-01T00:00:00.000Z" },
     { endsAt: undefined, expected: undefined },
-    { endsAt: null, expected: undefined, tier: "default_claude_ultra_10x", plan: "Claude Ultra" },
+    {
+      endsAt: null,
+      expected: undefined,
+      displayName: "Ultra",
+      tier: "default_claude_max_20x",
+      plan: "Claude Ultra",
+    },
     { endsAt: "invalid", expected: undefined },
     { endsAt: 123, expected: undefined },
   ])(
     "maps Claude scoped windows and subscription end $endsAt",
-    ({ endsAt, expected, tier, plan }) =>
+    ({ endsAt, expected, displayName, tier, plan }) =>
       Effect.gen(function* () {
         const test = fixture({
           accounts: [
@@ -405,6 +411,7 @@ describe("CLIProxyAPI built-in management API", () => {
               ? {
                   organization: {
                     organization_type: "claude_max",
+                    plan_display_name: displayName,
                     rate_limit_tier: tier ?? "default_claude_max_5x",
                   },
                 }
@@ -439,6 +446,42 @@ describe("CLIProxyAPI built-in management API", () => {
           ["seven_day_fable", 80],
         ]);
       }),
+  );
+
+  it.effect("keeps the plan observation time across a failed profile and quota poll", () =>
+    Effect.gen(function* () {
+      const observed = "2026-12-02T00:00:00.000Z";
+      yield* TestClock.setTime(Date.parse(observed));
+      let unavailable = false;
+      const test = fixture({
+        accounts: [{ ...accounts[0]!, provider: "claude" }],
+        upstream: (request) =>
+          unavailable
+            ? { status: 503, body: {} }
+            : {
+                status: 200,
+                body: request.url?.endsWith("/oauth/profile")
+                  ? { organization: { organization_type: "claude_pro" } }
+                  : { five_hour: { utilization: 10 } },
+              },
+      });
+      const api = yield* test.api;
+      yield* api.readAccounts(config);
+      yield* api.planReadsSettled;
+
+      unavailable = true;
+      const quotaTime = "2026-12-02T07:00:00.000Z";
+      yield* TestClock.setTime(Date.parse(quotaTime));
+      yield* api.readAccounts(config);
+      yield* api.planReadsSettled;
+
+      const { accounts: result } = yield* api.readAccounts(config);
+      expect(result[0]).toMatchObject({
+        plan: "Claude Pro",
+        planObservedAt: observed,
+        usageLimits: { checkedAt: quotaTime, unavailable: { reason: "probeFailed" } },
+      });
+    }),
   );
 
   it.effect.each([

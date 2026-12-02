@@ -108,6 +108,8 @@ export const UsageLimitSourceAccount = Schema.Struct({
   driver: ProviderDriverKind,
   email: Schema.optional(TrimmedNonEmptyString),
   plan: Schema.optional(TrimmedNonEmptyString),
+  /** When a separate account profile last identified the plan. */
+  planObservedAt: Schema.optional(IsoDateTime),
   subscriptionEndsAt: Schema.optional(IsoDateTime),
   workspaceId: Schema.optional(TrimmedNonEmptyString),
   /** The models the hub routes to this account. */

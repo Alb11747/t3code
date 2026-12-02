@@ -352,21 +352,14 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
   const hubRedeems = new Map<string, LimitAccount>();
   const planSources = new Map<string, LimitPlanEvidence>();
   const subscriptionSources = new Map<string, UsageLimitSourceAccount>();
-  const collectPlan = (
-    key: string,
-    driver: LimitAccount["driver"],
-    label: string | undefined,
-    checkedAt: string,
-    nativeType?: string,
-  ) => {
-    const next = limitPlanEvidence(driver, label, checkedAt, nativeType);
+  const collectPlan = (key: string, driver: LimitAccount["driver"], reading: PlanReading) => {
+    const next = limitPlanEvidence(driver, reading);
     if (!next.label && !next.claudeTier) return;
     const previous = planSources.get(key);
     if (
       !previous ||
       next.specificity > previous.specificity ||
-      (next.specificity === previous.specificity &&
-        Date.parse(next.checkedAt) > Date.parse(previous.checkedAt))
+      (next.specificity === previous.specificity && next.observedAt > previous.observedAt)
     ) {
       planSources.set(key, next);
     }
@@ -439,13 +432,12 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       if (!provider.enabled || !provider.installed) continue;
       const key = nativeRowKey(resolveKey, environmentId, provider);
       const auth = provider.auth;
-      collectPlan(
-        key,
-        provider.driver,
-        auth.label,
-        provider.usageLimits?.checkedAt ?? provider.checkedAt,
-        auth.type,
-      );
+      collectPlan(key, provider.driver, {
+        source: "native",
+        label: auth.label,
+        observedAt: auth.planObservedAt ?? provider.checkedAt,
+        type: auth.label ? auth.type : undefined,
+      });
       if (
         !isProviderAvailable(provider) ||
         !provider.usageLimits ||
@@ -486,7 +478,13 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         ) {
           subscriptionSources.set(resolvedKey, account);
         }
-        collectPlan(resolvedKey, account.driver, account.plan, account.usageLimits.checkedAt);
+        collectPlan(resolvedKey, account.driver, {
+          source: "hub",
+          label: account.plan,
+          observedAt:
+            account.planObservedAt ??
+            (account.driver === "claudeAgent" ? undefined : account.usageLimits.checkedAt),
+        });
         if (limitsNotice(account.usageLimits) !== null) continue;
         merge(resolvedKey, {
           key,
@@ -720,11 +718,16 @@ function planCapacity(account: LimitAccount, kind: "session" | "weekly") {
   return undefined;
 }
 
+type PlanReading = {
+  readonly label: string | undefined;
+  readonly observedAt: string | undefined;
+} & ({ readonly source: "native"; readonly type: string | undefined } | { readonly source: "hub" });
+
 interface LimitPlanEvidence {
   readonly label: string | undefined;
   readonly claudeTier?: string | undefined;
   readonly specificity: number;
-  readonly checkedAt: string;
+  readonly observedAt: number;
 }
 
 function claudePlanLabel(plan: string) {
@@ -771,24 +774,26 @@ function explicitClaudeTier(nativeType: string | undefined) {
 
 function limitPlanEvidence(
   driver: LimitAccount["driver"],
-  label: string | undefined,
-  checkedAt: string,
-  nativeType?: string,
+  reading: PlanReading,
 ): LimitPlanEvidence {
-  if (driver !== "claudeAgent") return { label, checkedAt, specificity: 0 };
-  const explicitTier = explicitClaudeTier(nativeType);
+  const { label } = reading;
+  const parsedTime = Date.parse(reading.observedAt ?? "");
+  const observedAt = Number.isFinite(parsedTime) ? parsedTime : Number.NEGATIVE_INFINITY;
+  if (driver !== "claudeAgent") return { label, observedAt, specificity: 0 };
+  const explicitTier = reading.source === "native" ? explicitClaudeTier(reading.type) : undefined;
   const name = claudePlanLabel(label ?? "");
   // Native auth used the Ultra label for legacy Max 20x. The hub's explicit Ultra label comes
   // directly from the OAuth profile, so it can supersede older legacy tier evidence.
   const preciseLabel =
     name === "max 5x" ||
     name === "max 20x" ||
-    label === "Claude Ultra" ||
-    label === "Claude Pro" ||
-    label === "Claude Team" ||
-    label === "Claude Enterprise";
+    (reading.source === "hub" &&
+      (label === "Claude Ultra" ||
+        label === "Claude Pro" ||
+        label === "Claude Team" ||
+        label === "Claude Enterprise"));
   const specificity = explicitTier || preciseLabel ? 2 : name && name !== "subscription" ? 1 : 0;
-  return { label, checkedAt, claudeTier: explicitTier, specificity };
+  return { label, observedAt, claudeTier: explicitTier, specificity };
 }
 
 // Codex ids name slots, so pool by kind; other drivers' ids identify distinct allowances.

@@ -393,7 +393,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       const baseAuth = state.snapshot.auth;
       let nextAuth = baseAuth;
       if (probedSwitched && probedAuth) {
-        const { email: _e, workspaceId: _w, label: _l, ...restAuth } = baseAuth;
+        const { email: _e, workspaceId: _w, label: _l, planObservedAt: _p, ...restAuth } = baseAuth;
         nextAuth = {
           ...restAuth,
           ...(probedAuth.email ? { email: probedAuth.email } : {}),

@@ -335,6 +335,7 @@ const ClaudeProfile = Schema.Struct({
     Schema.NullOr(
       Schema.Struct({
         organization_type: Schema.optional(Schema.NullOr(Schema.String)),
+        plan_display_name: Schema.optional(Schema.NullOr(Schema.String)),
         rate_limit_tier: Schema.optional(Schema.NullOr(Schema.String)),
       }),
     ),
@@ -358,7 +359,14 @@ const CLAUDE_MAX_TIERS: Record<string, string> = {
 /** "Claude Max 5x" from a profile; undefined for a plan it does not name. */
 const claudePlanName = (profile: typeof ClaudeProfile.Type) => {
   const organization = profile.organization;
-  if (organization?.rate_limit_tier === "default_claude_ultra_10x") return "Claude Ultra";
+  const displayName = organization?.plan_display_name?.trim().toLowerCase();
+  // Current Ultra profiles can still carry the historical Max 20x tier.
+  if (
+    displayName === "ultra" ||
+    displayName === "claude ultra" ||
+    organization?.rate_limit_tier === "default_claude_ultra_10x"
+  )
+    return "Claude Ultra";
   const plan = CLAUDE_PLAN_NAMES[organization?.organization_type ?? ""];
   if (plan === undefined) return undefined;
   const tier =
@@ -652,7 +660,11 @@ export const makeCliproxyApi = Effect.gen(function* () {
   // An attempt is recorded before it starts, so each account reads at most once per interval.
   const planNames = new Map<
     string,
-    { readonly plan?: string; readonly attemptMs: number; readonly ok: boolean }
+    {
+      readonly observation?: { readonly plan: string; readonly planObservedAt: string };
+      readonly attemptMs: number;
+      readonly ok: boolean;
+    }
   >();
   const planReadFibers = new Set<Fiber.Fiber<void>>();
 
@@ -776,7 +788,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
         nowMs - known.attemptMs >= (known.ok ? PLAN_REREAD_MS : PLAN_RETRY_MS))
     ) {
       const attempt = {
-        ...(known?.plan === undefined ? {} : { plan: known.plan }),
+        ...(known?.observation === undefined ? {} : { observation: known.observation }),
         attemptMs: nowMs,
         ok: false,
       };
@@ -785,9 +797,15 @@ export const makeCliproxyApi = Effect.gen(function* () {
         provider.readPlan(call).pipe(
           Effect.timeout("10 seconds"),
           Effect.tap((plan) =>
-            Effect.sync(() => {
-              if (plan !== undefined && planNames.get(planKey) === attempt) {
-                planNames.set(planKey, { plan, attemptMs: nowMs, ok: true });
+            Effect.gen(function* () {
+              if (plan === undefined) return;
+              const planObservedAt = DateTime.formatIso(yield* DateTime.now);
+              if (planNames.get(planKey) === attempt) {
+                planNames.set(planKey, {
+                  observation: { plan, planObservedAt },
+                  attemptMs: nowMs,
+                  ok: true,
+                });
               }
             }),
           ),
@@ -826,7 +844,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
       driver: provider.driver,
       ...(routerAlias === undefined ? {} : { routerAlias }),
       ...reading,
-      ...(known?.plan === undefined ? {} : { plan: known.plan }),
+      ...known?.observation,
     };
   });
 
