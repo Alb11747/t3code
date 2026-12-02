@@ -2750,14 +2750,13 @@ it.effect("an agent's automatic send steers past another sender's queued message
 );
 
 // regression: #33454 a steer that restarts a completion wake run left its cohort claimed forever
-const restartCompletionWake = Effect.fn("restartCompletionWake")(function* (
+const startCompletionWake = Effect.fn("startCompletionWake")(function* (
   harness: Pick<
     Effect.Success<ReturnType<typeof nextTurnSelectionHarness>>,
     "events" | "started" | "startFirstTurn"
   >,
-  siblingFinishesFirst: boolean,
   userRunBeforeWake = false,
-  intentNamesTarget = false,
+  batchLead?: MessageId,
 ) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
@@ -2888,6 +2887,20 @@ const restartCompletionWake = Effect.fn("restartCompletionWake")(function* (
       result: `${taskId} finished`,
       stoppedThere: "ran-out",
     });
+  if (batchLead !== undefined) {
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("command:ordinary-batch-lead"),
+      threadId,
+      messageId: batchLead,
+      text: "Please check the ordinary follow-up.",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      deliveryIntent: "auto",
+      createdBy: "user",
+      creationSource: "web",
+    });
+  }
   yield* completeTask(firstTaskId);
   const firstDelivery = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
     (run) => run.id === origin.runId,
@@ -2917,7 +2930,7 @@ const restartCompletionWake = Effect.fn("restartCompletionWake")(function* (
   yield* worker.drain();
   yield* Fiber.join(wakeRunning);
   const wake = harness.started[wakeOrdinal - 1]!;
-  assert.equal(wake.message.messageId, firstDelivery.messageId);
+  assert.equal(wake.message.messageId, batchLead ?? firstDelivery.messageId);
   if (userRunBeforeWake) {
     // The wake's run holds a compaction, so the origin run's records are older than the window.
     const compactedAt = yield* DateTime.now;
@@ -2952,6 +2965,42 @@ const restartCompletionWake = Effect.fn("restartCompletionWake")(function* (
       ],
     });
   }
+
+  return {
+    threadId,
+    origin,
+    wake,
+    wakeOrdinal,
+    firstTaskId,
+    siblingTaskId,
+    watchRun,
+    watchTurnRunning,
+    finishTurn,
+    completeTask,
+    firstDelivery,
+  };
+});
+
+const restartCompletionWake = Effect.fn("restartCompletionWake")(function* (
+  harness: Parameters<typeof startCompletionWake>[0],
+  siblingFinishesFirst: boolean,
+  userRunBeforeWake = false,
+  intentNamesTarget = false,
+) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+  const {
+    threadId,
+    origin,
+    wake,
+    wakeOrdinal,
+    firstTaskId,
+    siblingTaskId,
+    watchRun,
+    watchTurnRunning,
+    finishTurn,
+    completeTask,
+  } = yield* startCompletionWake(harness, userRunBeforeWake);
 
   if (siblingFinishesFirst) {
     yield* completeTask(siblingTaskId);
@@ -2995,6 +3044,84 @@ const restartCompletionWake = Effect.fn("restartCompletionWake")(function* (
     completeTask,
   };
 });
+
+it.effect.each(["live", "restart"] as const)(
+  "settles a delegated completion that joined an ordinary turn (%s)",
+  (path) =>
+    Effect.gen(function* () {
+      const harness = yield* nextTurnSelectionHarness("joined-delegated-completion", {
+        canSteer: false,
+      });
+      const store = ProjectionStore.layer.pipe(
+        Layer.provide(NodeCrypto.layerDigest),
+        Layer.provide(harness.databaseLayer),
+      );
+      yield* Effect.gen(function* () {
+        const engine = yield* Orchestrator.OrchestratorV2;
+        const {
+          threadId,
+          origin,
+          wake,
+          firstTaskId,
+          siblingTaskId,
+          finishTurn,
+          completeTask,
+          firstDelivery,
+        } = yield* startCompletionWake(
+          harness,
+          true,
+          MessageId.make("message:ordinary-batch-lead"),
+        );
+        const owner = yield* engine.getThreadProjection(threadId);
+        const receiving = owner.runs.find((run) => run.id === wake.runId)!;
+        assert.include(receiving.queuedReportMessageIds ?? [], firstDelivery.messageId);
+        assert.equal(
+          owner.runs.find((run) => run.userMessageId === firstDelivery.messageId)?.status,
+          "cancelled",
+        );
+        yield* completeTask(siblingTaskId);
+        if (path === "live") {
+          const delivered = yield* engine.streamDomainEvents.pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "subagent.updated" &&
+                event.payload.id === firstTaskId &&
+                event.payload.completionDelivery?.state === "delivered",
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped,
+          );
+
+          yield* finishTurn(wake);
+          yield* Fiber.join(delivered);
+        } else {
+          const now = yield* DateTime.now;
+          yield* (yield* ProjectionStore.ProjectionStoreV2).apply({
+            type: "run.updated",
+            id: EventId.make("event:receiving-run-completed-before-restart"),
+            threadId,
+            runId: receiving.id,
+            occurredAt: now,
+            payload: { ...receiving, status: "completed", completedAt: now },
+          });
+          const persisted = yield* engine.getThreadProjection(threadId);
+          assert.equal(persisted.runs.find((run) => run.id === receiving.id)?.status, "completed");
+          yield* engine.recoverDelegatedTasks;
+        }
+        const settled = yield* engine.getThreadProjection(threadId);
+        assert.equal(
+          settled.subagents.find((task) => task.id === firstTaskId)?.completionDelivery?.state,
+          "delivered",
+        );
+        assert.deepEqual(
+          settled.runs.find((run) => run.id === origin.runId)?.delegatedCompletion?.delivery
+            ?.taskIds,
+          [siblingTaskId],
+        );
+      }).pipe(Effect.provide(store), Effect.provide(harness.layer));
+    }),
+);
 
 it.effect("wakes the parent for a sibling result after a steer restarts the completion wake", () =>
   Effect.scoped(

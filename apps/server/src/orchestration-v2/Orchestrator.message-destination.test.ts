@@ -368,6 +368,7 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
           messageId: MessageId.make("message:" + label),
           text: label,
           senderThreadId,
+          mode: "auto",
           ...overrides,
         });
       const firstReport = yield* send("first report");
@@ -393,7 +394,8 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
 
       const persisted = yield* orchestrator.getThreadRecords(threadId, ["runs", "messages"]);
       const batch = queuedAgentReportBatch(persisted, firstReport.run, firstReport.message);
-      expect(batch.map(({ run }) => run.id)).toEqual([secondReport.run.id]);
+      expect(batch.map(({ run }) => run.id)).toEqual([secondReport.run.id, later.run.id]);
+      expect(keep.run.explicitQueue).toBe(true);
       const suffix = {
         ...persisted,
         runs: persisted.runs.filter((run) => run.id === later.run.id),

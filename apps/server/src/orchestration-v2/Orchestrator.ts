@@ -239,6 +239,7 @@ import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
 import {
   isAutomaticCompletionRun,
   queuedAgentReportBatch,
+  canJoinQueuedBatch,
   queuedRunsInDeliveryOrder,
   queuedSteeringRunIds,
 } from "./QueuedRunOrder.ts";
@@ -3097,9 +3098,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (yield* cancelStaleQuestionWakes(projection)) {
         projection = yield* readCommandProjection(threadId);
       }
+      let orderedQueue =
+        options?.queuedRunId === undefined ? queuedRunsInDeliveryOrder(projection) : [];
+      const firstAvailable = (queue: ReadonlyArray<OrchestrationV2Run>) =>
+        queue.find((run) => run.queueHeld !== true && run.boundaryOffer === undefined);
       let storedQueuedRun =
         options?.queuedRunId === undefined
-          ? nextQueuedRun(projection)
+          ? firstAvailable(orderedQueue)
           : projection.runs.find(
               (run) =>
                 run.id === options.queuedRunId &&
@@ -3143,7 +3148,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           break;
         }
         projection = yield* readCommandProjection(threadId);
-        storedQueuedRun = nextQueuedRun(projection);
+        orderedQueue = queuedRunsInDeliveryOrder(projection);
+        storedQueuedRun = firstAvailable(orderedQueue);
       }
       // A wake that outlived some of its pull requests tells only the current ones.
       const currentWake =
@@ -3755,7 +3761,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ))
           ? "explicit-queue"
           : "automatic-queue";
-      const reportBatch = queuedAgentReportBatch(projection, storedQueuedRun, queuedMessage);
+      const next = orderedQueue[1];
+      let batchQueuedReports = false;
+      if (
+        orderedQueue[0]?.id === storedQueuedRun.id &&
+        next !== undefined &&
+        canJoinQueuedBatch(storedQueuedRun, next)
+      ) {
+        const messages = yield* projectionStore
+          .getMessagesById(threadId, [next.userMessageId])
+          .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+        const pair = [storedQueuedRun, next];
+        batchQueuedReports =
+          queuedAgentReportBatch(
+            { runs: pair, messages: [...messages.values()] },
+            storedQueuedRun,
+            queuedMessage,
+            pair,
+          ).length > 0;
+      }
       const startingRun: OrchestrationV2Run = {
         ...queuedRun,
         providerThreadId: queuedProviderThread.id,
@@ -3764,7 +3788,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         queuePosition: null,
         startedAt: null,
         contextHandoffId: activeHandoff?.id ?? null,
-        ...(reportBatch.length === 0 ? {} : { batchQueuedReports: true }),
+        ...(batchQueuedReports ? { batchQueuedReports: true } : {}),
         ...wakeWorkStartedAt(
           projection,
           {
@@ -18374,7 +18398,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       cohort === undefined ||
       delivery === null ||
       delivery === undefined ||
-      delivery.messageId !== deliveryRun.userMessageId ||
+      delivery.messageId !== messageId ||
+      (deliveryRun.userMessageId !== messageId &&
+        (deliveryMessage?.runId !== deliveryRun.id ||
+          !deliveryRun.queuedReportMessageIds?.includes(messageId))) ||
       delivery.generation !== messageOwnership.generation
     ) {
       return;
@@ -20320,11 +20347,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                         : [run.delegatedCompletion.delivery.messageId],
                     ),
                   );
+                  const joinedMessages = new Set(
+                    projection.runs.flatMap((run) => run.queuedReportMessageIds ?? []),
+                  );
                   const terminalDeliveryRunIds = projection.runs
                     .filter(
                       (run) =>
                         delegatedTaskTerminalStatus(run.status) !== null &&
-                        openDeliveryMessageIds.has(run.userMessageId),
+                        ((!joinedMessages.has(run.userMessageId) &&
+                          openDeliveryMessageIds.has(run.userMessageId)) ||
+                          run.queuedReportMessageIds?.some((id) =>
+                            openDeliveryMessageIds.has(id),
+                          ) === true),
                     )
                     .map((run) => run.id);
                   for (const runId of terminalDeliveryRunIds) {

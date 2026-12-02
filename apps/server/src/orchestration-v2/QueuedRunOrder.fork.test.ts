@@ -71,7 +71,12 @@ it.each([
     message: { notification: {}, creationSource: "server" },
     joins: true,
   },
-  { label: "a scheduled prompt", message: { scheduledTaskId: "task" }, joins: true },
+  { label: "a scheduled prompt", message: { scheduledTaskId: "task" }, joins: false },
+  {
+    label: "a PR watch notice",
+    message: { notification: { source: { kind: "monitor", pullRequest: {} } } },
+    joins: false,
+  },
   {
     label: "a person's auto message",
     message: { createdBy: "user", creationSource: "web", senderThreadId: undefined },

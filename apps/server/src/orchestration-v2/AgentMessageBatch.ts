@@ -32,10 +32,17 @@ export function isBatchableMessage(message: BatchMessage): boolean {
     message.attachments.length === 0 &&
     message.context === undefined &&
     message.idleCompaction === undefined &&
+    message.scheduledTaskId === undefined &&
+    !isPullRequestWatchNotice(message) &&
     message.text.trim() !== "" &&
     !LEADING_COMMAND.test(message.text) &&
     !hasClaudeSkillMention(message.text)
   );
+}
+
+export function isPullRequestWatchNotice(message: Pick<BatchMessage, "notification">): boolean {
+  const source = message.notification?.source;
+  return source?.kind === "monitor" && source.pullRequest !== undefined;
 }
 
 /** One item of a shared turn: its text under the header that names its sender. */

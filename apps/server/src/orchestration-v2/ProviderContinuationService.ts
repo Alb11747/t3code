@@ -1,3 +1,4 @@
+import { isPullRequestWatchNotice } from "./AgentMessageBatch.ts";
 import {
   CommandId,
   parseGoalCommand,
@@ -366,6 +367,7 @@ export const layer = Layer.effectDiscard(
                   ? {}
                   : { scheduledTaskId: committed.scheduledTaskId }),
                 ...(run.keepFullHistory !== true &&
+                !isPullRequestWatchNotice(committed) &&
                 run.afterCompactionMessageId === undefined &&
                 committed.context === undefined &&
                 text === committed.text

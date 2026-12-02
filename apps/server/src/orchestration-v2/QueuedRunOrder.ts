@@ -112,6 +112,7 @@ export function queuedAgentReportBatch(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
   first: OrchestrationV2Run,
   message: OrchestrationV2ConversationMessage,
+  ordered = queuedRunsInDeliveryOrder(projection),
 ) {
   const firstReport = queuedAgentReportText(
     first.status === "queued" ? first : { ...first, startedAt: null },
@@ -122,7 +123,6 @@ export function queuedAgentReportBatch(
     !projection.runs.some((run) => run.id !== first.id && run.status === "queued")
   )
     return [];
-  const ordered = queuedRunsInDeliveryOrder(projection);
   if (first.status === "queued" && ordered[0]?.id !== first.id) return [];
 
   const messages = new Map(projection.messages.map((row) => [row.id, row]));
@@ -130,11 +130,7 @@ export function queuedAgentReportBatch(
     [];
   let prompt = firstReport;
   for (const run of first.status === "queued" ? ordered.slice(1) : ordered) {
-    if (
-      run.providerThreadId !== first.providerThreadId ||
-      !modelSelectionsEqual(run.modelSelection, first.modelSelection)
-    )
-      break;
+    if (!canJoinQueuedBatch(first, run)) break;
     const member = messages.get(run.userMessageId);
     const report = queuedAgentReportText(run, member);
     // Members join only while their run's model still matches the lead's (checked above), and
@@ -153,16 +149,11 @@ export function queuedAgentReportBatch(
 
 // Output schemas, delegated startup, plan implementation, and workspace setup bind the run
 // to one message. The caller checks model compatibility against the lead.
-function queuedAgentReportText(
-  run: OrchestrationV2Run,
-  message: OrchestrationV2ConversationMessage | undefined,
-) {
-  if (
-    message === undefined ||
+function blocksQueuedBatch(run: OrchestrationV2Run) {
+  return (
     run.startedAt !== null ||
     run.queuedReportMessageIds !== undefined ||
     run.explicitQueue === true ||
-    message.senderThreadId === run.threadId ||
     run.queueHeld === true ||
     run.boundaryOffer !== undefined ||
     run.afterCompactionMessageId !== undefined ||
@@ -175,7 +166,22 @@ function queuedAgentReportText(
     run.manualContinuationOfRunId !== undefined ||
     run.restartContinuationOfRunId !== undefined ||
     run.usageLimitContinuationOfRunId !== undefined
-  )
+  );
+}
+
+export function canJoinQueuedBatch(first: OrchestrationV2Run, next: OrchestrationV2Run) {
+  return (
+    !blocksQueuedBatch(next) &&
+    next.providerThreadId === first.providerThreadId &&
+    modelSelectionsEqual(next.modelSelection, first.modelSelection)
+  );
+}
+
+function queuedAgentReportText(
+  run: OrchestrationV2Run,
+  message: OrchestrationV2ConversationMessage | undefined,
+) {
+  if (message === undefined || blocksQueuedBatch(run) || message.senderThreadId === run.threadId)
     return undefined;
   return ordinaryAgentReportText(message);
 }
