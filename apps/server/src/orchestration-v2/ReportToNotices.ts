@@ -24,7 +24,9 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 import { forkParked } from "../serverActivation.ts";
 import { canDeliverReportTo } from "./DispatchModeLimit.ts";
+import { EventSinkV2 } from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import { recordReportToDeliveryFailure } from "./ReportToDeliveryFailure.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 /** Results longer than this are left for the owner to read, as delegated results are. */
@@ -86,6 +88,7 @@ export class ReportToNotices extends Context.Service<
 const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const sink = yield* EventSinkV2;
 
   const reportingThread = Effect.fnUntraced(function* (threadId: ThreadId) {
     const thread = yield* projections.findThread(threadId);
@@ -94,13 +97,10 @@ const make = Effect.gen(function* () {
       thread == null ||
       reportTo == null ||
       reportTo.environmentId !== undefined ||
-      thread.archivedAt !== null ||
       thread.deletedAt !== null
     )
       return undefined;
-    const owner = yield* projections.findThread(reportTo.threadId);
-    if (owner == null || !canDeliverReportTo(thread, owner)) return undefined;
-    return { thread, reportTo, owner };
+    return { thread, reportTo };
   });
 
   const send = Effect.fnUntraced(function* (input: {
@@ -112,27 +112,51 @@ const make = Effect.gen(function* () {
     readonly summary: string;
   }) {
     const ids = reportToNoticeIds(input.thread.id, input.key);
-    // The message id is the dedupe: a notice the owner already has is never sent twice.
-    const { messages } = yield* projections.getThreadRecords(input.ownerThreadId, ["messages"], {
-      messageIds: [ids.messageId],
-    });
-    if (messages.length > 0) return;
-    yield* engine.dispatch({
-      type: "message.dispatch",
-      ...ids,
-      threadId: input.ownerThreadId,
-      text: input.text,
-      notification: {
-        source: { kind: "reporting_thread", childThreadId: input.thread.id },
-        outcome: input.outcome,
-        summary: input.summary,
-      },
-      attachments: [],
-      // Like a delegated task's notice, it joins a busy owner at its next tool boundary.
-      dispatchMode: { type: "queue_after_active" },
-      createdBy: "agent",
-      creationSource: "server",
-    });
+    const failed = (reason: string) =>
+      recordReportToDeliveryFailure(projections, sink, {
+        reporterId: input.thread.id,
+        ownerId: input.ownerThreadId,
+        messageId: ids.messageId,
+        reason,
+      });
+    const owner = yield* projections.findThread(input.ownerThreadId);
+    if (owner != null) {
+      // A report already received or queued by the owner is not a new attempt.
+      const { messages } = yield* projections.getThreadRecords(input.ownerThreadId, ["messages"], {
+        messageIds: [ids.messageId],
+      });
+      if (messages.length > 0) return;
+    }
+    if (owner == null || owner.deletedAt !== null) {
+      yield* failed("The owner thread is unavailable.");
+      return;
+    }
+    if (owner.archivedAt !== null || !canDeliverReportTo(input.thread, owner)) {
+      yield* failed(
+        owner.archivedAt !== null
+          ? "The owner thread is archived."
+          : "The reporting relationship no longer permits delivery.",
+      );
+      return;
+    }
+    yield* engine
+      .dispatch({
+        type: "message.dispatch",
+        ...ids,
+        threadId: input.ownerThreadId,
+        text: input.text,
+        notification: {
+          source: { kind: "reporting_thread", childThreadId: input.thread.id },
+          outcome: input.outcome,
+          summary: input.summary,
+        },
+        attachments: [],
+        // Like a delegated task's notice, it joins a busy owner at its next tool boundary.
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      })
+      .pipe(Effect.tapError(() => failed("T3 Code could not confirm delivery.")));
   });
 
   const resultText = Effect.fnUntraced(function* (threadId: ThreadId, run: OrchestrationV2Run) {

@@ -27,41 +27,42 @@ export interface DispatchModeLimitValue extends DispatchModes {
   readonly parentMessageSender?: ThreadId;
 }
 
-// A delegated child may report to its recorded parent, without controlling other higher-mode threads.
-// Slash commands can change provider state without the parent interpreting the report.
+// A delegated child may report to its recorded parent, and a thread to its saved reportTo owner,
+// without controlling other higher-mode threads. The reportTo binder was checked against the owner
+// when it was saved (`resolveReportTo`). Slash commands can change provider state without the
+// owner interpreting the report.
 export const isSubagentParentMessage = (
-  caller: Pick<OrchestrationV2ThreadShell, "runtimeMode" | "lineage"> | undefined,
+  caller: Pick<OrchestrationV2ThreadShell, "runtimeMode" | "lineage" | "reportTo"> | undefined,
   targetThreadId: ThreadId,
   text: string,
   mode: OrchestratorMcpThreadSendInput["mode"] = "auto",
 ) =>
   caller?.runtimeMode === "auto" &&
-  caller.lineage.relationshipToParent === "subagent" &&
-  caller.lineage.parentThreadId === targetThreadId &&
+  ((caller.lineage.relationshipToParent === "subagent" &&
+    caller.lineage.parentThreadId === targetThreadId) ||
+    (caller.reportTo != null &&
+      caller.reportTo.environmentId === undefined &&
+      caller.reportTo.threadId === targetThreadId)) &&
   !text.trimStart().startsWith("/") &&
   (mode === "auto" || mode === "queue");
 
 type ReportingThread = Pick<
   OrchestrationV2ThreadShell,
-  | "id"
-  | "runtimeMode"
-  | "interactionMode"
-  | "reportTo"
-  | "linkOrigin"
-  | "lineage"
-  | "archivedAt"
-  | "deletedAt"
+  "id" | "reportTo" | "linkOrigin" | "lineage" | "archivedAt" | "deletedAt"
 >;
 
 export const isReportToRecipient = (
   thread: Pick<OrchestrationV2ThreadShell, "lineage" | "delegatedFrom">,
 ) => thread.lineage.relationshipToParent !== "subagent" && thread.delegatedFrom == null;
 
-/** The saved relationship routes a notice but grants no additional authority. */
+/**
+ * Whether a reportTo notice may still reach its owner. Authority was checked when the relationship
+ * was saved, so modes are not rechecked here (a lower-mode worker reports to its higher-mode
+ * owner, as a delegated child does to its parent); both threads must still be live and linked.
+ */
 export const canDeliverReportTo = (
   sender: ReportingThread,
   recipient: ReportingThread & Pick<OrchestrationV2ThreadShell, "delegatedFrom">,
-  modes: DispatchModes = recipient,
 ) =>
   sender.archivedAt === null &&
   sender.deletedAt === null &&
@@ -72,13 +73,7 @@ export const canDeliverReportTo = (
   sender.reportTo?.threadId === recipient.id &&
   (sender.linkOrigin === undefined ||
     !linkOriginIsFenced(sender.linkOrigin) ||
-    sender.linkOrigin.sessionId === recipient.linkOrigin?.sessionId) &&
-  exceededDispatchModeLimit(
-    isSubagentParentMessage(sender, recipient.id, "")
-      ? { ...sender, runtimeMode: modes.runtimeMode }
-      : sender,
-    modes,
-  ) === undefined;
+    sender.linkOrigin.sessionId === recipient.linkOrigin?.sessionId);
 
 export const DispatchModeLimit = Context.Reference<DispatchModeLimitValue | undefined>(
   "t3/orchestration-v2/DispatchModeLimit",

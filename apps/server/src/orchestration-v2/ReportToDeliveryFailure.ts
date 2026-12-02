@@ -1,0 +1,64 @@
+import {
+  EventId,
+  TurnItemId,
+  type MessageId,
+  type OrchestrationV2DomainEvent,
+  type ThreadId,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+
+import type { EventSinkV2Shape } from "./EventSink.ts";
+import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
+
+type Failure = {
+  readonly reporterId: ThreadId;
+  readonly ownerId: ThreadId;
+  readonly messageId: MessageId;
+  readonly reason: string;
+};
+
+export const reportToDeliveryFailureEvent = Effect.fn("ReportToDeliveryFailure.event")(function* (
+  projections: Pick<ProjectionStoreV2Shape, "findThread" | "getTurnItem">,
+  input: Failure,
+) {
+  const { reporterId: threadId, ownerId, messageId, reason } = input;
+  const reporter = yield* projections.findThread(threadId);
+  if (reporter == null || reporter.deletedAt !== null) return;
+  const id = TurnItemId.make(`report-to-delivery-failed:${messageId}`);
+  if ((yield* projections.getTurnItem({ threadId, itemId: id })) != null) return;
+  const now = yield* DateTime.now;
+  return {
+    id: EventId.make(`event:${id}`),
+    type: "turn-item.updated",
+    threadId,
+    occurredAt: now,
+    payload: {
+      id,
+      threadId,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 0,
+      type: "system_notice",
+      status: "completed",
+      title: "Report delivery issue",
+      message: `The report to thread ${ownerId} needs attention. ${reason}`,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    },
+  } satisfies OrchestrationV2DomainEvent;
+});
+
+export const recordReportToDeliveryFailure = Effect.fn("ReportToDeliveryFailure.record")(function* (
+  projections: Parameters<typeof reportToDeliveryFailureEvent>[0],
+  sink: Pick<EventSinkV2Shape, "write">,
+  input: Failure,
+) {
+  const event = yield* reportToDeliveryFailureEvent(projections, input);
+  if (event !== undefined) yield* sink.write({ events: [event] });
+});

@@ -115,6 +115,7 @@ import {
   monitorUpdateRunIds,
 } from "@t3tools/provider-core/server/subagentProjection";
 import {
+  canDeliverReportTo,
   DispatchModeLimit,
   isSubagentParentMessage,
   type DispatchModeRefusal,
@@ -1243,6 +1244,7 @@ function threadReportTo(
   scope: McpInvocationScope,
   reportTo: OrchestrationV2ThreadShell["reportTo"],
   titles: Readonly<Record<string, string>>,
+  inactive?: string,
 ): Pick<OrchestratorMcpThreadListItem, "reportTo"> {
   if (!reportTo) return {};
   const title = titles[reportTo.threadId];
@@ -1253,6 +1255,7 @@ function threadReportTo(
         ? {}
         : { title, link: threadLinkFor(scope, reportTo.threadId, title) }),
       reportOn: reportOnChoiceOf(reportTo),
+      ...(inactive === undefined ? {} : { inactive }),
     },
   };
 }
@@ -1306,6 +1309,7 @@ function threadDetail(
   report: {
     readonly ownerTitles: Readonly<Record<string, string>>;
     readonly reporting: ReadonlyArray<{ readonly id: ThreadId; readonly title: string }>;
+    readonly reportToInactive?: string;
   } = { ownerTitles: {}, reporting: [] },
 ): OrchestratorMcpThreadDetail {
   const latest = ThreadManagementService.latestRun(projection);
@@ -1359,7 +1363,7 @@ function threadDetail(
     stalled: null,
     ...threadStall(shell),
     ...threadPaced(shell, nowMs),
-    ...threadReportTo(scope, shell.reportTo, report.ownerTitles),
+    ...threadReportTo(scope, shell.reportTo, report.ownerTitles, report.reportToInactive),
     ...(projection.thread.foldChildren === false ? { foldChildren: false as const } : {}),
     ...(report.reporting.length === 0
       ? {}
@@ -1686,6 +1690,27 @@ const make = Effect.gen(function* () {
     return ids.length === 0
       ? Effect.succeed({})
       : threadManagement.getThreadTitles(ids).pipe(Effect.orElseSucceed(() => ({})));
+  };
+  // Show that the binding is inactive even before the first report fails.
+  const reportToInactiveReason = (
+    shell: OrchestrationV2ThreadShell,
+  ): Effect.Effect<{ readonly reportToInactive?: string }> => {
+    const reportTo = shell.reportTo;
+    if (!reportTo || reportTo.environmentId !== undefined) return Effect.succeed({});
+    return threadManagement.getThreadShell(reportTo.threadId).pipe(
+      Effect.map((owner) =>
+        owner == null || owner.deletedAt !== null
+          ? { reportToInactive: "The owner thread was deleted." }
+          : owner.archivedAt !== null
+            ? { reportToInactive: "The owner thread is archived." }
+            : shell.archivedAt !== null
+              ? { reportToInactive: "This thread is archived." }
+              : canDeliverReportTo(shell, owner)
+                ? {}
+                : { reportToInactive: "The owner thread can no longer receive notices." },
+      ),
+      Effect.orElseSucceed(() => ({})),
+    );
   };
   const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
   const providerAdapters = yield* ProviderAdapterRegistry.ProviderAdapterRegistryV2;
@@ -4746,6 +4771,7 @@ const make = Effect.gen(function* () {
           : undefined,
         {
           ownerTitles: yield* reportToOwnerTitles([shell]),
+          ...(yield* reportToInactiveReason(shell)),
           reporting: yield* threadManagement
             .getReportingThreads(target.thread.id)
             .pipe(Effect.orElseSucceed(() => [])),

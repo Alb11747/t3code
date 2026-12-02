@@ -195,6 +195,9 @@ export const OrchestratorMcpThreadReportTo = Schema.Struct({
   title: Schema.optional(Schema.String),
   link: Schema.optional(Schema.String),
   reportOn: Schema.Literals(["settle", "turn"]),
+  inactive: Schema.optional(Schema.String).annotate({
+    description: "Why notices to the owner are not being delivered.",
+  }),
 });
 export const OrchestratorMcpReportingThread = Schema.Struct({
   threadId: ThreadId,

@@ -111,6 +111,20 @@ it.effect("requires control of the recipient before setting a reporting relation
   }),
 );
 
+it.effect("lets a full-access binder name itself as an auto worker's owner, not the reverse", () =>
+  Effect.gen(function* () {
+    const threads = threadsWith({ "caller-thread": undefined, coordinator: undefined });
+    // A full-access coordinator binds a new auto worker to itself.
+    expect(yield* resolve("caller", undefined, threads)).toEqual({
+      ok: { threadId: id("caller-thread") },
+    });
+    // An auto thread cannot bind itself to a full-access owner it does not control.
+    expect(yield* resolve("coordinator", "caller-thread", threads, undefined, "auto")).toEqual({
+      error: expect.stringContaining("above this caller's auto/default limit"),
+    });
+  }),
+);
+
 it.effect("refuses a provider-native subagent as a report recipient", () =>
   Effect.gen(function* () {
     const threads = threadsWith({ native: undefined }, [], id("native"));

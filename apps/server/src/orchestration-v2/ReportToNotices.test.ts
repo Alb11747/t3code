@@ -23,6 +23,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -298,25 +299,109 @@ it.effect("rejects the second reciprocal reportTo edge under concurrent updates"
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("stops delivering reports when the reporter loses access to the recipient", () =>
+it.effect("delivers a lower-mode reporter's notices and sends to its higher-mode owner", () =>
   Effect.gen(function* () {
     const notices = yield* ReportToNotices.ReportToNotices;
     const engine = yield* Orchestrator.OrchestratorV2;
     yield* setup({ threadId: ownerId });
-    yield* send(childId, "report-before-loss");
-    const [first] = yield* childRuns;
-    yield* notices.handle(yield* endRun(first!, "completed"));
-    expect(yield* ownerNotices).toHaveLength(1);
-
+    // A full-access coordinator launches an auto worker that reports to it.
     yield* engine.dispatch({
       type: "thread.runtime-mode.set",
       commandId: CommandId.make("restrict:reporter"),
       threadId: childId,
       runtimeMode: "auto",
     });
-    yield* send(childId, "report-after-loss");
-    const second = (yield* childRuns).find((run) => run.id !== first!.id)!;
-    yield* notices.handle(yield* endRun(second, "completed"));
+    yield* send(childId, "report-from-auto");
+    const [run] = yield* childRuns;
+    yield* notices.handle(yield* endRun(run!, "completed"));
     expect(yield* ownerNotices).toHaveLength(1);
+
+    const reporterLimit = {
+      runtimeMode: "auto",
+      interactionMode: "default",
+      parentMessageSender: childId,
+    } as const;
+    const explicit = (id: string, text: string, dispatchMode: { type: "queue_after_active" }) =>
+      engine
+        .dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`dispatch:${id}`),
+          messageId: MessageId.make(id),
+          threadId: ownerId,
+          senderThreadId: childId,
+          text,
+          attachments: [],
+          dispatchMode,
+          createdBy: "agent",
+          creationSource: "mcp",
+        })
+        .pipe(Effect.provideService(DispatchModeLimit, reporterLimit));
+    yield* explicit("explicit-report", "Status update", { type: "queue_after_active" });
+    const { messages } = yield* engine.getThreadProjection(ownerId);
+    expect(messages.some((message) => message.id === MessageId.make("explicit-report"))).toBe(true);
+    // The saved owner grants reporting only: a slash command stays above the reporter's limit.
+    const refused = yield* Effect.flip(
+      explicit("explicit-slash", "/compact", { type: "queue_after_active" }),
+    );
+    expect(refused._tag).toBe("OrchestratorThreadAboveModeLimitError");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("records a visible notice once when a report cannot reach an archived owner", () =>
+  Effect.gen(function* () {
+    const notices = yield* ReportToNotices.ReportToNotices;
+    const engine = yield* Orchestrator.OrchestratorV2;
+    yield* setup({ threadId: ownerId });
+    yield* engine.dispatch({
+      type: "thread.archive",
+      commandId: CommandId.make("archive:report-owner"),
+      threadId: ownerId,
+    });
+    yield* send(childId, "finish-after-owner-archive");
+    const [run] = yield* childRuns;
+    const finished = yield* endRun(run!, "completed");
+    yield* notices.handle(finished);
+    yield* notices.handle(finished);
+    expect(yield* ownerNotices).toHaveLength(0);
+    const { turnItems } = yield* engine.getThreadProjection(childId);
+    const issues = turnItems.filter(
+      (item) => item.type === "system_notice" && item.title === "Report delivery issue",
+    );
+    expect(issues).toMatchObject([
+      { type: "system_notice", message: expect.stringContaining("The owner thread is archived.") },
+    ]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each([
+  ["thread.archive", "archived"],
+  ["thread.delete", "deleted"],
+] as const)("records a visible notice on %s with a report still queued", ([type, action]) =>
+  Effect.gen(function* () {
+    const notices = yield* ReportToNotices.ReportToNotices;
+    const engine = yield* Orchestrator.OrchestratorV2;
+    yield* setup({ threadId: ownerId });
+    yield* send(ownerId, "keep-owner-busy");
+    yield* send(childId, "report-to-busy-owner");
+    const [run] = yield* childRuns;
+    yield* notices.handle(yield* endRun(run!, "completed"));
+    const [report] = yield* ownerNotices;
+    const owner = yield* engine.getThreadProjection(ownerId);
+    expect(owner.runs.find((item) => item.userMessageId === report?.id)?.status).toBe("queued");
+    yield* engine.dispatch({
+      type,
+      commandId: CommandId.make(`${type}:report-owner`),
+      threadId: ownerId,
+    });
+    const { turnItems } = yield* engine.getThreadProjection(childId);
+    expect(turnItems).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: "system_notice",
+          title: "Report delivery issue",
+          message: expect.stringContaining(`${action} before the queued report`),
+        }),
+      ]),
+    );
   }).pipe(Effect.provide(layerTest)),
 );

@@ -184,6 +184,10 @@ import {
 } from "./NotificationMailbox.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import {
+  recordReportToDeliveryFailure,
+  reportToDeliveryFailureEvent,
+} from "./ReportToDeliveryFailure.ts";
+import {
   decideGuestMessageSend,
   guestShareAfterCancelledSend,
   releasedGuestAttachmentIds,
@@ -3013,13 +3017,50 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   });
 
   const reportToNoticeIsAllowed = Effect.fnUntraced(function* (
-    notification: OrchestrationV2Notification | undefined,
+    message: Pick<OrchestrationV2ConversationMessage, "id" | "notification"> | undefined,
     recipient: OrchestrationV2AppThread,
-    modes?: Parameters<typeof canDeliverReportTo>[2],
   ) {
-    if (notification?.source.kind !== "reporting_thread") return true;
-    const sender = yield* findThread(notification.source.childThreadId);
-    return sender !== null && canDeliverReportTo(sender, recipient, modes);
+    const source = message?.notification?.source;
+    if (source?.kind !== "reporting_thread" || message === undefined) return true;
+    const sender = yield* findThread(source.childThreadId);
+    if (sender !== null && canDeliverReportTo(sender, recipient)) return true;
+    yield* recordReportToDeliveryFailure(projectionStore, eventSink, {
+      reporterId: source.childThreadId,
+      ownerId: recipient.id,
+      messageId: message.id,
+      reason: "The reporting relationship changed or the owner is unavailable.",
+    }).pipe(
+      Effect.mapError(
+        (cause) => new OrchestratorProjectionError({ threadId: recipient.id, cause }),
+      ),
+    );
+    return false;
+  });
+
+  const pendingReportToFailures = Effect.fnUntraced(function* (
+    command: Extract<OrchestrationV2ServerCommand, { type: "thread.archive" | "thread.delete" }>,
+    runs: ReadonlyArray<OrchestrationV2Run>,
+  ) {
+    const messageIds = runs
+      .filter((run) => run.status === "queued" || run.status === "preparing")
+      .map((run) => run.userMessageId);
+    if (messageIds.length === 0) return [];
+    const { messages } = yield* projectionStore
+      .getThreadRecords(command.threadId, ["messages"], { messageIds })
+      .pipe(mapDispatchError(command));
+    const action = command.type === "thread.archive" ? "archived" : "deleted";
+    const notices = yield* Effect.forEach(messages, (message) => {
+      const source = message.notification?.source;
+      return source?.kind === "reporting_thread"
+        ? reportToDeliveryFailureEvent(projectionStore, {
+            reporterId: source.childThreadId,
+            ownerId: command.threadId,
+            messageId: message.id,
+            reason: `The owner thread was ${action} before the queued report could reach it.`,
+          }).pipe(mapDispatchError(command))
+        : Effect.undefined;
+    });
+    return notices.filter((notice) => notice !== undefined);
   });
 
   const startNextQueuedRunOnce = Effect.fn("Orchestrator.startNextQueuedRun")(
@@ -3066,8 +3107,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           storedQueuedRun.userMessageId.startsWith(TIMED_IDLE_COMPACTION_MESSAGE_PREFIX) ||
           isStalePullRequestWatchWake(projection, storedQueuedRun) ||
           !(yield* reportToNoticeIsAllowed(
-            projection.messages.find((message) => message.id === storedQueuedRun?.userMessageId)
-              ?.notification,
+            projection.messages.find((message) => message.id === storedQueuedRun?.userMessageId),
             projection.thread,
           ))
         ) {
@@ -6615,6 +6655,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ["runs", "attempts", "nodes", "subagents", "messages"],
         { turnItemTypes: [], messageRoles: ["user"] },
       );
+      const failedReports = yield* pendingReportToFailures(command, projection.runs);
+      if (failedReports.length > 0) {
+        yield* Ref.update(events, (existing) => [...existing, ...failedReports]);
+      }
       const emitEvent = emit(events, command);
       const activeRunIds = new Set(
         projection.runs
@@ -14162,11 +14206,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (command.boundaryOffer?.step === "offer") {
       if (
         queuedMessage.notification?.source.kind === "reporting_thread" &&
-        !(yield* reportToNoticeIsAllowed(
-          queuedMessage.notification,
-          projection.thread,
-          turnStartedModes(projection.attempts, targetRun),
-        ))
+        !(yield* reportToNoticeIsAllowed(queuedMessage, projection.thread))
       ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
@@ -18528,7 +18568,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (cause) => new OrchestratorProjectionError({ threadId: deletion.threadId, cause }),
               ),
             );
-          return yield* mapDispatchError(command)(
+          const plan = yield* mapDispatchError(command)(
             planThreadDeletion({
               command: deletion,
               projection,
@@ -18539,6 +18579,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               idAllocator,
             }),
           );
+          const notices = yield* pendingReportToFailures(deletion, projection.runs);
+          return {
+            ...plan,
+            events: [...plan.events, ...notices],
+          };
         });
         // Checked under the thread lock: a message sent since the client looked keeps the thread.
         if (command.onlyIfUnused === true) {
@@ -19341,6 +19386,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             return yield* refuse("The reportTo recipient must be a live thread.");
           if (!isReportToRecipient(owner))
             return yield* refuse("A delegated child cannot receive reportTo notices.");
+          yield* refuseAboveDispatchModeLimit(command, ownerId, owner);
         }
         ownerId =
           owner !== null && owner.deletedAt === null && owner.reportTo?.environmentId === undefined
@@ -19409,7 +19455,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const recipient = yield* findThread(command.threadId);
       if (
         recipient === null ||
-        !(yield* reportToNoticeIsAllowed(command.notification, recipient))
+        !(yield* reportToNoticeIsAllowed(
+          { id: command.messageId, notification: command.notification },
+          recipient,
+        ))
       ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
