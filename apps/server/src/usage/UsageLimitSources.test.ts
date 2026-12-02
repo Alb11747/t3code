@@ -14,6 +14,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -113,6 +114,11 @@ it.effect("keeps malformed source URLs encodable for config subscribers", () =>
 it.effect("publishes a Codex credit policy through the server config subscription codec", () => {
   const alias = "account-0123456789abcdef";
   const sourceId = UsageLimitSourceId.make("offline-router");
+  const malformedSourceId = UsageLimitSourceId.make("malformed-router");
+  const warnings: string[] = [];
+  const logger = Logger.make(({ logLevel, message }) => {
+    if (logLevel === "Warn") warnings.push(String(message));
+  });
   const policy = {
     enabled: true,
     revision: "0",
@@ -162,6 +168,7 @@ it.effect("publishes a Codex credit policy through the server config subscriptio
     );
     expect(snapshots[0]?.accounts[0]?.routerAlias).toBe(alias);
     expect(snapshots[0]?.codexCreditPolicy).toEqual(policy);
+    expect(snapshots[1]?.accounts[0]?.routerAlias).toBe("forecast@example.test");
 
     const encoded = yield* Schema.encodeEffect(ServerConfigStreamEvent)({
       version: 1,
@@ -175,6 +182,9 @@ it.effect("publishes a Codex credit policy through the server config subscriptio
         sources: [{ id: sourceId, accounts: [{ routerAlias: alias }], codexCreditPolicy: policy }],
       },
     });
+    expect(warnings).toEqual([
+      expect.stringContaining(`Usage limit source failed snapshot validation,${malformedSourceId}`),
+    ]);
   }).pipe(
     Effect.provide([
       ServerSettings.layerTest({
@@ -182,6 +192,12 @@ it.effect("publishes a Codex credit policy through the server config subscriptio
           [sourceId]: {
             kind: "cliproxy",
             url: "http://127.0.0.1:18377",
+            managementKey: "fixture",
+            enabled: true,
+          },
+          [malformedSourceId]: {
+            kind: "cliproxy",
+            url: "http://127.0.0.1:18378",
             managementKey: "fixture",
             enabled: true,
           },
@@ -199,8 +215,21 @@ it.effect("publishes a Codex credit policy through the server config subscriptio
         HttpClient.HttpClient,
         HttpClient.make((request) =>
           Effect.sync(() => {
-            const path = new URL(request.url).pathname.replace(/^\/v0\/management\//, "");
-            const response = replies[path];
+            const url = new URL(request.url);
+            const path = url.pathname.replace(/^\/v0\/management\//, "");
+            const response =
+              url.port === "18378" && path === "control"
+                ? {
+                    accounts: [
+                      {
+                        provider: "codex",
+                        auth_index: "forecast-slot",
+                        account: "forecast@example.test",
+                      },
+                    ],
+                    codex_credits: policy,
+                  }
+                : replies[path];
             return HttpClientResponse.fromWeb(
               request,
               response === undefined
@@ -211,6 +240,7 @@ it.effect("publishes a Codex credit policy through the server config subscriptio
         ),
       ),
       NodeCrypto.layer,
+      Logger.layer([logger]),
     ]),
   );
 });

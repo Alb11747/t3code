@@ -11,7 +11,7 @@ import {
   UsageLimitSourceConfig,
   settingsSecretLiteral,
   type UsageLimitSourceId,
-  type UsageLimitSourceSnapshot,
+  UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import { hubRoutes } from "@t3tools/shared/usageLimits";
@@ -394,13 +394,23 @@ export const make = Effect.gen(function* () {
     };
   });
 
+  const isSourceSnapshot = Schema.is(UsageLimitSourceSnapshot);
   const publish = Effect.fn("UsageLimitSources.publish")(function* (
     next: ReadonlyArray<UsageLimitSourceSnapshot>,
   ) {
     const changed = yield* Ref.modify(stateRef, (previous) =>
       Equal.equals(previous, next) ? [false, previous] : [true, next],
     );
-    if (changed) yield* PubSub.publish(changes, next);
+    if (changed) {
+      // The forward-compatible config codec skips a source whose snapshot fails validation.
+      for (const source of next) {
+        const { id } = source;
+        if (!isSourceSnapshot(source)) {
+          yield* Effect.logWarning("Usage limit source failed snapshot validation", id);
+        }
+      }
+      yield* PubSub.publish(changes, next);
+    }
   });
 
   // Serialize refreshes so slow old-settings reads cannot resurrect removed sources after newer refreshes.
