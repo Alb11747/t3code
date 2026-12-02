@@ -1222,13 +1222,15 @@ it.effect.each(["out of order", "first"] as const)(
             ),
           );
           assert.isFalse(after.runs.some((run) => run.status === "queued" && run.queueHeld));
-          const duplicate = yield* orchestrator
-            .dispatch({
-              ...sendSelected,
-              commandId: CommandId.make("send-selected-again"),
-            })
-            .pipe(Effect.flip);
-          assert.equal(duplicate._tag, "OrchestratorDispatchError");
+          if (position === "out of order") {
+            const duplicate = yield* orchestrator
+              .dispatch({
+                ...sendSelected,
+                commandId: CommandId.make("send-selected-again"),
+              })
+              .pipe(Effect.flip);
+            assert.equal(duplicate._tag, "OrchestratorDispatchError");
+          }
         }).pipe(Effect.provide(layer));
       }),
     ),

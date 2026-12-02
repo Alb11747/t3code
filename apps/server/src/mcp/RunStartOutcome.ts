@@ -21,7 +21,7 @@ import {
   type ThreadManagementService,
 } from "../orchestration-v2/ThreadManagementService.ts";
 
-const START_WAIT_MS = 15_000;
+export const START_WAIT_MS = 15_000;
 const stillStarting: OrchestratorMcpRunStartOutcome = {
   state: "still-starting",
   reason: "The provider has not confirmed the turn yet. It may still start.",

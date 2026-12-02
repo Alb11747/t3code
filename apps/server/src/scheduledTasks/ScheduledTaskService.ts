@@ -1066,8 +1066,15 @@ export const layerWithOutbox = Layer.effect(
               nextRunAtIso !== null &&
               Date.parse(nextRunAtIso) <= DateTime.toEpochMillis(now)
             ) {
-              const schedule = yield* decodeScheduleJson(row.schedule_json);
-              if (schedule.type === "interval") {
+              const schedule = yield* decodeScheduleJson(row.schedule_json).pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("Could not read the schedule while settling an Auto run.", {
+                    taskId,
+                    cause,
+                  }).pipe(Effect.as(null)),
+                ),
+              );
+              if (schedule?.type === "interval") {
                 nextRunAtIso = nextRunAt({ enabled: true, schedule }, now);
               }
             }

@@ -97,6 +97,7 @@ import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import * as OrchestratorToolkitTestkit from "./OrchestratorMcpToolkit.fork.testkit.ts";
 import { McpSchema, McpServer } from "effect/ai";
 import { resolveRuntimeMode } from "./delegatedTaskModes.ts";
+import { START_WAIT_MS } from "./RunStartOutcome.ts";
 import type { ProjectionRecordFilter } from "../orchestration-v2/ProjectionStore.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
@@ -114,7 +115,7 @@ const createWithStoppedWorker = <E, R>(
 ) =>
   Effect.gen(function* () {
     const clock = yield* Clock.Clock;
-    const startWait = Duration.seconds(15);
+    const startWait = Duration.millis(START_WAIT_MS);
     const timers = yield* Queue.unbounded<void>();
     const advance = Queue.takeN(timers, expectedStarts).pipe(
       Effect.andThen(TestClock.adjust(startWait)),
