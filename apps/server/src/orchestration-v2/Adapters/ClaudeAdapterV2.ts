@@ -16072,7 +16072,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       claim === undefined ||
                       signal.aborted ||
                       hookInput.agent_id !== undefined ||
-                      hookInput.session_id !== nativeThreadId ||
                       live === undefined ||
                       live.stopping ||
                       !live.capabilities.has("interrupt_cancel_queued_v1") ||

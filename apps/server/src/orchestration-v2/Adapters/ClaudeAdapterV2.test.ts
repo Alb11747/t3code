@@ -4600,14 +4600,17 @@ describe("ClaudeAdapterV2 background wake turns", () => {
   );
 
   it.effect(
-    "gives the first prompt a compaction reminder after a fresh MCP registration retry",
+    "restores the compaction reminder and tool-boundary claims after a fresh MCP registration retry",
     () =>
       Effect.gen(function* () {
         const registrationStarted = Promise.withResolvers<void>();
+        const retryFrames = Promise.withResolvers<ReadonlyArray<SDKMessage>>();
+        const framesProcessed = Promise.withResolvers<void>();
         const querySpy = vi.spyOn(ClaudeSdk, "query").mockImplementation(() => {
           const firstLaunch = querySpy.mock.calls.length === 1;
           const messages = Promise.withResolvers<IteratorResult<SDKMessage>>();
           const endMessages = () => messages.resolve({ done: true, value: undefined });
+          let nextFrame = 0;
           return {
             initializationResult: async () => ({}),
             setMcpServers: () => {
@@ -4616,7 +4619,18 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                 ? new Promise<ClaudeSdk.McpSetServersResult>(() => {})
                 : Promise.resolve({ added: ["t3-code"], removed: [], errors: {} });
             },
-            next: () => messages.promise,
+            next: () =>
+              firstLaunch
+                ? messages.promise
+                : Promise.race([
+                    messages.promise,
+                    retryFrames.promise.then((frames) => {
+                      const frame = frames[nextFrame++];
+                      if (frame !== undefined) return { done: false as const, value: frame };
+                      framesProcessed.resolve();
+                      return messages.promise;
+                    }),
+                  ]),
             return: async () => {
               endMessages();
               return messages.promise;
@@ -4642,6 +4656,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ),
         );
         const threadId = ThreadId.make("thread-claude-reminder-retry");
+        const claimAgentMessages = vi.fn<ProviderContinuationRequests.ClaimAgentMessages>(() =>
+          Effect.succeed([]),
+        );
         yield* (yield* McpProviderSessions.McpProviderSessions).set({
           environmentId: EnvironmentId.make("environment-claude-reminder-retry"),
           threadId,
@@ -4661,6 +4678,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           random: yield* SecureRandom.SecureRandom,
           idAllocator: yield* IdAllocator.IdAllocatorV2,
           queryRunner,
+          continuationRequests: { offer: () => Effect.void, claimAgentMessages },
         });
         const modelSelection = { ...CLAUDE_TEST_MODEL_SELECTION, options: [] };
         const runtimePolicy = { ...CLAUDE_TEST_RUNTIME_POLICY, cwd };
@@ -4730,6 +4748,39 @@ describe("ClaudeAdapterV2 background wake turns", () => {
               'Last reported context: unknown tokens used. Advisory compaction threshold: 120000 tokens. Idle before this message: no earlier turn recorded. At a useful milestone, you can compact and continue by queuing a message to your own thread with contextPolicy:"compact".',
           },
         });
+
+        retryFrames.resolve([
+          claudeSdkFrame({
+            type: "system",
+            subtype: "init",
+            capabilities: ["interrupt_cancel_queued_v1"],
+            session_id: sessionId!,
+          }),
+          claudeSdkFrame({
+            type: "system",
+            subtype: "status",
+            status: null,
+            user_message_uuid: message?.uuid,
+            session_id: sessionId!,
+          }),
+        ]);
+        yield* Effect.promise(() => framesProcessed.promise);
+        const boundary = replacement.options?.hooks?.PostToolBatch?.[0]?.hooks[0];
+        assert.isDefined(boundary);
+        yield* Effect.promise(() =>
+          boundary!(
+            {
+              hook_event_name: "PostToolBatch",
+              session_id: sessionId!,
+              transcript_path: "",
+              cwd,
+              tool_calls: [],
+            },
+            undefined,
+            { signal: new AbortController().signal },
+          ),
+        );
+        assert.lengthOf(claimAgentMessages.mock.calls, 1);
       }).pipe(
         Effect.scoped,
         Effect.provide(
