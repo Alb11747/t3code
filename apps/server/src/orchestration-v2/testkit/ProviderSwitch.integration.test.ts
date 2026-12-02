@@ -40,6 +40,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import { accountMoveCompactionMessageId } from "../../provider/ThreadAccountRouting.ts";
 import { CommandPolicyCapabilityUnsupportedError } from "../CommandPolicy.ts";
 import {
   ClaudeAgentSdkQueryRunnerError,
@@ -91,6 +92,8 @@ interface CapturedTurn {
   readonly nativeThreadId?: string | null;
   readonly providerTurnOrdinal?: number;
   readonly nativeThreadHasTurns?: boolean;
+  readonly idleCompaction?: true;
+  readonly promptCacheExpiresAt?: DateTime.Utc;
 }
 
 function unimplemented(driver: ProviderDriverKind, detail: string) {
@@ -353,6 +356,12 @@ function makeTestAdapter(input: {
                   ...(turnInput.nativeThreadHasTurns === undefined
                     ? {}
                     : { nativeThreadHasTurns: turnInput.nativeThreadHasTurns }),
+                  ...(turnInput.idleCompaction === undefined
+                    ? {}
+                    : { idleCompaction: turnInput.idleCompaction }),
+                  ...(turnInput.promptCacheExpiresAt === undefined
+                    ? {}
+                    : { promptCacheExpiresAt: turnInput.promptCacheExpiresAt }),
                 },
               ]);
               const providerTurnId = ProviderTurnId.make(
@@ -1927,6 +1936,107 @@ describe("orchestration v2 provider switching", () => {
         );
       }),
     ),
+  );
+
+  it.live.each(["idle", "account move", "manual"] as const)(
+    "forwards the cache expiry only for warm compaction (%s)",
+    (trigger) =>
+      Effect.gen(function* () {
+        const cwd = yield* checkpointWorkspace("compaction-cache-expiry");
+        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+        const expiresAt = DateTime.add(yield* DateTime.now, { minutes: 5 });
+        const registry = ProviderAdapterRegistry.layerFromAdapters([
+          makeTestAdapter({
+            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+            driver: CLAUDE_DRIVER,
+            capabilities: ClaudeProviderCapabilitiesV2,
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            responseByRunOrdinal: {},
+            capturedTurns,
+            tokenUsageByRunOrdinal: {
+              1: { usedTokens: 1_000, promptCacheExpiresAt: DateTime.formatIso(expiresAt) },
+            },
+          }),
+        ]);
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make("cache-expiry:create"),
+            threadId,
+            projectId,
+            createdBy: "user",
+            creationSource: "web",
+            title: "Compaction cache expiry",
+            modelSelection: CLAUDE_MODEL_SELECTION,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("cache-expiry:seed"),
+            messageId: MessageId.make("cache-expiry:seed"),
+            threadId,
+            text: "Start the thread",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "start_immediately" },
+          });
+          assert.equal((yield* waitForIdle(threadId)).runs.at(-1)?.status, "completed");
+          yield* worker.drain();
+
+          const messageId =
+            trigger === "account move"
+              ? accountMoveCompactionMessageId(
+                  threadId,
+                  DateTime.toEpochMillis(yield* DateTime.now),
+                )
+              : MessageId.make("cache-expiry:compact");
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(messageId),
+            messageId,
+            threadId,
+            text: "/compact",
+            attachments: [],
+            ...(trigger === "idle" ? { idleCompaction: "beforeCacheExpires" as const } : {}),
+            ...(trigger === "manual"
+              ? { createdBy: "user" as const, creationSource: "web" as const }
+              : { createdBy: "agent" as const, creationSource: "server" as const }),
+            dispatchMode: {
+              type: trigger === "account move" ? "queue_after_active" : "start_immediately",
+            },
+          });
+          assert.equal((yield* waitForIdle(threadId)).runs.at(-1)?.status, "completed");
+
+          const turns = yield* Ref.get(capturedTurns);
+          assert.lengthOf(turns, 2);
+          assert.equal(turns[1]?.text, "/compact");
+          assert.equal(turns[1]?.idleCompaction, trigger === "manual" ? undefined : true);
+          assert.deepEqual(
+            turns[1]?.promptCacheExpiresAt,
+            trigger === "manual" ? undefined : expiresAt,
+          );
+        }).pipe(
+          Effect.provide(
+            ProviderReplayHarness.layerWithRegistry(
+              {
+                name: "compaction-cache-expiry",
+                runtimePolicyOverride: {
+                  cwd,
+                  approvalPolicy: "never",
+                  sandboxPolicy: { type: "readOnly" },
+                },
+              },
+              registry,
+            ),
+          ),
+        );
+      }),
   );
 
   it.live.each(["native", "legacy"] as const)(
