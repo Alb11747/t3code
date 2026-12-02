@@ -89,8 +89,16 @@ const decodeThreadSearchResult = Schema.decodeUnknownEffect(
   ThreadToolkit.tools.t3_thread_search.successSchema,
 );
 
-const threadToolkitWithProviders = (providers: ReadonlyArray<ServerProvider>) =>
+const threadToolkitWithProviders = (
+  providers: ReadonlyArray<ServerProvider>,
+  agentsCanAllowCodexCredits?: boolean,
+) =>
   McpHttpServer.layerThreadToolkit.pipe(
+    Layer.provide(
+      ServerSettings.layerTest(
+        agentsCanAllowCodexCredits === undefined ? {} : { agentsCanAllowCodexCredits },
+      ),
+    ),
     Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
     Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
     Layer.provide(
@@ -128,6 +136,51 @@ const client = McpSchema.McpServerClient.of({
   },
   getClient: Effect.die("unused"),
 });
+
+it.effect.each([undefined, true, false])(
+  "enforces the owner's agent credit setting (%s)",
+  (optIn) => {
+    const shell = McpToolAccessTestkit.liveThreadShell(threadId);
+    const projection = McpToolAccessTestkit.idleThreadProjection(shell);
+    const commands: Array<OrchestrationV2ServerCommand> = [];
+    return Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      for (const codexFunding of ["allow-credits", "plan-only", "inherit"] as const) {
+        const result = yield* server
+          .callTool({ name: "t3_thread_configure", arguments: { codexFunding } })
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+            Effect.provideService(McpSchema.McpServerClient, client),
+          );
+        if (optIn === false && codexFunding === "allow-credits") {
+          expect(declaredFailure(result)).toMatchObject({ code: "capability_denied" });
+          expect(commands).toEqual([]);
+        } else {
+          expect(result.isError, JSON.stringify(result.content)).toBe(false);
+          expect(commands.at(-1)).toMatchObject({ codexFunding });
+        }
+      }
+    }).pipe(
+      Effect.provide(
+        threadToolkitWithProviders([], optIn).pipe(
+          Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+          Layer.provide(NodeCrypto.layer),
+          Layer.provide(
+            Layer.mock(ThreadManagement.ThreadManagementService)({
+              getThreadShell: () => Effect.succeed(shell),
+              getProjectThreadRecords: () => Effect.succeed(projection),
+              dispatch: (command) =>
+                Effect.sync(() => {
+                  commands.push(command);
+                  return { sequence: commands.length } as never;
+                }),
+            }),
+          ),
+        ),
+      ),
+    );
+  },
+);
 
 it.effect("configuring a Codex family dispatches reasoningEffort for the effort alias", () => {
   const shell = McpToolAccessTestkit.liveThreadShell(threadId, {
@@ -1043,6 +1096,7 @@ it.effect("search names the calling thread, so an agent can tell its own match a
   }).pipe(
     Effect.provide(
       McpHttpServer.layerThreadToolkit.pipe(
+        Layer.provide(ServerSettings.layerTest()),
         Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
@@ -1390,6 +1444,7 @@ it.effect.each([
   }).pipe(
     Effect.provide(
       McpHttpServer.layerThreadToolkit.pipe(
+        Layer.provide(ServerSettings.layerTest()),
         Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
@@ -1432,6 +1487,7 @@ it.effect("run_scheduled_task_now reports why a started run failed to dispatch",
   }).pipe(
     Effect.provide(
       McpHttpServer.layerThreadToolkit.pipe(
+        Layer.provide(ServerSettings.layerTest()),
         Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),

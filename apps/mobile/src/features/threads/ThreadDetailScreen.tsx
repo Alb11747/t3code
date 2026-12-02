@@ -138,7 +138,7 @@ import {
 import { useNativeWorkspaceColumnsSupported } from "../../native/NativeWorkspaceColumns";
 import { useDeviceType, useNativeColumnLayoutMetrics } from "../../native/native-layout-metrics";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { collectProviderUsageLimits } from "@t3tools/shared/usageLimits";
+import { canOfferCodexCredits, collectProviderUsageLimits } from "@t3tools/shared/usageLimits";
 import type { ComposerEditorHandle } from "../../components/ComposerEditor";
 import type { StatusTone } from "../../components/StatusPill";
 import {
@@ -1326,6 +1326,9 @@ function ThreadDetailBody(
       ? null
       : { width: Math.max(0, columnWidth - controlInsets.left - controlInsets.right) };
   const selectedInstanceId = props.selectedThread.modelSelection.instanceId;
+  const threadProvider = props.serverConfig?.providers.find(
+    (provider) => provider.instanceId === props.selectedThread?.modelSelection.instanceId,
+  );
   const selectedProviderSkills = (() => {
     const provider = props.serverConfig?.providers.find(
       (candidate) => candidate.instanceId === selectedInstanceId,
@@ -1802,12 +1805,12 @@ function ThreadDetailBody(
                       environmentId={props.environmentId}
                       canUseCodexCredits={
                         props.selectedThread.source.codexFunding !== undefined &&
-                        props.serverConfig?.providers.some(
-                          (provider) =>
-                            provider.instanceId ===
-                              props.selectedThread.modelSelection.instanceId &&
-                            provider.driver === "codex",
-                        ) === true
+                        canOfferCodexCredits(
+                          props.serverConfig?.settings.codexPaused ?? false,
+                          threadProvider,
+                          props.selectedThread.modelSelection.model,
+                          props.serverConfig?.usageLimitSources ?? [],
+                        )
                       }
                     />
                     <KeepWarmStallCard

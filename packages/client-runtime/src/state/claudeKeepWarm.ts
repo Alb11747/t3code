@@ -62,7 +62,7 @@ export function activeKeepWarmHold(
 const NO_STALLED_SUBAGENTS: ReadonlyMap<ThreadId, ReadonlyArray<ThreadId>> = new Map();
 
 /**
- * Each thread's direct subagents that are held (a keep-warm stall or a paced wait), or have a
+ * Each thread's direct subagents that are held, or have a
  * held subagent below them, so a parent waiting on one shows the stall. Side chats are not
  * waited on, so they never count.
  */
@@ -77,13 +77,16 @@ export function stalledSubagentsByThread(
       | "status"
       | "activeRunId"
       | "activityRunStatus"
+      | "codexUsageHold"
     >
   >,
 ): ReadonlyMap<ThreadId, ReadonlyArray<ThreadId>> {
   const isSubagent = (thread: Pick<OrchestrationV2ThreadShell, "lineage">) =>
     thread.lineage.relationshipToParent === "subagent" && thread.lineage.sideChat !== true;
   const held = threads.filter(
-    (thread) => isSubagent(thread) && (thread.keepWarmStalled === true || threadPacedWait(thread)),
+    (thread) =>
+      isSubagent(thread) &&
+      (thread.keepWarmStalled === true || threadPacedWait(thread) || thread.codexUsageHold != null),
   );
   if (held.length === 0) return NO_STALLED_SUBAGENTS;
   const byId = new Map(threads.map((thread) => [thread.id, thread] as const));

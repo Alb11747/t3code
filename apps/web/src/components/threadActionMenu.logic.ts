@@ -9,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import type { UsageResetSnoozeOption } from "@t3tools/client-runtime/usage-reset-snooze";
+import { codexDefaultFundingLabel } from "@t3tools/shared/usageLimitsCopy";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
@@ -153,6 +154,7 @@ export interface ThreadActionMenuState {
   /** Fork: whether reporting threads show at the top level; undefined when nothing reports here. */
   readonly reportTopLevel?: boolean | undefined;
   readonly codexFunding?: CodexFunding | undefined;
+  readonly codexDefaultPlanOnly?: boolean | undefined;
   readonly codexQuotaWait?: CodexQuotaWait | undefined;
   readonly isSnoozed: boolean;
   readonly canSnoozeNow: boolean;
@@ -447,17 +449,17 @@ export function buildThreadActionMenuItems(
       : [
           {
             id: "codex-funding" as const,
-            label: resolve(msg("Codex credits")),
+            label: resolve(msg("Codex funding")),
             children: (
               [
-                ["inherit", msg("Follow settings")],
-                ["plan-only", msg("Plan usage only")],
-                ["allow-credits", msg("Use credits for this thread")],
+                ["inherit", codexDefaultFundingLabel(state.codexDefaultPlanOnly ?? true, resolve)],
+                ["plan-only", resolve(msg("Subscription quota only"))],
+                ["allow-credits", resolve(msg("Allow paid credits for this thread"))],
               ] as const
             ).map(([choice, label]) => ({
               id: `codex-funding:${choice}` as const,
               checked: choice === state.codexFunding,
-              label: resolve(label),
+              label,
             })),
           },
           {

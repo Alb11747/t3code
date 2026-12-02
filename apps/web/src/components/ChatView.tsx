@@ -8,7 +8,7 @@ import {
 } from "./chat/runtimeModeConfig";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import { canOfferCodexCredits, resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
 import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
@@ -2938,6 +2938,18 @@ export default function ChatView(props: ChatViewProps) {
     );
     return item ? [item] : [];
   });
+  const creditProvider = providerStatuses.find(
+    (provider) => provider.instanceId === activeThreadShell?.modelSelection.instanceId,
+  );
+  const canUseCodexCredits =
+    canOperateThread &&
+    activeThreadShell?.source.codexFunding !== undefined &&
+    canOfferCodexCredits(
+      settings.codexPaused,
+      creditProvider,
+      activeThreadShell.modelSelection.model,
+      serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
+    );
   const limitRecoveryBanner = useUsageLimitRecoveryBannerItem(
     limitRecoveryRun !== null && activeThreadShell !== null
       ? {
@@ -2953,32 +2965,28 @@ export default function ChatView(props: ChatViewProps) {
             activeThreadShell.source.codexQuotaWait === "return-error",
           snoozedUntil: activeThreadShell.snoozedUntil,
           timestampFormat,
-          onUseCredits:
-            canOperateThread &&
-            activeProviderStatus?.driver === "codex" &&
-            activeThreadShell.source.codexFunding !== undefined &&
-            !settings.codexPaused
-              ? async () => {
-                  const result = await startThreadTurn({
-                    environmentId,
-                    input: {
-                      threadId: activeThreadShell.id,
-                      manualContinuationOfRunId: limitRecoveryRun.runId,
-                      allowCodexCredits: true,
-                      message: {
-                        messageId: newMessageId(),
-                        role: "user",
-                        text: "",
-                        attachments: [],
-                      },
-                      runtimeMode: activeThreadShell.runtimeMode,
-                      interactionMode: activeThreadShell.interactionMode,
-                      dispatchMode: "start",
+          onUseCredits: canUseCodexCredits
+            ? async () => {
+                const result = await startThreadTurn({
+                  environmentId,
+                  input: {
+                    threadId: activeThreadShell.id,
+                    manualContinuationOfRunId: limitRecoveryRun.runId,
+                    allowCodexCredits: true,
+                    message: {
+                      messageId: newMessageId(),
+                      role: "user",
+                      text: "",
+                      attachments: [],
                     },
-                  });
-                  if (result._tag === "Failure") throw squashAtomCommandFailure(result);
-                }
-              : undefined,
+                    runtimeMode: activeThreadShell.runtimeMode,
+                    interactionMode: activeThreadShell.interactionMode,
+                    dispatchMode: "start",
+                  },
+                });
+                if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+              }
+            : undefined,
           onChange: async (limitRecovery) => {
             const result = await updateThreadMetadata({
               environmentId,
@@ -2996,7 +3004,7 @@ export default function ChatView(props: ChatViewProps) {
       ? codexUsageHoldBannerItem(
           codexHold,
           timestampFormat,
-          !canOperateThread || activeThreadShell.source.activeRunId === null
+          !canUseCodexCredits || activeThreadShell.source.activeRunId === null
             ? null
             : async () => {
                 const runId = activeThreadShell.source.activeRunId;

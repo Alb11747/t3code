@@ -13180,6 +13180,15 @@
   "b4f727ba6f6803f5": "Utiliser des crédits pour cette exécution",
   "2255d8f83c53873c": "Impossible d’utiliser les crédits",
   "0867d8e744abe668": "Tous les comptes Codex",
-  "7dfce259a8dfdc40": "Bloquer par défaut les crédits payants de Codex sur ce hub",
-  "76aa4a353f5b5b19": "Réinitialisation prévue le {date} ({timezone}) · {window}"
+  "76aa4a353f5b5b19": "Réinitialisation prévue le {date} ({timezone}) · {window}",
+  "884b2178972c1d63": "Suivre le réglage T3 (quota d’abonnement uniquement)",
+  "3eeeeeb2c45d8ca4": "Suivre le réglage T3 (crédits payants autorisés)",
+  "9aa9bfe77ec6e79d": "Utiliser par défaut le quota d’abonnement pour les fils Codex de T3",
+  "bb0dadcb922b1e3f": "Autoriser les agents à activer les crédits Codex payants dans un fil",
+  "a24c0455d9dc83a2": "Financement de Codex",
+  "4afb47e1892b7f6a": "Quota d’abonnement uniquement",
+  "e964278093f81342": "Autoriser les crédits payants pour ce fil",
+  "cc08be52b3c60fe9": "Reprendre Codex partout",
+  "ed1b7c68d543abaf": "Exiger une autorisation pour dépenser des crédits sur ce hub",
+  "e589e88eb168e881": "S’applique à tous les clients qui passent par ce hub."
 }

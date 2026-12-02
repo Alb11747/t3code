@@ -59,7 +59,7 @@ function CodexCreditProtection({ source }: { readonly source: CodexCreditSource 
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
-  const label = gt("Block paid Codex credits on this hub by default");
+  const label = gt("Require permission to spend credits on this hub");
   const change = async (enabled: boolean) => {
     setBusy(true);
     try {
@@ -75,7 +75,12 @@ function CodexCreditProtection({ source }: { readonly source: CodexCreditSource 
     <View className="gap-3 rounded-[24px] bg-grouped-card p-4">
       <Text className="text-base font-t3-medium text-foreground">{source.label}</Text>
       <View className="flex-row items-center justify-between gap-3">
-        <Text className="shrink text-sm text-foreground">{label}</Text>
+        <View className="shrink">
+          <Text className="text-sm text-foreground">{label}</Text>
+          <Text className="text-xs text-foreground-muted">
+            {gt("Applies to every client that routes through this hub.")}
+          </Text>
+        </View>
         <ThemedSwitch
           accessibilityLabel={label}
           disabled={!allowed || busy}

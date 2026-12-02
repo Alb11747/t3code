@@ -22,6 +22,15 @@ import {
 } from "./usageLimits.ts";
 
 /** @public */
+export function codexDefaultFundingLabel(planOnly: boolean, resolve: MFunctionType = mFallback) {
+  return resolve(
+    planOnly
+      ? msg("Use T3 default (subscription quota only)")
+      : msg("Use T3 default (paid credits allowed)"),
+  );
+}
+
+/** @public */
 export function formatCodexExpectedReset(
   reset: CodexCreditPolicy["expected_resets"][number],
   locale: string,

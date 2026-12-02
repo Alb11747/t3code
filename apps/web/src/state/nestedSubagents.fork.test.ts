@@ -1,4 +1,4 @@
-import type { OrchestrationV2ThreadShell } from "@t3tools/contracts";
+import { EventId, type OrchestrationV2ThreadShell } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { deriveNestedSubagentTree, descendantRunStatus } from "./nestedSubagents.fork";
@@ -90,7 +90,7 @@ describe("deriveNestedSubagentTree", () => {
     expect(rowsOf(tree)).toEqual({ child: ["grandchild@1:running"] });
   });
 
-  it("shows a paced-waiting Codex grandchild as stalled and out of runningCount", () => {
+  it("shows paced and quota-held Codex grandchildren as stalled rather than running", () => {
     const pacedGrandchild = {
       ...shell("paced-grandchild", "child", { status: "queued" }),
       activeRunId: null,
@@ -100,9 +100,15 @@ describe("deriveNestedSubagentTree", () => {
       shell("root", null),
       shell("child", "root"),
       pacedGrandchild,
+      {
+        ...shell("quota-grandchild", "child", { status: "waiting" }),
+        codexUsageHold: { token: EventId.make("quota-hold"), reason: "usage-limit", resetAt: null },
+      },
     ]);
 
     expect(tree.runningCount).toBe(0);
-    expect(rowsOf(tree)).toEqual({ child: ["paced-grandchild@1:stalled"] });
+    expect(rowsOf(tree)).toEqual({
+      child: ["paced-grandchild@1:stalled", "quota-grandchild@1:stalled"],
+    });
   });
 });

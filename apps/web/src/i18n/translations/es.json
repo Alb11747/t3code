@@ -22767,6 +22767,15 @@
   "a8eeacfd2f0dde0e": "Suscripción de Codex créditos de pago",
   "8cda06b6262a3119": "Codex pausar reanudar cuota",
   "0867d8e744abe668": "Todas las cuentas de Codex",
-  "7dfce259a8dfdc40": "Bloquear por defecto el uso de créditos de pago de Codex en este hub",
-  "76aa4a353f5b5b19": "Reinicio previsto {date} ({timezone}) · {window}"
+  "76aa4a353f5b5b19": "Reinicio previsto {date} ({timezone}) · {window}",
+  "884b2178972c1d63": "Usar el valor de T3 (solo cuota de suscripción)",
+  "3eeeeeb2c45d8ca4": "Usar el valor de T3 (créditos de pago permitidos)",
+  "a24c0455d9dc83a2": "Financiación de Codex",
+  "4afb47e1892b7f6a": "Solo cuota de suscripción",
+  "e964278093f81342": "Permitir créditos de pago en este hilo",
+  "cc08be52b3c60fe9": "Reanudar Codex en todas partes",
+  "9aa9bfe77ec6e79d": "Usar la cuota de suscripción por defecto en los hilos de Codex de T3",
+  "bb0dadcb922b1e3f": "Permitir que los agentes habiliten créditos de pago de Codex para un hilo",
+  "ed1b7c68d543abaf": "Exigir permiso para gastar créditos en este hub",
+  "e589e88eb168e881": "Se aplica a todos los clientes que pasan por este hub."
 }

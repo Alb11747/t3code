@@ -11,6 +11,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   type LimitAccount,
+  canOfferCodexCredits,
   displayLimitWindows,
   cursorUsageWindowDetails,
   collectProviderUsageLimits,
@@ -32,6 +33,44 @@ import {
 import { collectLimitNotices, formatCodexExpectedReset } from "./usageLimitsCopy.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
+
+it("offers paid Codex credits only when unpaused and credits may be available", () => {
+  const limits = { checkedAt: "2026-09-03T11:00:00.000Z", windows: [] };
+  const usage = (hasCredits: boolean, unlimited: boolean, balance: number) => ({
+    ...limits,
+    usageCredits: { hasCredits, unlimited, balance },
+  });
+  const empty = provider({ usageLimits: usage(false, false, 0) });
+  const unlimited = provider({ usageLimits: usage(true, true, 0) });
+  expect(canOfferCodexCredits(true, unlimited, null, [])).toBe(false);
+  expect(canOfferCodexCredits(false, undefined, null, [])).toBe(true);
+  expect(canOfferCodexCredits(false, empty, null, [])).toBe(false);
+  expect(canOfferCodexCredits(false, unlimited, null, [])).toBe(true);
+
+  const endpoint = "https://example.test";
+  const routed = { ...unlimited, auth: { ...unlimited.auth, endpoint } };
+  const account = { id: "account", driver: routed.driver, usageLimits: usage(true, false, 0) };
+  const hub = {
+    id: UsageLimitSourceId.make("hub"),
+    kind: "cliproxy" as const,
+    label: "Hub",
+    origin: endpoint,
+    checkedAt: limits.checkedAt,
+    accounts: [account],
+  };
+  expect(canOfferCodexCredits(false, routed, null, [hub])).toBe(false);
+  expect(canOfferCodexCredits(false, routed, null, [{ ...hub, unreadProviders: ["codex"] }])).toBe(
+    true,
+  );
+  expect(
+    canOfferCodexCredits(false, routed, null, [
+      {
+        ...hub,
+        accounts: [account, { ...account, id: "backup", usageLimits: usage(true, false, 1) }],
+      },
+    ]),
+  ).toBe(true);
+});
 
 const window = {
   id: "five_hour",

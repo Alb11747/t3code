@@ -22775,6 +22775,15 @@
   "a8eeacfd2f0dde0e": "Assinatura do Codex créditos pagos",
   "8cda06b6262a3119": "Codex pausar retomar cota",
   "0867d8e744abe668": "Todas as contas do Codex",
-  "7dfce259a8dfdc40": "Bloquear por padrão os créditos pagos do Codex neste hub",
-  "76aa4a353f5b5b19": "Redefinição prevista em {date} ({timezone}) · {window}"
+  "76aa4a353f5b5b19": "Redefinição prevista em {date} ({timezone}) · {window}",
+  "884b2178972c1d63": "Usar o padrão do T3 (somente cota da assinatura)",
+  "3eeeeeb2c45d8ca4": "Usar o padrão do T3 (créditos pagos permitidos)",
+  "a24c0455d9dc83a2": "Financiamento do Codex",
+  "4afb47e1892b7f6a": "Somente cota da assinatura",
+  "e964278093f81342": "Permitir créditos pagos para este tópico",
+  "cc08be52b3c60fe9": "Retomar o Codex em todos os lugares",
+  "9aa9bfe77ec6e79d": "Usar a cota da assinatura por padrão nos tópicos Codex do T3",
+  "bb0dadcb922b1e3f": "Permitir que agentes habilitem créditos pagos do Codex para um tópico",
+  "ed1b7c68d543abaf": "Exigir permissão para gastar créditos neste hub",
+  "e589e88eb168e881": "Aplica-se a todos os clientes que passam por este hub."
 }

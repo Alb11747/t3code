@@ -509,7 +509,7 @@ export const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "codex-plan-usage-only",
-    title: msg("Codex plan usage only by default"),
+    title: msg("Use subscription quota by default for T3 Codex threads"),
     to: "/settings/threads",
     searchTerms: [msg("Codex subscription paid credits")],
   },
@@ -531,6 +531,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/threads",
     scope: "environment-defaults",
     searchTerms: ["usage quota rate limit reset credit redeem agent mcp"],
+  },
+  {
+    id: "agents-allow-codex-credits",
+    title: msg("Let agents allow paid Codex credits for a thread"),
+    to: "/settings/threads",
+    scope: "environment-defaults",
+    searchTerms: ["Codex subscription paid credits agent mcp"],
   },
   {
     id: "working-shelf",

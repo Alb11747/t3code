@@ -2,6 +2,7 @@ import { T, useGT, msg, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import {
   type AgentFeedbackMode,
+  AuthProvidersManageScope,
   AuthSettingsWriteScope,
   isManagedSettingPath,
   type ServerSettingsPatch,
@@ -81,6 +82,7 @@ export function AutoSettleSettingsRows(props: {
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
   const writableEnvironments = useEnvironmentsWithScope(selectedTargets, AuthSettingsWriteScope);
+  const providerAdmins = useEnvironmentsWithScope(selectedTargets, AuthProvidersManageScope);
   const projectSelected = selectedProjectKey !== null;
 
   const projectMembers = projectSelected
@@ -110,6 +112,7 @@ export function AutoSettleSettingsRows(props: {
       codexPlanUsageOnly?: boolean;
       codexPaused?: boolean;
       agentsCanRedeemResetCredits?: boolean;
+      agentsCanAllowCodexCredits?: boolean;
     },
   ) => props.write(patch);
 
@@ -138,8 +141,10 @@ export function AutoSettleSettingsRows(props: {
         <SettingsSection title={gt`Usage limits`}>
           <SettingsSwitchRow
             icon="clock"
-            label={gt`Codex plan usage only by default`}
-            subtitle={gt`Use subscription quota unless a Codex thread explicitly allows paid credits.`}
+            label={gt("Use subscription quota by default for T3 Codex threads")}
+            subtitle={gt(
+              "Use subscription quota unless a Codex thread explicitly allows paid credits.",
+            )}
             value={uniformMobileSetting(displayTargets, "codexPlanUsageOnly")}
             disabled={disabledFor("codexPlanUsageOnly")}
             onValueChange={(value) => writeToAll({ codexPlanUsageOnly: value })}
@@ -179,6 +184,16 @@ export function AutoSettleSettingsRows(props: {
               onValueChange={(value) => writeToAll({ agentsCanRedeemResetCredits: value })}
             />
           )}
+          <SettingsSwitchRow
+            icon="clock"
+            label={gt("Let agents allow paid Codex credits for a thread")}
+            value={uniformMobileSetting(displayTargets, "agentsCanAllowCodexCredits")}
+            disabled={
+              disabledFor("agentsCanAllowCodexCredits") ||
+              displayTargets.some((target) => !providerAdmins.has(target.environment.environmentId))
+            }
+            onValueChange={(value) => writeToAll({ agentsCanAllowCodexCredits: value })}
+          />
         </SettingsSection>
       ) : null}
       <SettingsSection title={gt`Auto-settle`}>

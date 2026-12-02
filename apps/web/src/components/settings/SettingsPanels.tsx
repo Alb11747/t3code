@@ -571,7 +571,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? [gt`Resume after usage limits`]
       : []),
     ...(settings.codexPlanUsageOnly !== DEFAULT_UNIFIED_SETTINGS.codexPlanUsageOnly
-      ? [gt`Codex plan usage only by default`]
+      ? [gt("Use subscription quota by default for T3 Codex threads")]
       : []),
     ...(settings.codexPaused !== DEFAULT_UNIFIED_SETTINGS.codexPaused ? [gt`Pause Codex`] : []),
     ...(settings.snoozeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads
@@ -2250,7 +2250,7 @@ export function ThreadsSettingsPanel() {
                   onCheckedChange={(checked) =>
                     updateSettings({ codexPlanUsageOnly: Boolean(checked) })
                   }
-                  aria-label={gt`Codex plan usage only by default`}
+                  aria-label={gt("Use subscription quota by default for T3 Codex threads")}
                 />
               }
             />
@@ -2317,6 +2317,23 @@ export function ThreadsSettingsPanel() {
                   updateSettings({ agentsCanRedeemResetCredits: Boolean(checked) })
                 }
                 aria-label={gt`Let agents redeem reset credits`}
+              />
+            }
+          />
+        )}
+        {!isProjectScope && (
+          <SettingsRow
+            serverScoped
+            {...setting("agents-allow-codex-credits")}
+            settingKeys={["agentsCanAllowCodexCredits"]}
+            control={
+              <ScopedSwitch
+                settingKeys={["agentsCanAllowCodexCredits"]}
+                checked={settings.agentsCanAllowCodexCredits}
+                onCheckedChange={(checked) =>
+                  updateSettings({ agentsCanAllowCodexCredits: Boolean(checked) })
+                }
+                aria-label={gt("Let agents allow paid Codex credits for a thread")}
               />
             }
           />

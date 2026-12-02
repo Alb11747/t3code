@@ -22473,6 +22473,15 @@
   "a8eeacfd2f0dde0e": "Codex subscription paid credits",
   "8cda06b6262a3119": "Codex pause resume quota",
   "0867d8e744abe668": "All Codex accounts",
-  "7dfce259a8dfdc40": "Block paid Codex credits on this hub by default",
-  "76aa4a353f5b5b19": "Expected reset {date} ({timezone}) · {window}"
+  "76aa4a353f5b5b19": "Expected reset {date} ({timezone}) · {window}",
+  "884b2178972c1d63": "Use T3 default (subscription quota only)",
+  "3eeeeeb2c45d8ca4": "Use T3 default (paid credits allowed)",
+  "a24c0455d9dc83a2": "Codex funding",
+  "4afb47e1892b7f6a": "Subscription quota only",
+  "e964278093f81342": "Allow paid credits for this thread",
+  "cc08be52b3c60fe9": "Resume Codex everywhere",
+  "9aa9bfe77ec6e79d": "Use subscription quota by default for T3 Codex threads",
+  "bb0dadcb922b1e3f": "Let agents allow paid Codex credits for a thread",
+  "ed1b7c68d543abaf": "Require permission to spend credits on this hub",
+  "e589e88eb168e881": "Applies to every client that routes through this hub."
 }

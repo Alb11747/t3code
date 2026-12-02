@@ -22817,6 +22817,15 @@
   "a8eeacfd2f0dde0e": "Codex-Abonnement kostenpflichtige Credits",
   "8cda06b6262a3119": "Codex pausieren fortsetzen Kontingent",
   "0867d8e744abe668": "Alle Codex-Konten",
-  "7dfce259a8dfdc40": "Kostenpflichtige Codex-Credits auf diesem Hub standardmäßig blockieren",
-  "76aa4a353f5b5b19": "Erwarteter Reset {date} ({timezone}) · {window}"
+  "76aa4a353f5b5b19": "Erwarteter Reset {date} ({timezone}) · {window}",
+  "884b2178972c1d63": "T3-Standard verwenden (nur Abo-Kontingent)",
+  "3eeeeeb2c45d8ca4": "T3-Standard verwenden (kostenpflichtige Credits erlaubt)",
+  "a24c0455d9dc83a2": "Codex-Abrechnung",
+  "4afb47e1892b7f6a": "Nur Abo-Kontingent",
+  "e964278093f81342": "Kostenpflichtige Credits für diesen Thread erlauben",
+  "cc08be52b3c60fe9": "Codex überall fortsetzen",
+  "9aa9bfe77ec6e79d": "Für T3-Codex-Threads standardmäßig das Abo-Kontingent nutzen",
+  "bb0dadcb922b1e3f": "Agenten das Aktivieren kostenpflichtiger Codex-Credits für einen Thread erlauben",
+  "ed1b7c68d543abaf": "Berechtigung zum Ausgeben von Credits auf diesem Hub verlangen",
+  "e589e88eb168e881": "Gilt für alle Clients, die diesen Hub nutzen."
 }

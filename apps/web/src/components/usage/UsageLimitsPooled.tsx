@@ -77,7 +77,7 @@ function CodexCreditProtection({ source }: { readonly source: CodexCreditSource 
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
-  const label = gt("Block paid Codex credits on this hub by default");
+  const label = gt("Require permission to spend credits on this hub");
   const change = async (enabled: boolean) => {
     setBusy(true);
     try {
@@ -93,7 +93,12 @@ function CodexCreditProtection({ source }: { readonly source: CodexCreditSource 
     <section className="space-y-3 rounded-xl border p-4">
       <h2 className="text-sm font-medium">{source.label}</h2>
       <div className="flex items-center justify-between gap-3">
-        <span className="text-sm">{label}</span>
+        <div>
+          <div className="text-sm">{label}</div>
+          <div className="text-xs text-muted-foreground">
+            {gt("Applies to every client that routes through this hub.")}
+          </div>
+        </div>
         <Switch
           aria-label={label}
           checked={source.policy.enabled}

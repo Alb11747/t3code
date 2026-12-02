@@ -100,7 +100,7 @@ function CodexHoldButton(props: {
   }
   return (
     <Button size="xs" variant="ghost" disabled={pending} onClick={() => void performAction()}>
-      {props.resolve(resume ? msg("Resume Codex") : msg("Use credits for this run"))}
+      {props.resolve(resume ? msg("Resume Codex everywhere") : msg("Use credits for this run"))}
     </Button>
   );
 }

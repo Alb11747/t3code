@@ -989,18 +989,21 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             className: "text-info-foreground",
           }
       : status === "waiting"
-        ? codexHold == null && (threadPacedWait(thread) || threadShowsKeepWarmStall(thread, true))
-          ? stallingStatus
-          : {
+        ? codexHold != null
+          ? {
+              ...stallingStatus,
               label:
-                codexHold?.reason === "paused"
-                  ? gt`Codex is paused`
-                  : codexHold?.reason === "usage-limit"
-                    ? gt`Waiting for Codex quota`
-                    : gt({ context: "thread status" })`Waiting`,
-              icon: "waiting" as const,
-              className: "text-muted-foreground",
+                codexHold.reason === "paused"
+                  ? gt("Codex is paused")
+                  : gt("Waiting for Codex quota"),
             }
+          : threadPacedWait(thread) || threadShowsKeepWarmStall(thread, true)
+            ? stallingStatus
+            : {
+                label: gt("Waiting", { $context: "thread status" }),
+                icon: "waiting" as const,
+                className: "text-muted-foreground",
+              }
         : status === "approval"
           ? {
               label: gt({ context: "thread status: needs approval" })`Approval`,
@@ -1056,7 +1059,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           icon: "connection" as const,
           className: "text-muted-foreground",
         }
-      : stalledSubagentCount > 0 && (runStatus?.icon === "working" || runStatus === null)
+      : stalledSubagentCount > 0 &&
+          (runStatus?.icon === "working" ||
+            runStatus === null ||
+            (status === "waiting" && codexHold == null && runStatus === stallingStatus))
         ? { ...stallingStatus, label: gt`${{ count: stalledSubagentCount }} stalling` }
         : runStatus;
   const isWokeStatus = topStatus?.icon === "woke";

@@ -11,6 +11,7 @@ import {
   isProviderAvailable,
   PROVIDER_DISPLAY_NAMES,
   type ServerProvider,
+  type ServerProviderUsageCredits,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
   type UsageLimitSourceAccount,
@@ -23,6 +24,31 @@ import * as DateTime from "effect/DateTime";
 import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 
 const MINUTE = 60_000;
+
+/** @public */
+export function canOfferCodexCredits(
+  paused: boolean,
+  provider: ServerProvider | undefined,
+  model: string | null,
+  sources: UsageLimitSourceSnapshots,
+) {
+  if (paused) return false;
+  if (provider === undefined) return true;
+  if (provider.driver !== "codex") return false;
+  const mayHaveCredits = (credits: ServerProviderUsageCredits | undefined) =>
+    credits === undefined ||
+    credits.unlimited ||
+    (credits.hasCredits && (credits.balance === undefined || credits.balance > 0));
+  const hubs = instanceHubs(provider, sources);
+  if (hubs.length === 0) return mayHaveCredits(provider.usageLimits?.usageCredits);
+  if (hubs.some((hub) => unreadableHub(hub) || hub.unreadProviders?.includes("codex"))) return true;
+  const routes = hubRoutes(hubs, provider.driver, model);
+  const accounts = hubs.flatMap((hub) => hub.accounts.filter(routes));
+  return (
+    accounts.length === 0 ||
+    accounts.some((account) => mayHaveCredits(account.usageLimits.usageCredits))
+  );
+}
 
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,

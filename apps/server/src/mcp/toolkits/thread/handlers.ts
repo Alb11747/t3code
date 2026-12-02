@@ -45,6 +45,7 @@ import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts
 import { findScheduledTask } from "../../mcpAddresses.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import * as ThreadAccountService from "../../../usage/ThreadAccountService.ts";
+import { ServerSettingsService } from "../../../serverSettings.ts";
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
 import { ThreadToolkit } from "./tools.ts";
 
@@ -369,6 +370,17 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           threads,
           projection: { thread },
         } = yield* readThread(input.threadId);
+        if (input.codexFunding === "allow-credits") {
+          const settings = yield* (yield* ServerSettingsService).getSettings.pipe(
+            Effect.mapError(unavailable),
+          );
+          if (!settings.agentsCanAllowCodexCredits) {
+            return yield* new OrchestratorMcpFailure({
+              code: "capability_denied",
+              message: "The owner must allow agents to turn on paid Codex credits for a thread.",
+            });
+          }
+        }
         const requested = input.modelSelection;
         let modelSelection: ModelSelection | undefined;
         if (requested !== undefined) {

@@ -1888,6 +1888,7 @@ export const ServerSettings = Schema.Struct({
    * can hide the switch; read through `agentsCanRedeemResetCreditsOf`.
    */
   agentsCanRedeemResetCredits: Schema.optionalKey(Schema.Boolean),
+  agentsCanAllowCodexCredits: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   textGenerators: Schema.Record(ProviderInstanceId, TextGeneratorConfig).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
@@ -2360,6 +2361,7 @@ export const ServerSettingsPatch = Schema.Struct({
     Schema.Record(UsageLimitSourceId, Schema.NullOr(UsageLimitSourceConfig)),
   ),
   agentsCanRedeemResetCredits: Schema.optionalKey(Schema.Boolean),
+  agentsCanAllowCodexCredits: Schema.optionalKey(Schema.Boolean),
   // Merge per entry like usageLimitSources; null removes an entry.
   textGenerators: Schema.optionalKey(
     Schema.Record(ProviderInstanceId, Schema.NullOr(TextGeneratorConfig)),
@@ -2418,6 +2420,7 @@ export function requiredScopesForServerSettingsPatch(
       key === "usageLimitSources" ||
       // Fork: as redeeming a reset yourself does.
       key === "agentsCanRedeemResetCredits" ||
+      key === "agentsCanAllowCodexCredits" ||
       key === "textGenerators" ||
       key === "secretProviders" ||
       // A server is a command T3 runs for every agent, like a provider binary.

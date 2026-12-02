@@ -95,7 +95,7 @@ export function UsageLimitRecoveryCard({
         </Text>
         {hold.reason === "paused" && canWriteSettings ? (
           <RecoveryAction
-            label={gt`Resume Codex`}
+            label={gt("Resume Codex everywhere")}
             disabled={actionPending}
             onPress={async () => {
               setActionPending(true);
@@ -113,7 +113,10 @@ export function UsageLimitRecoveryCard({
               setActionPending(false);
             }}
           />
-        ) : hold.reason === "usage-limit" && activeRunId !== null && canOperate ? (
+        ) : hold.reason === "usage-limit" &&
+          activeRunId !== null &&
+          canUseCodexCredits &&
+          canOperate ? (
           <RecoveryAction
             label={gt`Use credits for this run`}
             disabled={actionPending}

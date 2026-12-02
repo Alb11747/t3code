@@ -108,6 +108,7 @@ import { useSelectedThreadWorktree } from "../../state/use-selected-thread-workt
 import { providerWorkspaceSnapshotRefresh } from "../../state/provider-workspace-snapshot-refresh";
 import { threadAllowsProviderSwitch } from "../../state/thread-provider-switching";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
+import { codexDefaultFundingLabel } from "@t3tools/shared/usageLimitsCopy";
 import { threadEnvironment } from "../../state/threads";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -1643,6 +1644,7 @@ export function ExistingThreadSettingsRouteScreen({
   route,
 }: StaticScreenProps<ExistingThreadSettingsRouteParams>) {
   const gt = useGT();
+  const m = useMessages();
   const canOperate = useEnvironmentScope(route.params.environmentId, AuthOrchestrationOperateScope);
   const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
   // Reads the same environmentId/threadId params as the Thread route beneath it.
@@ -1744,12 +1746,15 @@ export function ExistingThreadSettingsRouteScreen({
           {currentModelOption?.providerDriver === "codex" &&
           selectedThread.source.codexFunding !== undefined ? (
             <>
-              <Text className="mx-4 mt-4 text-sm text-foreground-muted">{gt`Codex credits`}</Text>
+              <Text className="mx-4 mt-4 text-sm text-foreground-muted">{gt("Codex funding")}</Text>
               {(
                 [
-                  ["inherit", gt`Follow settings`],
-                  ["plan-only", gt`Plan usage only`],
-                  ["allow-credits", gt`Use credits for this thread`],
+                  [
+                    "inherit",
+                    codexDefaultFundingLabel(serverConfig?.settings.codexPlanUsageOnly ?? true, m),
+                  ],
+                  ["plan-only", gt("Subscription quota only")],
+                  ["allow-credits", gt("Allow paid credits for this thread")],
                 ] as const
               ).map(([value, label]) => (
                 <ChoiceRow

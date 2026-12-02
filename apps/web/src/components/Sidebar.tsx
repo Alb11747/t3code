@@ -2864,6 +2864,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               paced: thread.paced,
               reportTopLevel: reportFoldMenuState(thread, readThreadShells()),
               codexFunding: providerDriver === "codex" ? thread.source.codexFunding : undefined,
+              codexDefaultPlanOnly: serverConfigs.get(thread.environmentId)?.settings
+                .codexPlanUsageOnly,
               codexQuotaWait: providerDriver === "codex" ? thread.source.codexQuotaWait : undefined,
               planUsageOnly:
                 providerDriver === "claudeAgent" ||

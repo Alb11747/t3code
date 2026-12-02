@@ -45,6 +45,7 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as ThreadAccountService from "../../../usage/ThreadAccountService.ts";
+import { ServerSettingsService } from "../../../serverSettings.ts";
 
 const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
   description:
@@ -228,7 +229,7 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
     codexFunding: Schema.optional(
       CodexFunding.annotate({
         description:
-          "Codex funding. Use allow-credits only with explicit user permission. Inherit follows the server's default.",
+          "Allow credits only if the task needs them and the owner permits it. Inherit uses the T3 default.",
       }),
     ),
     codexQuotaWait: Schema.optional(
@@ -272,6 +273,7 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
   dependencies: [
     ...commandTool.dependencies,
     ThreadAccountService.ThreadAccounts,
+    ServerSettingsService,
     ProjectService.ProjectService,
     ProviderRegistry.ProviderRegistry,
   ],

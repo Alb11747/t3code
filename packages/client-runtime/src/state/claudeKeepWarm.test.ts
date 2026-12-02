@@ -1,4 +1,4 @@
-import { RunId, ThreadId } from "@t3tools/contracts";
+import { EventId, RunId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { stalledSubagentsByThread, threadPacedWait } from "./claudeKeepWarm.ts";
@@ -49,7 +49,7 @@ describe("threadPacedWait", () => {
 });
 
 describe("stalledSubagentsByThread", () => {
-  it("rolls a paced-waiting subagent up to its parent, but not an idle one or a side chat", () => {
+  it("rolls held subagents up to their parent, leaving out idle children and side chats", () => {
     const rootId = ThreadId.make("root");
     const shell = (
       id: string,
@@ -75,6 +75,11 @@ describe("stalledSubagentsByThread", () => {
         status: "running",
       }),
       shell("paced-child"),
+      shell("codex-child", {
+        status: "waiting",
+        pacedUntil: null,
+        codexUsageHold: { token: EventId.make("codex-hold"), reason: "usage-limit", resetAt: null },
+      }),
       shell("idle-child", { status: "completed" }),
       shell("side-chat", {
         lineage: {
@@ -85,6 +90,9 @@ describe("stalledSubagentsByThread", () => {
         },
       }),
     ]);
-    expect(result.get(rootId)).toEqual([ThreadId.make("paced-child")]);
+    expect(result.get(rootId)).toEqual([
+      ThreadId.make("paced-child"),
+      ThreadId.make("codex-child"),
+    ]);
   });
 });

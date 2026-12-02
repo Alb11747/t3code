@@ -24404,6 +24404,15 @@
   "a8eeacfd2f0dde0e": "Subskrypcja Codex płatne kredyty",
   "8cda06b6262a3119": "Codex wstrzymaj wznów limit",
   "0867d8e744abe668": "Wszystkie konta Codex",
-  "7dfce259a8dfdc40": "Domyślnie blokuj płatne kredyty Codex w tym hubie",
-  "76aa4a353f5b5b19": "Przewidywany reset {date} ({timezone}) · {window}"
+  "76aa4a353f5b5b19": "Przewidywany reset {date} ({timezone}) · {window}",
+  "884b2178972c1d63": "Użyj ustawienia T3 (tylko limit subskrypcji)",
+  "3eeeeeb2c45d8ca4": "Użyj ustawienia T3 (płatne kredyty dozwolone)",
+  "a24c0455d9dc83a2": "Finansowanie Codex",
+  "4afb47e1892b7f6a": "Tylko limit subskrypcji",
+  "e964278093f81342": "Zezwól na płatne kredyty w tym wątku",
+  "cc08be52b3c60fe9": "Wznów Codex wszędzie",
+  "9aa9bfe77ec6e79d": "Domyślnie używaj limitu subskrypcji w wątkach Codex w T3",
+  "bb0dadcb922b1e3f": "Pozwól agentom włączać płatne kredyty Codex w wątku",
+  "ed1b7c68d543abaf": "Wymagaj zgody na wydawanie kredytów w tym hubie",
+  "e589e88eb168e881": "Dotyczy wszystkich klientów korzystających z tego huba."
 }
