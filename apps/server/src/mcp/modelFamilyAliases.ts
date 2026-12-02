@@ -17,29 +17,35 @@ import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import type * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import type { OrchestratorMcpService } from "./OrchestratorMcpService.ts";
 
-export function familyProviderInstance(
+export function familyProviderCandidates(
   model: string,
-  providers: ReadonlyArray<{
-    readonly instanceId: ProviderInstanceId;
-    readonly driver: ServerProvider["driver"];
-    readonly models: Parameters<typeof resolveFamilyAlias>[1];
-  }>,
+  providers: ReadonlyArray<ServerProvider>,
   inheritedInstanceId: ProviderInstanceId | undefined,
-): ProviderInstanceId {
-  const inherited = providers.find((provider) => provider.instanceId === inheritedInstanceId);
-  if (inherited !== undefined && resolveFamilyAlias(model, inherited.models) !== null) {
-    return inherited.instanceId;
-  }
+) {
   // Another driver's catalog can expose the same model through a different product/account.
-  const driver = model.toLowerCase().startsWith("claude-") ? "claudeAgent" : "codex";
-  const fallback = ProviderInstanceId.make(driver);
-  return providers.some((provider) => provider.instanceId === fallback)
-    ? fallback
-    : (providers.find(
-        (provider) =>
-          provider.driver === driver && resolveFamilyAlias(model, provider.models) !== null,
-      )?.instanceId ?? fallback);
+  const driver = defaultFamilyDriver(model);
+  const rank = (provider: ServerProvider) =>
+    provider.instanceId === inheritedInstanceId ? 0 : provider.instanceId === driver ? 1 : 2;
+  return providers
+    .filter(
+      (provider) =>
+        (provider.driver === driver || provider.instanceId === inheritedInstanceId) &&
+        resolveFamilyAlias(model, provider.models) !== null,
+    )
+    .toSorted((a, b) => rank(a) - rank(b));
 }
+
+const defaultFamilyDriver = (model: string) =>
+  model.toLowerCase().startsWith("claude-") ? "claudeAgent" : "codex";
+
+export const defaultFamilyProvider = (model: string) =>
+  ProviderInstanceId.make(defaultFamilyDriver(model));
+
+export const noUsableFamilyProvider = (model: string) =>
+  new OrchestratorMcpFailure({
+    code: "model_unavailable",
+    message: `No available provider enabled for this project offers model family ${model}.`,
+  });
 
 export const makeResolveAdvertisedModelSelection = (
   withWorkspaceModels: (
@@ -50,6 +56,12 @@ export const makeResolveAdvertisedModelSelection = (
     provider: ServerProvider,
     model: string,
   ) => Effect.Effect<string, OrchestratorMcpFailure>,
+  resolveFamilyProvider: (
+    model: string,
+    providers: ReadonlyArray<ServerProvider>,
+    inheritedInstanceId: ProviderInstanceId | undefined,
+    isEnabledForProject: (instanceId: ProviderInstanceId) => Effect.Effect<boolean>,
+  ) => Effect.Effect<ProviderInstanceId, OrchestratorMcpFailure>,
 ) =>
   Effect.fn("mcp.resolveAdvertisedModelSelection")(function* (
     selection: McpModelSelection,
@@ -59,7 +71,10 @@ export const makeResolveAdvertisedModelSelection = (
       model: string,
       options: ModelSelection["options"],
     ) => Effect.Effect<ModelSelection["options"], OrchestratorMcpFailure>,
-    inheritedInstanceId?: ProviderInstanceId,
+    inference?: {
+      readonly preferredInstanceId: ProviderInstanceId | undefined;
+      readonly isEnabledForProject: (instanceId: ProviderInstanceId) => Effect.Effect<boolean>;
+    },
   ) {
     const registry = yield* ProviderRegistry.ProviderRegistry;
     const { model } = selection;
@@ -70,20 +85,28 @@ export const makeResolveAdvertisedModelSelection = (
         message: "Pass modelSelection.instanceId when selecting an exact model.",
       });
     }
-    const instanceId =
-      selection.instanceId ??
-      familyProviderInstance(model, withWorkspaceModels(providers, cwd), inheritedInstanceId);
+    let instanceId = selection.instanceId;
+    if (instanceId === undefined) {
+      if (inference === undefined) return yield* noUsableFamilyProvider(model);
+      instanceId = yield* resolveFamilyProvider(
+        model,
+        withWorkspaceModels(providers, cwd),
+        inference.preferredInstanceId,
+        inference.isEnabledForProject,
+      );
+    }
+    const selectedInstanceId = instanceId;
     const resolve = (
       providers: ReadonlyArray<ServerProvider>,
     ): Effect.Effect<ModelSelection, OrchestratorMcpFailure> => {
       const provider = withWorkspaceModels(providers, cwd).find(
-        (candidate) => candidate.instanceId === instanceId,
+        (candidate) => candidate.instanceId === selectedInstanceId,
       );
       if (provider === undefined && isModelFamilyAlias(model)) {
         return Effect.fail(
           new OrchestratorMcpFailure({
             code: "provider_unavailable",
-            message: `Provider instance ${instanceId} is not registered.`,
+            message: `Provider instance ${selectedInstanceId} is not registered.`,
           }),
         );
       }
@@ -94,7 +117,11 @@ export const makeResolveAdvertisedModelSelection = (
           validateOptions === undefined
             ? selection.options
             : yield* validateOptions(provider, resolved, selection.options);
-        return { instanceId, model: resolved, ...(options === undefined ? {} : { options }) };
+        return {
+          instanceId: selectedInstanceId,
+          model: resolved,
+          ...(options === undefined ? {} : { options }),
+        };
       });
     };
     const initial = resolve(providers);
@@ -107,7 +134,11 @@ export const makeResolveAdvertisedModelSelection = (
               ProjectService.ProjectService.pipe(
                 Effect.flatMap((projects) => projects.workspaceScanDirectory(cwd)),
                 Effect.flatMap((scanCwd) =>
-                  registry.refreshWorkspaceSnapshot({ instanceId, cwd, scanCwd }),
+                  registry.refreshWorkspaceSnapshot({
+                    instanceId: selectedInstanceId,
+                    cwd,
+                    scanCwd,
+                  }),
                 ),
                 Effect.flatMap(resolve),
               ),

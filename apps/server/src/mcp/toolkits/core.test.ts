@@ -22,6 +22,7 @@ import {
   type OrchestrationV2ServerCommand,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ThreadShell,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import { pinOrderKeyBetween } from "@t3tools/shared/pinOrderKey";
 import * as DateTime from "effect/DateTime";
@@ -86,21 +87,19 @@ const decodeThreadSearchResult = Schema.decodeUnknownEffect(
   ThreadToolkit.tools.t3_thread_search.successSchema,
 );
 
-const layerThreadToolkit = McpHttpServer.layerThreadToolkit.pipe(
-  Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
-  Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
-  Layer.provide(
-    Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-  ),
-  Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
-  Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
-  Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
-  Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
-  // Tool analytics read the registry whenever one is present.
-  Layer.provide(
-    Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
-  ),
-);
+const threadToolkitWithProviders = (providers: ReadonlyArray<ServerProvider>) =>
+  McpHttpServer.layerThreadToolkit.pipe(
+    Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
+    Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
+    Layer.provide(
+      Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed(providers) }),
+    ),
+    Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
+    Layer.provide(Layer.mock(PeerForwarding.PeerForwarding)({})),
+    Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
+    Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
+  );
+const layerThreadToolkit = threadToolkitWithProviders([]);
 
 const threadId = ThreadId.make("mcp-core-thread");
 const scope: McpInvocationContext.McpInvocationScope = {
@@ -126,6 +125,84 @@ const client = McpSchema.McpServerClient.of({
     clientInfo: { name: "mcp-core", version: "1" },
   },
   getClient: Effect.die("unused"),
+});
+
+it.effect("configuring a Codex family dispatches reasoningEffort for the effort alias", () => {
+  const shell = McpToolAccessTestkit.liveThreadShell(threadId, {
+    runtimeMode: "approval-required",
+  });
+  const projection = McpToolAccessTestkit.idleThreadProjection(shell);
+  const commands: Array<OrchestrationV2ServerCommand> = [];
+  const provider: ServerProvider = {
+    instanceId: shell.providerInstanceId,
+    driver: ProviderDriverKind.make("codex"),
+    enabled: true,
+    installed: true,
+    status: "ready",
+    version: "test",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-01-01T00:00:00Z",
+    skills: [],
+    slashCommands: [],
+    models: [
+      {
+        slug: "gpt-6.2-sol",
+        name: "GPT Sol",
+        isCustom: false,
+        capabilities: {
+          optionDescriptors: [
+            {
+              id: "reasoningEffort",
+              label: "Reasoning",
+              type: "select",
+              options: [{ id: "high", label: "High" }],
+            },
+          ],
+        },
+      },
+    ],
+  };
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const result = yield* server
+      .callTool({
+        name: "t3_thread_configure",
+        arguments: { modelSelection: { model: "gpt-sol", options: { effort: "high" } } },
+      })
+      .pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    expect(result.isError, JSON.stringify(result.content)).toBe(false);
+    expect(commands).toMatchObject([
+      {
+        modelSelection: {
+          instanceId: shell.providerInstanceId,
+          model: "gpt-6.2-sol",
+          options: [{ id: "reasoningEffort", value: "high" }],
+        },
+      },
+    ]);
+  }).pipe(
+    Effect.provide(
+      threadToolkitWithProviders([provider]).pipe(
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: () => Effect.succeed(shell),
+            getProjectThreadRecords: () => Effect.succeed(projection),
+            isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                commands.push(command);
+                return { sequence: 1 } as never;
+              }),
+          }),
+        ),
+      ),
+    ),
+  );
 });
 
 it.effect("checks capability through the production registration", () =>

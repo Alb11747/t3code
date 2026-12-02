@@ -345,8 +345,19 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             modelSelection = yield* OrchestrationMcp.resolveAdvertisedModelSelection(
               requested,
               cwd,
-              checkOptions,
-              caller?.modelSelection.instanceId,
+              (provider, model, options) =>
+                (provider === undefined
+                  ? Effect.succeed(options)
+                  : OrchestrationMcp.validateModelOptions(provider, model, options)
+                ).pipe(Effect.flatMap((picked) => checkOptions(provider, model, picked))),
+              {
+                preferredInstanceId: caller?.modelSelection.instanceId,
+                isEnabledForProject: (instanceId) =>
+                  threads.isProviderInstanceEnabledForProject({
+                    projectId: thread.projectId,
+                    instanceId,
+                  }),
+              },
             );
           } else {
             modelSelection = { ...requested, instanceId: requested.instanceId };

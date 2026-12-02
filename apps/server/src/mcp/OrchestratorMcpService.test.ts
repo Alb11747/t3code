@@ -3309,8 +3309,17 @@ describe("OrchestratorMcpService provider resolution", () => {
       twoClaudes: false,
       familyAlias: true,
     },
-  ])("a model named without a provider $name", ({ alsoOnParent, twoClaudes, familyAlias }) =>
+    ...(["disabled", "missing family", "disabled for project"] as const).map((defaultRefusal) => ({
+      name: `skips the default Opus provider when it is ${defaultRefusal}`,
+      alsoOnParent: false,
+      twoClaudes: false,
+      familyAlias: true,
+      defaultRefusal,
+    })),
+  ])("a model named without a provider $name", (testCase) =>
     Effect.gen(function* () {
+      const { alsoOnParent, twoClaudes, familyAlias } = testCase;
+      const defaultRefusal = "defaultRefusal" in testCase ? testCase.defaultRefusal : undefined;
       const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
       const otherClaudeInstanceId = ProviderInstanceId.make("claude_work");
       const dispatched = yield* Ref.make<ReadonlyArray<unknown>>([]);
@@ -3346,8 +3355,12 @@ describe("OrchestratorMcpService provider resolution", () => {
         model: "gpt-5.4",
       });
       const otherProviders = [
-        claude(claudeInstanceId),
-        ...(twoClaudes ? [claude(otherClaudeInstanceId)] : []),
+        {
+          ...claude(claudeInstanceId),
+          ...(defaultRefusal === "disabled" ? { enabled: false } : {}),
+          ...(defaultRefusal === "missing family" ? { models: [] } : {}),
+        },
+        ...(twoClaudes || defaultRefusal !== undefined ? [claude(otherClaudeInstanceId)] : []),
         ...(familyAlias
           ? [
               providerSnapshot({
@@ -3364,7 +3377,10 @@ describe("OrchestratorMcpService provider resolution", () => {
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           hasReceipt: () => Effect.succeed(false),
           assertProviderInstanceEnabled: () => Effect.void,
-          isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+          isProviderInstanceEnabledForProject: ({ instanceId }) =>
+            Effect.succeed(
+              defaultRefusal !== "disabled for project" || instanceId !== claudeInstanceId,
+            ),
           getThreadRecords: (threadId) =>
             threadId === parentThreadId
               ? Ref.get(dispatched).pipe(
@@ -3428,7 +3444,11 @@ describe("OrchestratorMcpService provider resolution", () => {
           { type: "delegated_task.request" }
         >;
         assert.deepEqual(request.modelSelection, {
-          instanceId: alsoOnParent ? codexInstanceId : claudeInstanceId,
+          instanceId: alsoOnParent
+            ? codexInstanceId
+            : defaultRefusal === undefined
+              ? claudeInstanceId
+              : otherClaudeInstanceId,
           model: "claude-opus-5-5",
         });
       }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
@@ -5475,6 +5495,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             NodeCrypto.layer,
             Layer.mock(ThreadManagementService.ThreadManagementService)({
               getThreadShell: () => Effect.succeed(null),
+              isProviderInstanceEnabledForProject: () => Effect.succeed(true),
               getThreadRecords: () => {
                 const parent = parentProjection([], {
                   instanceId: existing.modelSelection.instanceId,
@@ -6146,6 +6167,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             Layer.mock(ThreadManagementService.ThreadManagementService)({
               hasReceipt: () => Effect.succeed(false),
               assertProviderInstanceEnabled: () => Effect.void,
+              isProviderInstanceEnabledForProject: () => Effect.succeed(true),
               getThreadRecords: (threadId) =>
                 Effect.succeed(
                   threadId === parentThreadId

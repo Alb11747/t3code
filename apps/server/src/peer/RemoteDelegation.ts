@@ -36,7 +36,6 @@ import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentPro
 import { isModelFamilyAlias } from "@t3tools/shared/latestModel";
 
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
-import { familyProviderInstance } from "../mcp/modelFamilyAliases.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import {
   providerOptionDescriptors,
@@ -287,28 +286,6 @@ const make = Effect.gen(function* () {
     return chosen.providerInstanceId;
   });
 
-  const resolveRemoteFamilyInstance = Effect.fn("RemoteDelegation.resolveRemoteFamilyInstance")(
-    function* (
-      scope: ThreadScope,
-      environmentId: EnvironmentId,
-      model: string,
-      inheritedInstanceId: ProviderInstanceId,
-    ) {
-      const { providers } = yield* forwarding.call(scope, RemoteCapabilitiesTool, environmentId, {
-        search: model.slice(model.lastIndexOf("-") + 1),
-      });
-      return familyProviderInstance(
-        model,
-        providers.map((provider) => ({
-          instanceId: provider.providerInstanceId,
-          driver: provider.driverKind,
-          models: provider.models.map((candidate) => ({ slug: candidate.id })),
-        })),
-        inheritedInstanceId,
-      );
-    },
-  );
-
   const delegate: RemoteDelegation["Service"]["delegate"] = Effect.fn("RemoteDelegation.delegate")(
     function* (scope, input) {
       const parent = yield* threads.getThreadRecords(scope.thread.threadId, ["runs"]).pipe(
@@ -347,6 +324,12 @@ const make = Effect.gen(function* () {
       // The provider and model inherit as they do for a task here. Another
       // provider there has no model to inherit, so the caller names one.
       const inherited = parent.thread.modelSelection;
+      const projectId = yield* resolveRemoteProject(
+        scope,
+        target.environmentId,
+        parent.thread.projectId,
+        target.projectId,
+      );
       let instanceId = target.providerInstanceId;
       if (target.driverKind !== undefined) {
         instanceId = yield* resolveRemoteInstance(scope, target.environmentId, {
@@ -359,12 +342,19 @@ const make = Effect.gen(function* () {
         target.model !== undefined &&
         isModelFamilyAlias(target.model)
       ) {
-        instanceId = yield* resolveRemoteFamilyInstance(
+        const resolved = yield* forwarding.call(
           scope,
+          RemoteCapabilitiesTool,
           target.environmentId,
-          target.model,
-          inherited.instanceId,
+          {
+            familyTarget: {
+              projectId,
+              model: target.model,
+              preferredInstanceId: inherited.instanceId,
+            },
+          },
         );
+        instanceId = resolved.familyProviderInstanceId;
       }
       instanceId ??= inherited.instanceId;
       const model =
@@ -409,12 +399,6 @@ const make = Effect.gen(function* () {
         input.interactionMode === undefined || input.interactionMode === "inherit"
           ? undefined
           : yield* resolveInteractionMode(parent.thread.interactionMode, input.interactionMode);
-      const projectId = yield* resolveRemoteProject(
-        scope,
-        target.environmentId,
-        parent.thread.projectId,
-        target.projectId,
-      );
       if (target.waitWhenOut === true && !target.account) {
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",

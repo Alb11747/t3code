@@ -369,7 +369,11 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
                 ),
               );
             },
-            caller?.modelSelection.instanceId,
+            {
+              preferredInstanceId: caller?.modelSelection.instanceId,
+              isEnabledForProject: (instanceId) =>
+                context.threads.isProviderInstanceEnabledForProject({ projectId, instanceId }),
+            },
           );
         }
         const projectSettings =

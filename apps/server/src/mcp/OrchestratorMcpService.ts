@@ -549,11 +549,6 @@ const requireAdvertisedModel = Effect.fn("mcp.requireAdvertisedModel")(function*
   );
 });
 
-export const resolveAdvertisedModelSelection = FamilyAliases.makeResolveAdvertisedModelSelection(
-  withWorkspaceModels,
-  requireAdvertisedModel,
-);
-
 function providerConstraints(
   provider: ServerProvider | undefined,
   supportsOrchestrationV2: boolean,
@@ -580,6 +575,34 @@ function providerConstraints(
   }
   return constraints;
 }
+
+const resolveFamilyProvider = Effect.fn("mcp.resolveFamilyProvider")(function* (
+  model: string,
+  providers: ReadonlyArray<ServerProvider>,
+  preferredInstanceId: ProviderInstanceId | undefined,
+  isEnabledForProject: (instanceId: ProviderInstanceId) => Effect.Effect<boolean>,
+  adapters?: ReadonlySet<ProviderInstanceId>,
+) {
+  for (const candidate of FamilyAliases.familyProviderCandidates(
+    model,
+    providers,
+    preferredInstanceId,
+  )) {
+    if (
+      providerConstraints(candidate, adapters?.has(candidate.instanceId) ?? true).length === 0 &&
+      (yield* isEnabledForProject(candidate.instanceId))
+    ) {
+      return candidate.instanceId;
+    }
+  }
+  return yield* FamilyAliases.noUsableFamilyProvider(model);
+});
+
+export const resolveAdvertisedModelSelection = FamilyAliases.makeResolveAdvertisedModelSelection(
+  withWorkspaceModels,
+  requireAdvertisedModel,
+  resolveFamilyProvider,
+);
 
 /** Older persisted selections or providers without descriptors can still hold options a model does not declare. */
 function knownOptions(
@@ -1909,26 +1932,20 @@ const make = Effect.gen(function* () {
     const requested = input.target;
     const model = requested?.model;
     const inheritedInstanceId = input.parent.thread.modelSelection.instanceId;
-    const target =
+    const implicitFamily =
       model !== undefined &&
       isModelFamilyAlias(model) &&
       requested?.providerInstanceId === undefined &&
-      requested?.driverKind === undefined
-        ? {
-            ...requested,
-            providerInstanceId: FamilyAliases.familyProviderInstance(
-              model,
-              providers,
-              inheritedInstanceId,
-            ),
-          }
-        : requested;
+      requested?.driverKind === undefined;
     const instanceId =
-      target?.providerInstanceId ??
-      (target?.driverKind === undefined ? inheritedInstanceId : undefined);
+      requested?.providerInstanceId ??
+      (implicitFamily
+        ? FamilyAliases.defaultFamilyProvider(model)
+        : requested?.driverKind === undefined
+          ? inheritedInstanceId
+          : undefined);
     const resolved = resolveTarget({
       ...input,
-      target,
       providers,
     });
     if (instanceId === undefined) return resolved;
@@ -1945,7 +1962,6 @@ const make = Effect.gen(function* () {
             Effect.flatMap((providers) =>
               resolveTarget({
                 ...input,
-                target,
                 providers: withWorkspaceModels(providers, input.cwd),
               }),
             ),
@@ -2019,6 +2035,7 @@ const make = Effect.gen(function* () {
     /** A retry replays its accepted command; refusing it here would lose that replay. */
     readonly skipAgentModeRefusal?: boolean;
     readonly callerOptionSelection?: ModelSelection | null;
+    readonly familyPreferredInstanceId?: ProviderInstanceId | null | undefined;
   }): Effect.fn.Return<ResolvedTarget, OrchestratorMcpFailure> {
     const requestedInstanceId = input.target?.providerInstanceId;
     const requestedDriver = input.target?.driverKind;
@@ -2069,14 +2086,30 @@ const make = Effect.gen(function* () {
       }
     }
     if (instanceId === undefined && input.target?.model !== undefined) {
-      instanceId = yield* inferInstanceForModel({
-        model: input.target.model,
-        inheritedInstanceId: input.parent.thread.modelSelection.instanceId,
-        projectId: input.projectId ?? input.parent.thread.projectId,
-        providers: input.providers,
-        orchestrationCapableInstanceIds,
-        skipProjectEnablementFilter: input.skipProjectEnablementFilter === true,
-      });
+      const { model } = input.target;
+      const inheritedInstanceId = input.parent.thread.modelSelection.instanceId;
+      const projectId = input.projectId ?? input.parent.thread.projectId;
+      instanceId = isModelFamilyAlias(model)
+        ? yield* resolveFamilyProvider(
+            model,
+            input.providers,
+            input.familyPreferredInstanceId === undefined
+              ? inheritedInstanceId
+              : (input.familyPreferredInstanceId ?? undefined),
+            (instanceId) =>
+              input.skipProjectEnablementFilter === true
+                ? Effect.succeed(true)
+                : threadManagement.isProviderInstanceEnabledForProject({ projectId, instanceId }),
+            orchestrationCapableInstanceIds,
+          )
+        : yield* inferInstanceForModel({
+            model,
+            inheritedInstanceId,
+            projectId,
+            providers: input.providers,
+            orchestrationCapableInstanceIds,
+            skipProjectEnablementFilter: input.skipProjectEnablementFilter === true,
+          });
     }
     instanceId ??= input.parent.thread.modelSelection.instanceId;
 
@@ -2829,31 +2862,28 @@ const make = Effect.gen(function* () {
     if (requested == null)
       return yield* projectDefaultModelSelection(yield* requireProject(projectId));
     const providers = yield* loadProviders;
-    let instanceId = requested.instanceId;
-    if (instanceId === undefined) {
-      if (!isModelFamilyAlias(requested.model)) {
-        return yield* failure(
-          "invalid_request",
-          "Pass modelSelection.instanceId when selecting an exact model.",
-        );
-      }
-      instanceId = FamilyAliases.familyProviderInstance(
-        requested.model,
-        providers,
-        callerModelSelection?.instanceId,
+    const instanceId = requested.instanceId;
+    if (instanceId === undefined && !isModelFamilyAlias(requested.model)) {
+      return yield* failure(
+        "invalid_request",
+        "Pass modelSelection.instanceId when selecting an exact model.",
       );
     }
     const target = yield* resolveTargetRechecking({
       parent: {
         thread: {
-          modelSelection: current ?? { ...requested, instanceId },
+          modelSelection: current ?? {
+            ...requested,
+            instanceId: instanceId ?? FamilyAliases.defaultFamilyProvider(requested.model),
+          },
           projectId,
           runtimeMode: callerRuntimeMode,
         },
       },
       callerOptionSelection: callerModelSelection,
+      familyPreferredInstanceId: callerModelSelection?.instanceId ?? null,
       target: {
-        providerInstanceId: instanceId,
+        ...(instanceId === undefined ? {} : { providerInstanceId: instanceId }),
         model: requested.model,
         ...(requested.options === undefined ? {} : { options: requested.options }),
       },
@@ -3584,7 +3614,16 @@ const make = Effect.gen(function* () {
 
     capabilities: Effect.fn("OrchestratorMcpService.capabilities")(function* (scope, input = {}) {
       const { parent, limits } = yield* loadCaller(scope, []);
-      const cwd = parent === undefined ? undefined : yield* parentWorkspaceCwd(parent);
+      const familyTarget = scope.client?.linked === true ? input.familyTarget : undefined;
+      if (familyTarget !== undefined && !isModelFamilyAlias(familyTarget.model)) {
+        return yield* FamilyAliases.noUsableFamilyProvider(familyTarget.model);
+      }
+      const cwd =
+        familyTarget !== undefined
+          ? (yield* requireProject(familyTarget.projectId)).workspaceRoot
+          : parent === undefined
+            ? undefined
+            : yield* parentWorkspaceCwd(parent);
       const machineProviders = yield* loadProviders;
       const unscanned =
         cwd === undefined
@@ -3609,8 +3648,26 @@ const make = Effect.gen(function* () {
         Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
       );
       const inherited = parent?.thread.modelSelection;
+      const familySelection =
+        familyTarget === undefined
+          ? undefined
+          : yield* resolveFamilyProvider(
+              familyTarget.model,
+              providers,
+              familyTarget.preferredInstanceId,
+              (instanceId) =>
+                Effect.succeed(
+                  resolveProjectProviderInstanceEnabled(
+                    settings,
+                    familyTarget.projectId,
+                    instanceId,
+                  ),
+                ),
+              orchestrationCapableInstanceIds,
+            );
       const searchTerms = input.search?.toLowerCase().split(/\s+/).filter(Boolean) ?? [];
       return {
+        ...(familySelection === undefined ? {} : { familyProviderInstanceId: familySelection }),
         parentThreadId: parent?.thread.id ?? null,
         inheritedProviderInstanceId: inherited?.instanceId ?? null,
         inheritedModel: inherited?.model ?? null,

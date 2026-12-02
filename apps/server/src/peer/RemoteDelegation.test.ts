@@ -242,15 +242,22 @@ const boxProjects: ReadonlyArray<Project> = [
   },
 ];
 
-const serveBox = (thread: BoxThread, providers: ReadonlyArray<ServerProvider> = [boxClaude]) =>
-  servePeer(box, boxToolkitLayer(thread, providers));
+const serveBox = (
+  thread: BoxThread,
+  providers: ReadonlyArray<ServerProvider> = [boxClaude],
+  settings?: Parameters<typeof ServerSettings.layerTest>[0],
+) => servePeer(box, boxToolkitLayer(thread, providers, settings));
 
 const boxRunId = RunId.make("run:box");
 const boxLaterRunId = RunId.make("run:box-later");
 const boxQueuedRunId = RunId.make("run:box-queued");
 const continuationOf = (runId: RunId) => RunId.make(`${runId}:restarted`);
 
-const boxToolkitLayer = (thread: BoxThread, providers: ReadonlyArray<ServerProvider>) => {
+const boxToolkitLayer = (
+  thread: BoxThread,
+  providers: ReadonlyArray<ServerProvider>,
+  settings: Parameters<typeof ServerSettings.layerTest>[0],
+) => {
   const runId = boxRunId;
   const interrupts = new Set<string>();
   const shellOf = (threadId: ThreadId) =>
@@ -672,6 +679,7 @@ const boxToolkitLayer = (thread: BoxThread, providers: ReadonlyArray<ServerProvi
     Layer.provide(
       Layer.mock(ProviderRegistry.ProviderRegistry)({
         getProviders: Effect.succeed(providers),
+        refreshWorkspaceSnapshot: () => Effect.succeed(providers),
       }),
     ),
     Layer.provide(
@@ -687,6 +695,7 @@ const boxToolkitLayer = (thread: BoxThread, providers: ReadonlyArray<ServerProvi
     ),
     Layer.provide(
       Layer.mock(ProjectService.ProjectService)({
+        workspaceScanDirectory: (cwd) => Effect.succeed(cwd),
         getById: (id) =>
           Effect.succeed(Option.fromNullishOr(boxProjects.find((project) => project.id === id))),
         // More than a page, so finding the project with this repository pages.
@@ -699,7 +708,7 @@ const boxToolkitLayer = (thread: BoxThread, providers: ReadonlyArray<ServerProvi
     ),
     Layer.provide(Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({})),
     Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
-    Layer.provide(ServerSettings.layerTest()),
+    Layer.provide(ServerSettings.layerTest(settings)),
     Layer.provide(NodeServices.layer),
   );
 };
@@ -1558,11 +1567,24 @@ it.effect.each([
 it.effect.each([
   { model: "claude-sonnet-4-6", driverKind: "claudeAgent" },
   { model: "claude-sonnet", driverKind: undefined },
-] as const)("a remote task asking for $model selects Claude Agent", ({ model, driverKind }) =>
+  { model: "claude-sonnet", driverKind: undefined, hidden: true },
+] as const)("a remote task asking for $model selects Claude Agent", (testCase) =>
   Effect.scoped(
     Effect.gen(function* () {
       const thread = yield* makeBoxThread;
-      const b = yield* serveBox(thread);
+      const { model, driverKind } = testCase;
+      const b = yield* serveBox(thread, [boxClaude], {
+        projectSettingsOverrides: {
+          [boxProject]: { providerInstances: { [boxClaude.instanceId]: { enabled: true } } },
+        },
+        ...("hidden" in testCase
+          ? {
+              providerModelPreferences: {
+                [boxClaude.instanceId]: { hiddenModels: ["claude-sonnet-4-6"], modelOrder: [] },
+              },
+            }
+          : {}),
+      });
       const offers = yield* SubscriptionRef.make<
         ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
       >([]);
