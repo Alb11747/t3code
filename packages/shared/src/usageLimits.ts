@@ -1,4 +1,5 @@
 import {
+  type CodexFunding,
   type EnvironmentId,
   type ModelSelection,
   type ServerSettings,
@@ -24,6 +25,14 @@ import * as DateTime from "effect/DateTime";
 import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 
 const MINUTE = 60_000;
+
+/** @public */
+export function canConfigureCodexFunding(
+  driver: ServerProvider["driver"] | undefined,
+  funding: CodexFunding | undefined,
+) {
+  return driver === "codex" && funding !== undefined;
+}
 
 /** @public */
 export function canOfferCodexCredits(

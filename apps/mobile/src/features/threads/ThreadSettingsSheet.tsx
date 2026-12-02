@@ -108,6 +108,7 @@ import { useSelectedThreadWorktree } from "../../state/use-selected-thread-workt
 import { providerWorkspaceSnapshotRefresh } from "../../state/provider-workspace-snapshot-refresh";
 import { threadAllowsProviderSwitch } from "../../state/thread-provider-switching";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
+import { canConfigureCodexFunding } from "@t3tools/shared/usageLimits";
 import { codexDefaultFundingLabel } from "@t3tools/shared/usageLimitsCopy";
 import { threadEnvironment } from "../../state/threads";
 import { mobilePreferencesAtom } from "../../state/preferences";
@@ -1671,6 +1672,9 @@ export function ExistingThreadSettingsRouteScreen({
     selectedEnvironmentRuntime?.serverConfig ?? null,
     selectedThreadCwd,
   );
+  const threadDriver = serverConfig?.providers.find(
+    (provider) => provider.instanceId === selectedThread.providerInstanceId,
+  )?.driver;
   const modelSelection = draftSettings.modelSelection ?? selectedThread.modelSelection;
   const lockedProviderInstanceId = threadAllowsProviderSwitch({
     thread: selectedThread,
@@ -1743,8 +1747,7 @@ export function ExistingThreadSettingsRouteScreen({
             environmentId={selectedThread.environmentId}
             threadId={selectedThread.id}
           />
-          {currentModelOption?.providerDriver === "codex" &&
-          selectedThread.source.codexFunding !== undefined ? (
+          {canConfigureCodexFunding(threadDriver, selectedThread.source.codexFunding) ? (
             <>
               <Text className="mx-4 mt-4 text-sm text-foreground-muted">{gt("Codex funding")}</Text>
               {(

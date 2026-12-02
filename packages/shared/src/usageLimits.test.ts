@@ -11,6 +11,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   type LimitAccount,
+  canConfigureCodexFunding,
   canOfferCodexCredits,
   displayLimitWindows,
   cursorUsageWindowDetails,
@@ -33,6 +34,14 @@ import {
 import { collectLimitNotices, formatCodexExpectedReset } from "./usageLimitsCopy.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
+
+it("shows funding settings only for a Codex thread with a funding policy", () => {
+  expect(canConfigureCodexFunding(ProviderDriverKind.make("codex"), "inherit")).toBe(true);
+  expect(canConfigureCodexFunding(ProviderDriverKind.make("codex"), undefined)).toBe(false);
+  for (const driver of ["claudeAgent", "cursor"] as const) {
+    expect(canConfigureCodexFunding(ProviderDriverKind.make(driver), "inherit")).toBe(false);
+  }
+});
 
 it("offers paid Codex credits only when unpaused and credits may be available", () => {
   const limits = { checkedAt: "2026-09-03T11:00:00.000Z", windows: [] };

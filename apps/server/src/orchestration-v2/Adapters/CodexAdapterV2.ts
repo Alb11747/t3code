@@ -2547,8 +2547,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const readThreadConfig = (
           cwd: string | null | undefined,
           policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy | undefined,
-        ) =>
-          ensureInitialized.pipe(
+        ) => {
+          const funding = requestedFunding(policy);
+          return ensureInitialized.pipe(
             Effect.andThen(
               client.request("config/read", {
                 ...(cwd == null ? {} : { cwd }),
@@ -2557,13 +2558,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ),
             Effect.map(({ config }) => ({
               stdioMcpServers: codexStdioMcpServerNames(config.mcp_servers),
-              planOnlyConfig: (() => {
-                const funding = requestedFunding(policy);
-                return funding === null ? undefined : codexFundingConfig(config, funding);
-              })(),
+              planOnlyConfig: funding === null ? undefined : codexFundingConfig(config, funding),
             })),
             Effect.catch((cause) =>
-              requestedFunding(policy) !== null
+              funding !== null
                 ? Effect.fail(cause)
                 : Effect.logDebug("Codex config read failed.").pipe(
                     Effect.as({ stdioMcpServers: [], planOnlyConfig: undefined }),
@@ -2571,6 +2569,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ),
             withAppServerDeadline("config/read"),
           );
+        };
         const loadedFunding = new Map<string, CodexRequestFunding | null>();
         const fundingFromConfig = (config: unknown): CodexRequestFunding | null => {
           if (config == null || typeof config !== "object") return null;
