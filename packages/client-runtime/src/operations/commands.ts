@@ -14,6 +14,8 @@ import {
   type ModelSelection,
   type ThreadAccountChoice,
   type NodeId,
+  type CodexFunding,
+  type CodexQuotaWait,
   type OrchestrationV2Command,
   type OrchestrationV2CreationSource,
   type PlanId,
@@ -155,6 +157,9 @@ export interface VisitThreadInput extends ThreadCommandInput {
 export type MarkThreadUnreadInput = ThreadCommandInput;
 
 export interface UpdateThreadMetadataInput extends ThreadCommandInput {
+  readonly codexFunding?: CodexFunding;
+  readonly codexQuotaWait?: CodexQuotaWait;
+  readonly allowCodexCreditsForRunId?: RunId;
   readonly limitRecovery?: import("@t3tools/contracts").OrchestrationV2LimitRecoveryUpdate | null;
   readonly title?: string;
   readonly modelSelection?: ModelSelection;
@@ -210,6 +215,7 @@ interface StartThreadBootstrap {
 
 export interface StartThreadTurnInput extends ThreadCommandInput {
   readonly manualContinuationOfRunId?: RunId;
+  readonly allowCodexCredits?: true;
   readonly message: {
     readonly messageId: MessageId;
     readonly role: "user";
@@ -791,6 +797,9 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
       input.paced !== undefined ||
       input.foldChildren !== undefined ||
       input.planUsageOnly !== undefined ||
+      input.codexFunding !== undefined ||
+      input.codexQuotaWait !== undefined ||
+      input.allowCodexCreditsForRunId !== undefined ||
       input.limitRecovery !== undefined
     ) {
       result = yield* dispatch({
@@ -806,6 +815,11 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
         ...(input.paced === undefined ? {} : { paced: input.paced }),
         ...(input.foldChildren === undefined ? {} : { foldChildren: input.foldChildren }),
         ...(input.planUsageOnly === undefined ? {} : { planUsageOnly: input.planUsageOnly }),
+        ...(input.codexFunding === undefined ? {} : { codexFunding: input.codexFunding }),
+        ...(input.codexQuotaWait === undefined ? {} : { codexQuotaWait: input.codexQuotaWait }),
+        ...(input.allowCodexCreditsForRunId === undefined
+          ? {}
+          : { allowCodexCreditsForRunId: input.allowCodexCreditsForRunId }),
         ...(input.branch === undefined ? {} : { branch: input.branch }),
         ...(input.worktreePath === undefined ? {} : { worktreePath: input.worktreePath }),
         ...(input.expectedEmpty === true ? { expectedEmpty: true } : {}),
@@ -945,6 +959,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         ...(input.manualContinuationOfRunId === undefined
           ? {}
           : { manualContinuationOfRunId: input.manualContinuationOfRunId }),
+        ...(input.allowCodexCredits === true ? { allowCodexCredits: true } : {}),
         text:
           input.manualContinuationOfRunId !== undefined &&
           input.message.text.trim().length === 0 &&

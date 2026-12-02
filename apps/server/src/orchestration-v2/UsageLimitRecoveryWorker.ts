@@ -10,9 +10,11 @@ import * as Scheduler from "../scheduling/Scheduler.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadUsage from "../usage/ThreadUsageCheck.ts";
+import { codexUsageAdmission, usesCodexPlanQuota } from "../usage/codexUsageAdmission.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
@@ -135,11 +137,21 @@ const makeSweep = Effect.gen(function* () {
     const refreshStartedAt = new Map<string, number>();
     let acted = false;
     for (const thread of candidates) {
+      const codexHold =
+        thread.codex === true &&
+        codexUsageAdmission({
+          now: DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt),
+          paused: false,
+          wait: thread.codexQuotaWait,
+          legacyPlanOnly: thread.codexFunding === undefined && thread.planUsageOnly,
+          quota: { status: "limited", resetAt: thread.usageLimitResetAt ?? null },
+        }).kind === "hold";
+      const codexReturnsError = thread.codex === true && thread.codexQuotaWait === "return-error";
       let command = limitRecoveryCommand(
         thread,
-        preferences.autoResumeLimitedThreads,
+        !codexReturnsError && (codexHold || preferences.autoResumeLimitedThreads),
         nowMs,
-        preferences.snoozeLimitedThreads,
+        !codexReturnsError && preferences.snoozeLimitedThreads,
       );
       const recovery = thread.limitRecovery;
       if (
@@ -156,7 +168,15 @@ const makeSweep = Effect.gen(function* () {
         const reading = yield* usage.check({
           modelSelection: thread.modelSelection,
           accountChoice: thread.accountChoice,
-          planUsageOnly: thread.planUsageOnly,
+          planUsageOnly:
+            thread.codex === true
+              ? usesCodexPlanQuota({
+                  funding: thread.codexFunding,
+                  legacyPlanOnly: thread.planUsageOnly,
+                  defaultPlanOnly: preferences.codexPlanUsageOnly,
+                  creditGrant: thread.allowCodexCredits,
+                })
+              : thread.planUsageOnly,
           nativeSession: thread.nativeSession,
           after: Math.max(
             DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt),
@@ -233,5 +253,31 @@ export const layer = Layer.effectDiscard(
     const sweep = yield* makeSweep;
     const scheduler = yield* Scheduler.Scheduler;
     yield* scheduler.register("usage-limit-recovery", sweep());
+  }),
+);
+
+export const layerCodexHoldWake = Layer.effectDiscard(
+  Effect.gen(function* () {
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const usage = yield* ThreadUsage.ThreadUsageCheck;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const wake = (threadId?: Parameters<typeof outbox.wakeCodexHolds>[0]) =>
+      outbox
+        .wakeCodexHolds(threadId)
+        .pipe(Effect.catch((cause) => Effect.logWarning("Could not wake held Codex runs", cause)));
+    yield* forkParked(Stream.runForEach(usage.codexChanges ?? Stream.never, () => wake()));
+    yield* forkParked(
+      settings.streamChanges.pipe(
+        Stream.map(({ codexPaused, codexPlanUsageOnly }) => `${codexPaused}:${codexPlanUsageOnly}`),
+        Stream.changes,
+        Stream.runForEach(() => wake()),
+      ),
+    );
+    yield* forkParked(
+      Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
+        event.type === "thread.metadata-updated" ? wake(event.threadId) : Effect.void,
+      ),
+    );
   }),
 );

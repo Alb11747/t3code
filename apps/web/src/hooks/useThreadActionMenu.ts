@@ -33,6 +33,7 @@ import {
   buildThreadActionMenuItems,
   canMarkLatestRunUnread,
   compactBeforeCacheExpiresChoice,
+  codexThreadPolicyAction,
   isThreadTriageAction,
   pacedChoiceAction,
   threadActionRequiresOperate,
@@ -188,8 +189,11 @@ export function useThreadActionMenu(input: {
       compactOnce: thread.compactOnce,
       paced: thread.paced,
       reportTopLevel: reportFoldMenuState(thread, readThreadShells()),
+      codexFunding: providerDriver === "codex" ? thread.source.codexFunding : undefined,
+      codexQuotaWait: providerDriver === "codex" ? thread.source.codexQuotaWait : undefined,
       planUsageOnly:
-        providerDriver === "codex" || providerDriver === "claudeAgent"
+        providerDriver === "claudeAgent" ||
+        (providerDriver === "codex" && thread.source.codexFunding === undefined)
           ? thread.planUsageOnly
           : undefined,
       isSnoozed,
@@ -328,6 +332,22 @@ export function useThreadActionMenu(input: {
                 threadId: threadRef.threadId,
                 compactBeforeCacheExpires: compactBeforeCacheExpiresChoice(action),
               },
+            }),
+          );
+          return;
+        case "codex-funding":
+        case "codex-quota-wait":
+          return;
+        case "codex-funding:inherit":
+        case "codex-funding:plan-only":
+        case "codex-funding:allow-credits":
+        case "codex-quota-wait:default":
+        case "codex-quota-wait:until-reset":
+        case "codex-quota-wait:return-error":
+          await reportFailure(m(msg("Failed to update plan usage")), () =>
+            updateThreadMetadata({
+              environmentId: threadRef.environmentId,
+              input: { threadId: threadRef.threadId, ...codexThreadPolicyAction(action) },
             }),
           );
           return;

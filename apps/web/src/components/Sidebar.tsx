@@ -190,6 +190,7 @@ import {
   buildThreadActionMenuItems,
   canMarkLatestRunUnread,
   compactBeforeCacheExpiresChoice,
+  codexThreadPolicyAction,
   isThreadTriageAction,
   pacedChoiceAction,
   threadActionRequiresOperate,
@@ -2862,8 +2863,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               compactOnce: thread.compactOnce,
               paced: thread.paced,
               reportTopLevel: reportFoldMenuState(thread, readThreadShells()),
+              codexFunding: providerDriver === "codex" ? thread.source.codexFunding : undefined,
+              codexQuotaWait: providerDriver === "codex" ? thread.source.codexQuotaWait : undefined,
               planUsageOnly:
-                providerDriver === "codex" || providerDriver === "claudeAgent"
+                providerDriver === "claudeAgent" ||
+                (providerDriver === "codex" && thread.source.codexFunding === undefined)
                   ? thread.planUsageOnly
                   : undefined,
               isSnoozed,
@@ -3036,10 +3040,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             }
             return;
           }
+          case "codex-funding":
+          case "codex-quota-wait":
+            return;
+          case "codex-funding:inherit":
+          case "codex-funding:plan-only":
+          case "codex-funding:allow-credits":
+          case "codex-quota-wait:default":
+          case "codex-quota-wait:until-reset":
+          case "codex-quota-wait:return-error":
           case "plan-usage-only": {
             const result = await updateThreadMetadata({
               environmentId: threadRef.environmentId,
-              input: { threadId: threadRef.threadId, planUsageOnly: !thread.planUsageOnly },
+              input: {
+                threadId: threadRef.threadId,
+                ...(clicked.value === "plan-usage-only"
+                  ? { planUsageOnly: !thread.planUsageOnly }
+                  : codexThreadPolicyAction(clicked.value)),
+              },
             });
             if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
               const error = squashAtomCommandFailure(result);

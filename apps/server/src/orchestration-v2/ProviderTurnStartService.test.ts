@@ -67,6 +67,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ThreadUsage from "../usage/ThreadUsageCheck.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { withInlineContext } from "./ContextHandoffDelivery.ts";
 import * as EventSink from "./EventSink.ts";
@@ -476,6 +477,7 @@ it.each([
 });
 
 function makeLocalCommandHarness(input: {
+  readonly checkUsage?: (typeof ThreadUsage.ThreadUsageCheck)["Service"]["check"];
   readonly text: string;
   readonly manualContinuation?: boolean;
   readonly nativeResumeUnsupported?: boolean;
@@ -1491,6 +1493,14 @@ function makeLocalCommandHarness(input: {
         Layer.mock(RuntimePolicy.RuntimePolicyV2)({
           resolve: resolveRuntimePolicy,
         }),
+        ...(input.checkUsage === undefined
+          ? []
+          : [
+              Layer.succeed(ThreadUsage.ThreadUsageCheck, {
+                changes: Stream.never,
+                check: input.checkUsage,
+              }),
+            ]),
       ),
     ),
   );
@@ -1538,6 +1548,74 @@ function makeLocalCommandHarness(input: {
     }).pipe(Effect.provide(layer)),
   };
 }
+
+effectIt.effect(
+  "holds the original Codex start and executes it once when quota returns early",
+  () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-12-02T12:00:00Z"));
+      const resetAt = "2026-12-03T12:00:00.000Z";
+      let exhausted = true;
+      const harness = makeLocalCommandHarness({
+        text: "Continue after the reset.",
+        nativeTurn: true,
+        checkUsage: () =>
+          Effect.sync(() => (exhausted ? { status: "limited", resetAt } : { status: "available" })),
+      });
+      harness.updateProjection((projection) => ({
+        ...projection,
+        thread: { ...projection.thread, planUsageOnly: true },
+      }));
+      const original = harness.projection().runs[0]!;
+      yield* harness.start;
+      const held = harness.projection().runs[0]!;
+      const hold = held.codexUsageHold;
+      expect(held.id).toBe(original.id);
+      expect(hold).toMatchObject({ reason: "usage-limit", resetAt });
+      expect(harness.startRootRun).not.toHaveBeenCalled();
+      expect(harness.writeIfRunCurrent.mock.calls.at(-1)?.[0].effects?.[0]?.request).toMatchObject({
+        type: "provider-turn.start",
+        runId: original.id,
+        codexHoldToken: hold?.token,
+      });
+
+      exhausted = false;
+      yield* harness.start;
+      expect(harness.startRootRun).not.toHaveBeenCalled();
+      expect(hold).toBeDefined();
+      const write = harness.writeIfRunCurrent.getMockImplementation()!;
+      let failedRunningWrite = false;
+      harness.writeIfRunCurrent.mockImplementation((writeInput) => {
+        if (
+          !failedRunningWrite &&
+          writeInput.events.some(
+            (event) => event.type === "run.updated" && event.payload.status === "running",
+          )
+        ) {
+          failedRunningWrite = true;
+          return Effect.fail(
+            new EventSink.EventSinkWriteError({
+              eventCount: writeInput.events.length,
+              cause: "transient write failure",
+            }),
+          );
+        }
+        return write(writeInput);
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* ProviderTurnStart.ProviderTurnStartServiceV2;
+        const input = { threadId: held.threadId, runId: held.id, codexHoldToken: hold!.token };
+        yield* Effect.flip(service.start({ ...input, willRetry: true }));
+        expect(harness.projection().runs[0]?.codexUsageHold?.token).toBe(hold!.token);
+        expect(harness.startRootRun).not.toHaveBeenCalled();
+        yield* service.start(input);
+        yield* service.start(input);
+      }).pipe(Effect.provide(harness.layer));
+      expect(harness.startRootRun).toHaveBeenCalledTimes(1);
+      expect(harness.projection().runs[0]?.id).toBe(original.id);
+      expect(harness.projection().runs[0]?.codexUsageHold).toBeNull();
+    }),
+);
 
 effectIt.effect.each([false, true])(
   "explicit thinking recovery preserves native history when resume fails: %s",

@@ -77,6 +77,16 @@ describe("thread usage checks", () => {
           expect(yield* usage.check({ modelSelection, refresh: true })).toEqual({
             status: "unknown",
           });
+          if (driver === "codex") {
+            expect(
+              yield* usage.check({
+                modelSelection,
+                planUsageOnly: true,
+                refresh: true,
+                retainCodexExhaustion: true,
+              }),
+            ).toEqual({ status: "limited", resetAt: RESET });
+          }
         }).pipe(Effect.provide(layer));
       }),
   );

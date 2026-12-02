@@ -104,6 +104,7 @@ export function makeSubagentChildThread(input: {
     // Fork: a child is paced only when its delegation asks; a hold was the parent's account's.
     paced: null,
     pacedUntil: null,
+    ...(inherited.codexFunding === "allow-credits" ? { codexFunding: "inherit" as const } : {}),
     lineage: {
       parentThreadId: input.parentThread.id,
       relationshipToParent: "subagent",

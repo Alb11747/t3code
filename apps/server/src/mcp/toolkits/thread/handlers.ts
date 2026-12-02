@@ -291,6 +291,8 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       input.compactAfterIdle === undefined &&
       input.autoCompactLimit === undefined &&
       input.planUsageOnly === undefined &&
+      input.codexFunding === undefined &&
+      input.codexQuotaWait === undefined &&
       input.paced === undefined &&
       input.reportTo === undefined &&
       input.reportOn === undefined &&
@@ -324,6 +326,8 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           compactAfterIdle: thread.compactAfterIdle ?? null,
           autoCompactLimit: thread.autoCompactLimit ?? null,
           planUsageOnly: thread.planUsageOnly ?? false,
+          ...(shell.codexFunding === undefined ? {} : { codexFunding: shell.codexFunding }),
+          ...(shell.codexQuotaWait === undefined ? {} : { codexQuotaWait: shell.codexQuotaWait }),
           paced: pacedChoiceOf(thread.paced),
           reportTo: thread.reportTo?.threadId ?? null,
           ...(thread.reportTo ? { reportOn: reportOnChoiceOf(thread.reportTo) } : {}),
@@ -457,6 +461,8 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           input.compactAfterIdle !== undefined ||
           input.autoCompactLimit !== undefined ||
           input.planUsageOnly !== undefined ||
+          input.codexFunding !== undefined ||
+          input.codexQuotaWait !== undefined ||
           input.paced !== undefined ||
           reportTo !== undefined ||
           input.foldChildren !== undefined
@@ -476,6 +482,10 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                 ? {}
                 : { autoCompactLimit: input.autoCompactLimit }),
               ...(input.planUsageOnly === undefined ? {} : { planUsageOnly: input.planUsageOnly }),
+              ...(input.codexFunding === undefined ? {} : { codexFunding: input.codexFunding }),
+              ...(input.codexQuotaWait === undefined
+                ? {}
+                : { codexQuotaWait: input.codexQuotaWait }),
               ...(input.paced === undefined ? {} : { paced: pacedFromChoice(input.paced) }),
               ...(reportTo === undefined ? {} : { reportTo }),
               ...(input.foldChildren === undefined ? {} : { foldChildren: input.foldChildren }),

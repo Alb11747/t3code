@@ -791,6 +791,57 @@ it.effect.each(["confirmed", "unconfirmed", "failed"] as const)(
     }),
 );
 
+it.effect("wakes a held Codex start once without blocking other effects before the wake", () =>
+  Effect.gen(function* () {
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    yield* TestClock.setTime(Date.parse("2026-12-02T12:00:00Z"));
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:held-codex");
+    const runId = RunId.make("run:held-codex");
+    const holdEffectId = "effect:codex-usage-hold:event:held-codex";
+    const workerId = "test-worker";
+    yield* outbox.enqueue([
+      {
+        id: holdEffectId,
+        commandId: CommandId.make("command:held-codex"),
+        threadId,
+        request: { type: "provider-turn.start", runId, codexHoldToken: "event:held-codex" },
+        availableAt: DateTime.add(now, { minutes: 15 }),
+      },
+      {
+        id: "effect:unrelated",
+        commandId: CommandId.make("command:unrelated"),
+        threadId,
+        request: { type: "terminal.cleanup" },
+      },
+    ]);
+    const beforeWake = yield* outbox.claimNext({ workerId });
+    assert.equal(Option.getOrThrow(beforeWake).id, "effect:unrelated");
+    yield* outbox.succeed({ effectId: "effect:unrelated", workerId });
+    assert.isTrue(Option.isNone(yield* outbox.claimNext({ workerId })));
+
+    yield* outbox.wakeCodexHolds(threadId);
+    yield* outbox.wakeCodexHolds(threadId);
+    const resumed = Option.getOrThrow(yield* outbox.claimNext({ workerId }));
+    assert.equal(resumed.id, holdEffectId);
+    assert.deepEqual(resumed.request, {
+      type: "provider-turn.start",
+      runId,
+      codexHoldToken: "event:held-codex",
+    });
+    yield* outbox.succeed({ effectId: holdEffectId, workerId });
+    yield* outbox.wakeCodexHolds(threadId);
+    assert.isTrue(Option.isNone(yield* outbox.claimNext({ workerId })));
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+        TestClock.layer(),
+      ),
+    ),
+  ),
+);
+
 it.effect("frees a worker from an effect that outlives its lease", () =>
   Effect.gen(function* () {
     const outbox = yield* EffectOutbox.EffectOutboxV2;

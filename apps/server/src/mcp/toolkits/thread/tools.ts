@@ -31,6 +31,8 @@ import {
   OrchestratorMcpReportOn,
   OrchestratorMcpReportToUpdate,
   OrchestratorMcpPacedChoice,
+  CodexFunding,
+  CodexQuotaWait,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
@@ -185,6 +187,8 @@ const threadConfiguration = Schema.Struct({
   compactAfterIdle: OrchestratorMcpCompactAfterIdle,
   autoCompactLimit: Schema.optional(Schema.NullOr(PositiveInt)),
   planUsageOnly: Schema.optional(Schema.Boolean),
+  codexFunding: Schema.optional(CodexFunding),
+  codexQuotaWait: Schema.optional(CodexQuotaWait),
   paced: OrchestratorMcpPacedChoice,
   // Fork: the thread this one reports to, and when it hears of finished work.
   reportTo: Schema.optional(Schema.NullOr(ThreadId)),
@@ -215,12 +219,24 @@ const CompactBeforeCacheExpires = CompactBeforeCacheExpiresValue.annotate({
 const ThreadConfigureTool = Tool.make("t3_thread_configure", {
   ...commandTool,
   description:
-    "Read a thread's provider, model, and modes, or set its provider, model, and options with `modelSelection`, `compactBeforeCacheExpires`, `autoCompactLimit`, `planUsageOnly` (use subscription quota on Codex or Claude), `paced` (low importance: wait while usage is ahead of pace), or `reportTo` (a thread that gets this one's notices; null stops). Omit `threadId` for this thread. Permission modes stay. Values from `orchestrator_capabilities`. Behind a CLI Proxy hub, the read lists `accounts`; `account` (email or alias) sends the thread's requests to one (null: automatic), and `waitWhenOut` waits for it instead of falling back; a request already waiting follows a change at once, so don't interrupt it. Moving a large Claude conversation off its warm `owner` account returns `accountMove: 'pending'`: T3 compacts it there (after the running turn) and moves it when the compaction finishes, so don't compact or wait for it yourself; to move your own thread, queue your next instructions with t3_thread_send `mode:'queue'` without a context policy. Other switches apply at once and rewrite the context cache once; moving off an `owner` account then drops the conversation's earlier thinking: pass `dropThinking: true` to move anyway, and say in your reply that its earlier thinking was dropped.",
+    "Read a thread's provider, model, and modes, or set options such as `modelSelection`, `compactBeforeCacheExpires`, `autoCompactLimit`, or `paced` (wait while usage is ahead of pace). Set `reportTo` to route notices to another thread (null stops). Omit `threadId` for this thread. For Codex, set `codexFunding` and `codexQuotaWait` separately. Legacy `planUsageOnly:true` uses subscription quota and waits at exhaustion on Codex, or protects subscription quota on Claude. Permission modes stay. Behind a CLI Proxy hub, the read lists `accounts`; `account` (email or alias) sends the thread's requests to one (null: automatic), and `waitWhenOut` waits for it instead of falling back; a request already waiting follows a change at once, so don't interrupt it. Moving a large Claude conversation off its warm `owner` account returns `accountMove: 'pending'`: T3 compacts it there (after the running turn) and moves it when the compaction finishes, so don't compact or wait for it yourself; to move your own thread, queue your next instructions with t3_thread_send `mode:'queue'` without a context policy. Other switches apply at once and rewrite the context cache once; moving off an `owner` account then drops the conversation's earlier thinking: pass `dropThinking: true` to move anyway, and say in your reply that its earlier thinking was dropped.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
     modelSelection: Schema.optional(McpModelSelection),
     planUsageOnly: Schema.optional(Schema.Boolean),
+    codexFunding: Schema.optional(
+      CodexFunding.annotate({
+        description:
+          "Codex funding. Use allow-credits only with explicit user permission. Inherit follows the server's default.",
+      }),
+    ),
+    codexQuotaWait: Schema.optional(
+      CodexQuotaWait.annotate({
+        description:
+          "Codex quota recovery. Until-reset waits and resumes automatically. Return-error raises the usage-limit error. Default waits when the reported reset is less than an hour away.",
+      }),
+    ),
     compactBeforeCacheExpires: Schema.optional(CompactBeforeCacheExpires),
     compactAfterIdle: OrchestratorMcpCompactAfterIdle,
     autoCompactLimit: Schema.optional(

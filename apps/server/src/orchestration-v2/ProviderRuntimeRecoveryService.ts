@@ -408,6 +408,7 @@ export const make = Effect.gen(function* () {
       const unstartedRuns = runs.filter(
         (run) =>
           run.status === "starting" &&
+          run.codexUsageHold == null &&
           neverStarted(run) &&
           !projection.providerTurns.some((turn) => turn.runAttemptId === run.activeAttemptId) &&
           !projection.runtimeRequests.some(

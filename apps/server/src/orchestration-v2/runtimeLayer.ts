@@ -501,6 +501,9 @@ export const layerProduction = Layer.mergeAll(
       ),
     ),
   ),
+  UsageLimitRecoveryWorker.layerCodexHoldWake.pipe(
+    Layer.provide(Layer.merge(EffectOutbox.layer, layerOrchestratorProvided)),
+  ),
   ProviderOutageRecoveryWorker.layer.pipe(
     Layer.provide(Layer.mergeAll(ProjectionStore.layer, layerOrchestratorProvided)),
   ),

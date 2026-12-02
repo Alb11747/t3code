@@ -506,6 +506,24 @@ export const OrchestrationV2LimitRecovery = Schema.Struct({
 });
 export type OrchestrationV2LimitRecovery = typeof OrchestrationV2LimitRecovery.Type;
 
+export const CodexFunding = Schema.Literals(["inherit", "plan-only", "allow-credits"]);
+export type CodexFunding = typeof CodexFunding.Type;
+export const CodexQuotaWait = Schema.Literals(["default", "until-reset", "return-error"]);
+export type CodexQuotaWait = typeof CodexQuotaWait.Type;
+
+const CodexUsagePolicy = {
+  codexFunding: Schema.optional(CodexFunding),
+  codexQuotaWait: Schema.optional(CodexQuotaWait),
+};
+
+export const CodexUsageHold = Schema.Struct({
+  token: EventId,
+  reason: Schema.Literals(["paused", "usage-limit"]),
+  resetAt: Schema.NullOr(IsoDateTime),
+  nextCheckAt: IsoDateTime,
+});
+export type CodexUsageHold = typeof CodexUsageHold.Type;
+
 export const OrchestrationV2LimitRecoveryUpdate = Schema.Struct({
   runId: RunId,
   resetAt: IsoDateTime,
@@ -602,6 +620,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   /** Fork: false keeps reporting threads out of this thread's sidebar folder. Absent: true. */
   foldChildren: Schema.optional(Schema.Boolean),
   planUsageOnly: Schema.optional(Schema.Boolean),
+  ...CodexUsagePolicy,
   /** Fork: a paced Codex thread starts no queued turn before this; its account is ahead of pace. */
   pacedUntil: Schema.optional(Schema.NullOr(IsoDateTime)),
   /** Legacy timestamp kept to decode existing account moves. */
@@ -960,6 +979,8 @@ export const OrchestrationV2Run = Schema.Struct({
   status: OrchestrationV2RunStatus,
   queuePosition: Schema.optional(Schema.NullOr(PositiveInt)),
   queueHeld: Schema.optional(Schema.Boolean),
+  codexUsageHold: Schema.optional(Schema.NullOr(CodexUsageHold)),
+  allowCodexCredits: Schema.optional(Schema.Literal(true)),
   /** Native input may already be saved; an outstanding offer must never automatically execute. */
   boundaryOffer: Schema.optional(
     Schema.Struct({
@@ -2645,6 +2666,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   reportTo: Schema.optional(Schema.NullOr(ThreadReportTo)),
   foldChildren: Schema.optional(Schema.Boolean),
   planUsageOnly: Schema.optional(Schema.Boolean),
+  ...CodexUsagePolicy,
+  codexUsageHold: Schema.optional(Schema.NullOr(CodexUsageHold)),
   pacedUntil: Schema.optional(Schema.NullOr(IsoDateTime)),
   providerInstanceId: ProviderInstanceId,
   modelSelection: ModelSelection,
@@ -3771,6 +3794,8 @@ export const OrchestrationV2Command = Schema.Union([
     /** Fork: false shows the threads that report to this one at top level; null resets. */
     foldChildren: Schema.optional(Schema.NullOr(Schema.Boolean)),
     planUsageOnly: Schema.optional(Schema.Boolean),
+    ...CodexUsagePolicy,
+    allowCodexCreditsForRunId: Schema.optional(RunId),
     /** Fork: set by the server's pace check for a Codex thread. */
     pacedUntil: Schema.optional(Schema.NullOr(IsoDateTime)),
     regenerateTitle: Schema.optional(Schema.Boolean),
@@ -3933,6 +3958,7 @@ export const OrchestrationV2Command = Schema.Union([
     restartContinuationOfRunId: Schema.optional(RunId),
     usageLimitContinuationOfRunId: Schema.optional(RunId),
     manualContinuationOfRunId: Schema.optional(RunId),
+    allowCodexCredits: Schema.optional(Schema.Literal(true)),
     steerFollowUpOfRunId: Schema.optional(RunId),
     steerFollowUpAfterRunOrdinal: Schema.optional(NonNegativeInt),
     usageLimitRecoveryRequestId: Schema.optional(CommandId),

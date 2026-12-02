@@ -674,6 +674,7 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly relatedThreadIds?: ReadonlyArray<ThreadId>;
   readonly relatedProviderThreadIds?: ReadonlyArray<ProviderThreadId>;
   readonly shouldStartProviderTurn?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
+  readonly recheckCodexUsage?: ProviderAdapter.ProviderAdapterV2TurnInput["recheckCodexUsage"];
   readonly prepareProviderInput?: () => Effect.Effect<
     | boolean
     | {
@@ -2409,6 +2410,9 @@ export const layer: Layer.Layer<
             : { preparePrompt: () => preparePrompt }),
           modelSelection: input.modelSelection,
           runtimePolicy: input.runtimePolicy,
+          ...(input.recheckCodexUsage === undefined
+            ? {}
+            : { recheckCodexUsage: input.recheckCodexUsage }),
           ...(appContext.length === 0 ? {} : { appContext }),
         };
         // Check after the context read: ingestion or Stop can settle the run while it awaits.

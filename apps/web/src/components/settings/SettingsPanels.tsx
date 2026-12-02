@@ -570,6 +570,10 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.autoResumeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads
       ? [gt`Resume after usage limits`]
       : []),
+    ...(settings.codexPlanUsageOnly !== DEFAULT_UNIFIED_SETTINGS.codexPlanUsageOnly
+      ? [gt("Codex plan usage only by default")]
+      : []),
+    ...(settings.codexPaused !== DEFAULT_UNIFIED_SETTINGS.codexPaused ? [gt("Pause Codex")] : []),
     ...(settings.snoozeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads
       ? [gt`Snooze until limits reset`]
       : []),
@@ -753,6 +757,8 @@ export function useSettingsRestore(onRestored?: () => void) {
       sidebarAutoSettleKeepPullRequests: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleKeepPullRequests,
       sidebarAutoSettleOnMerge: DEFAULT_UNIFIED_SETTINGS.sidebarAutoSettleOnMerge,
       autoResumeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.autoResumeLimitedThreads,
+      codexPlanUsageOnly: DEFAULT_UNIFIED_SETTINGS.codexPlanUsageOnly,
+      codexPaused: DEFAULT_UNIFIED_SETTINGS.codexPaused,
       snoozeLimitedThreads: DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads,
       snoozePresets: DEFAULT_UNIFIED_SETTINGS.snoozePresets,
       responseStreamingMode: DEFAULT_UNIFIED_SETTINGS.responseStreamingMode,
@@ -2230,6 +2236,44 @@ export function ThreadsSettingsPanel() {
       ) : null}
 
       <SettingsSection id="usage-limits" title={gt`Usage limits`}>
+        {!isProjectScope && (
+          <>
+            <SettingsRow
+              serverScoped
+              {...setting("codex-plan-usage-only")}
+              description={gt(
+                "Use subscription quota unless a Codex thread explicitly allows paid credits.",
+              )}
+              settingKeys={["codexPlanUsageOnly"]}
+              control={
+                <ScopedSwitch
+                  settingKeys={["codexPlanUsageOnly"]}
+                  checked={settings.codexPlanUsageOnly}
+                  onCheckedChange={(checked) =>
+                    updateSettings({ codexPlanUsageOnly: Boolean(checked) })
+                  }
+                  aria-label={gt("Codex plan usage only by default")}
+                />
+              }
+            />
+            <SettingsRow
+              serverScoped
+              {...setting("pause-codex")}
+              description={gt(
+                "Hold new Codex runs until you resume. Requests already sent can finish.",
+              )}
+              settingKeys={["codexPaused"]}
+              control={
+                <ScopedSwitch
+                  settingKeys={["codexPaused"]}
+                  checked={settings.codexPaused}
+                  onCheckedChange={(checked) => updateSettings({ codexPaused: Boolean(checked) })}
+                  aria-label={gt("Pause Codex")}
+                />
+              }
+            />
+          </>
+        )}
         <SettingsRow
           serverScoped
           {...setting("auto-resume-limited-threads")}

@@ -49,6 +49,7 @@ import {
   OrchestrationV2TaskBackgroundWork,
   OrchestrationV2TurnItemStatus,
   CodexIdleCompactionOverride,
+  CodexUsageHold,
 } from "./orchestrationV2.ts";
 import { ProviderOptionSelection, ProviderOptionSelectionValue } from "./model.ts";
 import { McpModelSelection, ModelSelection } from "./modelSelection.ts";
@@ -243,7 +244,12 @@ export const OrchestratorMcpTarget = Schema.Struct({
   ),
   ...OrchestratorMcpLaunchAccountFields,
   autoCompactLimit: OrchestratorMcpAutoCompactLimit,
-  planUsageOnly: Schema.optional(Schema.Boolean),
+  planUsageOnly: Schema.optional(
+    Schema.Boolean.annotate({
+      description:
+        "For Codex, true uses subscription quota and holds the child at exhaustion until quota returns. False follows the default and does not grant paid credit.",
+    }),
+  ),
   compactAfterIdle: OrchestratorMcpCompactAfterIdle,
   paced: OrchestratorMcpPaced,
   account: Schema.optional(
@@ -381,6 +387,7 @@ export type OrchestratorMcpRunStartOutcome = typeof OrchestratorMcpRunStartOutco
 
 export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   startOutcome: Schema.optional(OrchestratorMcpRunStartOutcome),
+  codexUsageHold: Schema.optional(CodexUsageHold),
   taskId: NodeId,
   /** Null for a task that runs in a linked environment; see `remoteChild`. */
   childThreadId: Schema.NullOr(ThreadId),
@@ -746,6 +753,7 @@ export const OrchestratorMcpThreadRun = Schema.Struct({
   runId: RunId,
   ordinal: PositiveInt,
   status: OrchestrationV2RunStatus,
+  codexUsageHold: Schema.optional(CodexUsageHold),
   providerInstanceId: ProviderInstanceId,
   model: Schema.String,
   executedModel: Schema.optional(OrchestratorMcpExecutedModel),
@@ -1150,7 +1158,8 @@ export const OrchestratorMcpScheduleTaskInput = Schema.Struct({
   // Fork: the model runs start new threads on.
   modelSelection: OrchestratorMcpScheduledTaskModel,
   planUsageOnly: Schema.optional(Schema.Boolean).annotate({
-    description: "Use only subscription quota on new Codex or Claude threads this task creates.",
+    description:
+      "Use subscription quota on new threads this task creates. Codex runs wait at quota exhaustion and resume automatically after a reset.",
   }),
   script: OrchestratorMcpScheduledTaskScript,
   reportTo: Schema.optional(

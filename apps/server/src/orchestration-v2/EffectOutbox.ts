@@ -75,6 +75,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     type: Schema.Literal("provider-turn.start"),
     runId: RunId,
     attemptId: Schema.optional(RunAttemptId),
+    codexHoldToken: Schema.optional(Schema.String),
   }),
   Schema.Struct({
     type: Schema.Literal("provider-turn.interrupt"),
@@ -222,6 +223,27 @@ export interface PendingOrchestrationEffectV2 {
   readonly availableAt?: DateTime.Utc;
 }
 
+export function codexHoldStartEffect(input: {
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+  readonly attemptId: RunAttemptId;
+  readonly token: string;
+  readonly nextCheckAt: string;
+}): PendingOrchestrationEffectV2 {
+  return {
+    id: `effect:codex-usage-hold:${input.token}`,
+    commandId: CommandId.make(`codex-usage-hold:${input.token}`),
+    threadId: input.threadId,
+    request: {
+      type: "provider-turn.start",
+      runId: input.runId,
+      attemptId: input.attemptId,
+      codexHoldToken: input.token,
+    },
+    availableAt: DateTime.makeUnsafe(input.nextCheckAt),
+  };
+}
+
 export class EffectOutboxError extends Schema.TaggedError<EffectOutboxError>()(
   "EffectOutboxError",
   {
@@ -240,6 +262,7 @@ const isEffectOutboxError = Schema.is(EffectOutboxError);
 export interface EffectOutboxV2Shape {
   readonly awaitAvailable: Effect.Effect<void>;
   readonly notifyAvailable: (count?: number) => Effect.Effect<void>;
+  readonly wakeCodexHolds: (threadId?: ThreadId) => Effect.Effect<void, EffectOutboxError>;
   /** Persist rows only. Notify workers after the surrounding transaction commits. */
   readonly enqueue: (
     effects: ReadonlyArray<PendingOrchestrationEffectV2>,
@@ -373,7 +396,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         available,
         Array.from({ length: Math.min(64, Math.max(0, Math.floor(count))) }, () => undefined),
       ).pipe(Effect.asVoid);
-    // Retry backoff must block later effects so turns cannot race a pending rollback.
+    // Retry backoff preserves effect order. Quota holds may wait for hours before a turn exists.
     const claimableCandidatePredicate = (
       availableBefore?: string,
       excludeRestartContinuations = false,
@@ -395,6 +418,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               OR (
                 active.status = 'pending'
                 AND active.rowid < candidate.rowid
+                AND active.effect_id NOT GLOB 'effect:codex-usage-hold:*'
                 AND ${
                   excludeRestartContinuations
                     ? sql`active.effect_type != 'provider-runtime.continue'`
@@ -469,6 +493,22 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         ),
       );
     const service: EffectOutboxV2Shape = {
+      wakeCodexHolds: Effect.fn("EffectOutbox.wakeCodexHolds")(
+        function* (threadId) {
+          const now = DateTime.formatIso(yield* DateTime.now);
+          const rows = yield* sql<{ readonly effect_id: string }>`
+            UPDATE orchestration_v2_effect_outbox
+            SET available_at = ${now}
+            WHERE effect_id GLOB 'effect:codex-usage-hold:*'
+              AND status = 'pending'
+              AND available_at > ${now}
+              AND ${threadId === undefined ? sql`1 = 1` : sql`thread_id = ${threadId}`}
+            RETURNING effect_id
+          `;
+          yield* notifyAvailable(rows.length);
+        },
+        Effect.mapError((cause) => new EffectOutboxError({ operation: "wake-codex-holds", cause })),
+      ),
       enqueue: Effect.fn("EffectOutbox.enqueue")(
         function* (effects) {
           const now = yield* DateTime.now;

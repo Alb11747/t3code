@@ -508,6 +508,18 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("usage quota rate limit reset wake recover continue")],
   },
   {
+    id: "codex-plan-usage-only",
+    title: msg("Codex plan usage only by default"),
+    to: "/settings/threads",
+    searchTerms: [msg("Codex subscription paid credits")],
+  },
+  {
+    id: "pause-codex",
+    title: msg("Pause Codex"),
+    to: "/settings/threads",
+    searchTerms: [msg("Codex pause resume quota")],
+  },
+  {
     id: "auto-resume-limited-threads",
     title: msg("Resume after usage limits"),
     to: "/settings/threads",

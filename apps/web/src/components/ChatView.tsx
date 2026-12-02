@@ -44,7 +44,10 @@ import { useComposerResume } from "./chat/useComposerResume";
 import { ThreadFind, ThreadFindCanvas } from "./chat/ThreadFindProvider";
 import { closeThreadFind, openThreadFind, useThreadFindOpen } from "./chat/threadFindStore";
 import { THREAD_FIND_BAR_RESERVED_HEIGHT } from "./chat/ThreadFindBar";
-import { useUsageLimitRecoveryBannerItem } from "./chat/UsageLimitRecoveryBanner";
+import {
+  codexUsageHoldBannerItem,
+  useUsageLimitRecoveryBannerItem,
+} from "./chat/UsageLimitRecoveryBanner";
 import { keepWarmStallBannerItem } from "./chat/KeepWarmStallBanner";
 import { activeKeepWarmHold } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import {
@@ -2942,6 +2945,32 @@ export default function ChatView(props: ChatViewProps) {
           recovery: activeThreadShell.limitRecovery ?? null,
           snoozedUntil: activeThreadShell.snoozedUntil,
           timestampFormat,
+          onUseCredits:
+            canOperateThread &&
+            activeProviderStatus?.driver === "codex" &&
+            activeThreadShell.source.codexFunding !== undefined &&
+            !settings.codexPaused
+              ? async () => {
+                  const result = await startThreadTurn({
+                    environmentId,
+                    input: {
+                      threadId: activeThreadShell.id,
+                      manualContinuationOfRunId: limitRecoveryRun.runId,
+                      allowCodexCredits: true,
+                      message: {
+                        messageId: newMessageId(),
+                        role: "user",
+                        text: "",
+                        attachments: [],
+                      },
+                      runtimeMode: activeThreadShell.runtimeMode,
+                      interactionMode: activeThreadShell.interactionMode,
+                      dispatchMode: "start",
+                    },
+                  });
+                  if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+                }
+              : undefined,
           onChange: async (limitRecovery) => {
             const result = await updateThreadMetadata({
               environmentId,
@@ -2953,6 +2982,26 @@ export default function ChatView(props: ChatViewProps) {
       : null,
     messages,
   );
+  const codexHold = activeThreadShell?.source.codexUsageHold;
+  const codexHoldBanner =
+    codexHold != null && activeThreadShell !== null
+      ? codexUsageHoldBannerItem(
+          codexHold,
+          timestampFormat,
+          !canOperateThread || activeThreadShell.source.activeRunId === null
+            ? null
+            : async () => {
+                const runId = activeThreadShell.source.activeRunId;
+                if (runId === null) return;
+                const result = await updateThreadMetadata({
+                  environmentId,
+                  input: { threadId: activeThreadShell.id, allowCodexCreditsForRunId: runId },
+                });
+                if (result._tag === "Failure") throw squashAtomCommandFailure(result);
+              },
+          messages,
+        )
+      : null;
   const keepWarmHold = activeKeepWarmHold(
     serverProjection?.turnItems ?? EMPTY_TURN_ITEMS,
     serverRuntime?.activeRunId ?? null,
@@ -3021,7 +3070,7 @@ export default function ChatView(props: ChatViewProps) {
             ),
           ]
         : [];
-    const limitRecoveryItems = [limitRecoveryBanner, keepWarmBanner].filter(
+    const limitRecoveryItems = [codexHoldBanner, limitRecoveryBanner, keepWarmBanner].filter(
       (item) => item !== null,
     );
     const extensionStatusBanner = extensionStatusBannerItem(

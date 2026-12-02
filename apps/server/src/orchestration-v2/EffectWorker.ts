@@ -138,6 +138,10 @@ export const layerExecutor: Layer.Layer<
           effect.request.attemptId !== undefined
             ? { attemptId: effect.request.attemptId }
             : {}),
+          ...(effect.request.type === "provider-turn.start" &&
+          effect.request.codexHoldToken !== undefined
+            ? { codexHoldToken: effect.request.codexHoldToken }
+            : {}),
           willRetry,
         })
         .pipe(

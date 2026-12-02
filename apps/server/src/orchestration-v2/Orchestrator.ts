@@ -6289,6 +6289,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(command.planUsageOnly === undefined
               ? {}
               : { planUsageOnly: command.planUsageOnly }),
+            ...(command.codexFunding === undefined && command.planUsageOnly === undefined
+              ? {}
+              : {
+                  codexFunding:
+                    command.codexFunding ?? (command.planUsageOnly ? "plan-only" : "inherit"),
+                  ...(command.planUsageOnly !== undefined && command.codexQuotaWait === undefined
+                    ? { codexQuotaWait: command.planUsageOnly ? "until-reset" as const : "default" as const }
+                    : {}),
+                }),
+            ...(command.codexQuotaWait === undefined
+              ? {}
+              : { codexQuotaWait: command.codexQuotaWait }),
             // Turning pacing off also ends a Codex hold, so the queue can start.
             ...(command.paced === undefined
               ? {}
@@ -6823,6 +6835,51 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
     // Archiving ends the guest share, so its waiting files go too.
     yield* releaseGuestAttachments(command, thread.guestShare, updatedThread.guestShare, effects);
+
+    if (
+      command.type === "thread.metadata.update" &&
+      command.allowCodexCreditsForRunId !== undefined
+    ) {
+      const run = yield* projectionStore
+        .getRun(command.threadId, command.allowCodexCreditsForRunId)
+        .pipe(mapDispatchError(command));
+      if (
+        run?.status !== "starting" ||
+        run.activeAttemptId === null ||
+        run.codexUsageHold?.reason !== "usage-limit"
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "This Codex run is no longer waiting for plan quota.",
+        });
+      }
+      const codexUsageHold = {
+        ...run.codexUsageHold,
+        token: yield* idAllocator.allocate.event({
+          threadId: command.threadId,
+          commandId: command.commandId,
+        }),
+        nextCheckAt: DateTime.formatIso(now),
+      };
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "run.updated",
+        threadId: command.threadId,
+        runId: run.id,
+        occurredAt: now,
+        payload: { ...run, allowCodexCredits: true, codexUsageHold },
+      });
+      const start = EffectOutbox.codexHoldStartEffect({
+        threadId: command.threadId,
+        runId: run.id,
+        attemptId: run.activeAttemptId,
+        ...codexUsageHold,
+      });
+      yield* Ref.update(effects, (pending) => [...pending, start]);
+    }
 
     if (
       command.type === "thread.model-selection.set" &&
@@ -8732,12 +8789,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         omitNodes: true,
       });
     }
+    if (command.allowCodexCredits === true && command.manualContinuationOfRunId === undefined) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "The credit grant must name the Codex run that reached its quota limit.",
+      });
+    }
     if (command.manualContinuationOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.manualContinuationOfRunId);
       const limited = latestRootProviderFailure(source ?? null, projection.turnItems);
       if (
         command.dispatchMode.type !== "start_immediately" ||
         source === undefined ||
+        (command.allowCodexCredits === true &&
+          (source.status !== "failed" ||
+            limited?.class !== "usage_limit" ||
+            !projection.providerThreads.some(
+              (thread) => thread.id === source.providerThreadId && thread.driver === "codex",
+            ))) ||
         (source.status !== "interrupted" &&
           !(source.status === "failed" && limited?.class === "usage_limit")) ||
         latestExecutedRun(projection.runs)?.id !== source.id ||
@@ -9158,6 +9228,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     const output = outputSchema === undefined ? {} : { outputSchema };
+    const creditGrant =
+      command.allowCodexCredits === true ||
+      ((command.restartContinuationOfRunId !== undefined ||
+        command.usageLimitContinuationOfRunId !== undefined) &&
+        projection.runs.some((run) => run.id === continuedRunId && run.allowCodexCredits));
     if (
       (freshContext || command.outputSchema !== undefined) &&
       (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
@@ -9427,6 +9502,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             payload: { ...sourcePlan, status: "completed" },
           });
 
+    if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
+      const targetRunId = dispatchMode.targetRunId;
+      const nativeThreadId = projection.runs.find(
+        (run) => run.id === targetRunId,
+      )?.providerThreadId;
+      if (
+        projection.providerThreads.some(
+          (thread) => thread.id === nativeThreadId && thread.driver === "codex",
+        ) &&
+        (yield* serverSettings.getSettings.pipe(mapDispatchError(command))).codexPaused
+      ) {
+        dispatchMode = { type: "queue_after_active" };
+      }
+    }
     // Capture owns the lane after the provider turn has ended, so nothing can receive a steer.
     const mayParkSteer =
       commandProjection.checkpointCaptureRunId === undefined && !(yield* limitForbidsParkedSteer);
@@ -9961,6 +10050,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.restartContinuationOfRunId === undefined
           ? {}
           : { restartContinuationOfRunId: command.restartContinuationOfRunId }),
+        ...(creditGrant ? { allowCodexCredits: true as const } : {}),
         ...(command.manualContinuationOfRunId === undefined
           ? {}
           : { manualContinuationOfRunId: command.manualContinuationOfRunId }),
@@ -10378,6 +10468,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.restartContinuationOfRunId === undefined
           ? {}
           : { restartContinuationOfRunId: command.restartContinuationOfRunId }),
+        ...(creditGrant ? { allowCodexCredits: true as const } : {}),
         ...(command.manualContinuationOfRunId === undefined
           ? {}
           : { manualContinuationOfRunId: command.manualContinuationOfRunId }),
@@ -11203,6 +11294,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(command.restartContinuationOfRunId === undefined
         ? {}
         : { restartContinuationOfRunId: command.restartContinuationOfRunId }),
+      ...(creditGrant ? { allowCodexCredits: true as const } : {}),
       ...(command.manualContinuationOfRunId === undefined
         ? {}
         : { manualContinuationOfRunId: command.manualContinuationOfRunId }),

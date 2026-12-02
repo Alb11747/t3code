@@ -7829,15 +7829,58 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             appliedModelSelection === undefined
               ? hold.context.input
               : { ...hold.context.input, modelSelection: appliedModelSelection };
-          const turnInput =
-            appliedServiceTier === undefined
+          const quota = yield* input.recheckCodexUsage?.(input.modelSelection) ?? Effect.undefined;
+          if (!stillHeld()) return;
+          if (quota?.kind === "hold") {
+            const now = DateTime.toEpochMillis(yield* DateTime.now);
+            yield* retryOverloadedTurn(
+              nativeThreadId,
+              hold,
+              Math.max(0, Date.parse(quota.nextCheckAt) - now),
+            ).pipe(Effect.forkIn(scope));
+            return;
+          }
+          if (quota?.kind === "limit") {
+            yield* turnTerminalizationPermit.withPermits(1)(
+              Effect.gen(function* () {
+                if (!stillHeld() || hold.overloadRetry === undefined) return;
+                goalHolds.delete(nativeThreadId);
+                yield* emitProviderEvent({
+                  type: "provider_turn.updated",
+                  driver: CODEX_PROVIDER,
+                  threadId: hold.context.projectionThreadId,
+                  providerTurn: hold.completedTurn,
+                });
+                yield* emitOverloadRetryRow(hold.context, hold.overloadRetry.state, "failed");
+                yield* emitRootTerminal(hold.context, {
+                  ...hold.overloadRetry.failed,
+                  failure: makeProviderFailure({
+                    class: "usage_limit",
+                    message: "Usage limit reached.",
+                    ...(quota.resetAt === null ? {} : { resetAt: quota.resetAt }),
+                  }),
+                });
+                yield* Deferred.succeed(hold.next, undefined);
+              }),
+            );
+            return;
+          }
+          const retryInput =
+            quota === undefined
               ? input
               : {
                   ...input,
+                  runtimePolicy: { ...input.runtimePolicy, planUsageOnly: quota.planUsageOnly },
+                };
+          const turnInput =
+            appliedServiceTier === undefined
+              ? retryInput
+              : {
+                  ...retryInput,
                   modelSelection: {
-                    ...input.modelSelection,
+                    ...retryInput.modelSelection,
                     options: [
-                      ...(input.modelSelection.options ?? []).filter(
+                      ...(retryInput.modelSelection.options ?? []).filter(
                         (option) => option.id !== "serviceTier" && option.id !== "fastMode",
                       ),
                       { id: "serviceTier", value: appliedServiceTier },

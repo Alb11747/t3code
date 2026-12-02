@@ -50,6 +50,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ThreadUsage from "../usage/ThreadUsageCheck.ts";
+import { codexUsageAdmission, usesCodexPlanQuota } from "../usage/codexUsageAdmission.ts";
 import * as ThreadAccountRouting from "../provider/ThreadAccountRouting.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
@@ -58,6 +59,7 @@ import {
 } from "../workspace/restoreMissingWorktree.ts";
 import type * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as EventSink from "./EventSink.ts";
+import { codexHoldStartEffect } from "./EffectOutbox.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { canForkBusySourceNatively, isActiveRun } from "./CommandPolicy.ts";
@@ -386,6 +388,7 @@ export interface ProviderTurnStartServiceV2Shape {
     readonly threadId: ThreadId;
     readonly runId: RunId;
     readonly attemptId?: OrchestrationV2RunAttempt["id"];
+    readonly codexHoldToken?: string;
     readonly willRetry?: boolean;
   }) => Effect.Effect<void, ProviderTurnStartError>;
   readonly failStartingRun: (input: {
@@ -443,9 +446,55 @@ export const layer: Layer.Layer<
     const threadAccountRouting = yield* ThreadAccountRouting.ThreadAccountRouting;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
     const threadUsage = yield* ThreadUsage.ThreadUsageCheck;
+    const settings = yield* ServerSettings.ServerSettingsService;
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
     const worktreeRestore = yield* ThreadWorktreeRestore;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
+
+    const checkCodexUsage = Effect.fn("ProviderTurnStartService.checkCodexUsage")(
+      function* (input: {
+        readonly thread: OrchestrationV2ThreadProjection["thread"];
+        readonly modelSelection: OrchestrationV2Run["modelSelection"];
+        readonly allowCredits?: boolean | undefined;
+        readonly nativeSession?: string | undefined;
+        readonly refresh?: boolean | undefined;
+        readonly prior?: OrchestrationV2Run["codexUsageHold"];
+      }) {
+        const preferences = yield* settings.getSettings;
+        const planUsageOnly = usesCodexPlanQuota({
+          funding: input.thread.codexFunding,
+          legacyPlanOnly: input.thread.planUsageOnly,
+          defaultPlanOnly: preferences.codexPlanUsageOnly,
+          creditGrant: input.allowCredits,
+        });
+        const reading = preferences.codexPaused
+          ? { status: "unknown" as const }
+          : yield* threadUsage.check({
+              modelSelection: input.modelSelection,
+              accountChoice: input.thread.accountChoice,
+              planUsageOnly,
+              retainCodexExhaustion: planUsageOnly,
+              nativeSession: input.nativeSession,
+              refresh: input.refresh,
+            });
+        const priorQuotaHold =
+          reading.status === "unknown" && input.prior?.reason === "usage-limit";
+        return {
+          planUsageOnly,
+          admission: codexUsageAdmission({
+            now: DateTime.toEpochMillis(yield* DateTime.now),
+            paused: (yield* settings.getSettings).codexPaused,
+            wait: input.thread.codexQuotaWait,
+            legacyPlanOnly: input.thread.codexFunding === undefined && input.thread.planUsageOnly,
+            priorQuotaHold,
+            quota:
+              priorQuotaHold && planUsageOnly
+                ? { status: "limited", resetAt: input.prior?.resetAt ?? null }
+                : reading,
+          }),
+        };
+      },
+    );
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -609,9 +658,14 @@ export const layer: Layer.Layer<
               "type" | "title" | "input" | "output" | "exitCode"
             >;
         readonly providerThreadUpdate?: OrchestrationV2ProviderThread;
+        readonly expectedCodexHoldToken?: string | null;
       }) {
         const { run, rootNode, attempt, turnItems, now, status } = input;
         const runId = run.id;
+        const expectedCodexHoldToken =
+          input.expectedCodexHoldToken === undefined
+            ? run.codexUsageHold?.token
+            : input.expectedCodexHoldToken;
         const started = input.startedAt === undefined ? {} : { startedAt: input.startedAt };
         const item: OrchestrationV2TurnItem | undefined =
           input.item === undefined
@@ -642,6 +696,7 @@ export const layer: Layer.Layer<
             type: "run.updated",
             payload: {
               ...run,
+              ...(run.codexUsageHold == null ? {} : { codexUsageHold: null }),
               status,
               ...started,
               completedAt: now,
@@ -682,6 +737,9 @@ export const layer: Layer.Layer<
           runId,
           activeAttemptId: attempt.id,
           expectedStatus: "starting",
+          ...(expectedCodexHoldToken === undefined
+            ? {}
+            : { expectedCodexHoldToken }),
           events,
         });
         // A steering restart that cannot start still ends a run whose earlier turns counted.
@@ -701,6 +759,7 @@ export const layer: Layer.Layer<
         readonly threadId: ThreadId;
         readonly runId: RunId;
         readonly attemptId?: OrchestrationV2RunAttempt["id"];
+        readonly codexHoldToken?: string;
         readonly willRetry?: boolean;
       },
       captureStartingRun: (run: OrchestrationV2Run) => void,
@@ -713,7 +772,8 @@ export const layer: Layer.Layer<
       }
       if (
         run.status !== "starting" ||
-        (input.attemptId !== undefined && input.attemptId !== run.activeAttemptId)
+        (input.attemptId !== undefined && input.attemptId !== run.activeAttemptId) ||
+        input.codexHoldToken !== run.codexUsageHold?.token
       ) {
         return;
       }
@@ -1143,8 +1203,68 @@ export const layer: Layer.Layer<
         });
         return;
       }
-      const resolvedRuntimePolicy = resolvedPolicy.success;
-      if (projection.thread.planUsageOnly) {
+      let resolvedRuntimePolicy = resolvedPolicy.success;
+      if (providerThread.driver === "codex") {
+        const prior = run.codexUsageHold;
+        const now = yield* DateTime.now;
+        const nowMs = DateTime.toEpochMillis(now);
+        const { planUsageOnly, admission } = yield* checkCodexUsage({
+          thread: projection.thread,
+          modelSelection: run.modelSelection,
+          allowCredits: run.allowCodexCredits,
+          nativeSession: providerThread.nativeThreadRef?.nativeId ?? undefined,
+          refresh:
+            !run.allowCodexCredits && prior != null && Date.parse(prior.nextCheckAt) <= nowMs,
+          prior,
+        });
+        resolvedRuntimePolicy = { ...resolvedRuntimePolicy, planUsageOnly };
+        if (admission.kind === "hold") {
+          const token = yield* idAllocator.allocate.event({ threadId });
+          const hold = { ...admission.hold, token };
+          yield* eventSink.writeIfRunCurrent({
+            threadId,
+            runId,
+            activeAttemptId: attempt.id,
+            expectedStatus: "starting",
+            expectedCodexHoldToken: prior?.token ?? null,
+            events: [
+              {
+                type: "run.updated",
+                id: token,
+                threadId,
+                runId,
+                occurredAt: now,
+                payload: { ...run, codexUsageHold: hold },
+              },
+            ],
+            effects: [codexHoldStartEffect({ threadId, runId, attemptId: attempt.id, ...hold })],
+          });
+          return;
+        } else if (admission.kind === "limit") {
+          yield* settleRunBeforeStart({
+            run: { ...run, codexUsageHold: null },
+            rootNode,
+            attempt,
+            turnItems: projection.turnItems,
+            signal: "plan-usage-exhausted",
+            status: "failed",
+            expectedCodexHoldToken: prior?.token ?? null,
+            now,
+            providerInstanceId: run.providerInstanceId,
+            itemProviderThreadId: providerThread.id,
+            item: {
+              type: "error",
+              title: "Usage limit reached",
+              failure: makeProviderFailure({
+                class: "usage_limit",
+                message: "Usage limit reached.",
+                ...(admission.resetAt === null ? {} : { resetAt: admission.resetAt }),
+              }),
+            },
+          });
+          return;
+        }
+      } else if (projection.thread.planUsageOnly) {
         const reading = yield* threadUsage.check({
           modelSelection: run.modelSelection,
           accountChoice: projection.thread.accountChoice,
@@ -2456,6 +2576,7 @@ export const layer: Layer.Layer<
       };
       const runningRun: OrchestrationV2Run = {
         ...run,
+        ...(run.codexUsageHold == null ? {} : { codexUsageHold: null }),
         status: "running",
         startedAt: run.startedAt ?? now,
       };
@@ -2576,6 +2697,9 @@ export const layer: Layer.Layer<
         runId: run.id,
         activeAttemptId: attempt.id,
         expectedStatus: "starting",
+        ...(run.codexUsageHold == null
+          ? {}
+          : { expectedCodexHoldToken: run.codexUsageHold.token }),
         events,
       });
       if (!runningWrite.committed) {
@@ -2966,6 +3090,37 @@ export const layer: Layer.Layer<
         ...(warmOnlyCompaction ? { idleCompaction: true } : {}),
         ...(dropMismatchedThinking ? { dropMismatchedThinking } : {}),
         shouldStartProviderTurn: runControls.shouldStartProviderTurn,
+        ...(deliverySession.driver === "codex"
+          ? {
+              recheckCodexUsage: Effect.fnUntraced(
+                function* (modelSelection: OrchestrationV2Run["modelSelection"]) {
+                  const current = yield* projectionStore.getThreadRecords(threadId, []);
+                  const { admission, planUsageOnly } = yield* checkCodexUsage({
+                    thread: current.thread,
+                    modelSelection,
+                    allowCredits: runningRun.allowCodexCredits,
+                    nativeSession: runningProviderThread.nativeThreadRef?.nativeId ?? undefined,
+                  });
+                  switch (admission.kind) {
+                    case "allow":
+                      return { kind: "allow", planUsageOnly } as const;
+                    case "hold":
+                      return { kind: "hold", nextCheckAt: admission.hold.nextCheckAt } as const;
+                    case "limit":
+                      return admission;
+                  }
+                },
+                Effect.catch((cause) =>
+                  Effect.logWarning("Could not recheck Codex admission", cause).pipe(
+                    Effect.as({
+                      kind: "allow",
+                      planUsageOnly: resolvedRuntimePolicy.planUsageOnly === true,
+                    } as const),
+                  ),
+                ),
+              ),
+            }
+          : {}),
         ...(runningRun.batchQueuedReports === true &&
         deliverySession === session &&
         attempt.recovery === undefined &&

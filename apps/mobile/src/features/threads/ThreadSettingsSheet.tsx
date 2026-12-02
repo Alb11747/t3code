@@ -7,6 +7,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { createV5StackNavigator as createNativeStackNavigator } from "../../native/createV5StackNavigator";
 import { useSheetStackOptions } from "../layout/nested-stacks";
 import {
+  AuthOrchestrationOperateScope,
   DEFAULT_SERVER_SETTINGS,
   pacedChoiceOf,
   pacedFromChoice,
@@ -110,6 +111,7 @@ import { environmentServerConfigsAtom, serverEnvironment } from "../../state/ser
 import { threadEnvironment } from "../../state/threads";
 import { mobilePreferencesAtom } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useEnvironmentScope } from "../../state/session";
 import { useNewTaskFlow } from "./new-task-flow-provider";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import {
@@ -1640,6 +1642,8 @@ export function ThreadSettingsPickerScreen(
 export function ExistingThreadSettingsRouteScreen({
   route,
 }: StaticScreenProps<ExistingThreadSettingsRouteParams>) {
+  const gt = useGT();
+  const canOperate = useEnvironmentScope(route.params.environmentId, AuthOrchestrationOperateScope);
   const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
   // Reads the same environmentId/threadId params as the Thread route beneath it.
   const { selectedThread, selectedThreadDetailRef, selectedEnvironmentRuntime } =
@@ -1737,6 +1741,57 @@ export function ExistingThreadSettingsRouteScreen({
             environmentId={selectedThread.environmentId}
             threadId={selectedThread.id}
           />
+          {currentModelOption?.providerDriver === "codex" &&
+          selectedThread.source.codexFunding !== undefined ? (
+            <>
+              <Text className="mx-4 mt-4 text-sm text-foreground-muted">{gt("Codex credits")}</Text>
+              {(
+                [
+                  ["inherit", gt("Follow settings")],
+                  ["plan-only", gt("Plan usage only")],
+                  ["allow-credits", gt("Use credits for this thread")],
+                ] as const
+              ).map(([value, label]) => (
+                <ChoiceRow
+                  key={value}
+                  label={label}
+                  selected={selectedThread.source.codexFunding === value}
+                  disabled={!canOperate}
+                  isLast={value === "allow-credits"}
+                  onPress={() =>
+                    void updateMetadata({
+                      environmentId: selectedThread.environmentId,
+                      input: { threadId: selectedThread.id, codexFunding: value },
+                    })
+                  }
+                />
+              ))}
+              <Text className="mx-4 mt-4 text-sm text-foreground-muted">
+                {gt("When Codex quota runs out")}
+              </Text>
+              {(
+                [
+                  ["default", gt("Default")],
+                  ["until-reset", gt("Wait until reset")],
+                  ["return-error", gt("Return usage limit error")],
+                ] as const
+              ).map(([value, label]) => (
+                <ChoiceRow
+                  key={value}
+                  label={label}
+                  selected={selectedThread.source.codexQuotaWait === value}
+                  disabled={!canOperate}
+                  isLast={value === "return-error"}
+                  onPress={() =>
+                    void updateMetadata({
+                      environmentId: selectedThread.environmentId,
+                      input: { threadId: selectedThread.id, codexQuotaWait: value },
+                    })
+                  }
+                />
+              ))}
+            </>
+          ) : null}
         </>
       }
       onClose={() => navigation.goBack()}

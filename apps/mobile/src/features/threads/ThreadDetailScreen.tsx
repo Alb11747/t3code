@@ -1791,6 +1791,15 @@ function ThreadDetailBody(
                       key={props.selectedThread.latestRun?.runId}
                       thread={props.selectedThread}
                       environmentId={props.environmentId}
+                      canUseCodexCredits={
+                        props.selectedThread.source.codexFunding !== undefined &&
+                        props.serverConfig?.providers.some(
+                          (provider) =>
+                            provider.instanceId ===
+                              props.selectedThread.modelSelection.instanceId &&
+                            provider.driver === "codex",
+                        ) === true
+                      }
                     />
                     <KeepWarmStallCard
                       thread={props.selectedThread}

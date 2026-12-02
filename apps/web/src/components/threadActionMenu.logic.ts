@@ -1,6 +1,8 @@
 import {
   pacedChoiceOf,
   pacedFromChoice,
+  type CodexFunding,
+  type CodexQuotaWait,
   type ContextMenuItem,
   type OrchestratorMcpPacedChoice,
   type ThreadPaced,
@@ -31,6 +33,14 @@ export type ThreadActionMenuId =
   | "compact-before-expiry:on"
   | "compact-before-expiry:off"
   | "plan-usage-only"
+  | "codex-funding"
+  | "codex-funding:inherit"
+  | "codex-funding:plan-only"
+  | "codex-funding:allow-credits"
+  | "codex-quota-wait"
+  | "codex-quota-wait:default"
+  | "codex-quota-wait:until-reset"
+  | "codex-quota-wait:return-error"
   | "paced"
   | "paced:off"
   | "paced:5h"
@@ -142,6 +152,8 @@ export interface ThreadActionMenuState {
   readonly planUsageOnly?: boolean | undefined;
   /** Fork: whether reporting threads show at the top level; undefined when nothing reports here. */
   readonly reportTopLevel?: boolean | undefined;
+  readonly codexFunding?: CodexFunding | undefined;
+  readonly codexQuotaWait?: CodexQuotaWait | undefined;
   readonly isSnoozed: boolean;
   readonly canSnoozeNow: boolean;
   readonly isRegeneratingTitle: boolean;
@@ -165,6 +177,25 @@ export interface ThreadActionMenuState {
   readonly canMoveWorkspace?: boolean;
   /** A No project thread with its own folder, on a server that can promote it. */
   readonly canTurnIntoProject?: boolean;
+}
+
+export function codexThreadPolicyAction(
+  action: Extract<ThreadActionMenuId, `codex-funding:${string}` | `codex-quota-wait:${string}`>,
+) {
+  switch (action) {
+    case "codex-funding:inherit":
+      return { codexFunding: "inherit" } as const;
+    case "codex-funding:plan-only":
+      return { codexFunding: "plan-only" } as const;
+    case "codex-funding:allow-credits":
+      return { codexFunding: "allow-credits" } as const;
+    case "codex-quota-wait:default":
+      return { codexQuotaWait: "default" } as const;
+    case "codex-quota-wait:until-reset":
+      return { codexQuotaWait: "until-reset" } as const;
+    case "codex-quota-wait:return-error":
+      return { codexQuotaWait: "return-error" } as const;
+  }
 }
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
@@ -409,6 +440,40 @@ export function buildThreadActionMenuItems(
             id: "plan-usage-only" as const,
             label: resolve(msg("Plan usage only")),
             checked: state.planUsageOnly,
+          },
+        ]),
+    ...(state.codexFunding === undefined
+      ? []
+      : [
+          {
+            id: "codex-funding" as const,
+            label: resolve(msg("Codex credits")),
+            children: (
+              [
+                ["inherit", msg("Follow settings")],
+                ["plan-only", msg("Plan usage only")],
+                ["allow-credits", msg("Use credits for this thread")],
+              ] as const
+            ).map(([choice, label]) => ({
+              id: `codex-funding:${choice}` as const,
+              checked: choice === state.codexFunding,
+              label: resolve(label),
+            })),
+          },
+          {
+            id: "codex-quota-wait" as const,
+            label: resolve(msg("When Codex quota runs out")),
+            children: (
+              [
+                ["default", msg("Default")],
+                ["until-reset", msg("Wait until reset")],
+                ["return-error", msg("Return usage limit error")],
+              ] as const
+            ).map(([choice, label]) => ({
+              id: `codex-quota-wait:${choice}` as const,
+              checked: choice === state.codexQuotaWait,
+              label: resolve(label),
+            })),
           },
         ]),
     ...(state.paced !== undefined

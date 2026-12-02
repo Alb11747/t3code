@@ -5,6 +5,7 @@ import {
   type OrchestrationV2LimitRecovery,
   type OrchestrationV2LimitRecoveryUpdate,
   type RunId,
+  type CodexUsageHold,
 } from "@t3tools/contracts";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { deadlineStore } from "@t3tools/client-runtime/clock";
@@ -37,7 +38,67 @@ type RecoveryProps = {
   resetPassed?: boolean;
   displayPassed?: boolean;
   onChange: (recovery: OrchestrationV2LimitRecoveryUpdate) => Promise<void>;
+  onUseCredits?: (() => Promise<void>) | undefined;
 };
+
+export function codexUsageHoldBannerItem(
+  hold: CodexUsageHold,
+  timestampFormat: TimestampFormat,
+  onUseCredits: (() => Promise<void>) | null,
+  resolve: MessageResolver,
+): ComposerBannerStackItem {
+  const reset =
+    hold.resetAt === null
+      ? null
+      : formatUpcomingTimestamp(hold.resetAt, timestampFormat, undefined, undefined, resolve);
+  return {
+    id: "codex-usage-hold",
+    group: "environment",
+    variant: "warning",
+    icon: <GaugeIcon />,
+    title:
+      hold.reason === "paused"
+        ? resolve(msg("Codex is paused"))
+        : resolve(msg("Waiting for Codex quota")),
+    description:
+      hold.reason === "paused"
+        ? resolve(msg("This run will start when Codex resumes."))
+        : reset === null
+          ? resolve(msg("This run will start when quota is available."))
+          : resolve(msg("Reported reset {time}", { time: reset })),
+    actions:
+      hold.reason === "usage-limit" && onUseCredits !== null ? (
+        <CodexCreditButton onUseCredits={onUseCredits} resolve={resolve} />
+      ) : null,
+  };
+}
+
+function CodexCreditButton(props: {
+  readonly onUseCredits: () => Promise<void>;
+  readonly resolve: MessageResolver;
+}) {
+  const [pending, setPending] = useState(false);
+  async function useCredits() {
+    setPending(true);
+    try {
+      await props.onUseCredits();
+    } catch (cause) {
+      toastManager.add({
+        type: "error",
+        title: props.resolve(msg("Could not use credits")),
+        description:
+          thrownErrorMessage(cause, props.resolve) ?? props.resolve(msg("An error occurred.")),
+      });
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <Button size="xs" variant="ghost" disabled={pending} onClick={() => void useCredits()}>
+      {props.resolve(msg("Use credits for this run"))}
+    </Button>
+  );
+}
 
 function parseEpochMs(isoDate: string | null): number | null {
   if (isoDate === null) return null;
@@ -100,6 +161,14 @@ export function usageLimitRecoveryBannerItem(
   const recoveryActions = canSchedule ? (
     <RecoveryActions key={`${runId}:${resetAt}`} {...props} recovery={recovery} />
   ) : null;
+  const actions = (
+    <>
+      {recoveryActions}
+      {props.onUseCredits === undefined ? null : (
+        <CodexCreditButton onUseCredits={props.onUseCredits} resolve={resolve} />
+      )}
+    </>
+  );
   const resumesUpcoming = resumes && !displayPassed;
   const shownAt = resumesUpcoming ? displayAt : nextCheckAt;
   const formattedTime = shownAt
@@ -121,7 +190,7 @@ export function usageLimitRecoveryBannerItem(
       icon: <GaugeIcon />,
       title: resolve(msg("Usage limit reached")),
       description: resetDescription,
-      actions: recoveryActions,
+      actions,
     };
   }
   // OpenAI's partner guidelines specify this ChatGPT notice and its actions.
@@ -138,7 +207,7 @@ export function usageLimitRecoveryBannerItem(
       : resetDescription,
     actions: (
       <>
-        {recoveryActions}
+        {actions}
         {workspaceLimit ? (
           <Button size="xs" variant="ghost" onClick={copyAdminRequest}>
             <T>Copy request for admin</T>

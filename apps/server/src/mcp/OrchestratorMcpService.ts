@@ -781,10 +781,23 @@ function isTerminalTaskStatus(
 
 function endsTaskWait(result: OrchestratorMcpDelegateTaskResult): boolean {
   return (
+    result.codexUsageHold !== undefined ||
     result.hasPendingQuestion ||
     result.pendingApproval !== null ||
     isTerminalTaskStatus(result.status)
   );
+}
+
+function codexHoldNext(
+  hold: NonNullable<OrchestratorMcpDelegateTaskResult["codexUsageHold"]>,
+  now: DateTime.Utc,
+) {
+  if (hold.reason === "paused")
+    return "Held while Codex is paused. The task starts when Codex resumes.";
+  if (hold.resetAt === null) return "Held until Codex quota resets. The reset time is unknown.";
+  const ms = Date.parse(hold.resetAt) - DateTime.toEpochMillis(now);
+  const when = ms <= 0 ? "has passed" : `is in about ${Math.ceil(ms / 60_000)} minutes`;
+  return `Held until Codex quota returns. The reported reset at ${hold.resetAt} ${when}.`;
 }
 
 const isApprovalRequestKind = Schema.is(ProviderRequestKind);
@@ -1423,7 +1436,10 @@ function threadRun(
   return {
     runId: run.id,
     ordinal: run.ordinal,
-    status: run.status,
+    status: run.status === "starting" && run.codexUsageHold != null ? "waiting" : run.status,
+    ...(run.status !== "starting" || run.codexUsageHold == null
+      ? {}
+      : { codexUsageHold: run.codexUsageHold }),
     providerInstanceId: run.modelSelection.instanceId,
     model: run.modelSelection.model,
     executedModel: runExecutedModel(projection, run),
@@ -2555,24 +2571,27 @@ const make = Effect.gen(function* () {
     const workState =
       task.result !== null ? "result_available" : heldForRestart ? "working" : taskWorkState;
     const runStatus = taskStatusForRun(taskResultRun ?? childRun);
+    const codexUsageHold = childRun?.status === "starting" ? childRun.codexUsageHold : null;
     const status =
-      task.result !== null
-        ? taskStatusForRun(
-            task.status === "completed" ||
-              task.status === "failed" ||
-              task.status === "cancelled" ||
-              task.status === "interrupted"
-              ? { status: task.status }
-              : childRun,
-          )
-        : workState === "result_available"
-          ? // A cancelled task's finished turn settles it as interrupted.
-            task.cancelledRunId !== undefined && runStatus === "completed"
-            ? "interrupted"
-            : runStatus
-          : runStatus === "queued" || runStatus === "starting"
-            ? runStatus
-            : "running";
+      task.result === null && codexUsageHold != null
+        ? ("waiting" as const)
+        : task.result !== null
+          ? taskStatusForRun(
+              task.status === "completed" ||
+                task.status === "failed" ||
+                task.status === "cancelled" ||
+                task.status === "interrupted"
+                ? { status: task.status }
+                : childRun,
+            )
+          : workState === "result_available"
+            ? // A cancelled task's finished turn settles it as interrupted.
+              task.cancelledRunId !== undefined && runStatus === "completed"
+              ? "interrupted"
+              : runStatus
+            : runStatus === "queued" || runStatus === "starting"
+              ? runStatus
+              : "running";
     const derivedResult =
       task.result !== null
         ? task.result
@@ -2655,11 +2674,17 @@ const make = Effect.gen(function* () {
           ? null
           : pendingTaskApproval(childControls, task.id, childRun),
       waitTimedOut,
+      ...(task.result !== null || codexUsageHold == null ? {} : { codexUsageHold }),
     } satisfies OrchestratorMcpDelegateTaskResult;
     const response: OrchestratorMcpDelegateTaskResult =
-      endsTaskWait(result) || task.completionDelivery?.state === "disposed"
-        ? result
-        : { ...result, next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT };
+      result.codexUsageHold !== undefined
+        ? {
+            ...result,
+            next: codexHoldNext(result.codexUsageHold, yield* DateTime.now),
+          }
+        : endsTaskWait(result) || task.completionDelivery?.state === "disposed"
+          ? result
+          : { ...result, next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT };
     if (
       acknowledgeTerminal &&
       isTerminalTaskStatus(status) &&
@@ -2794,11 +2819,15 @@ const make = Effect.gen(function* () {
     waitTimedOut: boolean,
     acknowledgeTerminal: boolean,
   ): Effect.fn.Return<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure> {
+    const remoteRun = task.result === null ? yield* remoteDelegation.readRun(scope, task) : null;
+    const hold = remoteRun?.codexUsageHold;
     const status: OrchestratorMcpDelegateTaskResult["status"] =
       task.result === null
-        ? (yield* remoteDelegation.runStatus(scope, task)) === "starting"
-          ? "starting"
-          : "running"
+        ? hold !== undefined
+          ? "waiting"
+          : remoteRun?.status === "starting"
+            ? "starting"
+            : "running"
         : task.status === "completed" ||
             task.status === "failed" ||
             task.status === "cancelled" ||
@@ -2850,6 +2879,9 @@ const make = Effect.gen(function* () {
           }),
       childRunId: null,
       childNodeId: task.id,
+      ...(hold === undefined
+        ? {}
+        : { codexUsageHold: hold, next: codexHoldNext(hold, yield* DateTime.now) }),
       status,
       workState: terminal ? "result_available" : "working",
       hasPendingChildRuns: false,

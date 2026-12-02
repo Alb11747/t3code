@@ -3,7 +3,8 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { AsyncResult } from "effect/reactivity";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { limitRecoveryOwnsSnooze } from "@t3tools/client-runtime/state/thread-execution";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, MessageId, type EnvironmentId } from "@t3tools/contracts";
+import { uuidv4 } from "../../lib/uuid";
 import {
   CHATGPT_USAGE_LIMIT_CODE,
   CHATGPT_USAGE_URL,
@@ -20,17 +21,22 @@ import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useDeadlinePassed } from "../../lib/clock";
 import { threadEnvironment } from "../../state/threads";
+import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 export function UsageLimitRecoveryCard({
   thread,
   environmentId,
+  canUseCodexCredits,
 }: {
   thread: EnvironmentThreadShell;
   environmentId: EnvironmentId;
+  canUseCodexCredits?: boolean;
 }) {
   const gt = useGT();
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata);
+  const startTurn = useAtomCommand(threadEnvironment.startTurn);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const resetAt = thread.runtime?.usageLimitResetAt ?? null;
@@ -62,6 +68,48 @@ export function UsageLimitRecoveryCard({
   // OpenAI's partner guidelines specify the ChatGPT notice and its action.
   const workspaceLimit = code === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || code === CHATGPT_USAGE_LIMIT_CODE;
+  const hold = thread.source.codexUsageHold;
+  if (hold != null) {
+    const activeRunId = thread.source.activeRunId;
+    return (
+      <View className="gap-1 rounded-xl bg-warning/10 px-3 py-2">
+        <Text className="text-sm font-t3-medium text-warning-foreground">
+          {hold.reason === "paused" ? gt("Codex is paused") : gt("Waiting for Codex quota")}
+        </Text>
+        <Text className="text-sm text-foreground-muted">
+          {hold.reason === "paused"
+            ? gt("This run will start when Codex resumes.")
+            : hold.resetAt === null
+              ? gt("This run will start when quota is available.")
+              : gt("Reported reset {time}", { time: new Date(hold.resetAt).toLocaleString() })}
+        </Text>
+        {hold.reason === "usage-limit" && activeRunId !== null && canOperate ? (
+          <RecoveryAction
+            label={gt("Use credits for this run")}
+            disabled={actionPending}
+            onPress={() => {
+              setActionPending(true);
+              setError(null);
+              void updateMetadata({
+                environmentId,
+                input: { threadId: thread.id, allowCodexCreditsForRunId: activeRunId },
+              })
+                .then((result) => {
+                  if (AsyncResult.isFailure(result)) {
+                    setError(
+                      errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+                        gt("Could not use credits"),
+                    );
+                  }
+                })
+                .finally(() => setActionPending(false));
+            }}
+          />
+        ) : null}
+        {error === null ? null : <Text className="text-sm text-error">{error}</Text>}
+      </View>
+    );
+  }
   if (
     thread.runtime?.status !== "failed" ||
     // Older servers report ChatGPT sharing limits as provider errors.
@@ -185,9 +233,45 @@ export function UsageLimitRecoveryCard({
                     : gt`Usage limit reached. Resets ${{ date: resetDate }}.`
                 : gt`Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.`}
         </Text>
-        {chatGptLimit || canSchedule ? (
+        {chatGptLimit || canSchedule || (canUseCodexCredits && canOperate) ? (
           // The margins cancel the 44pt touch height so the links sit 8pt under the text.
           <View className="-mb-3 -mt-2 flex-row flex-wrap gap-x-4">
+            {canUseCodexCredits && canOperate ? (
+              <RecoveryAction
+                label={gt("Use credits for this run")}
+                disabled={actionPending}
+                onPress={() => {
+                  setActionPending(true);
+                  setError(null);
+                  void startTurn({
+                    environmentId,
+                    input: {
+                      threadId: thread.id,
+                      manualContinuationOfRunId: runId,
+                      allowCodexCredits: true,
+                      message: {
+                        messageId: MessageId.make(uuidv4()),
+                        role: "user",
+                        text: "",
+                        attachments: [],
+                      },
+                      runtimeMode: thread.runtimeMode,
+                      interactionMode: thread.interactionMode,
+                      dispatchMode: "start",
+                    },
+                  })
+                    .then((result) => {
+                      if (AsyncResult.isFailure(result)) {
+                        setError(
+                          errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+                            gt("Could not use credits"),
+                        );
+                      }
+                    })
+                    .finally(() => setActionPending(false));
+                }}
+              />
+            ) : null}
             {chatGptLimit ? (
               <RecoveryAction
                 label={action.label}

@@ -60,6 +60,7 @@ import type {
 } from "@t3tools/contracts";
 import {
   IDLE_COMPACTION_TEXT,
+  CodexUsageHold,
   idleCompactionOf,
   isQueuedProviderThreadPlaceholder,
   OrchestrationV2AppThreadJson as OrchestrationV2AppThreadJsonSchema,
@@ -228,6 +229,10 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   readonly modelSelection?: OrchestrationV2AppThread["modelSelection"];
   readonly accountChoice?: OrchestrationV2AppThread["accountChoice"] | undefined;
   readonly planUsageOnly?: boolean | undefined;
+  readonly codexFunding?: OrchestrationV2AppThread["codexFunding"];
+  readonly codexQuotaWait?: OrchestrationV2AppThread["codexQuotaWait"];
+  readonly codex?: boolean;
+  readonly allowCodexCredits?: boolean;
   readonly nativeSession?: string | undefined;
 };
 
@@ -1412,6 +1417,7 @@ type ShellThreadRow = {
   readonly latest_run_background_wake: number;
   readonly active_run_id: string | null;
   readonly active_run_status: string | null;
+  readonly codex_usage_hold_json: string | null;
   readonly activity_run_status: string | null;
   readonly activity_run_started_at: string | null;
   readonly last_error: string | null;
@@ -2111,6 +2117,14 @@ export function threadShellFromProjection(
     compactBeforeCacheExpires: projection.thread.compactBeforeCacheExpires ?? null,
     compactOnce: compactOnceApplies(projection.thread.compactOnceRequestedAt, projection.runs),
     planUsageOnly: projection.thread.planUsageOnly ?? false,
+    codexFunding:
+      projection.thread.codexFunding ?? (projection.thread.planUsageOnly ? "plan-only" : "inherit"),
+    codexQuotaWait:
+      projection.thread.codexQuotaWait ??
+      (projection.thread.codexFunding === undefined && projection.thread.planUsageOnly
+        ? "until-reset"
+        : "default"),
+    ...(activeRun?.codexUsageHold == null ? {} : { codexUsageHold: activeRun.codexUsageHold }),
     ...(projection.thread.accountChoice ? { accountChoice: projection.thread.accountChoice } : {}),
     // Always sent, so clients can tell a server without pacing (absent) from an unpaced thread.
     paced: projection.thread.paced ?? null,
@@ -2171,7 +2185,10 @@ export function threadShellFromProjection(
     activityRunStatus: activityRun?.status ?? null,
     activityRunStartedAt:
       activityRun === null ? null : orchestrationV2RunWorkStartedAt(activityRun),
-    status: latestRun?.status ?? "idle",
+    status:
+      latestRun?.codexUsageHold != null && latestRun.status === "starting"
+        ? "waiting"
+        : (latestRun?.status ?? "idle"),
     ...threadErrorSummary(
       latestRootProviderFailure(latestRun, projection.turnItems),
       providerSession?.lastError ?? null,
@@ -2309,6 +2326,7 @@ type ShellThreadState = {
   readonly latestRunStopRequested: boolean;
   readonly latestRunBackgroundWake: boolean;
   readonly activeRunId: RunId | null;
+  readonly codexUsageHold: OrchestrationV2ThreadShell["codexUsageHold"];
   readonly blockedOnThreadWait: boolean;
   readonly keepWarmHold: NonNullable<OrchestrationV2ThreadShell["keepWarmHold"]> | null;
   readonly activityRunStatus: ShellActivityRunStatus | null;
@@ -2454,6 +2472,15 @@ function shellFromState(input: {
     compactBeforeCacheExpires: input.state.thread.compactBeforeCacheExpires ?? null,
     compactOnce: input.state.compactOnce,
     planUsageOnly: input.state.thread.planUsageOnly ?? false,
+    codexFunding:
+      input.state.thread.codexFunding ??
+      (input.state.thread.planUsageOnly ? "plan-only" : "inherit"),
+    codexQuotaWait:
+      input.state.thread.codexQuotaWait ??
+      (input.state.thread.codexFunding === undefined && input.state.thread.planUsageOnly
+        ? "until-reset"
+        : "default"),
+    ...(input.state.codexUsageHold == null ? {} : { codexUsageHold: input.state.codexUsageHold }),
     ...(input.state.thread.accountChoice
       ? { accountChoice: input.state.thread.accountChoice }
       : {}),
@@ -5374,14 +5401,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly failure_payload_json: string;
           readonly native_session: string | null;
           readonly last_error: string | null;
+          readonly codex: number;
+          readonly allow_codex_credits: number;
         }>`
           SELECT t.payload_json, r.run_id, r.completed_at,
             item.payload_json AS failure_payload_json,
-            (
-              SELECT json_extract(native.payload_json, '$.nativeThreadRef.nativeId')
-              FROM orchestration_v2_projection_provider_threads native
-              WHERE native.provider_thread_id = r.provider_thread_id
-            ) AS native_session,
+            json_extract(native.payload_json, '$.nativeThreadRef.nativeId') AS native_session,
+            json_extract(native.payload_json, '$.driver') IS 'codex' AS codex,
+            json_extract(r.payload_json, '$.allowCodexCredits') IS 1 AS allow_codex_credits,
             (
               SELECT json_extract(session.payload_json, '$.lastError')
               -- Keep bindings outermost: one provider instance can hold every session.
@@ -5407,6 +5434,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               latest.ordinal DESC, latest.run_id DESC
             LIMIT 1
           ) AND r.status = 'failed'
+          LEFT JOIN orchestration_v2_projection_provider_threads native
+            ON native.provider_thread_id = r.provider_thread_id
           INNER JOIN orchestration_v2_projection_turn_items item ON item.turn_item_id = (
             SELECT error.turn_item_id FROM orchestration_v2_projection_turn_items error
             WHERE error.thread_id = t.thread_id AND error.run_id = r.run_id
@@ -5455,6 +5484,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND (
                   ${booleanInt(options.autoResume)}
                   OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
+                  OR json_extract(native.payload_json, '$.driver') IS 'codex'
                 )
                 -- A subagent of a settled, archived or deleted parent is abandoned work.
                 AND NOT EXISTS (
@@ -5499,6 +5529,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             modelSelection: thread.modelSelection,
             ...(thread.accountChoice === undefined ? {} : { accountChoice: thread.accountChoice }),
             ...(thread.planUsageOnly === undefined ? {} : { planUsageOnly: thread.planUsageOnly }),
+            ...(row.codex !== 1
+              ? {}
+              : {
+                  codex: true,
+                  codexFunding: thread.codexFunding,
+                  codexQuotaWait: thread.codexQuotaWait,
+                  allowCodexCredits: row.allow_codex_credits === 1,
+                }),
             ...(row.native_session === null ? {} : { nativeSession: row.native_session }),
             limitRecovery: thread.limitRecovery ?? null,
             snoozedUntil: thread.snoozedUntil ?? null,
@@ -9251,6 +9289,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ${isBackgroundWakeShellRun("presented")} AS latest_run_background_wake,
               active.run_id AS active_run_id,
               active.status AS active_run_status,
+              json_extract(active.payload_json, '$.codexUsageHold') AS codex_usage_hold_json,
               (
                 SELECT r.status
                 -- Read active runs by status. Walking the ordinal index to skip this sort
@@ -10253,13 +10292,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         return {
           thread,
           latestRunId,
-          latestRunStatus,
+          latestRunStatus:
+            latestRunStatus === "starting" && row.codex_usage_hold_json !== null
+              ? ("waiting" as const)
+              : latestRunStatus,
           latestRunRequestedAt,
           latestRunStartedAt,
           latestRunCompletedAt,
           latestRunStopRequested,
           latestRunBackgroundWake,
           activeRunId: row.active_run_id === null ? null : RunId.make(row.active_run_id),
+          codexUsageHold:
+            row.codex_usage_hold_json === null
+              ? null
+              : Schema.decodeUnknownSync(Schema.fromJsonString(CodexUsageHold))(
+                  row.codex_usage_hold_json,
+                ),
           keepWarmHold: deriveKeepWarmHold(
             row.active_run_id === null ? null : RunId.make(row.active_run_id),
             pendingTurnItemsByThreadId.get(thread.id) ?? [],

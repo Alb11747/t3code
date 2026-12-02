@@ -24,6 +24,7 @@ type UsageVerdict =
 
 export class ThreadUsageCheck extends Context.Reference<{
   readonly changes: Stream.Stream<void>;
+  readonly codexChanges?: Stream.Stream<void>;
   readonly check: (input: {
     readonly modelSelection: ModelSelection;
     readonly accountChoice?: ThreadAccountChoice | null | undefined;
@@ -31,6 +32,7 @@ export class ThreadUsageCheck extends Context.Reference<{
     readonly nativeSession?: string | undefined;
     readonly after?: number | undefined;
     readonly refresh?: boolean | undefined;
+    readonly retainCodexExhaustion?: boolean | undefined;
   }) => Effect.Effect<UsageVerdict>;
 }>("t3/usage/ThreadUsageCheck", {
   defaultValue: () => ({
@@ -46,12 +48,13 @@ function verdict(
   now: number,
   after: number,
   planOnly: boolean,
+  retainCodexExhaustion: boolean,
 ): UsageVerdict {
   if (
     limits === undefined ||
     limits.unavailable ||
     limits.needsUsageAccess ||
-    Date.parse(limits.checkedAt) < after
+    (Date.parse(limits.checkedAt) < after && !retainCodexExhaustion)
   )
     return { status: "unknown" };
   const windows = limits.windows.filter((window) => {
@@ -68,10 +71,11 @@ function verdict(
     now,
     model,
   );
-  if (block === undefined) {
+  const hasFullWindow = windows.some((w) => w.usedPercent >= 100);
+  if (block === undefined && !(retainCodexExhaustion && hasFullWindow)) {
     return windows.some((w) => w.usedPercent >= 100)
       ? { status: "unknown" }
-      : { status: "available" };
+      : { status: Date.parse(limits.checkedAt) < after ? "unknown" : "available" };
   }
   if (
     !planOnly &&
@@ -113,8 +117,38 @@ export const layer = Layer.effect(
         Stream.changes,
       ),
     ).pipe(Stream.map(() => undefined));
+    const codexWindows = (limits: ServerProviderUsageLimits | undefined) => ({
+      windows: limits?.windows,
+      unavailable: limits?.unavailable,
+      usageCredits: limits?.usageCredits,
+    });
+    const codexChanges = Stream.merge(
+      providers.streamChanges.pipe(
+        Stream.map((items) =>
+          JSON.stringify(
+            items
+              .filter((provider) => provider.driver === "codex")
+              .map((provider) => [provider.instanceId, codexWindows(provider.usageLimits)]),
+          ),
+        ),
+        Stream.changes,
+      ),
+      sources.streamChanges.pipe(
+        Stream.map((items) =>
+          JSON.stringify(
+            items.flatMap((hub) =>
+              hub.accounts
+                .filter((account) => account.driver === "codex")
+                .map((account) => [hub.id, account.id, codexWindows(account.usageLimits)]),
+            ),
+          ),
+        ),
+        Stream.changes,
+      ),
+    ).pipe(Stream.map(() => undefined));
     return {
       changes,
+      codexChanges,
       check: Effect.fn("ThreadUsageCheck.check")(function* (input) {
         const { instanceId, model } = input.modelSelection;
         const getProvider = providers.getProviders.pipe(
@@ -148,7 +182,15 @@ export const layer = Layer.effect(
         const now = yield* Clock.currentTimeMillis;
         const after = input.refresh ? startedAt : (input.after ?? 0);
         const read = (limits: ServerProviderUsageLimits | undefined) =>
-          verdict(provider, model, limits, now, after, input.planUsageOnly === true);
+          verdict(
+            provider,
+            model,
+            limits,
+            now,
+            after,
+            input.planUsageOnly === true,
+            provider.driver === "codex" && input.retainCodexExhaustion === true,
+          );
         if (!hubBacked) return read((yield* getProvider)?.usageLimits);
         const hubs = yield* getHubs;
         const choice = threadAccountChoiceFor(input.accountChoice, instanceId);
