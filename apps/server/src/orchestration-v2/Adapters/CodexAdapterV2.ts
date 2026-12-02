@@ -1625,7 +1625,7 @@ interface CodexGoalHold {
    */
   readonly overloadRetry?: {
     state: ActiveCodexProviderRetry;
-    readonly failed: CodexRootTerminalEvent;
+    readonly failed: Extract<CodexRootTerminalEvent, { readonly status: "failed" }>;
   };
 }
 
@@ -7930,18 +7930,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             turnInput,
             "turn/start",
             nativeTurnStartParams(turnInput, []).pipe(
-              Effect.flatMap((params) =>
-                codexPaused.pipe(
-                  Effect.flatMap((paused) =>
-                    paused
-                      ? Effect.fail(pausedSubmission)
-                      : Effect.suspend(() => {
-                          const acceptance = nativeTurnAcceptances.get(nativeThreadId);
-                          if (acceptance !== undefined) acceptance.requestSent = true;
-                          return client.request("turn/start", params);
-                        }),
-                  ),
-                ),
+              Effect.flatMap(
+                Effect.fnUntraced(function* (params) {
+                  if (yield* codexPaused) return yield* pausedSubmission;
+                  const acceptance = nativeTurnAcceptances.get(nativeThreadId);
+                  if (acceptance !== undefined) acceptance.requestSent = true;
+                  return yield* client.request("turn/start", params);
+                }),
               ),
               Effect.map(({ turn }) => ({
                 id: turn.id,
@@ -10024,7 +10019,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             (effect, turnInput) =>
               effect.pipe(
                 Effect.mapError((cause) =>
-                  cause instanceof ProviderAdapter.ProviderAdapterSteerDeclinedError
+                  Schema.is(ProviderAdapter.ProviderAdapterSteerDeclinedError)(cause)
                     ? cause
                     : new ProviderAdapter.ProviderAdapterSteerRunError({
                         driver: CODEX_PROVIDER,

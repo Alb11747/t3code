@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "@effect/vitest";
 import { codexUsageAdmission, usesCodexPlanQuota } from "./codexUsageAdmission.ts";
 
 const now = Date.parse("2026-12-02T12:00:00Z");

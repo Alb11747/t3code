@@ -32,7 +32,10 @@ import * as ServerConfig from "../config.ts";
 import { makeProcessProbe, processProbeSource } from "../testUtils/processProbe.ts";
 import * as TextGeneration from "./TextGeneration.ts";
 import * as TextGenerators from "./TextGenerators.ts";
-import { makeCodexTextGeneration } from "./CodexTextGeneration.ts";
+import {
+  CodexTextGenerationRoutingError,
+  makeCodexTextGeneration,
+} from "./CodexTextGeneration.ts";
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 const decodeCodexSettings = Schema.decodeSync(CodexSettings);
 
@@ -218,7 +221,10 @@ function withFakeCodexEnv<A, E, R>(
     managedRuntime?: boolean;
     cliVersion?: string | null;
     routingConfig?: Readonly<Record<string, unknown>>;
-    readRoutingConfig?: Effect.Effect<Readonly<Record<string, unknown>>, unknown>;
+    readRoutingConfig?: Effect.Effect<
+      Readonly<Record<string, unknown>>,
+      CodexTextGenerationRoutingError
+    >;
   },
   effectFn: (textGeneration: TextGeneration.TextGeneration["Service"]) => Effect.Effect<A, E, R>,
 ) {
@@ -270,7 +276,7 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
         {
           output: JSON.stringify({ title: "Wrongly launched" }),
           recordExecPath,
-          readRoutingConfig: Effect.fail(new Error("config/read timed out")),
+          readRoutingConfig: Effect.fail(new CodexTextGenerationRoutingError({ cause: "config/read timed out" })),
         },
         (service) =>
           service
@@ -295,6 +301,7 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
           readRoutingConfig: settings
             .updateSettings({ codexPlanUsageOnly: false })
             .pipe(
+              Effect.mapError((cause) => new CodexTextGenerationRoutingError({ cause })),
               Effect.as({
                 model_provider: "hub",
                 model_providers: { hub: { base_url: "https://hub.test/v1" } },

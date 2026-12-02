@@ -10348,7 +10348,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           codexUsageHold:
             row.codex_usage_hold_json === null
               ? null
-              : Schema.decodeUnknownSync(Schema.fromJsonString(CodexUsageHold))(
+              : yield* Schema.decodeEffect(Schema.fromJsonString(CodexUsageHold))(
                   row.codex_usage_hold_json,
                 ),
           keepWarmHold: deriveKeepWarmHold(

@@ -1289,8 +1289,6 @@ function makeLocalCommandHarness(input: {
                   }),
                 ),
               ),
-            )
-            .pipe(
               Effect.mapError(
                 (cause) =>
                   new RunExecutionService.RunExecutionStartError({

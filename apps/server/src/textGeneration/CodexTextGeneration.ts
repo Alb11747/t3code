@@ -48,6 +48,11 @@ import {
   CODEX_ROUTING_UNAVAILABLE_DETAIL,
 } from "../usage/codexUsageAdmission.ts";
 
+export class CodexTextGenerationRoutingError extends Schema.TaggedError<CodexTextGenerationRoutingError>()(
+  "CodexTextGenerationRoutingError",
+  { cause: Schema.Defect() },
+) {}
+
 const CODEX_TIMEOUT_MS = 180_000;
 const CODEX_MCP_LIST_TIMEOUT_MS = 10_000;
 // Plugins/apps add MCP servers; use trailing config overrides because --disable loses to user -c flags.
@@ -111,7 +116,9 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     import("@t3tools/contracts").ProviderSetupError,
     Scope.Scope
   >,
-  readRoutingConfig?: (cwd: string) => Effect.Effect<Readonly<Record<string, unknown>>, unknown>,
+  readRoutingConfig?: (
+    cwd: string,
+  ) => Effect.Effect<Readonly<Record<string, unknown>>, CodexTextGenerationRoutingError>,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -289,7 +296,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       return preferences.codexPlanUsageOnly;
     }).pipe(
       Effect.mapError((cause) =>
-        cause instanceof TextGenerationError
+        Schema.is(TextGenerationError)(cause)
           ? cause
           : new TextGenerationError({ operation, detail: cause.message }),
       ),
@@ -374,15 +381,6 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         readRoutingConfig === undefined
           ? Effect.succeed([])
           : readRoutingConfig(cwd).pipe(
-              Effect.flatMap((routing) => {
-                if (codexRouteBaseUrl(routing) === undefined)
-                  return Effect.fail(new Error("Codex did not report the selected route."));
-                return Effect.succeed(
-                  Object.entries(codexPlanOnlyConfig(routing) ?? {}).flatMap(([key, value]) =>
-                    value === undefined ? [] : ["--config", `${key}=${tomlInline(value)}`],
-                  ),
-                );
-              }),
               Effect.mapError(
                 (cause) =>
                   new TextGenerationError({
@@ -390,6 +388,15 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
                     detail: CODEX_ROUTING_UNAVAILABLE_DETAIL,
                     cause,
                   }),
+              ),
+              Effect.filterOrFail(
+                (routing) => codexRouteBaseUrl(routing) !== undefined,
+                () => new TextGenerationError({ operation, detail: CODEX_ROUTING_UNAVAILABLE_DETAIL }),
+              ),
+              Effect.map((routing) =>
+                Object.entries(codexPlanOnlyConfig(routing) ?? {}).flatMap(([key, value]) =>
+                  value === undefined ? [] : ["--config", `${key}=${tomlInline(value)}`],
+                ),
               ),
             ),
       );

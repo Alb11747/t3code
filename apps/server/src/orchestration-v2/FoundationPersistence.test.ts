@@ -3584,7 +3584,7 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
             execute: (effect) =>
               effect.request.type === "delegated-tasks.stop"
                 ? Deferred.succeed(stopStarted, undefined).pipe(Effect.andThen(Effect.never))
-                : Deferred.succeed(turnStarted, undefined),
+                : Deferred.succeed(turnStarted, undefined).pipe(Effect.asVoid),
           }),
         );
         const layerWorker = EffectWorker.layerWithOptions({
@@ -3669,7 +3669,7 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
           EffectWorker.OrchestrationEffectExecutorV2.of({
             execute: (effect) =>
               effect.threadId === otherThreadId
-                ? Deferred.succeed(otherStarted, undefined)
+                ? Deferred.succeed(otherStarted, undefined).pipe(Effect.asVoid)
                 : Ref.updateAndGet(wedgedCount, (count) => count + 1).pipe(
                     Effect.flatMap((count) =>
                       count === wedgedThreadIds.length

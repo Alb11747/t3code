@@ -3099,16 +3099,16 @@ export const layer: Layer.Layer<
           if (!paused && run.codexUsageHold == null) return;
           const lostTurn = () =>
             new ProviderAdapter.ProviderAdapterProtocolError({
-              driver: "codex",
+              driver: deliverySession.driver,
               detail: "This Codex run no longer owns the turn.",
             });
           const loadRunning = projectionStore
             .getRun(threadId, runId)
             .pipe(
-              Effect.flatMap((current) =>
-                current?.status === "running" && current.activeAttemptId === attempt.id
-                  ? Effect.succeed(current)
-                  : Effect.fail(lostTurn()),
+              Effect.filterOrFail((current) => current !== undefined, lostTurn),
+              Effect.filterOrFail(
+                (current) => current.status === "running" && current.activeAttemptId === attempt.id,
+                lostTurn,
               ),
             );
           const current = yield* loadRunning;
@@ -3206,14 +3206,14 @@ export const layer: Layer.Layer<
             };
           }
           return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-            driver: "codex",
+            driver: deliverySession.driver,
             detail: "Codex is paused.",
           });
         },
         Effect.mapError(
           (cause) =>
             new ProviderAdapter.ProviderAdapterProtocolError({
-              driver: "codex",
+              driver: deliverySession.driver,
               detail: cause.message,
               cause,
             }),

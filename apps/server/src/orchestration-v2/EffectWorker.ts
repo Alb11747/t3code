@@ -1059,19 +1059,18 @@ export const layerWithOptions = (
           const exit = yield* Effect.exit(Effect.raceFirst(execution, cancellation)).pipe(
             Effect.ensuring(outbox.clearCancellation(effect.id)),
           );
-          if (Exit.isSuccess(exit) && exit.value === "cancelled") {
-            return true;
-          }
           if (Exit.isSuccess(exit)) {
+            const admission = exit.value;
+            if (admission === "cancelled") return true;
             return yield* Effect.gen(function* () {
-              const completed = yield* exit.value === undefined
+              const completed = yield* admission === undefined
                 ? outbox.succeed({ effectId: effect.id, workerId })
                 : outbox.retry({
                     effectId: effect.id,
                     workerId,
                     error: "",
                     delayMs: 0,
-                    admission: exit.value,
+                    admission,
                   });
               if (!completed) {
                 if (yield* wasCancelled(effect.id)) return true;

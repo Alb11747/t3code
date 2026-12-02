@@ -14,7 +14,10 @@ import { HttpClient, HttpClientResponse } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 
 import type * as CodexUsageHistory from "../../usage/CodexUsageHistory.ts";
-import { makeCodexTextGeneration } from "../../textGeneration/CodexTextGeneration.ts";
+import {
+  CodexTextGenerationRoutingError,
+  makeCodexTextGeneration,
+} from "../../textGeneration/CodexTextGeneration.ts";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ServerConfig from "../../config.ts";
@@ -351,6 +354,7 @@ export const CodexDriver: ProviderDriver<
           .pipe(
             Effect.map(({ config }) => config),
             Effect.timeout("3 seconds"),
+            Effect.mapError((cause) => new CodexTextGenerationRoutingError({ cause })),
           ),
     );
     const probeSkills = yield* makeCodexSkillsProbe(codexHelper).pipe(

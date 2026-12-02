@@ -68,7 +68,7 @@ export function limitRecoveryCommand(
       limitRecovery: {
         runId: thread.latestRunId,
         // Keep the old ISO field decodable. This timestamp is a check, not a reported reset.
-        resetAt: resetAt ?? new Date(nowMs + UNKNOWN_RESET_RECHECK_MS).toISOString(),
+        resetAt: resetAt ?? DateTime.formatIso(DateTime.makeUnsafe(nowMs + UNKNOWN_RESET_RECHECK_MS)),
         ...(resetAt === null ? { resetUnknown: true as const } : {}),
         autoResume,
         snooze: snooze && resetAt !== null && resetMs > nowMs,
@@ -205,7 +205,7 @@ const makeSweep = Effect.gen(function* () {
           resetAt !== null && Date.parse(resetAt) > nowMs
             ? resetAt
             : thread.codex === true && reading.status !== "available"
-              ? new Date(nowMs + UNKNOWN_RESET_RECHECK_MS).toISOString()
+              ? DateTime.formatIso(DateTime.makeUnsafe(nowMs + UNKNOWN_RESET_RECHECK_MS))
               : null;
         if (isDue && nextCheckAt !== null) {
           acted = true;

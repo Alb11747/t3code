@@ -65,7 +65,7 @@ const adapter = {
           driver,
           providerInstanceId: instanceId,
           status: "ready",
-          cwd: input.runtimePolicy.cwd,
+          cwd: input.runtimePolicy.cwd ?? process.cwd(),
           model: modelSelection.model,
           capabilities: CodexProviderCapabilitiesV2,
           createdAt: now,
@@ -100,9 +100,15 @@ const adapter = {
           Effect.suspend(() => turn.beforeCodexSubmission?.() ?? Effect.void).pipe(
             Effect.andThen(() => providerStart()),
           ),
-      } as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+        steerTurn: () => Effect.die("Unexpected steer in receipt race"),
+        interruptTurn: () => Effect.die("Unexpected interrupt in receipt race"),
+        respondToRuntimeRequest: () => Effect.die("Unexpected runtime request in receipt race"),
+        readThreadSnapshot: () => Effect.die("Unexpected snapshot read in receipt race"),
+        rollbackThread: () => Effect.die("Unexpected rollback in receipt race"),
+        forkThread: () => Effect.die("Unexpected fork in receipt race"),
+      } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
     }),
-} as ProviderAdapter.ProviderAdapterV2["Service"];
+} satisfies ProviderAdapter.ProviderAdapterV2["Service"];
 const layerDatabase = SqlitePersistence.layerMemory;
 const layerTest = Layer.mergeAll(
   layerDatabase,
@@ -407,7 +413,7 @@ it.effect("decodes a snapshot with an unknown Codex reset using the old recovery
       ],
     });
     const snapshot = yield* projections.getShellSnapshot();
-    const candidate = Schema.encodeSync(OrchestrationV2ShellSnapshotJson)({
+    const candidate = yield* Schema.encodeEffect(OrchestrationV2ShellSnapshotJson)({
       ...snapshot,
       projects: [],
     });
@@ -428,7 +434,7 @@ it.effect("decodes a snapshot with an unknown Codex reset using the old recovery
       threads: Schema.Array(oldThread),
       archivedThreads: Schema.Array(oldThread),
     }));
-    const decoded = Schema.decodeUnknownSync(oldSnapshot)(candidate);
+    const decoded = yield* Schema.decodeEffect(oldSnapshot)(candidate);
     assert.equal(
       decoded.threads.find((row) => row.id === threadId)?.limitRecovery?.resetAt,
       resetAt,
