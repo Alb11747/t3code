@@ -8970,9 +8970,20 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 const prepared = yield* turnInput.preparePrompt?.() ?? Effect.undefined;
                 return yield* client.request(
                   "turn/start",
-                  prepared === undefined
+                  prepared === undefined || prepared.blocks.length === 0
                     ? turnStartParams
-                    : { ...turnStartParams, input: [{ type: "text", text: prepared }] },
+                    : {
+                        ...turnStartParams,
+                        // Fork: each queued item that joins this turn is its own input item.
+                        input: [
+                          ...turnStartParams.input.map((item, index) =>
+                            index === 0 && item.type === "text"
+                              ? { ...item, text: prepared.leadPrefix + item.text }
+                              : item,
+                          ),
+                          ...prepared.blocks.map((text) => ({ type: "text" as const, text })),
+                        ],
+                      },
                   finishPromptSubmission,
                 );
               }).pipe(Effect.ensuring(finishPromptSubmission ?? Effect.void));

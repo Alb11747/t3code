@@ -47,6 +47,7 @@ export interface AgentMessageOffer {
   readonly creationSource: OrchestrationV2ConversationMessage["creationSource"];
   readonly senderThreadId?: OrchestrationV2ConversationMessage["senderThreadId"];
   readonly linkedSender?: OrchestrationV2ConversationMessage["linkedSender"];
+  readonly scheduledTaskId?: OrchestrationV2ConversationMessage["scheduledTaskId"];
   readonly batchable?: true;
 }
 

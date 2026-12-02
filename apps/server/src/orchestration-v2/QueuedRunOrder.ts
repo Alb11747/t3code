@@ -137,13 +137,9 @@ export function queuedAgentReportBatch(
       break;
     const member = messages.get(run.userMessageId);
     const report = queuedAgentReportText(run, member);
-    // A pinned report can diverge from one that follows a later model change.
-    if (
-      member === undefined ||
-      report === undefined ||
-      (member.followsThreadSelection === true) !== (message.followsThreadSelection === true)
-    )
-      break;
+    // Members join only while their run's model still matches the lead's (checked above), and
+    // leave the queue when they join, so a later model change cannot split them.
+    if (member === undefined || report === undefined) break;
     const candidate = `${prompt}\n\n${report}`;
     if (candidate.length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS) break;
     const expanded = projectComposerContextForProvider({ text: candidate, records: [] });
@@ -155,6 +151,8 @@ export function queuedAgentReportBatch(
   return members;
 }
 
+// Output schemas, delegated startup, plan implementation, and workspace setup bind the run
+// to one message. The caller checks model compatibility against the lead.
 function queuedAgentReportText(
   run: OrchestrationV2Run,
   message: OrchestrationV2ConversationMessage | undefined,
@@ -163,12 +161,8 @@ function queuedAgentReportText(
     message === undefined ||
     run.startedAt !== null ||
     run.queuedReportMessageIds !== undefined ||
+    run.explicitQueue === true ||
     message.senderThreadId === run.threadId ||
-    message.context !== undefined ||
-    message.delegatedCompletion !== undefined ||
-    message.notification !== undefined ||
-    message.scheduledTaskId !== undefined ||
-    message.idleCompaction !== undefined ||
     run.queueHeld === true ||
     run.boundaryOffer !== undefined ||
     run.afterCompactionMessageId !== undefined ||

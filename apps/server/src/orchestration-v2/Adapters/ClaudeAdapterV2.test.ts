@@ -4494,7 +4494,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const harness = yield* makeWakeHarness;
       const claimed = yield* Deferred.make<void>();
       const returnPrompt = yield* Deferred.make<void>();
-      const batch = "First report.\n\nSecond report.";
+      const batch = ["[T3 Code: the user sent this message.]\n\nSecond report."];
       const starting = yield* harness.runtime
         .startTurn({
           ...makeClaudeTestTurnInput({
@@ -4508,7 +4508,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           preparePrompt: () =>
             Deferred.succeed(claimed, undefined).pipe(
               Effect.andThen(Deferred.await(returnPrompt)),
-              Effect.as(batch),
+              Effect.as({ blocks: batch, leadPrefix: "" }),
             ),
         })
         .pipe(Effect.forkScoped);
@@ -4518,7 +4518,14 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       yield* Deferred.succeed(returnPrompt, undefined);
       yield* Fiber.join(interrupting);
       assert.lengthOf(harness.offeredMessages, 1);
-      assert.include(harness.offeredMessages[0]?.message.content, batch);
+      // Each item that joins the turn is its own text block after the lead's.
+      const content = harness.offeredMessages[0]?.message.content;
+      assert.isArray(content);
+      const texts = (content as ReadonlyArray<{ type: string; text?: string }>).flatMap((block) =>
+        block.type === "text" ? [block.text] : [],
+      );
+      assert.include(texts.at(-2), "First report.");
+      assert.strictEqual(texts.at(-1), batch[0]);
     }).pipe(
       Effect.scoped,
       Effect.provide(

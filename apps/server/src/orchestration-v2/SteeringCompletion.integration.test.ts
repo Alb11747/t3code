@@ -724,7 +724,15 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
             started.push(
               prepared === undefined
                 ? turn
-                : { ...turn, message: { ...turn.message, text: prepared } },
+                : {
+                    ...turn,
+                    message: {
+                      ...turn.message,
+                      text: [prepared.leadPrefix + turn.message.text, ...prepared.blocks].join(
+                        "\n\n",
+                      ),
+                    },
+                  },
             );
             yield* turnUpdated(turn, "running");
           });
@@ -1103,7 +1111,7 @@ it.effect.each(["out of order", "first"] as const)(
               modelSelection: runSelection,
               dispatchMode: { type: "queue_after_active" },
               ...(text === "queued-last"
-                ? { createdBy: "user", creationSource: "web" }
+                ? { createdBy: "user", creationSource: "web", explicitQueue: true }
                 : {
                     createdBy: "agent",
                     creationSource: "mcp",
@@ -2047,6 +2055,7 @@ it.effect("a steer that missed its turn stays pending and starts ahead of the qu
               id === "steer"
                 ? { type: "steer_active", targetRunId: first.runId }
                 : { type: "queue_after_active" },
+            ...(id === "queued" ? { explicitQueue: true } : {}),
             createdBy: "user",
             creationSource: "web",
           });
@@ -4883,6 +4892,143 @@ it.effect("an agent update joins the running turn at its next tool boundary, onc
   ),
 );
 
+it.effect("batches waiting human and agent messages for a text-only provider", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const textDriver = ProviderDriverKind.make("opencode");
+      const { events, started, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
+        "text-only-message-batch",
+        { providerDriver: textDriver },
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = yield* startFirstTurn;
+        const first = started[0]!;
+        const owner = (yield* orchestrator.getThreadProjection(threadId)).thread;
+        assert.equal(owner.runtimeMode, "full-access");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("human-follow-up"),
+          threadId,
+          messageId: MessageId.make("human-follow-up"),
+          text: "Human follow-up",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          deliveryIntent: "auto",
+          createdBy: "user",
+          creationSource: "web",
+        });
+        for (const text of ["Agent follow-up", "Withdrawn report"]) {
+          const reporterId = ThreadId.make(`thread:${text}`);
+          yield* orchestrator.dispatch({
+            type: "thread.create",
+            commandId: CommandId.make(`create:${text}`),
+            projectId: owner.projectId,
+            threadId: reporterId,
+            title: text,
+            modelSelection: first.modelSelection,
+            runtimeMode: "auto",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            reportTo: { threadId },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(text),
+            threadId,
+            messageId: MessageId.make(`message:report-to:fixture:${text}`),
+            text,
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "agent",
+            creationSource: "server",
+            notification: {
+              source: { kind: "reporting_thread", childThreadId: reporterId },
+              outcome: "completed",
+              summary: text,
+            },
+          });
+        }
+        const withdrawnId = ThreadId.make("thread:Withdrawn report");
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("withdraw-report-to"),
+          threadId: withdrawnId,
+          reportTo: null,
+        });
+        const completed = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "run.updated" &&
+              event.payload.id === first.runId &&
+              event.payload.status === "completed",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+        const turn = (yield* orchestrator.getThreadProjection(threadId)).providerTurns[0]!;
+        yield* Queue.offer(events, {
+          type: "provider_turn.updated",
+          driver: textDriver,
+          providerTurn: { ...turn, status: "completed", completedAt: yield* DateTime.now },
+        });
+        yield* Queue.offer(events, {
+          type: "turn.terminal",
+          driver: textDriver,
+          providerThreadId: turn.providerThreadId,
+          providerTurnId: turn.id,
+          runOrdinal: first.runOrdinal,
+          status: "completed",
+          failure: null,
+          threadDisposition: "reusable",
+        });
+        yield* Fiber.join(completed);
+        yield* worker.drain();
+        yield* orchestrator.resumeQueuedRuns;
+        yield* worker.drain();
+
+        assert.lengthOf(started, 2);
+        assert.include(
+          started[1]!.message.text,
+          "[T3 Code: the user sent this message.]\n\nHuman follow-up",
+        );
+        assert.include(started[1]!.message.text, "Agent follow-up");
+        assert.notInclude(started[1]!.message.text, "Withdrawn report");
+        const { turnItems } = yield* orchestrator.getThreadProjection(withdrawnId);
+        assert.isTrue(turnItems.some((item) => item.title === "Report delivery issue"));
+        const receiving = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (run) => run.id === started[1]!.runId,
+        )!;
+        const failedAt = yield* DateTime.now;
+        yield* (yield* EventSink.EventSinkV2).write({
+          events: [
+            {
+              id: EventId.make("event:batch-receiving-run-failed"),
+              type: "run.updated",
+              threadId,
+              runId: receiving.id,
+              occurredAt: failedAt,
+              payload: { ...receiving, status: "failed", completedAt: failedAt },
+            },
+          ],
+        });
+        const reporter = yield* orchestrator.getThreadProjection(
+          ThreadId.make("thread:Agent follow-up"),
+        );
+        assert.lengthOf(
+          reporter.turnItems.filter((item) => item.title === "Report delivery issue"),
+          1,
+        );
+      }).pipe(Effect.provide(layer));
+    }),
+  ),
+);
+
 it.effect.each(["delivered", "stopped"] as const)(
   "batches unread Claude reports only on submission (%s)",
   (outcome) =>
@@ -5493,14 +5639,17 @@ it.effect.each(["no blocker", "foreground subagent", "live question"] as const)(
           yield* Fiber.join(running);
           const second = started[1]!;
           assert.equal(second.message.messageId, secondMessageId);
-          yield* promote("promote-in-second-turn", second.runId);
-          yield* promote("repromote-in-second-turn", second.runId);
-          yield* worker.drain();
+          // Fork: the update that missed both boundaries shares the next turn with the person's
+          // message instead of waiting for another signal.
+          assert.include(second.message.text, "[T3 Code: the user sent this message.]");
+          assert.include(second.message.text, "progress update");
+          const after = yield* orchestrator.getThreadProjection(threadId);
+          assert.deepEqual(
+            after.runs.find((candidate) => candidate.id === second.runId)?.queuedReportMessageIds,
+            [sent.run.userMessageId],
+          );
           assert.deepEqual(steered, []);
-          assert.deepEqual(backgrounded, [
-            ...firstTurnSignals,
-            { providerTurnId: ProviderTurnId.make(`provider-turn:${second.attemptId}`), message },
-          ]);
+          assert.deepEqual(backgrounded, firstTurnSignals);
         }).pipe(Effect.provide(layer));
       }),
     ),
@@ -5908,7 +6057,7 @@ const goalHarness = Effect.fn("goalHarness")(function* (
         modelSelection: runSelection,
         ...(freshContext ? { freshContext } : {}),
         ...(delivery === "queue"
-          ? { dispatchMode: { type: "queue_after_active" } }
+          ? { dispatchMode: { type: "queue_after_active" }, explicitQueue: true }
           : { dispatchMode: { type: "start_immediately" }, deliveryIntent: "auto" }),
         createdBy: "user",
         creationSource: "web",

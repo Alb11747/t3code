@@ -637,8 +637,14 @@ export interface ProviderAdapterV2TurnInput {
   readonly rootNodeId: NodeId;
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly message: ProviderAdapterV2TurnMessage;
-  /** Codex and Claude resolve queued report text after preparation, immediately before submission. */
-  readonly preparePrompt?: () => Effect.Effect<string | undefined, ProviderAdapterProtocolError>;
+  /**
+   * Codex and Claude resolve the queued items that share this turn immediately before submission:
+   * each is a text block to send after `message`, with its sender header. Undefined: none joined.
+   */
+  readonly preparePrompt?: () => Effect.Effect<
+    { readonly blocks: ReadonlyArray<string>; readonly leadPrefix: string } | undefined,
+    ProviderAdapterProtocolError
+  >;
   /** Leading characters of `message.text` that are inline handoff context, not the user's words. */
   readonly inlineContextLength?: number;
   readonly modelSelection: ModelSelection;

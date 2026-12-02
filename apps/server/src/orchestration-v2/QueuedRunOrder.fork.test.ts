@@ -8,10 +8,10 @@ import { queuedAgentReportBatch, queuedRunsInDeliveryOrder } from "./QueuedRunOr
 it.each([
   { label: "follows the reordered queue", text: "Earlier report", expected: ["earlier"] },
   {
-    label: "stops before a report that follows a different model policy",
+    label: "joins a report that follows the thread's model while the models match",
     text: "Earlier report",
     followsThreadSelection: true,
-    expected: [],
+    expected: ["earlier"],
   },
   { label: "stops before inline skills", text: "Please $review the diff", expected: [] },
   {
@@ -61,6 +61,65 @@ it.each([
     messages[1] as never,
   );
   expect(batch.map(({ message }) => message.id)).toEqual(expected);
+});
+
+// Fork: every waiting item can share the turn, unless it needs its own.
+it.each([
+  { label: "a delegated completion notice", message: { delegatedCompletion: {} }, joins: true },
+  {
+    label: "a server notice",
+    message: { notification: {}, creationSource: "server" },
+    joins: true,
+  },
+  { label: "a scheduled prompt", message: { scheduledTaskId: "task" }, joins: true },
+  {
+    label: "a person's auto message",
+    message: { createdBy: "user", creationSource: "web", senderThreadId: undefined },
+    // Auto messages are delivered first, so the lead is one too.
+    run: { deliveryIntent: "auto" },
+    leadRun: { deliveryIntent: "auto" },
+    joins: true,
+  },
+  {
+    label: "a person's explicitly queued message",
+    message: { createdBy: "user", creationSource: "web", senderThreadId: undefined },
+    run: { explicitQueue: true },
+    joins: false,
+  },
+  { label: "an explicitly queued agent message", run: { explicitQueue: true }, joins: false },
+  { label: "a slash command", message: { text: "/review" }, joins: false },
+  { label: "a message with attachments", message: { attachments: [{ id: "a" }] }, joins: false },
+  { label: "a fresh-context message", run: { freshContext: true }, joins: false },
+] as const)("$label joins a shared turn: $joins", ({ message, run, leadRun, joins }) => {
+  const messages = [
+    { id: "lead", text: "Lead report" },
+    { id: "next", text: "Next item", ...message },
+  ].map((row) => ({
+    createdBy: "agent",
+    creationSource: "mcp",
+    senderThreadId: "sender",
+    attachments: [],
+    ...row,
+  }));
+  const runs = messages.map((row, index) => ({
+    id: row.id,
+    userMessageId: row.id,
+    threadId: "receiver",
+    providerThreadId: "provider",
+    ordinal: index + 1,
+    queuePosition: index + 1,
+    startedAt: null,
+    requestedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
+    modelSelection: { instanceId: "claude", model: "model" },
+    status: "queued",
+    ...(index === 1 ? run : leadRun),
+  }));
+  const batch = queuedAgentReportBatch(
+    { runs, messages } as never,
+    runs[0] as never,
+    messages[0] as never,
+  );
+  expect(batch.map(({ message }) => message.id)).toEqual(joins ? ["next"] : []);
 });
 
 it("delivers pending steering before completion notices while explicit Queue keeps its order", () => {

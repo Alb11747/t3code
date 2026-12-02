@@ -3,7 +3,6 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
-  withMessageSenderNote,
 } from "@t3tools/contracts";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import type { IdAllocatorV2 } from "@t3tools/provider-core/server/IdAllocator";
@@ -11,6 +10,9 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type { EventSinkV2Shape } from "./EventSink.ts";
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
+import { batchItemText, batchLeadPrefix } from "./AgentMessageBatch.ts";
+import { canDeliverReportTo } from "./DispatchModeLimit.ts";
+import { recordReportToDeliveryFailure } from "./ReportToDeliveryFailure.ts";
 import { queuedAgentReportBatch } from "./QueuedRunOrder.ts";
 
 export function queuedRunCancellationEvents(
@@ -74,7 +76,27 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
     const { messages } = yield* store.getThreadRecords(threadId, ["messages"], {
       messageIds: runs.map(({ userMessageId }) => userMessageId),
     });
-    const batch = queuedAgentReportBatch({ runs, messages }, run, message);
+    let batch = queuedAgentReportBatch({ runs, messages }, run, message);
+    if (batch.some(({ message }) => message.notification?.source.kind === "reporting_thread")) {
+      const recipient = yield* store.getThreadShell(threadId);
+      batch = yield* Effect.filter(
+        batch,
+        Effect.fnUntraced(function* ({ message }) {
+          const source = message.notification?.source;
+          if (source?.kind !== "reporting_thread") return true;
+          const sender = yield* store.getThreadShell(source.childThreadId);
+          if (sender !== null && recipient !== null && canDeliverReportTo(sender, recipient))
+            return true;
+          yield* recordReportToDeliveryFailure(store, sink, {
+            reporterId: source.childThreadId,
+            ownerId: threadId,
+            messageId: message.id,
+            reason: "The reporting relationship changed or the owner is unavailable.",
+          });
+          return false;
+        }),
+      );
+    }
     if (batch.length === 0) return undefined;
 
     const rootItem = yield* store.getTurnItem({
@@ -158,12 +180,10 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
       ],
     });
     if (!result.committed) return null;
-    const text = projectComposerContextForProvider({
-      text: [message, ...batch.map(({ message }) => message)]
-        .map((item) => withMessageSenderNote(item, item.text))
-        .join("\n\n"),
-      records: [],
-    });
-    return { run: receivingRun, text };
+    // The provider already has the lead text and any known sender note.
+    const blocks = batch.map(({ message }) =>
+      projectComposerContextForProvider({ text: batchItemText(message), records: [] }),
+    );
+    return { run: receivingRun, blocks, leadPrefix: batchLeadPrefix(message) };
   },
 );

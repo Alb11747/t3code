@@ -2924,7 +2924,6 @@ export const layer: Layer.Layer<
         ...(dropMismatchedThinking ? { dropMismatchedThinking } : {}),
         shouldStartProviderTurn: runControls.shouldStartProviderTurn,
         ...(runningRun.batchQueuedReports === true &&
-        (session.driver === "codex" || session.driver === "claudeAgent") &&
         deliverySession === session &&
         attempt.recovery === undefined &&
         unsentResumeMessage === undefined

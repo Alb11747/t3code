@@ -3891,6 +3891,24 @@ const withClaudeAppContext = (
   };
 };
 
+/** Fork: appends text blocks, one per item that shares this user message. */
+function withExtraClaudeTextBlocks<
+  Message extends { readonly message: { readonly content: string | ReadonlyArray<unknown> } },
+>(message: Message, blocks: ReadonlyArray<string>): Message {
+  if (blocks.length === 0) return message;
+  const content = message.message.content;
+  return {
+    ...message,
+    message: {
+      ...message.message,
+      content: [
+        ...(typeof content === "string" ? [{ type: "text" as const, text: content }] : content),
+        ...blocks.map((text) => ({ type: "text" as const, text })),
+      ],
+    },
+  };
+}
+
 const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input: {
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
@@ -3901,17 +3919,22 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
   readonly pdfReservation: Effect.Success<ReturnType<typeof reserveClaudePdfBudget>>;
   readonly skills?: ReadonlyMap<string, ClaudeSkillTarget>;
   readonly skillMentionsFrom?: number;
+  /** Fork: items sharing this input, each its own text block after `text`. Attachment-free only. */
+  readonly extraTextBlocks?: ReadonlyArray<string>;
 }) {
   if (input.attachments.length === 0) {
-    const message = makeClaudeUserMessage({
-      text: input.text,
-      ...(input.skills === undefined ? {} : { skills: input.skills }),
-      ...(input.skillMentionsFrom === undefined
-        ? {}
-        : { skillMentionsFrom: input.skillMentionsFrom }),
-      ...(input.priority === undefined ? {} : { priority: input.priority }),
-      ...(input.uuid === undefined ? {} : { uuid: input.uuid }),
-    });
+    const message = withExtraClaudeTextBlocks(
+      makeClaudeUserMessage({
+        text: input.text,
+        ...(input.skills === undefined ? {} : { skills: input.skills }),
+        ...(input.skillMentionsFrom === undefined
+          ? {}
+          : { skillMentionsFrom: input.skillMentionsFrom }),
+        ...(input.priority === undefined ? {} : { priority: input.priority }),
+        ...(input.uuid === undefined ? {} : { uuid: input.uuid }),
+      }),
+      input.extraTextBlocks ?? [],
+    );
     const bytes = Buffer.byteLength(encodeClaudeJson(message.message.content));
     input.pdfReservation.budget.pending.bytes += bytes;
     input.pdfReservation.bytes += bytes;
@@ -16085,10 +16108,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                           }),
                         persistAttachmentBudget(nativeThreadId),
                       );
+                      const shared =
+                        group.offers.length > 1 && group.blocks !== undefined
+                          ? group.blocks
+                          : undefined;
                       const message = yield* makeClaudeUserMessageWithAttachments({
+                        ...(shared === undefined ? {} : { extraTextBlocks: shared.slice(1) }),
                         text:
-                          group.offers.length > 1 && group.report !== undefined
-                            ? group.report
+                          shared !== undefined
+                            ? shared[0]!
                             : offer.createdBy === "agent"
                               ? `From another agent:\n${offer.text}`
                               : offer.text,
@@ -17250,21 +17278,19 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     const prepared = yield* turnInput.preparePrompt?.() ?? Effect.undefined;
                     yield* startUserTurnForWakeReports(nativeThreadId);
                     let message = userMessage;
-                    if (prepared !== undefined) {
-                      const text = applyClaudePromptEffortPrefix(
-                        prepared,
-                        compileClaudeModelSelection(turnInput.modelSelection, modelCatalog)
-                          .promptEffort,
-                      );
+                    if (prepared !== undefined && prepared.blocks.length > 0) {
+                      // Fork: each queued item that joins this turn is its own text block.
                       const original = userMessage.message.content;
-                      const content =
-                        typeof original === "string"
-                          ? text
+                      const content = [
+                        ...(typeof original === "string"
+                          ? [{ type: "text" as const, text: prepared.leadPrefix + original }]
                           : original.map((block, index) =>
                               index === original.length - 1 && block.type === "text"
-                                ? { ...block, text }
+                                ? { ...block, text: prepared.leadPrefix + block.text }
                                 : block,
-                            );
+                            )),
+                        ...prepared.blocks.map((text) => ({ type: "text" as const, text })),
+                      ];
                       const bytes =
                         Buffer.byteLength(encodeClaudeJson(content)) -
                         Buffer.byteLength(encodeClaudeJson(original));

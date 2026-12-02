@@ -675,7 +675,12 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly relatedProviderThreadIds?: ReadonlyArray<ProviderThreadId>;
   readonly shouldStartProviderTurn?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly prepareProviderInput?: () => Effect.Effect<
-    boolean | { readonly run: OrchestrationV2Run; readonly text: string },
+    | boolean
+    | {
+        readonly run: OrchestrationV2Run;
+        readonly blocks: ReadonlyArray<string>;
+        readonly leadPrefix: string;
+      },
     unknown
   >;
   readonly shouldFinalizeRun?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
@@ -2357,12 +2362,21 @@ export const layer: Layer.Layer<
                         }),
                       );
                     if (prepared === true) return Effect.undefined;
-                    const { run, text } = prepared;
-                    input = { ...input, run, message: { ...input.message, text } };
-                    return Effect.succeed(text);
+                    const { run, blocks, leadPrefix } = prepared;
+                    input = {
+                      ...input,
+                      run,
+                      message: {
+                        ...input.message,
+                        text: [leadPrefix + input.message.text, ...blocks].join("\n\n"),
+                      },
+                    };
+                    return Effect.succeed({ blocks, leadPrefix });
                   }),
                 ),
               );
+        const supportsBlocks =
+          input.session.driver === "codex" || input.session.driver === "claudeAgent";
         const turnInput = {
           ...(input.attempt.recovery === undefined ? {} : { recovery: input.attempt.recovery }),
           appThread: input.appThread,
@@ -2390,7 +2404,9 @@ export const layer: Layer.Layer<
           rootNodeId: input.rootNode.id,
           providerThread: input.providerThread,
           message: input.message,
-          ...(preparePrompt === undefined ? {} : { preparePrompt: () => preparePrompt }),
+          ...(preparePrompt === undefined || !supportsBlocks
+            ? {}
+            : { preparePrompt: () => preparePrompt }),
           modelSelection: input.modelSelection,
           runtimePolicy: input.runtimePolicy,
           ...(appContext.length === 0 ? {} : { appContext }),
@@ -2442,23 +2458,31 @@ export const layer: Layer.Layer<
                     }),
                   }),
                 ))
-              : input.session
-                  .startTurn(turnInput)
-                  .pipe(
-                    Effect.catch((error) =>
-                      input.recoverLostNativeSession === undefined
-                        ? Effect.fail(error)
-                        : input
-                            .recoverLostNativeSession(turnInput, error)
-                            .pipe(
-                              Effect.flatMap((recovered) =>
-                                recovered === undefined
-                                  ? Effect.fail(error)
-                                  : Ref.set(latestProviderThread, recovered),
+              : Effect.gen(function* () {
+                  // Text-only adapters cannot prepare blocks at their submission boundary.
+                  const prepared = supportsBlocks
+                    ? undefined
+                    : yield* preparePrompt ?? Effect.undefined;
+                  const providerInput =
+                    prepared === undefined ? turnInput : { ...turnInput, message: input.message };
+                  yield* input.session
+                    .startTurn(providerInput)
+                    .pipe(
+                      Effect.catch((error) =>
+                        input.recoverLostNativeSession === undefined
+                          ? Effect.fail(error)
+                          : input
+                              .recoverLostNativeSession(providerInput, error)
+                              .pipe(
+                                Effect.flatMap((recovered) =>
+                                  recovered === undefined
+                                    ? Effect.fail(error)
+                                    : Ref.set(latestProviderThread, recovered),
+                                ),
                               ),
-                            ),
-                    ),
-                  );
+                      ),
+                    );
+                });
         yield* Effect.andThen(shouldStart, startTurn).pipe(
           // Wait for acceptance so abandoned startup cannot leave a refresher
           // on the already-detached ingestion fiber.

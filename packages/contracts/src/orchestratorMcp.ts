@@ -996,6 +996,14 @@ const OrchestratorMcpScheduledTaskScript = Schema.optional(
   }),
 );
 
+/** Fork: how a bound task's prompt reaches its thread, like t3_thread_send's mode. */
+const OrchestratorMcpScheduledDelivery = Schema.optional(
+  Schema.Literals(["auto", "queue"]).annotate({
+    description:
+      'Bound runs: "auto" (default) steers into a running turn or shares the next turn with waiting messages; "queue" gives each prompt its own turn.',
+  }),
+);
+
 export const OrchestratorMcpScheduleTaskInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   projectId: OrchestratorMcpProjectTarget,
@@ -1042,6 +1050,7 @@ export const OrchestratorMcpScheduleTaskInput = Schema.Struct({
     ]),
   ),
   reportOn: OrchestratorMcpReportOn,
+  delivery: OrchestratorMcpScheduledDelivery,
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
 });
 export type OrchestratorMcpScheduleTaskInput = typeof OrchestratorMcpScheduleTaskInput.Type;
@@ -1079,7 +1088,8 @@ export const OrchestratorMcpScheduledTask = Schema.Struct({
   planUsageOnly: Schema.optional(Schema.Boolean),
   /** Fork: the thread new threads of this task report to. */
   reportTo: Schema.optional(ThreadId),
-
+  /** Fork: present when bound runs each take their own turn. */
+  delivery: Schema.optional(Schema.Literal("queue")),
   modelSelection: Schema.optional(ModelSelection),
   /** Fork: present when the task has a check script, with its latest check (no logs). */
   script: Schema.optionalKey(
@@ -1132,6 +1142,7 @@ export const OrchestratorMcpUpdateScheduledTaskInput = Schema.Struct({
   modelSelection: OrchestratorMcpScheduledTaskModel,
   reportTo: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   reportOn: OrchestratorMcpReportOn,
+  delivery: OrchestratorMcpScheduledDelivery,
   script: OrchestratorMcpScheduledTaskScript,
 });
 export type OrchestratorMcpUpdateScheduledTaskInput =

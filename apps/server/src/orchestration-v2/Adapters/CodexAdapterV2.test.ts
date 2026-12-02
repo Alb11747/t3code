@@ -752,6 +752,8 @@ function codexReplayPreamble(input: {
   readonly nativeTurnId: string;
   readonly prompt: string;
   readonly sentPrompt?: string;
+  /** Fork: queued items that joined the turn, each its own input item. */
+  readonly joinedPrompts?: ReadonlyArray<string>;
   readonly effort?: string;
   readonly interactionMode?: "plan" | "default";
   readonly turnPolicy?: Pick<
@@ -849,7 +851,10 @@ function codexReplayPreamble(input: {
         method: "turn/start",
         params: {
           threadId: input.nativeThreadId,
-          input: [{ type: "text", text: input.sentPrompt ?? input.prompt }],
+          input: [
+            { type: "text", text: input.sentPrompt ?? input.prompt },
+            ...(input.joinedPrompts ?? []).map((text) => ({ type: "text", text })),
+          ],
           cwd: "/workspace",
           model: "gpt-5.4",
           approvalPolicy: "never",
@@ -4031,7 +4036,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                   preparePrompt: () =>
                     Deferred.succeed(preparing, undefined).pipe(
                       Effect.andThen(Deferred.await(releasePrompt)),
-                      Effect.as(prompt),
+                      Effect.as({ blocks: [], leadPrefix: "" }),
                     ),
                 }
               : {}),
@@ -4075,8 +4080,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     Effect.gen(function* () {
       const nativeThreadId = "abandoned-registered-thread";
       const nativeTurnId = "abandoned-registered-turn";
-      const prompt = "First report.\n\nSecond report.";
-      const preamble = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt });
+      const prompt = "First report.";
+      const joined = ["[T3 Code: the user sent this message.]\n\nSecond report."];
+      const preamble = codexReplayPreamble({
+        nativeThreadId,
+        nativeTurnId,
+        prompt,
+        joinedPrompts: joined,
+      });
       const transcript = makeCodexReplayTranscript({
         scenario: "abandoned-registered-turn-start",
         entries: [
@@ -4114,7 +4125,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           preparePrompt: () =>
             Effect.sync(() => {
               assert.equal(lastRequest, "config/read");
-              return prompt;
+              return { blocks: joined, leadPrefix: "" };
             }),
         })
         .pipe(Effect.forkScoped);

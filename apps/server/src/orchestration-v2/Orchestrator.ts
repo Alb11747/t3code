@@ -9480,7 +9480,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.afterCompactionMessageId === undefined &&
         goalCommand === null &&
         !isSlashCommand(command) &&
-        command.scheduledTaskId === undefined &&
+        // Fork: a scheduled prompt sent with auto delivery steers like any message; one its task
+        // queues carries no delivery intent, so it still waits for its own turn.
         mayParkSteer &&
         (atToolBoundary ||
           command.deliveryIntent === "auto" ||
@@ -18321,6 +18322,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Ordinary turns do not own a delegated delivery. Read just their input
     // before loading the cohort state needed to settle an actual delivery.
     const message = yield* projectionStore.getRunMessage(threadId, runId);
+    // Fork: a completion notice that joined another run's turn is settled with that run, not by
+    // the cancellation of its own queued run.
+    const joinedElsewhere =
+      message?.delegatedCompletion !== undefined &&
+      message.runId !== null &&
+      message.runId !== runId &&
+      (yield* projectionStore.getRun(threadId, message.runId))?.queuedReportMessageIds?.includes(
+        message.id,
+      ) === true;
+    if (message?.delegatedCompletion !== undefined && !joinedElsewhere) {
+      yield* finalizeDelegatedCompletionMessage(threadId, runId, message.id);
+    }
+    if (message === undefined) return;
+    const run = yield* projectionStore.getRun(threadId, runId);
+    for (const joinedId of run?.queuedReportMessageIds ?? []) {
+      yield* finalizeDelegatedCompletionMessage(threadId, runId, joinedId);
+    }
+  });
+
+  const finalizeDelegatedCompletionMessage = Effect.fn(
+    "Orchestrator.finalizeDelegatedCompletionMessage",
+  )(function* (threadId: ThreadId, runId: RunId, messageId: MessageId) {
+    const { messages } = yield* projectionStore.getThreadRecords(threadId, ["messages"], {
+      messageIds: [messageId],
+    });
+    const message = messages[0];
     if (message?.delegatedCompletion === undefined) return;
     const projection = yield* projectionStore.getThreadRecords(
       threadId,
@@ -18332,10 +18359,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       },
     );
     const deliveryRun = projection.runs.find((candidate) => candidate.id === runId);
-    const deliveryMessage =
-      deliveryRun === undefined
-        ? undefined
-        : projection.messages.find((candidate) => candidate.id === deliveryRun.userMessageId);
+    const deliveryMessage = projection.messages.find((candidate) => candidate.id === messageId);
     const messageOwnership = deliveryMessage?.delegatedCompletion;
     if (deliveryRun === undefined || messageOwnership === undefined) {
       return;

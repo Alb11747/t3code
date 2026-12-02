@@ -716,7 +716,7 @@ export const make = Effect.gen(function* () {
         });
       }
       const reportIds = runs
-        .map((run) => run.userMessageId)
+        .flatMap((run) => [run.userMessageId, ...(run.queuedReportMessageIds ?? [])])
         .filter((id) => id.startsWith(REPORT_TO_NOTICE_MESSAGE_PREFIX));
       if (reportIds.length > 0) {
         const reports = yield* projections.getMessagesById(projection.thread.id, reportIds).pipe(
