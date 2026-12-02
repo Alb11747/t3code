@@ -96,7 +96,7 @@ const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
 
 const DelegateTaskTool = Tool.make("delegate_task", {
   description:
-    "Start one child agent with only `task`. No parent history. Async mode waits briefly for `startOutcome`. A held or failed startup also ends a wait. Wait mode otherwise waits for the result for 30 seconds by default, capped at 45 seconds. Separate checkout or PR per child: `isolation:'worktree'`. Set a requested compaction threshold with `target.autoCompactLimit`. Codex treats it as advice. Keep `taskId` for `task_status` and `task_cancel`. No secrets in `task`.",
+    "Start one child agent with only `task`. No parent history. Async mode observes `startOutcome` for up to 15 seconds. A hold or failure observed in that window can end wait mode early. Wait mode otherwise waits for the result for 30 seconds by default, capped at 45 seconds. Separate checkout or PR per child: `isolation:'worktree'`. Set a requested compaction threshold with `target.autoCompactLimit`. Codex treats it as advice. Keep `taskId` for `task_status` and `task_cancel`. No secrets in `task`.",
   parameters: OrchestratorMcpDelegateTaskInput,
   success: OrchestratorMcpDelegateTaskResult,
   failure: OrchestratorMcpFailure,
@@ -110,7 +110,7 @@ const DelegateTaskTool = Tool.make("delegate_task", {
 
 const ThreadDelegateTool = Tool.make("t3_thread_delegate", {
   description:
-    "Start a child task under parent `threadId`, as if that thread had called delegate_task: it owns the child and is woken by its results. For hooks, scripts and the CLI. `context:'fork'` gives the child the parent's conversation. No secrets in `task`.",
+    "Start a child task under parent `threadId`, as if that thread had called delegate_task: it owns the child and is woken by its results. For hooks, scripts and the CLI. Observes the child's `startOutcome` for up to 15 seconds. `context:'fork'` gives the child the parent's conversation. No secrets in `task`.",
   parameters: OrchestratorMcpThreadDelegateInput,
   success: OrchestratorMcpThreadDelegateResult,
   failure: OrchestratorMcpFailure,

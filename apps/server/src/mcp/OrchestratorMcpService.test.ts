@@ -1885,6 +1885,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             : "subagent.updated";
       const terminal = wake.endsWith("completion");
       let ready = false;
+      let acknowledgements = 0;
       const task = () => ({
         id: taskId,
         threadId: parentThreadId,
@@ -1939,7 +1940,15 @@ describe("OrchestratorMcpService provider resolution", () => {
           isProviderInstanceEnabledForProject: () => Effect.succeed(true),
           getThreadRecords: (threadId) =>
             Effect.sync(() => (threadId === parentThreadId ? parentProjection([task()]) : child())),
-          getThreadEventSequence: () => Effect.succeed(0),
+          getThreadEventSequence: (threadId) =>
+            threadId === childThreadId
+              ? Effect.fail(
+                  new OrchestratorProjectionError({
+                    threadId,
+                    cause: "Startup observation failed",
+                  }),
+                )
+              : Effect.succeed(0),
           delegatedTaskResultPending: () => Effect.succeed(false),
           streamStoredEventsFrom: (input) =>
             input?.threadId === eventThreadId && input.eventType === eventType
@@ -1948,11 +1957,28 @@ describe("OrchestratorMcpService provider resolution", () => {
                   Stream.concat(Stream.fromQueue(events)),
                 )
               : Stream.never,
-          dispatch: () =>
-            Effect.succeed({
-              sequence: 1,
-              storedEvents: [{ event: { type: "subagent.updated", payload: task() } }],
-            } as never),
+          dispatch: (command) =>
+            Effect.sync(() => {
+              if (command.type === "delegated_task.completion-delivery.acknowledge")
+                acknowledgements++;
+              return {
+                sequence: 1,
+                storedEvents: [
+                  { event: { type: "subagent.updated", payload: task() } },
+                  ...(wake === "parent completion"
+                    ? [
+                        {
+                          event: {
+                            type: "run.created",
+                            threadId: childThreadId,
+                            payload: { id: childRunId },
+                          },
+                        },
+                      ]
+                    : []),
+                ],
+              } as never;
+            }),
         }),
         ServerSettings.layerTest(),
         providerRegistryLayer([
@@ -2015,7 +2041,11 @@ describe("OrchestratorMcpService provider resolution", () => {
         assert.isFalse(result.waitTimedOut);
         if (terminal) {
           assert.equal(result.status, "completed");
-          if (wake === "parent completion") assert.equal(result.summary, "done");
+          if (wake === "parent completion") {
+            assert.equal(result.summary, "done");
+            assert.isUndefined(result.startOutcome);
+            assert.equal(acknowledgements, 1);
+          }
         } else {
           assert.equal(result.status, "running");
           if (wake === "child question") assert.isTrue(result.hasPendingQuestion);

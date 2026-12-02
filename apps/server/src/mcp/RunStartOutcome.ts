@@ -5,7 +5,9 @@ import {
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
+import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as Clock from "effect/Clock";
+import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -49,6 +51,40 @@ export const waitForRunStart = Effect.fn("RunStartOutcome.waitForRunStart")(func
     const run = runs[0];
     if (run === undefined)
       return { state: "failed", reason: "The turn is no longer available." } as const;
+    if (run.activeAttemptId !== null) {
+      const { providerTurns } = yield* threads.getThreadRecords(threadId, ["providerTurns"], {
+        providerTurnAttemptIds: [run.activeAttemptId],
+      });
+      const startedTurns = providerTurns.filter(
+        (candidate) =>
+          candidate.nodeId === run.rootNodeId &&
+          candidate.startedAt !== null &&
+          !candidate.promptDropped,
+      );
+      const started = { state: "started", reason: "The provider accepted the turn." } as const;
+      if (startedTurns.some((turn) => turn.nativeTurnRef?.driver !== "claudeAgent")) return started;
+      if (startedTurns.length > 0) {
+        // Claude attaches a local turn before the API accepts its request.
+        const { turnItems } = yield* threads.getThreadRecords(threadId, ["turnItems"], {
+          turnItemRunIds: [runId],
+          turnItemTypes: [
+            "assistant_message",
+            "reasoning",
+            "command_execution",
+            "approval_request",
+            "user_input_request",
+          ],
+        });
+        if (
+          turnItems.some(
+            (item) =>
+              isProviderProgress(item) &&
+              startedTurns.some((turn) => item.providerTurnId === turn.id),
+          )
+        )
+          return started;
+      }
+    }
     const shell = yield* threads.getThreadShell(threadId);
     if (shell === null || shell.deletedAt !== null)
       return { state: "failed", reason: "The thread is no longer available." } as const;
@@ -74,36 +110,22 @@ export const waitForRunStart = Effect.fn("RunStartOutcome.waitForRunStart")(func
       }
     }
     if (run.status === "queued") return queuedStartOutcome(run);
-    if (isTerminalRunStatus(run.status) && run.status !== "completed") {
-      return {
-        state: "failed",
-        reason: shell.lastError ?? `The turn ended as ${run.status}.`,
-      } as const;
-    }
     if (run.status === "completed") {
       return { state: "started", reason: "The turn has already completed." } as const;
     }
-    if (run.activeAttemptId === null) return undefined;
-    const { providerTurns } = yield* threads.getThreadRecords(threadId, ["providerTurns"], {
-      providerTurnAttemptIds: [run.activeAttemptId],
-    });
-    const turn = providerTurns.find(
-      (candidate) =>
-        candidate.nodeId === run.rootNodeId &&
-        candidate.startedAt !== null &&
-        (candidate.status === "running" || candidate.status === "completed") &&
-        !candidate.promptDropped,
-    );
-    if (turn === undefined) return undefined;
-    // Claude attaches a local turn before the API accepts its request. Wait for provider output.
-    if (turn.nativeTurnRef?.driver === "claudeAgent") {
+    if (isTerminalRunStatus(run.status)) {
       const { turnItems } = yield* threads.getThreadRecords(threadId, ["turnItems"], {
         turnItemRunIds: [runId],
+        turnItemTypes: ["error"],
+        turnItemStatuses: ["failed"],
       });
-      if (!turnItems.some((item) => item.providerTurnId === turn.id && isProviderProgress(item)))
-        return undefined;
+      return {
+        state: "failed",
+        reason:
+          latestRootProviderFailure(run, turnItems)?.message ?? `The turn ended as ${run.status}.`,
+      } as const;
     }
-    return { state: "started", reason: "The provider accepted the turn." } as const;
+    return undefined;
   });
   const initial = yield* read;
   if (initial !== undefined) return initial;
@@ -130,6 +152,22 @@ export const waitForRunStart = Effect.fn("RunStartOutcome.waitForRunStart")(func
   if (Option.isSome(outcome)) return outcome.value;
   return (yield* read) ?? stillStarting;
 });
+
+/** An observation failure must not discard the receipt for work already submitted. */
+export const observeRunStart = (
+  threads: StartupQueries,
+  input: Parameters<typeof waitForRunStart>[1],
+) =>
+  waitForRunStart(threads, input).pipe(
+    Effect.catchCause((cause) =>
+      Cause.hasInterruptsOnly(cause)
+        ? Effect.interrupt
+        : Effect.logWarning("Could not observe a submitted run's startup", {
+            ...input,
+            cause,
+          }).pipe(Effect.as(undefined)),
+    ),
+  );
 
 export function queuedStartOutcome(
   run: Pick<OrchestrationV2Run, "afterCompactionMessageId" | "queueHeld">,

@@ -20,7 +20,7 @@ import { OrchestratorRuntimeModeAboveCeilingError } from "../../../orchestration
 import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
-import { waitForRunStart } from "../../RunStartOutcome.ts";
+import { observeRunStart } from "../../RunStartOutcome.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
@@ -582,9 +582,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         const startOutcome =
           run === undefined
             ? undefined
-            : yield* waitForRunStart(context.threads, { threadId: thread.id, runId: run.id }).pipe(
-                Effect.mapError(unavailable),
-              );
+            : yield* observeRunStart(context.threads, { threadId: thread.id, runId: run.id });
         return {
           threadId: thread.id,
           link: McpInvocationContext.threadLinkFor(scope, thread.id, thread.title),

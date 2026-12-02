@@ -76,7 +76,7 @@ import {
   pacedFromChoice,
   threadAccountChoiceStalls,
 } from "@t3tools/contracts";
-import { queuedStartOutcome, waitForRunStart } from "./RunStartOutcome.ts";
+import { queuedStartOutcome, observeRunStart } from "./RunStartOutcome.ts";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { isModelFamilyAlias, resolveFamilyAlias } from "@t3tools/shared/latestModel";
 import {
@@ -2683,7 +2683,7 @@ const make = Effect.gen(function* () {
     requestedTimeoutMs: number | undefined,
     restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R> = (effect) =>
       effect,
-    observeStart?: Effect.Effect<OrchestratorMcpRunStartOutcome, OrchestratorMcpFailure>,
+    observeStart?: Effect.Effect<OrchestratorMcpRunStartOutcome | undefined>,
   ): Effect.fn.Return<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure> {
     const timeoutMs = Math.min(
       MAX_WAIT_TIMEOUT_MS,
@@ -2728,8 +2728,9 @@ const make = Effect.gen(function* () {
     const taskWait = waitForTask(scope, taskId, timeoutMs);
     const startupBlock = observeStart?.pipe(
       Effect.flatMap((startOutcome) =>
-        startOutcome.state === "held" || startOutcome.state === "failed"
-          ? readTask(scope, taskId, false, true).pipe(
+        startOutcome !== undefined &&
+        (startOutcome.state === "held" || startOutcome.state === "failed")
+          ? readTask(scope, taskId).pipe(
               Effect.map((result) => Option.some({ ...result, startOutcome })),
             )
           : Effect.never,
@@ -2742,9 +2743,14 @@ const make = Effect.gen(function* () {
         Exit.isSuccess(exit) && delivered(exit.value) ? Effect.void : upgradeWake,
       ),
     );
-    if (Option.isSome(waited) && (delivered(waited) || waited.value.startOutcome !== undefined))
-      return waited.value;
-    return yield* restore(readTask(scope, taskId, Option.isNone(waited), true));
+    const selected = Option.getOrUndefined(waited);
+    if (selected?.startOutcome !== undefined && !isTerminalTaskStatus(selected.status))
+      return selected;
+    // The race only observes. This one read acknowledges the terminal result being returned.
+    const receipt = yield* restore(readTask(scope, taskId, Option.isNone(waited), true));
+    return selected?.startOutcome === undefined
+      ? receipt
+      : { ...receipt, startOutcome: selected.startOutcome };
   });
 
   /**
@@ -2849,7 +2855,7 @@ const make = Effect.gen(function* () {
       const afterSequence = yield* threadManagement
         .getThreadEventSequence(scope.thread.threadId)
         .pipe(Effect.mapError(streamError));
-      const initial = yield* readTask(scope, taskId, false, true);
+      const initial = yield* readTask(scope, taskId);
       if (endsTaskWait(initial)) {
         return Option.some(initial);
       }
@@ -2883,7 +2889,7 @@ const make = Effect.gen(function* () {
         { concurrency: "unbounded" },
       ).pipe(
         Stream.mapError(streamError),
-        Stream.mapEffect(() => readTask(scope, taskId, false, true)),
+        Stream.mapEffect(() => readTask(scope, taskId)),
         Stream.filter(endsTaskWait),
         Stream.runHead,
       );
@@ -4017,11 +4023,11 @@ const make = Effect.gen(function* () {
                 : restore(readTask(scope, taskId, false, true));
             }
             const readStart = (waitMs?: number) =>
-              waitForRunStart(threadManagement, {
+              observeRunStart(threadManagement, {
                 threadId: childThreadId,
                 runId: childRunId,
                 ...(waitMs === undefined ? {} : { waitMs }),
-              }).pipe(Effect.mapError(threadManagementFailure));
+              });
             if (input.mode === "wait") {
               const result = yield* awaitTask(
                 scope,
@@ -4031,12 +4037,14 @@ const make = Effect.gen(function* () {
                 restore,
                 readStart(input.timeoutMs),
               );
-              if (result.startOutcome !== undefined) return result;
+              if (result.startOutcome !== undefined || isTerminalTaskStatus(result.status))
+                return result;
               const startOutcome = yield* restore(readStart(1));
-              return { ...result, startOutcome };
+              return startOutcome === undefined ? result : { ...result, startOutcome };
             }
             const startOutcome = yield* restore(readStart());
-            return { ...(yield* restore(readTask(scope, taskId, false, true))), startOutcome };
+            const result = yield* restore(readTask(scope, taskId, false, true));
+            return startOutcome === undefined ? result : { ...result, startOutcome };
           }),
       );
     }),
@@ -4122,13 +4130,24 @@ const make = Effect.gen(function* () {
           },
           (started, restore) =>
             restore(
-              Effect.succeed({
-                taskId: started.taskId,
-                childThreadId: started.childThreadId,
-                childRunId: started.childRunId,
-                link: threadLinkFor(scope, started.childThreadId),
-                context,
-              } satisfies OrchestratorMcpThreadDelegateResult),
+              Effect.gen(function* () {
+                const { taskId, childThreadId, childRunId } = started;
+                const startOutcome =
+                  childRunId === null
+                    ? undefined
+                    : yield* observeRunStart(threadManagement, {
+                        threadId: childThreadId,
+                        runId: childRunId,
+                      });
+                return {
+                  taskId,
+                  childThreadId,
+                  childRunId,
+                  link: threadLinkFor(scope, childThreadId),
+                  context,
+                  ...(startOutcome === undefined ? {} : { startOutcome }),
+                } satisfies OrchestratorMcpThreadDelegateResult;
+              }),
             ),
         );
       },
@@ -4655,12 +4674,13 @@ const make = Effect.gen(function* () {
           (thread) =>
             thread.runId === null
               ? Effect.succeed(thread)
-              : waitForRunStart(threadManagement, {
+              : observeRunStart(threadManagement, {
                   threadId: thread.threadId,
                   runId: thread.runId,
                 }).pipe(
-                  Effect.map((startOutcome) => ({ ...thread, startOutcome })),
-                  Effect.mapError(threadManagementFailure),
+                  Effect.map((startOutcome) =>
+                    startOutcome === undefined ? thread : { ...thread, startOutcome },
+                  ),
                 ),
           { concurrency: "unbounded" },
         );
@@ -5012,10 +5032,10 @@ const make = Effect.gen(function* () {
       }
       const startOutcome =
         result.delivery === "started" || result.delivery === "restarted"
-          ? yield* waitForRunStart(threadManagement, {
+          ? yield* observeRunStart(threadManagement, {
               threadId: input.threadId,
               runId: result.run.id,
-            }).pipe(Effect.mapError(threadManagementFailure))
+            })
           : result.delivery === "queued"
             ? queuedStartOutcome(result.run)
             : undefined;

@@ -1,6 +1,7 @@
 import { RunId, ThreadId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
@@ -23,7 +24,7 @@ const setup = (provider?: "claudeAgent" | "codex") =>
     const events = yield* Queue.unbounded<{
       event: typeof progress | { type: "thread.metadata-updated" };
     }>();
-    let state: "starting" | "started" | "held" | "failed" = "starting";
+    let state: "starting" | "started" | "held" | "failed" | "accepted-failed" = "starting";
     const threads = {
       getThreadEventSequence: () => Effect.succeed(0),
       getThreadRecords: () =>
@@ -31,7 +32,12 @@ const setup = (provider?: "claudeAgent" | "codex") =>
           runs: [
             {
               id: runId,
-              status: state === "held" || state === "started" ? "running" : state,
+              status:
+                state === "held" || state === "started"
+                  ? "running"
+                  : state === "accepted-failed"
+                    ? "failed"
+                    : state,
               activeAttemptId: provider === undefined ? null : "attempt:startup",
               rootNodeId: "node:startup",
             },
@@ -44,20 +50,31 @@ const setup = (provider?: "claudeAgent" | "codex") =>
                     id: "turn:startup",
                     nodeId: "node:startup",
                     startedAt: resetAt,
-                    status: "running",
+                    status: state === "accepted-failed" ? "failed" : "running",
                     nativeTurnRef: { driver: provider },
                   },
                 ],
           turnItems:
-            state === "started"
+            state === "started" || state === "accepted-failed"
               ? [{ type: "assistant_message", providerTurnId: "turn:startup" }]
-              : [],
+              : state === "failed"
+                ? [
+                    {
+                      type: "error",
+                      status: "failed",
+                      runId,
+                      nodeId: "node:startup",
+                      updatedAt: DateTime.makeUnsafe(0),
+                      failure: { message: "Account refused the request." },
+                    },
+                  ]
+                : [],
         })),
       getThreadShell: () =>
         Effect.sync(() => ({
           activeRunId: runId,
           deletedAt: null,
-          lastError: state === "failed" ? "Account refused the request." : null,
+          lastError: "An unrelated run failed.",
           keepWarmHold: state === "held" ? { account: "claude-test", releaseAt: resetAt } : null,
         })),
       streamStoredEventsFrom: () =>
@@ -104,6 +121,16 @@ it.effect("uses the persisted startup failure even if the provider never accepts
       reason: "Account refused the request.",
     });
   }),
+);
+
+it.effect.each(["codex", "claudeAgent"] as const)(
+  "keeps a provider-accepted turn started when it later fails (%s)",
+  (provider) =>
+    Effect.gen(function* () {
+      const harness = yield* setup(provider);
+      yield* harness.move("accepted-failed");
+      assert.equal((yield* harness.wait).state, "started");
+    }),
 );
 
 it.effect("leaves Claude pending when it only has a synthesized provider turn", () =>

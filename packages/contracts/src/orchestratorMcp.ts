@@ -448,6 +448,7 @@ export const OrchestratorMcpThreadDelegateInput = Schema.Struct({
 export type OrchestratorMcpThreadDelegateInput = typeof OrchestratorMcpThreadDelegateInput.Type;
 
 export const OrchestratorMcpThreadDelegateResult = Schema.Struct({
+  startOutcome: Schema.optional(OrchestratorMcpRunStartOutcome),
   taskId: NodeId,
   childThreadId: ThreadId,
   childRunId: Schema.NullOr(RunId),
