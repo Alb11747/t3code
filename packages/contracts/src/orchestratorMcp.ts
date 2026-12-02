@@ -365,7 +365,21 @@ const OrchestratorMcpExecutedModel = Schema.NullOr(Schema.String).annotate({
     "Model the provider reported running, or null when unavailable. Can differ from the requested `model`.",
 });
 
+export const OrchestratorMcpRunStartOutcome = Schema.Union([
+  Schema.Struct({
+    state: Schema.Literals(["started", "failed", "still-starting"]),
+    reason: Schema.String,
+  }),
+  Schema.Struct({
+    state: Schema.Literal("held"),
+    reason: Schema.String,
+    until: Schema.NullOr(IsoDateTime),
+  }),
+]);
+export type OrchestratorMcpRunStartOutcome = typeof OrchestratorMcpRunStartOutcome.Type;
+
 export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
+  startOutcome: Schema.optional(OrchestratorMcpRunStartOutcome),
   taskId: NodeId,
   /** Null for a task that runs in a linked environment; see `remoteChild`. */
   childThreadId: Schema.NullOr(ThreadId),
@@ -489,6 +503,7 @@ export const OrchestratorMcpCreatedThreadStatus = Schema.Union([
 export type OrchestratorMcpCreatedThreadStatus = typeof OrchestratorMcpCreatedThreadStatus.Type;
 
 export const OrchestratorMcpCreatedThread = Schema.Struct({
+  startOutcome: Schema.optional(OrchestratorMcpRunStartOutcome),
   threadId: ThreadId,
   link: Schema.optional(Schema.String),
   runId: Schema.NullOr(RunId),
@@ -810,6 +825,7 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
 export type OrchestratorMcpThreadSendInput = typeof OrchestratorMcpThreadSendInput.Type;
 
 export const OrchestratorMcpThreadSendResult = Schema.Struct({
+  startOutcome: Schema.optional(OrchestratorMcpRunStartOutcome),
   alias: Schema.optional(ThreadAlias),
   queueHeld: Schema.optional(Schema.Boolean),
   threadId: ThreadId,

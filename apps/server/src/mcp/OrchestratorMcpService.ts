@@ -24,6 +24,7 @@ import {
   type OrchestratorMcpCreatedThread,
   type OrchestratorMcpDelegateTaskInput,
   type OrchestratorMcpDelegateTaskResult,
+  type OrchestratorMcpRunStartOutcome,
   type OrchestratorMcpThreadDelegateInput,
   type OrchestratorMcpThreadDelegateResult,
   type ThreadAccountChoice,
@@ -75,6 +76,7 @@ import {
   pacedFromChoice,
   threadAccountChoiceStalls,
 } from "@t3tools/contracts";
+import { queuedStartOutcome, waitForRunStart } from "./RunStartOutcome.ts";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { isModelFamilyAlias, resolveFamilyAlias } from "@t3tools/shared/latestModel";
 import {
@@ -2681,6 +2683,7 @@ const make = Effect.gen(function* () {
     requestedTimeoutMs: number | undefined,
     restore: <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R> = (effect) =>
       effect,
+    observeStart?: Effect.Effect<OrchestratorMcpRunStartOutcome, OrchestratorMcpFailure>,
   ): Effect.fn.Return<OrchestratorMcpDelegateTaskResult, OrchestratorMcpFailure> {
     const timeoutMs = Math.min(
       MAX_WAIT_TIMEOUT_MS,
@@ -2722,12 +2725,25 @@ const make = Effect.gen(function* () {
     // The finalizer runs uninterruptibly, and only the wait and the fallback read are
     // restored, so a cancel just before or after the wait still upgrades without the read
     // acknowledging a result the caller never receives.
-    const waited = yield* restore(waitForTask(scope, taskId, timeoutMs)).pipe(
+    const taskWait = waitForTask(scope, taskId, timeoutMs);
+    const startupBlock = observeStart?.pipe(
+      Effect.flatMap((startOutcome) =>
+        startOutcome.state === "held" || startOutcome.state === "failed"
+          ? readTask(scope, taskId, false, true).pipe(
+              Effect.map((result) => Option.some({ ...result, startOutcome })),
+            )
+          : Effect.never,
+      ),
+    );
+    const waited = yield* restore(
+      startupBlock === undefined ? taskWait : Effect.raceFirst(taskWait, startupBlock),
+    ).pipe(
       Effect.onExit((exit) =>
         Exit.isSuccess(exit) && delivered(exit.value) ? Effect.void : upgradeWake,
       ),
     );
-    if (Option.isSome(waited) && delivered(waited)) return waited.value;
+    if (Option.isSome(waited) && (delivered(waited) || waited.value.startOutcome !== undefined))
+      return waited.value;
     return yield* restore(readTask(scope, taskId, Option.isNone(waited), true));
   });
 
@@ -3959,14 +3975,22 @@ const make = Effect.gen(function* () {
         yield* requireCapability(callerScope);
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
         // The task's child runs as an ordinary thread there; this thread keeps the task.
-        const { taskId } = yield* remoteDelegation.delegate(scope, {
+        const { taskId, startOutcome } = yield* remoteDelegation.delegate(scope, {
           ...input,
           ...(title === undefined ? {} : { title }),
           target: { ...input.target, environmentId },
         });
-        return yield* input.mode === "wait"
-          ? awaitTask(scope, taskId, taskId, input.timeoutMs)
+        const result = yield* input.mode === "wait"
+          ? awaitTask(
+              scope,
+              taskId,
+              taskId,
+              input.timeoutMs,
+              undefined,
+              startOutcome === undefined ? undefined : Effect.succeed(startOutcome),
+            )
           : readTask(scope, taskId, false, true);
+        return { ...result, ...(startOutcome === undefined ? {} : { startOutcome }) };
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
       const parentRun =
@@ -3985,9 +4009,35 @@ const make = Effect.gen(function* () {
       return yield* startDelegatedTask(
         { scope, parent, parentRun, input, operation: "delegate-task" },
         (started, restore) =>
-          input.mode === "wait"
-            ? awaitTask(scope, started.taskId, started.key, input.timeoutMs, restore)
-            : restore(readTask(scope, started.taskId, false, true)),
+          Effect.gen(function* () {
+            const { taskId, childThreadId, childRunId } = started;
+            if (childRunId === null) {
+              return yield* input.mode === "wait"
+                ? awaitTask(scope, taskId, started.key, input.timeoutMs, restore)
+                : restore(readTask(scope, taskId, false, true));
+            }
+            const readStart = (waitMs?: number) =>
+              waitForRunStart(threadManagement, {
+                threadId: childThreadId,
+                runId: childRunId,
+                ...(waitMs === undefined ? {} : { waitMs }),
+              }).pipe(Effect.mapError(threadManagementFailure));
+            if (input.mode === "wait") {
+              const result = yield* awaitTask(
+                scope,
+                taskId,
+                started.key,
+                input.timeoutMs,
+                restore,
+                readStart(input.timeoutMs),
+              );
+              if (result.startOutcome !== undefined) return result;
+              const startOutcome = yield* restore(readStart(1));
+              return { ...result, startOutcome };
+            }
+            const startOutcome = yield* restore(readStart());
+            return { ...(yield* restore(readTask(scope, taskId, false, true))), startOutcome };
+          }),
       );
     }),
     delegateForThread: Effect.fn("OrchestratorMcpService.delegateForThread")(
@@ -4600,7 +4650,21 @@ const make = Effect.gen(function* () {
             }),
           { concurrency: 1 },
         );
-        return { threads: created };
+        const threads = yield* Effect.forEach(
+          created,
+          (thread) =>
+            thread.runId === null
+              ? Effect.succeed(thread)
+              : waitForRunStart(threadManagement, {
+                  threadId: thread.threadId,
+                  runId: thread.runId,
+                }).pipe(
+                  Effect.map((startOutcome) => ({ ...thread, startOutcome })),
+                  Effect.mapError(threadManagementFailure),
+                ),
+          { concurrency: "unbounded" },
+        );
+        return { threads };
       },
     ),
     listThreads: Effect.fn("OrchestratorMcpService.listThreads")(function* (scope, input) {
@@ -4946,7 +5010,17 @@ const make = Effect.gen(function* () {
           commandId,
         });
       }
+      const startOutcome =
+        result.delivery === "started" || result.delivery === "restarted"
+          ? yield* waitForRunStart(threadManagement, {
+              threadId: input.threadId,
+              runId: result.run.id,
+            }).pipe(Effect.mapError(threadManagementFailure))
+          : result.delivery === "queued"
+            ? queuedStartOutcome(result.run)
+            : undefined;
       return {
+        ...(startOutcome === undefined ? {} : { startOutcome }),
         ...(input.alias === undefined ? {} : { alias: input.alias }),
         threadId: input.threadId,
         link: threadLinkFor(scope, input.threadId, target.thread.title),

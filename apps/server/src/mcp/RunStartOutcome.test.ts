@@ -1,0 +1,134 @@
+import { RunId, ThreadId } from "@t3tools/contracts";
+import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+import { waitForRunStart } from "./RunStartOutcome.ts";
+
+const threadId = ThreadId.make("thread:startup");
+const runId = RunId.make("run:startup");
+const resetAt = "2026-12-01T23:30:00.000Z";
+
+const setup = (provider?: "claudeAgent" | "codex") =>
+  Effect.gen(function* () {
+    const listening = yield* Deferred.make<void>();
+    const progress = {
+      type: "turn-item.updated",
+      runId,
+      payload: { type: "assistant_message", providerTurnId: "turn:startup" },
+    } as const;
+    const events = yield* Queue.unbounded<{
+      event: typeof progress | { type: "thread.metadata-updated" };
+    }>();
+    let state: "starting" | "started" | "held" | "failed" = "starting";
+    const threads = {
+      getThreadEventSequence: () => Effect.succeed(0),
+      getThreadRecords: () =>
+        Effect.sync(() => ({
+          runs: [
+            {
+              id: runId,
+              status: state === "held" || state === "started" ? "running" : state,
+              activeAttemptId: provider === undefined ? null : "attempt:startup",
+              rootNodeId: "node:startup",
+            },
+          ],
+          providerTurns:
+            provider === undefined
+              ? []
+              : [
+                  {
+                    id: "turn:startup",
+                    nodeId: "node:startup",
+                    startedAt: resetAt,
+                    status: "running",
+                    nativeTurnRef: { driver: provider },
+                  },
+                ],
+          turnItems:
+            state === "started"
+              ? [{ type: "assistant_message", providerTurnId: "turn:startup" }]
+              : [],
+        })),
+      getThreadShell: () =>
+        Effect.sync(() => ({
+          activeRunId: runId,
+          deletedAt: null,
+          lastError: state === "failed" ? "Account refused the request." : null,
+          keepWarmHold: state === "held" ? { account: "claude-test", releaseAt: resetAt } : null,
+        })),
+      streamStoredEventsFrom: () =>
+        Stream.fromEffect(Deferred.succeed(listening, undefined)).pipe(
+          Stream.flatMap(() => Stream.fromQueue(events)),
+        ),
+    } as unknown as Parameters<typeof waitForRunStart>[0];
+    return {
+      listening,
+      wait: waitForRunStart(threads, { threadId, runId }),
+      move: (next: typeof state) =>
+        Effect.sync(() => {
+          state = next;
+        }).pipe(
+          Effect.andThen(
+            Queue.offer(events, {
+              event: next === "started" ? progress : { type: "thread.metadata-updated" },
+            }),
+          ),
+        ),
+    };
+  });
+
+it.effect("reports a router hold that arrives while the first turn is starting", () =>
+  Effect.gen(function* () {
+    const harness = yield* setup();
+    const waiting = yield* Effect.forkScoped(harness.wait);
+    yield* Deferred.await(harness.listening);
+    yield* harness.move("held");
+    assert.deepEqual(yield* Fiber.join(waiting), {
+      state: "held",
+      reason: "The usage router is holding the turn on account claude-test.",
+      until: resetAt,
+    });
+  }),
+);
+
+it.effect("uses the persisted startup failure even if the provider never accepts", () =>
+  Effect.gen(function* () {
+    const harness = yield* setup();
+    yield* harness.move("failed");
+    assert.deepEqual(yield* harness.wait, {
+      state: "failed",
+      reason: "Account refused the request.",
+    });
+  }),
+);
+
+it.effect("leaves Claude pending when it only has a synthesized provider turn", () =>
+  Effect.gen(function* () {
+    const harness = yield* setup("claudeAgent");
+    const waiting = yield* Effect.forkScoped(harness.wait);
+    yield* Deferred.await(harness.listening);
+    yield* TestClock.adjust("15 seconds");
+    assert.equal((yield* Fiber.join(waiting)).state, "still-starting");
+  }),
+);
+
+it.effect("reports a Claude start after progress is observed for its provider turn", () =>
+  Effect.gen(function* () {
+    const harness = yield* setup("claudeAgent");
+    const waiting = yield* Effect.forkScoped(harness.wait);
+    yield* Deferred.await(harness.listening);
+    yield* harness.move("started");
+    assert.equal((yield* Fiber.join(waiting)).state, "started");
+  }),
+);
+
+it.effect("reports a Codex start from the provider turn acknowledgement", () =>
+  Effect.gen(function* () {
+    const harness = yield* setup("codex");
+    assert.equal((yield* harness.wait).state, "started");
+  }),
+);

@@ -6,6 +6,7 @@ import {
   OrchestratorMcpCapabilitiesResult,
   OrchestratorMcpFailure,
   type OrchestratorMcpDelegateTaskInput,
+  type OrchestratorMcpRunStartOutcome,
   type OrchestratorMcpTaskCancelResult,
   type OrchestratorMcpThreadRun,
   type OrchestratorMcpThreadSendInput,
@@ -119,7 +120,10 @@ export class RemoteDelegation extends Context.Service<
           readonly environmentId: EnvironmentId;
         };
       },
-    ) => Effect.Effect<{ readonly taskId: NodeId }, OrchestratorMcpFailure>;
+    ) => Effect.Effect<
+      { readonly taskId: NodeId; readonly startOutcome?: OrchestratorMcpRunStartOutcome },
+      OrchestratorMcpFailure
+    >;
     /**
      * A started or queued send to a delegated thread returns its open task.
      * Once the previous run completes, a later send gets a new task.
@@ -520,7 +524,10 @@ const make = Effect.gen(function* () {
         });
       }
       yield* followOne(scope.thread.threadId, taskId).pipe(Effect.forkIn(followers));
-      return { taskId };
+      return {
+        taskId,
+        ...(launched.startOutcome === undefined ? {} : { startOutcome: launched.startOutcome }),
+      };
     },
   );
 
