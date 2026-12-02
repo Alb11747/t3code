@@ -40,6 +40,7 @@ import {
   threadAccountChoiceFor,
   threadAccountChoiceStalls,
 } from "@t3tools/contracts";
+import { compareUsageWindowKinds } from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
@@ -244,7 +245,7 @@ const quotaSummary = (
       : { ageMinutes: Math.floor((now - readAt) / 60_000) }),
     ...(account.refreshable === undefined ? {} : { refreshable: account.refreshable }),
     ...(account.refreshAfter === undefined ? {} : { refreshAfter: account.refreshAfter }),
-    windows: account.windows.map((window) => ({
+    windows: account.windows.toSorted(compareUsageWindowKinds).map((window) => ({
       label: window.label,
       usedPercent: window.usedPercent,
       ...(window.resetsAt ? { resetsAt: window.resetsAt } : {}),

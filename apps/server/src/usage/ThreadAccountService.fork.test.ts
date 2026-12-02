@@ -1166,7 +1166,7 @@ describe("ThreadAccountService.usage", () => {
     ),
   );
 
-  it.effect("shows an HTTP quota source's readings with their age", () =>
+  it.effect("shows HTTP quota windows shortest first with the reading age", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW);
       const service = yield* ThreadAccountService.make;
@@ -1180,7 +1180,10 @@ describe("ThreadAccountService.usage", () => {
             readAt: "2026-11-14T09:00:00.000Z",
             ageMinutes: 180,
             refreshable: true,
-            windows: [{ label: "Weekly", usedPercent: 40 }],
+            windows: [
+              { label: "Five hour", usedPercent: 15 },
+              { label: "Weekly", usedPercent: 40 },
+            ],
           },
         ],
       });
@@ -1199,7 +1202,10 @@ describe("ThreadAccountService.usage", () => {
                 label: "Neon",
                 readAt: "2026-11-14T09:00:00.000Z",
                 refreshable: true,
-                windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 40 }],
+                windows: [
+                  { id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 40 },
+                  { id: "session", kind: "session", label: "Five hour", usedPercent: 15 },
+                ],
               },
             ],
           } as unknown as UsageLimitSourceSnapshot,
