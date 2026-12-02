@@ -84,7 +84,11 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import * as ThreadAccountService from "../usage/ThreadAccountService.ts";
-import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
+import {
+  completedDelegatedTask,
+  idleThreadProjection,
+  liveThreadShell,
+} from "./McpToolAccess.testkit.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
@@ -640,14 +644,13 @@ describe("OrchestratorMcpService", () => {
           }),
         ]) {
           const taskId = NodeId.make(address);
-          assert.equal(
-            (yield* service.taskStatus(scope, taskId).pipe(Effect.flip)).code,
-            "task_not_found",
-          );
-          assert.equal(
-            (yield* service.cancelTask(scope, { taskId }).pipe(Effect.flip)).code,
-            "task_not_found",
-          );
+          const readError = yield* service.taskStatus(scope, taskId).pipe(Effect.flip);
+          const cancelError = yield* service.cancelTask(scope, { taskId }).pipe(Effect.flip);
+          for (const error of [readError, cancelError]) {
+            assert.equal(error.code, "task_not_found");
+            if (address.startsWith("delegated-task:"))
+              assert.include(error.message, `Check the full ID \`thread:${address}\`.`);
+          }
         }
         // Task A reported, then a run queued behind the report ended without text.
         reports = [[1, "REPORT-A"]];
@@ -6857,6 +6860,64 @@ describe("OrchestratorMcpService thread lookup", () => {
         }),
       ),
     );
+
+  it.effect("prefers exact child IDs in task status and cancellation", () => {
+    const parent = liveThreadShell(ThreadId.make("mcp:parent"));
+    const tasks = [
+      completedDelegatedTask(parent, "example:key"),
+      completedDelegatedTask(parent, "example%3Akey"),
+    ];
+    const shells = [parent, ...tasks.map((task) => liveThreadShell(task.childThreadId))];
+    const cancelled: Array<{ taskId: NodeId; threadId: ThreadId }> = [];
+    const scope: McpInvocationScope = {
+      ...client,
+      thread: {
+        threadId: parent.id,
+        providerInstanceId: parent.providerInstanceId,
+        providerSessionId: "synthetic-delegating-session",
+      },
+      client: undefined,
+    };
+    return Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      for (const task of tasks) {
+        const taskId = NodeId.make(task.childThreadId);
+        const status = yield* mcp.taskStatus(scope, taskId);
+        assert.equal(status.taskId, task.id);
+        assert.equal(status.childThreadId, task.childThreadId);
+        const cancel = yield* mcp.cancelTask(scope, { taskId });
+        assert.equal(cancel.taskId, task.id);
+      }
+      assert.deepEqual(
+        cancelled,
+        tasks.map((task) => ({ taskId: task.id, threadId: task.childThreadId })),
+      );
+    }).pipe(
+      Effect.provide(
+        layerOrchestratorService.pipe(
+          Layer.provide(
+            dependencies(shells, {
+              getThreadRecords: (id, _fields, filter) => {
+                const shell = shells.find((row) => row.id === id);
+                if (shell === undefined) return Effect.die(`Unexpected thread ID: ${id}`);
+                const projection = idleThreadProjection(shell);
+                if (id !== parent.id) return Effect.succeed(projection);
+                const subagents = tasks.filter(
+                  (task) => filter?.subagentIds?.includes(task.id) ?? true,
+                );
+                return Effect.succeed({ ...projection, subagents });
+              },
+              listAppOwnedChildThreadIds: () => Effect.succeed([]),
+              cancelDelegatedTask: ({ taskId, command }) =>
+                Effect.sync(() => {
+                  cancelled.push({ taskId, threadId: command.threadId });
+                }),
+            }),
+          ),
+        ),
+      ),
+    );
+  });
 
   it.effect("reads a sibling by its prefixless delegate ID through MCP", () => {
     const parent = ThreadId.make("mcp:synthetic-parent");

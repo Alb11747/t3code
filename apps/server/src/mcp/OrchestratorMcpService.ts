@@ -162,6 +162,7 @@ import {
 import { assertTargetWithinLimits, isLiveCallerShell, threadNotFound } from "./threadAccess.ts";
 import {
   delegatedTaskAddresses,
+  exactDelegatedNodeId,
   findScheduledTask,
   prefixlessDelegatedThreadId,
   readThreadAddressLink,
@@ -2255,12 +2256,15 @@ const make = Effect.gen(function* () {
       .join(", ");
     const more =
       open.length > MAX_LISTED_TASKS ? `, and ${open.length - MAX_LISTED_TASKS} more` : "";
+    const restoredId = prefixlessDelegatedThreadId(taskId);
+    const canonicalHint = restoredId === undefined ? "" : ` Check the full ID \`${restoredId}\`.`;
     return yield* failure(
       "task_not_found",
       `No delegated task with id ${taskId} exists on thread ${scope.thread.threadId}. ` +
         (open.length === 0
           ? "This thread has no open delegated tasks."
           : `Open delegated tasks on this thread: ${listed}${more}.`) +
+        canonicalHint +
         " To read a thread you did not delegate, use t3_thread_read with its thread address.",
     );
   });
@@ -2282,31 +2286,33 @@ const make = Effect.gen(function* () {
     const address = link?.threadId ?? taskId;
     const localAddress = link?.environmentId == null || link.environmentId === scope.environmentId;
     const restoredId = link === undefined ? prefixlessDelegatedThreadId(address) : undefined;
-    const allowFallback = link === undefined && restoredId === undefined;
-    const nodeAddresses = allowFallback ? delegatedTaskAddresses(address, "node") : [];
-    const childAddresses = new Set([
-      restoredId ?? address,
-      ...(allowFallback ? delegatedTaskAddresses(address, "thread") : []),
-    ]);
-    const matchesChild = (id: ThreadId) =>
-      childAddresses.has(id) || (allowFallback && trailingIdMatches(address, id));
+    const matchesChild = (
+      task: OrchestrationV2ThreadProjection["subagents"][number],
+      matchesId: (id: ThreadId) => boolean,
+    ) =>
+      (localAddress && task.childThreadId !== null && matchesId(task.childThreadId)) ||
+      (task.remoteChild !== undefined &&
+        (link?.environmentId == null || task.remoteChild.environmentId === link.environmentId) &&
+        matchesId(task.remoteChild.threadId));
     const { subagents } = yield* loadThreadRecords(scope.thread.threadId, ["subagents"]);
-    const matches = subagents.filter((task) => {
-      if (!isOwned(task)) return false;
-      if (
-        localAddress &&
-        allowFallback &&
-        (nodeAddresses.includes(task.id) || trailingIdMatches(address, task.id))
-      )
-        return true;
-      if (localAddress && task.childThreadId !== null && matchesChild(task.childThreadId))
-        return true;
-      return (
-        task.remoteChild !== undefined &&
-        matchesChild(task.remoteChild.threadId) &&
-        (link?.environmentId == null || task.remoteChild.environmentId === link.environmentId)
+    const owned = subagents.filter(isOwned);
+    // Distinct delegated children can have IDs whose percent encodings overlap.
+    const literalChild = restoredId ?? address;
+    let matches = owned.filter((task) => matchesChild(task, (id) => id === literalChild));
+    if (matches.length === 0 && link === undefined && restoredId === undefined) {
+      const exactNodeId = exactDelegatedNodeId(address);
+      const exactNode = owned.find((task) => task.id === exactNodeId);
+      if (exactNode !== undefined) return exactNode;
+
+      const nodeAddresses = delegatedTaskAddresses(address, "node");
+      const childAddresses = delegatedTaskAddresses(address, "thread");
+      matches = owned.filter(
+        (task) =>
+          nodeAddresses.includes(task.id) ||
+          trailingIdMatches(address, task.id) ||
+          matchesChild(task, (id) => childAddresses.includes(id) || trailingIdMatches(address, id)),
       );
-    });
+    }
     if (matches.length > 1) {
       return yield* failure(
         "invalid_request",

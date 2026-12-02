@@ -1,12 +1,15 @@
 import {
+  NodeId,
+  type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   ProjectId,
+  ProviderDriverKind,
   type ProviderInteractionMode,
   ProviderInstanceId,
   RunId,
   type RuntimeMode,
-  type ThreadId,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -99,4 +102,30 @@ export const idleThreadProjection = (
     visibleTurnItems: [],
     updatedAt: shell.updatedAt,
   };
+};
+
+export const completedDelegatedTask = (parent: OrchestrationV2ThreadShell, requestId: string) => {
+  const key = encodeURIComponent(`command:${parent.id}:delegate-task:${requestId}`);
+  return {
+    id: NodeId.make(`node:delegated-task:${key}`),
+    threadId: parent.id,
+    runId: null,
+    parentNodeId: NodeId.make("node:parent"),
+    origin: "app_owned",
+    createdBy: "agent",
+    driver: ProviderDriverKind.make("codex"),
+    providerInstanceId: parent.providerInstanceId,
+    providerThreadId: null,
+    childThreadId: ThreadId.make(`thread:delegated-task:${key}`),
+    nativeTaskRef: null,
+    prompt: "Run the task.",
+    title: null,
+    model: null,
+    status: "completed",
+    result: requestId,
+    completionDelivery: { state: "acknowledged", observedByRunId: null },
+    startedAt: null,
+    completedAt: parent.updatedAt,
+    updatedAt: parent.updatedAt,
+  } satisfies OrchestrationV2Subagent;
 };

@@ -25,7 +25,11 @@ import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.t
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
-import { liveThreadShell } from "./McpToolAccess.testkit.ts";
+import {
+  completedDelegatedTask,
+  idleThreadProjection,
+  liveThreadShell,
+} from "./McpToolAccess.testkit.ts";
 import { resolveThreadAddresses } from "./mcpAddresses.ts";
 
 const supervisedThreadId = ThreadId.make("thread:supervised");
@@ -439,6 +443,7 @@ it.effect.each([
   ["a decoded delegate id", decodeURIComponent(delegatedId), "runtime_mode_escalation_denied"],
   ["an encoded full id", encodeURIComponent(delegatedId), "runtime_mode_escalation_denied"],
   ["an owned node handle", ownedTask, "runtime_mode_escalation_denied"],
+  ["a decoded owned node handle", decodeURIComponent(ownedTask), "runtime_mode_escalation_denied"],
   ["an exact ID shaped like a task handle", literalTaskLikeId, "runtime_mode_escalation_denied"],
   [
     "an owned turn-item handle",
@@ -475,6 +480,40 @@ it.effect.each([
     Effect.provide(probeServer(shortIdThreads)),
   ),
 );
+
+it.effect("prefers exact owned node and turn-item handles over another delegate", () => {
+  const parent = liveThreadShell(supervisedThreadId);
+  const tasks = [
+    completedDelegatedTask(parent, "example:key"),
+    completedDelegatedTask(parent, "example%3Akey"),
+  ];
+  const queried: Array<ReadonlyArray<NodeId>> = [];
+  return Effect.gen(function* () {
+    for (const task of tasks) {
+      for (const threadId of [task.id, task.id.replace(/^node:/, "turn-item:")]) {
+        const resolved = yield* resolveThreadAddresses({ threadId });
+        expect(resolved.threadId).toBe(task.childThreadId);
+      }
+    }
+    expect(queried).toEqual(tasks.flatMap((task) => [[task.id], [task.id]]));
+  }).pipe(
+    Effect.provideService(McpInvocationContext.McpInvocationContext, supervised),
+    Effect.provide(
+      Layer.mock(ThreadManagement.ThreadManagementService)({
+        findThreadIdentity: () => Effect.succeed(null),
+        getThreadRecords: (_id, _fields, filter) =>
+          Effect.sync(() => {
+            const ids = filter?.subagentIds ?? [];
+            queried.push(ids);
+            return {
+              ...idleThreadProjection(parent),
+              subagents: tasks.filter((task) => ids.includes(task.id)),
+            };
+          }),
+      }),
+    ),
+  );
+});
 
 it.effect.each([webId, labelId])("preserves exact thread ID %s ahead of a tail match", (threadId) =>
   resolveThreadAddresses({ threadId }).pipe(

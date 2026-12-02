@@ -38,6 +38,13 @@ const delegatedTaskPrefixes = [
   delegatedTaskItemPrefix,
 ];
 
+export const exactDelegatedNodeId = (address: string): NodeId | undefined => {
+  if (address.startsWith(delegatedTaskNodePrefix)) return NodeId.make(address);
+  if (address.startsWith(delegatedTaskItemPrefix))
+    return NodeId.make(delegatedTaskNodePrefix + address.slice(delegatedTaskItemPrefix.length));
+  return undefined;
+};
+
 export const prefixlessDelegatedThreadId = (address: string): ThreadId | undefined =>
   address.startsWith("delegated-task:") ? ThreadId.make(`thread:${address}`) : undefined;
 
@@ -185,22 +192,33 @@ export const resolveThreadAddresses = Effect.fn("mcp.resolveThreadAddresses")(fu
       if (isTaskHandle) {
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const owner = scope.thread?.threadId;
-        const taskIds = delegatedTaskAddresses(address, "node").map((id) => NodeId.make(id));
-        if (owner !== undefined && taskIds.length > 0) {
-          const { subagents } = yield* threads.value
-            .getThreadRecords(owner, ["subagents"], { subagentIds: taskIds })
-            .pipe(Effect.mapError(unavailable));
-          const children = new Set<ThreadId>();
-          for (const task of subagents) {
-            if (
-              task.origin === "app_owned" &&
-              task.threadId === owner &&
-              task.childThreadId !== null &&
-              taskIds.includes(task.id)
-            ) {
-              children.add(task.childThreadId);
-            }
-          }
+        if (owner !== undefined) {
+          const loadOwned = (ids: ReadonlyArray<NodeId>) =>
+            ids.length === 0
+              ? Effect.succeed([])
+              : threads.value.getThreadRecords(owner, ["subagents"], { subagentIds: ids }).pipe(
+                  Effect.mapError(unavailable),
+                  Effect.map(({ subagents }) =>
+                    subagents.filter(
+                      (task) =>
+                        task.origin === "app_owned" &&
+                        task.threadId === owner &&
+                        ids.includes(task.id),
+                    ),
+                  ),
+                );
+          const exactNodeId = exactDelegatedNodeId(address);
+          const exact =
+            exactNodeId === undefined ? undefined : (yield* loadOwned([exactNodeId]))[0];
+          const owned =
+            exact !== undefined
+              ? [exact]
+              : yield* loadOwned(
+                  delegatedTaskAddresses(address, "node")
+                    .map((id) => NodeId.make(id))
+                    .filter((id) => id !== exactNodeId),
+                );
+          const children = new Set(owned.flatMap((task) => task.childThreadId ?? []));
           if (children.size === 1) {
             resolved = { ...(resolved ?? params), [key]: [...children][0] };
             continue;
