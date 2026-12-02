@@ -1884,7 +1884,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
   });
 
   const makeCodexReplayHarness = (
-    transcript: CodexReplay.CodexAppServerReplayTranscript,
+    transcript: CodexReplay.CodexAppServerReplayTranscript & { readonly exactRequests?: true },
     onEvent: (event: ProviderAdapter.ProviderAdapterV2Event) => Effect.Effect<unknown> = () =>
       Effect.void,
     onRequest: (method: string, params: unknown) => Effect.Effect<void> = () => Effect.void,
@@ -1910,7 +1910,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         [];
       const commandStopWatchers: Array<PortScanner.AgentCommandStopWatcher> = [];
       const driver = yield* CodexReplay.makeReplayDriver(
-        withConfigReads(transcript),
+        transcript.exactRequests ? transcript : withConfigReads(transcript),
         beforeEmitInbound === undefined ? {} : { beforeEmitInbound },
       );
       const clientFactory: CodexAdapterV2.CodexAppServerClientFactoryShape = {
@@ -6925,6 +6925,154 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         ),
       ),
     ),
+  );
+
+  it.effect.each(["turn/start", "thread/compact/start"] as const)(
+    "drops a granted Codex credits header before an ungranted %s",
+    (nextMethod) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const nativeThreadId = "warm-credit-grant";
+          const preamble = (nativeTurnId: string, prompt: string) =>
+            codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt });
+          const initial = preamble("granted-turn", "Granted");
+          const entries = initial.slice(0, 3);
+          let id = 2;
+          const exchange = (method: string, params: unknown, result: unknown) => {
+            entries.push(
+              { type: "expect_outbound", label: method, frame: { id, method, params } },
+              { type: "emit_inbound", label: method, frame: { id, result } },
+            );
+            id += 1;
+          };
+          const notify = (method: string, params: unknown) =>
+            entries.push({ type: "emit_inbound", label: method, frame: { method, params } });
+          const turnNotification = (method: string, turnId: string, done: boolean) =>
+            notify(method, {
+              threadId: nativeThreadId,
+              turn: makeCodexReplayTurn({ id: turnId, status: done ? "completed" : "inProgress" }),
+            });
+          const header = "model_providers.fixture.http_headers.X-T3-Allow-Credits";
+          const reload = (grant: boolean) => {
+            exchange(
+              "config/read",
+              { cwd: CODEX_TEST_RUNTIME_POLICY.cwd, includeLayers: false },
+              {
+                config: {
+                  model_provider: "fixture",
+                  model_providers: { fixture: { base_url: "http://127.0.0.1:8899/v1" } },
+                },
+                origins: {},
+              },
+            );
+            exchange(
+              "thread/unsubscribe",
+              { threadId: nativeThreadId },
+              { status: "unsubscribed" },
+            );
+            notify("thread/closed", { threadId: nativeThreadId });
+            exchange(
+              "thread/resume",
+              {
+                threadId: nativeThreadId,
+                excludeTurns: true,
+                config: {
+                  ...CodexAdapterV2.CODEX_THREAD_CONFIG,
+                  ...(grant ? { [header]: "1" } : {}),
+                },
+              },
+              codexReplayThreadResult({ nativeThreadId, forkedFromId: null }),
+            );
+          };
+          const promptTurn = (turnId: string, prompt: string) => {
+            const [request, response, started] = preamble(turnId, prompt).slice(5);
+            entries.push(
+              withReplayRequestId(request!, id),
+              withReplayRequestId(response!, id),
+              started!,
+            );
+            id += 1;
+          };
+
+          exchange(
+            "config/read",
+            { cwd: CODEX_TEST_RUNTIME_POLICY.cwd, includeLayers: false },
+            {
+              config: {},
+              origins: {},
+            },
+          );
+          entries.push(withReplayRequestId(initial[3]!, id), withReplayRequestId(initial[4]!, id));
+          id += 1;
+          exchange(
+            "thread/name/set",
+            { threadId: nativeThreadId, name: CODEX_TEST_THREAD_TITLE },
+            {},
+          );
+          reload(true);
+          promptTurn("granted-turn", "Granted");
+          turnNotification("turn/completed", "granted-turn", true);
+          reload(false);
+          if (nextMethod === "turn/start") {
+            promptTurn("plan-turn", "Ungranted");
+          } else {
+            exchange("thread/compact/start", { threadId: nativeThreadId }, {});
+            turnNotification("turn/started", "plan-turn", false);
+          }
+          turnNotification("turn/completed", "plan-turn", true);
+
+          const grantHeaders: unknown[] = [];
+          const harness = yield* makeCodexReplayHarness(
+            {
+              ...makeCodexReplayTranscript({ scenario: "credit-grant-transition", entries }),
+              exactRequests: true,
+            },
+            undefined,
+            (method, params) =>
+              Effect.sync(() => {
+                if (method !== "thread/resume" || !Predicate.isObject(params)) return;
+                const config = params.config;
+                grantHeaders.push(
+                  Predicate.isObject(config) ? Reflect.get(config, header) : undefined,
+                );
+              }),
+          );
+          const makeTurn = (attempt: string, text: string) =>
+            makeCodexTestTurnInput({
+              threadId: harness.threadId,
+              providerThread: harness.providerThread,
+              now: DateTime.makeUnsafe("2026-12-02T12:00:00Z"),
+              attemptId: RunAttemptId.make(attempt),
+              text,
+            });
+          const granted = makeTurn("granted", "Granted");
+          yield* harness.runtime.startTurn({
+            ...granted,
+            runtimePolicy: { ...granted.runtimePolicy, allowCodexCredits: true },
+          });
+          yield* harness.awaitTerminal(1);
+          if (nextMethod === "turn/start") {
+            yield* harness.runtime.startTurn(makeTurn("plan", "Ungranted"));
+          } else {
+            yield* harness.runtime.compactThread!(makeTurn("compact", "/compact"));
+          }
+          yield* harness.awaitTerminal(2);
+          assert.deepEqual(grantHeaders, ["1", undefined]);
+          assert.deepEqual(
+            harness.terminalEvents().map((event) => event.status),
+            ["completed", "completed"],
+          );
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              IdAllocator.layer,
+              McpProviderSessions.layer,
+              NodeServices.layer,
+              NodeCrypto.layer,
+            ),
+          ),
+        ),
+      ),
   );
 
   // regression: #33747 Codex refuses thread/resume until an unsubscribed thread finishes closing

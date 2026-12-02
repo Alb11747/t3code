@@ -78,8 +78,8 @@ export class UsageLimitSources extends Context.Service<
     readonly current: Effect.Effect<ReadonlyArray<UsageLimitSourceSnapshot>>;
     readonly streamChanges: Stream.Stream<ReadonlyArray<UsageLimitSourceSnapshot>>;
     readonly refresh: Effect.Effect<void>;
-    readonly refreshCodexCreditPolicies?: Effect.Effect<void>;
-    readonly updateCodexCreditPolicy?: (
+    readonly refreshCodexCreditPolicies: Effect.Effect<void>;
+    readonly updateCodexCreditPolicy: (
       sourceId: UsageLimitSourceId,
       change: NonNullable<Parameters<CliproxyApi["codexCreditPolicy"]>[1]>,
     ) => ReturnType<CliproxyApi["codexCreditPolicy"]>;

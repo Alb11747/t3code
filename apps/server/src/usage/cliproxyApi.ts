@@ -273,20 +273,21 @@ const Control = Schema.Struct({
  */
 export type RouterListing = (typeof Control.Type)["accounts"];
 
+const CodexQuotaPreview = Schema.Struct({
+  protected: Schema.Boolean,
+  state: Schema.Literals(["unknown", "available", "limited"]),
+  account: Schema.optional(Schema.String),
+  reset_at: Schema.optional(IsoDateTime),
+  expected_at: Schema.optional(IsoDateTime),
+  expires_at: Schema.optional(IsoDateTime),
+  hold_for_expectation: Schema.Boolean,
+  revision: Schema.String,
+});
+const decodeCodexQuotaPreview = Schema.decodeUnknownOption(CodexQuotaPreview);
+
 // Fork: quota-router 0.22 previews the account its next pick for a session would use.
 const NextPick = Schema.Struct({
-  codex_quota: Schema.optional(
-    Schema.Struct({
-      protected: Schema.Boolean,
-      state: Schema.Literals(["unknown", "available", "limited"]),
-      account: Schema.optional(Schema.String),
-      reset_at: Schema.optional(IsoDateTime),
-      expected_at: Schema.optional(IsoDateTime),
-      expires_at: Schema.optional(IsoDateTime),
-      hold_for_expectation: Schema.Boolean,
-      revision: Schema.String,
-    }),
-  ),
+  codex_quota: Schema.optional(Schema.Unknown),
   account: Schema.optional(Schema.NullOr(Schema.String)),
   basis: Schema.optional(Schema.String),
   reset_at: Schema.optional(Schema.NullOr(Schema.String)),
@@ -1256,9 +1257,10 @@ export const makeCliproxyApi = Effect.gen(function* () {
     const resetsAt = pick.value.reset_at
       ? Option.getOrNull(Option.map(DateTime.make(pick.value.reset_at), DateTime.formatIso))
       : null;
+    const codexQuota = decodeCodexQuotaPreview(pick.value.codex_quota);
     return {
       account: pick.value.account ?? null,
-      ...(pick.value.codex_quota === undefined ? {} : { codexQuota: pick.value.codex_quota }),
+      ...(Option.isSome(codexQuota) ? { codexQuota: codexQuota.value } : {}),
       owner: pick.value.owner ?? null,
       resetsAt,
       basis: pick.value.basis ?? null,

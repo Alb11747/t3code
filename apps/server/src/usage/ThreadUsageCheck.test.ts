@@ -258,6 +258,7 @@ it.effect("uses scoped router quota for an expected reset and its early release"
                   state: exhausted ? "limited" : "available",
                   reset_at: RESET,
                   expected_at: RESET,
+                  expires_at: "2026-12-04T12:00:00Z",
                   hold_for_expectation: exhausted,
                   revision: exhausted ? "exhausted" : "refilled",
                 },
@@ -272,13 +273,13 @@ it.effect("uses scoped router quota for an expected reset and its early release"
       expect(yield* usage.check({ modelSelection })).toEqual({
         status: "limited",
         resetAt: RESET,
-        expectedResetAt: RESET,
+        expectation: { at: RESET, expiresAt: "2026-12-04T12:00:00Z" },
       });
       expect(yield* usage.check({ modelSelection, allowCodexCredits: true })).toEqual({
         status: "available",
       });
       exhausted = false;
-      expect(yield* usage.check({ modelSelection, refresh: true })).toEqual({
+      expect(yield* usage.check({ modelSelection })).toEqual({
         status: "available",
       });
     }).pipe(Effect.provide(layer));

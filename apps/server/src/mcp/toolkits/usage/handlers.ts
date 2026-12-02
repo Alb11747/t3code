@@ -40,29 +40,18 @@ const make = Effect.gen(function* () {
         }),
       ),
       McpToolAccess.either(
-        (input) => input.action === "expected-reset" || input.action === "codex-credit-protection",
+        (input) => input.action === "expected-reset",
         McpToolAccess.writesEnvironment((input) =>
           Effect.gen(function* () {
             yield* McpInvocationContext.requireThreadScope(
               yield* McpInvocationContext.McpInvocationContext,
-              "Changing Codex quota controls",
+              "Changing a Codex reset expectation",
             );
             if (input.sourceId === undefined) return yield* missing("sourceId");
-            const update = sources.updateCodexCreditPolicy;
-            if (update === undefined) {
-              return yield* new OrchestratorMcpFailure({
-                code: "provider_unavailable",
-                message: "The selected hub does not support Codex credit protection.",
-              });
-            }
-            let change: NonNullable<Parameters<typeof update>[1]>;
-            if (input.action === "codex-credit-protection") {
-              if (input.enabled === undefined) return yield* missing("enabled");
-              change = { method: "PUT", body: { enabled: input.enabled } };
-            } else {
-              const reset = input.expectedReset;
-              if (reset === undefined) return yield* missing("expectedReset");
-              change = {
+            const reset = input.expectedReset;
+            if (reset === undefined) return yield* missing("expectedReset");
+            return yield* sources
+              .updateCodexCreditPolicy(input.sourceId, {
                 method: reset.clear ? "DELETE" : "PUT",
                 body: {
                   expected_reset: {
@@ -74,17 +63,16 @@ const make = Effect.gen(function* () {
                     ...(reset.source === undefined ? {} : { source: reset.source }),
                   },
                 },
-              };
-            }
-            return yield* update(input.sourceId, change).pipe(
-              Effect.mapError(
-                (error) =>
-                  new OrchestratorMcpFailure({
-                    code: "provider_unavailable",
-                    message: error.detail,
-                  }),
-              ),
-            );
+              })
+              .pipe(
+                Effect.mapError(
+                  (error) =>
+                    new OrchestratorMcpFailure({
+                      code: "provider_unavailable",
+                      message: error.detail,
+                    }),
+                ),
+              );
           }),
         ),
         McpToolAccess.either(

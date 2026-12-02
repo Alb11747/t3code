@@ -13165,5 +13165,8 @@
   "6b7ace2c54a9daac": "Codex fortsetzen",
   "45620c368c340876": "Codex konnte nicht fortgesetzt werden",
   "b4f727ba6f6803f5": "Credits für diese Ausführung nutzen",
-  "2255d8f83c53873c": "Credits konnten nicht genutzt werden"
+  "2255d8f83c53873c": "Credits konnten nicht genutzt werden",
+  "60be05e9aff0292a": "Erwarteter Reset {date} ({timezone}) · {account} · {window}",
+  "0867d8e744abe668": "Alle Codex-Konten",
+  "7dfce259a8dfdc40": "Kostenpflichtige Codex-Credits auf diesem Hub standardmäßig blockieren"
 }

@@ -22874,5 +22874,8 @@
   "a10121c9d204c718": "Utilise le quota de l’abonnement, sauf si le fil Codex autorise explicitement les crédits payants.",
   "a82391fb6097d383": "Met les nouvelles exécutions Codex en attente jusqu’à la reprise. Les requêtes déjà envoyées peuvent se terminer.",
   "a8eeacfd2f0dde0e": "Abonnement Codex crédits payants",
-  "8cda06b6262a3119": "Codex pause reprise quota"
+  "8cda06b6262a3119": "Codex pause reprise quota",
+  "60be05e9aff0292a": "Réinitialisation prévue le {date} ({timezone}) · {account} · {window}",
+  "0867d8e744abe668": "Tous les comptes Codex",
+  "7dfce259a8dfdc40": "Bloquer par défaut les crédits payants de Codex sur ce hub"
 }

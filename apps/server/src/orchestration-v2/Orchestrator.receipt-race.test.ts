@@ -142,6 +142,7 @@ const layerTest = Layer.mergeAll(
   ).pipe(
     Layer.provide(
       Layer.succeed(ThreadUsage.ThreadUsageCheck, {
+        refreshCodexCreditPolicies: Effect.void,
         changes: Stream.never,
         check: () => Effect.succeed({ status: "available" }),
       }),

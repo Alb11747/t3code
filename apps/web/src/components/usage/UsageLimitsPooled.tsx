@@ -18,7 +18,7 @@ import {
   remainingPercent,
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
-import { T, Var, useGT, useMessages, plural, part } from "gt-react";
+import { T, Var, useGT, useLocale, useMessages, plural, part } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import { AlertTriangleIcon, ExternalLinkIcon, RefreshCwIcon, TicketIcon } from "lucide-react";
@@ -59,6 +59,7 @@ import {
   collectExternalUsageLinks,
   collectLimitNotices,
   cursorUsageWindowDetails,
+  formatCodexExpectedReset,
   formatDuration,
   formatResetsIn,
   formatUsageCredits,
@@ -74,7 +75,9 @@ function CodexCreditProtection({ source }: { readonly source: CodexCreditSource 
   const update = useAtomCommand(command);
   const [busy, setBusy] = useState(false);
   const gt = useGT();
-  const label = gt("Codex plan usage only by default");
+  const locale = useLocale();
+  const m = useMessages();
+  const label = gt("Block paid Codex credits on this hub by default");
   const change = async (enabled: boolean) => {
     setBusy(true);
     try {
@@ -98,6 +101,11 @@ function CodexCreditProtection({ source }: { readonly source: CodexCreditSource 
           onCheckedChange={(enabled) => void change(enabled)}
         />
       </div>
+      {source.policy.expected_resets.map((reset) => (
+        <p key={`${reset.account ?? ""}:${reset.window}`} className="text-sm text-muted-foreground">
+          {formatCodexExpectedReset(reset, locale, m)}
+        </p>
+      ))}
     </section>
   );
 }

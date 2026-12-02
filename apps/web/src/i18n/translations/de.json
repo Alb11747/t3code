@@ -22815,5 +22815,8 @@
   "a10121c9d204c718": "Das Abo-Kontingent nutzen, sofern kostenpflichtige Credits für den Codex-Thread nicht ausdrücklich erlaubt sind.",
   "a82391fb6097d383": "Neue Codex-Ausführungen warten bis zur Fortsetzung. Bereits gesendete Anfragen können abgeschlossen werden.",
   "a8eeacfd2f0dde0e": "Codex-Abonnement kostenpflichtige Credits",
-  "8cda06b6262a3119": "Codex pausieren fortsetzen Kontingent"
+  "8cda06b6262a3119": "Codex pausieren fortsetzen Kontingent",
+  "60be05e9aff0292a": "Erwarteter Reset {date} ({timezone}) · {account} · {window}",
+  "0867d8e744abe668": "Alle Codex-Konten",
+  "7dfce259a8dfdc40": "Kostenpflichtige Codex-Credits auf diesem Hub standardmäßig blockieren"
 }

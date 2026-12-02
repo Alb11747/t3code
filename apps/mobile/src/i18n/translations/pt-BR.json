@@ -13120,5 +13120,8 @@
   "6b7ace2c54a9daac": "Retomar Codex",
   "45620c368c340876": "Não foi possível retomar o Codex",
   "b4f727ba6f6803f5": "Usar créditos nesta execução",
-  "2255d8f83c53873c": "Não foi possível usar créditos"
+  "2255d8f83c53873c": "Não foi possível usar créditos",
+  "60be05e9aff0292a": "Redefinição prevista em {date} ({timezone}) · {account} · {window}",
+  "0867d8e744abe668": "Todas as contas do Codex",
+  "7dfce259a8dfdc40": "Bloquear por padrão os créditos pagos do Codex neste hub"
 }

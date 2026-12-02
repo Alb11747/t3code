@@ -38,9 +38,10 @@ describe("Codex quota admission", () => {
 
   it("holds for an expected reset through the end of its band and keeps the reported reset", () => {
     const expectedResetAt = "2026-12-02T14:00:00Z";
-    const quota = { ...full, expectedResetAt };
+    const expiresAt = "2026-12-03T15:00:00Z";
+    const quota = { ...full, expectation: { at: expectedResetAt, expiresAt } };
     const request = { now, paused: false, quota };
-    expect(codexUsageAdmission({ ...request, now: now - 1 })).toEqual({
+    expect(codexUsageAdmission({ ...request, quota: full })).toEqual({
       kind: "limit",
       resetAt: full.resetAt,
     });
@@ -52,10 +53,10 @@ describe("Codex quota admission", () => {
       kind: "limit",
       resetAt: full.resetAt,
     });
-    const expires = Date.parse("2026-12-03T14:00:00Z");
+    const expires = Date.parse(expiresAt);
     expect(codexUsageAdmission({ ...request, now: expires - 1 })).toMatchObject({
       kind: "hold",
-      nextCheckAt: "2026-12-03T14:00:00.000Z",
+      nextCheckAt: "2026-12-03T15:00:00.000Z",
     });
     expect(codexUsageAdmission({ ...request, now: expires })).toEqual({
       kind: "limit",

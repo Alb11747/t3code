@@ -22471,5 +22471,8 @@
   "a10121c9d204c718": "Use subscription quota unless a Codex thread explicitly allows paid credits.",
   "a82391fb6097d383": "Hold new Codex runs until you resume. Requests already sent can finish.",
   "a8eeacfd2f0dde0e": "Codex subscription paid credits",
-  "8cda06b6262a3119": "Codex pause resume quota"
+  "8cda06b6262a3119": "Codex pause resume quota",
+  "60be05e9aff0292a": "Expected reset {date} ({timezone}) · {account} · {window}",
+  "0867d8e744abe668": "All Codex accounts",
+  "7dfce259a8dfdc40": "Block paid Codex credits on this hub by default"
 }

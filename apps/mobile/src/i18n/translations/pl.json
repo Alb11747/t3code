@@ -14174,5 +14174,8 @@
   "6b7ace2c54a9daac": "Wznów Codex",
   "45620c368c340876": "Nie udało się wznowić Codex",
   "b4f727ba6f6803f5": "Użyj kredytów dla tego zadania",
-  "2255d8f83c53873c": "Nie udało się użyć kredytów"
+  "2255d8f83c53873c": "Nie udało się użyć kredytów",
+  "60be05e9aff0292a": "Przewidywany reset {date} ({timezone}) · {account} · {window}",
+  "0867d8e744abe668": "Wszystkie konta Codex",
+  "7dfce259a8dfdc40": "Domyślnie blokuj płatne kredyty Codex w tym hubie"
 }

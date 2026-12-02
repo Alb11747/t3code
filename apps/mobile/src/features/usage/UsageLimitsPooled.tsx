@@ -21,11 +21,12 @@ import {
   collectExternalUsageLinks,
   collectLimitNotices,
   cursorUsageWindowDetails,
+  formatCodexExpectedReset,
   formatDuration,
   formatUsageCredits,
   poolCapacityNote,
 } from "@t3tools/shared/usageLimitsCopy";
-import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react-native";
+import { msg, T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react-native";
 import { Fragment, type ReactNode, use, useId, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useNowAfter, useNowMinuteMs } from "../../lib/clock";
@@ -56,7 +57,9 @@ function CodexCreditProtection({ source }: { readonly source: CodexCreditSource 
   const update = useAtomCommand(command);
   const [busy, setBusy] = useState(false);
   const gt = useGT();
-  const label = gt("Codex plan usage only by default");
+  const locale = useLocale();
+  const m = useMessages();
+  const label = gt("Block paid Codex credits on this hub by default");
   const change = async (enabled: boolean) => {
     setBusy(true);
     try {
@@ -80,6 +83,14 @@ function CodexCreditProtection({ source }: { readonly source: CodexCreditSource 
           onValueChange={(enabled) => void change(enabled)}
         />
       </View>
+      {source.policy.expected_resets.map((reset) => (
+        <Text
+          key={`${reset.account ?? ""}:${reset.window}`}
+          className="text-sm text-foreground-muted"
+        >
+          {formatCodexExpectedReset(reset, locale, m)}
+        </Text>
+      ))}
     </View>
   );
 }

@@ -518,9 +518,13 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       codexWakeRevision: Effect.sync(() => codexWakeRevision),
       hasCodexQuotaHolds: sql<{ readonly present: number }>`
         SELECT 1 AS present
-        FROM orchestration_v2_effect_outbox
-        WHERE effect_type = 'provider-turn.admit' AND status = 'pending'
-          AND available_at < '9999-12-31T00:00:00.000Z'
+        FROM orchestration_v2_effect_outbox effect
+        JOIN orchestration_v2_projection_runs run
+          ON run.run_id = json_extract(effect.payload_json, '$.runId')
+        WHERE effect.effect_type = 'provider-turn.admit' AND effect.status = 'pending'
+          AND json_extract(run.payload_json, '$.codexUsageHold.reason') = 'usage-limit'
+          AND json_extract(run.payload_json, '$.codexUsageHold.token') =
+              json_extract(effect.payload_json, '$.codexHoldToken')
         LIMIT 1
       `.pipe(
         Effect.map((rows) => rows.length > 0),

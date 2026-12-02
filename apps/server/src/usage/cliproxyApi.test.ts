@@ -777,6 +777,22 @@ describe("quota-router next-pick preview", () => {
     }),
   );
 
+  it.effect("keeps the account preview when a router sends an unfamiliar Codex quota shape", () =>
+    Effect.gen(function* () {
+      const api = yield* hubAnswering(() =>
+        Response.json({
+          account: "fixture-account",
+          basis: "pinned",
+          codex_quota: { state: "new-state", version: 2 },
+        }),
+      );
+      expect(yield* api.nextPick(config, { provider: "codex" })).toMatchObject({
+        account: "fixture-account",
+        basis: "pinned",
+      });
+    }),
+  );
+
   it.effect("falls back when the router cannot determine an account", () =>
     Effect.gen(function* () {
       const api = yield* hubAnswering(() =>

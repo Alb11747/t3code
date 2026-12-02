@@ -22610,5 +22610,8 @@
   "a10121c9d204c718": "Använd prenumerationens kvot om inte Codex-tråden uttryckligen tillåter betalda krediter.",
   "a82391fb6097d383": "Håll nya Codex-körningar tills du återupptar Codex. Redan skickade förfrågningar kan slutföras.",
   "a8eeacfd2f0dde0e": "Codex-prenumeration betalda krediter",
-  "8cda06b6262a3119": "Codex pausa återuppta kvot"
+  "8cda06b6262a3119": "Codex pausa återuppta kvot",
+  "60be05e9aff0292a": "Förväntad återställning {date} ({timezone}) · {account} · {window}",
+  "0867d8e744abe668": "Alla Codex-konton",
+  "7dfce259a8dfdc40": "Blockera betalda Codex-krediter på den här hubben som standard"
 }

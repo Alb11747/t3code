@@ -23,13 +23,13 @@ type UsageVerdict =
   | {
       readonly status: "limited";
       readonly resetAt: string | null;
-      readonly expectedResetAt?: string;
+      readonly expectation?: { readonly at: string; readonly expiresAt: string };
     };
 
 export class ThreadUsageCheck extends Context.Reference<{
   readonly changes: Stream.Stream<void>;
   readonly codexChanges?: Stream.Stream<void>;
-  readonly refreshCodexCreditPolicies?: Effect.Effect<void>;
+  readonly refreshCodexCreditPolicies: Effect.Effect<void>;
   readonly check: (input: {
     readonly modelSelection: ModelSelection;
     readonly accountChoice?: ThreadAccountChoice | null | undefined;
@@ -43,6 +43,7 @@ export class ThreadUsageCheck extends Context.Reference<{
 }>("t3/usage/ThreadUsageCheck", {
   defaultValue: () => ({
     changes: Stream.never,
+    refreshCodexCreditPolicies: Effect.void,
     check: () => Effect.succeed({ status: "unknown" }),
   }),
 }) {}
@@ -156,11 +157,7 @@ export const layer = Layer.effect(
     return {
       changes,
       codexChanges,
-      ...(sources.refreshCodexCreditPolicies === undefined
-        ? {}
-        : {
-            refreshCodexCreditPolicies: sources.refreshCodexCreditPolicies,
-          }),
+      refreshCodexCreditPolicies: sources.refreshCodexCreditPolicies,
       check: Effect.fn("ThreadUsageCheck.check")(function* (input) {
         const { instanceId, model } = input.modelSelection;
         const getProvider = providers.getProviders.pipe(
@@ -296,16 +293,16 @@ export const layer = Layer.effect(
                   Effect.map((value) => (value._tag === "Some" ? value.value : null)),
                 );
               const quota = pick?.codexQuota;
-              const expectedResetAt = quota?.hold_for_expectation ? quota.expected_at : undefined;
               if (quota?.state === "limited") {
                 return {
                   status: "limited",
                   resetAt: quota.reset_at ?? null,
-                  ...(expectedResetAt === undefined ? {} : { expectedResetAt }),
+                  ...(quota.hold_for_expectation && quota.expected_at && quota.expires_at
+                    ? { expectation: { at: quota.expected_at, expiresAt: quota.expires_at } }
+                    : {}),
                 } as const;
               }
               if (
-                input.refresh &&
                 quota?.state === "available" &&
                 quota.account &&
                 selected.some(

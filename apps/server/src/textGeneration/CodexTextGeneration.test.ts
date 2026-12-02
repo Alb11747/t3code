@@ -948,6 +948,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
           }),
           Layer.mock(TextGenerators.TextGenerators)({ runner: () => Effect.undefined }),
           Layer.succeed(ThreadUsageCheck, {
+            refreshCodexCreditPolicies: Effect.void,
             changes: Stream.never,
             check: () =>
               Effect.succeed(

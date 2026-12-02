@@ -288,18 +288,15 @@ export const layerCodexHoldWake = Layer.effectDiscard(
         .wakeCodexHolds(threadId)
         .pipe(Effect.catch((cause) => Effect.logWarning("Could not wake held Codex runs", cause)));
     yield* forkParked(Stream.runForEach(usage.codexChanges ?? Stream.never, () => wake()));
-    const refresh = usage.refreshCodexCreditPolicies;
-    if (refresh !== undefined) {
-      yield* forkParked(
-        outbox.hasCodexQuotaHolds.pipe(
-          Effect.flatMap((held) => (held ? refresh : Effect.void)),
-          Effect.catchCause((cause) =>
-            Effect.logWarning("Could not refresh Codex quota policy", cause),
-          ),
-          Effect.repeat(Schedule.spaced("45 seconds")),
+    yield* forkParked(
+      outbox.hasCodexQuotaHolds.pipe(
+        Effect.flatMap((held) => (held ? usage.refreshCodexCreditPolicies : Effect.void)),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not refresh Codex quota policy", cause),
         ),
-      );
-    }
+        Effect.repeat(Schedule.spaced("45 seconds")),
+      ),
+    );
     yield* forkParked(
       settings.streamChanges.pipe(
         Stream.map(({ codexPaused, codexPlanUsageOnly }) => `${codexPaused}:${codexPlanUsageOnly}`),

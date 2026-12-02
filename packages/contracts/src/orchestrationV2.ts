@@ -523,6 +523,7 @@ export const CodexUsageHold = Schema.Struct({
   quotaLimited: Schema.optional(Schema.Literal(true)),
   resetAt: Schema.NullOr(IsoDateTime),
   expectedResetAt: Schema.optional(IsoDateTime),
+  expectedResetExpiresAt: Schema.optional(IsoDateTime),
   reportedResetAt: Schema.optional(Schema.NullOr(IsoDateTime)),
 });
 export type CodexUsageHold = typeof CodexUsageHold.Type;

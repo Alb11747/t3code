@@ -174,6 +174,7 @@ describe("usage recovery checks", () => {
           Layer.mergeAll(
             Scheduler.layer,
             Layer.succeed(ThreadUsage.ThreadUsageCheck, {
+              refreshCodexCreditPolicies: Effect.void,
               changes: Stream.fromQueue(changes),
               check: (input) =>
                 Ref.update(events, (all) => [...all, input.refresh ? "refresh" : "cached"]).pipe(

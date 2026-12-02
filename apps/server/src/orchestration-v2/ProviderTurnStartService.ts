@@ -502,11 +502,15 @@ export const layer: Layer.Layer<
                       input.prior?.expectedResetAt === undefined
                         ? (input.prior?.resetAt ?? null)
                         : (input.prior.reportedResetAt ?? null),
-                    ...(input.prior?.expectedResetAt === undefined
-                      ? {}
-                      : {
-                          expectedResetAt: input.prior.expectedResetAt,
-                        }),
+                    ...(input.prior?.expectedResetAt !== undefined &&
+                    input.prior.expectedResetExpiresAt !== undefined
+                      ? {
+                          expectation: {
+                            at: input.prior.expectedResetAt,
+                            expiresAt: input.prior.expectedResetExpiresAt,
+                          },
+                        }
+                      : {}),
                   }
                 : reading,
           }),
@@ -1251,6 +1255,7 @@ export const layer: Layer.Layer<
             prior?.reason === admission.hold.reason &&
             prior.resetAt === admission.hold.resetAt &&
             prior.expectedResetAt === admission.hold.expectedResetAt &&
+            prior.expectedResetExpiresAt === admission.hold.expectedResetExpiresAt &&
             prior.reportedResetAt === admission.hold.reportedResetAt &&
             prior.quotaLimited === admission.hold.quotaLimited
           )

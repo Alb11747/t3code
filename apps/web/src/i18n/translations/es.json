@@ -22765,5 +22765,8 @@
   "a10121c9d204c718": "Usa la cuota de la suscripción salvo que el hilo de Codex permita expresamente los créditos de pago.",
   "a82391fb6097d383": "Retén las nuevas ejecuciones de Codex hasta que lo reanudes. Las solicitudes enviadas pueden terminar.",
   "a8eeacfd2f0dde0e": "Suscripción de Codex créditos de pago",
-  "8cda06b6262a3119": "Codex pausar reanudar cuota"
+  "8cda06b6262a3119": "Codex pausar reanudar cuota",
+  "60be05e9aff0292a": "Reinicio previsto {date} ({timezone}) · {account} · {window}",
+  "0867d8e744abe668": "Todas las cuentas de Codex",
+  "7dfce259a8dfdc40": "Bloquear por defecto el uso de créditos de pago de Codex en este hub"
 }

@@ -13178,5 +13178,8 @@
   "6b7ace2c54a9daac": "Reprendre Codex",
   "45620c368c340876": "Impossible de reprendre Codex",
   "b4f727ba6f6803f5": "Utiliser des crédits pour cette exécution",
-  "2255d8f83c53873c": "Impossible d’utiliser les crédits"
+  "2255d8f83c53873c": "Impossible d’utiliser les crédits",
+  "60be05e9aff0292a": "Réinitialisation prévue le {date} ({timezone}) · {account} · {window}",
+  "0867d8e744abe668": "Tous les comptes Codex",
+  "7dfce259a8dfdc40": "Bloquer par défaut les crédits payants de Codex sur ce hub"
 }

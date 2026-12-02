@@ -24402,5 +24402,8 @@
   "a10121c9d204c718": "Używaj limitu subskrypcji, chyba że wątek Codex wyraźnie zezwala na płatne kredyty.",
   "a82391fb6097d383": "Wstrzymaj nowe uruchomienia Codex do czasu wznowienia. Wysłane żądania mogą się zakończyć.",
   "a8eeacfd2f0dde0e": "Subskrypcja Codex płatne kredyty",
-  "8cda06b6262a3119": "Codex wstrzymaj wznów limit"
+  "8cda06b6262a3119": "Codex wstrzymaj wznów limit",
+  "60be05e9aff0292a": "Przewidywany reset {date} ({timezone}) · {account} · {window}",
+  "0867d8e744abe668": "Wszystkie konta Codex",
+  "7dfce259a8dfdc40": "Domyślnie blokuj płatne kredyty Codex w tym hubie"
 }

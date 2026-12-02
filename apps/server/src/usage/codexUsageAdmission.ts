@@ -29,7 +29,7 @@ export function codexUsageAdmission(input: {
     | {
         readonly status: "limited";
         readonly resetAt: string | null;
-        readonly expectedResetAt?: string;
+        readonly expectation?: { readonly at: string; readonly expiresAt: string };
       };
   readonly priorQuotaHold?: boolean | undefined;
 }):
@@ -42,13 +42,16 @@ export function codexUsageAdmission(input: {
     } {
   const iso = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
   const quota = input.quota.status === "limited" ? input.quota : null;
-  const expectedAt = quota?.expectedResetAt;
-  const expectedMs = expectedAt === undefined ? NaN : Date.parse(expectedAt);
-  const expectedExpiry = expectedMs + 24 * HOUR_MS;
-  const holdExpected =
-    expectedAt !== undefined && input.now >= expectedMs - 2 * HOUR_MS && input.now < expectedExpiry;
+  const expectation = quota?.expectation;
+  const expiresAt = expectation === undefined ? NaN : Date.parse(expectation.expiresAt);
+  const holdExpected = expectation !== undefined && input.now < expiresAt;
   const holdReset = holdExpected
-    ? { resetAt: expectedAt, expectedResetAt: expectedAt, reportedResetAt: quota?.resetAt ?? null }
+    ? {
+        resetAt: expectation.at,
+        expectedResetAt: expectation.at,
+        expectedResetExpiresAt: expectation.expiresAt,
+        reportedResetAt: quota?.resetAt ?? null,
+      }
     : { resetAt: quota?.resetAt ?? null };
   if (input.paused)
     return {
@@ -75,7 +78,7 @@ export function codexUsageAdmission(input: {
   const nextCheckAt = Math.min(
     input.now + RECHECK_MS,
     reported > input.now ? reported : Infinity,
-    holdExpected ? expectedExpiry : Infinity,
+    holdExpected ? expiresAt : Infinity,
   );
   return {
     kind: "hold",

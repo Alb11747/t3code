@@ -1,4 +1,5 @@
 import type {
+  CodexCreditPolicy,
   ProviderConsumeResetCreditInput,
   ServerProviderResetCredits,
   ServerProviderUsageCredits,
@@ -19,6 +20,29 @@ import {
   resetCountdown,
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
+
+/** @public */
+export function formatCodexExpectedReset(
+  reset: CodexCreditPolicy["expected_resets"][number],
+  locale: string,
+  resolve: M = mFallback,
+) {
+  const calendarDate = reset.date === undefined ? NaN : Date.parse(reset.date);
+  const isCalendarDate = Number.isFinite(calendarDate);
+  const date = new Intl.DateTimeFormat(locale, {
+    dateStyle: "medium",
+    ...(isCalendarDate ? {} : { timeStyle: "short" }),
+    timeZone: "UTC",
+  }).format(isCalendarDate ? calendarDate : Date.parse(reset.expected_at));
+  return resolve(
+    msg("Expected reset {date} ({timezone}) · {account} · {window}", {
+      date,
+      timezone: isCalendarDate ? (reset.timezone ?? "UTC") : "UTC",
+      account: reset.account ?? resolve(msg("All Codex accounts")),
+      window: reset.window,
+    }),
+  );
+}
 
 /** @public */
 export function poolCapacityNote(window: LimitPoolWindow, resolve: M = mFallback) {

@@ -1524,6 +1524,7 @@ function makeLocalCommandHarness(input: {
           ? []
           : [
               Layer.succeed(ThreadUsage.ThreadUsageCheck, {
+                refreshCodexCreditPolicies: Effect.void,
                 changes: Stream.never,
                 check: input.checkUsage,
               }),
