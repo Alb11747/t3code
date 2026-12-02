@@ -1107,7 +1107,7 @@ it.effect.each([
 );
 
 it.effect.each(["out of order", "first"] as const)(
-  "sends a selected held report once when it is %s",
+  "preserves held report batching when starting the queue %s",
   (position) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -1121,12 +1121,17 @@ it.effect.each(["out of order", "first"] as const)(
             position === "first"
               ? ["selected", "queued-first", "queued-last"]
               : ["queued-first", "selected", "queued-last"];
-          yield* Effect.forEach(pending, (text) =>
-            orchestrator.dispatch({
+          for (const text of pending) {
+            const messageId = MessageId.make(`message:${text}`);
+            if (text === "queued-first" || (text === "selected" && position === "first")) {
+              yield* queueReportingNotice(threadId, messageId, text);
+              continue;
+            }
+            yield* orchestrator.dispatch({
               type: "message.dispatch",
               commandId: CommandId.make(text),
               threadId,
-              messageId: MessageId.make(`message:${text}`),
+              messageId,
               text,
               attachments: [],
               modelSelection: runSelection,
@@ -1136,10 +1141,10 @@ it.effect.each(["out of order", "first"] as const)(
                 : {
                     createdBy: "agent",
                     creationSource: "mcp",
-                    senderThreadId: ThreadId.make(`thread:${text}`),
+                    senderThreadId: ThreadId.make("thread:selected"),
                   }),
-            }),
-          );
+            });
+          }
           const before = yield* orchestrator.getThreadProjection(threadId);
           const selected = before.runs.find(
             (run) => run.userMessageId === MessageId.make("message:selected"),
@@ -1169,12 +1174,21 @@ it.effect.each(["out of order", "first"] as const)(
               })),
             ],
           });
-          const command = {
+          const sendSelected = {
             type: "queued-run.start" as const,
             commandId: CommandId.make("send-selected"),
             threadId,
             runId: selected.id,
           };
+          // Report cards are resumed in queue order. Only plain messages can be sent now.
+          const command =
+            position === "first"
+              ? {
+                  type: "queue.resume" as const,
+                  commandId: CommandId.make("resume-reports"),
+                  threadId,
+                }
+              : sendSelected;
           yield* orchestrator.dispatch(command);
           yield* worker.drain();
           yield* orchestrator.dispatch(command);
@@ -1210,7 +1224,7 @@ it.effect.each(["out of order", "first"] as const)(
           assert.isFalse(after.runs.some((run) => run.status === "queued" && run.queueHeld));
           const duplicate = yield* orchestrator
             .dispatch({
-              ...command,
+              ...sendSelected,
               commandId: CommandId.make("send-selected-again"),
             })
             .pipe(Effect.flip);
@@ -2706,15 +2720,24 @@ it.effect("delivers agent messages queued behind /compact before a later one ste
         ["first", "/compact"],
       );
       assert.lengthOf(started, 3);
-      const deliveredReports = () =>
-        [...started.slice(2).map((turn) => turn.message.text), ...steered]
-          .flatMap((text) => text.split("\n"))
-          .filter((line) => line === "ALPHA" || line === "BRAVO" || line === "CHARLIE");
-      assert.deepEqual(deliveredReports(), ["ALPHA", "BRAVO"]);
+      assert.equal(started[2]!.message.text.split("\n").at(-1), "ALPHA");
+      assert.deepEqual(steered, []);
+
+      const bravoRunning = yield* nextRunning();
+      yield* finishTurn(2);
+      yield* Fiber.join(bravoRunning);
+      yield* lock;
+      assert.lengthOf(started, 4);
+      assert.equal(started[3]!.message.text.split("\n").at(-1), "BRAVO");
+      assert.notEqual(started[2]!.runId, started[3]!.runId);
+      assert.deepEqual(steered, []);
 
       yield* sendFromAgent("CHARLIE");
-      const delivered = deliveredReports();
-      assert.deepEqual(delivered, ["ALPHA", "BRAVO", "CHARLIE"].slice(0, delivered.length));
+      assert.lengthOf(started, 4);
+      assert.deepEqual(
+        steered.map((text) => text.split("\n").at(-1)),
+        ["CHARLIE"],
+      );
     }).pipe(Effect.provide(layer));
   }),
 );
