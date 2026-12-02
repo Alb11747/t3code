@@ -343,9 +343,10 @@ const layerSecretRequestsProvided = SecretRequests.layer.pipe(
 const layerFeedbackStoreProvided = FeedbackStore.layer.pipe(
   Layer.provide(layerThreadManagementProvided),
 );
-const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
+const layerScheduledTaskProvided = ScheduledTaskService.layerWithOutbox.pipe(
   Layer.provide(
     Layer.mergeAll(
+      EffectOutbox.layer,
       layerThreadLaunchProvided,
       layerThreadManagementProvided,
       layerManagedProjectFoldersProvided,

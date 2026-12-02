@@ -1126,6 +1126,9 @@ const make = Effect.gen(function* () {
         : {}),
       dispatchMode,
       ...(mode === "auto" ? { deliveryIntent: "auto" } : {}),
+      ...(mode === "auto" && input.scheduledTaskId !== undefined
+        ? { queueIntent: "auto" as const }
+        : {}),
       ...(mode === "queue" ? { explicitQueue: true as const } : {}),
       createdBy: input.createdBy,
       creationSource: input.creationSource,

@@ -969,7 +969,12 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         ? {}
         : { sourcePlanRef: input.sourceProposedPlan }),
       ...(input.freshContext ? { freshContext: true } : {}),
-      ...(requestedMode !== "queue" ? { deliveryIntent: requestedMode } : {}),
+      ...(requestedMode === "queue"
+        ? { explicitQueue: true, queueIntent: "queue" }
+        : {
+            deliveryIntent: requestedMode,
+            ...(requestedMode === "auto" ? { queueIntent: "auto" as const } : {}),
+          }),
       dispatchMode,
     },
     resend,

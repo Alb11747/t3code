@@ -351,6 +351,12 @@ describe("V2 environment commands", () => {
           } else {
             expect(commands.at(-1)).toHaveProperty("deliveryIntent", mode);
           }
+          if (mode === "queue" || mode === "auto") {
+            expect(commands.at(-1)).toHaveProperty("queueIntent", mode);
+          } else {
+            expect(commands.at(-1)).not.toHaveProperty("queueIntent");
+          }
+          if (mode === "queue") expect(commands.at(-1)).toHaveProperty("explicitQueue", true);
         }
         expect(projectionRequests).toEqual([]);
       }).pipe(Effect.provide(layerTestRandom)),

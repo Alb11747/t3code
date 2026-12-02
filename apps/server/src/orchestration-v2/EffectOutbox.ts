@@ -255,6 +255,10 @@ export interface EffectOutboxV2Shape {
     threadId: ThreadId,
     messageId: MessageId,
   ) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
+  readonly latestSteer: (
+    threadId: ThreadId,
+    messageId: MessageId,
+  ) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
   readonly cancelUnsettled: (input: {
     readonly threadId: ThreadId;
     readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
@@ -438,6 +442,25 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         Effect.mapError((cause) => new EffectOutboxError({ operation, cause })),
       );
 
+    const readSteer = (threadId: ThreadId, messageId: MessageId, newest: boolean) =>
+      sql<EffectRow>`
+          SELECT *
+          FROM orchestration_v2_effect_outbox
+          WHERE thread_id = ${threadId}
+            AND effect_type = 'provider-turn.steer'
+            AND json_extract(payload_json, '$.messageId') = ${messageId}
+          ORDER BY ${newest ? sql`rowid DESC` : sql`rowid ASC`}
+          LIMIT 1
+        `.pipe(
+        NodeSqliteClient.readOnly,
+        Effect.flatMap((rows) => decodeRows("first-steer", rows)),
+        Effect.map((effects) => Option.fromNullishOr(effects[0])),
+        Effect.mapError((cause) =>
+          isEffectOutboxError(cause)
+            ? cause
+            : new EffectOutboxError({ operation: "first-steer", cause }),
+        ),
+      );
     const service: EffectOutboxV2Shape = {
       enqueue: Effect.fn("EffectOutbox.enqueue")(
         function* (effects) {
@@ -509,25 +532,8 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               : new EffectOutboxError({ operation: "list", cause }),
           ),
         ),
-      firstSteer: (threadId, messageId) =>
-        sql<EffectRow>`
-          SELECT *
-          FROM orchestration_v2_effect_outbox
-          WHERE thread_id = ${threadId}
-            AND effect_type = 'provider-turn.steer'
-            AND json_extract(payload_json, '$.messageId') = ${messageId}
-          ORDER BY rowid ASC
-          LIMIT 1
-        `.pipe(
-          NodeSqliteClient.readOnly,
-          Effect.flatMap((rows) => decodeRows("first-steer", rows)),
-          Effect.map((effects) => Option.fromNullishOr(effects[0])),
-          Effect.mapError((cause) =>
-            isEffectOutboxError(cause)
-              ? cause
-              : new EffectOutboxError({ operation: "first-steer", cause }),
-          ),
-        ),
+      firstSteer: (threadId, messageId) => readSteer(threadId, messageId, false),
+      latestSteer: (threadId, messageId) => readSteer(threadId, messageId, true),
       cancelUnsettled: Effect.fn("EffectOutbox.cancelUnsettled")(
         function* ({ threadId, effectTypes, reason }) {
           if (effectTypes.length === 0) return [];

@@ -175,6 +175,7 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
                 attachments: report.attachments,
                 createdBy: report.createdBy,
                 creationSource: report.creationSource,
+                scheduledTaskId: report.scheduledTaskId,
                 senderThreadId: report.senderThreadId,
                 linkedSender: report.linkedSender,
                 inputIntent: "queued_turn",

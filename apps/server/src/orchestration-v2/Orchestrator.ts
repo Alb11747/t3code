@@ -183,7 +183,6 @@ import {
   isUndeliveredMailboxSteer,
 } from "./NotificationMailbox.ts";
 import { EventSinkV2 } from "./EventSink.ts";
-import { isBatchableAgentReport } from "./AgentMessageBatch.ts";
 import {
   recordReportToDeliveryFailure,
   reportToDeliveryFailureEvent,
@@ -242,6 +241,7 @@ import {
   isAutomaticCompletionRun,
   queuedAgentReportBatch,
   canJoinQueuedBatch,
+  canBatchQueuedMessage,
   queuedRunsInDeliveryOrder,
   queuedSteeringRunIds,
 } from "./QueuedRunOrder.ts";
@@ -3766,7 +3766,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const next = orderedQueue[1];
       let batchQueuedReports = false;
       if (
-        isBatchableAgentReport(queuedMessage) &&
+        canBatchQueuedMessage(storedQueuedRun, queuedMessage) &&
         orderedQueue[0]?.id === storedQueuedRun.id &&
         next !== undefined &&
         canJoinQueuedBatch(storedQueuedRun, next)
@@ -9507,7 +9507,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.afterCompactionMessageId === undefined &&
         goalCommand === null &&
         !isSlashCommand(command) &&
-        command.scheduledTaskId === undefined &&
+        (command.scheduledTaskId === undefined || command.queueIntent === "auto") &&
         mayParkSteer &&
         (atToolBoundary ||
           command.deliveryIntent === "auto" ||
@@ -9692,7 +9692,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? {}
           : { afterCompactionMessageId: command.afterCompactionMessageId }),
         ...(command.keepFullHistory === true ? { keepFullHistory: true } : {}),
-        ...(command.explicitQueue === true ? { explicitQueue: true as const } : {}),
+        ...(command.explicitQueue === true || command.queueIntent === "queue"
+          ? { explicitQueue: true as const }
+          : {}),
+        ...(command.queueIntent === "queue" ||
+        (command.queueIntent === "auto" &&
+          command.deliveryIntent === "auto" &&
+          command.steerFollowUpOfRunId === undefined &&
+          steerWhenReadyRunId === undefined &&
+          !deliverAtToolBoundary)
+          ? { queueIntent: command.queueIntent }
+          : {}),
         ...(steerWhenReadyRunId === undefined ? {} : { steerWhenReadyRunId }),
         ...(startupClaudeSteer ? { startupSteerAtToolBoundary: deliverAtToolBoundary } : {}),
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.

@@ -360,6 +360,7 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
     ...(task.followLatestModel ? { followLatestModel: true } : {}),
     ...(task.planUsageOnly ? { planUsageOnly: true } : {}),
     ...(task.reportTo === undefined ? {} : { reportTo: task.reportTo.threadId }),
+    delivery: task.delivery ?? "queue",
     modelSelection: task.modelSelection,
     ...(task.script === undefined
       ? {}
@@ -3482,6 +3483,7 @@ const make = Effect.gen(function* () {
                 threads: threadManagement,
               }),
             }),
+        ...(input.delivery === undefined ? {} : { delivery: input.delivery }),
         runtimeMode: limits.runtimeMode,
         interactionMode: limits.interactionMode,
         createdBy: "agent",
@@ -3632,6 +3634,7 @@ const make = Effect.gen(function* () {
                       threads: threadManagement,
                     }),
                   }),
+          ...(input.delivery === undefined ? {} : { delivery: input.delivery }),
           runtimeMode: existing.runtimeMode,
           interactionMode: existing.interactionMode,
           createdBy: existing.createdBy,

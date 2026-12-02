@@ -9,7 +9,7 @@ import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 import { hasClaudeSkillMention } from "../provider/Drivers/ClaudeSkillDispatch.ts";
-import { ordinaryAgentReportText } from "./AgentMessageBatch.ts";
+import { batchItemText, hasBatchableText, isBatchableAgentReport } from "./AgentMessageBatch.ts";
 
 export function isAutomaticCompletionRun(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
@@ -154,6 +154,8 @@ function blocksQueuedBatch(run: OrchestrationV2Run) {
     run.startedAt !== null ||
     run.queuedReportMessageIds !== undefined ||
     run.explicitQueue === true ||
+    run.queueIntent === "queue" ||
+    run.deliveryIntent === "steer" ||
     run.queueHeld === true ||
     run.boundaryOffer !== undefined ||
     run.afterCompactionMessageId !== undefined ||
@@ -181,9 +183,26 @@ function queuedAgentReportText(
   run: OrchestrationV2Run,
   message: OrchestrationV2ConversationMessage | undefined,
 ) {
-  if (message === undefined || blocksQueuedBatch(run) || message.senderThreadId === run.threadId)
-    return undefined;
-  return ordinaryAgentReportText(message);
+  if (message === undefined || !canBatchQueuedMessage(run, message)) return undefined;
+  return batchItemText(message);
+}
+
+export function canBatchQueuedMessage(
+  run: OrchestrationV2Run,
+  message: OrchestrationV2ConversationMessage,
+): boolean {
+  if (blocksQueuedBatch(run) || message.senderThreadId === run.threadId) return false;
+  if (isBatchableAgentReport(message)) return true;
+  return (
+    run.queueIntent === "auto" &&
+    message.atToolBoundary !== true &&
+    (message.scheduledTaskId !== undefined ||
+      (message.createdBy === "user" &&
+        (message.creationSource === "web" || message.creationSource === "mobile"))) &&
+    message.notification === undefined &&
+    message.delegatedCompletion === undefined &&
+    hasBatchableText(message)
+  );
 }
 
 /**

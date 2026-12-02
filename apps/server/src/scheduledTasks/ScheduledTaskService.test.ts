@@ -8,6 +8,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   ProjectId,
   ProviderInstanceId,
+  RunId,
   ScheduledTaskError,
   ScheduledTaskId,
   type ScheduledTaskUpsertInput,
@@ -29,6 +30,7 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -493,6 +495,7 @@ it.effect.each([
         id: ScheduledTaskId.make("task:quota"),
         title: "Quota bookkeeping",
         prompt: "Update the notes",
+        delivery: "queue",
         enabled: true,
         schedule: { type: "interval", everyMs: 60_000 },
         projectId,
@@ -523,13 +526,148 @@ it.effect.each([
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-it.effect("a one-time task is removed once its turn completes", () =>
+it.effect.each([
+  { status: "completed", label: "batch completes", steerRejected: false },
+  { status: "failed", label: "batch fails", steerRejected: false },
+  { status: "completed", label: "steer rejected by a completed turn", steerRejected: true },
+] as const)("a joined Auto occurrence settles after its $label", ({ status, steerRejected }) =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:test");
+    const original = RunId.make("run:queued-occurrence");
+    const receiver = RunId.make("run:batch");
+    const originalWait = yield* Deferred.make<void>();
+    const joined = yield* Deferred.make<void>();
+    const ended = yield* Deferred.make<void>();
+    const waitingForReceipt = yield* Deferred.make<void>();
+    const receiptFailed = yield* Deferred.make<void>();
+    const owner = yield* Ref.make(original);
+    const layer = ScheduledTaskService.layerWithOutbox.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          ManagedPolicy.layerTest(),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({}),
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+          Layer.mock(EffectOutbox.EffectOutboxV2)({
+            latestSteer: () =>
+              Deferred.isDone(receiptFailed).pipe(
+                Effect.map((failed) =>
+                  steerRejected
+                    ? Option.some({
+                        id: "effect:scheduled-steer",
+                        status: failed ? "failed" : "pending",
+                        lastError: "The provider rejected the steer.",
+                      } as never)
+                    : Option.none(),
+                ),
+              ),
+            awaitSettled: () =>
+              Deferred.succeed(waitingForReceipt, undefined).pipe(
+                Effect.andThen(Deferred.await(receiptFailed)),
+              ),
+          }),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            sendToThread: (input) =>
+              Effect.sync(() => {
+                assert.equal(input.mode, "auto");
+                return {} as never;
+              }),
+            getThreadShell: () => Effect.succeed(threadShell(projectId)),
+            getProjectThreadRecords: () =>
+              Ref.get(owner).pipe(
+                Effect.map((runId) => ({ messages: [{ runId }], turnItems: [] }) as never),
+              ),
+            waitForThread: (input) =>
+              input.runId === original
+                ? Deferred.succeed(originalWait, undefined).pipe(
+                    Effect.andThen(Deferred.await(joined)),
+                    Effect.as({ run: { id: original, status: "cancelled" } } as never),
+                  )
+                : Effect.gen(function* () {
+                    assert.equal(input.runId, receiver);
+                    yield* Deferred.await(ended);
+                    return { run: { id: receiver, status } } as never;
+                  }),
+          }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+            namedProjectsRoot: "/projects",
+            isScratchProject: () => Effect.succeed(false),
+          }),
+          NodeCrypto.layer,
+          Scheduler.layer,
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const input: ScheduledTaskUpsertInput = {
+        id: ScheduledTaskId.make("task:joined"),
+        title: "Joined task",
+        prompt: "Review the results",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId,
+        threadId: ThreadId.make("thread:joined"),
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      };
+      const { task } = yield* service.upsert(input);
+      assert.equal(task.delivery, "auto");
+      if (status === "completed" && !steerRejected) {
+        const legacy = { ...input, id: ScheduledTaskId.make("task:legacy-queue") };
+        yield* service.upsert(legacy);
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`
+            UPDATE scheduled_tasks
+            SET model_selection_json = json_remove(model_selection_json, '$.delivery')
+            WHERE task_id = ${legacy.id}
+          `;
+        assert.equal((yield* service.upsert(legacy)).task.delivery, "queue");
+      }
+      const dispatched = yield* service.runNow({ id: task.id });
+      assert.equal(dispatched.task.lastRunStatus, "running");
+      yield* Deferred.await(originalWait);
+      yield* Ref.set(owner, receiver);
+      yield* Deferred.succeed(joined, undefined);
+      const settled = yield* service.subscribeList().pipe(
+        Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
+        Stream.filter((current) => current?.lastRunStatus !== "running"),
+        Stream.runHead,
+        Effect.forkChild,
+      );
+      yield* Deferred.succeed(ended, undefined);
+      if (steerRejected) {
+        yield* Deferred.await(waitingForReceipt);
+        assert.equal((yield* service.list()).tasks[0]?.lastRunStatus, "running");
+        yield* Deferred.succeed(receiptFailed, undefined);
+      }
+      const recorded = Option.getOrThrow(yield* Fiber.join(settled));
+      assert.equal(
+        recorded?.lastRunStatus,
+        status === "completed" && !steerRejected ? "succeeded" : "failed",
+      );
+      assert.equal(
+        recorded?.lastRunError,
+        steerRejected
+          ? "The provider rejected the steer."
+          : status === "completed"
+            ? null
+            : "The run failed.",
+      );
+      assert.equal(recorded?.runCount, 1);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a joined one-time task is removed once the receiving turn completes", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse("2026-11-01T07:00:00.000Z"));
     const projectId = ProjectId.make("project:test");
     const ended = yield* Deferred.make<void>();
     const sent = yield* Ref.make("");
-    const run = { id: "run:1", status: "completed", rootNodeId: "node:root" };
+    const run = { id: "run:receiver", status: "completed", rootNodeId: "node:root" };
     const layer = ScheduledTaskService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -540,10 +678,7 @@ it.effect("a one-time task is removed once its turn completes", () =>
             sendToThread: (input) => Ref.set(sent, input.messageId).pipe(Effect.as({} as never)),
             getThreadShell: () => Effect.succeed(threadShell(projectId)),
             getProjectThreadRecords: () =>
-              Effect.map(
-                Ref.get(sent),
-                (userMessageId) => ({ runs: [{ ...run, userMessageId }] }) as never,
-              ),
+              Effect.map(Ref.get(sent), (id) => ({ messages: [{ id, runId: run.id }] }) as never),
             waitForThread: (input) =>
               Deferred.await(ended).pipe(
                 Effect.as({ threadId: input.threadId, run, timedOut: false } as never),
@@ -576,7 +711,9 @@ it.effect("a one-time task is removed once its turn completes", () =>
       });
       const dispatched = service.subscribeList().pipe(
         Stream.map(({ tasks }) => tasks.find((candidate) => candidate.id === task.id)),
-        Stream.filter((current) => current?.lastRunStatus === "succeeded"),
+        Stream.filter(
+          (current) => current?.lastRunStatus === "running" && current.nextRunAt === null,
+        ),
         Stream.runHead,
       );
       const removed = service.subscribeList().pipe(
@@ -615,7 +752,7 @@ it.effect("a paused one-time task run by hand before its time is kept", () =>
             getProjectThreadRecords: () =>
               Effect.map(
                 Ref.get(sent),
-                (userMessageId) => ({ runs: [{ ...run, userMessageId }] }) as never,
+                (userMessageId) => ({ runs: [{ ...run, userMessageId }], messages: [] }) as never,
               ),
             waitForThread: (input) =>
               Deferred.await(ended).pipe(
@@ -637,6 +774,7 @@ it.effect("a paused one-time task run by hand before its time is kept", () =>
       const service = yield* ScheduledTaskService.ScheduledTaskService;
       const { task } = yield* service.upsert({
         id: ScheduledTaskId.make("task:paused-once"),
+        delivery: "queue",
         title: "Release notes",
         prompt: "Draft the release notes",
         enabled: true,

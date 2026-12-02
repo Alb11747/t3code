@@ -95,6 +95,12 @@ it.each([
   },
   { label: "a scheduled prompt", message: { scheduledTaskId: "task" }, joins: false },
   {
+    label: "a scheduled Auto prompt",
+    message: { scheduledTaskId: "task", notification: undefined },
+    run: { queueIntent: "auto" },
+    joins: true,
+  },
+  {
     label: "a PR watch notice",
     message: { notification: { source: { kind: "monitor", pullRequest: {} } } },
     joins: false,
@@ -105,8 +111,27 @@ it.each([
     joins: false,
   },
   {
-    label: "a person's explicitly queued message",
+    label: "a person's message from a client without recorded intent",
     message: { createdBy: "user", creationSource: "web", notification: undefined },
+    run: { deliveryIntent: "auto" },
+    joins: false,
+  },
+  {
+    label: "a person's Auto message from a capable client",
+    message: { createdBy: "user", creationSource: "mobile", notification: undefined },
+    run: { queueIntent: "auto" },
+    joins: true,
+  },
+  {
+    label: "a person's explicit Queue",
+    message: { createdBy: "user", creationSource: "web", notification: undefined },
+    run: { queueIntent: "queue" },
+    joins: false,
+  },
+  {
+    label: "a person's steer",
+    message: { createdBy: "user", creationSource: "web", notification: undefined },
+    run: { queueIntent: "auto", deliveryIntent: "steer" },
     joins: false,
   },
   { label: "an explicitly queued agent message", run: { explicitQueue: true }, joins: false },

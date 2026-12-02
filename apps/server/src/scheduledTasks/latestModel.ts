@@ -27,6 +27,7 @@ const decodeFlag = Schema.decodeUnknownOption(
       followLatestModel: Schema.optional(Schema.Boolean),
       planUsageOnly: Schema.optional(Schema.Boolean),
       reportTo: Schema.optional(ThreadReportTo),
+      delivery: Schema.optional(Schema.Literals(["auto", "queue"])),
     }),
   ),
 );
@@ -43,12 +44,14 @@ export function modelSelectionJson(task: {
   readonly followLatestModel?: boolean | undefined;
   readonly planUsageOnly?: boolean | undefined;
   readonly reportTo?: ThreadReportTo | undefined;
+  readonly delivery?: "auto" | "queue" | undefined;
 }): string {
   return JSON.stringify({
     ...task.modelSelection,
     ...(task.followLatestModel ? { followLatestModel: true } : {}),
     ...(task.planUsageOnly ? { planUsageOnly: true } : {}),
     ...(task.reportTo ? { reportTo: task.reportTo } : {}),
+    ...(task.delivery === undefined ? {} : { delivery: task.delivery }),
   });
 }
 

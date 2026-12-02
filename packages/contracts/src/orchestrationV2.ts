@@ -888,7 +888,7 @@ export const OrchestrationV2Run = Schema.Struct({
   modelSelection: ModelSelection,
   providerThreadId: Schema.NullOr(ProviderThreadId),
   userMessageId: MessageId,
-  /** Queue admission allows eligible reports to join when the provider is ready. */
+  /** Queue admission allows eligible messages to join when the provider is ready. */
   batchQueuedReports: Schema.optional(Schema.Literal(true)),
   /** Original messages joined to this provider input, in delivery order. */
   queuedReportMessageIds: Schema.optional(Schema.Array(MessageId)),
@@ -911,6 +911,8 @@ export const OrchestrationV2Run = Schema.Struct({
   keepFullHistory: Schema.optional(Schema.Literal(true)),
   /** The sender asked for a separate turn; it is not an ordering barrier for a later auto send. */
   explicitQueue: Schema.optional(Schema.Literal(true)),
+  /** Legacy sends omit this field and keep their independent queue delivery. */
+  queueIntent: Schema.optionalKey(Schema.Literals(["auto", "queue"])),
   steerWhenReadyRunId: Schema.optional(RunId),
   startupSteerAtToolBoundary: Schema.optionalKey(Schema.Boolean),
   requestedAt: Schema.DateTimeUtc,
@@ -3830,6 +3832,7 @@ export const OrchestrationV2Command = Schema.Union([
     usageLimitReady: Schema.optional(Schema.Literal(true)),
     deliveryIntent: Schema.optional(Schema.Literals(["auto", "steer", "restart"])),
     explicitQueue: Schema.optional(Schema.Literal(true)),
+    queueIntent: Schema.optionalKey(Schema.Literals(["auto", "queue"])),
     delegatedCompletion: Schema.optional(
       Schema.Struct({
         parentRunId: RunId,

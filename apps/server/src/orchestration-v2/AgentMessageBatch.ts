@@ -13,31 +13,40 @@ const LEADING_COMMAND = /^\s*(?:\/|\p{Sc}[a-zA-Z0-9:_-]*[a-zA-Z])/u;
 
 type BatchMessage = Pick<
   OrchestrationV2ConversationMessage,
-  "createdBy" | "creationSource" | "senderThreadId" | "linkedSender" | "text"
+  "createdBy" | "creationSource" | "senderThreadId" | "linkedSender" | "scheduledTaskId" | "text"
 >;
 
-export function isBatchableAgentReport(message: OrchestrationV2ConversationMessage): boolean {
+export function hasBatchableText(message: OrchestrationV2ConversationMessage): boolean {
   return (
-    message.createdBy === "agent" &&
-    (message.notification?.source.kind === "reporting_thread" ||
-      message.delegatedCompletion !== undefined) &&
     !isBufferedProviderNotification(message) &&
     message.attachments.length === 0 &&
     message.context === undefined &&
     message.idleCompaction === undefined &&
-    message.scheduledTaskId === undefined &&
     message.text.trim() !== "" &&
     !LEADING_COMMAND.test(message.text) &&
     !hasClaudeSkillMention(message.text)
   );
 }
 
+export function isBatchableAgentReport(message: OrchestrationV2ConversationMessage): boolean {
+  return (
+    message.createdBy === "agent" &&
+    (message.notification?.source.kind === "reporting_thread" ||
+      message.delegatedCompletion !== undefined) &&
+    message.scheduledTaskId === undefined &&
+    hasBatchableText(message)
+  );
+}
+
 /** One item of a shared turn: its text under the header that names its sender. */
 export function batchItemText(message: BatchMessage): string {
   const noted = withMessageSenderNote(message, message.text);
-  return noted === message.text
-    ? `[T3 Code: a notice from T3 Code, not a message from the user.]\n\n${message.text}`
-    : noted;
+  if (noted !== message.text) return noted;
+  const sender =
+    message.createdBy === "user"
+      ? "[T3 Code: the user sent this message.]"
+      : "[T3 Code: a notice from T3 Code, not a message from the user.]";
+  return `${sender}\n\n${message.text}`;
 }
 
 /** The provider input already includes a known sender's note. Add the fallback only when absent. */
@@ -45,12 +54,6 @@ export function batchLeadPrefix(message: BatchMessage): string {
   return withMessageSenderNote(message, message.text) === message.text
     ? batchItemText(message).slice(0, -message.text.length)
     : "";
-}
-
-export function ordinaryAgentReportText(
-  message: OrchestrationV2ConversationMessage,
-): string | undefined {
-  return isBatchableAgentReport(message) ? batchItemText(message) : undefined;
 }
 
 /**
