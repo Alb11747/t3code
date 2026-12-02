@@ -1705,6 +1705,75 @@ effectIt.effect("holds a Codex run when paused during provider setup", () =>
 );
 
 effectIt.effect(
+  "restores the same Codex hold when pause lands during the submission marker commit",
+  () =>
+    Effect.gen(function* () {
+      let paused = true;
+      const harness = makeLocalCommandHarness({
+        text: "Send once after resume.",
+        nativeTurn: true,
+        codexPaused: () => paused,
+      });
+      yield* harness.start;
+      const run = harness.projection().runs[0]!;
+      const token = run.codexUsageHold!.token;
+      const replay = { threadId: run.threadId, runId: run.id, codexHoldToken: token };
+      const start = ProviderTurnStart.ProviderTurnStartServiceV2.use((service) =>
+        service.start(replay),
+      ).pipe(Effect.provide(harness.layer));
+      const marker = yield* Deferred.make<void>();
+      const releaseMarker = yield* Deferred.make<void>();
+      const write = harness.writeIfRunCurrent.getMockImplementation()!;
+      let gated = false;
+      harness.writeIfRunCurrent.mockImplementation((input) => {
+        if (
+          gated ||
+          !input.events.some(
+            (event) =>
+              event.type === "run.updated" && event.payload.codexSubmissionAttemptId !== undefined,
+          )
+        )
+          return write(input);
+        gated = true;
+        return Deferred.succeed(marker, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseMarker)),
+          Effect.andThen(write(input)),
+        );
+      });
+      const launch = harness.startRootRun.getMockImplementation()!;
+      harness.startRootRun.mockImplementationOnce((input) =>
+        launch(input).pipe(
+          Effect.catch((cause) =>
+            harness.projection().runs[0]?.codexUsageHold?.reason === "paused"
+              ? Effect.void
+              : Effect.fail(cause),
+          ),
+        ),
+      );
+
+      paused = false;
+      const starting = yield* start.pipe(Effect.forkChild);
+      yield* Deferred.await(marker);
+      paused = true;
+      yield* Deferred.succeed(releaseMarker, undefined);
+      const deferred = yield* Fiber.join(starting);
+      expect(deferred).toMatchObject({ availableAt: expect.anything() });
+      expect(harness.projection().runs[0]).toMatchObject({
+        status: "starting",
+        codexUsageHold: { token, reason: "paused" },
+      });
+      expect(harness.projection().runs[0]?.codexSubmissionAttemptId).toBeUndefined();
+      expect(harness.writeIfRunCurrent.mock.calls.at(-1)?.[0].effects).toEqual([]);
+      expect(harness.startTurn).not.toHaveBeenCalled();
+      yield* start;
+      expect(harness.startTurn).not.toHaveBeenCalled();
+      paused = false;
+      yield* start;
+      expect(harness.startTurn).toHaveBeenCalledTimes(1);
+    }),
+);
+
+effectIt.effect(
   "reclaims an admitted Codex start after process loss during prompt preparation",
   () =>
     Effect.gen(function* () {

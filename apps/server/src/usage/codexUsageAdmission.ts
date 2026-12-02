@@ -5,6 +5,8 @@ const HOUR_MS = 60 * 60_000;
 const RECHECK_MS = 15 * 60_000;
 export const CODEX_PAUSED_DETAIL = "Codex is paused.";
 export const CODEX_PLAN_QUOTA_DETAIL = "Codex plan usage limit reached.";
+export const CODEX_ROUTING_UNAVAILABLE_DETAIL =
+  "Could not verify Codex routing for plan-only text generation.";
 
 export function usesCodexPlanQuota(input: {
   readonly funding?: CodexFunding | undefined;

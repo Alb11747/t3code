@@ -102,7 +102,7 @@ const CodexCyberAccessConfig = Schema.Struct({
 const decodeCodexCyberAccessConfig = Schema.decodeUnknownOption(CodexCyberAccessConfig);
 
 // Null is Codex's auth-dependent OpenAI default; undefined is a route that cannot be read.
-function codexRouteBaseUrl(config: unknown): string | null | undefined {
+export function codexRouteBaseUrl(config: unknown): string | null | undefined {
   const decoded = decodeCodexRoutingConfig(config);
   if (Option.isNone(decoded)) return undefined;
   const routing = decoded.value;

@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -24,7 +25,11 @@ import {
   codexMcpListLaunchArgs,
   resolveCodexLaunchArgs,
 } from "../provider/codexLaunchArgs.ts";
-import { codexAppServerEnvironment, codexPlanOnlyConfig } from "../provider/CodexProvider.ts";
+import {
+  codexAppServerEnvironment,
+  codexPlanOnlyConfig,
+  codexRouteBaseUrl,
+} from "../provider/CodexProvider.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import {
   normalizeCliError,
@@ -38,7 +43,10 @@ import {
 import { getCodexServiceTierOptionValue } from "../codexModelOptions.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ServerSettings from "../serverSettings.ts";
-import { CODEX_PAUSED_DETAIL } from "../usage/codexUsageAdmission.ts";
+import {
+  CODEX_PAUSED_DETAIL,
+  CODEX_ROUTING_UNAVAILABLE_DETAIL,
+} from "../usage/codexUsageAdmission.ts";
 
 const CODEX_TIMEOUT_MS = 180_000;
 const CODEX_MCP_LIST_TIMEOUT_MS = 10_000;
@@ -103,7 +111,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     import("@t3tools/contracts").ProviderSetupError,
     Scope.Scope
   >,
-  readRoutingConfig?: (cwd: string) => Effect.Effect<Readonly<Record<string, unknown>> | undefined>,
+  readRoutingConfig?: (cwd: string) => Effect.Effect<Readonly<Record<string, unknown>>, unknown>,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -286,7 +294,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           : new TextGenerationError({ operation, detail: cause.message }),
       ),
     );
-    const planOnly = yield* checkAdmission;
+    yield* checkAdmission;
     const imagePaths = yield* materializeImageAttachments(attachments);
     const schemaJson = yield* encodeJsonForOperation(
       operation,
@@ -356,68 +364,99 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       });
       const mcpServersOff = codexMcpServersOff(enabledMcpServers);
       const execLaunchArgs = codexExecLaunchArgs(launchArgs);
-      const routing =
-        planOnly && readRoutingConfig !== undefined ? yield* readRoutingConfig(cwd) : undefined;
-      const planConfig = routing === undefined ? undefined : codexPlanOnlyConfig(routing);
       const tomlInline = (value: unknown): string =>
         typeof value === "object" && value !== null
           ? `{${Object.entries(value)
               .map(([key, entry]) => `${JSON.stringify(key)}=${tomlInline(entry)}`)
               .join(",")}}`
           : JSON.stringify(value);
-      const planArgs = Object.entries(planConfig ?? {}).flatMap(([key, value]) =>
-        value === undefined ? [] : ["--config", `${key}=${tomlInline(value)}`],
+      const readPlanArgs = yield* Effect.cached(
+        readRoutingConfig === undefined
+          ? Effect.succeed([])
+          : readRoutingConfig(cwd).pipe(
+              Effect.flatMap((routing) => {
+                if (codexRouteBaseUrl(routing) === undefined)
+                  return Effect.fail(new Error("Codex did not report the selected route."));
+                return Effect.succeed(
+                  Object.entries(codexPlanOnlyConfig(routing) ?? {}).flatMap(([key, value]) =>
+                    value === undefined ? [] : ["--config", `${key}=${tomlInline(value)}`],
+                  ),
+                );
+              }),
+              Effect.mapError(
+                (cause) =>
+                  new TextGenerationError({
+                    operation,
+                    detail: CODEX_ROUTING_UNAVAILABLE_DETAIL,
+                    cause,
+                  }),
+              ),
+            ),
       );
       // A launch-arg mcp_servers={...} table replaces ours and can re-enable dotted names.
       const launchArgsSetMcpTable = execLaunchArgs.some((arg) => /\bmcp_servers\s*=/.test(arg));
-      const spawnCommand = yield* resolveSpawnCommand(
-        binary,
-        [
-          "exec",
-          // Before launch args: a later table would replace servers their -c flags define.
-          ...(mcpServersOff ? ["--config", mcpServersOff] : []),
-          ...execLaunchArgs,
-          ...planArgs,
-          // A user's MCP server could act on the text-generation prompt.
-          ...CODEX_NO_PLUGIN_ARGS,
-          ...(mcpServersOff && launchArgsSetMcpTable ? ["--config", mcpServersOff] : []),
-          // After launch args, so a launch arg's enabled=true cannot turn a server back on.
-          ...codexMcpServerOffFlags(enabledMcpServers),
-          "--ephemeral",
-          ...codexThreadSourceArgs(snapshot, operation),
-          "--skip-git-repo-check",
-          "-s",
-          "read-only",
-          "--model",
-          model,
-          "--config",
-          `model_reasoning_effort="${reasoningEffort}"`,
-          // Current Codex gives hooks precedence over the historical codex_hooks alias.
-          "--config",
-          "features.codex_hooks=false",
-          "--config",
-          "features.hooks=false",
-          ...(serviceTier ? ["--config", `service_tier="${serviceTier}"`] : []),
-          "--output-schema",
-          schemaPath,
-          "--output-last-message",
-          outputPath,
-          ...imagePaths.flatMap((imagePath) => ["--image", imagePath]),
-          "-",
-        ],
-        { env: effectiveEnvironment },
-      );
-      const command = ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-        env,
-        cwd,
-        shell: spawnCommand.shell,
-        stdin: {
-          stream: Stream.encodeText(Stream.make(prompt)),
-        },
-        forceKillAfter: "1 second",
+      const prepareCommand = Effect.fnUntraced(function* (planArgs: ReadonlyArray<string>) {
+        const spawnCommand = yield* resolveSpawnCommand(
+          binary,
+          [
+            "exec",
+            // Before launch args: a later table would replace servers their -c flags define.
+            ...(mcpServersOff ? ["--config", mcpServersOff] : []),
+            ...execLaunchArgs,
+            ...planArgs,
+            // A user's MCP server could act on the text-generation prompt.
+            ...CODEX_NO_PLUGIN_ARGS,
+            ...(mcpServersOff && launchArgsSetMcpTable ? ["--config", mcpServersOff] : []),
+            // After launch args, so a launch arg's enabled=true cannot turn a server back on.
+            ...codexMcpServerOffFlags(enabledMcpServers),
+            "--ephemeral",
+            ...codexThreadSourceArgs(snapshot, operation),
+            "--skip-git-repo-check",
+            "-s",
+            "read-only",
+            "--model",
+            model,
+            "--config",
+            `model_reasoning_effort="${reasoningEffort}"`,
+            // Current Codex gives hooks precedence over the historical codex_hooks alias.
+            "--config",
+            "features.codex_hooks=false",
+            "--config",
+            "features.hooks=false",
+            ...(serviceTier ? ["--config", `service_tier="${serviceTier}"`] : []),
+            "--output-schema",
+            schemaPath,
+            "--output-last-message",
+            outputPath,
+            ...imagePaths.flatMap((imagePath) => ["--image", imagePath]),
+            "-",
+          ],
+          { env: effectiveEnvironment },
+        );
+        return ChildProcess.make(spawnCommand.command, spawnCommand.args, {
+          env,
+          cwd,
+          shell: spawnCommand.shell,
+          stdin: {
+            stream: Stream.encodeText(Stream.make(prompt)),
+          },
+          forceKillAfter: "1 second",
+        });
       });
-
-      yield* checkAdmission;
+      let planOnly = yield* checkAdmission;
+      let command;
+      while (true) {
+        const planArgs = planOnly ? yield* Effect.result(readPlanArgs) : Result.succeed([]);
+        if (Result.isFailure(planArgs)) {
+          planOnly = yield* checkAdmission;
+          if (planOnly) return yield* planArgs.failure;
+          continue;
+        }
+        command = yield* prepareCommand(planArgs.success);
+        const finalPlanOnly = yield* checkAdmission;
+        if (finalPlanOnly === planOnly) break;
+        planOnly = finalPlanOnly;
+      }
       const child = yield* commandSpawner
         .spawn(command)
         .pipe(

@@ -3097,18 +3097,25 @@ export const layer: Layer.Layer<
         function* () {
           const paused = (yield* settings.getSettings).codexPaused;
           if (!paused && run.codexUsageHold == null) return;
-          const current = yield* projectionStore.getRun(threadId, runId);
-          if (current?.status !== "running" || current.activeAttemptId !== attempt.id) {
-            return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+          const lostTurn = () =>
+            new ProviderAdapter.ProviderAdapterProtocolError({
               driver: "codex",
               detail: "This Codex run no longer owns the turn.",
             });
-          }
-          const id = yield* idAllocator.allocate.event({ threadId });
-          const heldAt = yield* DateTime.now;
-          if (!paused) {
-            if (current.codexSubmissionAttemptId === attempt.id && current.codexUsageHold == null)
-              return;
+          const loadRunning = projectionStore
+            .getRun(threadId, runId)
+            .pipe(
+              Effect.flatMap((current) =>
+                current?.status === "running" && current.activeAttemptId === attempt.id
+                  ? Effect.succeed(current)
+                  : Effect.fail(lostTurn()),
+              ),
+            );
+          const current = yield* loadRunning;
+          if (
+            !paused &&
+            (current.codexSubmissionAttemptId !== attempt.id || current.codexUsageHold != null)
+          ) {
             // From this point a lost reply is ambiguous. Recovery may replay only a start that still owns its hold.
             const submitted = yield* eventSink.writeIfRunCurrent({
               threadId,
@@ -3118,11 +3125,11 @@ export const layer: Layer.Layer<
               expectedCodexHoldToken: run.codexUsageHold!.token,
               events: [
                 {
-                  id,
+                  id: yield* idAllocator.allocate.event({ threadId }),
                   type: "run.updated",
                   threadId,
                   runId,
-                  occurredAt: heldAt,
+                  occurredAt: yield* DateTime.now,
                   payload: {
                     ...current,
                     codexUsageHold: null,
@@ -3131,12 +3138,13 @@ export const layer: Layer.Layer<
                 },
               ],
             });
-            if (submitted.committed) return;
-            return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-              driver: "codex",
-              detail: "This Codex run no longer owns the turn.",
-            });
+            if (!submitted.committed) return yield* lostTurn();
           }
+          // The marker write may have yielded to a pause. Read again before handing off to the RPC.
+          if (!paused && !(yield* settings.getSettings).codexPaused) return;
+          const { codexSubmissionAttemptId: _submission, ...parkedRun } = yield* loadRunning;
+          const id = yield* idAllocator.allocate.event({ threadId });
+          const heldAt = yield* DateTime.now;
           const token = run.codexUsageHold?.token ?? id;
           const nextCheckAt = "9999-12-31T00:00:00.000Z";
           const hold = { token, reason: "paused" as const, resetAt: null };
@@ -3154,7 +3162,7 @@ export const layer: Layer.Layer<
                 runId,
                 occurredAt: heldAt,
                 payload: {
-                  ...current,
+                  ...parkedRun,
                   status: "starting",
                   startedAt: run.startedAt,
                   codexUsageHold: hold,

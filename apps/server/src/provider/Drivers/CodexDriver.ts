@@ -351,11 +351,6 @@ export const CodexDriver: ProviderDriver<
           .pipe(
             Effect.map(({ config }) => config),
             Effect.timeout("3 seconds"),
-            Effect.catch((cause) =>
-              Effect.logWarning("Could not read Codex text generation routing config", {
-                cause,
-              }).pipe(Effect.as(undefined)),
-            ),
           ),
     );
     const probeSkills = yield* makeCodexSkillsProbe(codexHelper).pipe(

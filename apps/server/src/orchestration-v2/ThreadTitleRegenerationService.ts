@@ -23,7 +23,11 @@ import * as Schema from "effect/Schema";
 
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
-import { CODEX_PAUSED_DETAIL, CODEX_PLAN_QUOTA_DETAIL } from "../usage/codexUsageAdmission.ts";
+import {
+  CODEX_PAUSED_DETAIL,
+  CODEX_PLAN_QUOTA_DETAIL,
+  CODEX_ROUTING_UNAVAILABLE_DETAIL,
+} from "../usage/codexUsageAdmission.ts";
 import type { OrchestratorV2Error } from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import { forkInheritedRunOrdinals, ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
@@ -246,7 +250,9 @@ const make = Effect.gen(function* () {
       Effect.catchIf(
         (error) =>
           isTextGenerationError(error) &&
-          (error.detail === CODEX_PAUSED_DETAIL || error.detail === CODEX_PLAN_QUOTA_DETAIL),
+          (error.detail === CODEX_PAUSED_DETAIL ||
+            error.detail === CODEX_PLAN_QUOTA_DETAIL ||
+            error.detail === CODEX_ROUTING_UNAVAILABLE_DETAIL),
         () => Effect.succeed({ status: "unchanged" as const }),
       ),
       Effect.retry({

@@ -47,6 +47,7 @@ const layerCodexTextGenerationTest = ServerConfig.ServerConfig.layerTest(process
 
 interface FakeCodexInput {
   output: string;
+  recordExecPath?: string;
   lifecycle?: { port: number; command: "exec" | "mcp list" };
   exitCode?: number;
   stderr?: string;
@@ -82,6 +83,7 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
     requireOriginator: input.requireOriginator ?? null,
     stderr: input.stderr ?? null,
     output: input.output,
+    recordExecPath: input.recordExecPath ?? null,
     exitCode: input.exitCode ?? 0,
   });
   return Effect.gen(function* () {
@@ -108,6 +110,7 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         "  process.stdout.write(JSON.stringify(check.mcpServers));",
         "  process.exit(0);",
         "}",
+        'if (check.recordExecPath !== null) NodeFS.appendFileSync(check.recordExecPath, "exec\\n");',
         'const originalArgs = ` ${args.join(" ")} `;',
         "let outputPath = null;",
         "let seenImage = false;",
@@ -215,6 +218,7 @@ function withFakeCodexEnv<A, E, R>(
     managedRuntime?: boolean;
     cliVersion?: string | null;
     routingConfig?: Readonly<Record<string, unknown>>;
+    readRoutingConfig?: Effect.Effect<Readonly<Record<string, unknown>>, unknown>;
   },
   effectFn: (textGeneration: TextGeneration.TextGeneration["Service"]) => Effect.Effect<A, E, R>,
 ) {
@@ -227,6 +231,9 @@ function withFakeCodexEnv<A, E, R>(
       launchArgs: input.launchArgs,
       customModels: input.customModels,
     });
+    const routing =
+      input.readRoutingConfig ??
+      (input.routingConfig === undefined ? undefined : Effect.succeed(input.routingConfig));
     const textGeneration = yield* makeCodexTextGeneration(
       config,
       input.environment === undefined ? undefined : { ...process.env, ...input.environment },
@@ -247,13 +254,63 @@ function withFakeCodexEnv<A, E, R>(
             revision: "test",
           })
         : undefined,
-      input.routingConfig === undefined ? undefined : () => Effect.succeed(input.routingConfig),
+      routing === undefined ? undefined : () => routing,
     );
     return yield* effectFn(textGeneration);
   }).pipe(Effect.scoped);
 }
 
 it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
+  it.effect("spawns no codex exec when a plan-only routing read fails", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const recordExecPath = path.join(yield* fs.makeTempDirectoryScoped(), "exec.log");
+      const failure = yield* withFakeCodexEnv(
+        {
+          output: JSON.stringify({ title: "Wrongly launched" }),
+          recordExecPath,
+          readRoutingConfig: Effect.fail(new Error("config/read timed out")),
+        },
+        (service) =>
+          service
+            .generateThreadTitle({
+              cwd: process.cwd(),
+              message: "Review the patch.",
+              modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+            })
+            .pipe(Effect.flip),
+      );
+      expect(failure.detail).toContain("Could not verify Codex routing");
+      expect(yield* fs.exists(recordExecPath)).toBe(false);
+    }).pipe(Effect.provide(ServerSettings.layerTest({ codexPlanUsageOnly: true }))),
+  );
+  it.effect("builds codex exec from funding after a slow routing read", () =>
+    Effect.gen(function* () {
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const title = yield* withFakeCodexEnv(
+        {
+          output: JSON.stringify({ title: "Funding refreshed" }),
+          forbidArg: 'model_providers.hub.http_headers.X-T3-Plan-Only="1"',
+          readRoutingConfig: settings
+            .updateSettings({ codexPlanUsageOnly: false })
+            .pipe(
+              Effect.as({
+                model_provider: "hub",
+                model_providers: { hub: { base_url: "https://hub.test/v1" } },
+              }),
+            ),
+        },
+        (service) =>
+          service.generateThreadTitle({
+            cwd: process.cwd(),
+            message: "Review the patch.",
+            modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+          }),
+      );
+      expect(title.title).toEqual("Funding refreshed");
+    }).pipe(Effect.provide(ServerSettings.layerTest({ codexPlanUsageOnly: true }))),
+  );
   it.effect.each([
     {
       routingConfig: {
