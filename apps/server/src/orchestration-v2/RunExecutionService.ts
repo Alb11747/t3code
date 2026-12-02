@@ -675,6 +675,7 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly relatedProviderThreadIds?: ReadonlyArray<ProviderThreadId>;
   readonly shouldStartProviderTurn?: () => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly recheckCodexUsage?: ProviderAdapter.ProviderAdapterV2TurnInput["recheckCodexUsage"];
+  readonly isCodexSubmissionHeld?: () => boolean;
   readonly beforeCodexSubmission?: ProviderAdapter.ProviderAdapterV2TurnInput["beforeCodexSubmission"];
   readonly prepareProviderInput?: () => Effect.Effect<
     | boolean
@@ -2502,14 +2503,8 @@ export const layer: Layer.Layer<
             ),
           ),
           Effect.catchCauseIf(
-            () => input.beforeCodexSubmission !== undefined,
-            (cause) =>
-              (input.shouldStartProviderTurn?.() ?? Effect.succeed(true)).pipe(
-                Effect.orElseSucceed(() => true),
-                Effect.flatMap((current) =>
-                  current ? Effect.failCause(cause) : Fiber.interrupt(providerEventFiber),
-                ),
-              ),
+            () => input.isCodexSubmissionHeld?.() === true,
+            () => Fiber.interrupt(providerEventFiber),
           ),
           Effect.catchCause((cause) =>
             Effect.logError("orchestration V2 provider turn start failed", {

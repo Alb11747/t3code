@@ -3092,6 +3092,7 @@ export const layer: Layer.Layer<
                     );
               return shortest === null ? gap : Math.min(shortest, gap);
             }, null);
+      let submissionHeld = false;
       let submissionDelay: CodexAdmissionDelay | undefined;
       const beforeCodexSubmission = Effect.fnUntraced(
         function* () {
@@ -3199,7 +3200,8 @@ export const layer: Layer.Layer<
                   ]
                 : [],
           });
-          if (committed.committed && run.codexUsageHold != null) {
+          submissionHeld = committed.committed;
+          if (submissionHeld && run.codexUsageHold != null) {
             submissionDelay = {
               availableAt: DateTime.makeUnsafe(nextCheckAt),
               codexWakeRevision,
@@ -3257,7 +3259,9 @@ export const layer: Layer.Layer<
         ...(warmOnlyCompaction ? { idleCompaction: true } : {}),
         ...(dropMismatchedThinking ? { dropMismatchedThinking } : {}),
         shouldStartProviderTurn: runControls.shouldStartProviderTurn,
-        ...(deliverySession.driver === "codex" ? { beforeCodexSubmission } : {}),
+        ...(deliverySession.driver === "codex"
+          ? { beforeCodexSubmission, isCodexSubmissionHeld: () => submissionHeld }
+          : {}),
         ...(deliverySession.driver === "codex"
           ? {
               recheckCodexUsage: Effect.fnUntraced(
