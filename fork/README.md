@@ -156,6 +156,7 @@ authorized scope without waiting for another approval. A good plan covers:
    app.t3.codes, desktop (Electron opens other-origin links in the system
    browser), mobile, remote connections, and permissions. Mark each as
    supported, out of scope, or untested.
+   Prioritize Codex, Claude, and Antigravity. A feature can ship for a subset of providers. Keep upstream behavior where a fork feature causes problems for another provider, so that provider stays usable.
 4. **Conflict footprint.** Name the upstream files you'll touch, plus a size
    estimate. Prefer new files and narrow hooks. Search upstream issues and PRs
    for the same feature; an upstream version can later replace the patch.
@@ -172,8 +173,7 @@ authorized scope without waiting for another approval. A good plan covers:
 
 It's best to build on a branch from the fork's `main` on GitHub (`git fetch
 origin` first; local `main` may be stale), in a separate worktree. If a helper
-agent investigates or implements, the agent that owns the plan should review
-the diff and rerun the tests itself before committing.
+agent investigates or implements, the agent that owns the plan should review the diff and account for the test results before committing. See _Adding a change_ for who runs the checks.
 
 Before pushing task changes to the fork (`main`, fix branches, and babysitting
 follow-ups; upstream-sync automation is exempt), it's best to have Sol
@@ -277,7 +277,7 @@ Authorized fork work (features, bug fixes, and workflow fixes) includes pushing 
    (`cd apps/web && vp test run <files>`): `--config apps/web/vite.config.ts`
    from the repository root still resolves the config's relative paths
    against the root, so setup files go missing or no tests are found.
-   When disk space or CPU is tight, run the needed tests together once on one computer. Reuse one worktree and dependency install, and avoid parallel installs or repeated full checks.
+   Agents run their own focused tests when the computer has spare capacity. When capacity is tight, skip those tests and report them so the coordinator can run them together at milestones.
    Finish review before pushing to `main`. Write a Markdown validation report
    outside the checkout with the commands and results, regression/client
    evidence, and limitations. Explain any baseline failure with a comparison
@@ -898,6 +898,7 @@ fallback (resolver claims and `check-sync-request.sh` rely on the open issue) un
 ## Releases and updates
 
 - Start no release build or local install while other fork work is still in progress or queued (open fixes, reviews, pending merges). Wait and make one combined build that carries all of it, so installs restart T3 once instead of once per change. Why: each build costs CPU and job budget, and each install restarts T3 and interrupts running agents.
+- Account for every interrupted agent after a restart or crash. Restart its turn, alert its parent, or show its thread in the sidebar with an error so someone can recover the work.
 - A version is the upstream nightly the fork is built on plus a fork suffix.
   `0.0.46-nightly.20261014.3132.fork` is upstream
   `v0.0.46-nightly.20261014.3132` merged into the fork with nothing new; `.fork.1`,
