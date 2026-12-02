@@ -17,6 +17,7 @@ import {
   type ThreadReportTo,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { notificationTurnItem } from "@t3tools/provider-core/server/notification";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -362,16 +363,20 @@ it.effect("abandons a promoted report steer on restart without resending it", ()
           threadId: ownerId,
           runId: run.id,
           occurredAt: now,
-          payload: {
-            ...primary,
-            id: itemId,
-            providerTurnId,
-            messageId: report!.id,
-            text: report!.text,
-            inputIntent: "promoted_queued_to_steer",
-            status: "pending",
-            completedAt: null,
-          },
+          payload: notificationTurnItem(
+            {
+              ...primary,
+              id: itemId,
+              providerTurnId,
+              messageId: report!.id,
+              text: report!.text,
+              inputIntent: "promoted_queued_to_steer",
+              status: "completed",
+              completedAt: now,
+            },
+            report!,
+            [],
+          ),
         },
       ],
       effects: [
@@ -399,9 +404,8 @@ it.effect("abandons a promoted report steer on restart without resending it", ()
     expect(turnItems.filter((item) => item.title === "Report delivery issue")).toHaveLength(1);
     expect(Option.getOrThrow(yield* outbox.get(effectId)).status).toBe("cancelled");
     expect(
-      (yield* engine.getThreadProjection(ownerId)).turnItems.find((item) => item.id === itemId)
-        ?.status,
-    ).toBe("cancelled");
+      (yield* engine.getThreadProjection(ownerId)).turnItems.find((item) => item.id === itemId),
+    ).toMatchObject({ type: "notification", status: "completed" });
     expect(yield* ownerNotices).toHaveLength(1);
   }).pipe(Effect.provide(layerTest)),
 );

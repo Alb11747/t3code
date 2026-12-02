@@ -21,9 +21,27 @@ export const makeClaudeBoundaryReceiptRecovery = Effect.gen(function* () {
           runStatuses: ["queued"],
         });
         if (queued.thread.archivedAt !== null || queued.thread.deletedAt !== null) return;
-        for (const run of queued.runs) {
+        const offered = queued.runs.filter(
+          (run) => run.status === "queued" && run.boundaryOffer !== undefined,
+        );
+        const messages = yield* projections.getMessagesById(
+          threadId,
+          offered.map((run) => run.userMessageId),
+        );
+        for (const run of offered) {
           const offer = run.boundaryOffer;
           if (run.status !== "queued" || offer === undefined) continue;
+          if (messages.get(run.userMessageId)?.notification?.source.kind === "reporting_thread") {
+            yield* threads.dispatch({
+              type: "queued-message.promote-to-steer",
+              commandId: CommandId.make(`tool-boundary-abandon:${offer.id}`),
+              threadId,
+              queuedRunId: run.id,
+              targetRunId: offer.targetRunId,
+              boundaryOffer: { id: offer.id, step: "abandon" },
+            });
+            continue;
+          }
           yield* positions.reserveBoundary({
             threadId,
             turnItemId: ids.derive.userTurnItem({ messageId: run.userMessageId }),

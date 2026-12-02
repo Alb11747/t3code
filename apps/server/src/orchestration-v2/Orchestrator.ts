@@ -13994,7 +13994,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   > {
     const boundary = command.boundaryOffer;
     const boundaryRuns =
-      boundary?.step === "offer" || boundary?.step === "withdraw"
+      boundary?.step === "offer" || boundary?.step === "withdraw" || boundary?.step === "abandon"
         ? (yield* loadProjectionForCommand(command, ["runs"], {
             runIds: [command.queuedRunId, command.targetRunId],
           })).runs
@@ -14049,9 +14049,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Offer ids are never reused, so a receipt for an offer that was cancelled or sent again is
     // stale: it changes nothing and cannot resurrect the message.
     if (
-      (command.boundaryOffer?.step === "receipt" || command.boundaryOffer?.step === "withdraw") &&
+      (boundary?.step === "receipt" ||
+        boundary?.step === "withdraw" ||
+        boundary?.step === "abandon") &&
       (storedQueuedRun?.status !== "queued" ||
-        storedQueuedRun.boundaryOffer?.id !== command.boundaryOffer.id ||
+        storedQueuedRun.boundaryOffer?.id !== boundary.id ||
         storedQueuedRun.boundaryOffer.targetRunId !== command.targetRunId)
     ) {
       // This dispatch path requires an event even for an idempotent stale receipt.
@@ -14194,6 +14196,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
+    if (boundary?.step === "abandon") {
+      const source = queuedMessage.notification?.source;
+      if (source?.kind !== "reporting_thread") {
+        return yield* new OrchestratorCommandRejectedError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Only an automatic report offer can be abandoned.",
+        });
+      }
+      const { boundaryOffer: _offer, ...run } = queuedRun;
+      yield* emitQueuedRunCancellation({ command, events, projection, run, now });
+      const issue = yield* reportToDeliveryFailureEvent(projectionStore, {
+        reporterId: source.childThreadId,
+        ownerId: command.threadId,
+        messageId: queuedMessage.id,
+        reason: "The report may not have been delivered. Resend it if needed.",
+      }).pipe(mapDispatchError(command));
+      if (issue !== undefined) yield* Ref.update(events, (all) => [...all, issue]);
+      return;
+    }
     if (command.boundaryOffer?.step === "withdraw") {
       const { boundaryOffer: _boundaryOffer, ...unoffered } = queuedRun;
       yield* emitEvent({

@@ -3920,7 +3920,7 @@ export const OrchestrationV2Command = Schema.Union([
         }),
         Schema.Struct({
           id: TrimmedNonEmptyString,
-          step: Schema.Literals(["receipt", "withdraw"]),
+          step: Schema.Literals(["receipt", "withdraw", "abandon"]),
         }),
       ]),
     ),

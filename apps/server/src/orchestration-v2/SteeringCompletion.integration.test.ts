@@ -1,4 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
   type ChatAttachment,
   type ModelSelection,
@@ -47,6 +48,10 @@ import * as Tracer from "effect/Tracer";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { makeClaudeBoundaryReceiptRecovery } from "./ClaudeBoundaryReceipts.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as ProjectionStore from "./ProjectionStore.ts";
+import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import { groupAgentReportOffers } from "./AgentMessageBatch.ts";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EffectWorker from "./EffectWorker.ts";
@@ -868,6 +873,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
   });
   return {
     cwd,
+    databaseLayer,
     events,
     started,
     steered,
@@ -4248,6 +4254,84 @@ const claimAtToolBoundary = (threadId: ThreadId, runId: RunId) =>
   offerAtToolBoundary(threadId, runId).pipe(
     Effect.map((offers) => offers.map((offer) => offer.text)),
   );
+
+it.effect("abandons an open Claude report offer on startup without a delivery receipt", () =>
+  Effect.gen(function* () {
+    const { databaseLayer, started, steered, layer, startFirstTurn } =
+      yield* nextTurnSelectionHarness("report-offer-recovery", {
+        providerDriver: ProviderDriverKind.make("claudeAgent"),
+        activeSteeringInterruptsTools: true,
+        settingsLayer: claudeSteerSettings("toolBoundary"),
+      });
+    const recoveryLayer = Layer.mergeAll(
+      ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+      TurnItemPositionStore.layer,
+      IdAllocator.layer,
+    ).pipe(Layer.provide(databaseLayer));
+    yield* Effect.gen(function* () {
+      const engine = yield* Orchestrator.OrchestratorV2;
+      const ownerId = yield* startFirstTurn;
+      const reporterId = ThreadId.make("thread:boundary-reporter");
+      const messageId = MessageId.make("message:report-to:boundary-recovery");
+      yield* engine.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-boundary-reporter"),
+        threadId: reporterId,
+        projectId: (yield* engine.getThreadProjection(ownerId)).thread.projectId,
+        title: "Reporter",
+        modelSelection: started[0]!.modelSelection,
+        runtimeMode: "auto",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        reportTo: { threadId: ownerId },
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* engine.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("send-boundary-report"),
+        threadId: ownerId,
+        messageId,
+        text: "The report is ready.",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+        notification: {
+          source: { kind: "reporting_thread", childThreadId: reporterId },
+          outcome: "completed",
+          summary: "Report ready",
+        },
+      });
+      const offers = yield* offerAtToolBoundary(ownerId, started[0]!.runId);
+      assert.lengthOf(offers, 1);
+      const before = yield* engine.getThreadProjection(ownerId);
+      const queued = before.runs.find((run) => run.userMessageId === messageId)!;
+      assert.equal(queued.boundaryOffer?.id, offers[0]!.id);
+      const recover = yield* makeClaudeBoundaryReceiptRecovery;
+      yield* recover;
+      yield* recover;
+      const owner = yield* engine.getThreadProjection(ownerId);
+      const abandoned = owner.runs.find((run) => run.id === queued.id)!;
+      assert.equal(abandoned.status, "cancelled");
+      assert.isUndefined(abandoned.boundaryOffer);
+      assert.isFalse(
+        owner.turnItems.some(
+          (item) =>
+            item.id === IdAllocator.derive.userTurnItem({ messageId }) &&
+            item.runId === started[0]!.runId,
+        ),
+      );
+      assert.deepEqual(steered, []);
+      const reporter = yield* engine.getThreadProjection(reporterId);
+      assert.lengthOf(
+        reporter.turnItems.filter((item) => item.title === "Report delivery issue"),
+        1,
+      );
+    }).pipe(Effect.provide(recoveryLayer), Effect.provide(layer));
+  }),
+);
 
 /** Claude saved the offers in its session history. */
 const receiveAtToolBoundary = Effect.fn("receiveAtToolBoundary")(function* (
