@@ -467,6 +467,28 @@ const WORKFLOW_MEMBER_TRANSCRIPT_FLUSH_MS = 500;
 const BACKGROUND_MOVE_TIMEOUT_MS = 5_000;
 // How long a Stop waits for the CLI to exit before the user is offered Force stop.
 const CLAUDE_STOP_CONFIRM_TIMEOUT_MS = 10_000;
+// Claude Code ends the whole session (`[session_crash] error_name=AbortError`) when a callback
+// hook outlives its timeout, so T3's hooks give up with room to spare on a stalled server.
+const CLAUDE_HOOK_TIMEOUT_SECONDS = 120;
+const CLAUDE_HOOK_BUDGET = Duration.seconds(90);
+
+/** Returns `{}` once the budget runs out; the abandoned hook's finalizers withdraw input Claude has not taken. */
+const withinClaudeHookBudget =
+  (nativeThreadId: string, hookEvent: string) =>
+  <A, E, R>(hook: Effect.Effect<A, E, R>) =>
+    Effect.gen(function* () {
+      const fiber = yield* Effect.forkDetach(hook);
+      const result = yield* Fiber.join(fiber).pipe(Effect.timeoutOption(CLAUDE_HOOK_BUDGET));
+      if (Option.isSome(result)) return result.value;
+      // Claude must not wait for the withdrawals, which can be as slow as the stalled claim.
+      yield* Effect.forkDetach(Fiber.interrupt(fiber));
+      yield* Effect.logWarning("orchestration-v2.claude-hook-budget-exceeded", {
+        nativeThreadId,
+        hookEvent,
+        budget: Duration.format(CLAUDE_HOOK_BUDGET),
+      });
+      return {};
+    });
 // Matches the stderr tail the SDK keeps for a CLI it spawns itself.
 const CLAUDE_STDERR_TAIL_LENGTH = 2_048;
 // The process group is killed on exit, so its stderr closes promptly.
@@ -15928,8 +15950,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const boundaryLock = yield* Semaphore.make(1);
           const hookLock = yield* Semaphore.make(1);
           let ownedQuery: ClaudeLiveQueryContext | undefined;
+          const runHook = <A, E>(hook: Effect.Effect<A, E>) =>
+            runPromise(withinClaudeHookBudget(nativeThreadId, "PostToolBatch")(hook));
           const postToolBatch: HookCallback = (hookInput, _toolUseId, { signal }) =>
-            runPromise(
+            runHook(
               hookLock.withPermits(1)(
                 Effect.scoped(
                   Effect.gen(function* () {
@@ -16277,7 +16301,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
           queryOptions.hooks = {
             ...queryOptions.hooks,
-            PostToolBatch: [{ timeout: 120, hooks: [postToolBatch] }],
+            PostToolBatch: [{ timeout: CLAUDE_HOOK_TIMEOUT_SECONDS, hooks: [postToolBatch] }],
           };
           const resolvedTurnCwd = yield* fileSystem
             .realPath(turnInput.runtimePolicy.cwd ?? ".")

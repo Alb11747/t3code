@@ -1186,6 +1186,138 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
     ),
   );
 
+  // Claude Code ends the session when a hook outlives its timeout, so a stalled boundary must give up first.
+  it.effect.each(["claim", "consumption"] as const)(
+    "returns from a tool-boundary hook whose %s stalls and delivers its input once later",
+    (stall) =>
+      Effect.gen(function* () {
+        const offers: ProviderContinuationRequests.AgentMessageOffer[] = [0, 1].map((index) => ({
+          id: `00000000-0000-4000-8000-${String(index + 1).padStart(12, "0")}`,
+          queuedRunId: RunId.make(`stalled-queued-${index}`),
+          messageId: MessageId.make(`stalled-message-${index}`),
+          text: `UPDATE_${index}`,
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+        }));
+        // The continuation service puts withdrawn offers back in the queue for the next claim.
+        let pending = [...offers];
+        let claims = 0;
+        const claimStarted = Promise.withResolvers<void>();
+        const claimInterrupted = Promise.withResolvers<void>();
+        const withdrawal = Promise.withResolvers<ReadonlyArray<string>>();
+        const handoffs: Array<
+          NonNullable<Parameters<ClaudeAdapterV2.ClaudeAgentSdkQuerySession["offer"]>[2]>
+        > = [];
+        const harness = yield* makeWakeHarnessWithOptions({
+          claimAgentMessages: () =>
+            Effect.gen(function* () {
+              claims += 1;
+              if (claims === 1 && stall === "claim") {
+                claimStarted.resolve();
+                return yield* Effect.never.pipe(
+                  Effect.onInterrupt(() => Effect.sync(() => claimInterrupted.resolve())),
+                );
+              }
+              if (claims === 2 && stall === "consumption") {
+                // The hook lock is free, so the abandoned boundary has stopped accepting; Claude's
+                // next read of its input stream discards what that boundary left unread.
+                assert.isFalse(handoffs[1]!.isCurrent());
+                handoffs[1]!.onDiscarded();
+                assert.deepEqual(yield* Effect.promise(() => withdrawal.promise), [offers[1]!.id]);
+              }
+              const claimed = pending;
+              pending = [];
+              return claimed;
+            }),
+          withdrawAgentMessages: (withdrawn) =>
+            Effect.sync(() => {
+              const ids = new Set(withdrawn.offers.map((offer) => offer.id));
+              pending.push(...offers.filter((offer) => ids.has(offer.id)));
+              withdrawal.resolve([...ids]);
+            }),
+          onHandoff: (handoff) => {
+            handoffs.push(handoff);
+          },
+        });
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("stalled-boundary-attempt"),
+            text: "Work.",
+            attachments: [],
+          }),
+        );
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "system",
+            subtype: "init",
+            capabilities: ["interrupt_cancel_queued_v1"],
+            user_message_uuid: harness.promptUuid(0),
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        const hook = harness.getOpenedOptions()?.hooks?.PostToolBatch?.[0];
+        assert.equal(hook?.timeout, 120);
+        const callback = hook?.hooks[0];
+        assert.isDefined(callback);
+        if (callback === undefined) return;
+        const runHook = Effect.promise(() =>
+          callback(
+            {
+              hook_event_name: "PostToolBatch",
+              session_id: WAKE_NATIVE_SESSION,
+              transcript_path: "/repo/session.jsonl",
+              cwd: "/repo",
+              tool_calls: [],
+            },
+            undefined,
+            { signal: new AbortController().signal },
+          ),
+        ).pipe(Effect.forkChild);
+        const delivered: string[] = [];
+        const consume = (index: number) => {
+          const handoff = handoffs[index]!;
+          assert.isTrue(handoff.isCurrent());
+          handoff.onPulled();
+          handoff.onConsumed();
+          delivered.push(String(harness.offeredMessages[index + 1]?.message.content));
+        };
+
+        const stalled = yield* runHook;
+        if (stall === "claim") yield* Effect.promise(() => claimStarted.promise);
+        else {
+          yield* harness.until(() => handoffs.length === 2);
+          consume(0);
+        }
+        yield* TestClock.adjust("89 seconds");
+        assert.isUndefined(stalled.pollUnsafe());
+        yield* TestClock.adjust("1 second");
+        assert.deepEqual(yield* Fiber.join(stalled), {});
+
+        const firstNew = handoffs.length;
+        const next = yield* runHook;
+        if (stall === "claim") yield* Effect.promise(() => claimInterrupted.promise);
+        const expected = stall === "claim" ? 2 : 1;
+        yield* harness.until(() => handoffs.length === firstNew + expected);
+        for (let index = firstNew; index < handoffs.length; index += 1) consume(index);
+        assert.deepEqual(yield* Fiber.join(next), {});
+        assert.deepEqual([...delivered].sort(), ["UPDATE_0", "UPDATE_1"]);
+        assert.isEmpty(pending);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
   it.effect.each(["interrupted turn", "query exit", "session close"] as const)(
     "settles unreported handed-off input on %s",
     (ending) =>
