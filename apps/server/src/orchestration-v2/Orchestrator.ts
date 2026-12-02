@@ -2586,6 +2586,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? cause.cause
         : cause;
     const backlogExceeded = isCompactionBacklogError(cause);
+    // A refusal before execution must not replace the provider run that owns the queue's hold.
+    const status = backlogExceeded ? "cancelled" : "failed";
     const failure = makeProviderFailure({
       cause: failureCause,
       ...(backlogExceeded ? { message: cause.message } : {}),
@@ -2604,7 +2606,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(rootNode === undefined ? {} : { nodeId: rootNode.id }),
         providerInstanceId: queuedRun.providerInstanceId,
         occurredAt: now,
-        payload: { ...item, status: "failed" as const, completedAt: now, updatedAt: now },
+        payload: { ...item, status, completedAt: now, updatedAt: now },
       })),
       ...(attempt !== undefined && rootNode !== undefined
         ? [
@@ -2615,7 +2617,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               nodeId: rootNode.id,
               providerInstanceId: queuedRun.providerInstanceId,
               occurredAt: now,
-              payload: { ...attempt, status: "failed" as const, completedAt: now },
+              payload: { ...attempt, status, completedAt: now },
             },
           ]
         : []),
@@ -2629,7 +2631,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               nodeId: rootNode.id,
               providerInstanceId: queuedRun.providerInstanceId,
               occurredAt: now,
-              payload: { ...rootNode, status: "failed" as const, completedAt: now },
+              payload: { ...rootNode, status, completedAt: now },
             },
           ]),
       ...(rootNode === undefined || providerThread === undefined
@@ -2672,7 +2674,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(rootNode === undefined ? {} : { nodeId: rootNode.id }),
         providerInstanceId: queuedRun.providerInstanceId,
         occurredAt: now,
-        payload: { ...queuedRun, status: "failed", queuePosition: null, completedAt: now },
+        payload: { ...queuedRun, status, queuePosition: null, completedAt: now },
       },
     ]);
   });
@@ -3080,22 +3082,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         return;
       }
-      if (storedQueuedRun.maxPendingMessages !== undefined) {
-        const problem = yield* readCompactionBacklogError(
-          projectionStore,
-          threadId,
-          storedQueuedRun.maxPendingMessages,
-          storedQueuedRun.userMessageId,
-        );
-        if (problem !== undefined) {
-          yield* failQueuedRunStart(
-            threadId,
-            new OrchestratorCompactionBacklogError({ threadId, message: problem }),
-            storedQueuedRun.id,
-          );
-          return true;
-        }
-      }
       const queuedMessage = projection.messages.find(
         (candidate) => candidate.id === storedQueuedRun.userMessageId,
       );
@@ -3199,6 +3185,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (continuation.value.status === "pending" || continuation.value.status === "running")
         )
           return;
+      }
+      if (storedQueuedRun.maxPendingMessages !== undefined) {
+        const problem = yield* readCompactionBacklogError(
+          projectionStore,
+          threadId,
+          storedQueuedRun.maxPendingMessages,
+          storedQueuedRun.userMessageId,
+        );
+        if (problem !== undefined) {
+          yield* failQueuedRunStart(
+            threadId,
+            new OrchestratorCompactionBacklogError({ threadId, message: problem }),
+            storedQueuedRun.id,
+          );
+          return "compaction-refused" as const;
+        }
       }
       // Move queued ordinals after runs that started while they waited to preserve transcript and checkpoint order.
       // Started runs have prompts; cancelled queued messages do not.
@@ -3971,9 +3973,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // A failed guarded compaction or an unheld buffered wake can leave more work to start.
   const startNextQueuedRun = (...args: Parameters<typeof startNextQueuedRunOnce>) =>
     startNextQueuedRunOnce(...args).pipe(
-      Effect.flatMap((wakeLeftUnheld) =>
-        wakeLeftUnheld === true ? startNextQueuedRunOnce(args[0]) : Effect.void,
-      ),
+      Effect.flatMap((result) => {
+        if (result === "compaction-refused") {
+          const { queuedRunId: _queuedRunId, userStarted: _userStarted, ...origin } = args[1] ?? {};
+          return startNextQueuedRunOnce(args[0], origin);
+        }
+        return result === true ? startNextQueuedRunOnce(args[0]) : Effect.void;
+      }),
     );
 
   // Under load a resumed provider can time out before taking the prompt; the restart still owes the turn.

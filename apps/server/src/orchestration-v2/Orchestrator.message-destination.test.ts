@@ -14,6 +14,7 @@ import {
   RunAttemptId,
   ScheduledTaskId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
@@ -138,6 +139,7 @@ const scenarios = [
   "busy-self-compact",
   "compact-backlog-refused",
   "compact-backlog-grew",
+  "compact-backlog-provider-failed",
   "queued-context-policies",
   "warm",
   "small",
@@ -161,8 +163,11 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
   Effect.gen(function* () {
     const queuedContextPolicies = scenario === "queued-context-policies";
     const busySameConversation = scenario === "busy-same-conversation";
+    const providerFailed = scenario === "compact-backlog-provider-failed";
     const guardedCompact =
-      scenario === "compact-backlog-refused" || scenario === "compact-backlog-grew";
+      providerFailed ||
+      scenario === "compact-backlog-refused" ||
+      scenario === "compact-backlog-grew";
     const busyQueue =
       guardedCompact ||
       scenario === "busy-queue" ||
@@ -202,7 +207,7 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
       DateTime.makeUnsafe(69 * 60_000),
       providerDriver,
     );
-    const active = scenario === "same-instance-active" ? retained : first;
+    const active = scenario === "same-instance-active" || providerFailed ? retained : first;
     yield* orchestrator.dispatch({
       type: "thread.create",
       commandId: CommandId.make("create:message-destination"),
@@ -247,7 +252,9 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
         messageId: MessageId.make("message:busy-work"),
         text: "Earlier work",
         attachments: [],
-        modelSelection: { instanceId: firstInstanceId, model: "test" },
+        modelSelection: providerFailed
+          ? modelSelection
+          : { instanceId: firstInstanceId, model: "test" },
         dispatchMode: { type: "defer_start" },
         createdBy: "user",
         creationSource: "web",
@@ -454,13 +461,52 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
       const now = yield* DateTime.now;
       yield* sink.write({
         events: [
+          ...(providerFailed
+            ? [
+                {
+                  id: EventId.make("event:calling-turn-provider-error"),
+                  type: "turn-item.updated" as const,
+                  threadId,
+                  runId: active.id,
+                  nodeId: active.rootNodeId!,
+                  occurredAt: now,
+                  payload: {
+                    id: TurnItemId.make("item:calling-turn-provider-error"),
+                    type: "error" as const,
+                    threadId,
+                    runId: active.id,
+                    nodeId: active.rootNodeId!,
+                    providerThreadId: active.providerThreadId!,
+                    providerTurnId: null,
+                    nativeItemRef: null,
+                    parentItemId: null,
+                    ordinal: 1,
+                    status: "failed" as const,
+                    title: null,
+                    startedAt: now,
+                    completedAt: now,
+                    updatedAt: now,
+                    failure: {
+                      class: "unknown" as const,
+                      code: null,
+                      message: "The provider failed during the active turn.",
+                      retryable: null,
+                    },
+                  },
+                },
+              ]
+            : []),
           {
             id: EventId.make("event:guarded-compaction-calling-turn-ended"),
             type: "run.updated",
             threadId,
             runId: active.id,
             occurredAt: now,
-            payload: { ...active, status: "completed", completedAt: now },
+            payload: {
+              ...active,
+              status: providerFailed ? "failed" : "completed",
+              completedAt: now,
+            },
           },
         ],
       });
@@ -469,7 +515,17 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
       const compact = result.runs.find(
         (run) => run.userMessageId === sent.run.afterCompactionMessageId,
       );
-      expect(compact).toMatchObject({ status: "failed", startedAt: null });
+      if (providerFailed) {
+        for (const run of [
+          compact,
+          result.runs.find((run) => run.id === sent.run.id),
+          result.runs.find((run) => run.id === later.run.id),
+        ]) {
+          expect(run).toMatchObject({ status: "queued", queueHeld: true, startedAt: null });
+        }
+        return;
+      }
+      expect(compact).toMatchObject({ status: "cancelled", startedAt: null });
       expect(result.turnItems).toContainEqual(
         expect.objectContaining({
           type: "error",
