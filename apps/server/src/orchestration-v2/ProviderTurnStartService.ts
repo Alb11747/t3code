@@ -1225,7 +1225,8 @@ export const layer: Layer.Layer<
         resolvedRuntimePolicy = { ...resolvedRuntimePolicy, planUsageOnly };
         if (admission.kind === "hold") {
           const codexWakeRevision = input.codexWakeRevision ?? 0;
-          const delay = {
+          const delay: CodexAdmissionDelay = {
+            _tag: "CodexAdmissionDelay",
             availableAt: DateTime.makeUnsafe(admission.nextCheckAt),
             codexWakeRevision,
           };
@@ -1296,7 +1297,11 @@ export const layer: Layer.Layer<
             },
           });
           if (!settled && prior != null) {
-            return { availableAt: now, codexWakeRevision: input.codexWakeRevision ?? 0 };
+            return {
+                _tag: "CodexAdmissionDelay" as const,
+                availableAt: now,
+                codexWakeRevision: input.codexWakeRevision ?? 0,
+              };
           }
           return;
         }
@@ -2743,7 +2748,11 @@ export const layer: Layer.Layer<
       if (!runningWrite.committed) {
         return run.codexUsageHold == null
           ? undefined
-          : { availableAt: now, codexWakeRevision: input.codexWakeRevision ?? 0 };
+          : {
+                _tag: "CodexAdmissionDelay" as const,
+                availableAt: now,
+                codexWakeRevision: input.codexWakeRevision ?? 0,
+              };
       }
       // Delegated (app_owned) children run their own runs; routing them here ingests their items twice.
       const routableSubagents = projection.subagents.filter(
@@ -3203,6 +3212,7 @@ export const layer: Layer.Layer<
           submissionHeld = committed.committed;
           if (submissionHeld && run.codexUsageHold != null) {
             submissionDelay = {
+              _tag: "CodexAdmissionDelay",
               availableAt: DateTime.makeUnsafe(nextCheckAt),
               codexWakeRevision,
             };

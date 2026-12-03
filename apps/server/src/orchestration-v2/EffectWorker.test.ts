@@ -850,7 +850,11 @@ it.effect(
         workerId,
         error: "",
         delayMs: 0,
-        admission: { availableAt: DateTime.add(now, { minutes: 15 }), codexWakeRevision },
+        admission: {
+          _tag: "CodexAdmissionDelay",
+          availableAt: DateTime.add(now, { minutes: 15 }),
+          codexWakeRevision,
+        },
       });
       const rechecked = Option.getOrThrow(yield* outbox.claimNext({ workerId }));
       assert.equal(rechecked.id, holdEffectId);

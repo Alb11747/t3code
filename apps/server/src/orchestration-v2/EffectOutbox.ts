@@ -231,6 +231,7 @@ export interface PendingOrchestrationEffectV2 {
 }
 
 export type CodexAdmissionDelay = {
+  readonly _tag: "CodexAdmissionDelay";
   readonly availableAt: DateTime.Utc;
   readonly codexWakeRevision: number;
 };

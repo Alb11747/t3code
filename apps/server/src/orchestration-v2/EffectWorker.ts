@@ -1063,15 +1063,17 @@ export const layerWithOptions = (
             const admission = exit.value;
             if (admission === "cancelled") return true;
             return yield* Effect.gen(function* () {
-              const completed = yield* admission === undefined
-                ? outbox.succeed({ effectId: effect.id, workerId })
-                : outbox.retry({
+              // Ordinary executors can return a dispatch receipt even when their public result is void.
+              const completed = yield* typeof admission === "object" &&
+                admission?._tag === "CodexAdmissionDelay"
+                ? outbox.retry({
                     effectId: effect.id,
                     workerId,
                     error: "",
                     delayMs: 0,
                     admission,
-                  });
+                  })
+                : outbox.succeed({ effectId: effect.id, workerId });
               if (!completed) {
                 if (yield* wasCancelled(effect.id)) return true;
                 return yield* new OrchestrationEffectWorkerError({
