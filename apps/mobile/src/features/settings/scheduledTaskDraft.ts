@@ -236,6 +236,7 @@ function draftSignature(draft: ScheduledTaskDraft): string {
     draft.followLatestModel,
     draft.schedule.mode,
     draft.schedule.timeOfDay,
+    draft.schedule.timeZone?.trim() || null,
     draft.schedule.runAt,
     [...draft.schedule.weekdays].sort((a, b) => a - b),
     draft.schedule.intervalMinutes,
