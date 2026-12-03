@@ -67,7 +67,7 @@ export function codexUsageHoldBannerItem(
         ? resolve(msg("This run will start when Codex resumes."))
         : reset === null
           ? resolve(msg("This run will start when quota is available."))
-          : resolve(msg("Reported reset {time}", { time: reset })),
+          : resolve(msg`Reported reset ${{ time: reset }}`),
     actions:
       hold.reason === "paused" && onResume !== null ? (
         <CodexHoldButton action="resume" run={onResume} resolve={resolve} />
@@ -186,10 +186,10 @@ export function usageLimitRecoveryBannerItem(
       ? resolve(msg("This run will start when quota is available."))
       : formattedTime !== null
         ? resumesUpcoming
-          ? resolve(msg("Resumes {time}", { time: formattedTime }))
+          ? resolve(msg`Resumes ${{ time: formattedTime }}`)
           : resetPassed
-            ? resolve(msg("Reset {time}", { time: formattedTime }))
-            : resolve(msg("Resets {time}", { time: formattedTime }))
+            ? resolve(msg`Reset ${{ time: formattedTime }}`)
+            : resolve(msg`Resets ${{ time: formattedTime }}`)
         : resolve(msg("Reset time unavailable; retry manually"));
   if (!chatGptLimit) {
     return {
@@ -285,12 +285,12 @@ function RecoveryActions({
       {returnError ? null : (
         <InlineButton touchTarget="padded" disabled={pending} onClick={() => void toggle("resume")}>
           {pending
-            ? gt("Saving...")
+            ? gt`Saving...`
             : scheduled
-              ? gt("Cancel auto-resume")
+              ? gt`Cancel auto-resume`
               : resetPassed
-                ? gt("Resume now")
-                : gt("Resume at reset")}
+                ? gt`Resume now`
+                : gt`Resume at reset`}
         </InlineButton>
       )}
       <InlineButton

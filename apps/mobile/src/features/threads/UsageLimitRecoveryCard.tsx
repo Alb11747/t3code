@@ -84,18 +84,18 @@ export function UsageLimitRecoveryCard({
     return (
       <View className="gap-1 rounded-xl bg-warning/10 px-3 py-2">
         <Text className="text-sm font-t3-medium text-warning-foreground">
-          {hold.reason === "paused" ? gt("Codex is paused") : gt("Waiting for Codex quota")}
+          {hold.reason === "paused" ? gt`Codex is paused` : gt`Waiting for Codex quota`}
         </Text>
         <Text className="text-sm text-foreground-muted">
           {hold.reason === "paused"
-            ? gt("This run will start when Codex resumes.")
+            ? gt`This run will start when Codex resumes.`
             : hold.resetAt === null
-              ? gt("This run will start when quota is available.")
-              : gt("Reported reset {time}", { time: new Date(hold.resetAt).toLocaleString() })}
+              ? gt`This run will start when quota is available.`
+              : gt`Reported reset ${{ time: new Date(hold.resetAt).toLocaleString() }}`}
         </Text>
         {hold.reason === "paused" && canWriteSettings ? (
           <RecoveryAction
-            label={gt("Resume Codex")}
+            label={gt`Resume Codex`}
             disabled={actionPending}
             onPress={async () => {
               setActionPending(true);
@@ -107,7 +107,7 @@ export function UsageLimitRecoveryCard({
               if (AsyncResult.isFailure(result)) {
                 setError(
                   errorDisplayMessage(squashAtomCommandFailure(result), m) ??
-                    gt("Could not resume Codex"),
+                    gt`Could not resume Codex`,
                 );
               }
               setActionPending(false);
@@ -115,7 +115,7 @@ export function UsageLimitRecoveryCard({
           />
         ) : hold.reason === "usage-limit" && activeRunId !== null && canOperate ? (
           <RecoveryAction
-            label={gt("Use credits for this run")}
+            label={gt`Use credits for this run`}
             disabled={actionPending}
             onPress={() => {
               setActionPending(true);
@@ -128,7 +128,7 @@ export function UsageLimitRecoveryCard({
                   if (AsyncResult.isFailure(result)) {
                     setError(
                       errorDisplayMessage(squashAtomCommandFailure(result), m) ??
-                        gt("Could not use credits"),
+                        gt`Could not use credits`,
                     );
                   }
                 })
@@ -251,30 +251,26 @@ export function UsageLimitRecoveryCard({
         >
           {workspaceLimit
             ? copied
-              ? gt("Request copied. Send it to your workspace admin.")
-              : gt(
-                  "You've reached your workspace's limit for using your ChatGPT plan in other apps. Copy a request to ask your workspace admin for increased usage limits.",
-                )
+              ? gt`Request copied. Send it to your workspace admin.`
+              : gt`You've reached your workspace's limit for using your ChatGPT plan in other apps. Copy a request to ask your workspace admin for increased usage limits.`
             : waitingForQuota
-              ? gt("This run will start when quota is available.")
+              ? gt`This run will start when quota is available.`
               : chatGptLimit
-                ? (resetText ?? gt("Review your usage settings in ChatGPT."))
+                ? (resetText ?? gt`Review your usage settings in ChatGPT.`)
                 : resetDate !== null
                   ? resumesUpcoming
-                    ? gt("Usage limit reached. Resumes {date}.", { date: resetDate })
+                    ? gt`Usage limit reached. Resumes ${{ date: resetDate }}.`
                     : resetPassed
-                      ? gt("Usage limit reached. Reset {date}.", { date: resetDate })
-                      : gt("Usage limit reached. Resets {date}.", { date: resetDate })
-                  : gt(
-                      "Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.",
-                    )}
+                      ? gt`Usage limit reached. Reset ${{ date: resetDate }}.`
+                      : gt`Usage limit reached. Resets ${{ date: resetDate }}.`
+                  : gt`Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.`}
         </Text>
         {chatGptLimit || canSchedule || (canUseCodexCredits && canOperate) ? (
           // The margins cancel the 44pt touch height so the links sit 8pt under the text.
           <View className="-mb-3 -mt-2 flex-row flex-wrap gap-x-4">
             {canUseCodexCredits && canOperate ? (
               <RecoveryAction
-                label={gt("Use credits for this run")}
+                label={gt`Use credits for this run`}
                 disabled={actionPending}
                 onPress={() => {
                   setActionPending(true);
@@ -300,7 +296,7 @@ export function UsageLimitRecoveryCard({
                       if (AsyncResult.isFailure(result)) {
                         setError(
                           errorDisplayMessage(squashAtomCommandFailure(result), m) ??
-                            gt("Could not use credits"),
+                            gt`Could not use credits`,
                         );
                       }
                     })
@@ -322,10 +318,10 @@ export function UsageLimitRecoveryCard({
                   <RecoveryAction
                     label={
                       scheduled
-                        ? gt("Cancel auto-resume")
+                        ? gt`Cancel auto-resume`
                         : resetPassed
-                          ? gt("Resume now")
-                          : gt("Resume at reset")
+                          ? gt`Resume now`
+                          : gt`Resume at reset`
                     }
                     disabled={pending}
                     onPress={() => void toggle("resume")}

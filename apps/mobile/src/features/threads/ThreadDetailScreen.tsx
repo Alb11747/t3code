@@ -1616,9 +1616,9 @@ function ThreadDetailBody(
                   activeWorkStartedAt={props.activeWorkStartedAt}
                   codexHoldLabel={
                     codexHold?.reason === "paused"
-                      ? gt("Codex is paused")
+                      ? gt`Codex is paused`
                       : codexHold
-                        ? gt("Waiting for Codex quota")
+                        ? gt`Waiting for Codex quota`
                         : null
                   }
                   runlessWorkActive={props.runlessWorkActive ?? false}

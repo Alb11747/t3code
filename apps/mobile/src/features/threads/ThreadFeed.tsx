@@ -420,7 +420,7 @@ export interface ThreadFeedProps {
   readonly contentPresentation: ThreadContentPresentation;
   readonly latestRun: ThreadFeedLatestRun | null;
   readonly activeWorkStartedAt: string | null;
-  readonly codexHoldLabel: string | null;
+  readonly codexHoldLabel?: string | null;
   readonly runlessWorkActive?: boolean;
   readonly listRef: RefObject<LegendListRef | null>;
   readonly freeze: SharedValue<boolean>;
@@ -2161,7 +2161,7 @@ function renderFeedEntry(
           <RunFoldWorking
             environmentId={props.environmentId}
             startedAt={entry.workingSince}
-            codexHoldLabel={props.codexHoldLabel}
+            codexHoldLabel={props.codexHoldLabel ?? null}
             rowSizing={props.workRowSizing}
           />
         ) : (
@@ -2187,7 +2187,7 @@ function renderFeedEntry(
   }
 
   if (entry.type === "thinking") {
-    if (props.codexHoldLabel !== null) return null;
+    if (props.codexHoldLabel != null) return null;
     return (
       <ThreadThinkingRow
         rowSizing={props.workRowSizing}
@@ -3906,7 +3906,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     formatMessageTime,
     worktreeSetup: props.worktreeSetup,
     preparingWorktree: props.preparingWorktree,
-    codexHoldLabel: props.codexHoldLabel,
+    codexHoldLabel: props.codexHoldLabel ?? null,
     dispatchingMessageId: props.dispatchingMessageId,
     unsettledTurnId,
     copiedRowId,
@@ -4421,7 +4421,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             pendingFoldMessageId,
             setupFoldRowId,
             worktreeSetup: props.worktreeSetup,
-            codexHoldLabel: props.codexHoldLabel,
+            codexHoldLabel: props.codexHoldLabel ?? null,
             setupDetailsOpen,
             onOpenSetupDetails: openSetupDetails,
             onEditPendingMessage: props.onEditPendingMessage,

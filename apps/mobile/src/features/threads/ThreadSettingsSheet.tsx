@@ -1744,12 +1744,12 @@ export function ExistingThreadSettingsRouteScreen({
           {currentModelOption?.providerDriver === "codex" &&
           selectedThread.source.codexFunding !== undefined ? (
             <>
-              <Text className="mx-4 mt-4 text-sm text-foreground-muted">{gt("Codex credits")}</Text>
+              <Text className="mx-4 mt-4 text-sm text-foreground-muted">{gt`Codex credits`}</Text>
               {(
                 [
-                  ["inherit", gt("Follow settings")],
-                  ["plan-only", gt("Plan usage only")],
-                  ["allow-credits", gt("Use credits for this thread")],
+                  ["inherit", gt`Follow settings`],
+                  ["plan-only", gt`Plan usage only`],
+                  ["allow-credits", gt`Use credits for this thread`],
                 ] as const
               ).map(([value, label]) => (
                 <ChoiceRow
@@ -1767,13 +1767,13 @@ export function ExistingThreadSettingsRouteScreen({
                 />
               ))}
               <Text className="mx-4 mt-4 text-sm text-foreground-muted">
-                {gt("When Codex quota runs out")}
+                {gt`When Codex quota runs out`}
               </Text>
               {(
                 [
-                  ["default", gt("Wait if reset is within an hour")],
-                  ["until-reset", gt("Wait until reset")],
-                  ["return-error", gt("Return usage limit error")],
+                  ["default", gt`Wait if reset is within an hour`],
+                  ["until-reset", gt`Wait until reset`],
+                  ["return-error", gt`Return usage limit error`],
                 ] as const
               ).map(([value, label]) => (
                 <ChoiceRow

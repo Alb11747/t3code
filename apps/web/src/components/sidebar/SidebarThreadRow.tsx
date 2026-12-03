@@ -994,10 +994,10 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           : {
               label:
                 codexHold?.reason === "paused"
-                  ? gt("Codex is paused")
+                  ? gt`Codex is paused`
                   : codexHold?.reason === "usage-limit"
-                    ? gt("Waiting for Codex quota")
-                    : gt("Waiting", { $context: "thread status" }),
+                    ? gt`Waiting for Codex quota`
+                    : gt({ context: "thread status" })`Waiting`,
               icon: "waiting" as const,
               className: "text-muted-foreground",
             }

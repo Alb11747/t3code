@@ -138,18 +138,16 @@ export function AutoSettleSettingsRows(props: {
         <SettingsSection title={gt`Usage limits`}>
           <SettingsSwitchRow
             icon="clock"
-            label={gt("Codex plan usage only by default")}
-            subtitle={gt(
-              "Use subscription quota unless a Codex thread explicitly allows paid credits.",
-            )}
+            label={gt`Codex plan usage only by default`}
+            subtitle={gt`Use subscription quota unless a Codex thread explicitly allows paid credits.`}
             value={uniformMobileSetting(displayTargets, "codexPlanUsageOnly")}
             disabled={disabledFor("codexPlanUsageOnly")}
             onValueChange={(value) => writeToAll({ codexPlanUsageOnly: value })}
           />
           <SettingsSwitchRow
             icon="clock"
-            label={gt("Pause Codex")}
-            subtitle={gt("Hold new Codex runs until you resume. Requests already sent can finish.")}
+            label={gt`Pause Codex`}
+            subtitle={gt`Hold new Codex runs until you resume. Requests already sent can finish.`}
             value={uniformMobileSetting(displayTargets, "codexPaused")}
             disabled={disabledFor("codexPaused")}
             onValueChange={(value) => writeToAll({ codexPaused: value })}

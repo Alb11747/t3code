@@ -3066,9 +3066,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   type: "error",
                   title:
                     clicked.value === "plan-usage-only"
-                      ? gt("Failed to update plan usage")
-                      : gt("Failed to update Codex quota policy"),
-                  description: error instanceof Error ? error.message : gt("An error occurred."),
+                      ? gt`Failed to update plan usage`
+                      : gt`Failed to update Codex quota policy`,
+                  description: error instanceof Error ? error.message : gt`An error occurred.`,
                 }),
               );
             }

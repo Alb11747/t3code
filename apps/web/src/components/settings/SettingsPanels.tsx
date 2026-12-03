@@ -571,9 +571,9 @@ export function useSettingsRestore(onRestored?: () => void) {
       ? [gt`Resume after usage limits`]
       : []),
     ...(settings.codexPlanUsageOnly !== DEFAULT_UNIFIED_SETTINGS.codexPlanUsageOnly
-      ? [gt("Codex plan usage only by default")]
+      ? [gt`Codex plan usage only by default`]
       : []),
-    ...(settings.codexPaused !== DEFAULT_UNIFIED_SETTINGS.codexPaused ? [gt("Pause Codex")] : []),
+    ...(settings.codexPaused !== DEFAULT_UNIFIED_SETTINGS.codexPaused ? [gt`Pause Codex`] : []),
     ...(settings.snoozeLimitedThreads !== DEFAULT_UNIFIED_SETTINGS.snoozeLimitedThreads
       ? [gt`Snooze until limits reset`]
       : []),
@@ -2241,9 +2241,7 @@ export function ThreadsSettingsPanel() {
             <SettingsRow
               serverScoped
               {...setting("codex-plan-usage-only")}
-              description={gt(
-                "Use subscription quota unless a Codex thread explicitly allows paid credits.",
-              )}
+              description={gt`Use subscription quota unless a Codex thread explicitly allows paid credits.`}
               settingKeys={["codexPlanUsageOnly"]}
               control={
                 <ScopedSwitch
@@ -2252,23 +2250,21 @@ export function ThreadsSettingsPanel() {
                   onCheckedChange={(checked) =>
                     updateSettings({ codexPlanUsageOnly: Boolean(checked) })
                   }
-                  aria-label={gt("Codex plan usage only by default")}
+                  aria-label={gt`Codex plan usage only by default`}
                 />
               }
             />
             <SettingsRow
               serverScoped
               {...setting("pause-codex")}
-              description={gt(
-                "Hold new Codex runs until you resume. Requests already sent can finish.",
-              )}
+              description={gt`Hold new Codex runs until you resume. Requests already sent can finish.`}
               settingKeys={["codexPaused"]}
               control={
                 <ScopedSwitch
                   settingKeys={["codexPaused"]}
                   checked={settings.codexPaused}
                   onCheckedChange={(checked) => updateSettings({ codexPaused: Boolean(checked) })}
-                  aria-label={gt("Pause Codex")}
+                  aria-label={gt`Pause Codex`}
                 />
               }
             />
