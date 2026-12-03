@@ -1260,44 +1260,43 @@ function makeLocalCommandHarness(input: {
           : turn.session.startTurn(turn as never)
         ).pipe(Effect.orDie)
       : input.nativeTurn === true
-        ? Effect.suspend(() => turn.beforeCodexSubmission?.() ?? Effect.void)
-            .pipe(
-              Effect.andThen(
-                Effect.suspend(() =>
-                  turn.session.startTurn({
-                    appThread: turn.appThread,
-                    threadId,
-                    runId: turn.run.id,
-                    runOrdinal: turn.run.ordinal,
-                    providerTurnOrdinal: turn.run.ordinal,
-                    attemptId: turn.attemptId,
-                    rootNodeId: turn.rootNode.id,
-                    providerThread: turn.providerThread,
-                    message: {
-                      messageId,
-                      text: input.text,
-                      attachments: [],
-                      createdBy: "user",
-                      creationSource: "web",
-                    },
-                    modelSelection: turn.run.modelSelection,
-                    runtimePolicy: {
-                      cwd: "/tmp/native-account-command",
-                      runtimeMode: "full-access",
-                      interactionMode: "default",
-                    },
-                  }),
-                ),
+        ? Effect.suspend(() => turn.beforeCodexSubmission?.() ?? Effect.void).pipe(
+            Effect.andThen(
+              Effect.suspend(() =>
+                turn.session.startTurn({
+                  appThread: turn.appThread,
+                  threadId,
+                  runId: turn.run.id,
+                  runOrdinal: turn.run.ordinal,
+                  providerTurnOrdinal: turn.run.ordinal,
+                  attemptId: turn.attemptId,
+                  rootNodeId: turn.rootNode.id,
+                  providerThread: turn.providerThread,
+                  message: {
+                    messageId,
+                    text: input.text,
+                    attachments: [],
+                    createdBy: "user",
+                    creationSource: "web",
+                  },
+                  modelSelection: turn.run.modelSelection,
+                  runtimePolicy: {
+                    cwd: "/tmp/native-account-command",
+                    runtimeMode: "full-access",
+                    interactionMode: "default",
+                  },
+                }),
               ),
-              Effect.mapError(
-                (cause) =>
-                  new RunExecutionService.RunExecutionStartError({
-                    commandId: turn.commandId,
-                    runId: turn.run.id,
-                    cause,
-                  }),
-              ),
-            )
+            ),
+            Effect.mapError(
+              (cause) =>
+                new RunExecutionService.RunExecutionStartError({
+                  commandId: turn.commandId,
+                  runId: turn.run.id,
+                  cause,
+                }),
+            ),
+          )
         : input.failReadsAfterRunning === true || input.previousTurn !== undefined
           ? Effect.suspend(() =>
               providerBusy

@@ -1065,7 +1065,7 @@ export const layerWithOptions = (
             return yield* Effect.gen(function* () {
               // Ordinary executors can return a dispatch receipt even when their public result is void.
               const completed = yield* typeof admission === "object" &&
-                admission?._tag === "CodexAdmissionDelay"
+              admission?._tag === "CodexAdmissionDelay"
                 ? outbox.retry({
                     effectId: effect.id,
                     workerId,

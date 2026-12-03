@@ -1298,10 +1298,10 @@ export const layer: Layer.Layer<
           });
           if (!settled && prior != null) {
             return {
-                _tag: "CodexAdmissionDelay" as const,
-                availableAt: now,
-                codexWakeRevision: input.codexWakeRevision ?? 0,
-              };
+              _tag: "CodexAdmissionDelay" as const,
+              availableAt: now,
+              codexWakeRevision: input.codexWakeRevision ?? 0,
+            };
           }
           return;
         }
@@ -2749,10 +2749,10 @@ export const layer: Layer.Layer<
         return run.codexUsageHold == null
           ? undefined
           : {
-                _tag: "CodexAdmissionDelay" as const,
-                availableAt: now,
-                codexWakeRevision: input.codexWakeRevision ?? 0,
-              };
+              _tag: "CodexAdmissionDelay" as const,
+              availableAt: now,
+              codexWakeRevision: input.codexWakeRevision ?? 0,
+            };
       }
       // Delegated (app_owned) children run their own runs; routing them here ingests their items twice.
       const routableSubagents = projection.subagents.filter(
@@ -3112,15 +3112,13 @@ export const layer: Layer.Layer<
               driver: deliverySession.driver,
               detail: "This Codex run no longer owns the turn.",
             });
-          const loadRunning = projectionStore
-            .getRun(threadId, runId)
-            .pipe(
-              Effect.filterOrFail((current) => current !== undefined, lostTurn),
-              Effect.filterOrFail(
-                (current) => current.status === "running" && current.activeAttemptId === attempt.id,
-                lostTurn,
-              ),
-            );
+          const loadRunning = projectionStore.getRun(threadId, runId).pipe(
+            Effect.filterOrFail((current) => current !== undefined, lostTurn),
+            Effect.filterOrFail(
+              (current) => current.status === "running" && current.activeAttemptId === attempt.id,
+              lostTurn,
+            ),
+          );
           const current = yield* loadRunning;
           if (
             !paused &&

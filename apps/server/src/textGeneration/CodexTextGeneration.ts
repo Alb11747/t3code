@@ -391,7 +391,8 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
               ),
               Effect.filterOrFail(
                 (routing) => codexRouteBaseUrl(routing) !== undefined,
-                () => new TextGenerationError({ operation, detail: CODEX_ROUTING_UNAVAILABLE_DETAIL }),
+                () =>
+                  new TextGenerationError({ operation, detail: CODEX_ROUTING_UNAVAILABLE_DETAIL }),
               ),
               Effect.map((routing) =>
                 Object.entries(codexPlanOnlyConfig(routing) ?? {}).flatMap(([key, value]) =>

@@ -68,7 +68,8 @@ export function limitRecoveryCommand(
       limitRecovery: {
         runId: thread.latestRunId,
         // Keep the old ISO field decodable. This timestamp is a check, not a reported reset.
-        resetAt: resetAt ?? DateTime.formatIso(DateTime.makeUnsafe(nowMs + UNKNOWN_RESET_RECHECK_MS)),
+        resetAt:
+          resetAt ?? DateTime.formatIso(DateTime.makeUnsafe(nowMs + UNKNOWN_RESET_RECHECK_MS)),
         ...(resetAt === null ? { resetUnknown: true as const } : {}),
         autoResume,
         snooze: snooze && resetAt !== null && resetMs > nowMs,
