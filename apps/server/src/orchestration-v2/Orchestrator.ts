@@ -3519,9 +3519,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         followsCurrent &&
         activeProviderThread !== undefined &&
         activeProviderThread.providerInstanceId !== queuedRun.providerInstanceId;
+      const handoffSource = projection.runs.findLast(isHandoffSourceRun);
+      const crossesProviderHistory =
+        !freshContext &&
+        handoffSource !== undefined &&
+        handoffSource.providerInstanceId !== queuedRun.providerInstanceId;
       // Another provider is handed what ran since it last saw the thread, so a provider switch
       // reads the whole history before planning the handoff.
       if (
+        crossesProviderHistory ||
         switchFromActiveProvider ||
         (selectionChanged &&
           projection.thread.modelSelection.instanceId !== queuedRun.providerInstanceId)

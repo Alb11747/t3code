@@ -563,7 +563,7 @@ it.effect("waitForThread follows a restart continuation instead of the cut run",
   }),
 );
 
-it.effect.each(["requeued", "retired"] as const)(
+it.effect.each(["requeued", "retired", "reassigned during lookup"] as const)(
   "waitForThread follows a promoted message when its steer is %s",
   (outcome) =>
     Effect.gen(function* () {
@@ -625,7 +625,23 @@ it.effect.each(["requeued", "retired"] as const)(
                   messages: [{ id: messageId, runId: destination }],
                   turnItems: pending ? [steerItem] : [],
                 } as unknown as OrchestrationV2ThreadProjection;
-                if (pending && receivingEnded && fields.includes("turnItems")) {
+                if (
+                  outcome === "reassigned during lookup" &&
+                  receivingEnded &&
+                  pending &&
+                  fields.some((field) => field === "runs")
+                ) {
+                  pending = false;
+                  destination = fallback;
+                  runs = [...runs, { ...fallbackRun, status: "queued" }];
+                }
+                if (
+                  receivingEnded &&
+                  (pending
+                    ? fields.some((field) => field === "turnItems")
+                    : outcome === "reassigned during lookup" &&
+                      fields.some((field) => field === "messages"))
+                ) {
                   yield* Deferred.succeed(terminalPendingRead, undefined);
                 }
                 return projection;
@@ -654,7 +670,7 @@ it.effect.each(["requeued", "retired"] as const)(
       expect(yield* Deferred.isDone(terminalPendingRead)).toBe(true);
 
       pending = false;
-      if (outcome === "requeued") {
+      if (outcome !== "retired") {
         destination = fallback;
         const resolved = { ...fallbackRun, status: "completed" };
         runs = [originalRun, completed, resolved];
@@ -675,7 +691,7 @@ it.effect.each(["requeued", "retired"] as const)(
 
       expect(yield* Fiber.join(waited)).toMatchObject({
         timedOut: false,
-        run: { id: outcome === "requeued" ? fallback : receiving, status: "completed" },
+        run: { id: outcome === "retired" ? receiving : fallback, status: "completed" },
       });
     }),
 );
