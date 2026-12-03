@@ -1840,32 +1840,34 @@ export const layerWithOutbox = Layer.effect(
       function* (
         threadId: ThreadId,
         projectId: ProjectId,
-        taskId: ScheduledTaskId,
+        taskId: ScheduledTaskId | undefined,
         limits?: DispatchModes,
       ) {
+        const errorContext = taskId === undefined ? {} : { taskId };
         const thread = yield* threadManagement
           .getThreadShell(threadId)
           .pipe(
             Effect.mapError((cause) =>
-              taskError("Could not read the destination thread.", { taskId, cause }),
+              taskError("Could not read the destination thread.", { ...errorContext, cause }),
             ),
           );
         if (thread === null || thread.deletedAt !== null) {
-          return yield* taskError("That thread no longer exists.", { taskId });
+          return yield* taskError("That thread no longer exists.", errorContext);
         }
         if (thread.archivedAt !== null) {
           return yield* taskError(
             "That thread is archived. Unarchive it or pick another destination.",
-            { taskId },
+            errorContext,
           );
         }
         if (thread.projectId !== projectId) {
-          return yield* taskError("That thread belongs to a different project.", { taskId });
+          return yield* taskError("That thread belongs to a different project.", errorContext);
         }
         if (limits !== undefined && exceededDispatchModeLimit(limits, thread) !== undefined) {
-          return yield* taskError("The alias target runs in a mode above this task's limits.", {
-            taskId,
-          });
+          return yield* taskError(
+            "The alias target runs in a mode above this task's limits.",
+            errorContext,
+          );
         }
       },
     );
@@ -2273,21 +2275,24 @@ export const layerWithOutbox = Layer.effect(
       "ScheduledTaskService.testScript",
     )(function* (input) {
       const task = input.id === undefined ? null : yield* loadTask(input.id);
-      const binding = input.threadId === undefined ? (task?.threadId ?? null) : input.threadId;
-      const threadId =
-        binding !== null && isThreadAlias(binding)
-          ? yield* resolveThreadAlias(binding).pipe(
-              Effect.mapError((cause) =>
-                taskError(cause.message, task === null ? undefined : { taskId: task.id }),
-              ),
-            )
-          : binding;
+      const projectId = input.projectId ?? task?.projectId ?? null;
+      let threadId = input.threadId === undefined ? (task?.threadId ?? null) : input.threadId;
+      if (threadId !== null && isThreadAlias(threadId)) {
+        const errorContext = task === null ? {} : { taskId: task.id };
+        if (projectId === null) {
+          return yield* taskError("Choose a project before testing a thread alias.", errorContext);
+        }
+        threadId = yield* resolveThreadAlias(threadId).pipe(
+          Effect.mapError((cause) => taskError(cause.message, errorContext)),
+        );
+        yield* requireDestinationThread(threadId, projectId, task?.id);
+      }
       const evaluation = yield* scripts.evaluate({
         source: input.source,
         trigger: "test",
         task,
         prompt: input.prompt ?? task?.prompt ?? "",
-        projectId: input.projectId ?? task?.projectId ?? null,
+        projectId,
         threadId,
         stateJson: task?.script?.state ?? null,
         webhook: null,

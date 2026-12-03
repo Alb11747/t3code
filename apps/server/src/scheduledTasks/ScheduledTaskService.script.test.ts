@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
+  type CommandId,
   DEFAULT_SERVER_SETTINGS,
   MessageId,
   type ModelSelection,
@@ -33,6 +34,7 @@ import * as TaskScripts from "./ScheduledTaskScript.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 
 const NOW = Date.parse("2026-11-13T12:00:00.000Z");
+const otherProjectThread = ThreadId.make("thread:other-project");
 const decodeInput = Schema.decodeUnknownEffect(ScheduledTaskUpsertInput);
 const input = {
   commandId: "script-gate",
@@ -89,7 +91,7 @@ const harness = Effect.gen(function* () {
     readonly message: OrchestrationV2ConversationMessage;
   } | null>(null);
   const aliasTarget = yield* Ref.make(ThreadId.make("thread:alias-first"));
-  const acceptedAliasTarget = yield* Ref.make<ThreadId | null>(null);
+  const receipts = new Map<CommandId, ThreadId>();
   const next = yield* Ref.make<TaskScripts.ScriptEvaluation>(evaluation({}));
   const seen = yield* Ref.make<ReadonlyArray<TaskScripts.ScriptEvaluateInput>>([]);
   const sql = yield* SqlClient.SqlClient;
@@ -122,7 +124,8 @@ const harness = Effect.gen(function* () {
           isScratchProject: () => Effect.succeed(false),
         }),
         Layer.mock(ThreadManagementService.ThreadManagementService)({
-          acceptedThreadForCommand: () => Ref.get(acceptedAliasTarget),
+          acceptedThreadForCommand: (commandId) =>
+            Effect.sync(() => receipts.get(commandId) ?? null),
           getThreadRecords: () =>
             Ref.getAndSet(beforeQueueRead, Effect.void).pipe(
               Effect.flatten,
@@ -135,9 +138,9 @@ const harness = Effect.gen(function* () {
                   }) as never,
               ),
             ),
-          getThreadShell: () =>
+          getThreadShell: (threadId) =>
             Effect.succeed({
-              projectId: "project-script",
+              projectId: threadId === otherProjectThread ? "project-other" : input.projectId,
               archivedAt: null,
               deletedAt: null,
               modelSelection: input.modelSelection,
@@ -145,7 +148,8 @@ const harness = Effect.gen(function* () {
               interactionMode: input.interactionMode,
             } as never),
           sendToThread: (send) =>
-            Ref.update(models, (all) => [...all, send.modelSelection]).pipe(
+            Effect.sync(() => receipts.set(send.commandId, send.threadId)).pipe(
+              Effect.andThen(Ref.update(models, (all) => [...all, send.modelSelection])),
               Effect.andThen(
                 Ref.update(sends, (all) => [
                   ...all,
@@ -183,7 +187,6 @@ const harness = Effect.gen(function* () {
   );
   return {
     aliasTarget,
-    acceptedAliasTarget,
     launches,
     models,
     sends,
@@ -253,37 +256,52 @@ it.effect("a skipping script records its check and state and moves the next run"
 );
 
 it.effect("an alias-bound script receives the same resolved thread as its delivery", () =>
-  run((service, { aliasTarget, acceptedAliasTarget, seen }) =>
+  run((service, { aliasTarget, seen }) =>
     Effect.gen(function* () {
-      const accepted = yield* Ref.get(aliasTarget);
       const alias = ThreadId.make("@coordinator");
       const { task } = yield* service.upsert(yield* decodeInput({ ...input, threadId: alias }));
-      const current = ThreadId.make("thread:alias-current");
-      yield* Ref.set(aliasTarget, current);
+      const accepted = ThreadId.make("thread:alias-delivery");
+      yield* Ref.set(aliasTarget, accepted);
 
-      expect((yield* service.runNow({ id: task.id })).threadId).toBe(current);
-      expect((yield* Ref.get(seen)).map(({ threadId }) => threadId)).toEqual([current]);
+      expect((yield* service.runNow({ id: task.id })).threadId).toBe(accepted);
+      expect((yield* Ref.get(seen)).map(({ threadId }) => threadId)).toEqual([accepted]);
 
-      yield* TestClock.adjust(1);
-      yield* Ref.set(acceptedAliasTarget, accepted);
+      // Keep the clock on the same fire key to replay the original command.
+      yield* Ref.set(aliasTarget, ThreadId.make("thread:alias-current"));
       const replay = yield* service.runNow({ id: task.id });
       expect(replay).toMatchObject({ threadId: accepted, task: { threadId: alias } });
-      expect((yield* Ref.get(seen)).map(({ threadId }) => threadId)).toEqual([current, accepted]);
+      expect((yield* Ref.get(seen)).map(({ threadId }) => threadId)).toEqual([accepted, accepted]);
     }),
   ),
 );
 
 it.effect("a script test for an alias-bound task uses the current target", () =>
-  run((service, { aliasTarget, acceptedAliasTarget, seen }) =>
+  run((service, { aliasTarget, seen }) =>
     Effect.gen(function* () {
       const alias = ThreadId.make("@coordinator");
       const { task } = yield* service.upsert(yield* decodeInput({ ...input, threadId: alias }));
-      yield* Ref.set(acceptedAliasTarget, yield* Ref.get(aliasTarget));
       const current = ThreadId.make("thread:alias-current");
       yield* Ref.set(aliasTarget, current);
 
       yield* service.testScript({ id: task.id, source: "return true;" });
       expect((yield* Ref.get(seen)).map(({ threadId }) => threadId)).toEqual([current]);
+    }),
+  ),
+);
+
+it.effect("a script test rejects an alias that moved to another project", () =>
+  run((service, { aliasTarget, seen }) =>
+    Effect.gen(function* () {
+      const { task } = yield* service.upsert(
+        yield* decodeInput({ ...input, threadId: "@coordinator" }),
+      );
+      yield* Ref.set(aliasTarget, otherProjectThread);
+
+      const error = yield* service
+        .testScript({ id: task.id, source: "return true;" })
+        .pipe(Effect.flip);
+      expect(error.message).toBe("That thread belongs to a different project.");
+      expect(yield* Ref.get(seen)).toEqual([]);
     }),
   ),
 );
