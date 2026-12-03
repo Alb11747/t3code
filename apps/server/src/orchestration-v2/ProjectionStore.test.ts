@@ -294,10 +294,12 @@ const addRolledBackRecoveryCandidate = Effect.fn("addRolledBackRecoveryCandidate
   return threadId;
 });
 
-it.effect("shells show a keep-warm stall only while its active run is held", () =>
-  Effect.gen(function* () {
-    yield* verifyKeepWarmShell(yield* addRolledBackRecoveryCandidate("keep-warm"));
-  }).pipe(Effect.provide(layerTest)),
+it.effect.each([false, true])(
+  "shells show only the active run's hold (compaction: %s)",
+  (compact) =>
+    Effect.gen(function* () {
+      yield* verifyKeepWarmShell(yield* addRolledBackRecoveryCandidate("keep-warm"), compact);
+    }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("routes full projection reads to readers and retains uncommitted writer state", () =>

@@ -9,6 +9,7 @@ import {
 } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { deriveThreadStructureRuntime } from "@t3tools/client-runtime/state/thread-execution";
 import {
   DEFAULT_CLAUDE_HOLD_OVERRIDE_MINUTES,
   type ClaudeKeepWarmAction,
@@ -50,7 +51,7 @@ export function KeepWarmStallCard({
   const gt = useGT();
   const messages = useMessages();
   const now = useNowMinuteMs();
-  const structure = useQuietThreadStructure(threadRef);
+  const projection = useQuietThreadStructure(threadRef)?.projection;
   const runAction = useAtomCommand(orchestrationEnvironment.claudeKeepWarmAction, {
     reportFailure: false,
   });
@@ -79,10 +80,8 @@ export function KeepWarmStallCard({
         draftKey: scopedThreadKey(environmentId, thread.id),
       } satisfies ExistingThreadSettingsRouteParams),
     );
-  const hold = activeKeepWarmHold(
-    structure?.projection.turnItems ?? [],
-    thread.runtime?.activeRunId ?? null,
-  );
+  const runtime = projection === undefined ? null : deriveThreadStructureRuntime(projection);
+  const hold = activeKeepWarmHold(projection?.turnItems ?? [], runtime?.activeRunId ?? null);
   if (hold === null) return null;
   const snoozed =
     thread.snoozedUntil !== null && Date.parse(thread.snoozedUntil) === Date.parse(hold.resetAt);

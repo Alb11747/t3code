@@ -2067,8 +2067,7 @@ export function threadShellFromProjection(
         (left, right) =>
           DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
       )[0] ?? null;
-  // T3 Code's own idle compactions stay out of the shell unless they fail, so thread lists,
-  // notifications and the relay keep presenting the user's last turn.
+  // An open hold can show activity without replacing the user's last run.
   const runs = projection.runs.filter((run) => !isSilentRunForShell(run, projection));
   const latestRun =
     usageLimitRunPresentedAsLatest(
@@ -2076,14 +2075,18 @@ export function threadShellFromProjection(
       projection.turnItems,
       providerSession?.lastError ?? null,
     ) ?? latestUnheldRun(runs);
-  const activeRun =
-    runs
-      .filter(isInterruptibleRunForShell)
-      .toSorted((left, right) => right.ordinal - left.ordinal)[0] ?? null;
-  const activityRun =
-    runs.filter(isActivityRunForShell).toSorted((left, right) => right.ordinal - left.ordinal)[0] ??
-    null;
-  const liveRunIds = new Set(runs.filter(isActivityRunForShell).map((run) => run.id));
+  const activityRuns = projection.runs
+    .filter(isActivityRunForShell)
+    .filter(
+      (run) =>
+        !isSilentRunForShell(run, projection) ||
+        (isInterruptibleRunForShell(run) &&
+          deriveKeepWarmHold(run.id, projection.turnItems) !== null),
+    )
+    .toSorted((left, right) => right.ordinal - left.ordinal);
+  const activeRun = activityRuns.find(isInterruptibleRunForShell) ?? null;
+  const activityRun = activityRuns[0] ?? null;
+  const liveRunIds = new Set(activityRuns.map((run) => run.id));
   let pendingRuntimeRequest = pendingRuntimeRequestSummary(
     projection.runtimeRequests
       .filter((request) => request.status === "pending")
@@ -2142,6 +2145,7 @@ export function threadShellFromProjection(
     providerThreads: projection.providerThreads,
     turnItems: projection.turnItems,
     activeProviderThreadId: projection.thread.activeProviderThreadId,
+    hasActiveRun: activeRun !== null,
     runs,
     pullRequests: projection.thread.pullRequests,
     issueWatches: projection.thread.issueWatches,
@@ -9268,6 +9272,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
       )`;
     };
+    const showsShellActivity = (alias: string) => {
+      const run = sql.literal(alias);
+      return sql`(
+        NOT ${isSilentShellRun(alias)} OR (
+          ${run}.status IN ('preparing', 'starting', 'running') AND EXISTS (
+            SELECT 1 FROM orchestration_v2_projection_turn_items hold
+            WHERE hold.thread_id = ${run}.thread_id AND hold.run_id = ${run}.run_id
+            AND hold.type = 'system_notice'
+            AND hold.status = 'running'
+            AND json_type(hold.payload_json, '$.keepWarm') = 'object'
+          )
+        )
+      )`;
+    };
     // The newest run not held or outlived before it started, matching latestUnheldRun.
     const presentedShellRunId = (threadId: Statement.Fragment) => sql`(
       SELECT candidate.run_id
@@ -9376,7 +9394,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   INDEXED BY orchestration_v2_projection_runs_thread_status_idx
                 WHERE r.thread_id = t.thread_id
                   AND r.status IN ('preparing', 'starting', 'running', 'waiting')
-                  AND NOT ${isSilentShellRun("r")}
+                  AND ${showsShellActivity("r")}
                 ORDER BY r.ordinal DESC, r.run_id DESC
                 LIMIT 1
               ) AS activity_run_status,
@@ -9391,7 +9409,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   INDEXED BY orchestration_v2_projection_runs_thread_status_idx
                 WHERE r.thread_id = t.thread_id
                   AND r.status IN ('preparing', 'starting', 'running', 'waiting')
-                  AND NOT ${isSilentShellRun("r")}
+                  AND ${showsShellActivity("r")}
                 ORDER BY r.ordinal DESC, r.run_id DESC
                 LIMIT 1
               ) AS activity_run_started_at,
@@ -9513,7 +9531,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 INDEXED BY orchestration_v2_projection_runs_thread_status_idx
               WHERE r.thread_id = t.thread_id
                 AND r.status IN ('preparing', 'starting', 'running')
-                AND NOT ${isSilentShellRun("r")}
+                AND ${showsShellActivity("r")}
               ORDER BY r.ordinal DESC, r.run_id DESC
               LIMIT 1
             )

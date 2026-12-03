@@ -1,8 +1,10 @@
 import { describe, expect, it, vi } from "vite-plus/test";
+import { RunId } from "@t3tools/contracts";
 
 import {
   createThreadNotificationGate,
   isSnoozedForNotification,
+  observeThreadCompletion,
   RELEASED_COMPLETION_GRACE_MS,
   type ThreadNotificationObservation,
 } from "./ThreadNotificationCoordinator.logic";
@@ -65,6 +67,33 @@ describe("createThreadNotificationGate", () => {
     observe(working);
     observe(completed(1));
     expect(notify).toHaveBeenCalledTimes(1);
+  });
+
+  it("remembers the completion when first seen during a held compaction", () => {
+    const { notify, observe } = harness();
+    const latestRun = {
+      runId: RunId.make("completed"),
+      status: "completed" as const,
+      completedAt: "2026-12-03T17:00:00Z",
+    };
+    observe({
+      ...working,
+      ...observeThreadCompletion(
+        {
+          activeRunId: RunId.make("compact"),
+          keepWarmHold: { resetAt: "2026-12-03T18:00:00Z", releaseAt: "2026-12-03T17:10:00Z" },
+        },
+        latestRun,
+        false,
+      ),
+    });
+    observe({
+      ...working,
+      ...observeThreadCompletion({ activeRunId: null }, latestRun, true),
+    });
+    expect(notify).not.toHaveBeenCalled();
+    observe(completed(Date.parse(latestRun.completedAt) + 1));
+    expect(notify.mock.calls).toEqual([["thread", "completion"]]);
   });
 
   it("notifies each newer completion immediately", () => {
@@ -162,7 +191,7 @@ describe("createThreadNotificationGate", () => {
     observe(waking);
     observe(woke(2));
     expect(notify).toHaveBeenCalledTimes(1);
-    observe(working);
+    observe({ ...working, completedAt: 2 });
     vi.advanceTimersByTime(RELEASED_COMPLETION_GRACE_MS);
     expect(notify).toHaveBeenCalledTimes(1);
     observe(completed(3));

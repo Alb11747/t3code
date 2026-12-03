@@ -1666,6 +1666,61 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
     );
   });
 
+  it.effect("pauses a compaction held by the weekly reserve", () => {
+    const sessions: Array<ClaudeKeepWarm.ClaudeKeepWarmSession> = [];
+    return Effect.gen(function* () {
+      const harness = yield* makeWakeHarnessWithOptions({ close: Queue.shutdown });
+      const now = yield* DateTime.now;
+      yield* harness.runtime.compactThread!(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-claude-reserve-compaction"),
+          providerTurnOrdinal: 1,
+          text: "/compact",
+          attachments: [],
+        }),
+      );
+      const session = sessions[0]!;
+      const turn = (yield* session.turn)!;
+      const hold = {
+        kind: "pin",
+        window: "7d",
+        protectedReserve: true,
+        resetAt: DateTime.formatIso(DateTime.add(now, { hours: 2 })),
+        releaseAt: DateTime.formatIso(DateTime.add(now, { minutes: 5 })),
+      } as const;
+      yield* session.show(turn, hold);
+      const notice = (yield* Queue.take(harness.systemNoticeReceipts)).turnItem;
+      assert.deepInclude(notice, { status: "running", keepWarm: hold });
+
+      yield* session.pause({ ...turn, hold }, hold);
+      const terminal = yield* Queue.take(harness.terminalReceipts);
+      assert.equal(terminal.status, "failed");
+      assert.deepInclude(terminal.failure, { class: "usage_limit", resetAt: hold.resetAt });
+      assert.deepInclude((yield* Queue.take(harness.systemNoticeReceipts)).turnItem, {
+        id: notice.id,
+        status: "completed",
+      });
+    }).pipe(
+      Effect.provideService(ClaudeKeepWarm.ClaudeKeepWarm, {
+        register: (session) => Effect.sync(() => void sessions.push(session)),
+        find: () => Effect.succeed(null),
+        release: () => Effect.void,
+        forget: Effect.void,
+      }),
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    );
+  });
+
   it.effect("shows a timed usage override in later turns and reports its expiry", () => {
     const sessions: Array<ClaudeKeepWarm.ClaudeKeepWarmSession> = [];
     return Effect.gen(function* () {

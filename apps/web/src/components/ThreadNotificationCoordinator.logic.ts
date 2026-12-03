@@ -2,6 +2,9 @@ import {
   effectiveSnoozed,
   type ThreadSnoozeShell,
 } from "@t3tools/client-runtime/state/thread-settled";
+import type { ThreadRunSummary } from "@t3tools/client-runtime/state/models";
+import type { OrchestrationV2ThreadShell } from "@t3tools/contracts";
+import { monitorHoldsWakeCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 
 export type ThreadNotificationKind = "input" | "completion";
 
@@ -20,6 +23,28 @@ export interface ThreadNotificationObservation {
 
 /** Matches the push relay's completion confirmation: a final wake can start right after a progress wake. */
 export const RELEASED_COMPLETION_GRACE_MS = 5_000;
+
+export function observeThreadCompletion(
+  shell: Pick<
+    OrchestrationV2ThreadShell,
+    "activeRunId" | "keepWarmHold" | "latestRunBackgroundWake" | "pendingBackgroundTasks"
+  >,
+  latestRun: Pick<ThreadRunSummary, "runId" | "status" | "completedAt"> | null,
+  ready: boolean,
+): Pick<ThreadNotificationObservation, "settled" | "completedAt"> {
+  if (latestRun?.status !== "completed") return { settled: false, completedAt: null };
+  const settled = ready && !monitorHoldsWakeCompletion(shell);
+  // A client that first sees a held compaction must remember the earlier run's completion.
+  const laterHeldRun =
+    shell.keepWarmHold != null &&
+    shell.activeRunId !== null &&
+    shell.activeRunId !== latestRun.runId;
+  const completedAt = Date.parse(latestRun.completedAt ?? "");
+  return {
+    settled,
+    completedAt: (settled || laterHeldRun) && Number.isFinite(completedAt) ? completedAt : null,
+  };
+}
 
 /**
  * Whether completion notifications are suppressed by snooze. A completion that landed
@@ -89,7 +114,7 @@ export function createThreadNotificationGate<Key>(
       // The grace survives updates that keep the wake's completion; anything else cancels it.
       const pending = releases.get(key);
       const silenced = options.archived || options.quiet || options.snoozed;
-      if (pending?.at === next.completedAt && !silenced) {
+      if (pending?.at === next.completedAt && next.settled && !silenced) {
         if (pending.timer === undefined) release(key, pending.at);
         return;
       }
