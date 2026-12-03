@@ -13274,5 +13274,6 @@
     " au tour suivant après le compactage. Si le compactage est ignoré, il garde son compte actuel."
   ],
   "f946d79221443f62": "Compacter et changer…",
-  "193fb33fdadbd4d2": "Compacte sur le compte chaud, donc le nouveau n’écrit que le résumé."
+  "193fb33fdadbd4d2": "Compacte sur le compte chaud, donc le nouveau n’écrit que le résumé.",
+  "ae5c594130a957ab": "Livraison non confirmée"
 }

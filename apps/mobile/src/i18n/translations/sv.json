@@ -13084,5 +13084,6 @@
     " på nästa tur efter komprimeringen. Om komprimeringen hoppas över behåller tråden sitt nuvarande konto."
   ],
   "f946d79221443f62": "Komprimera och byt…",
-  "193fb33fdadbd4d2": "Komprimerar på det varma kontot, så det nya skriver bara sammanfattningen."
+  "193fb33fdadbd4d2": "Komprimerar på det varma kontot, så det nya skriver bara sammanfattningen.",
+  "ae5c594130a957ab": "Leverans ej bekräftad"
 }

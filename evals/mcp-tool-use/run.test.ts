@@ -456,6 +456,32 @@ const failed = (expect: Parameters<typeof gradeSample>[0], run: SampleRun) =>
     .filter((check) => !check.pass)
     .map((check) => check.check);
 
+it("grades bare and linked addresses for the expected thread and environment", () => {
+  const threadId = ThreadId.make("mcp:11111111-1111-4111-8111-111111111111");
+  const environmentId = EnvironmentId.make("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee");
+  const expect = {
+    calls: [{ tool: "t3_thread_send", threadAddress: { threadId, environmentId } }],
+  };
+  const passes = (address: string, explicitEnvironment?: string) =>
+    failed(expect, {
+      calls: [
+        {
+          step: 0,
+          tool: "t3_thread_send",
+          input: { threadId: address, environmentId: explicitEnvironment },
+        },
+      ],
+      text: "",
+      stopReason: "end_turn",
+      linked: [],
+    }).length === 0;
+  assert.isTrue(passes(threadId));
+  assert.isTrue(passes(`[Reviewer](t3-thread://v2/${environmentId}/${threadId})`));
+  assert.isFalse(passes(`<t3-thread://v2/wrong-environment/${threadId}>`));
+  assert.isFalse(passes(`<t3-thread://v2/${environmentId}/wrong-thread>`));
+  assert.isFalse(passes(threadId, "wrong-environment"));
+});
+
 it("passes a good run and names every rule a bad run breaks", () => {
   const expect = {
     calls: [{ tool: "delegate_task", args: { task: "~FINDING", "target.options": "~max" } }],

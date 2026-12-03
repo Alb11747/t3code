@@ -13214,5 +13214,6 @@
     " en su siguiente turno tras la compactación. Si se omite la compactación, sigue en su cuenta actual."
   ],
   "f946d79221443f62": "Compactar y cambiar…",
-  "193fb33fdadbd4d2": "Compacta en la cuenta caliente, así que la nueva solo escribe el resumen."
+  "193fb33fdadbd4d2": "Compacta en la cuenta caliente, así que la nueva solo escribe el resumen.",
+  "ae5c594130a957ab": "Entrega sin confirmar"
 }

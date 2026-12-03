@@ -4273,7 +4273,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     threadId: ThreadId,
     completedRunId: RunId,
   ) {
-    const held = yield* projectionStore.getHeldQueuedRuns(threadId);
+    const held = (yield* projectionStore.getHeldQueuedRuns(threadId)).filter(
+      (run) => run.deliveryUncertain !== true,
+    );
     if (held.length === 0) return;
     const projection = yield* projectionStore.getThreadRecords(
       threadId,
@@ -8751,6 +8753,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           if (
             run.status !== "queued" ||
             run.queueHeld !== true ||
+            run.deliveryUncertain === true ||
             (command.creationSource !== "web" && command.creationSource !== "mobile")
           )
             continue;
@@ -9652,6 +9655,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (run) =>
           run.status === "queued" &&
           run.queueHeld === true &&
+          run.deliveryUncertain !== true &&
           run.afterCompactionMessageId === undefined,
       )
         ? (latestRun ?? undefined)
@@ -9719,7 +9723,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.scheduledTaskId === undefined;
     const heldRunsToRelease =
       sentByUserFromClient && startsOrQueuesRun && !worktreeSetupUnresolved
-        ? projection.runs.filter((run) => run.status === "queued" && run.queueHeld === true)
+        ? projection.runs.filter(
+            (run) =>
+              run.status === "queued" && run.queueHeld === true && run.deliveryUncertain !== true,
+          )
         : [];
     // Between a compaction's end and its message's start, a send queues behind that message.
     const compactionFollowUp =
@@ -9986,6 +9993,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               (candidate) =>
                 candidate.status === "queued" &&
                 candidate.queueHeld === true &&
+                candidate.deliveryUncertain !== true &&
                 candidate.afterCompactionMessageId === undefined,
             );
       // Buffered wakes need a T3 run for output the CLI already started producing.
@@ -14722,6 +14730,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Queued run ${command.queuedRunId} is not queued.`,
       });
     }
+    if (storedQueuedRun.deliveryUncertain === true) {
+      return yield* new OrchestratorCommandRejectedError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Use Send now while the thread is idle to resend this unconfirmed message.",
+      });
+    }
     const sendNow =
       command.interrupt === true &&
       command.requestedBy !== "agent" &&
@@ -16142,7 +16157,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Messages held by this preparation follow the run again. A later run's hold stays in place.
     const preparationOwnsQueue = latestExecutedRun(projection.runs)?.id === state.run.id;
     for (const run of projection.runs) {
-      if (!preparationOwnsQueue || run.status !== "queued" || run.queueHeld !== true) continue;
+      if (
+        !preparationOwnsQueue ||
+        run.status !== "queued" ||
+        run.queueHeld !== true ||
+        run.deliveryUncertain === true
+      )
+        continue;
       yield* emitEvent({
         type: "run.updated",
         threadId: command.threadId,
@@ -20015,7 +20036,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             selectedRun === undefined ||
             selectedMessage === undefined ||
             selectedMessage.delegatedCompletion !== undefined ||
-            selectedMessage.notification !== undefined ||
+            (selectedMessage.notification !== undefined &&
+              selectedRun.deliveryUncertain !== true) ||
             selectedRun.boundaryOffer !== undefined ||
             projection.runs.some(isActiveRun)
           ) {
@@ -20026,7 +20048,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             });
           }
         }
-        const nextRun = selectedRun ?? queuedRunsInDeliveryOrder(projection)[0];
+        const nextRun =
+          selectedRun ??
+          queuedRunsInDeliveryOrder(projection).find((run) => run.deliveryUncertain !== true);
         const nextInstanceId =
           nextRun === undefined
             ? projection.thread.providerInstanceId
@@ -20081,7 +20105,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
         const now = yield* DateTime.now;
-        for (const run of queued) {
+        const releasable = queued.filter(
+          (run) => run.deliveryUncertain !== true || run.id === selectedRunId,
+        );
+        for (const run of releasable) {
           yield* emit(
             events,
             command,
@@ -20094,6 +20121,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             payload: {
               ...run,
               queueHeld: false,
+              ...(run.deliveryUncertain === true ? { deliveryUncertain: undefined } : {}),
               ...(command.type === "queued-run.start" &&
               command.requestedBy !== "agent" &&
               run.id === selectedRunId &&
@@ -20103,7 +20131,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             },
           });
         }
-        if (queued.length === 0) {
+        if (releasable.length === 0) {
           yield* emit(
             events,
             command,

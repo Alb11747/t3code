@@ -993,6 +993,7 @@ export const OrchestrationV2Run = Schema.Struct({
   status: OrchestrationV2RunStatus,
   queuePosition: Schema.optional(Schema.NullOr(PositiveInt)),
   queueHeld: Schema.optional(Schema.Boolean),
+  deliveryUncertain: Schema.optional(Schema.Literal(true)),
   codexUsageHold: Schema.optional(Schema.NullOr(CodexUsageHold)),
   codexSubmissionAttemptId: Schema.optional(RunAttemptId),
   allowCodexCredits: Schema.optional(Schema.Literal(true)),

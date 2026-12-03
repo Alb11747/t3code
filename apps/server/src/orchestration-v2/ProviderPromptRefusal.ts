@@ -27,6 +27,6 @@ export const refusedBeforePrompt = (error: unknown): boolean =>
   PROMPT_REFUSAL_TAGS.some((tag) => Predicate.isTagged(error, tag)) ||
   (isProviderAdapterTurnStartError(error) && error.refusedBeforePrompt === true) ||
   (isProviderAdapterProtocolError(error) &&
-    error.driver === "claudeAgent" &&
-    error.detail === CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL) ||
+    ((error.driver === "claudeAgent" && error.detail === CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL) ||
+      (error.driver === "codex" && error.reason === "provider_start_busy"))) ||
   (Predicate.hasProperty(error, "cause") && refusedBeforePrompt(error.cause));

@@ -4152,15 +4152,21 @@ effectIt.effect("starts one provider turn with the queued reports in delivery or
       senderThreadId: ThreadId.make("sender:second"),
       text: "Second report.",
     };
+    const restored = {
+      ...second,
+      id: MessageId.make("message:restored"),
+      runId: RunId.make("run:restored"),
+      text: "Restored to the queue.",
+    };
     harness.setProjection({
       ...projection,
       runs: [
         {
           ...run,
-          queuedReportMessageIds: [second.id],
+          queuedReportMessageIds: [second.id, restored.id],
         },
       ],
-      messages: [second, first],
+      messages: [restored, second, first],
     });
 
     yield* harness.start;

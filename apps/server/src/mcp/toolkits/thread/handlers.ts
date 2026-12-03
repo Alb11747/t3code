@@ -69,6 +69,7 @@ function queueEntry(
     queuedRunId: run.id,
     text: characters.slice(0, limit).join(""),
     truncated: characters.length > limit,
+    ...(run.deliveryUncertain === true ? { deliveryUncertain: true as const } : {}),
   };
 }
 const dispatch = Effect.fn("mcp.dispatchThreadCommand")(function* (
@@ -729,8 +730,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             }));
           }
           case "start": {
-            // The orchestrator refuses notices and delegated results and keeps every hold, so
-            // a successful command can leave the message queued; report what happened to it.
+            // Some prerequisites keep the message queued even when the command succeeds.
             const { scope, threads, projection } = yield* readThread(input.threadId);
             const threadId = projection.thread.id;
             const result = yield* threads

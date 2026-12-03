@@ -920,19 +920,19 @@ export const layer: Layer.Layer<
           ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
           : undefined;
       const providerMessage = unsentResumeMessage ?? message;
-      const reportMessages = (unsentResumeMessage === undefined ? run : resumeSource)
-        ?.queuedReportMessageIds;
+      const batchRun = unsentResumeMessage === undefined ? run : resumeSource;
       let batchText: string | undefined;
-      if (reportMessages !== undefined && attempt.recovery === undefined) {
+      if (batchRun?.queuedReportMessageIds !== undefined && attempt.recovery === undefined) {
         const texts = [withMessageSenderNote(providerMessage, providerMessage.text)];
-        for (const id of reportMessages) {
+        for (const id of batchRun.queuedReportMessageIds) {
           const report = projection.messages.find((message) => message.id === id);
           if (report === undefined)
             return yield* new ProviderTurnStartError({
               runId,
               cause: `Queued report ${id} was not found.`,
             });
-          texts.push(withMessageSenderNote(report, report.text));
+          // Older terminal records could still name a member returned to its original run.
+          if (report.runId === batchRun.id) texts.push(withMessageSenderNote(report, report.text));
         }
         batchText = texts.join("\n\n");
       }

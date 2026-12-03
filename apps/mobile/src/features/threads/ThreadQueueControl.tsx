@@ -396,7 +396,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                         )}
                         {title}
                       </Text>
-                      {entry.delivery !== "queued" ? (
+                      {entry.delivery !== "queued" || run.deliveryUncertain === true ? (
                         <Text className="text-2xs text-foreground-muted">
                           {m(entry.deliveryLabel)}
                         </Text>

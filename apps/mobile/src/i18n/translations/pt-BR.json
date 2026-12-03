@@ -13211,5 +13211,6 @@
     " no turno seguinte à compactação. Se a compactação for ignorada, ela permanece na conta atual."
   ],
   "f946d79221443f62": "Compactar e trocar…",
-  "193fb33fdadbd4d2": "Compacta na conta aquecida, então a nova grava só o resumo."
+  "193fb33fdadbd4d2": "Compacta na conta aquecida, então a nova grava só o resumo.",
+  "ae5c594130a957ab": "Entrega não confirmada"
 }

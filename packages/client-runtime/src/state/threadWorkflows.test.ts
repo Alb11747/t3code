@@ -397,7 +397,7 @@ describe("thread workflows", () => {
     }
   });
 
-  it("hides automatic completion delivery from the visible queue", () => {
+  it.each([false, true])("shows uncertain delivery (%s)", (uncertain) => {
     const state = deriveThreadQueueWorkflowState({
       thread: { id: "thread", activeProviderThreadId: null },
       turnItems: [],
@@ -408,6 +408,7 @@ describe("thread workflows", () => {
           userMessageId: "provider-wake",
           ordinal: 4,
           queuePosition: 3,
+          ...(uncertain ? { queueHeld: true, deliveryUncertain: true } : {}),
         },
         {
           id: "automatic",
@@ -450,9 +451,15 @@ describe("thread workflows", () => {
       providerSessions: [],
     } as never);
 
-    expect(state.queuedRuns.map(({ run, text }) => [run.id, text])).toEqual([
-      ["visible", "Visible queued message"],
-    ]);
+    expect(state.isHeld).toBe(false);
+    expect(state.queuedRuns.map(({ run, deliveryLabel }) => [run.id, deliveryLabel])).toEqual(
+      uncertain
+        ? [
+            ["visible", "Queued"],
+            ["provider-wake", "Delivery unconfirmed"],
+          ]
+        : [["visible", "Queued"]],
+    );
   });
 
   it("removes only the promoted head from the visible queue", () => {

@@ -269,7 +269,7 @@ export const restoreBatchInbox = Effect.fnUntraced(function* (
           status: "queued",
           queuePosition,
           completedAt: null,
-          ...(uncertain ? { queueHeld: true } : {}),
+          ...(uncertain ? { queueHeld: true, deliveryUncertain: true } : {}),
         },
       },
       {
@@ -336,7 +336,7 @@ export const restoreBatchInbox = Effect.fnUntraced(function* (
         type: "system_notice",
         title: "Inbox delivery unconfirmed",
         message:
-          "These inbox messages are held. Check whether the provider read them before resuming the queue.",
+          "Check whether the provider read the held inbox messages. Use Send now to resend an item, or remove it from the queue.",
         startedAt: occurredAt,
         completedAt: occurredAt,
         updatedAt: occurredAt,

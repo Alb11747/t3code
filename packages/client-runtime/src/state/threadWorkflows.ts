@@ -197,7 +197,9 @@ export function getUserQueuedThreadRuns(
       .map((message) => message.id),
   );
   return projection.runs.filter(
-    (run) => run.status === "queued" && !automaticCompletionMessageIds.has(run.userMessageId),
+    (run) =>
+      run.status === "queued" &&
+      (run.deliveryUncertain === true || !automaticCompletionMessageIds.has(run.userMessageId)),
   );
 }
 
@@ -242,11 +244,13 @@ export function deriveThreadQueueWorkflowState(
       run,
       delivery,
       deliveryLabel:
-        delivery === "delivering"
-          ? resolve(msg("Delivering"))
-          : delivery === "pending"
-            ? resolve(msg("Pending"))
-            : resolve(msg("Queued")),
+        run.deliveryUncertain === true
+          ? resolve(msg("Delivery unconfirmed"))
+          : delivery === "delivering"
+            ? resolve(msg("Delivering"))
+            : delivery === "pending"
+              ? resolve(msg("Pending"))
+              : resolve(msg("Queued")),
       editBlockedReason:
         delivery === "delivering"
           ? resolve(msg("This message is being delivered to the agent"))
@@ -255,7 +259,9 @@ export function deriveThreadQueueWorkflowState(
       text: message?.context?.guest?.text ?? message?.text ?? resolve(msg("Queued message")),
       attachments: message?.attachments ?? [],
       messageId: run.userMessageId,
-      stopBlocksPromotion: stopRequested && !(message !== undefined && isSlashCommand(message)),
+      stopBlocksPromotion:
+        run.deliveryUncertain === true ||
+        (stopRequested && !(message !== undefined && isSlashCommand(message))),
       ...(message?.context ? { context: message.context } : {}),
       ...(message ? { message } : {}),
     } satisfies QueuedThreadRun;
@@ -264,7 +270,9 @@ export function deriveThreadQueueWorkflowState(
   return {
     activeRun,
     queuedRuns,
-    isHeld: projection.runs.some((run) => run.status === "queued" && run.queueHeld === true),
+    isHeld: projection.runs.some(
+      (run) => run.status === "queued" && run.queueHeld === true && run.deliveryUncertain !== true,
+    ),
     canSendNow:
       activeRun === null &&
       projection.thread.archivedAt == null &&

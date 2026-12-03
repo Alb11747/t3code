@@ -640,6 +640,8 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     beforePrompt = () => Effect.void,
     rejectPrompt = () => false,
     rejectionConfirmed = true,
+    rejectWithCodexBusy = false,
+    interruptBeforeAcceptance = () => false,
     replacementNativeThreadId,
   }: {
     canRestart?: boolean;
@@ -669,6 +671,8 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error>;
     rejectPrompt?: (turn: ProviderAdapter.ProviderAdapterV2TurnInput) => boolean;
     rejectionConfirmed?: boolean;
+    rejectWithCodexBusy?: boolean;
+    interruptBeforeAcceptance?: (turn: ProviderAdapter.ProviderAdapterV2TurnInput) => boolean;
     replacementNativeThreadId?: string;
   } = {},
 ) {
@@ -707,6 +711,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
         const turnUpdated = (
           turn: ProviderAdapter.ProviderAdapterV2TurnInput,
           status: "running" | "interrupted",
+          unaccepted = false,
         ) =>
           Queue.offer(events, {
             type: "provider_turn.updated",
@@ -716,15 +721,18 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
               providerThreadId: turn.providerThread.id,
               nodeId: turn.rootNodeId,
               runAttemptId: turn.attemptId,
-              nativeTurnRef: {
-                driver,
-                nativeId: `native:${turn.attemptId}`,
-                strength: "strong",
-              },
+              nativeTurnRef: unaccepted
+                ? null
+                : {
+                    driver,
+                    nativeId: `native:${turn.attemptId}`,
+                    strength: "strong",
+                  },
               ordinal: turn.providerTurnOrdinal,
               status,
-              startedAt: now,
+              startedAt: unaccepted ? null : now,
               completedAt: status === "running" ? null : now,
+              ...(unaccepted ? { promptDropped: true } : {}),
             },
           });
         const startTurn = (turn: ProviderAdapter.ProviderAdapterV2TurnInput) =>
@@ -750,8 +758,31 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
                 threadId: turn.threadId,
                 providerThreadId: turn.providerThread.id,
                 runId: turn.runId,
-                refusedBeforePrompt: rejectionConfirmed,
+                refusedBeforePrompt: rejectionConfirmed && !rejectWithCodexBusy,
+                ...(rejectWithCodexBusy
+                  ? {
+                      cause: new ProviderAdapter.ProviderAdapterProtocolError({
+                        driver,
+                        reason: "provider_start_busy",
+                        detail: "Codex remained busy after three turn start attempts",
+                      }),
+                    }
+                  : {}),
               });
+            }
+            if (interruptBeforeAcceptance(turn)) {
+              yield* turnUpdated(turn, "interrupted", true);
+              yield* Queue.offer(events, {
+                type: "turn.terminal",
+                driver,
+                providerThreadId: turn.providerThread.id,
+                providerTurnId: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
+                runOrdinal: turn.runOrdinal,
+                status: "interrupted",
+                failure: null,
+                threadDisposition: "reusable",
+              });
+              return;
             }
             yield* turnUpdated(turn, "running");
           });
@@ -2968,24 +2999,50 @@ it.effect.each([true, false])(
   (rejectionConfirmed) =>
     Effect.scoped(
       Effect.gen(function* () {
+        let rejectLead = true;
+        const endsBeforeAcceptance = (turn: ProviderAdapter.ProviderAdapterV2TurnInput) => {
+          if (!rejectLead || turn.message.messageId !== "message:alpha") return false;
+          rejectLead = false;
+          return true;
+        };
         const harness = yield* nextTurnSelectionHarness("inbox-rejected-batch", {
-          rejectPrompt: (turn) => turn.message.messageId === "message:alpha",
-          rejectionConfirmed,
+          rejectPrompt: (turn) => rejectionConfirmed && endsBeforeAcceptance(turn),
+          rejectionConfirmed: false,
+          rejectWithCodexBusy: rejectionConfirmed,
+          interruptBeforeAcceptance: (turn) => !rejectionConfirmed && endsBeforeAcceptance(turn),
         });
         yield* Effect.gen(function* () {
           const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
           const threadId = yield* harness.startFirstTurn;
           yield* sendBatchFixture(threadId, "alpha", "agent");
           yield* sendBatchFixture(threadId, "bravo", "command");
           const before = yield* orchestrator.getThreadProjection(threadId);
           const member = before.runs.find((run) => run.userMessageId === "message:bravo")!;
+          const lead = before.runs.find((run) => run.userMessageId === "message:alpha")!;
+          const ended = yield* orchestrator.streamDomainEvents.pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "run.updated" &&
+                event.payload.id === lead.id &&
+                event.payload.status === (rejectionConfirmed ? "failed" : "interrupted"),
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped({ startImmediately: true }),
+          );
           yield* finishBatchFixtureTurn(harness, threadId, 0);
+          yield* Fiber.join(ended);
           const after = yield* orchestrator.getThreadProjection(threadId);
           const restored = after.runs.find((run) => run.id === member.id);
+          const failed = after.runs.find((run) => run.userMessageId === "message:alpha")!;
           assert.isDefined(restored);
           assert.notEqual(restored!.status, "cancelled");
+          assert.isUndefined(failed.queuedReportMessageIds);
+          assert.isUndefined(failed.queuedBatchMembers);
           if (!rejectionConfirmed) {
             assert.isTrue(restored!.queueHeld);
+            assert.isTrue(restored!.deliveryUncertain);
             assert.isTrue(
               after.turnItems.some((item) => item.title === "Inbox delivery unconfirmed"),
             );
@@ -2994,6 +3051,51 @@ it.effect.each([true, false])(
             after.messages.find((message) => message.id === member.userMessageId)?.runId,
             member.id,
           );
+          if (rejectionConfirmed) {
+            assert.isUndefined(restored!.deliveryUncertain);
+            return;
+          }
+
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("resume:failed-batch"),
+            threadId,
+            messageId: MessageId.make("message:resume-failed-batch"),
+            manualContinuationOfRunId: failed.id,
+            text: "Continue where you left off.",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+          assert.include(harness.started[2]!.message.text, "alpha");
+          assert.notInclude(harness.started[2]!.message.text, "bravo");
+          yield* finishBatchFixtureTurn(harness, threadId, 2);
+
+          yield* orchestrator.dispatch({
+            type: "queue.resume",
+            commandId: CommandId.make("resume:queue-after-batch"),
+            threadId,
+          });
+          yield* worker.drain();
+          assert.lengthOf(harness.started, 3);
+          assert.include(
+            (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+              (run) => run.id === member.id,
+            ),
+            { status: "queued", queueHeld: true, deliveryUncertain: true },
+          );
+          yield* orchestrator.dispatch({
+            type: "queued-run.start",
+            commandId: CommandId.make("start:uncertain-member"),
+            threadId,
+            runId: member.id,
+            requestedBy: "agent",
+          });
+          yield* worker.drain();
+          assert.lengthOf(harness.started, 4);
+          assert.include(harness.started[3]!.message.text, "bravo");
         }).pipe(Effect.provide(harness.layer));
       }),
     ),

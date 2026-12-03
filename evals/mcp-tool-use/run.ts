@@ -50,7 +50,8 @@ import {
 } from "@t3tools/contracts";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { THEME_GUIDE } from "@t3tools/shared/themeCss";
-import { formatThreadLink } from "@t3tools/shared/threadLinks";
+import { formatThreadLink, threadLinkCandidates } from "@t3tools/shared/threadLinks";
+import { readThreadAddressLink } from "../../apps/server/src/mcp/mcpAddresses.ts";
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
 import { formatCompactionReminder } from "../../apps/server/src/orchestration-v2/Adapters/compactionReminder.ts";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
@@ -214,6 +215,9 @@ const PriorToolCall = Schema.Struct({
 const McpToolUseCall = Schema.Struct({
   tool: Schema.String,
   args: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+  threadAddress: Schema.optional(
+    Schema.Struct({ threadId: ThreadId, environmentId: EnvironmentId }),
+  ),
 });
 const McpToolUseCallWithAlternatives = Schema.Struct({
   ...McpToolUseCall.fields,
@@ -2633,6 +2637,24 @@ const withPage = (tool: string, input: unknown, files: ReadonlyMap<string, strin
   return { ...input, page };
 };
 
+function matchesThreadAddress(
+  expected: NonNullable<McpToolUseCall["threadAddress"]>,
+  input: unknown,
+): boolean {
+  if (!isRecord(input) || typeof input.threadId !== "string") return false;
+  if (input.environmentId !== undefined && input.environmentId !== expected.environmentId)
+    return false;
+  if (input.threadId === expected.threadId) return true;
+  const link = readThreadAddressLink(input.threadId);
+  return (
+    link !== undefined &&
+    threadLinkCandidates(link, expected.environmentId).some(
+      ({ threadId, environmentId }) =>
+        threadId === expected.threadId && environmentId === expected.environmentId,
+    )
+  );
+}
+
 /** `pasted` is the thread's user text (`pastedText`), for request_secret's `value`. */
 export const gradeSample = (
   expect: McpToolUseCase["expect"],
@@ -2658,7 +2680,7 @@ export const gradeSample = (
   const count = (tool: string) =>
     calls.filter((call) => tool.split("|").includes(call.tool)).length;
   const found = (
-    { tool, args = {}, argsAnyOf, exactArrayArgs, success }: McpToolUseCall,
+    { tool, args = {}, argsAnyOf, exactArrayArgs, success, threadAddress }: McpToolUseCall,
     among = calls,
   ) =>
     among.some(
@@ -2666,6 +2688,7 @@ export const gradeSample = (
         tool.split("|").includes(actualTool) &&
         (success === undefined || failed === false) &&
         matches(args, input) &&
+        (threadAddress === undefined || matchesThreadAddress(threadAddress, input)) &&
         (exactArrayArgs === undefined ||
           (isRecord(input) &&
             Object.entries(exactArrayArgs).every(([key, expected]) => {

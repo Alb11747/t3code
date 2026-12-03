@@ -463,6 +463,10 @@ const layerBase: Layer.Layer<
     ) {
       const reportFailures = [];
       const restoredInbox = [];
+      const restoredLeads = new Map<
+        OrchestrationV2DomainEvent["id"],
+        Extract<OrchestrationV2DomainEvent, { type: "run.updated" }>
+      >();
       for (const event of events) {
         if (event.type !== "run.updated") continue;
         const run = event.payload;
@@ -485,7 +489,24 @@ const layerBase: Layer.Layer<
           (run.queuedBatchMembers?.length ?? 0) > 0 &&
           !(yield* receivingTurnAccepted(projectionStore, run, events))
         ) {
-          restoredInbox.push(...(yield* restoreBatchInbox(projectionStore, event, run)));
+          const restoration = yield* restoreBatchInbox(projectionStore, event, run);
+          const restoredMessages = new Set(
+            restoration.flatMap((event) =>
+              event.type === "message.updated" ? [event.payload.id] : [],
+            ),
+          );
+          if (restoredMessages.size > 0) {
+            const remaining = members.filter((id) => !restoredMessages.has(id));
+            restoredLeads.set(event.id, {
+              ...event,
+              payload: {
+                ...run,
+                queuedReportMessageIds: remaining.length === 0 ? undefined : remaining,
+                queuedBatchMembers: undefined,
+              },
+            });
+            restoredInbox.push(...restoration);
+          }
         }
         const messages = yield* projectionStore.getMessagesById(run.threadId, messageIds);
         const reports = [...messages.values()].filter(
@@ -541,7 +562,11 @@ const layerBase: Layer.Layer<
         ),
       );
       return yield* Effect.forEach(
-        [...events, ...restoredInbox, ...reportFailures],
+        [
+          ...events.map((event) => restoredLeads.get(event.id) ?? event),
+          ...restoredInbox,
+          ...reportFailures,
+        ],
         (event): Effect.Effect<OrchestrationV2DomainEvent, unknown> =>
           event.type === "turn-item.updated"
             ? turnItemPositions

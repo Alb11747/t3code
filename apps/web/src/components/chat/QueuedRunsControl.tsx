@@ -157,6 +157,7 @@ export function QueuedRunsControl({
       freshContext: entry.run.freshContext === true,
       delivery: entry.delivery,
       deliveryLabel: entry.deliveryLabel,
+      deliveryUncertain: entry.run.deliveryUncertain === true,
       editBlockedReason: entry.editBlockedReason,
       stopBlocksPromotion: entry.stopBlocksPromotion,
       serverIndex,
@@ -184,6 +185,7 @@ export function QueuedRunsControl({
       freshContext: false,
       delivery: "queued" as const,
       deliveryLabel: gt`Queued`,
+      deliveryUncertain: false,
       editBlockedReason: null,
       stopBlocksPromotion: false,
       serverIndex: null,
@@ -401,7 +403,9 @@ export function QueuedRunsControl({
                     <T>Saving</T>
                   </span>
                 ) : null}
-                {item.delivery !== "queued" ? (
+                {item.deliveryUncertain ? (
+                  <span className="px-1">{item.deliveryLabel}</span>
+                ) : item.delivery !== "queued" ? (
                   <SharedTooltipTrigger
                     render={<span className="px-1" />}
                     label={
