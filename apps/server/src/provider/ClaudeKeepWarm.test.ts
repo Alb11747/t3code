@@ -701,6 +701,32 @@ it.effect.each([
     resetUnknown: true,
     set: { account: WARM, stall: false, stallResumesAt: "1970-01-01T01:00:30.000Z" },
   },
+  // Stopping keeps the thread's own choice over a router pin it did not set: a choice that never
+  // waited does not start waiting, and a stop in force keeps its resume (2026-12-03).
+  {
+    action: "stop_waiting",
+    choice: { sourceId: "hub", account: "account-0000000000000002", stall: false },
+    set: { account: "account-0000000000000002", stall: false },
+  },
+  {
+    action: "stop_waiting",
+    choice: {
+      sourceId: "hub",
+      account: "account-0000000000000002",
+      stall: false,
+      stallResumesAt: "1970-01-02T00:00:00.000Z",
+    },
+    set: {
+      account: "account-0000000000000002",
+      stall: false,
+      stallResumesAt: "1970-01-02T00:00:00.000Z",
+    },
+  },
+  {
+    action: "stop_waiting",
+    choice: { sourceId: "hub", account: "account-d35f1b129b54c235", stall: true },
+    set: { account: "account-d35f1b129b54c235", stall: false, stallResumesAt: hold.resetAt },
+  },
   { action: "stop_waiting", noAlternative: true, error: "No other account is available" },
   { action: "stop_waiting", fallbackPin: true, error: "The pin does not wait" },
   { action: "pause", paused: true },
@@ -795,6 +821,7 @@ it.effect.each([
             Effect.succeed({
               thread: {
                 modelSelection: { instanceId, model },
+                ...("choice" in row ? { accountChoice: row.choice } : {}),
               },
             } as never),
         }),

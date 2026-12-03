@@ -84,6 +84,9 @@ const withCodex = snapshots.map((source) => ({
 
 function testLayer(input: {
   readonly owner?: string | null;
+  // Read at each router pick, for an owner that changes between calls.
+  readonly ownerRef?: { current: string | null };
+  readonly model?: string;
   readonly heldRunId?: string;
   readonly heldCompletedBeforeInterrupt?: boolean;
   // A stall pin's hold, on a router that re-places held requests on a pin change or one before.
@@ -176,7 +179,7 @@ function testLayer(input: {
           input.picks?.push(request);
           return {
             account: request.kind === "compaction" ? OTHER : OWNER,
-            owner: input.owner ?? null,
+            owner: input.ownerRef ? input.ownerRef.current : (input.owner ?? null),
             resetsAt: null,
             basis: "warm",
             // Older routers ignore `kind` and do not echo it.
@@ -204,7 +207,9 @@ function testLayer(input: {
       getThreadRecords: (id, _fields, filter) =>
         Effect.succeed({
           thread: {
-            modelSelection: runsCodex ? { instanceId: "codex", model: "gpt-5" } : modelSelection,
+            modelSelection: runsCodex
+              ? { instanceId: "codex", model: "gpt-5" }
+              : { ...modelSelection, ...(input.model ? { model: input.model } : {}) },
             accountChoice: input.choices?.[id] ?? input.accountChoice,
           },
           runs: input.heldCompletedBeforeInterrupt
@@ -795,6 +800,191 @@ describe("ThreadAccountService.move", () => {
                 usedTokens: 143_000,
                 promptCacheExpiresAt: DateTime.formatIso(DateTime.makeUnsafe(NOW + 30 * 60_000)),
                 updatedAt: DateTime.formatIso(DateTime.makeUnsafe(NOW)),
+              },
+            },
+          ],
+        }),
+      ),
+    );
+  });
+});
+
+describe("ThreadAccountService.move (unowned cache)", () => {
+  const providerThreadId = ProviderThreadId.make("provider-thread:routed");
+  const warmUsage = (usedTokens: number, expiresInMs: number) => [
+    {
+      providerThreadId,
+      tokenUsage: {
+        usedTokens,
+        promptCacheExpiresAt: DateTime.formatIso(DateTime.makeUnsafe(NOW + expiresInMs)),
+        updatedAt: DateTime.formatIso(DateTime.makeUnsafe(NOW)),
+      },
+    },
+  ];
+  const warm = warmUsage(190_000, 30 * 60_000);
+  // Opus has no account-bound thinking, so the router names no owner; its cache still sits warm
+  // on the router's current account (2026-12-03: such a move applied before its compaction).
+  it.effect.each([
+    { name: "compacts a large warm conversation first", usage: warm, result: "pending" },
+    {
+      name: "compacts first when the stored pin is the warm account",
+      usage: warm,
+      choice: OWNER,
+      result: "pending",
+    },
+    {
+      name: "moves a cold conversation at once",
+      usage: warmUsage(190_000, -60_000),
+      result: "applied",
+    },
+    {
+      name: "moves a small conversation at once",
+      usage: warmUsage(10_000, 30 * 60_000),
+      result: "applied",
+    },
+    // Turn starts renew that pin, and the router skips a warm-only compaction pinned elsewhere.
+    {
+      name: "moves at once when the stored pin spilled off the warm account",
+      usage: warm,
+      choice: ELSEWHERE,
+      result: "applied",
+    },
+    // A router-only pin stays through turn starts, so the same holds for it.
+    {
+      name: "compacts first when a router-only pin is the warm account",
+      usage: warm,
+      routerPin: OWNER,
+      result: "pending",
+    },
+    {
+      name: "moves at once when a router-only pin is off the warm account",
+      usage: warm,
+      routerPin: ELSEWHERE,
+      result: "applied",
+    },
+    // The router re-places a held request on the new pin; nothing restarts it.
+    { name: "moves a held request at once", usage: warm, held: true, result: "applied" },
+  ] as const)("$name", (row) => {
+    const pins: Array<Parameters<UsageLimitSources.UsageLimitSources["Service"]["pin"]>[1]> = [];
+    const commands: OrchestrationV2ServerCommand[] = [];
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const service = yield* ThreadAccountService.make;
+      expect(yield* service.move({ threadId, account: OTHER, stall: false })).toBe(row.result);
+      if (row.result === "pending") {
+        expect(pins).toEqual([]);
+        expect(commands).toMatchObject([
+          {
+            type: "message.dispatch",
+            text: "/compact",
+            modelSelection: { model: "claude-opus-5-5" },
+          },
+        ]);
+      } else {
+        // No owner, so nothing signed thinking for another account: nothing to drop.
+        expect(pins).toMatchObject([{ account: OTHER, move: false }]);
+        expect(commands.map((command) => command.type)).toEqual(["thread.account-choice.set"]);
+        expect(commands[0]).not.toHaveProperty("accountMove");
+      }
+    }).pipe(
+      Effect.provide(
+        testLayer({
+          owner: null,
+          model: "claude-opus-5-5",
+          pins,
+          commands,
+          providerTurns: row.usage,
+          ...("held" in row ? { heldRunId: "run-7" } : {}),
+          ...("routerPin" in row
+            ? { control: { pins: [{ session: "native-session", account: row.routerPin }] } }
+            : {}),
+          ...("choice" in row
+            ? {
+                accountChoice: {
+                  sourceId: "hub",
+                  account: row.choice,
+                  stall: false,
+                  instanceId: "claude",
+                },
+              }
+            : {}),
+        }),
+      ),
+    );
+  });
+});
+
+describe("ThreadAccountService.move (unowned cache, after compaction)", () => {
+  // The turn after the compaction can run another model on the same session: whether it drops
+  // thinking follows the owner the router names when the move applies, not when it deferred.
+  it.effect.each([
+    { name: "keeps thinking when the conversation still has no owner", ownerAtApply: null },
+    { name: "drops thinking when an owner appeared since", ownerAtApply: OWNER },
+  ] as const)("$name", ({ ownerAtApply }) => {
+    const ownerRef: { current: string | null } = { current: null };
+    const pins: Array<Parameters<UsageLimitSources.UsageLimitSources["Service"]["pin"]>[1]> = [];
+    const commands: OrchestrationV2ServerCommand[] = [];
+    const runs: Array<{ id: string; userMessageId: unknown; status: string }> = [];
+    const providerThreadId = ProviderThreadId.make("provider-thread:routed");
+    const turnItems: Array<{ readonly runId: string }> = [];
+    const attempts: Array<unknown> = [];
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const routing = yield* ThreadAccountRouting.make;
+      const service = yield* ThreadAccountService.make.pipe(
+        Effect.provideService(ThreadAccountRouting.ThreadAccountRouting, routing),
+      );
+      expect(yield* service.move({ threadId, account: OTHER, stall: false })).toBe("pending");
+      const command = commands.at(-1) as unknown as { messageId: never };
+      runs.push({ id: "run:0", userMessageId: command.messageId, status: "completed" });
+      turnItems.push({
+        type: "compaction",
+        status: "completed",
+        runId: "run:0",
+        providerThreadId,
+        completedAt: DateTime.makeUnsafe(NOW - 1_000),
+      } as never);
+      attempts.push({ runId: "run:0", providerThreadId, nativeThreadId: "native-session" });
+      ownerRef.current = ownerAtApply;
+      expect(
+        yield* routing.prepareTurn({
+          appThread: { id: threadId, accountChoice: null } as never,
+          providerThread: {
+            id: providerThreadId,
+            driver: "claudeAgent",
+            providerInstanceId: "claude",
+            nativeThreadRef: { nativeId: "native-session" },
+          } as never,
+          loadCompactions: Effect.succeed([]),
+        }),
+      ).toBe(ownerAtApply !== null);
+      expect(pins).toMatchObject([
+        { sessions: ["native-session"], account: OTHER, move: ownerAtApply !== null },
+      ]);
+      expect(commands.at(-1)).toMatchObject({
+        type: "thread.account-choice.set",
+        accountChoice: { account: OTHER },
+      });
+      if (ownerAtApply === null) expect(commands.at(-1)).not.toHaveProperty("accountMove");
+      else expect(commands.at(-1)).toHaveProperty("accountMove");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        testLayer({
+          ownerRef,
+          model: "claude-opus-5-5",
+          pins,
+          commands,
+          runs,
+          turnItems,
+          attempts,
+          providerTurns: [
+            {
+              providerThreadId,
+              tokenUsage: {
+                usedTokens: 190_000,
+                promptCacheExpiresAt: DateTime.formatIso(DateTime.makeUnsafe(NOW + 30 * 60_000)),
+                updatedAt: DateTime.formatIso(DateTime.makeUnsafe(NOW - 5_000)),
               },
             },
           ],

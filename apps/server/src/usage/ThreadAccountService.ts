@@ -695,13 +695,18 @@ export const make = Effect.gen(function* () {
       );
   });
 
-  const matchingPins = (target: Target, sessions: ReadonlyArray<string>) =>
+  // Undefined when unreadable or when the router lists no pins at all.
+  const matchingPins = (
+    target: Target,
+    sessions: ReadonlyArray<string>,
+    options?: { readonly noneListed: "empty" },
+  ) =>
     api.control(target.source.id, target.hub).pipe(
       Effect.map(({ pins }) => {
         const prefix = `${target.routerProvider}:`;
         const bare = (session: string) =>
           session.startsWith(prefix) ? session.slice(prefix.length) : session;
-        return pins?.filter((pin) =>
+        return (options?.noneListed === "empty" ? (pins ?? []) : pins)?.filter((pin) =>
           sessions.some((session) => bare(session) === bare(pin.session)),
         );
       }),
@@ -827,8 +832,9 @@ export const make = Effect.gen(function* () {
   });
 
   // Assigned below: `set` defers moves that later call it again.
-  let applyMove: (input: ThreadAccountSetInput) => Effect.Effect<void, ThreadAccountError> = () =>
-    Effect.void;
+  let applyMove: (
+    input: ThreadAccountSetInput,
+  ) => Effect.Effect<boolean, ThreadAccountError> = () => Effect.succeed(false);
   const set = Effect.fn("ThreadAccounts.set")(function* (
     input: ThreadAccountSetInput,
     options?: { readonly compactFirst?: boolean },
@@ -915,16 +921,27 @@ export const make = Effect.gen(function* () {
       : null;
     const owner = pick?.owner ?? null;
     const moved = owner !== null && rename(owner) !== account;
+    // The router names an owner only for models whose thinking is bound to an account; any
+    // other model's cache still sits warm on its current account (Opus, 2026-12-03).
+    const cacheHolder = owner ?? pick?.current ?? null;
+    const leavesCache = cacheHolder !== null && rename(cacheHolder) !== account;
     // The move wakes the router hold. Capture its run before the pin round-trip.
-    const held = moved ? yield* keepWarm.find(input.threadId) : null;
+    const held = leavesCache ? yield* keepWarm.find(input.threadId) : null;
     // A held request needs its account now, so only a running or idle conversation waits.
     if (
-      moved &&
+      leavesCache &&
       options?.compactFirst === true &&
       canWait &&
       session !== undefined &&
       providerThread !== undefined &&
       (held === null || held.turn.hold.released === true) &&
+      // The router skips a warm-only compaction pinned away from the warm account. Turn starts renew
+      // the stored pin and keep a router-only one, so either pinned elsewhere could never compact;
+      // an unreadable router cannot vouch for it either.
+      (current === null || rename(current.account) === rename(cacheHolder)) &&
+      (yield* matchingPins(target, [session], { noneListed: "empty" }))?.every(
+        (pin) => rename(pin.account) === rename(cacheHolder),
+      ) === true &&
       (yield* compactsBeforeMove(input.threadId, providerThread.id))
     ) {
       // A compaction an earlier move queued, still to run, serves this move too.
@@ -1029,22 +1046,26 @@ export const make = Effect.gen(function* () {
           }
         : {}),
     });
-    if (held && held.turn.hold.released !== true) {
+    if (moved && held && held.turn.hold.released !== true) {
       yield* restartHeldForMove(input.threadId, held.turn.runId);
     }
     yield* keepWarm.forget;
-    return "applied";
+    // "moved": applied, and the conversation's next turn drops the old account's thinking.
+    return moved ? ("moved" as const) : ("applied" as const);
   });
   // A change that applied at once replaces a move still waiting for its compaction; a failed one
   // leaves that move in place.
   const change = (input: ThreadAccountSetInput, options?: { readonly compactFirst?: boolean }) =>
     set(input, options).pipe(
       Effect.tap((result) =>
-        result === "applied" ? dropPendingMove(input.threadId) : Effect.void,
+        result === "pending" ? Effect.void : dropPendingMove(input.threadId),
       ),
     );
   applyMove = (input) =>
-    asThreadAccountError(change(input)).pipe(Effect.asVoid, Effect.ensuring(forgetPicks));
+    asThreadAccountError(change(input)).pipe(
+      Effect.map((result) => result === "moved"),
+      Effect.ensuring(forgetPicks),
+    );
 
   const launchChoice = Effect.fn("ThreadAccounts.launchChoice")(function* (input: {
     readonly instanceId: ProviderInstanceId;
@@ -1639,6 +1660,7 @@ export const make = Effect.gen(function* () {
       asThreadAccountError(change(input)).pipe(Effect.asVoid, Effect.ensuring(forgetPicks)),
     move: (input: ThreadAccountSetInput) =>
       asThreadAccountError(change(input, { compactFirst: true })).pipe(
+        Effect.map((result) => (result === "pending" ? result : ("applied" as const))),
         Effect.ensuring(forgetPicks),
       ),
     pendingMove,

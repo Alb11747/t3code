@@ -5,6 +5,8 @@ import {
   IDLE_COMPACTION_TEXT,
   MessageId,
   hasHoldAccountAlternative,
+  threadAccountChoiceFor,
+  threadAccountChoiceStalls,
   type ClaudeKeepWarmActionInput,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
@@ -245,12 +247,20 @@ export const make = Effect.gen(function* () {
         const stallResumesAt = turn.hold.resetUnknown
           ? DateTime.formatIso(DateTime.makeUnsafe(now + HOUR_MS))
           : turn.hold.resetAt;
+        // Stopping the wait keeps the thread's own choice: a router pin T3 did not set, or one left
+        // from an earlier choice, must not replace it (2026-12-03). A stop already in force keeps
+        // its scheduled resume, and a choice that never waited stays that way.
+        const chosen = threadAccountChoiceFor(thread.accountChoice, modelSelection.instanceId);
+        const resumesAt =
+          chosen === null || threadAccountChoiceStalls(chosen, now)
+            ? stallResumesAt
+            : chosen.stallResumesAt;
         yield* threadAccounts
           .set({
             threadId,
-            account,
+            account: chosen ? (yield* threadAccounts.describeChoice(chosen)).account : account,
             stall: false,
-            stallResumesAt,
+            ...(resumesAt === undefined ? {} : { stallResumesAt: resumesAt }),
           })
           .pipe(
             // The agent's dropThinking confirmation has no place here; the picker asks for it.

@@ -91,8 +91,11 @@ export interface DeferredAccountMove {
   readonly account: string;
   readonly waitWhenOut: boolean;
   readonly compaction: Effect.Effect<MoveCompactionState>;
-  /** Pins and records the new account. */
-  readonly apply: Effect.Effect<void, ThreadAccountError>;
+  /**
+   * Pins and records the new account; whether the conversation then carries thinking the old
+   * account signed, read when it applies since the turn's model may differ from the deferring one.
+   */
+  readonly apply: Effect.Effect<boolean, ThreadAccountError>;
 }
 
 export const accountMoveCommandId = (threadId: ThreadId, movedAt: number) =>
@@ -202,13 +205,14 @@ export const make = Effect.gen(function* () {
   const failedWaitingPins = new Set<ThreadId>();
   const pendingMoves = new Map<ThreadId, DeferredAccountMove>();
 
-  // Applies a pending move once its own compaction completed; true when it pinned the new account.
+  // Applies a pending move once its own compaction completed; null unless it pinned the new account,
+  // else whether that turn drops the old account's thinking.
   const applyPendingMove = Effect.fn("ThreadAccountRouting.applyPendingMove")(function* (
     threadId: ThreadId,
     providerThread: OrchestrationV2ProviderThread,
   ) {
     const pending = pendingMoves.get(threadId);
-    if (pending === undefined || !pending.dispatched) return false;
+    if (pending === undefined || !pending.dispatched) return null;
     const conversation = providerThread.nativeThreadRef?.nativeId;
     const state =
       providerThread.id !== pending.providerThreadId || conversation !== pending.session
@@ -216,7 +220,7 @@ export const make = Effect.gen(function* () {
           "ended"
         : yield* pending.compaction;
     // A move replaced meanwhile is the newer move's to settle.
-    if (state === "live" || pendingMoves.get(threadId) !== pending) return false;
+    if (state === "live" || pendingMoves.get(threadId) !== pending) return null;
     pendingMoves.delete(threadId);
     if (state === "ended") {
       // The thread stays on its account rather than moving with its whole context.
@@ -224,18 +228,17 @@ export const make = Effect.gen(function* () {
         threadId,
         account: pending.account,
       });
-      return false;
+      return null;
     }
     // One attempt: a failed move leaves the thread on its account rather than retrying each turn.
     return yield* pending.apply.pipe(
       Effect.timeout(MOVE_TIMEOUT),
-      Effect.as(true),
       Effect.catchCause((cause) =>
         Effect.logWarning("Could not apply the account move after compaction.", {
           threadId,
           account: pending.account,
           cause,
-        }).pipe(Effect.as(false)),
+        }).pipe(Effect.as(null)),
       ),
     );
   });
@@ -244,10 +247,11 @@ export const make = Effect.gen(function* () {
     input: PrepareTurnInput<E>,
   ) {
     // The move pinned and recorded the new account itself; this turn's thread record predates it.
-    // Like any move's next turn, it drops thinking the old account signed.
-    if (yield* applyPendingMove(input.appThread.id, input.providerThread)) {
+    // Like any move's next turn, it drops thinking the old account signed, if it had an owner.
+    const moved = yield* applyPendingMove(input.appThread.id, input.providerThread);
+    if (moved !== null) {
       failedWaitingPins.delete(input.appThread.id);
-      return true;
+      return moved;
     }
     const choice = threadAccountChoiceFor(
       input.appThread.accountChoice,
