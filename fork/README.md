@@ -62,6 +62,8 @@ commits unpushed. Resume once the takeover is idle (that label is gone). A
 push during a takeover stops the pipeline for good; if it does, close the PR
 and open a new one on the pipeline's commits instead of pushing again.
 
+Install the takeover guard once per clone with `sh fork/scripts/takeover-pre-push.sh --install` from the fork checkout. It uses Git 2.54 or later and shares its configuration with linked worktrees, including checkouts based on upstream. Git runs it alongside Vite+ hooks. Keep `gh` signed in on each machine. If GitHub is unavailable, a human can set `T3_ALLOW_TAKEOVER_PUSH=1` for one push after verifying that the takeover is idle.
+
 If the user asks you to file an issue and you confirm the bug only affects
 the fork, that request also authorizes a fork fix. Fix it yourself, delegate
 the fix to a subagent, or start a new top-level T3 thread to fix it. Give
