@@ -80,6 +80,7 @@ import {
   readCompactionBacklogError,
 } from "./CompactionBacklog.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import { isBatchableAgentText } from "./AgentMessageBatch.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { projectedRowEncodedBytes } from "./threadHistoryPaging.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
@@ -195,6 +196,7 @@ export interface ThreadManagementSendInput {
   readonly mode: ThreadManagementSendMode;
   /** Start a new provider session; the orchestrator queues it instead of steering. */
   readonly freshContext?: boolean;
+  readonly inboxOnly?: true;
   /** Ask the run for a result as data matching this JSON Schema; it is queued, never steered. */
   readonly outputSchema?: Readonly<Record<string, Schema.Json>>;
   readonly createdBy: OrchestrationV2Actor;
@@ -968,6 +970,23 @@ const make = Effect.gen(function* () {
         threadId: input.threadId,
       });
     }
+    if (
+      input.inboxOnly === true &&
+      (!isBatchableAgentText(input.text) ||
+        input.attachments.length > 0 ||
+        input.contextPolicy !== undefined ||
+        input.maxPendingMessages !== undefined ||
+        input.freshContext === true ||
+        input.outputSchema !== undefined ||
+        input.mode === "steer" ||
+        input.mode === "restart")
+    ) {
+      return yield* new ThreadManagementContextPolicyError({
+        threadId: input.threadId,
+        message:
+          'priority:"fyi" takes an ordinary message without steering, restart, or turn options.',
+      });
+    }
     const schemaProblem =
       input.outputSchema === undefined ? null : outputRequestProblem(input.outputSchema, input);
     if (schemaProblem !== null) {
@@ -1043,7 +1062,10 @@ const make = Effect.gen(function* () {
       }
     }
     const autoTarget =
-      input.mode === "auto" ? (steerableRun ?? latestActiveRun(target)) : undefined;
+      input.inboxOnly !== true &&
+      (input.mode === "auto" || (input.mode === "steer" && input.createdBy === "agent"))
+        ? (steerableRun ?? latestActiveRun(target))
+        : undefined;
     const held = autoTarget === undefined ? null : yield* keepWarm.find(input.threadId);
     const queuesForRouterHold =
       held !== null && held.turn.runId === autoTarget?.id && held.turn.hold.released !== true;
@@ -1056,6 +1078,7 @@ const make = Effect.gen(function* () {
     // A fresh send, or one that asks for a result, never joins a running turn.
     const startsNewTurn = input.freshContext === true || input.outputSchema !== undefined;
     const mode =
+      input.inboxOnly === true ||
       queuesForRouterHold ||
       input.outputSchema !== undefined ||
       (input.freshContext && (input.mode === "steer" || input.mode === "restart"))
@@ -1124,6 +1147,7 @@ const make = Effect.gen(function* () {
       commandId: input.commandId,
       threadId: input.threadId,
       messageId: input.messageId,
+      ...(input.inboxOnly === true ? { inboxOnly: true } : {}),
       ...(compactBeforeSend ? { compactFirst: true } : {}),
       ...(input.maxPendingMessages === undefined
         ? {}
@@ -1153,7 +1177,7 @@ const make = Effect.gen(function* () {
       ...(mode === "auto" && input.scheduledTaskId !== undefined
         ? { queueIntent: "auto" as const }
         : {}),
-      ...(mode === "queue" ? { explicitQueue: true as const } : {}),
+      ...(input.mode === "queue" ? { explicitQueue: true as const } : {}),
       createdBy: input.createdBy,
       creationSource: input.creationSource,
     }).pipe(

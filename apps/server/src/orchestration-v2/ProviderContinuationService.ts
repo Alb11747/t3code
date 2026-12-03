@@ -1,4 +1,4 @@
-import { isBatchableAgentReport } from "./AgentMessageBatch.ts";
+import { isBatchableAgentMessage } from "./AgentMessageBatch.ts";
 import {
   CommandId,
   parseGoalCommand,
@@ -365,7 +365,7 @@ export const layer = Layer.effectDiscard(
                   : { linkedSender: committed.linkedSender }),
                 ...(run.keepFullHistory !== true &&
                 run.afterCompactionMessageId === undefined &&
-                isBatchableAgentReport(committed) &&
+                isBatchableAgentMessage(committed) &&
                 text === committed.text
                   ? { batchable: true as const }
                   : {}),

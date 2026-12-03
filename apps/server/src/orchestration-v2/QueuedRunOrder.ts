@@ -9,7 +9,7 @@ import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 import { hasClaudeSkillMention } from "../provider/Drivers/ClaudeSkillDispatch.ts";
-import { batchItemText, hasBatchableText, isBatchableAgentReport } from "./AgentMessageBatch.ts";
+import { batchItemText, isBatchableAgentMessage } from "./AgentMessageBatch.ts";
 
 export function isAutomaticCompletionRun(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
@@ -130,12 +130,14 @@ export function queuedAgentReportBatch(
     [];
   let prompt = firstReport;
   for (const run of first.status === "queued" ? ordered.slice(1) : ordered) {
-    if (!canJoinQueuedBatch(first, run)) break;
     const member = messages.get(run.userMessageId);
+    if (!canJoinQueuedBatch(first, run) || member === undefined) break;
+    // User and scheduled prompts keep their own turns and their relative order.
+    if (member.createdBy === "user" || member.scheduledTaskId !== undefined) continue;
     const report = queuedAgentReportText(run, member);
     // Members join only while their run's model still matches the lead's (checked above), and
     // leave the queue when they join, so a later model change cannot split them.
-    if (member === undefined || report === undefined) break;
+    if (report === undefined) break;
     const candidate = `${prompt}\n\n${report}`;
     if (candidate.length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS) break;
     const expanded = projectComposerContextForProvider({ text: candidate, records: [] });
@@ -153,9 +155,6 @@ function blocksQueuedBatch(run: OrchestrationV2Run) {
   return (
     run.startedAt !== null ||
     run.queuedReportMessageIds !== undefined ||
-    run.explicitQueue === true ||
-    run.queueIntent === "queue" ||
-    run.deliveryIntent === "steer" ||
     run.queueHeld === true ||
     run.boundaryOffer !== undefined ||
     run.afterCompactionMessageId !== undefined ||
@@ -171,7 +170,7 @@ function blocksQueuedBatch(run: OrchestrationV2Run) {
   );
 }
 
-export function canJoinQueuedBatch(first: OrchestrationV2Run, next: OrchestrationV2Run) {
+function canJoinQueuedBatch(first: OrchestrationV2Run, next: OrchestrationV2Run) {
   return (
     !blocksQueuedBatch(next) &&
     next.providerThreadId === first.providerThreadId &&
@@ -191,17 +190,10 @@ export function canBatchQueuedMessage(
   run: OrchestrationV2Run,
   message: OrchestrationV2ConversationMessage,
 ): boolean {
-  if (blocksQueuedBatch(run) || message.senderThreadId === run.threadId) return false;
-  if (isBatchableAgentReport(message)) return true;
   return (
-    run.queueIntent === "auto" &&
-    message.atToolBoundary !== true &&
-    (message.scheduledTaskId !== undefined ||
-      (message.createdBy === "user" &&
-        (message.creationSource === "web" || message.creationSource === "mobile"))) &&
-    message.notification === undefined &&
-    message.delegatedCompletion === undefined &&
-    hasBatchableText(message)
+    !blocksQueuedBatch(run) &&
+    (message.senderThreadId !== run.threadId || run.inboxOnly === true) &&
+    isBatchableAgentMessage(message)
   );
 }
 

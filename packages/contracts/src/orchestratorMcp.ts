@@ -920,6 +920,12 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId,
   message: OrchestratorMcpPrompt,
+  priority: Schema.optional(
+    Schema.Literal("fyi").annotate({
+      description:
+        "Put a plain-text update in the inbox. It joins a queued batch or is read after a turn ends. It never interrupts or wakes an idle thread on its own.",
+    }),
+  ),
   contextPolicy: Schema.optional(AgentMessageContextPolicy),
   maxPendingMessages: Schema.optional(CompactionMaxPendingMessages),
   mode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),

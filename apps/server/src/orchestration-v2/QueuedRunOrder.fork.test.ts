@@ -91,14 +91,19 @@ it.each([
   {
     label: "an ordinary agent message",
     message: { creationSource: "mcp", notification: undefined },
-    joins: false,
+    joins: true,
+  },
+  {
+    label: "a text wake for a finished background command",
+    message: { notification: { source: { kind: "background_task" } } },
+    joins: true,
   },
   { label: "a scheduled prompt", message: { scheduledTaskId: "task" }, joins: false },
   {
     label: "a scheduled Auto prompt",
     message: { scheduledTaskId: "task", notification: undefined },
     run: { queueIntent: "auto" },
-    joins: true,
+    joins: false,
   },
   {
     label: "a PR watch notice",
@@ -120,7 +125,7 @@ it.each([
     label: "a person's Auto message from a capable client",
     message: { createdBy: "user", creationSource: "mobile", notification: undefined },
     run: { queueIntent: "auto" },
-    joins: true,
+    joins: false,
   },
   {
     label: "a person's explicit Queue",
@@ -134,7 +139,7 @@ it.each([
     run: { queueIntent: "auto", deliveryIntent: "steer" },
     joins: false,
   },
-  { label: "an explicitly queued agent message", run: { explicitQueue: true }, joins: false },
+  { label: "an explicitly queued agent message", run: { explicitQueue: true }, joins: true },
   { label: "a slash command", message: { text: "/review" }, joins: false },
   { label: "a message with attachments", message: { attachments: [{ id: "a" }] }, joins: false },
   { label: "a fresh-context message", run: { freshContext: true }, joins: false },

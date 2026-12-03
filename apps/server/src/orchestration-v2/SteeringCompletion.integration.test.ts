@@ -2722,20 +2722,14 @@ it.effect("delivers agent messages queued behind /compact before a later one ste
         ["first", "/compact"],
       );
       assert.lengthOf(started, 3);
-      assert.equal(started[2]!.message.text.split("\n").at(-1), "ALPHA");
-      assert.deepEqual(steered, []);
-
-      const bravoRunning = yield* nextRunning();
-      yield* finishTurn(2);
-      yield* Fiber.join(bravoRunning);
-      yield* lock;
-      assert.lengthOf(started, 4);
-      assert.equal(started[3]!.message.text.split("\n").at(-1), "BRAVO");
-      assert.notEqual(started[2]!.runId, started[3]!.runId);
+      assert.deepEqual(
+        started[2]!.message.text.split("\n").filter((line) => line === "ALPHA" || line === "BRAVO"),
+        ["ALPHA", "BRAVO"],
+      );
       assert.deepEqual(steered, []);
 
       yield* sendFromAgent("CHARLIE");
-      assert.lengthOf(started, 4);
+      assert.lengthOf(started, 3);
       assert.deepEqual(
         steered.map((text) => text.split("\n").at(-1)),
         ["CHARLIE"],
@@ -6074,7 +6068,7 @@ it.effect.each([
               const offers = yield* offerAtToolBoundary(threadId, running.id);
               assert.deepEqual(
                 groupAgentReportOffers(offers).map(({ offers }) => offers.map(({ text }) => text)),
-                [["queued"], ["First report"], ["Second report"]],
+                [["queued"], ["First report", "Second report"]],
               );
               return;
             }

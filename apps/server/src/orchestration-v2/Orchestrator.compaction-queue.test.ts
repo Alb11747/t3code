@@ -60,6 +60,56 @@ const layerBatchTest = ProviderReplayHarness.layerWithRegistry(
   { runEffectWorker: false },
 );
 
+it.effect("keeps FYIs in the inbox until the queue is resumed", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make("thread:agent-inbox");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create:agent-inbox"),
+      projectId: ProjectId.make("project:agent-inbox"),
+      threadId,
+      title: "Agent inbox",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    for (const id of ["fyi:first", "fyi:second"]) {
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(id),
+        messageId: MessageId.make(id),
+        threadId,
+        text: "Build log saved for reference.",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "mcp",
+        inboxOnly: true,
+      });
+    }
+    yield* orchestrator.resumeQueuedRuns;
+    const parked = yield* orchestrator.getThreadRecords(threadId, ["runs", "messages"]);
+    expect(parked.runs.map((run) => run.status)).toEqual(["queued", "queued"]);
+    expect(parked.messages.every((message) => message.atToolBoundary !== true)).toBe(true);
+
+    yield* orchestrator.dispatch({
+      type: "queue.resume",
+      commandId: CommandId.make("resume:agent-inbox"),
+      threadId,
+    });
+    const released = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
+    expect(released.runs.find((run) => run.status === "starting")).toMatchObject({
+      userMessageId: "fyi:first",
+      batchQueuedReports: true,
+    });
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect.each([
   { outcome: "failed", lateArrival: false },
   { outcome: "failed", lateArrival: true },

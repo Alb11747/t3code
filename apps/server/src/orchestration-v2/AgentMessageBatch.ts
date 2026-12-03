@@ -16,22 +16,26 @@ type BatchMessage = Pick<
   "createdBy" | "creationSource" | "senderThreadId" | "linkedSender" | "scheduledTaskId" | "text"
 >;
 
-export function hasBatchableText(message: OrchestrationV2ConversationMessage): boolean {
+export function isBatchableAgentText(text: string): boolean {
+  return text.trim() !== "" && !LEADING_COMMAND.test(text) && !hasClaudeSkillMention(text);
+}
+
+function hasBatchableText(message: OrchestrationV2ConversationMessage): boolean {
   return (
     !isBufferedProviderNotification(message) &&
     message.attachments.length === 0 &&
     message.context === undefined &&
     message.idleCompaction === undefined &&
-    message.text.trim() !== "" &&
-    !LEADING_COMMAND.test(message.text) &&
-    !hasClaudeSkillMention(message.text)
+    isBatchableAgentText(message.text)
   );
 }
 
-export function isBatchableAgentReport(message: OrchestrationV2ConversationMessage): boolean {
+export function isBatchableAgentMessage(message: OrchestrationV2ConversationMessage): boolean {
   return (
     message.createdBy === "agent" &&
-    (message.notification?.source.kind === "reporting_thread" ||
+    (message.creationSource === "mcp" ||
+      message.notification?.source.kind === "reporting_thread" ||
+      message.notification?.source.kind === "background_task" ||
       message.delegatedCompletion !== undefined) &&
     message.scheduledTaskId === undefined &&
     hasBatchableText(message)
