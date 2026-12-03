@@ -1322,11 +1322,12 @@ const make = Effect.gen(function* () {
       }
       // A queued message promoted into the running turn (a steer or a tool
       // boundary) cancels its own run before it starts; the run that took
-      // the message answers.
+      // the message answers. A declined steer can move that same message again.
+      const original = runs.find((candidate) => candidate.id === selectedRun.id);
       const takenBy =
-        found.status === "cancelled" && found.startedAt === null
+        original?.status === "cancelled" && original.startedAt === null
           ? (yield* getProjectThreadRecords(input, ["messages"], {
-              messageIds: [found.userMessageId],
+              messageIds: [original.userMessageId],
             })).messages[0]?.runId
           : undefined;
       const current =
