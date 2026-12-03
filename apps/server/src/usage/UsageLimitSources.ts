@@ -307,7 +307,6 @@ export const make = Effect.gen(function* () {
   const readSource = Effect.fn("UsageLimitSources.readSource")(function* (
     id: UsageLimitSourceId,
     config: UsageLimitSourceConfig,
-    allSources: ServerSettings["usageLimitSources"],
   ) {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
     const url = URL.parse(config.url);
@@ -343,45 +342,14 @@ export const make = Effect.gen(function* () {
       return { ...base, accounts: [], error: missingManagementKey(config) };
     }
     const hub = { url: config.url, managementKey };
-    const quotaUrl =
-      base.endpoint && !url?.username && !url?.password
-        ? new URL(`${base.endpoint}/v0/management/control/quota/t3`)
-        : undefined;
-    // This optional router endpoint only returns cached CLI readings. An explicitly configured
-    // copy keeps refresh controls and takes precedence.
-    const readHubQuota =
-      quotaUrl &&
-      !Object.values(allSources).some(
-        (source) =>
-          source.enabled &&
-          source.kind === "http" &&
-          URL.parse(source.url)?.href.split("#", 1)[0] === quotaUrl.href,
-      )
-        ? readHttpQuota(quotaUrl, managementKey).pipe(
-            Effect.timeout(LISTING_TIMEOUT),
-            Effect.option,
-            Effect.map(Option.getOrUndefined),
-          )
-        : Effect.undefined;
-    const [accounts, modelAliases, quota] = yield* Effect.all(
-      [
-        api.readAccounts(hub, listingOf(id, hub)).pipe(Effect.result),
-        modelAliasesOf(id, hub),
-        readHubQuota,
-      ],
-      { concurrency: 3 },
+    const [accounts, modelAliases] = yield* Effect.all(
+      [api.readAccounts(hub, listingOf(id, hub)).pipe(Effect.result), modelAliasesOf(id, hub)],
+      { concurrency: 2 },
     );
     const codexCreditPolicy = codexCreditPolicies.get(id);
     const extras = {
       ...(codexCreditPolicy === undefined ? {} : { codexCreditPolicy }),
       ...(modelAliases === undefined ? {} : { modelAliases }),
-      ...(quota?.accounts.length
-        ? {
-            quotaAccounts: quota.accounts.map(
-              ({ refreshable: _refresh, refreshAfter: _after, ...account }) => account,
-            ),
-          }
-        : {}),
     };
     if (accounts._tag === "Failure") {
       yield* Effect.logDebug("usage limit source read failed", { id, cause: accounts.failure });
@@ -428,7 +396,7 @@ export const make = Effect.gen(function* () {
     const entries = Object.entries(allSources).filter(([, config]) => config.enabled);
     const snapshots = yield* Effect.forEach(
       entries,
-      ([id, config]) => readSource(id as UsageLimitSourceId, config, allSources),
+      ([id, config]) => readSource(id as UsageLimitSourceId, config),
       { concurrency: "unbounded" },
     );
     yield* publish(keepLastGoodReadings(yield* Ref.get(stateRef), snapshots));
@@ -497,7 +465,7 @@ export const make = Effect.gen(function* () {
             checkedAt: DateTime.formatIso(yield* DateTime.now),
             quotaAccounts: result.feed.accounts,
           }
-        : yield* readSource(sourceId, config, latest.usageLimitSources);
+        : yield* readSource(sourceId, config);
       if (!next.quotaAccounts) return;
       httpConfigs.set(next, config);
       const previous = yield* Ref.get(stateRef);
@@ -547,7 +515,7 @@ export const make = Effect.gen(function* () {
       input.creditId,
     );
     // A redemption changes the reading, so a refused re-read must not bring back the one before it.
-    const snapshot = yield* readSource(input.sourceId, config, settings.usageLimitSources);
+    const snapshot = yield* readSource(input.sourceId, config);
     const previous = yield* Ref.get(stateRef);
     yield* publish(previous.map((source) => (source.id === input.sourceId ? snapshot : source)));
     return result;

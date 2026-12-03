@@ -158,7 +158,6 @@ it.effect("publishes a Codex credit policy through the server config subscriptio
       }),
     },
     "oauth-model-alias": { "oauth-model-alias": {} },
-    "control/quota/t3": { version: 1, accounts: [] },
   };
   return Effect.gen(function* () {
     const sources = yield* UsageLimitSources.make;
@@ -363,22 +362,6 @@ it.effect("publishes validated HTTP quotas and refreshes only accounts that opt 
 
 it.effect("reads a management key from its secret provider", () => {
   const authorizations: Array<string | undefined> = [];
-  const quotaAccount = {
-    id: "sample-account",
-    label: "Antigravity",
-    providerInstanceId: "antigravity",
-    readAt: "2026-11-30T12:00:00Z",
-    windows: [
-      { id: "gemini-5h", kind: "session", label: "Gemini · Five hour", usedPercent: 30 },
-      {
-        id: "claude_gpt-7d",
-        kind: "weekly",
-        label: "Claude and GPT · Weekly",
-        usedPercent: 100,
-        resetsAt: "2026-12-02T00:00:00Z",
-      },
-    ],
-  };
   const keySource = (reference: string) => ({
     provider: SecretProviderId.make("homelab"),
     reference,
@@ -402,10 +385,8 @@ it.effect("reads a management key from its secret provider", () => {
         modelAliases: undefined,
       },
     ]);
-    expect(snapshots[0]?.quotaAccounts).toEqual([quotaAccount]);
     expect(authorizations.toSorted()).toEqual([
       "Bearer resolved-key /v0/management/auth-files",
-      "Bearer resolved-key /v0/management/control/quota/t3",
       "Bearer resolved-key /v0/management/oauth-model-alias",
     ]);
   }).pipe(
@@ -454,9 +435,7 @@ it.effect("reads a management key from its secret provider", () => {
                         codex: [{ name: "gpt-6.1-sol", alias: "gpt-6-sol", fork: true }],
                       },
                     }
-                  : path.endsWith("/control/quota/t3")
-                    ? { version: 1, accounts: [{ ...quotaAccount, refreshable: true }] }
-                    : { files: [] },
+                  : { files: [] },
               ),
             );
           }),
