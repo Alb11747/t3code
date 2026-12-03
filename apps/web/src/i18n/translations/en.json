@@ -9857,16 +9857,6 @@
   "a9c0add2f73225a3": ["Edit in the composer (", ["shortcut"], ")"],
   "36a859115a6595f4": "Edit in the composer",
   "c40dd083ef2241c1": "Show fewer",
-  "a65ef296dab81f1b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Show all ", ["count"], " queued"],
-        "other": ["Show all ", ["count"], " queued"]
-      }
-    ]
-  ],
   "5d10a3131a8d5949": "Automation",
   "5582011065039481": "Agent",
   "d506b798402041ab": "Send now",
@@ -22449,5 +22439,15 @@
   "86994e44d6b6624f": "Pinned threads",
   "3f41d09a051eb840": "Held requests",
   "51a8c878d09e097a": "Safety-margin overrides",
-  "37434722ea3ccff1": "stored, not active"
+  "37434722ea3ccff1": "stored, not active",
+  "d61261788b5b3809": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Show ", ["count"], " message"],
+        "other": ["Show all ", ["count"], " messages"]
+      }
+    ]
+  ]
 }

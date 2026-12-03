@@ -330,7 +330,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             >
               <View className="flex-row items-center">
                 <Menu
-                  accessibilityLabel={gt`Actions for queued message ${{ number: index + 1 }}`}
+                  accessibilityLabel={gt`Actions for message ${{ number: index + 1 }}`}
                   shouldOpenOnLongPress
                   style={{ flex: 1 }}
                   actions={[

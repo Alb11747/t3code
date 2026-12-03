@@ -11377,7 +11377,6 @@
   "9df6e76c54408bf3": "Reprendre la file d’attente",
   "4fb2612d7b539d95": "Impossible de reprendre la file d’attente",
   "509a461bc24d0107": "Pièces jointes",
-  "a4a5a4c55a65e00d": ["Actions pour le message en file d’attente ", ["number"]],
   "30acc752519ca54c": "Envoyer maintenant",
   "d6b87a22ba495d54": "Modifier",
   "7e1dfa006cfc266b": "Supprimer",
@@ -13071,16 +13070,6 @@
   "340c7e97d3fbbdb2": "Attendre tant que la fenêtre de 5 heures dépasse le rythme.",
   "9a7ff051807034d2": "Attendre tant que la fenêtre hebdomadaire dépasse le rythme.",
   "d6733f36ba10f777": "Attendre tant qu’une fenêtre d’utilisation dépasse le rythme.",
-  "b3c8cb99ff723d57": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Open pending and queued messages, ", ["count"], " message"],
-        "other": ["Open pending and queued messages, ", ["count"], " messages"]
-      }
-    ]
-  ],
   "3405bf1a22256210": "Ouvre les messages pour les envoyer maintenant, les modifier ou les retirer",
   "555b6cd70adc9a09": [
     [
@@ -13158,5 +13147,15 @@
   "7227fa8bd55c5c1e": "Nouveaux fils",
   "86994e44d6b6624f": "Conversations épinglées",
   "3f41d09a051eb840": "Requêtes retenues",
-  "51a8c878d09e097a": "Ajustements de la marge de sécurité"
+  "51a8c878d09e097a": "Ajustements de la marge de sécurité",
+  "4872c309b36a1e57": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["Open pending and queued messages, ", ["count"], " messages"]
+      }
+    ]
+  ],
+  "3494e06d78255460": ["Actions du message ", ["number"]]
 }

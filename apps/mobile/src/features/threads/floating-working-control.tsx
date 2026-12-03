@@ -282,7 +282,6 @@ export function FloatingWorkingControl(props: {
           accessibilityLabel={gt`${plural(
             { count: props.queuedCount },
             {
-              one: part`Open pending and queued messages, ${{ count: props.queuedCount }} message`,
               other: part`Open pending and queued messages, ${{ count: props.queuedCount }} messages`,
             },
           )}`}

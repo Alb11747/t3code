@@ -11238,7 +11238,6 @@
   "9df6e76c54408bf3": "Återuppta kön",
   "4fb2612d7b539d95": "Kunde inte återuppta kön",
   "509a461bc24d0107": "Bilagor",
-  "a4a5a4c55a65e00d": ["Åtgärder för köat meddelande ", ["number"]],
   "30acc752519ca54c": "Skicka nu",
   "d6b87a22ba495d54": "Redigera",
   "7e1dfa006cfc266b": "Ta bort",
@@ -12886,16 +12885,6 @@
   "340c7e97d3fbbdb2": "Vänta medan 5-timmarsfönstret ligger före schemat.",
   "9a7ff051807034d2": "Vänta medan veckofönstret ligger före schemat.",
   "d6733f36ba10f777": "Vänta medan något av användningsfönstren ligger före schemat.",
-  "b3c8cb99ff723d57": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Open pending and queued messages, ", ["count"], " message"],
-        "other": ["Open pending and queued messages, ", ["count"], " messages"]
-      }
-    ]
-  ],
   "3405bf1a22256210": "Öppnar meddelanden för att skicka nu, redigera eller ta bort",
   "555b6cd70adc9a09": [
     [
@@ -12973,5 +12962,15 @@
   "7227fa8bd55c5c1e": "Nya trådar",
   "86994e44d6b6624f": "Fästa trådar",
   "3f41d09a051eb840": "Förfrågningar som väntar",
-  "51a8c878d09e097a": "Åsidosättningar av säkerhetsmarginalen"
+  "51a8c878d09e097a": "Åsidosättningar av säkerhetsmarginalen",
+  "4872c309b36a1e57": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["Open pending and queued messages, ", ["count"], " messages"]
+      }
+    ]
+  ],
+  "3494e06d78255460": ["Åtgärder för meddelande ", ["number"]]
 }

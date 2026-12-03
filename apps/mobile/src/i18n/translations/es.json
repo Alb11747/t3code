@@ -11331,7 +11331,6 @@
   "9df6e76c54408bf3": "Reanudar la cola",
   "4fb2612d7b539d95": "No se pudo reanudar la cola",
   "509a461bc24d0107": "Adjuntos",
-  "a4a5a4c55a65e00d": ["Acciones del mensaje en cola ", ["number"]],
   "30acc752519ca54c": "Enviar ahora",
   "d6b87a22ba495d54": "Editar",
   "7e1dfa006cfc266b": "Quitar",
@@ -13021,16 +13020,6 @@
   "340c7e97d3fbbdb2": "Esperar mientras la ventana de 5 horas va por delante del ritmo.",
   "9a7ff051807034d2": "Esperar mientras la ventana semanal va por delante del ritmo.",
   "d6733f36ba10f777": "Esperar mientras alguna ventana de uso va por delante del ritmo.",
-  "b3c8cb99ff723d57": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Open pending and queued messages, ", ["count"], " message"],
-        "other": ["Open pending and queued messages, ", ["count"], " messages"]
-      }
-    ]
-  ],
   "3405bf1a22256210": "Abre los mensajes para enviarlos ahora, editarlos o quitarlos",
   "555b6cd70adc9a09": [
     [
@@ -13108,5 +13097,15 @@
   "7227fa8bd55c5c1e": "Nuevos hilos",
   "86994e44d6b6624f": "Hilos fijados",
   "3f41d09a051eb840": "Solicitudes en espera",
-  "51a8c878d09e097a": "Ajustes del margen de seguridad"
+  "51a8c878d09e097a": "Ajustes del margen de seguridad",
+  "4872c309b36a1e57": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["Open pending and queued messages, ", ["count"], " messages"]
+      }
+    ]
+  ],
+  "3494e06d78255460": ["Acciones para el mensaje ", ["number"]]
 }

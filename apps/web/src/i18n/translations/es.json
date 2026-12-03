@@ -10014,16 +10014,6 @@
   "a9c0add2f73225a3": ["Editar en el cuadro de mensaje (", ["shortcut"], ")"],
   "36a859115a6595f4": "Editar en el cuadro de mensaje",
   "c40dd083ef2241c1": "Mostrar menos",
-  "a65ef296dab81f1b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Mostrar ", ["count"], " en cola"],
-        "other": ["Mostrar los ", ["count"], " en cola"]
-      }
-    ]
-  ],
   "5d10a3131a8d5949": "Automatización",
   "5582011065039481": "Agente",
   "d506b798402041ab": "Enviar ahora",
@@ -22743,5 +22733,15 @@
   "86994e44d6b6624f": "Hilos fijados",
   "3f41d09a051eb840": "Solicitudes retenidas",
   "51a8c878d09e097a": "Ajustes del margen de seguridad",
-  "37434722ea3ccff1": "Guardado, pero inactivo"
+  "37434722ea3ccff1": "Guardado, pero inactivo",
+  "d61261788b5b3809": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Show ", ["count"], " message"],
+        "other": ["Show all ", ["count"], " messages"]
+      }
+    ]
+  ]
 }

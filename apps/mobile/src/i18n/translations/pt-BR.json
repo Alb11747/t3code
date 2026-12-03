@@ -11334,7 +11334,6 @@
   "9df6e76c54408bf3": "Retomar fila",
   "4fb2612d7b539d95": "Não foi possível retomar a fila",
   "509a461bc24d0107": "Anexos",
-  "a4a5a4c55a65e00d": ["Ações da mensagem da fila ", ["number"]],
   "30acc752519ca54c": "Enviar agora",
   "d6b87a22ba495d54": "Editar",
   "7e1dfa006cfc266b": "Remover",
@@ -13013,16 +13012,6 @@
   "340c7e97d3fbbdb2": "Aguardar enquanto a janela de 5 horas estiver acima do ritmo.",
   "9a7ff051807034d2": "Aguardar enquanto a janela semanal estiver acima do ritmo.",
   "d6733f36ba10f777": "Aguardar enquanto qualquer janela de uso estiver acima do ritmo.",
-  "b3c8cb99ff723d57": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Open pending and queued messages, ", ["count"], " message"],
-        "other": ["Open pending and queued messages, ", ["count"], " messages"]
-      }
-    ]
-  ],
   "3405bf1a22256210": "Abre as mensagens para enviar agora, editar ou remover",
   "555b6cd70adc9a09": [
     [
@@ -13100,5 +13089,15 @@
   "7227fa8bd55c5c1e": "Novas threads",
   "86994e44d6b6624f": "Conversas fixadas",
   "3f41d09a051eb840": "Solicitações em espera",
-  "51a8c878d09e097a": "Substituições da margem de segurança"
+  "51a8c878d09e097a": "Substituições da margem de segurança",
+  "4872c309b36a1e57": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["Open pending and queued messages, ", ["count"], " messages"]
+      }
+    ]
+  ],
+  "3494e06d78255460": ["Ações da mensagem ", ["number"]]
 }

@@ -11370,7 +11370,6 @@
   "9df6e76c54408bf3": "Warteschlange fortsetzen",
   "4fb2612d7b539d95": "Warteschlange konnte nicht fortgesetzt werden",
   "509a461bc24d0107": "Anhänge",
-  "a4a5a4c55a65e00d": ["Aktionen für eingereihte Nachricht ", ["number"]],
   "30acc752519ca54c": "Jetzt senden",
   "d6b87a22ba495d54": "Bearbeiten",
   "7e1dfa006cfc266b": "Entfernen",
@@ -13058,16 +13057,6 @@
   "340c7e97d3fbbdb2": "Warten, solange das 5-Stunden-Fenster über dem Zeitplan liegt.",
   "9a7ff051807034d2": "Warten, solange das Wochenfenster über dem Zeitplan liegt.",
   "d6733f36ba10f777": "Warten, solange eines der Nutzungsfenster über dem Zeitplan liegt.",
-  "b3c8cb99ff723d57": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Open pending and queued messages, ", ["count"], " message"],
-        "other": ["Open pending and queued messages, ", ["count"], " messages"]
-      }
-    ]
-  ],
   "3405bf1a22256210": "Öffnet Nachrichten zum sofortigen Senden, Bearbeiten oder Entfernen",
   "555b6cd70adc9a09": [
     [
@@ -13145,5 +13134,15 @@
   "7227fa8bd55c5c1e": "Neue Threads",
   "86994e44d6b6624f": "Angeheftete Threads",
   "3f41d09a051eb840": "Angehaltene Anfragen",
-  "51a8c878d09e097a": "Überschreibungen der Sicherheitsmarge"
+  "51a8c878d09e097a": "Überschreibungen der Sicherheitsmarge",
+  "4872c309b36a1e57": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["Open pending and queued messages, ", ["count"], " messages"]
+      }
+    ]
+  ],
+  "3494e06d78255460": ["Aktionen für Nachricht ", ["number"]]
 }

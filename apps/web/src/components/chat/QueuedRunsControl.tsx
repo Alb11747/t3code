@@ -503,8 +503,8 @@ export function QueuedRunsControl({
               : gt`${plural(
                   { count: items.length },
                   {
-                    one: part`Show all ${{ count: items.length }} queued`,
-                    other: part`Show all ${{ count: items.length }} queued`,
+                    one: part`Show ${{ count: items.length }} message`,
+                    other: part`Show all ${{ count: items.length }} messages`,
                   },
                 )}`}
             <ChevronDownIcon

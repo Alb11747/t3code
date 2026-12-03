@@ -10328,7 +10328,6 @@
   "9df6e76c54408bf3": "恢复队列",
   "4fb2612d7b539d95": "无法恢复队列",
   "509a461bc24d0107": "附件",
-  "a4a5a4c55a65e00d": ["排队消息 ", ["number"], " 的操作"],
   "30acc752519ca54c": "立即发送",
   "d6b87a22ba495d54": "编辑",
   "7e1dfa006cfc266b": "移除",
@@ -11901,16 +11900,6 @@
   "340c7e97d3fbbdb2": "当 5 小时窗口用量超出进度时等待。",
   "9a7ff051807034d2": "当每周窗口用量超出进度时等待。",
   "d6733f36ba10f777": "当任一用量窗口超出进度时等待。",
-  "b3c8cb99ff723d57": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Open pending and queued messages, ", ["count"], " message"],
-        "other": ["Open pending and queued messages, ", ["count"], " messages"]
-      }
-    ]
-  ],
   "3405bf1a22256210": "打开消息以立即发送、编辑或移除",
   "555b6cd70adc9a09": [
     [
@@ -11982,5 +11971,15 @@
   "7227fa8bd55c5c1e": "新会话",
   "86994e44d6b6624f": "已固定会话",
   "3f41d09a051eb840": "暂挂请求",
-  "51a8c878d09e097a": "安全余量覆盖设置"
+  "51a8c878d09e097a": "安全余量覆盖设置",
+  "4872c309b36a1e57": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["Open pending and queued messages, ", ["count"], " messages"]
+      }
+    ]
+  ],
+  "3494e06d78255460": ["消息 ", ["number"], " 的操作"]
 }
