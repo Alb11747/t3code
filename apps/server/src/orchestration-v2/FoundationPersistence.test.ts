@@ -946,6 +946,7 @@ it.effect.each([false, true])("groups shutdown commits with rollback=%s", (fail)
       })),
     );
     let eventlessNotifications = 0;
+    let retirementCommits = 0;
     let armed = fail;
     const recovery = yield* ProviderRuntimeRecovery.make.pipe(
       Effect.provide(ServerSettings.layerTest()),
@@ -970,6 +971,13 @@ it.effect.each([false, true])("groups shutdown commits with rollback=%s", (fail)
       ),
       Effect.provideService(EventSink.EventSinkV2, {
         ...sink,
+        retireReportSteersAfterProcessLoss: sink.retireReportSteersAfterProcessLoss.pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              retirementCommits = commits;
+            }),
+          ),
+        ),
         commitCommand: (input) =>
           armed && input.threadId === threads[33]
             ? Effect.die("injected shutdown failure")
@@ -979,7 +987,8 @@ it.effect.each([false, true])("groups shutdown commits with rollback=%s", (fail)
     commits = 0;
     const result = yield* recovery.reconcile("shutdown").pipe(Effect.exit);
     assert.equal(Exit.isFailure(result), fail);
-    assert.equal(commits, fail ? 1 : 3);
+    assert.equal(retirementCommits, 1);
+    assert.equal(commits - retirementCommits, fail ? 1 : 3);
     const receipts =
       yield* sql`SELECT aggregate_id FROM orchestration_command_receipts WHERE command_type = 'provider-runtime.reconcile' ORDER BY aggregate_id`;
     assert.deepEqual(
