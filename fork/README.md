@@ -73,6 +73,8 @@ the agent or thread the reproduction and the evidence that the bug is fork-only.
 
 Report every real upstream bug upstream, not only the ones that block you: a bug a fork change fixes, or one you find while working, once it reproduces on fetched `upstream/main` (_Whose is it?_ below). Follow steps 1 and 3 of _Upstream's: unblock the fork, then report it_: search first, then open the issue, plus a PR when the fix applies to upstream without fork-only code. This needs no request. A cost-efficient model such as Sol (`gpt-6.2-sol`) is good enough to build the repro and write the report; the agent that found the bug reviews it before filing. A fork-only bug gets no upstream report; say so in its `CHANGES.md` entry. Public text names no local paths, accounts, thread ids or private projects.
 
+Every T3 Code issue, upstream or fork, comes with a runnable script that shows the failure, and the filer has run it and seen it fail. A bug that appears only under load gets a script that runs it in a resource-limited container (for example `docker run --cpus=1 --memory=2g`) with a synthetic load, tuned until it reproduces reliably. A recipe nobody has run is not a repro: maintainers can't act on it, and an unverified recipe may not show the bug at all.
+
 ## When something blocks your work
 
 A failing check, a stuck sync or a bug you hit along the way is part of your task. Decide whose it is, act, and report what you did. "Cause unknown" is not a stopping point.
