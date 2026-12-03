@@ -241,3 +241,33 @@ it.effect("an agent start keeps usage-limit, worktree and archive holds", () =>
     expect(yield* archived.statusOf(parked.id)).not.toBe("starting");
   }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect("an agent start keeps a pending compaction prerequisite; Send now drops it", () =>
+  Effect.gen(function* () {
+    const { orchestrator, threadId, first, send, end, start, statusOf } =
+      yield* pacedIdleThread("agent-compaction");
+    yield* end("completed");
+    // The first run compacted nothing, so its follow-up still waits on a compaction.
+    const waiting = yield* send("after-compact", {
+      createdBy: "agent",
+      creationSource: "mcp",
+      dispatchMode: { type: "queue_after_active" },
+      afterCompactionMessageId: first.userMessageId,
+    });
+    expect(waiting.afterCompactionMessageId).toBe(first.userMessageId);
+    yield* start(waiting.id);
+    const held = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+      (run) => run.id === waiting.id,
+    );
+    expect(held?.status).toBe("queued");
+    expect(held?.afterCompactionMessageId).toBe(first.userMessageId);
+
+    yield* orchestrator.dispatch({
+      type: "queued-run.start",
+      commandId: CommandId.make("send-now:agent-compaction"),
+      threadId,
+      runId: waiting.id,
+    });
+    expect(yield* statusOf(waiting.id)).toBe("starting");
+  }).pipe(Effect.provide(layerTest)),
+);

@@ -228,6 +228,15 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
         expect(snoozed.value.snoozedUntil).toBe(resetsAt);
       }
       expect(resetWindows).toEqual(["5h", "7d", undefined]);
+      const misplaced = resultOf(
+        yield* call("t3_thread_organize", {
+          action: "snooze",
+          snoozedUntil: resetsAt,
+          resetWindow: "5h",
+        }),
+      );
+      expect(misplaced.isError).toBe(true);
+      expect(misplaced.value.message).toContain("resetWindow");
     }),
   );
 });

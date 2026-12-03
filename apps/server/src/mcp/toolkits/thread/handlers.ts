@@ -753,6 +753,12 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
   ),
   t3_thread_organize: writesThread((input) =>
     Effect.gen(function* () {
+      if (input.resetWindow !== undefined && input.action !== "snooze_until_reset") {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "resetWindow only applies to snooze_until_reset.",
+        });
+      }
       const { threads, projection, caller } = yield* readThread(input.threadId);
       const common = { commandId: yield* newCommandId(), threadId: projection.thread.id };
       if (input.action === "settle") {
