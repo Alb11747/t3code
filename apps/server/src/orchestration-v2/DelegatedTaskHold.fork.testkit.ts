@@ -16,6 +16,7 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
 import * as DelegatedTaskHoldReactor from "./DelegatedTaskHoldReactor.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -169,6 +170,13 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
       dispatchMode: { type: "start_immediately" },
       createdBy: "agent",
       creationSource: "mcp",
+    });
+    // This fixture simulates the hold directly. Do not start its fake turn when another test drains effects.
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    yield* outbox.cancelUnsettled({
+      threadId: childThreadId,
+      effectTypes: ["provider-turn.start"],
+      reason: "The test simulates the usage hold without starting a provider turn.",
     });
     const child = yield* orchestrator.getThreadProjection(childThreadId);
     const run = child.runs.find((row) => row.userMessageId === messageId)!;

@@ -12150,7 +12150,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           transcript,
           undefined,
           (method) =>
-            Effect.gen(function* () {
+            Effect.sync(() => {
               methods.push(method);
             }),
           undefined,

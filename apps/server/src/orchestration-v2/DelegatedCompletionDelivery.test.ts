@@ -2970,9 +2970,15 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
             },
           ],
         });
-        using offer = vi
-          .spyOn(requests, "offer")
-          .mockImplementationOnce(() => Effect.die("successor wake offer failed"));
+        const originalOffer = requests.offer;
+        let injectedFailure = false;
+        using offer = vi.spyOn(requests, "offer").mockImplementation((request) => {
+          if (request.threadId === threadId && !injectedFailure) {
+            injectedFailure = true;
+            return Effect.die("successor wake offer failed");
+          }
+          return originalOffer(request);
+        });
         const firstAttempt = yield* Effect.exit(
           orchestrator.recoverDelegatedTask(threadId, { completedRunId: run.id }),
         );
@@ -2982,7 +2988,17 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         )!.delegatedCompletion!.delivery!;
         assert.deepEqual(reserved.taskIds, [siblingId]);
         yield* worker.drain();
-        assert.lengthOf(offer.mock.calls, 2);
+        const expectedWake = {
+          parentRunId: originRunId,
+          generation: delivery.generation + 1,
+          messageId: reserved.messageId,
+        };
+        assert.deepEqual(
+          offer.mock.calls
+            .filter(([request]) => request.threadId === threadId)
+            .map(([request]) => request.delegatedCompletion),
+          [expectedWake, expectedWake],
+        );
         const completed = yield* orchestrator.getThreadProjection(threadId);
         assert.equal(
           completed.subagents.find((task) => task.id === firstId)?.completionDelivery?.state,

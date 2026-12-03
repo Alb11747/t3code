@@ -595,8 +595,8 @@ it.effect("waitForThread follows a promoted message when its steer is requeued",
         Layer.mock(Orchestrator.OrchestratorV2)({
           getThreadEventSequence: () => Effect.succeed(0),
           restartContinuationPending: () => Effect.succeed(false),
-          streamStoredEventsFrom: ({ eventType } = {}) =>
-            eventType === "run.updated"
+          streamStoredEventsFrom: (input) =>
+            input?.eventType === "run.updated"
               ? Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
                   Stream.drain,
                   Stream.concat(Stream.fromQueue(events)),
