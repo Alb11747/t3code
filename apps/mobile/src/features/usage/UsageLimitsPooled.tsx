@@ -62,14 +62,10 @@ function CodexCreditProtection({ source }: { readonly source: CodexCreditSource 
   const label = gt("Require permission to spend credits on this hub");
   const change = async (enabled: boolean) => {
     setBusy(true);
-    try {
-      await update({
-        environmentId: source.environmentId,
-        input: { sourceId: source.id, enabled },
-      });
-    } finally {
-      setBusy(false);
-    }
+    await update({
+      environmentId: source.environmentId,
+      input: { sourceId: source.id, enabled },
+    }).finally(() => setBusy(false));
   };
   return (
     <View className="gap-3 rounded-[24px] bg-grouped-card p-4">
