@@ -1,7 +1,8 @@
 import { msg, T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { accountShortLabel, previewAccount } from "@t3tools/client-runtime/thread-account-guard";
+import { previewAccount } from "@t3tools/client-runtime/thread-account-guard";
+import { accountShortLabel } from "@t3tools/shared/hubAccountLabel";
 import {
   type EnvironmentId,
   type ModelSelection,

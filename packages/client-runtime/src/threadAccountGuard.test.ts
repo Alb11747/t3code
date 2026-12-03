@@ -1,11 +1,8 @@
 import type { RouterAccountAlias, ThreadAccountPreview } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  accountRequestKind,
-  accountShortLabel,
-  createAccountSendGuard,
-} from "./threadAccountGuard.ts";
+import { accountShortLabel } from "@t3tools/shared/hubAccountLabel";
+import { accountRequestKind, createAccountSendGuard } from "./threadAccountGuard.ts";
 
 const MAX = "account-1111111111111111" as RouterAccountAlias;
 const PRO = "account-2222222222222222" as RouterAccountAlias;

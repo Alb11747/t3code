@@ -7,12 +7,13 @@ import {
   threadAccountChoiceFor,
   type UsageLimitSourceAccount,
 } from "@t3tools/contracts";
+import { accountShortLabel } from "@t3tools/shared/hubAccountLabel";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import type * as Scope from "effect/Scope";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import { EventSinkV2 } from "../orchestration-v2/EventSink.ts";
@@ -21,19 +22,22 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { forkParked } from "../serverActivation.ts";
 import { routerProviderOf } from "./cliproxyApi.ts";
-import { accountNamesIn, hubSourceOf } from "./ThreadAccountService.ts";
+import { hubSourceOf } from "./ThreadAccountService.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
 
 // One hub read for a conversation's switches; a dead hub must not hold the thread's next read.
 const READ_TIMEOUT = "5 seconds";
+// The router records a switch when the replacement request completes, which for a run's last
+// request can be just after the run ends, so each run end reads once more after this.
+export const RE_READ_DELAY = "10 seconds";
 
 /** The notice for one router switch; the router's id keeps a re-read from repeating it. */
 const accountSwitchItemId = (threadId: ThreadId, switchId: string) =>
   TurnItemId.make(`router-account-switch:${threadId}:${switchId}`);
 
 /**
- * Names for router aliases, as T3 shows hub accounts elsewhere. An alias the listing does not
- * know stays as it is: nothing better names it.
+ * Names router aliases as the account chip does ("work (Pro)"): notices stay in thread history,
+ * which guest links and exports show. An alias the listing does not know stays as it is.
  */
 const accountSwitchNamer = (
   accounts: ReadonlyArray<UsageLimitSourceAccount>,
@@ -44,26 +48,25 @@ const accountSwitchNamer = (
       ? account
       : { ...account, routerAlias: rename(account.routerAlias) as typeof account.routerAlias },
   );
-  const nameOf = accountNamesIn(current);
   return (alias: string): string => {
     const account = current.find((entry) => entry.routerAlias === rename(alias));
-    return (account && nameOf(account)) ?? alias;
+    return account ? accountShortLabel(account, current) : alias;
   };
 };
 
+type SwitchRun = Pick<OrchestrationV2Run, "threadId" | "providerThreadId">;
+
 /**
  * Fork: records a thread notice for each account switch a quota router (0.62+) made after a usage
- * limit. The router reports one once its replacement request succeeded, before the run ends, so
- * each run's end reads them; the item id dedupes re-reads.
+ * limit. The router reports one once its replacement request completed, so each run's end reads
+ * them, and reads again shortly after; the item id dedupes re-reads.
  */
 export class RouterAccountSwitchNotices extends Context.Service<
   RouterAccountSwitchNotices,
   {
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
     /** Records switches the router reported for the run's conversation; returns how many. */
-    readonly recordSwitches: (
-      run: Pick<OrchestrationV2Run, "threadId" | "modelSelection">,
-    ) => Effect.Effect<number>;
+    readonly recordSwitches: (run: SwitchRun) => Effect.Effect<number>;
   }
 >()("t3/usage/RouterAccountSwitchNotices") {}
 
@@ -75,33 +78,34 @@ const make = Effect.gen(function* () {
   const providers = yield* ProviderRegistry.ProviderRegistry;
 
   const recordSwitches = Effect.fn("RouterAccountSwitchNotices.recordSwitches")(
-    function* (run: Pick<OrchestrationV2Run, "threadId" | "modelSelection">) {
+    function* (run: SwitchRun) {
       const threadId = run.threadId;
-      const thread = yield* projections.findThread(threadId);
-      if (thread == null || thread.deletedAt !== null) return 0;
-      const providerThread = yield* engine
-        .resolveMessageProviderThread(threadId, run.modelSelection)
-        .pipe(Effect.orElseSucceed(() => undefined));
+      if (run.providerThreadId === null) return 0;
+      const records = yield* engine.getThreadRecords(threadId, ["providerThreads"]);
+      const thread = records.thread;
+      if (thread.deletedAt !== null) return 0;
+      // The conversation the run used, not the one the next message would go to.
+      const providerThread = records.providerThreads.find(
+        (candidate) => candidate.id === run.providerThreadId,
+      );
       const session = providerThread?.nativeThreadRef?.nativeId;
       const routerProvider = providerThread && routerProviderOf(providerThread.driver);
       if (!session || !routerProvider) return 0;
-      const snapshots = yield* sources.current;
-      const choice = threadAccountChoiceFor(
-        thread.accountChoice,
-        providerThread.providerInstanceId,
-      );
+      // A chosen account is pinned, and the router never fails a pinned session over.
+      if (threadAccountChoiceFor(thread.accountChoice, providerThread.providerInstanceId)) return 0;
       const provider = (yield* providers.getProviders).find(
         (candidate) => candidate.instanceId === providerThread.providerInstanceId,
       );
-      const source =
-        (choice && snapshots.find((snapshot) => snapshot.id === choice.sourceId)) ??
-        (provider ? hubSourceOf(provider, snapshots) : null);
+      const source = provider ? hubSourceOf(provider, yield* sources.current) : null;
       if (!source) return 0;
       const hub = yield* sources.hub(source.id);
       if (hub === null) return 0;
       const switches = yield* sources.accountSwitches(hub, { provider: routerProvider, session });
       if (switches === null || switches.length === 0) return 0;
-      const name = accountSwitchNamer(source.accounts, yield* sources.routerAlias(source.id));
+      const name = accountSwitchNamer(
+        source.accounts.filter((account) => account.driver === providerThread.driver),
+        yield* sources.routerAlias(source.id),
+      );
       const now = yield* DateTime.now;
       const events: Array<OrchestrationV2DomainEvent> = [];
       for (const entry of switches) {
@@ -153,15 +157,25 @@ const make = Effect.gen(function* () {
   const start: RouterAccountSwitchNotices["Service"]["start"] = Effect.fn(
     "RouterAccountSwitchNotices.start",
   )(function* () {
-    // Keyed by thread, so two runs ending together never record one switch twice.
+    const scope = yield* Scope.Scope;
+    // Keyed by thread, so two reads of one thread never record a switch twice.
     const reads = yield* KeyedLock.makeRunner<ThreadId>();
+    const read = (run: SwitchRun) =>
+      reads.run(run.threadId, recordSwitches(run).pipe(Effect.asVoid));
     yield* forkParked(
       Stream.runForEach(engine.streamDomainEvents, (event) =>
         event.type === "run.updated" &&
         (event.payload.status === "completed" ||
           event.payload.status === "failed" ||
           event.payload.status === "interrupted")
-          ? reads.run(event.threadId, recordSwitches(event.payload).pipe(Effect.asVoid))
+          ? read(event.payload).pipe(
+              Effect.andThen(
+                Effect.sleep(RE_READ_DELAY).pipe(
+                  Effect.andThen(read(event.payload)),
+                  Effect.forkIn(scope),
+                ),
+              ),
+            )
           : Effect.void,
       ).pipe(
         Effect.catchCause((cause) =>

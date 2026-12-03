@@ -3,8 +3,8 @@ import type {
   ServerProvider,
   ThreadAccountPreview,
   ThreadAccountRequestKind,
-  UsageLimitSourceAccount,
 } from "@t3tools/contracts";
+import { accountShortLabel } from "@t3tools/shared/hubAccountLabel";
 import { mFallback, msg, type M } from "gt-i18n";
 
 /**
@@ -44,35 +44,7 @@ export function previewAccount(
   return preview && !preview.approximate ? preview.account : null;
 }
 
-type AccountNaming = Pick<UsageLimitSourceAccount, "email" | "routerAlias" | "id" | "plan">;
-
-const accountFullName = (account: AccountNaming) =>
-  account.email ?? account.routerAlias ?? account.id;
-
-/** "work" for work@example.com; the router alias when the hub lists no email. */
-function accountShortName(account: AccountNaming): string {
-  const label = accountFullName(account);
-  const at = label.indexOf("@");
-  return at > 0 ? label.slice(0, at) : label;
-}
-
-/** "Max 20x" for "Claude Max 20x"; nothing for a plan that names no tier. */
-function accountPlanTier(account: AccountNaming): string | undefined {
-  const tier = account.plan?.replace(/^(Claude|ChatGPT)\s+/i, "").trim();
-  return tier && !/^subscription$/i.test(tier) ? tier : undefined;
-}
-
-/** Among `peers`, two addresses that share a name (a@x.com, a@y.com) keep their domains. */
-export function accountShortLabel(
-  account: AccountNaming,
-  peers: ReadonlyArray<AccountNaming> = [],
-): string {
-  const short = accountShortName(account);
-  const shared = peers.some((peer) => peer.id !== account.id && accountShortName(peer) === short);
-  const name = shared ? accountFullName(account) : short;
-  const tier = accountPlanTier(account);
-  return tier ? `${name} (${tier})` : name;
-}
+type AccountNaming = Parameters<typeof accountShortLabel>[0];
 
 export function accountChangeMessage(
   input: {

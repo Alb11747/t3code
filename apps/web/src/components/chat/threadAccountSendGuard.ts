@@ -3,10 +3,10 @@ import { msg, useMessages } from "gt-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   accountChangeMessage,
-  accountShortLabel,
   createAccountSendGuard,
   previewAccount,
 } from "@t3tools/client-runtime/thread-account-guard";
+import { accountShortLabel } from "@t3tools/shared/hubAccountLabel";
 import type {
   EnvironmentId,
   ModelSelection,

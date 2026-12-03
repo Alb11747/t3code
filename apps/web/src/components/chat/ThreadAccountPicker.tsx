@@ -2,7 +2,8 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { accountShortLabel, previewAccount } from "@t3tools/client-runtime/thread-account-guard";
+import { previewAccount } from "@t3tools/client-runtime/thread-account-guard";
+import { accountShortLabel } from "@t3tools/shared/hubAccountLabel";
 import {
   type EnvironmentId,
   type ModelSelection,
