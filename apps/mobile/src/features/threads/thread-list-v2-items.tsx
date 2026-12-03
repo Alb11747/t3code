@@ -1046,8 +1046,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 ? msg("Codex is paused")
                 : msg("Waiting for Codex quota")
               : stalledSubagentCount > 0
-                ? msg("{count} stalling", { count: stalledSubagentCount })
-                : msg("Stalling", { $context: "thread status" }),
+                ? msg`${{ count: stalledSubagentCount }} stalling`
+                : msg({ context: "thread status" })`Stalling`,
           icon: "pause" as const,
           className: "text-warning-foreground",
           iconTintClassName: "accent-warning-foreground",

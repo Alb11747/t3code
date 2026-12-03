@@ -993,14 +993,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           ? {
               ...stallingStatus,
               label:
-                codexHold.reason === "paused"
-                  ? gt("Codex is paused")
-                  : gt("Waiting for Codex quota"),
+                codexHold.reason === "paused" ? gt`Codex is paused` : gt`Waiting for Codex quota`,
             }
           : threadPacedWait(thread) || threadShowsKeepWarmStall(thread, true)
             ? stallingStatus
             : {
-                label: gt("Waiting", { $context: "thread status" }),
+                label: gt({ context: "thread status" })`Waiting`,
                 icon: "waiting" as const,
                 className: "text-muted-foreground",
               }

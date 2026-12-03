@@ -1749,15 +1749,15 @@ export function ExistingThreadSettingsRouteScreen({
           />
           {canConfigureCodexFunding(threadDriver, selectedThread.source.codexFunding) ? (
             <>
-              <Text className="mx-4 mt-4 text-sm text-foreground-muted">{gt("Codex funding")}</Text>
+              <Text className="mx-4 mt-4 text-sm text-foreground-muted">{gt`Codex funding`}</Text>
               {(
                 [
                   [
                     "inherit",
                     codexDefaultFundingLabel(serverConfig?.settings.codexPlanUsageOnly ?? true, m),
                   ],
-                  ["plan-only", gt("Subscription quota only")],
-                  ["allow-credits", gt("Allow paid credits for this thread")],
+                  ["plan-only", gt`Subscription quota only`],
+                  ["allow-credits", gt`Allow paid credits for this thread`],
                 ] as const
               ).map(([value, label]) => (
                 <ChoiceRow

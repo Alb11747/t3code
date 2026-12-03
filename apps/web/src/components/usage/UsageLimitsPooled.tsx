@@ -77,7 +77,7 @@ function CodexCreditProtection({ source }: { readonly source: CodexCreditSource 
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
-  const label = gt("Require permission to spend credits on this hub");
+  const label = gt`Require permission to spend credits on this hub`;
   const change = async (enabled: boolean) => {
     setBusy(true);
     await update({
@@ -92,7 +92,7 @@ function CodexCreditProtection({ source }: { readonly source: CodexCreditSource 
         <div>
           <div className="text-sm">{label}</div>
           <div className="text-xs text-muted-foreground">
-            {gt("Applies to every client that routes through this hub.")}
+            {gt`Applies to every client that routes through this hub.`}
           </div>
         </div>
         <Switch
@@ -109,13 +109,13 @@ function CodexCreditProtection({ source }: { readonly source: CodexCreditSource 
         >
           <span>{formatCodexExpectedReset(reset, locale, m)}</span>
           {reset.account === undefined ? (
-            <span>{gt("All Codex accounts")}</span>
+            <span>{gt`All Codex accounts`}</span>
           ) : (
             <RedactedSensitiveText
               value={reset.account}
-              ariaLabel={gt("Toggle account label visibility")}
-              revealTooltip={gt("Click to reveal account")}
-              hideTooltip={gt("Click to hide account")}
+              ariaLabel={gt`Toggle account label visibility`}
+              revealTooltip={gt`Click to reveal account`}
+              hideTooltip={gt`Click to hide account`}
               className="max-w-full truncate"
             />
           )}

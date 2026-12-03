@@ -22,7 +22,7 @@ import {
 } from "./usageLimits.ts";
 
 /** @public */
-export function codexDefaultFundingLabel(planOnly: boolean, resolve: MFunctionType = mFallback) {
+export function codexDefaultFundingLabel(planOnly: boolean, resolve: M = mFallback) {
   return resolve(
     planOnly
       ? msg("Use T3 default (subscription quota only)")
@@ -45,13 +45,11 @@ export function formatCodexExpectedReset(
       : { dateStyle: "medium", timeStyle: "short" },
   );
   const date = formatter.format(isCalendarDate ? calendarDate : Date.parse(reset.expected_at));
-  return resolve(
-    msg("Expected reset {date} ({timezone}) · {window}", {
-      date,
-      timezone: isCalendarDate ? (reset.timezone ?? "UTC") : formatter.resolvedOptions().timeZone,
-      window: resolve(reset.window === "5h" ? msg("5-hour window") : msg("Weekly window")),
-    }),
-  );
+  const timezone = isCalendarDate
+    ? (reset.timezone ?? "UTC")
+    : formatter.resolvedOptions().timeZone;
+  const window = resolve(reset.window === "5h" ? msg("5-hour window") : msg("Weekly window"));
+  return resolve(msg`Expected reset ${{ date }} (${{ timezone }}) · ${{ window }}`);
 }
 
 /** @public */

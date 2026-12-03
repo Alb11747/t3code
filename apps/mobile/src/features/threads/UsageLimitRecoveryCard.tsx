@@ -95,7 +95,7 @@ export function UsageLimitRecoveryCard({
         </Text>
         {hold.reason === "paused" && canWriteSettings ? (
           <RecoveryAction
-            label={gt("Resume Codex everywhere")}
+            label={gt`Resume Codex everywhere`}
             disabled={actionPending}
             onPress={async () => {
               setActionPending(true);

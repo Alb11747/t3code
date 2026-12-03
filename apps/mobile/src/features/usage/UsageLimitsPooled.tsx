@@ -59,7 +59,7 @@ function CodexCreditProtection({ source }: { readonly source: CodexCreditSource 
   const gt = useGT();
   const locale = useLocale();
   const m = useMessages();
-  const label = gt("Require permission to spend credits on this hub");
+  const label = gt`Require permission to spend credits on this hub`;
   const change = async (enabled: boolean) => {
     setBusy(true);
     await update({
@@ -74,7 +74,7 @@ function CodexCreditProtection({ source }: { readonly source: CodexCreditSource 
         <View className="shrink">
           <Text className="text-sm text-foreground">{label}</Text>
           <Text className="text-xs text-foreground-muted">
-            {gt("Applies to every client that routes through this hub.")}
+            {gt`Applies to every client that routes through this hub.`}
           </Text>
         </View>
         <ThemedSwitch
@@ -90,7 +90,7 @@ function CodexCreditProtection({ source }: { readonly source: CodexCreditSource 
             {formatCodexExpectedReset(reset, locale, m)}
           </Text>
           {reset.account === undefined ? (
-            <Text className="text-sm text-foreground-muted">{gt("All Codex accounts")}</Text>
+            <Text className="text-sm text-foreground-muted">{gt`All Codex accounts`}</Text>
           ) : (
             <RedactedAccountLabel value={reset.account} />
           )}
@@ -115,11 +115,11 @@ function RedactedAccountLabel({
       accessibilityLabel={
         email
           ? revealed
-            ? gt("Hide account email")
-            : gt("Reveal account email")
+            ? gt`Hide account email`
+            : gt`Reveal account email`
           : revealed
-            ? gt("Hide account label")
-            : gt("Reveal account label")
+            ? gt`Hide account label`
+            : gt`Reveal account label`
       }
       onPress={() => setRevealed((value) => !value)}
       className="min-h-[44px] justify-center"
