@@ -31,11 +31,13 @@ function hasBatchableText(message: OrchestrationV2ConversationMessage): boolean 
 }
 
 export function isBatchableAgentMessage(message: OrchestrationV2ConversationMessage): boolean {
+  const notification = message.notification;
   return (
     message.createdBy === "agent" &&
     (message.creationSource === "mcp" ||
-      message.notification?.source.kind === "reporting_thread" ||
-      message.notification?.source.kind === "background_task" ||
+      notification?.source.kind === "reporting_thread" ||
+      notification?.source.kind === "background_task" ||
+      (notification?.source.kind === "command" && notification.outcome !== "updated") ||
       message.delegatedCompletion !== undefined) &&
     message.scheduledTaskId === undefined &&
     hasBatchableText(message)

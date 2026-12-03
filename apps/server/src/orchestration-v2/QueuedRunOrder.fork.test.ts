@@ -1,5 +1,6 @@
 import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
+import { backgroundWorkNotification } from "@t3tools/provider-core/server/notification";
 import * as DateTime from "effect/DateTime";
 import { expect, it } from "vite-plus/test";
 
@@ -74,8 +75,8 @@ it.each([
   { label: "a delegated completion notice", message: { delegatedCompletion: {} }, joins: true },
   { label: "a reportTo notice", joins: true },
   {
-    label: "an unrelated server notice",
-    message: { notification: { source: { kind: "command" } } },
+    label: "a command progress notice",
+    message: { notification: { source: { kind: "command" }, outcome: "updated" } },
     joins: false,
   },
   {
@@ -95,7 +96,9 @@ it.each([
   },
   {
     label: "a text wake for a finished background command",
-    message: { notification: { source: { kind: "background_task" } } },
+    message: {
+      notification: backgroundWorkNotification([{ kind: "command", outcome: "completed" }]),
+    },
     joins: true,
   },
   { label: "a scheduled prompt", message: { scheduledTaskId: "task" }, joins: false },
