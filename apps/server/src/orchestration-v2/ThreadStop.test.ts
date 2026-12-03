@@ -2282,6 +2282,8 @@ it.effect.each([
   "Force stop keeps only the session of a queued follow-up that $followUp",
   ({ startedBeforeRelease, switchesInstance = false, freshContext = false }) =>
     Effect.gen(function* () {
+      const threadId = ThreadId.make("thread:force-stop-follow-up");
+      const followUpMessageId = MessageId.make("message:force-stop-follow-up");
       const cwd = yield* checkpointWorkspace("thread-stop-force-stop-follow-up");
       const driver = adapter.driver;
       const otherInstanceId = ProviderInstanceId.make("codex-other");
@@ -2392,10 +2394,27 @@ it.effect.each([
         Effect.gen(function* () {
           const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
           const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const promoted = orchestrator
+            .streamStoredEventsFrom({ threadId, afterSequence: 0, eventType: "run.updated" })
+            .pipe(
+              Stream.filter(
+                ({ event }) =>
+                  event.type === "run.updated" &&
+                  event.payload.userMessageId === followUpMessageId &&
+                  event.payload.status === "starting",
+              ),
+              Stream.take(1),
+              Stream.runDrain,
+              Effect.orDie,
+            );
           return ProviderSessionManager.ProviderSessionManagerV2.of({
             ...sessions,
             releaseUnlessBusy: (input) =>
-              (startedBeforeRelease ? worker.drain().pipe(Effect.orDie) : Effect.void).pipe(
+              promoted.pipe(
+                Effect.andThen(
+                  startedBeforeRelease ? worker.drain().pipe(Effect.orDie) : Effect.void,
+                ),
                 Effect.andThen(sessions.releaseUnlessBusy(input)),
               ),
           });
@@ -2431,7 +2450,6 @@ it.effect.each([
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const threads = yield* ThreadManagementService.ThreadManagementService;
-        const threadId = ThreadId.make("thread:force-stop-follow-up");
         const runningTurn = orchestrator.streamDomainEvents.pipe(
           Stream.filter(
             (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
@@ -2462,7 +2480,7 @@ it.effect.each([
           type: "message.dispatch",
           commandId: CommandId.make("send:force-stop-follow-up"),
           threadId,
-          messageId: MessageId.make("message:force-stop-follow-up"),
+          messageId: followUpMessageId,
           text: "follow-up",
           attachments: [],
           dispatchMode: { type: "queue_after_active" },

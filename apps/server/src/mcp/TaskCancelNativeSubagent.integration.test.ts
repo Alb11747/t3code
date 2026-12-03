@@ -554,8 +554,55 @@ const cancelBackgroundOnlyTask = (
             ...scope,
             thread: { ...scope.thread!, threadId: task.childThreadId! },
           };
-          const delegated = yield* service.delegateTask(childScope, { task: "Reply OK." });
-          assert.equal(delegated.status, "starting");
+          const taskCreated = yield* watch(
+            (event) =>
+              event.type === "subagent.updated" &&
+              event.threadId === task.childThreadId &&
+              event.payload.origin === "app_owned" &&
+              event.payload.childThreadId !== null,
+          );
+          const [delegated] = yield* Effect.all(
+            [
+              service.delegateTask(childScope, { task: "Reply OK." }),
+              Effect.gen(function* () {
+                yield* Fiber.join(taskCreated);
+                yield* worker.drain();
+                const grandchild = turns.find(
+                  ({ turn }) =>
+                    turn.threadId !== parentThreadId && turn.threadId !== task.childThreadId,
+                );
+                assert.isDefined(grandchild);
+                const { turn, events } = grandchild;
+                // Claude's locally allocated running turn is not an acknowledgement. Show provider progress.
+                yield* Queue.offer(events, {
+                  type: "turn_item.updated",
+                  driver,
+                  turnItem: {
+                    type: "reasoning",
+                    id: TurnItemId.make("turn-item:grandchild-reasoning"),
+                    threadId: turn.threadId,
+                    runId: turn.runId,
+                    nodeId: turn.rootNodeId,
+                    providerThreadId: turn.providerThread.id,
+                    providerTurnId: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
+                    nativeItemRef: null,
+                    parentItemId: null,
+                    ordinal: 1,
+                    status: "completed",
+                    title: null,
+                    text: "Preparing the reply",
+                    streaming: false,
+                    startedAt: now,
+                    completedAt: now,
+                    updatedAt: now,
+                  },
+                });
+              }),
+            ],
+            { concurrency: "unbounded" },
+          );
+          assert.equal(delegated.status, "running", delegated.startOutcome?.reason);
+          assert.equal(delegated.startOutcome?.state, "started");
           return undefined;
         }
         const before = yield* service.taskStatus(scope, task.id);

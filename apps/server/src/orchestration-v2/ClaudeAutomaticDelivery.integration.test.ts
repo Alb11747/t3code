@@ -333,6 +333,7 @@ it.effect.each(deliveries)(
                   prompt: "Check the four tasks.",
                   enabled: true,
                   schedule: { type: "interval", everyMs: 60_000 },
+                  delivery: "auto",
                   projectId,
                   threadId,
                   workspaceStrategy: { type: "root" },
@@ -342,7 +343,7 @@ it.effect.each(deliveries)(
                 }),
               );
               const ran = yield* service.runNow({ id: task.id });
-              assert.equal(ran.task.lastRunStatus, "succeeded");
+              assert.equal(ran.task.lastRunStatus, "running");
             }).pipe(
               Effect.provide(
                 ScheduledTaskService.layer.pipe(

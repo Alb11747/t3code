@@ -1269,11 +1269,37 @@ it.effect("continues again after a continuation fails before its prompt", () =>
 );
 
 it.effect.each([
-  ["running", null, 0],
-  ["completed", "Done.", 1],
+  {
+    scenario: "blocks the running task",
+    taskStatus: "running",
+    stopStatus: "completed",
+    preservesDelegates: false,
+    expected: 0,
+  },
+  {
+    scenario: "does not block work after the task settles",
+    taskStatus: "completed",
+    stopStatus: "completed",
+    preservesDelegates: false,
+    expected: 1,
+  },
+  {
+    scenario: "does not block the running task after a cancelled Stop",
+    taskStatus: "running",
+    stopStatus: "cancelled",
+    preservesDelegates: false,
+    expected: 1,
+  },
+  {
+    scenario: "does not block the running task when Stop preserves delegates",
+    taskStatus: "running",
+    stopStatus: "completed",
+    preservesDelegates: true,
+    expected: 1,
+  },
 ] as const)(
-  "a parent's Stop on the task's run blocks the child only while the task is %s",
-  ([status, result, expected]) =>
+  "a parent's Stop on the task's run $scenario",
+  ({ taskStatus, stopStatus, preservesDelegates, expected }) =>
     Effect.gen(function* () {
       const parentThreadId = ThreadId.make("thread:parent");
       const parentRunId = RunId.make("run:parent");
@@ -1290,8 +1316,24 @@ it.effect.each([
       const parent = {
         thread: { id: parentThreadId },
         runs: [{ ...cut.runs[0]!, id: parentRunId, threadId: parentThreadId }],
-        subagents: [{ id: taskId, runId: parentRunId, origin: "app_owned", status, result }],
-        turnItems: [{ id: "turn-item:stop", runId: parentRunId, type: "run_interrupt_request" }],
+        subagents: [
+          {
+            id: taskId,
+            runId: parentRunId,
+            origin: "app_owned",
+            status: taskStatus,
+            result: taskStatus === "completed" ? "Done." : null,
+          },
+        ],
+        turnItems: [
+          {
+            id: "turn-item:stop",
+            runId: parentRunId,
+            type: "run_interrupt_request",
+            status: stopStatus,
+            ...(preservesDelegates ? { preserveDelegatedTasks: true } : {}),
+          },
+        ],
       };
       let dispatched = 0;
       yield* continueInTest({ threadId, sourceRunId: runId }).pipe(
