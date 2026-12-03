@@ -832,7 +832,7 @@ it.effect("names a retry key when a link loses the answer to a send that may hav
             Layer.mock(PeerMcpClient.PeerMcpClient)({
               call: (input) => {
                 forwardedIds.push(input.arguments.clientRequestId);
-                return Effect.fail(PeerMcpClient.stoppedAnswering);
+                return Effect.fail(PeerMcpClient.transportFailure.replyLost);
               },
             }),
           ),
@@ -879,7 +879,7 @@ it.effect("names a retry key when a link loses the answer to a send that may hav
         threadId: boxThread,
       })
       .pipe(Effect.flip);
-    expect(interrupted.message).toContain("check before repeating it");
+    expect(interrupted.message).toContain("The call may still have run there.");
     expect(interrupted.message).not.toContain("clientRequestId");
   }),
 );

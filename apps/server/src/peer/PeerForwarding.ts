@@ -230,17 +230,15 @@ const make = Effect.gen(function* () {
         success: success as Schema.Decoder<A>,
       })
       .pipe(
-        Effect.mapError((error) =>
-          error !== PeerMcpClient.stoppedAnswering
+        Effect.mapError((error) => {
+          const detail = PeerMcpClient.unconfirmedReplyDetail(error);
+          return detail === undefined || !replaysByKey || requestId === undefined
             ? error
             : new OrchestratorMcpFailure({
                 code: error.code,
-                message:
-                  replaysByKey && requestId !== undefined
-                    ? `${error.message} The message may have been sent there. Retrying with clientRequestId "${requestId}" is safe: it is sent at most once.`
-                    : `${error.message} The call may have run there; check before repeating it.`,
-              }),
-        ),
+                message: `${detail} The message may have been sent there. Retrying with clientRequestId "${requestId}" is safe: it is sent at most once.`,
+              });
+        }),
       );
   });
 
