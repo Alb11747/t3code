@@ -2,7 +2,7 @@ import {
   getPromptControlledTraits,
   getTraitSelectChange,
 } from "@t3tools/client-runtime/model-traits";
-import { msg, T, useGT, useLocale, useMessages, plural, part } from "gt-react-native";
+import { msg, T, useGT, useLocale, useMessages, plural, part, type Msg } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { createV5StackNavigator as createNativeStackNavigator } from "../../native/createV5StackNavigator";
 import { useSheetStackOptions } from "../layout/nested-stacks";
@@ -295,7 +295,7 @@ function SwitchRow(props: {
   );
 }
 
-const PACED_CHOICE_LABELS: Record<OrchestratorMcpPacedChoice, ReturnType<typeof msg>> = {
+const PACED_CHOICE_LABELS: Record<OrchestratorMcpPacedChoice, string | Msg> = {
   off: msg({ context: "pacing disabled" })`Off`,
   "5h": msg("5-hour window"),
   "7d": msg("Weekly window"),

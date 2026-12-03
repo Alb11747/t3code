@@ -1,8 +1,8 @@
-import { mFallback } from "gt-react-native";
+import { mFallback, type Msg } from "gt-react-native";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 interface Snapshot {
-  readonly status: string;
+  readonly status: string | Msg;
   readonly ready: boolean;
   readonly busy: boolean;
   readonly lastCheck: string | null;

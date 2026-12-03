@@ -1,6 +1,6 @@
 import { requireOptionalNativeModule } from "expo";
 import Constants from "expo-constants";
-import { msg } from "gt-react-native";
+import { msg, type Msg } from "gt-react-native";
 import { useSyncExternalStore } from "react";
 import { AppState, Platform } from "react-native";
 import { selectForkUpdate } from "./fork-updates.logic";
@@ -21,7 +21,7 @@ const native = isAndroidFork
 const publicKey = Constants.expoConfig?.extra?.androidForkUpdatePublicKey ?? "";
 interface ForkUpdateState {
   /** Marked message resolved by Settings so an open status follows language changes. */
-  readonly status: ReturnType<typeof msg>;
+  readonly status: string | Msg;
   readonly busy: boolean;
   readonly ready: boolean;
   readonly lastCheck: string | null;
