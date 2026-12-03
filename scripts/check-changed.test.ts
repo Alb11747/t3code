@@ -424,7 +424,7 @@ it("lists the ignored inputs that main's pathspecs list, without entering node_m
   assert.deepStrictEqual(await inFixture(ignoredCheckInputs(project.root)), old);
 });
 
-function launcherFixture() {
+function launcherFixture({ includeImporter = false } = {}) {
   const root = NodeFS.realpathSync(
     NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3 checks & (fixture) ")),
   );
@@ -446,6 +446,10 @@ function launcherFixture() {
   write("packages/example/package.json", JSON.stringify({ name: "example" }));
   const source = "packages/example/space & (draft) %PATH% ! 研究.ts";
   write(source, "export const value = 1;\n");
+  const importer = "packages/example/consumer.test.ts";
+  if (includeImporter) {
+    write(importer, `import ${JSON.stringify("./" + NodePath.basename(source))};\n`);
+  }
   write(
     "node_modules/vite-plus/package.json",
     JSON.stringify({ type: "module", exports: { "./bin": "./cli.js" } }),
@@ -470,11 +474,12 @@ function launcherFixture() {
       'vitePlusCommand(args, "win32")',
     ),
   );
-  for (const name of ["effect", "@effect/platform-node", "@t3tools/shared"]) {
+  for (const name of ["effect", "@effect/platform-node", "@t3tools/shared", "typescript"]) {
     const dest = NodePath.join(root, "node_modules", name);
     NodeFS.mkdirSync(NodePath.dirname(dest), { recursive: true });
+    const installedIn = name === "typescript" ? ".." : ".";
     NodeFS.symlinkSync(
-      NodeFS.realpathSync(NodePath.join(import.meta.dirname, "node_modules", name)),
+      NodeFS.realpathSync(NodePath.join(import.meta.dirname, installedIn, "node_modules", name)),
       dest,
       "junction",
     );
@@ -501,13 +506,18 @@ function launcherFixture() {
   return {
     root,
     source,
+    importer,
     write,
-    run(failStep = "") {
-      return NodeChildProcess.spawnSync(process.execPath, ["scripts/check-changed.ts", "HEAD"], {
-        cwd: root,
-        encoding: "utf8",
-        env: { ...env, TEMP: NodeOS.tmpdir(), RECORDS: records, FAIL_STEP: failStep },
-      });
+    run(failStep = "", flags: ReadonlyArray<string> = []) {
+      return NodeChildProcess.spawnSync(
+        process.execPath,
+        ["scripts/check-changed.ts", "HEAD", ...flags],
+        {
+          cwd: root,
+          encoding: "utf8",
+          env: { ...env, TEMP: NodeOS.tmpdir(), RECORDS: records, FAIL_STEP: failStep },
+        },
+      );
     },
     calls: (): Array<{ args: Array<string>; cwd: string }> =>
       NodeFS.readdirSync(records).map((file) =>
@@ -534,6 +544,21 @@ it("checks changed source paths through the Windows launcher", () => {
   expect(calls.some(({ args }) => args[0] === "install")).toBe(false);
   expect(result.stdout).toContain("fixture stdout: lint");
   expect(result.stdout).toContain("fixture stderr: lint");
+});
+
+it("opts into direct importers even after caching a default check", () => {
+  using project = launcherFixture({ includeImporter: true });
+  project.write(project.source, "export const value = 2;\n");
+
+  const defaults = project.run();
+  expect(defaults.status, defaults.stdout + defaults.stderr).toBe(0);
+  expect(project.calls().some(({ args }) => args.includes(project.importer))).toBe(false);
+
+  const optedIn = project.run("", ["--direct-importers"]);
+  expect(optedIn.status, optedIn.stdout + optedIn.stderr).toBe(0);
+  expect(
+    project.calls().some(({ args }) => args[0] === "test" && args.includes(project.importer)),
+  ).toBe(true);
 });
 
 it("lints an Astro component and runs knip when only it changed", () => {

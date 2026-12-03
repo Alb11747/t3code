@@ -694,7 +694,8 @@ export const checkChangedCommand = Command.make(
       Argument.optional,
     ),
     directImporters: Flag.Boolean("direct-importers").pipe(
-      Flag.withDescription("Also test files that directly import a changed source."),
+      Flag.withDescription("Also run tests that directly import a changed source."),
+      Flag.withDefault(false),
     ),
     concurrency: Flag.Int("concurrency").pipe(
       Flag.withDescription(
