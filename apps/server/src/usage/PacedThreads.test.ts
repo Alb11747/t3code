@@ -16,6 +16,7 @@ import { TestClock } from "effect/testing";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as ClaudePacing from "./ClaudePacing.ts";
 import * as PacedThreads from "./PacedThreads.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
 
@@ -107,7 +108,7 @@ const harness = (driver: "codex" | "claudeAgent", options: { readonly booting?: 
       ),
     }),
   );
-  return { state, layer, threadId };
+  return { state, layer: ClaudePacing.layer.pipe(Layer.provideMerge(layer)), threadId };
 };
 
 it.effect("holds a paced Codex thread while its account is ahead, then clears the hold", () => {

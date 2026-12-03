@@ -78,6 +78,8 @@ import {
   threadAccountChoiceStalls,
 } from "@t3tools/contracts";
 import { queuedStartOutcome, observeRunStart } from "./RunStartOutcome.ts";
+import { routerHoldOutcome } from "../provider/ClaudeKeepWarm.ts";
+
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { isModelFamilyAlias, resolveFamilyAlias } from "@t3tools/shared/latestModel";
 import {
@@ -768,6 +770,21 @@ function hasPendingChildRuns(
       !(run.status === "queued" && run.queueHeld === true) &&
       (delegatedRun === undefined || run.ordinal > delegatedRun.ordinal),
   );
+}
+
+function withDelegateStartOutcome(
+  result: OrchestratorMcpDelegateTaskResult,
+  startOutcome: OrchestratorMcpRunStartOutcome | undefined,
+): OrchestratorMcpDelegateTaskResult {
+  if (startOutcome === undefined) return result;
+  const holdNext = startOutcome.state === "held" ? startOutcome.next : undefined;
+  return {
+    ...result,
+    startOutcome,
+    ...(holdNext === undefined || isTerminalTaskStatus(result.status)
+      ? {}
+      : { next: result.next === undefined ? holdNext : `${holdNext} ${result.next}` }),
+  };
 }
 
 function isTerminalTaskStatus(
@@ -2878,7 +2895,7 @@ const make = Effect.gen(function* () {
         startOutcome !== undefined &&
         (startOutcome.state === "held" || startOutcome.state === "failed")
           ? readTask(scope, taskId).pipe(
-              Effect.map((result) => Option.some({ ...result, startOutcome })),
+              Effect.map((result) => Option.some(withDelegateStartOutcome(result, startOutcome))),
             )
           : Effect.never,
       ),
@@ -2898,7 +2915,7 @@ const make = Effect.gen(function* () {
         selected?.startOutcome ?? (yield* restore(observeStart?.(1) ?? Effect.undefined));
       // Both raced branches only observe. This read acknowledges the terminal result we return.
       const receipt = yield* restore(readTask(scope, taskId, Option.isNone(waited), true));
-      return startOutcome === undefined ? receipt : { ...receipt, startOutcome };
+      return withDelegateStartOutcome(receipt, startOutcome);
     }).pipe(
       Effect.onExit((exit) =>
         delivered(waited) && Exit.isFailure(exit) ? upgradeWake : Effect.void,
@@ -4172,7 +4189,7 @@ const make = Effect.gen(function* () {
               startOutcome === undefined ? undefined : () => Effect.succeed(startOutcome),
             )
           : readTask(scope, taskId, false, true);
-        return { ...result, ...(startOutcome === undefined ? {} : { startOutcome }) };
+        return input.mode === "wait" ? result : withDelegateStartOutcome(result, startOutcome);
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
       const parentRun =
@@ -4216,7 +4233,7 @@ const make = Effect.gen(function* () {
             }
             const startOutcome = yield* restore(readStart());
             const result = yield* restore(readTask(scope, taskId, false, true));
-            return startOutcome === undefined ? result : { ...result, startOutcome };
+            return withDelegateStartOutcome(result, startOutcome);
           }),
       );
     }),
@@ -5222,8 +5239,32 @@ const make = Effect.gen(function* () {
           : result.delivery === "queued"
             ? queuedStartOutcome(result.run)
             : undefined;
+      const activeShell =
+        result.delivery === "queued" || result.delivery === "steered"
+          ? yield* threadManagement
+              .getThreadShell(input.threadId)
+              .pipe(
+                Effect.catch((cause) =>
+                  Effect.logWarning("Could not read the receiving thread's hold", { cause }).pipe(
+                    Effect.as(null),
+                  ),
+                ),
+              )
+          : null;
+      const activeHold =
+        activeShell?.activeRunId != null &&
+        activeShell.keepWarmHold != null &&
+        !activeShell.keepWarmHold.released
+          ? routerHoldOutcome(input.threadId, activeShell.keepWarmHold)
+          : undefined;
       return {
         ...(startOutcome === undefined ? {} : { startOutcome }),
+        ...(activeHold?.hold === undefined || activeShell?.activeRunId == null
+          ? {}
+          : {
+              activeHold: { ...activeHold.hold, runId: activeShell.activeRunId },
+              next: activeHold.next,
+            }),
         ...(input.alias === undefined ? {} : { alias: input.alias }),
         threadId: input.threadId,
         link: threadLinkFor(scope, input.threadId, target.thread.title),

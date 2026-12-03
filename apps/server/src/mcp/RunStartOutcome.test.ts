@@ -1,4 +1,4 @@
-import { RunId, ThreadId } from "@t3tools/contracts";
+import { type ClaudeKeepWarmHold, RunId, ThreadId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
@@ -7,6 +7,7 @@ import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import { ClaudeKeepWarm } from "../provider/ClaudeKeepWarm.ts";
 import { waitForRunStart } from "./RunStartOutcome.ts";
 
 const threadId = ThreadId.make("thread:startup");
@@ -16,6 +17,7 @@ const resetAt = "2026-12-01T23:30:00.000Z";
 const setup = (
   provider?: "claudeAgent" | "codex" | "muse" | "acpRegistry",
   strength: "strong" | "weak" = provider === "acpRegistry" ? "weak" : "strong",
+  hold: ClaudeKeepWarmHold = { account: "claude-test", releaseAt: resetAt, resetAt },
 ) =>
   Effect.gen(function* () {
     const listening = yield* Deferred.make<void>();
@@ -80,7 +82,7 @@ const setup = (
           activeRunId: runId,
           deletedAt: null,
           lastError: "An unrelated run failed.",
-          keepWarmHold: state === "held" ? { account: "claude-test", releaseAt: resetAt } : null,
+          keepWarmHold: state === "held" ? hold : null,
         })),
       streamStoredEventsFrom: () =>
         Stream.fromEffect(Deferred.succeed(listening, undefined)).pipe(
@@ -109,12 +111,44 @@ it.effect("reports a router hold that arrives while the first turn is starting",
     const waiting = yield* Effect.forkScoped(harness.wait);
     yield* Deferred.await(harness.listening);
     yield* harness.move("held");
-    assert.deepEqual(yield* Fiber.join(waiting), {
-      state: "held",
-      reason: "The usage router is holding the turn on account claude-test.",
-      until: resetAt,
-    });
+    const outcome = yield* Fiber.join(waiting);
+    assert.equal(outcome.state, "held");
+    if (outcome.state !== "held") return;
+    assert.equal(outcome.hold?.kind, "keep_warm");
+    assert.equal(outcome.hold?.account, "claude-test");
+    assert.equal(outcome.hold?.releaseAt, resetAt);
+    assert.include(outcome.next, 'action: "release"');
   }),
+);
+
+it.effect.each([
+  {
+    kind: "account_hold",
+    flags: { waitingForAccount: true, resetUnknown: true },
+    action: "stop_waiting",
+  },
+  { kind: "paced", flags: { paced: true, usageHoldOverride: true }, action: "release" },
+  { kind: "reserve", flags: { protectedReserve: true }, action: "switch" },
+  { kind: "short_cap", flags: { reason: "short_cap", usageHoldOverride: true }, action: "release" },
+] as const)(
+  "reports the confirmed $kind hold before earlier provider progress",
+  ({ kind, flags, action }) =>
+    Effect.gen(function* () {
+      const harness = yield* setup("codex", "strong", {
+        kind: "pin",
+        account: "claude-test",
+        resetAt,
+        releaseAt: resetAt,
+        ...flags,
+      });
+      yield* harness.move("held");
+      const outcome = yield* harness.wait;
+      assert.equal(outcome.state, "held");
+      if (outcome.state !== "held") return;
+      assert.equal(outcome.hold?.kind, kind);
+      assert.equal(outcome.hold?.resetAt, "resetUnknown" in flags ? null : resetAt);
+      assert.equal(outcome.hold?.action, action);
+    }),
 );
 
 it.effect("uses the persisted startup failure even if the provider never accepts", () =>
@@ -125,6 +159,28 @@ it.effect("uses the persisted startup failure even if the provider never accepts
       state: "failed",
       reason: "Account refused the request.",
     });
+  }),
+);
+
+it.effect("checks a pending run before the background router poll would report it", () =>
+  Effect.gen(function* () {
+    const harness = yield* setup();
+    const keepWarm = yield* ClaudeKeepWarm;
+    const waiting = yield* Effect.forkScoped(
+      harness.wait.pipe(
+        Effect.provideService(ClaudeKeepWarm, {
+          ...keepWarm,
+          checkStartupHold: (thread, run) => {
+            assert.equal(thread, threadId);
+            assert.equal(run, runId);
+            return harness.move("held");
+          },
+        }),
+      ),
+    );
+    yield* Deferred.await(harness.listening);
+    yield* TestClock.adjust("10 seconds");
+    assert.equal((yield* Fiber.join(waiting)).state, "held");
   }),
 );
 

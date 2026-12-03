@@ -10,11 +10,13 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
+import { ServerActivation } from "../serverActivation.ts";
 import * as DelegatedTaskHoldReactor from "./DelegatedTaskHoldReactor.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -103,8 +105,15 @@ export const verifyHeldFollowUpWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>
       { parentBusy: true },
     );
     yield* reactor.handle(held.event);
-    // A repeated update for the same hold sends nothing more.
-    yield* reactor.handle(held.event);
+    // A changed task timestamp during the same hold sends nothing more.
+    if (held.event.type !== "subagent.updated") throw new Error("Expected a held task update");
+    yield* reactor.handle({
+      ...held.event,
+      payload: {
+        ...held.event.payload,
+        updatedAt: DateTime.add(held.event.payload.updatedAt, { seconds: 1 }),
+      },
+    });
     const parent = yield* orchestrator.getThreadProjection(parentThreadId);
     const wakes = heldWakes(parent, taskId);
     assert.equal(wakes.length, 1);
@@ -113,11 +122,17 @@ export const verifyHeldFollowUpWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>
     const wakeRun = parent.runs.find((run) => run.userMessageId === wakes[0]!.id)!;
     assert.equal(wakeRun.status, "queued");
 
-    // A person resumes the child, so when the owner's turn ends the notice no longer holds.
+    // A person's message releases the queue and runs ahead of the follow-up.
     yield* orchestrator.dispatch({
-      type: "queue.resume",
+      type: "message.dispatch",
       threadId: childThreadId,
       commandId: CommandId.make("command:held-client-followup:resume"),
+      messageId: MessageId.make("message:held-client-followup:resume"),
+      text: "Run this first.",
+      attachments: [],
+      createdBy: "user",
+      creationSource: "web",
+      dispatchMode: { type: "queue_after_active" },
     });
     const ownerRun = parent.runs.find((run) => run.status === "running")!;
     const now = yield* DateTime.now;
@@ -144,10 +159,53 @@ export const verifyHeldFollowUpWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>
       Stream.take(1),
       Stream.runDrain,
     );
+    const stopSequence = yield* eventSink.latestSequence();
+    yield* orchestrator.dispatch({
+      type: "thread.stop",
+      threadId: childThreadId,
+      commandId: CommandId.make("command:held-client-followup:stop-again"),
+    });
+    const heldAgain = yield* waitForTask(stopSequence, taskId, "idle");
+    yield* reactor.handle(heldAgain.event);
+    const after = yield* orchestrator.getThreadProjection(parentThreadId);
+    const second = heldWakes(after, taskId).find((message) => message.id !== wakes[0]!.id);
+    assert.isDefined(second);
+    assert.notEqual(
+      after.runs.find((run) => run.userMessageId === second?.id)?.status,
+      "cancelled",
+    );
   }).pipe(
     // As server.ts wires it.
     Effect.provide(DelegatedTaskHoldReactor.layer.pipe(Layer.provide(ProjectionStore.layer))),
   );
+
+export const verifyHoldBeforeActivation = <E, R>(seed: SeedFinishedChild<E, R>) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const reactor = yield* DelegatedTaskHoldReactor.DelegatedTaskHoldReactor;
+      const activation = yield* Deferred.make<void>();
+      yield* reactor
+        .start()
+        .pipe(Effect.provideService(ServerActivation, Deferred.await(activation)));
+      const { parentThreadId, taskId } = yield* holdClientFollowUp(seed, "held-before-activation", {
+        parentBusy: true,
+      });
+      const afterSequence = yield* eventSink.latestSequence();
+      yield* Deferred.succeed(activation, undefined);
+      yield* eventSink.stream({ afterSequence, eventType: "message.updated" }).pipe(
+        Stream.filter(
+          ({ event }) =>
+            event.type === "message.updated" &&
+            event.threadId === parentThreadId &&
+            event.payload.notification?.source.kind === "delegated_task" &&
+            event.payload.notification.source.taskIds.includes(taskId),
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+      );
+    }),
+  ).pipe(Effect.provide(DelegatedTaskHoldReactor.layer.pipe(Layer.provide(ProjectionStore.layer))));
 
 export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =>
   Effect.gen(function* () {
@@ -182,7 +240,7 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
     const run = child.runs.find((row) => row.userMessageId === messageId)!;
     assert.isDefined(run.delegatedTaskId);
     const now = yield* DateTime.now;
-    const releaseAt = DateTime.formatIso(DateTime.add(now, { minutes: 30 }));
+    const releaseAt = DateTime.formatIso(DateTime.add(now, { seconds: 30 }));
     const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 4 }));
     const hold = {
       id: EventId.make("event:delegated-usage-hold:opened"),
@@ -207,7 +265,7 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
         startedAt: now,
         completedAt: null,
         updatedAt: now,
-        keepWarm: { protectedReserve: true as const, releaseAt, resetAt },
+        keepWarm: { kind: "pin" as const, protectedReserve: true as const, releaseAt, resetAt },
       },
     };
     yield* eventSink.write({ events: [hold] });

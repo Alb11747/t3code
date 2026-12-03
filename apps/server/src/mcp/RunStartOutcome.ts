@@ -20,6 +20,7 @@ import {
   isTerminalRunStatus,
   type ThreadManagementService,
 } from "../orchestration-v2/ThreadManagementService.ts";
+import { ClaudeKeepWarm, routerHoldOutcome } from "../provider/ClaudeKeepWarm.ts";
 
 export const START_WAIT_MS = 15_000;
 const stillStarting: OrchestratorMcpRunStartOutcome = {
@@ -48,6 +49,13 @@ export const waitForRunStart = Effect.fn("RunStartOutcome.waitForRunStart")(func
     const run = runs[0];
     if (run === undefined)
       return { state: "failed", reason: "The turn is no longer available." } as const;
+    const shell = yield* threads.getThreadShell(threadId);
+    if (shell === null || shell.deletedAt !== null)
+      return { state: "failed", reason: "The thread is no longer available." } as const;
+    if (shell.activeRunId === runId && !isTerminalRunStatus(run.status)) {
+      const hold = shell.keepWarmHold;
+      if (hold != null && hold.released !== true) return routerHoldOutcome(threadId, hold);
+    }
     if (run.activeAttemptId !== null) {
       const { providerTurns } = yield* threads.getThreadRecords(threadId, ["providerTurns"], {
         providerTurnAttemptIds: [run.activeAttemptId],
@@ -70,21 +78,7 @@ export const waitForRunStart = Effect.fn("RunStartOutcome.waitForRunStart")(func
           return started;
       }
     }
-    const shell = yield* threads.getThreadShell(threadId);
-    if (shell === null || shell.deletedAt !== null)
-      return { state: "failed", reason: "The thread is no longer available." } as const;
     if (shell.activeRunId === runId) {
-      const hold = shell.keepWarmHold;
-      if (hold != null) {
-        return {
-          state: "held",
-          reason: hold.paced
-            ? "The usage router is waiting for the account to get back on pace."
-            : "The usage router is holding the turn" +
-              (hold.account === undefined ? "." : ` on account ${hold.account}.`),
-          until: hold.resetUnknown ? null : hold.releaseAt,
-        } as const;
-      }
       const pacedUntil = shell.pacedUntil;
       if (pacedUntil != null && Date.parse(pacedUntil) > (yield* Clock.currentTimeMillis)) {
         return {
@@ -115,7 +109,9 @@ export const waitForRunStart = Effect.fn("RunStartOutcome.waitForRunStart")(func
   const initial = yield* read;
   if (initial !== undefined) return initial;
 
-  const watched = yield* threads.streamStoredEventsFrom({ threadId, afterSequence }).pipe(
+  const waitMs = Math.max(1, Math.min(input.waitMs ?? START_WAIT_MS, START_WAIT_MS));
+  const { checkStartupHold } = yield* ClaudeKeepWarm;
+  const transitions = threads.streamStoredEventsFrom({ threadId, afterSequence }).pipe(
     Stream.filter(
       ({ event }) =>
         event.type === "thread.metadata-updated" ||
@@ -128,10 +124,21 @@ export const waitForRunStart = Effect.fn("RunStartOutcome.waitForRunStart")(func
                 (event.payload.type === "system_notice" &&
                   event.payload.keepWarm !== undefined))))),
     ),
+    Stream.map(() => undefined),
+  );
+  const startupCheck =
+    checkStartupHold === undefined || waitMs < 3_000
+      ? Stream.empty
+      : Stream.fromEffect(
+          Effect.sleep(Math.floor((waitMs * 2) / 3)).pipe(
+            Effect.andThen(checkStartupHold(threadId, runId)),
+          ),
+        );
+  const watched = yield* Stream.merge(transitions, startupCheck).pipe(
     Stream.mapEffect(() => read),
     Stream.filter((outcome) => outcome !== undefined),
     Stream.runHead,
-    Effect.timeoutOption(Math.max(1, Math.min(input.waitMs ?? START_WAIT_MS, START_WAIT_MS))),
+    Effect.timeoutOption(waitMs),
   );
   const outcome = Option.flatten(watched);
   if (Option.isSome(outcome)) return outcome.value;

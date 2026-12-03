@@ -99,7 +99,7 @@ const OrchestratorCapabilitiesTool = Tool.make("orchestrator_capabilities", {
 
 const DelegateTaskTool = Tool.make("delegate_task", {
   description:
-    "Start one child agent with only `task`. No parent history. Async mode observes `startOutcome` for up to 15 seconds. A hold or failure observed in that window can end wait mode early. Wait mode otherwise waits for the result for 30 seconds by default, capped at 45 seconds. Separate checkout or PR per child: `isolation:'worktree'`. Set a requested compaction threshold with `target.autoCompactLimit`. Codex treats it as advice. Keep `taskId` for `task_status` and `task_cancel`. Use `target.planUsageOnly:true` to wait for Codex subscription quota. No secrets in `task`.",
+    "Start one child agent with only `task`. No parent history. Async mode observes `startOutcome` for up to 15 seconds. A hold or failure can end wait mode early. A router hold includes its kind, timing and action in `startOutcome.hold`, with `next` guidance. Wait mode otherwise waits for the result for 30 seconds by default, capped at 45 seconds. Separate checkout or PR per child: `isolation:'worktree'`. Set a requested compaction threshold with `target.autoCompactLimit`. Codex treats it as advice. Keep `taskId` for `task_status` and `task_cancel`. Use `target.planUsageOnly:true` to wait for Codex subscription quota. No secrets in `task`.",
   parameters: OrchestratorMcpDelegateTaskInput,
   success: OrchestratorMcpDelegateTaskResult,
   failure: OrchestratorMcpFailure,
@@ -250,7 +250,7 @@ const RequestSecretTool = Tool.make("request_secret", {
 
 const CreateThreadsTool = Tool.make("create_threads", {
   description:
-    "Create new top-level threads in this checkout. Not delegation. One thread or its own worktree: `t3_thread_launch`. Project, branch, and worktree inherit. Each started prompt reports its `startOutcome`: started, held, failed, or still-starting.",
+    "Create new top-level threads in this checkout. Not delegation. One thread or its own worktree: `t3_thread_launch`. Project, branch, and worktree inherit. Each prompt reports its `startOutcome`. A confirmed router hold includes `hold` details and `next` guidance.",
   parameters: OrchestratorMcpCreateThreadsInput,
   success: OrchestratorMcpCreateThreadsResult,
   failure: OrchestratorMcpFailure,
@@ -310,7 +310,7 @@ const ThreadUpdateTool = Tool.make("t3_thread_update", {
 
 const ThreadSendTool = Tool.make("t3_thread_send", {
   description:
-    "Send a message by thread ID, copied thread link, or configured @alias. Leave mode unset for ordinary delivery. The default `auto` starts an idle thread, steers a running turn, or queues. Use `steer` only when delivery must be limited to an existing turn. `queue`: new turn. `restart`: interrupt and restart. Claude reads steers between steps or after tools finish. For `delivery:'queued'`, `deliveryNote` says whether delivery may occur at a tool boundary or waits for a later turn. Neither confirms the message was read. Sends that start a turn wait briefly for `startOutcome`. `contextPolicy:'compact'` compacts Claude or Codex before delivery; another thread must be idle, your own thread compacts after your turn. Set maxPendingMessages to refuse compaction above that pending and queued message count. Large cold Claude conversations require a context policy: compact or keep (retains full history). The target cannot run with broader modes than yours. A send to a finished child thread starts a fresh task and returns its `taskId`. In your reply, name it as its `link` verbatim.",
+    "Send a message by thread ID, copied thread link, or configured @alias. Leave mode unset for ordinary delivery. The default `auto` starts an idle thread, steers a running turn, or queues. Use `steer` only when delivery must be limited to an existing turn. `queue`: new turn. `restart`: interrupt and restart. Claude reads steers between steps or after tools finish. For `delivery:'queued'`, `deliveryNote` says whether delivery may occur at a tool boundary or waits for a later turn. Neither confirms the message was read. Sends that start a turn wait briefly for `startOutcome`. A confirmed router hold includes `hold` details and `next` guidance. `contextPolicy:'compact'` compacts Claude or Codex before delivery; another thread must be idle, your own thread compacts after your turn. Set maxPendingMessages to refuse compaction above that pending and queued message count. Large cold Claude conversations require a context policy: compact or keep (retains full history). The target cannot run with broader modes than yours. A send to a finished child thread starts a fresh task and returns its `taskId`. In your reply, name it as its `link` verbatim.",
   parameters: OrchestratorMcpThreadSendInput,
   success: OrchestratorMcpThreadSendResult,
   failure: OrchestratorMcpFailure,

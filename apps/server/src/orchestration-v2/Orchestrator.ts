@@ -704,6 +704,11 @@ export interface OrchestratorV2Shape {
     readonly eventType?: OrchestrationV2DomainEvent["type"];
   }) => Stream.Stream<OrchestrationV2StoredEvent, OrchestratorV2Error>;
   readonly streamDomainEvents: Stream.Stream<OrchestrationV2DomainEvent, OrchestratorV2Error>;
+  /** Capture the latest sequence now, before a parked consumer starts reading. */
+  readonly domainEventsFromNow: Effect.Effect<
+    Stream.Stream<OrchestrationV2DomainEvent, OrchestratorV2Error>,
+    OrchestratorV2Error
+  >;
 }
 
 export class OrchestratorV2 extends Context.Service<OrchestratorV2, OrchestratorV2Shape>()(
@@ -20689,7 +20694,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           const receipt = yield* commandReceipts
             .getByCommandId(notice.commandId)
             .pipe(mapDispatchError(command));
-          if (Option.isNone(receipt) || receipt.value.status !== "rejected") break;
+          if (Option.isNone(receipt)) break;
+          if (receipt.value.status !== "rejected") {
+            if (!command.messageId.startsWith("message:delegated-task-held:")) break;
+            const { messages } = yield* projectionStore
+              .getThreadRecords(command.threadId, ["messages"], { messageIds: [command.messageId] })
+              .pipe(mapDispatchError(command));
+            // A stale dispatch can commit a receipt without creating the notice's message.
+            if (
+              messages.length > 0 ||
+              (yield* isStaleQuestionWake(parent, command.messageId, command.notification))
+            )
+              break;
+          }
           notice = {
             ...command,
             commandId: CommandId.make(`${command.commandId}:${attempt}`),
@@ -21440,6 +21457,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const shellProjectionError = (cause: unknown) =>
     new OrchestratorProjectionError({ threadId: ThreadId.make("thread:shell"), cause });
 
+  const domainEventStreamError = (cause: unknown) =>
+    new OrchestratorDomainEventStreamError({ cause });
+  const domainEventsFromNow = eventSink.latestSequence().pipe(
+    Effect.map((afterSequence) =>
+      eventSink.stream({ afterSequence }).pipe(
+        Stream.map((stored) => stored.event),
+        Stream.mapError(domainEventStreamError),
+      ),
+    ),
+    Effect.mapError(domainEventStreamError),
+  );
+
   return OrchestratorV2.of({
     resumeQueuedRuns,
     resumeQueue,
@@ -21815,19 +21844,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       ),
     // Start at the latest sequence; awareness needs no historical replay.
-    streamDomainEvents: Stream.unwrap(
-      eventSink
-        .latestSequence()
-        .pipe(Effect.map((latest) => eventSink.stream({ afterSequence: latest }))),
-    ).pipe(
-      Stream.map((stored) => stored.event),
-      Stream.mapError(
-        (cause) =>
-          new OrchestratorDomainEventStreamError({
-            cause,
-          }),
-      ),
-    ),
+    streamDomainEvents: Stream.unwrap(domainEventsFromNow),
+    domainEventsFromNow,
   });
 });
 

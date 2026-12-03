@@ -6,7 +6,6 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
-import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -17,7 +16,7 @@ import { reportLabel } from "@t3tools/provider-core/server/notification";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 import { forkParked } from "../serverActivation.ts";
-import { describeKeepWarmHold } from "../provider/ClaudeKeepWarm.ts";
+import { routerHoldOutcome } from "../provider/ClaudeKeepWarm.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -36,7 +35,24 @@ const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
 
-  const wakeOwner = Effect.fnUntraced(function* (task: OrchestrationV2Subagent) {
+  const noticeKey = Effect.fnUntraced(function* (ownerThreadId: ThreadId, base: string) {
+    for (let generation = 1; ; generation++) {
+      const key = generation === 1 ? base : `${base}:${generation}`;
+      const { messages } = yield* projections.getThreadRecords(ownerThreadId, ["messages"], {
+        messageIds: [MessageId.make(`message:delegated-task-held:${key}`)],
+      });
+      const runId = messages[0]?.runId;
+      if (runId == null) return key;
+      const { runs } = yield* projections.getThreadRecords(ownerThreadId, ["runs"], {
+        runIds: [runId],
+      });
+      if (runs[0]?.status !== "cancelled") return key;
+    }
+  });
+
+  const wakeOwner = Effect.fn("DelegatedTaskHoldReactor.wakeOwner")(function* (
+    task: OrchestrationV2Subagent,
+  ) {
     const childThreadId = task.childThreadId;
     if (childThreadId === null) return;
     const { runs } = yield* projections.getThreadRecords(childThreadId, ["runs"], {
@@ -55,8 +71,8 @@ const make = Effect.gen(function* () {
     if (createdHeld && messages[0]?.senderThreadId === task.threadId) return;
     const owner = yield* projections.getThread(task.threadId);
     if (owner.archivedAt !== null || owner.deletedAt !== null) return;
-    // One notice per hold; the orchestrator drops it once the run is no longer held.
-    const key = `${task.id}:${held.id}:${DateTime.toEpochMillis(task.updatedAt)}`;
+    // Retry a cancelled notice under a new key when the same run is held again.
+    const key = yield* noticeKey(task.threadId, `${task.id}:${held.id}`);
     const label = reportLabel(task.title?.trim() || task.prompt);
     yield* engine.dispatch({
       type: "message.dispatch",
@@ -85,14 +101,18 @@ const make = Effect.gen(function* () {
       item.status !== "running" ||
       item.keepWarm === undefined ||
       item.keepWarm.released ||
-      item.runId === null ||
-      Date.parse(item.keepWarm.releaseAt) - (yield* Clock.currentTimeMillis) < 5 * 60_000
+      item.runId === null
     )
       return;
     const { thread: child, runs } = yield* projections.getThreadRecords(event.threadId, ["runs"], {
       runIds: [item.runId],
     });
-    const taskId = runs[0]?.delegatedTaskId;
+    const run = runs[0];
+    if (run === undefined) return;
+    // The initial delegated run inherits its task identity from the child's fork point.
+    const taskId =
+      run.delegatedTaskId ??
+      (child.forkedFrom?.type === "node" ? child.forkedFrom.nodeId : undefined);
     const ownerId = child.lineage.parentThreadId;
     if (
       taskId === undefined ||
@@ -116,12 +136,13 @@ const make = Effect.gen(function* () {
       task.completionDelivery?.state === "disposed"
     )
       return;
+    const outcome = routerHoldOutcome(child.id, item.keepWarm);
     yield* engine.dispatch({
       type: "message.dispatch",
       commandId: CommandId.make(`server:delegated-task-held:usage:${item.id}`),
       threadId: ownerId,
       messageId: MessageId.make(`message:delegated-task-held:usage:${item.id}`),
-      text: `Delegated task ${task.id} in thread ${child.id} is waiting on a usage hold. ${describeKeepWarmHold(item.keepWarm)} The next router release or check is at ${item.keepWarm.releaseAt}.`,
+      text: `Delegated task ${task.id} in thread ${child.id} is waiting on a usage hold. ${outcome.reason} The next router release or check is at ${item.keepWarm.releaseAt}. ${outcome.next}`,
       notification: {
         source: { kind: "delegated_task", taskIds: [task.id], childThreadId: child.id },
         outcome: "updated",
@@ -167,8 +188,9 @@ const make = Effect.gen(function* () {
   )(function* () {
     // Keyed by owner, so a busy owner's lock delays only its own wakes.
     const ownerReactions = yield* KeyedLock.makeRunner<ThreadId>();
+    const events = yield* engine.domainEventsFromNow.pipe(Effect.orDie);
     yield* forkParked(
-      Stream.runForEach(engine.streamDomainEvents, (event) =>
+      Stream.runForEach(events, (event) =>
         event.type === "subagent.updated"
           ? ownerReactions.run(event.payload.threadId, handle(event))
           : event.type === "turn-item.updated" &&

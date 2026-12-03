@@ -3,7 +3,11 @@ import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import { AuthMcpClientAccess } from "./auth.ts";
-import { OrchestratorMcpThreadAccountHold, OrchestratorMcpThreadStall } from "./claudeKeepWarm.ts";
+import {
+  ClaudeKeepWarmAction,
+  OrchestratorMcpThreadAccountHold,
+  OrchestratorMcpThreadStall,
+} from "./claudeKeepWarm.ts";
 import { AccountName, PacedWindow, type ThreadPaced } from "./threadAccount.ts";
 import {
   ContextTransferId,
@@ -372,6 +376,15 @@ const OrchestratorMcpExecutedModel = Schema.NullOr(Schema.String).annotate({
     "Model the provider reported running, or null when unavailable. Can differ from the requested `model`.",
 });
 
+const OrchestratorMcpRouterHold = Schema.Struct({
+  kind: Schema.Literals(["keep_warm", "account_hold", "paced", "reserve", "short_cap"]),
+  account: Schema.optional(Schema.String),
+  reason: Schema.String,
+  resetAt: Schema.NullOr(IsoDateTime),
+  releaseAt: IsoDateTime,
+  action: ClaudeKeepWarmAction,
+});
+
 export const OrchestratorMcpRunStartOutcome = Schema.Union([
   Schema.Struct({
     state: Schema.Literals(["started", "failed", "still-starting"]),
@@ -381,6 +394,8 @@ export const OrchestratorMcpRunStartOutcome = Schema.Union([
     state: Schema.Literal("held"),
     reason: Schema.String,
     until: Schema.NullOr(IsoDateTime),
+    hold: Schema.optional(OrchestratorMcpRouterHold),
+    next: Schema.optional(Schema.String),
   }),
 ]);
 export type OrchestratorMcpRunStartOutcome = typeof OrchestratorMcpRunStartOutcome.Type;
@@ -885,6 +900,9 @@ export type OrchestratorMcpThreadSendInput = typeof OrchestratorMcpThreadSendInp
 
 export const OrchestratorMcpThreadSendResult = Schema.Struct({
   startOutcome: Schema.optional(OrchestratorMcpRunStartOutcome),
+  /** Hold on the receiving thread's active turn when the message is queued or steered. */
+  activeHold: Schema.optional(Schema.Struct({ ...OrchestratorMcpRouterHold.fields, runId: RunId })),
+  next: Schema.optional(Schema.String),
   alias: Schema.optional(ThreadAlias),
   queueHeld: Schema.optional(Schema.Boolean),
   threadId: ThreadId,

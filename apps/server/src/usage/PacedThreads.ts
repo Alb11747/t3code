@@ -2,7 +2,6 @@ import {
   CommandId,
   threadAccountChoiceFor,
   type OrchestrationV2AppThread,
-  type ThreadId,
   type UsageLimitSourceId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -13,7 +12,7 @@ import * as Stream from "effect/Stream";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import { controlExpiry } from "../provider/ThreadAccountRouting.ts";
+import { ClaudePacing } from "./ClaudePacing.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { routerProviderOf, type CliproxyApi, type CliproxyHub } from "./cliproxyApi.ts";
 import { accountPace, pacedUntil } from "./pacedSessions.ts";
@@ -21,7 +20,6 @@ import { hubSourceOf } from "./ThreadAccountService.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
 
 const SWEEP_EVERY_MS = 60_000;
-const RENEW_EVERY_MS = 6 * 60 * 60 * 1000;
 // The router's pace time moves as use does; a hold moves only for a real change.
 const HOLD_SLACK_MS = 5 * 60 * 1000;
 const THREAD_TIMEOUT = "10 seconds";
@@ -37,12 +35,8 @@ export const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const sources = yield* UsageLimitSources.UsageLimitSources;
   const providers = yield* ProviderRegistry.ProviderRegistry;
+  const claudePacing = yield* ClaudePacing;
 
-  // In memory: after a restart every paced session is posted again, which renews it.
-  const registered = new Map<
-    ThreadId,
-    { readonly hub: CliproxyHub; readonly sessions: ReadonlyArray<string>; key: string; at: number }
-  >();
   let kicked = true;
   let lastSweep = 0;
 
@@ -73,7 +67,6 @@ export const make = Effect.gen(function* () {
     const providerThreads = (yield* projections.getThreadRecords(thread.id, ["providerThreads"]))
       .providerThreads;
 
-    const previous = registered.get(thread.id);
     if (routerProvider === "claude" && paced !== null && hub !== null) {
       const sessions = providerThreads.flatMap((providerThread) =>
         routerProviderOf(providerThread.driver) === "claude" &&
@@ -81,25 +74,9 @@ export const make = Effect.gen(function* () {
           ? [providerThread.nativeThreadRef.nativeId]
           : [],
       );
-      const key = [hub.url, sessions.join(","), paced.windows.join(",")].join("|");
-      if (sessions.length > 0 && (previous?.key !== key || nowMs - previous.at >= RENEW_EVERY_MS)) {
-        if (previous !== undefined && previous.hub.url !== hub.url) {
-          yield* sources.unpace(previous.hub, previous.sessions).pipe(Effect.ignore);
-        }
-        yield* sources.pace(
-          hub,
-          sessions,
-          paced.windows,
-          controlExpiry(DateTime.makeUnsafe(nowMs)),
-        );
-        registered.set(thread.id, { hub, sessions, key, at: nowMs });
-      }
-    } else if (
-      previous !== undefined &&
-      (paced === null || (provider !== undefined && routerProvider !== "claude"))
-    ) {
-      yield* sources.unpace(previous.hub, previous.sessions);
-      registered.delete(thread.id);
+      yield* claudePacing.sync(thread.id, hub, sessions, paced.windows);
+    } else if (paced === null || (provider !== undefined && routerProvider !== "claude")) {
+      yield* claudePacing.remove(thread.id);
     }
 
     const current = thread.pacedUntil ?? null;
@@ -156,14 +133,15 @@ export const make = Effect.gen(function* () {
     const seen = new Set(threads.map((thread) => thread.id));
     // A thread no longer paced drops out of the read: undo what it left behind.
     // A failed removal is retried next sweep; the router drops it at expiry anyway.
-    for (const [threadId, registration] of registered) {
+    for (const threadId of claudePacing.registeredThreads()) {
       if (seen.has(threadId)) continue;
-      yield* sources.unpace(registration.hub, registration.sessions).pipe(
-        Effect.andThen(Effect.sync(() => registered.delete(threadId))),
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Could not unpace a thread.", { threadId, cause }),
-        ),
-      );
+      yield* claudePacing
+        .remove(threadId)
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not unpace a thread.", { threadId, cause }),
+          ),
+        );
     }
     if (threads.length === 0) return;
     const providerList = yield* providers.getProviders;
@@ -203,7 +181,7 @@ export const make = Effect.gen(function* () {
         if (
           payload?.paced != null ||
           payload?.pacedUntil != null ||
-          registered.has(event.threadId)
+          claudePacing.hasRegistration(event.threadId)
         ) {
           kicked = true;
         }

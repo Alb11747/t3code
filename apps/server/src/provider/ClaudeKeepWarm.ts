@@ -3,6 +3,7 @@ import {
   UsageLimitSourceConfig,
   settingsSecretLiteral,
   type ClaudeKeepWarmHold,
+  type OrchestratorMcpRunStartOutcome,
   type ProviderTurnId,
   type RunId,
   type ThreadId,
@@ -13,6 +14,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { HttpClient } from "effect/http";
 import * as Layer from "effect/Layer";
+import * as Semaphore from "effect/Semaphore";
 import type * as Scope from "effect/Scope";
 
 import * as Settings from "../serverSettings.ts";
@@ -120,6 +122,7 @@ export class ClaudeKeepWarm extends Context.Reference<{
   } | null>;
   /** Makes the next poll read the router again, after a change the hold may not survive. */
   readonly forget: Effect.Effect<void>;
+  readonly checkStartupHold?: (threadId: ThreadId, runId: RunId) => Effect.Effect<void>;
   /** Overrides a hold on the router that reported it. Null removes that override. */
   readonly overrideUsageHold?: (
     turn: ClaudeKeepWarmTurn,
@@ -249,13 +252,13 @@ export const make = Effect.gen(function* () {
     }));
   });
 
-  // Shared by every running Claude turn: at most one control read per source per interval.
-  const readHolds = Effect.gen(function* () {
+  const holdChecks = yield* Semaphore.make(1);
+  const readHolds = Effect.fnUntraced(function* (maxAgeMs: number) {
     const now = yield* Clock.currentTimeMillis;
     for (const [session, override] of overridden) {
       if (Date.parse(override.expiresAt) <= now) overridden.delete(session);
     }
-    if (cached !== null && now - cached.at < READ_TTL_MS) return cached.holds;
+    if (cached !== null && now - cached.at < maxAgeMs) return cached.holds;
     const holds = yield* Effect.forEach(
       yield* sources,
       (config) =>
@@ -266,16 +269,24 @@ export const make = Effect.gen(function* () {
         ),
       { concurrency: "unbounded" },
     ).pipe(Effect.map((perSource) => perSource.flat()));
-    cached = { at: now, holds };
+    cached = { at: yield* Clock.currentTimeMillis, holds };
     return holds;
   });
 
-  const check = Effect.gen(function* () {
+  const check = Effect.fnUntraced(function* (
+    target: { threadId: ThreadId; runId: RunId } | undefined,
+  ) {
     const active = (yield* Effect.forEach([...sessions], (session) =>
       session.turn.pipe(Effect.map((turn) => ({ session, turn }))),
-    )).flatMap(({ session, turn }) => (turn === null ? [] : [{ session, turn }]));
+    )).flatMap(({ session, turn }) =>
+      turn === null ||
+      (target !== undefined && (target.threadId !== turn.threadId || target.runId !== turn.runId))
+        ? []
+        : [{ session, turn }],
+    );
     if (active.length === 0) return;
-    const holds = yield* readHolds;
+    // A startup receipt can expire before the next background poll. Share fresh reads across starts.
+    const holds = yield* readHolds(target === undefined ? READ_TTL_MS : 2_000);
     yield* Effect.forEach(
       active,
       ({ session, turn }) => {
@@ -298,8 +309,8 @@ export const make = Effect.gen(function* () {
       },
       { discard: true },
     );
-  });
-  yield* check.pipe(
+  }, holdChecks.withPermit);
+  yield* check(undefined).pipe(
     Effect.delay(POLL_INTERVAL),
     Effect.ignoreCause({ log: true }),
     Effect.forever,
@@ -461,6 +472,7 @@ export const make = Effect.gen(function* () {
   });
 
   return {
+    checkStartupHold: (threadId, runId) => check({ threadId, runId }),
     register,
     find,
     forget,
@@ -510,6 +522,47 @@ export function describeKeepWarmHold(hold: ClaudeKeepWarmHold): string {
   return hold.window === "7d"
     ? "Claude is nearly out of its weekly limit. Holding requests about once an hour to keep the prompt cache warm until the limit resets."
     : "Claude is nearly out of its 5-hour limit. Holding requests about once an hour to keep the prompt cache warm until the limit resets.";
+}
+
+export function routerHoldOutcome(
+  threadId: ThreadId,
+  hold: ClaudeKeepWarmHold,
+): Required<Extract<OrchestratorMcpRunStartOutcome, { state: "held" }>> {
+  const [kind, reason] = hold.protectedReserve
+    ? (["reserve", "Usage reserve"] as const)
+    : hold.reason === "short_cap"
+      ? (["short_cap", "Short-session cap"] as const)
+      : hold.paced
+        ? (["paced", "Account ahead of pace"] as const)
+        : hold.kind === "pin"
+          ? ([
+              "account_hold",
+              hold.waitingForAccount ? "Waiting for chosen account" : "Router account hold",
+            ] as const)
+          : (["keep_warm", "Keeping prompt cache warm"] as const);
+  const action =
+    hold.usageHoldOverride || hold.kind !== "pin"
+      ? "release"
+      : kind === "account_hold" && hold.waitingForAccount && hold.account !== undefined
+        ? "stop_waiting"
+        : "switch";
+  const requirement = action === "switch" ? ", account: <available account>" : "";
+  const fallback =
+    action === "stop_waiting" ? " Fallback requires another account with quota." : "";
+  return {
+    state: "held",
+    reason: describeKeepWarmHold(hold),
+    until: hold.resetUnknown ? null : hold.releaseAt,
+    hold: {
+      kind,
+      ...(hold.account === undefined ? {} : { account: hold.account }),
+      reason,
+      resetAt: hold.resetUnknown ? null : hold.resetAt,
+      releaseAt: hold.releaseAt,
+      action,
+    },
+    next: `The run is held. To unblock it early, use t3_thread_stall_action { threadId: ${JSON.stringify(threadId)}, action: ${JSON.stringify(action)}${requirement} }.${fallback}`,
+  };
 }
 
 export function describeKeepWarmHoldEnd(

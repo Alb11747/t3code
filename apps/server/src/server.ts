@@ -105,6 +105,7 @@ import * as ThreadAccountRouting from "./provider/ThreadAccountRouting.ts";
 import * as RouterAccountSwitchNotices from "./usage/RouterAccountSwitchNotices.ts";
 import * as ThreadAccountService from "./usage/ThreadAccountService.ts";
 import * as PacedThreads from "./usage/PacedThreads.ts";
+import * as ClaudePacing from "./usage/ClaudePacing.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as McpHttpServer from "./mcp/McpHttpServer.ts";
 import * as PeerForwarding from "./peer/PeerForwarding.ts";
@@ -867,7 +868,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provideMerge(layerVcs),
     Layer.provideMerge(Layer.mergeAll(layerTerminal, layerPreview, layerDevice)),
     Layer.provideMerge(layerPersistence),
-    Layer.provideMerge(Layer.merge(ThreadAccountRouting.layer, ThreadUsageCheck.layer)),
+    Layer.provideMerge(
+      Layer.mergeAll(ThreadAccountRouting.layer, ThreadUsageCheck.layer, ClaudePacing.layer),
+    ),
     Layer.provideMerge(Layer.mergeAll(Keybindings.layer, UsageLimitSources.layer)),
     Layer.provideMerge(ProviderRegistry.layer),
     Layer.provideMerge(

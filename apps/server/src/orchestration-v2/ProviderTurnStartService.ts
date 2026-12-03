@@ -52,6 +52,7 @@ import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ThreadUsage from "../usage/ThreadUsageCheck.ts";
 import { codexUsageAdmission, usesCodexPlanQuota } from "../usage/codexUsageAdmission.ts";
 import * as ThreadAccountRouting from "../provider/ThreadAccountRouting.ts";
+import { ClaudePacing } from "../usage/ClaudePacing.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   makeRestoreMissingWorktree,
@@ -445,6 +446,7 @@ export const layer: Layer.Layer<
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const threadAccountRouting = yield* ThreadAccountRouting.ThreadAccountRouting;
+    const claudePacing = yield* ClaudePacing;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
     const threadUsage = yield* ThreadUsage.ThreadUsageCheck;
     const settings = yield* ServerSettings.ServerSettingsService;
@@ -3051,6 +3053,7 @@ export const layer: Layer.Layer<
             deliveredItemIds: freshContext.deliveredItemIds,
             retryHandoff: yield* prepareRetryHandoff(freshContext),
           };
+          yield* claudePacing.beforeTurn(projection.thread, recoveredThread);
           yield* startWithHandoffs({ ...turnInput, providerThread: recoveredThread });
           return recoveredThread;
         },
@@ -3104,6 +3107,7 @@ export const layer: Layer.Layer<
           .getThreadRecords(projection.thread.id, ["turnItems"], { turnItemTypes: ["compaction"] })
           .pipe(Effect.map((records) => records.turnItems)),
       });
+      yield* claudePacing.beforeTurn(projection.thread, runningProviderThread);
       // Use the message's arrival time, so time in a queue cannot count as idle time.
       const threadIdleBeforeMessageMs =
         deliverySession.driver !== "codex" && deliverySession.driver !== "claudeAgent"

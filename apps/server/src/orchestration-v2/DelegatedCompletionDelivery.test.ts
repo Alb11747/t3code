@@ -67,6 +67,7 @@ import { PROVIDER_STOP_REASON_SIGNAL } from "@t3tools/provider-core/server/subag
 import * as ProviderContinuationService from "./ProviderContinuationService.ts";
 import {
   verifyHeldFollowUpWakesOwner,
+  verifyHoldBeforeActivation,
   verifyUsageHoldWakesOwner,
   verifySettledFollowUpSaysUnread,
 } from "./DelegatedTaskHold.fork.testkit.ts";
@@ -2866,6 +2867,9 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
       });
     it.effect("a held follow-up wakes its owner once", () =>
       verifyHeldFollowUpWakesOwner(seedFinishedChild).pipe(Effect.provide(NodeCrypto.layerDigest)),
+    );
+    it.effect("a hold made before activation still wakes its owner", () =>
+      verifyHoldBeforeActivation(seedFinishedChild).pipe(Effect.provide(NodeCrypto.layerDigest)),
     );
     it.effect("a delegated usage hold wakes its owner once", () =>
       verifyUsageHoldWakesOwner(seedFinishedChild).pipe(Effect.provide(NodeCrypto.layerDigest)),
