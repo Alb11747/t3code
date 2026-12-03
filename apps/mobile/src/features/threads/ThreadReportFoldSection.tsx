@@ -24,7 +24,7 @@ export function ThreadReportFoldSection(props: {
   const updateMetadata = useAtomCommand(threadEnvironment.updateMetadata);
   const topLevel = thread === null ? undefined : reportFoldMenuState(thread, threads);
   if (topLevel === undefined) return null;
-  const label = gt("Show reporting threads at top level");
+  const label = gt`Show reporting threads at top level`;
   return (
     <View className="mx-4 mt-7 overflow-hidden rounded-2xl bg-grouped-card">
       <View className="min-h-11 flex-row items-center justify-between bg-grouped-card px-4 py-1">

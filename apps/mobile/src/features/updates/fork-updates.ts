@@ -21,7 +21,7 @@ const native = isAndroidFork
 const publicKey = Constants.expoConfig?.extra?.androidForkUpdatePublicKey ?? "";
 interface ForkUpdateState {
   /** Marked message resolved by Settings so an open status follows language changes. */
-  readonly status: string;
+  readonly status: ReturnType<typeof msg>;
   readonly busy: boolean;
   readonly ready: boolean;
   readonly lastCheck: string | null;
@@ -58,9 +58,7 @@ export function useForkUpdateState() {
 }
 function fail(error: unknown) {
   update({
-    status: msg("Update failed: {detail}", {
-      detail: error instanceof Error ? error.message : String(error),
-    }),
+    status: msg`Update failed: ${{ detail: error instanceof Error ? error.message : String(error) }}`,
   });
 }
 export async function checkForkUpdate(): Promise<void> {
@@ -82,7 +80,7 @@ export async function checkForkUpdate(): Promise<void> {
     update({
       ready: version !== null,
       status: version
-        ? msg("Ready: {version}. Installs on next launch, or choose Install now.", { version })
+        ? msg`Ready: ${{ version }}. Installs on next launch, or choose Install now.`
         : msg("Up to date"),
       lastCheck: new Date().toLocaleString(),
     });
@@ -128,9 +126,7 @@ export function installForkUpdateChecks(): () => void {
       update({
         busy: false,
         ready: pending !== null,
-        status: pending
-          ? msg("Ready: {version}", { version: pending.version })
-          : msg("Not checked"),
+        status: pending ? msg`Ready: ${{ version: pending.version }}` : msg("Not checked"),
       });
       if (pending && !pending.attempted) await installForkUpdate();
       else await checkForkUpdate();

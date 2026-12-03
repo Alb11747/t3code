@@ -225,7 +225,7 @@ export function scopedSettingsAreMixed(
 
 /** The mode dropdown's choices, least compaction first. */
 export const IDLE_COMPACTION_CHOICES = [
-  { value: "off", label: msg("Never", { $context: "idle thread compaction mode" }) },
+  { value: "off", label: msg({ context: "idle thread compaction mode" })`Never` },
   { value: "onReturn", label: msg("When you return") },
   { value: "beforeCacheExpires", label: msg("Before the cache expires (beta)") },
 ] as const;

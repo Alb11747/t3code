@@ -71,7 +71,7 @@ export function ThreadLineageNestedRows(props: {
           <TooltipPopup side="left">
             <span className="block font-medium">{title}</span>
             <span className="block text-muted-foreground">
-              {gt("Open nested subagent in this chat")}
+              {gt`Open nested subagent in this chat`}
             </span>
           </TooltipPopup>
         </Tooltip>

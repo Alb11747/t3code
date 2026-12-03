@@ -451,7 +451,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       : null;
   const openSendMenu = async (position: { x: number; y: number }) => {
     const action = await readLocalApi()?.contextMenu.show(
-      [{ id: "compact-and-send", label: gt("Compact and send") }],
+      [{ id: "compact-and-send", label: gt`Compact and send` }],
       position,
     );
     if (action === "compact-and-send") compactAndSend?.();
@@ -535,10 +535,8 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         {compactAndSend ? (
           <div>
             {compactAndSendShortcutLabel
-              ? gt("Right-click or {shortcut} to compact first", {
-                  shortcut: compactAndSendShortcutLabel,
-                })
-              : gt("Right-click to compact first")}
+              ? gt`Right-click or ${{ shortcut: compactAndSendShortcutLabel }} to compact first`
+              : gt`Right-click to compact first`}
           </div>
         ) : null}
       </TooltipPopup>

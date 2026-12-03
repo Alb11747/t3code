@@ -117,7 +117,7 @@ export function KeepWarmStallCard({
     }
     await run(
       () => runAction({ environmentId, input: { threadId: thread.id, action, ...timing } }),
-      gt("Could not change the stalled thread."),
+      gt`Could not change the stalled thread.`,
     );
   };
   const toggleSnooze = () =>
@@ -126,30 +126,30 @@ export function KeepWarmStallCard({
         snoozed
           ? unsnooze({ environmentId, input: { threadId: thread.id, reason: "user" } })
           : snooze({ environmentId, input: { threadId: thread.id, snoozedUntil: hold.resetAt } }),
-      snoozed ? gt("Could not wake the thread.") : gt("Could not snooze the thread."),
+      snoozed ? gt`Could not wake the thread.` : gt`Could not snooze the thread.`,
     );
   const disabled = pending || !permitted;
   const runNow = () =>
-    Alert.alert(gt("Run now"), gt("Running now can hit the account’s usage limit."), [
-      { text: gt("Cancel"), style: "cancel" },
+    Alert.alert(gt`Run now`, gt`Running now can hit the account’s usage limit.`, [
+      { text: gt`Cancel`, style: "cancel" },
       {
         text: hold.usageHoldOverride
-          ? gt("Run for {minutes} minutes", { minutes: DEFAULT_CLAUDE_HOLD_OVERRIDE_MINUTES })
-          : gt("Run now"),
+          ? gt`Run for ${{ minutes: DEFAULT_CLAUDE_HOLD_OVERRIDE_MINUTES }} minutes`
+          : gt`Run now`,
         onPress: () => void act("release"),
       },
       ...(hold.usageHoldOverride && !hold.resetUnknown && Date.parse(hold.resetAt) > now
-        ? [{ text: gt("Until reset"), onPress: () => void act("release", { untilReset: true }) }]
+        ? [{ text: gt`Until reset`, onPress: () => void act("release", { untilReset: true }) }]
         : []),
     ]);
   const limit =
     hold.window === "7d"
       ? hold.account
-        ? gt("The weekly limit of {account}", { account: hold.account })
-        : gt("The weekly limit")
+        ? gt`The weekly limit of ${{ account: hold.account }}`
+        : gt`The weekly limit`
       : hold.account
-        ? gt("The 5-hour limit of {account}", { account: hold.account })
-        : gt("The 5-hour limit");
+        ? gt`The 5-hour limit of ${{ account: hold.account }}`
+        : gt`The 5-hour limit`;
   const failure = error ? (
     <Text accessibilityRole="alert" className="text-sm text-destructive">
       {error}
@@ -160,13 +160,11 @@ export function KeepWarmStallCard({
     return (
       <View className="mx-3 mb-2 gap-2 rounded-xl border border-border bg-screen p-3">
         <Text className="text-sm">
-          {gt("Usage hold overridden. Requests may run until {time}.", {
-            time: formatTime(hold.overrideUntil ?? hold.resetAt),
-          })}
+          {gt`Usage hold overridden. Requests may run until ${{ time: formatTime(hold.overrideUntil ?? hold.resetAt) }}.`}
         </Text>
         <View className="flex-row flex-wrap gap-2">
           <Button
-            label={gt("Restore hold")}
+            label={gt`Restore hold`}
             tone="secondary"
             disabled={disabled}
             onPress={() => void act("restore")}
@@ -178,7 +176,7 @@ export function KeepWarmStallCard({
   }
 
   if (hold.kind === "pin" || hold.protectedReserve || hold.reason === "short_cap") {
-    const pinned = hold.account ?? gt("the chosen account");
+    const pinned = hold.account ?? gt`the chosen account`;
     const capped = hold.reason === "short_cap";
     const canSwitch = hasHoldAccountChoice(accounts, hold.account);
     const canFallback =
@@ -193,61 +191,25 @@ export function KeepWarmStallCard({
         <Text className="text-sm text-warning-foreground">
           {hold.protectedReserve
             ? hold.resetUnknown
-              ? gt(
-                  "The router protects the usage reserve on {account} and checks again at {releaseAt}.",
-                  {
-                    account: pinned,
-                    releaseAt: formatTime(hold.releaseAt),
-                  },
-                )
-              : gt(
-                  "The router is protecting the usage reserve on {account}. The usage window resets at {resetAt}. The router checks again at {releaseAt}.",
-                  {
-                    account: pinned,
-                    resetAt: formatTime(hold.resetAt),
-                    releaseAt: formatTime(hold.releaseAt),
-                  },
-                )
+              ? gt`The router protects the usage reserve on ${{ account: pinned }} and checks again at ${{ releaseAt: formatTime(hold.releaseAt) }}.`
+              : gt`The router is protecting the usage reserve on ${{ account: pinned }}. The usage window resets at ${{ resetAt: formatTime(hold.resetAt) }}. The router checks again at ${{ releaseAt: formatTime(hold.releaseAt) }}.`
             : capped
-              ? gt(
-                  "{account} reached its short-session cap. The rest of its 5-hour limit, which resets at {resetAt}, is kept for long-running threads. It checks again at {releaseAt}.",
-                  {
-                    account: hold.account ?? gt("This account"),
-                    resetAt: formatTime(hold.resetAt),
-                    releaseAt: formatTime(hold.releaseAt),
-                  },
-                )
+              ? gt`${{ account: hold.account ?? gt`This account` }} reached its short-session cap. The rest of its 5-hour limit, which resets at ${{ resetAt: formatTime(hold.resetAt) }}, is kept for long-running threads. It checks again at ${{ releaseAt: formatTime(hold.releaseAt) }}.`
               : hold.paced
-                ? gt(
-                    "{account} is ahead of its usage pace, so this thread waits until it is back on pace at {resetAt}. It checks again at {releaseAt}.",
-                    {
-                      account: hold.account ?? gt("This account"),
-                      resetAt: formatTime(hold.resetAt),
-                      releaseAt: formatTime(hold.releaseAt),
-                    },
-                  )
+                ? gt`${{ account: hold.account ?? gt`This account` }} is ahead of its usage pace, so this thread waits until it is back on pace at ${{ resetAt: formatTime(hold.resetAt) }}. It checks again at ${{ releaseAt: formatTime(hold.releaseAt) }}.`
                 : hold.resetUnknown
-                  ? gt(
-                      "The router cannot use {pinned} right now. It checks again at {releaseAt}.",
-                      { pinned, releaseAt: formatTime(hold.releaseAt) },
-                    )
+                  ? gt`The router cannot use ${{ pinned }} right now. It checks again at ${{ releaseAt: formatTime(hold.releaseAt) }}.`
                   : hold.waitingForAccount
-                    ? gt(
-                        "Waiting for {pinned} to reset at {resetAt} (this thread is set to wait for it).",
-                        { pinned, resetAt: formatTime(hold.resetAt) },
-                      )
-                    : gt(
-                        "The router is holding requests on {pinned}. The usage window resets at {resetAt}.",
-                        { pinned, resetAt: formatTime(hold.resetAt) },
-                      )}
+                    ? gt`Waiting for ${{ pinned }} to reset at ${{ resetAt: formatTime(hold.resetAt) }} (this thread is set to wait for it).`
+                    : gt`The router is holding requests on ${{ pinned }}. The usage window resets at ${{ resetAt: formatTime(hold.resetAt) }}.`}
         </Text>
         <View className="flex-row flex-wrap gap-2">
           {hold.kind !== "pin" || hold.usageHoldOverride ? (
-            <Button label={gt("Run now")} tone="secondary" disabled={disabled} onPress={runNow} />
+            <Button label={gt`Run now`} tone="secondary" disabled={disabled} onPress={runNow} />
           ) : null}
           {canSwitch ? (
             <Button
-              label={gt("Switch account…")}
+              label={gt`Switch account…`}
               tone="secondary"
               disabled={disabled}
               onPress={chooseAccount}
@@ -255,7 +217,7 @@ export function KeepWarmStallCard({
           ) : null}
           {canFallback ? (
             <Button
-              label={gt("Allow fallback")}
+              label={gt`Allow fallback`}
               tone="secondary"
               disabled={disabled}
               onPress={() => void act("stop_waiting")}
@@ -263,7 +225,7 @@ export function KeepWarmStallCard({
           ) : null}
           {!canSwitch && !hold.resetUnknown ? (
             <Button
-              label={gt("Pause until reset")}
+              label={gt`Pause until reset`}
               tone="secondary"
               disabled={disabled}
               onPress={() => void act("pause")}
@@ -272,14 +234,14 @@ export function KeepWarmStallCard({
           {hold.resetUnknown ? null : showMore ? (
             <>
               <Button
-                label={snoozed ? gt("Wake now") : gt("Snooze until reset")}
+                label={snoozed ? gt`Wake now` : gt`Snooze until reset`}
                 tone="secondary"
                 disabled={disabled}
                 onPress={() => void toggleSnooze()}
               />
               {canSwitch ? (
                 <Button
-                  label={gt("Pause until reset")}
+                  label={gt`Pause until reset`}
                   tone="secondary"
                   disabled={disabled}
                   onPress={() => void act("pause")}
@@ -287,7 +249,7 @@ export function KeepWarmStallCard({
               ) : null}
             </>
           ) : (
-            <Button label={gt("More")} tone="secondary" onPress={() => setShowMore(true)} />
+            <Button label={gt`More`} tone="secondary" onPress={() => setShowMore(true)} />
           )}
         </View>
         {canFallback ? (
@@ -307,23 +269,13 @@ export function KeepWarmStallCard({
     <View className="mx-3 mb-2 gap-2 rounded-xl border border-warning-foreground/25 bg-screen p-3">
       <Text className="text-sm text-warning-foreground">
         {hold.paced
-          ? gt(
-              "Stalled to keep Claude's cache warm. {account} is ahead of its usage pace until {resetAt}. The next request runs at {releaseAt}.",
-              {
-                account: hold.account ?? gt("This account"),
-                resetAt: formatTime(hold.resetAt),
-                releaseAt: formatTime(hold.releaseAt),
-              },
-            )
-          : gt(
-              "Stalled to keep Claude's cache warm. {limit} resets at {resetAt}. The next request runs at {releaseAt}.",
-              { limit, resetAt: formatTime(hold.resetAt), releaseAt: formatTime(hold.releaseAt) },
-            )}
+          ? gt`Stalled to keep Claude's cache warm. ${{ account: hold.account ?? gt`This account` }} is ahead of its usage pace until ${{ resetAt: formatTime(hold.resetAt) }}. The next request runs at ${{ releaseAt: formatTime(hold.releaseAt) }}.`
+          : gt`Stalled to keep Claude's cache warm. ${{ limit }} resets at ${{ resetAt: formatTime(hold.resetAt) }}. The next request runs at ${{ releaseAt: formatTime(hold.releaseAt) }}.`}
       </Text>
       <View className="flex-row flex-wrap gap-2">
-        <Button label={gt("Run now")} tone="secondary" disabled={disabled} onPress={runNow} />
+        <Button label={gt`Run now`} tone="secondary" disabled={disabled} onPress={runNow} />
         <Button
-          label={gt("Switch account")}
+          label={gt`Switch account`}
           tone="secondary"
           disabled={disabled}
           onPress={() => (accounts?.owner ? chooseAccount() : void act("switch"))}
@@ -331,29 +283,29 @@ export function KeepWarmStallCard({
         {showMore ? (
           <>
             {accounts ? (
-              <Button label={gt("Choose account…")} tone="secondary" onPress={chooseAccount} />
+              <Button label={gt`Choose account…`} tone="secondary" onPress={chooseAccount} />
             ) : null}
             <Button
-              label={gt("Compact")}
+              label={gt`Compact`}
               tone="secondary"
               disabled={disabled}
               onPress={() => void act("compact")}
             />
             <Button
-              label={snoozed ? gt("Wake now") : gt("Snooze until reset")}
+              label={snoozed ? gt`Wake now` : gt`Snooze until reset`}
               tone="secondary"
               disabled={disabled}
               onPress={() => void toggleSnooze()}
             />
             <Button
-              label={gt("Pause until reset")}
+              label={gt`Pause until reset`}
               tone="secondary"
               disabled={disabled}
               onPress={() => void act("pause")}
             />
           </>
         ) : (
-          <Button label={gt("More")} tone="secondary" onPress={() => setShowMore(true)} />
+          <Button label={gt`More`} tone="secondary" onPress={() => setShowMore(true)} />
         )}
       </View>
       <Text className="text-xs text-foreground-muted">

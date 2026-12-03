@@ -3,8 +3,7 @@ import type {
   UsageResetSnoozeWindow,
   UsageResetWindowKind,
 } from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, type M } from "gt-i18n";
 
 /** Fork: the snooze menu entries that wake a thread when its account's usage resets. */
 const USAGE_RESET_SNOOZE_ACTION = "snooze:usage-reset";
@@ -16,12 +15,10 @@ export interface UsageResetSnoozeOption {
   readonly snoozedUntil?: string;
 }
 
-function windowSnoozeLabel(reading: UsageResetSnoozeWindow, resolve: MFunctionType): string {
+function windowSnoozeLabel(reading: UsageResetSnoozeWindow, resolve: M): string {
   if (reading.window === "weekly") return resolve(msg("Until usage resets (Weekly)"));
   if (reading.windowDurationMins && reading.windowDurationMins % 60 === 0) {
-    return resolve(
-      msg("Until usage resets ({hours}h)", { hours: reading.windowDurationMins / 60 }),
-    );
+    return resolve(msg`Until usage resets (${{ hours: reading.windowDurationMins / 60 }}h)`);
   }
   return resolve(msg("Until usage resets (Session)"));
 }
@@ -32,7 +29,7 @@ function windowSnoozeLabel(reading: UsageResetSnoozeWindow, resolve: MFunctionTy
  */
 export function usageResetSnoozeOptions(
   answer: UsageResetSnooze | undefined,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): ReadonlyArray<UsageResetSnoozeOption> {
   const windows = answer?.windows ?? [];
   if (windows.length > 0) {

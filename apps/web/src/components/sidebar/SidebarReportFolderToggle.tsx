@@ -1,5 +1,5 @@
 import { ChevronRightIcon } from "lucide-react";
-import { msg, useGT, useMessages } from "gt-react";
+import { plural, part, msg, useGT, useMessages } from "gt-react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 
 import { cn } from "~/lib/utils";
@@ -13,10 +13,10 @@ const DOT_CLASS_NAME = {
 
 // Shares the project folder header's strings and their translations.
 const DOT_LABEL = {
-  attention: msg(", needs you", { $context: "project folder status, read after its name" }),
-  failed: msg(", failed", { $context: "project folder status, read after its name" }),
-  unread: msg(", done", { $context: "project folder status, read after its name" }),
-  working: msg(", working", { $context: "project folder status, read after its name" }),
+  attention: msg({ context: "project folder status, read after its name" })`, needs you`,
+  failed: msg({ context: "project folder status, read after its name" })`, failed`,
+  unread: msg({ context: "project folder status, read after its name" })`, done`,
+  working: msg({ context: "project folder status, read after its name" })`, working`,
 } as const;
 
 /** Fork: the chevron and count on an owner's row that opens its reporting-thread folder. */
@@ -39,9 +39,8 @@ export function SidebarReportFolderToggle(props: {
       type="button"
       aria-expanded={props.expanded}
       aria-label={
-        gt("{count, plural, one {{count} reporting thread} other {{count} reporting threads}}", {
-          count: props.count,
-        }) + (props.dot ? m(DOT_LABEL[props.dot]) : "")
+        gt`${plural({ count: props.count }, { one: part`${{ count: props.count }} reporting thread`, other: part`${{ count: props.count }} reporting threads` })}` +
+        (props.dot ? m(DOT_LABEL[props.dot]) : "")
       }
       onClick={handleClick}
       onDoubleClick={(event) => event.stopPropagation()}

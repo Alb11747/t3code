@@ -67,9 +67,7 @@ export function compactionAccountNote(
   if (input.compaction === null || from === null || input.compaction === from) return null;
   const account = input.accounts.find((candidate) => candidate.routerAlias === input.compaction);
   return resolve(
-    msg("After compacting, continues on {account}.", {
-      account: account ? accountShortLabel(account, input.accounts) : input.compaction,
-    }),
+    msg`After compacting, continues on ${{ account: account ? accountShortLabel(account, input.accounts) : input.compaction }}.`,
   );
 }
 

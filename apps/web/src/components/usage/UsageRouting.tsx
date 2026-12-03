@@ -91,9 +91,7 @@ function RoutingSection(props: {
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const until = (iso: string | undefined) =>
     iso
-      ? gt("until {time}", {
-          time: formatUpcomingTimestamp(iso, timestampFormat, undefined, undefined, messages),
-        })
+      ? gt`until ${{ time: formatUpcomingTimestamp(iso, timestampFormat, undefined, undefined, messages) }}`
       : undefined;
   const sessionTitle = (
     thread: { readonly id: ThreadId; readonly title: string } | null,
@@ -105,7 +103,7 @@ function RoutingSection(props: {
         params={{ environmentId, threadId: thread.id }}
         className="truncate hover:underline"
       >
-        {thread.title || gt("Untitled thread")}
+        {thread.title || gt`Untitled thread`}
       </Link>
     ) : (
       <span className="font-mono">{session}…</span>
@@ -125,18 +123,18 @@ function RoutingSection(props: {
       toastManager.add({
         type: "error",
         title,
-        description: cause instanceof Error ? cause.message : gt("An error occurred."),
+        description: cause instanceof Error ? cause.message : gt`An error occurred.`,
       });
     }
     props.refresh();
   }
 
   const clearSteer = (provider: RouterProvider) =>
-    run(gt("Could not clear the account for new threads"), () =>
+    run(gt`Could not clear the account for new threads`, () =>
       runSteer({ environmentId, input: { sourceId: source.id, provider, account: null } }),
     );
   const removePin = (threadId: ThreadId) =>
-    run(gt("Could not set the thread back to Automatic"), () =>
+    run(gt`Could not set the thread back to Automatic`, () =>
       runSet({ environmentId, input: { threadId, account: null } }),
     );
 
@@ -157,10 +155,10 @@ function RoutingSection(props: {
             <RoutingRow
               key={provider}
               title={name}
-              detail={steer ? nameOf(steer.account) : gt("Automatic")}
+              detail={steer ? nameOf(steer.account) : gt`Automatic`}
               inactive={
                 steer?.active === false
-                  ? gt("Saved in T3. It will be renewed on the hub shortly.")
+                  ? gt`Saved in T3. It will be renewed on the hub shortly.`
                   : undefined
               }
               action={
@@ -187,7 +185,7 @@ function RoutingSection(props: {
           {routing.pins.map((pin) => {
             const detail = [
               nameOf(pin.account),
-              pin.stall ? gt("waits when it runs out") : gt("falls back when it runs out"),
+              pin.stall ? gt`waits when it runs out` : gt`falls back when it runs out`,
               until(pin.expiresAt),
             ]
               .filter(Boolean)
@@ -200,7 +198,7 @@ function RoutingSection(props: {
                 inactive={
                   pin.active
                     ? undefined
-                    : gt("The hub does not list this pin. The next turn pins it again.")
+                    : gt`The hub does not list this pin. The next turn pins it again.`
                 }
                 action={
                   <Button
@@ -218,7 +216,7 @@ function RoutingSection(props: {
                 key={`session:${pin.session}:${pin.account}`}
                 title={sessionTitle(null, pin.session)}
                 detail={detail}
-                note={gt("set outside T3")}
+                note={gt`set outside T3`}
               />
             );
           })}
@@ -234,8 +232,8 @@ function RoutingSection(props: {
               key={`held:${hold.thread?.id ?? hold.session}:${hold.account}:${hold.kind}`}
               title={sessionTitle(hold.thread, hold.session)}
               detail={[
-                hold.account ? nameOf(hold.account) : gt("Unknown account"),
-                hold.kind === "keep_warm" ? gt("keeping its cache warm") : gt("waiting for quota"),
+                hold.account ? nameOf(hold.account) : gt`Unknown account`,
+                hold.kind === "keep_warm" ? gt`keeping its cache warm` : gt`waiting for quota`,
                 until(hold.releaseAt),
               ]
                 .filter(Boolean)
@@ -254,10 +252,8 @@ function RoutingSection(props: {
               key={`margin:${margin.thread?.id ?? margin.session}`}
               title={sessionTitle(margin.thread, margin.session)}
               detail={[
-                gt("{percent}% of the usual headroom", {
-                  percent: Math.round(margin.headroomScale * 100),
-                }),
-                margin.actor ? gt("set by {actor}", { actor: margin.actor }) : undefined,
+                gt`${{ percent: Math.round(margin.headroomScale * 100) }}% of the usual headroom`,
+                margin.actor ? gt`set by ${{ actor: margin.actor }}` : undefined,
                 until(margin.expiresAt),
               ]
                 .filter(Boolean)

@@ -23,7 +23,7 @@ export function ReportFolderSettings() {
       <SettingsSection>
         <SettingsSwitchRow
           icon="folder.fill"
-          label={gt("Reporting thread folders")}
+          label={gt`Reporting thread folders`}
           value={enabled}
           disabled={!AsyncResult.isSuccess(preferences)}
           onValueChange={(value) => {

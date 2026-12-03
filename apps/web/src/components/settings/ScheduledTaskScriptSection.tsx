@@ -248,7 +248,7 @@ export function ScheduledTaskScriptSection({
                 onClick={() => void runTest()}
               >
                 <FlaskConicalIcon />
-                {testing ? gt("Testing…") : gt("Test script")}
+                {testing ? gt`Testing…` : gt`Test script`}
               </Button>
               <span className="text-xs text-muted-foreground">
                 <T>Runs it now without starting a run or saving state.</T>
@@ -264,9 +264,9 @@ export function ScheduledTaskScriptSection({
                   <span className="text-muted-foreground">{result.durationMs} ms</span>
                   {result.decision?.reason ? <span>{result.decision.reason}</span> : null}
                 </div>
-                {result.error ? <CodeBlock label={gt("Error")} text={result.error} /> : null}
+                {result.error ? <CodeBlock label={gt`Error`} text={result.error} /> : null}
                 {result.decision?.prompt ? (
-                  <CodeBlock label={gt("Prompt")} text={result.decision.prompt} />
+                  <CodeBlock label={gt`Prompt`} text={result.decision.prompt} />
                 ) : null}
                 {result.decision?.modelSelection ? (
                   <p className="text-xs">
@@ -302,16 +302,16 @@ export function ScheduledTaskScriptSection({
                     </T>
                   </p>
                 ) : null}
-                {result.logs ? <CodeBlock label={gt("Logs")} text={result.logs} /> : null}
+                {result.logs ? <CodeBlock label={gt`Logs`} text={result.logs} /> : null}
                 {result.decision?.state ? (
                   <CodeBlock
-                    label={gt("State it would save")}
+                    label={gt`State it would save`}
                     text={prettyJson(result.decision.state)}
                   />
                 ) : null}
                 <details>
                   <summary className="cursor-pointer text-xs text-muted-foreground">ctx</summary>
-                  <CodeBlock label={gt("Context")} text={prettyJson(result.context)} />
+                  <CodeBlock label={gt`Context`} text={prettyJson(result.context)} />
                 </details>
               </div>
             ) : null}
@@ -336,19 +336,19 @@ export function ScheduledTaskScriptSection({
                     </T>
                   </p>
                 ) : null}
-                {lastCheck.logs ? <CodeBlock label={gt("Logs")} text={lastCheck.logs} /> : null}
+                {lastCheck.logs ? <CodeBlock label={gt`Logs`} text={lastCheck.logs} /> : null}
               </div>
             ) : null}
             {script?.state ? (
               <div className="space-y-1.5">
-                <CodeBlock label={gt("Saved state")} text={prettyJson(script.state)} />
+                <CodeBlock label={gt`Saved state`} text={prettyJson(script.state)} />
                 <Button
                   size="xs"
                   variant="outline"
                   disabled={disabled || !canEdit}
                   onClick={() => onChange({ ...draft, resetState: !draft.resetState })}
                 >
-                  {draft.resetState ? gt("Keep state") : gt("Reset state")}
+                  {draft.resetState ? gt`Keep state` : gt`Reset state`}
                 </Button>
                 {draft.resetState ? (
                   <span className="ms-2 text-xs text-muted-foreground">

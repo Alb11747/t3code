@@ -10,7 +10,7 @@ export function ForkUpdateSettings() {
     <>
       <SettingsRow
         icon="arrow.clockwise"
-        label={gt("Fork updates")}
+        label={gt`Fork updates`}
         value={messages(state.status)}
         disabled={state.busy}
         onPress={() => {
@@ -18,11 +18,11 @@ export function ForkUpdateSettings() {
         }}
       />
       {state.lastCheck ? (
-        <SettingsRow icon="clock" label={gt("Last checked")} value={state.lastCheck} />
+        <SettingsRow icon="clock" label={gt`Last checked`} value={state.lastCheck} />
       ) : null}
       <SettingsRow
         icon="arrow.down.circle"
-        label={gt("Check now")}
+        label={gt`Check now`}
         disabled={state.busy}
         onPress={() => {
           void checkForkUpdate();
@@ -31,7 +31,7 @@ export function ForkUpdateSettings() {
       {state.ready ? (
         <SettingsRow
           icon="arrow.down.circle"
-          label={gt("Install now")}
+          label={gt`Install now`}
           disabled={state.busy}
           onPress={() => {
             void installForkUpdate();

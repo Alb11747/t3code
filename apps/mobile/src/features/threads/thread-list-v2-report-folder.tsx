@@ -1,4 +1,4 @@
-import { useGT, useMessages } from "gt-react-native";
+import { plural, part, useGT, useMessages } from "gt-react-native";
 import { memo, type ReactNode } from "react";
 import { Pressable, View } from "react-native";
 
@@ -35,20 +35,15 @@ export const ThreadListV2ReportFolderRow = memo(function ThreadListV2ReportFolde
     status === undefined
       ? null
       : status.label === null
-        ? gt("Working", { $context: "thread status" })
+        ? gt({ context: "thread status" })`Working`
         : m(status.label);
-  const countLabel = gt(
-    "{count, plural, one {{count} reporting thread} other {{count} reporting threads}}",
-    { count: props.count },
-  );
+  const countLabel = gt`${plural({ count: props.count }, { one: part`${{ count: props.count }} reporting thread`, other: part`${{ count: props.count }} reporting threads` })}`;
   return (
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={statusText === null ? countLabel : `${countLabel}, ${statusText}`}
       accessibilityHint={
-        props.expanded
-          ? gt("Collapses the reporting threads.")
-          : gt("Expands the reporting threads.")
+        props.expanded ? gt`Collapses the reporting threads.` : gt`Expands the reporting threads.`
       }
       accessibilityState={{ expanded: props.expanded }}
       onPress={() => toggle(props.ownerKey)}

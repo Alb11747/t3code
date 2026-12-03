@@ -21,7 +21,7 @@ import {
 } from "./usageLimits.ts";
 
 /** @public */
-export function poolCapacityNote(window: LimitPoolWindow, resolve: MFunctionType = mFallback) {
+export function poolCapacityNote(window: LimitPoolWindow, resolve: M = mFallback) {
   return [
     window.hasUnknownCapacity && resolve(msg("Unknown plan size counts as 1×.")),
     window.hasEstimatedCapacity &&
@@ -93,15 +93,15 @@ export function limitsNotice(
 
 export function formatUsageCredits(
   credits: ServerProviderUsageCredits,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
-  if (credits.unlimited) return resolve(msg("Unlimited", { $context: "usage credit balance" }));
+  if (credits.unlimited) return resolve(msg({ context: "usage credit balance" })`Unlimited`);
   if (credits.balance !== undefined) {
     return credits.balance.toLocaleString(undefined, { maximumFractionDigits: 2 });
   }
   return credits.hasCredits
-    ? resolve(msg("Available", { $context: "usage credit balance" }))
-    : resolve(msg("None", { $context: "usage credit balance" }));
+    ? resolve(msg({ context: "usage credit balance" })`Available`)
+    : resolve(msg({ context: "usage credit balance" })`None`);
 }
 
 /** @public */

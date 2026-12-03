@@ -49,7 +49,7 @@ export function ScheduledTaskTimeZoneField({
         <div className="w-56">
           <AutocompleteInput
             id="scheduled-task-time-zone"
-            placeholder={gt("Server local")}
+            placeholder={gt`Server local`}
             spellCheck={false}
             autoComplete="off"
           />

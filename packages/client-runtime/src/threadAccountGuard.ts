@@ -5,8 +5,7 @@ import type {
   ThreadAccountRequestKind,
   UsageLimitSourceAccount,
 } from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, type M } from "gt-i18n";
 
 /**
  * Fork: the check before a send that the CLI Proxy account the composer showed is still where
@@ -82,21 +81,19 @@ export function accountChangeMessage(
     readonly to: RouterAccountAlias;
     readonly kind: ThreadAccountRequestKind;
   },
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   const name = (alias: RouterAccountAlias) => {
     const account = input.accounts.find((candidate) => candidate.routerAlias === alias);
     return account ? accountShortLabel(account, input.accounts) : alias;
   };
-  const accounts = { from: name(input.from), to: name(input.to) };
+  const from = name(input.from);
+  const to = name(input.to);
   return input.kind === "compaction"
     ? resolve(
-        msg(
-          "After compacting, this thread will now continue on {to}, not {from}. Press again to confirm.",
-          accounts,
-        ),
+        msg`After compacting, this thread will now continue on ${{ to }}, not ${{ from }}. Press again to confirm.`,
       )
-    : resolve(msg("This will now use {to}, not {from}. Send again to confirm.", accounts));
+    : resolve(msg`This will now use ${{ to }}, not ${{ from }}. Send again to confirm.`);
 }
 
 export type AccountSendCheck =

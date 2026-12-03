@@ -45,13 +45,11 @@ function describe(account: UsageLimitSourceAccount, locale: string, resolve: Mes
   const weekly = leftPercent(account, "weekly");
   return [
     account.plan,
-    session === null ? undefined : resolve(msg("5-hour limit: {left}% left", { left: session })),
-    weekly === null ? undefined : resolve(msg("Weekly limit: {left}% left", { left: weekly })),
+    session === null ? undefined : resolve(msg`5-hour limit: ${{ left: session }}% left`),
+    weekly === null ? undefined : resolve(msg`Weekly limit: ${{ left: weekly }}% left`),
     account.subscriptionEndsAt
       ? resolve(
-          msg("Plan ends {date}", {
-            date: new Date(account.subscriptionEndsAt).toLocaleDateString(locale),
-          }),
+          msg`Plan ends ${{ date: new Date(account.subscriptionEndsAt).toLocaleDateString(locale) }}`,
         )
       : undefined,
   ]
@@ -122,7 +120,7 @@ export function ThreadAccountSection(props: {
   const owner = byAlias(state.owner);
   const steered = byAlias(state.steer);
   const driver = state.accounts[0]?.driver;
-  const provider = PROVIDER_NAMES[driver ?? ""] ?? gt("Provider");
+  const provider = PROVIDER_NAMES[driver ?? ""] ?? gt`Provider`;
   const canWaitForAccount = driver === "claudeAgent";
   const disabled = pending || (threadId !== null && !permitted);
 
@@ -138,7 +136,7 @@ export function ThreadAccountSection(props: {
       const cause = squashAtomCommandFailure(result);
       // The owner can change after the sheet loaded; ask instead of showing the refusal.
       if (onMoveRefused && isMoveRefusal(cause)) onMoveRefused();
-      else setError(cause instanceof Error ? cause.message : gt("Could not change the account."));
+      else setError(cause instanceof Error ? cause.message : gt`Could not change the account.`);
     }
     query.refresh();
     nextPreview.refresh();
@@ -150,15 +148,12 @@ export function ThreadAccountSection(props: {
     stall: boolean,
   ) =>
     Dialog.confirm({
-      title: gt("Switch this thread to {account}?", { account: label(account) }),
+      title: gt`Switch this thread to ${{ account: label(account) }}?`,
       message: [
-        gt(
-          "Earlier thinking will be dropped. It is tied to {account} and the new account cannot read it. Messages, tool results and files stay.",
-          { account: owner ? label(owner) : gt("the current account") },
-        ),
-        gt("Switching re-sends the thread's context as a cold cache write."),
+        gt`Earlier thinking will be dropped. It is tied to ${{ account: owner ? label(owner) : gt`the current account` }} and the new account cannot read it. Messages, tool results and files stay.`,
+        gt`Switching re-sends the thread's context as a cold cache write.`,
       ].join(" "),
-      confirmText: gt("Switch account"),
+      confirmText: gt`Switch account`,
       destructive: true,
       onConfirm: () => set(alias, stall, true),
     });
@@ -200,25 +195,21 @@ export function ThreadAccountSection(props: {
   const afterCompaction = byAlias(previewAccount(compactionPreview.data));
   const current = nextPreview.data?.current ?? null;
   const routeNote = [
-    next
-      ? gt("Next request: {account}", { account: accountShortLabel(next, state.accounts) })
-      : undefined,
+    next ? gt`Next request: ${{ account: accountShortLabel(next, state.accounts) }}` : undefined,
     afterCompaction && afterCompaction.routerAlias !== (current ?? nextAlias)
-      ? gt("after compacting: {account}", {
-          account: accountShortLabel(afterCompaction, state.accounts),
-        })
+      ? gt`after compacting: ${{ account: accountShortLabel(afterCompaction, state.accounts) }}`
       : undefined,
   ]
     .filter(Boolean)
     .join(" · ");
   const rows = [
-    { key: "auto", title: gt("Automatic"), detail: gt("Router picks"), account: null },
+    { key: "auto", title: gt`Automatic`, detail: gt`Router picks`, account: null },
     ...state.accounts.map((account) => ({
       key: account.id,
       title: label(account),
       detail: [
-        nextAlias === account.routerAlias ? gt("in use") : undefined,
-        steered?.routerAlias === account.routerAlias ? gt("new threads") : undefined,
+        nextAlias === account.routerAlias ? gt`in use` : undefined,
+        steered?.routerAlias === account.routerAlias ? gt`new threads` : undefined,
         describe(account, locale, messages),
       ]
         .filter(Boolean)
@@ -230,7 +221,7 @@ export function ThreadAccountSection(props: {
   return (
     <View>
       <Text className="px-5 pb-2 pt-7 text-sm font-t3-medium text-foreground-muted">
-        {gt("{provider} account", { provider })}
+        {gt`${{ provider }} account`}
       </Text>
       <View className="mx-4 overflow-hidden rounded-2xl bg-grouped-card">
         {rows.map((row) => {
@@ -273,12 +264,12 @@ export function ThreadAccountSection(props: {
               </Text>
               <Text className="text-xs text-foreground-muted">
                 {waits
-                  ? gt("On: waits for the account to reset.")
-                  : gt("Off: falls back to another account.")}
+                  ? gt`On: waits for the account to reset.`
+                  : gt`Off: falls back to another account.`}
               </Text>
             </View>
             <ThemedSwitch
-              accessibilityLabel={gt("Wait when it runs out")}
+              accessibilityLabel={gt`Wait when it runs out`}
               disabled={disabled || !chosen?.routerAlias}
               value={waits}
               onValueChange={(stall) => {
@@ -302,7 +293,7 @@ export function ThreadAccountSection(props: {
             className="min-h-11 justify-center bg-grouped-card px-4 py-2 active:bg-subtle"
           >
             <Text className="text-sm text-foreground">
-              {gt("Use for new {provider} threads too", { provider })}
+              {gt`Use for new ${{ provider }} threads too`}
             </Text>
           </Pressable>
         ) : steered ? (
@@ -320,10 +311,7 @@ export function ThreadAccountSection(props: {
             className="min-h-11 justify-center bg-grouped-card px-4 py-2 active:bg-subtle"
           >
             <Text className="text-sm text-foreground">
-              {gt("Stop sending new {provider} threads to {account}", {
-                provider,
-                account: label(steered),
-              })}
+              {gt`Stop sending new ${{ provider }} threads to ${{ account: label(steered) }}`}
             </Text>
           </Pressable>
         ) : null}

@@ -1,4 +1,4 @@
-import { T, useGT } from "gt-react-native";
+import { select, T, useGT } from "gt-react-native";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { AuthOrchestrationOperateScope, type ThreadContextNoteInput } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -28,7 +28,7 @@ export function ThreadContextNoteSheet(props: {
   };
   const save = async (value: ThreadContextNoteInput | null) => {
     if (!readEnvironmentScope(props.thread.environmentId, AuthOrchestrationOperateScope)) {
-      setError(gt("This connection cannot change threads."));
+      setError(gt`This connection cannot change threads.`);
       return;
     }
     setSaving(true);
@@ -45,7 +45,7 @@ export function ThreadContextNoteSheet(props: {
     else {
       const failure = Cause.squash(result.cause);
       setError(
-        failure instanceof Error ? failure.message : gt("The context note could not be saved."),
+        failure instanceof Error ? failure.message : gt`The context note could not be saved.`,
       );
     }
   };
@@ -76,7 +76,7 @@ export function ThreadContextNoteSheet(props: {
               <T>Note (Markdown)</T>
             </AppText>
             <TextInput
-              accessibilityLabel={gt("Context note (Markdown)")}
+              accessibilityLabel={gt`Context note (Markdown)`}
               className="min-h-40 rounded-xl bg-subtle p-3 text-base text-foreground"
               multiline
               textAlignVertical="top"
@@ -94,8 +94,8 @@ export function ThreadContextNoteSheet(props: {
             <SegmentedControl
               options={
                 [
-                  { value: "prepend", label: gt("Show after note") },
-                  { value: "replace", label: gt("Replace with note") },
+                  { value: "prepend", label: gt`Show after note` },
+                  { value: "replace", label: gt`Replace with note` },
                 ] as const
               }
               selected={mode}
@@ -107,9 +107,7 @@ export function ThreadContextNoteSheet(props: {
           </View>
           {note && (
             <AppText className="text-sm text-foreground-secondary">
-              {gt("{kind, select, agent {Edited by agent} other {Edited by user}}", {
-                kind: note.author.kind,
-              })}
+              {gt`${select({ kind: note.author.kind }, { agent: "Edited by agent", other: "Edited by user" })}`}
               {note.author.threadId ? ` (${note.author.threadId})` : ""} ·{" "}
               {new Date(note.updatedAt).toLocaleString()}
             </AppText>
@@ -121,9 +119,9 @@ export function ThreadContextNoteSheet(props: {
           )}
           <View className="gap-3">
             <View className="flex-row justify-end gap-3">
-              <Button label={gt("Cancel")} tone="text" disabled={saving} onPress={close} />
+              <Button label={gt`Cancel`} tone="text" disabled={saving} onPress={close} />
               <Button
-                label={gt("Save")}
+                label={gt`Save`}
                 loading={saving}
                 disabled={!text.trim()}
                 onPress={() => void save({ text, mode })}
@@ -131,7 +129,7 @@ export function ThreadContextNoteSheet(props: {
             </View>
             {note && (
               <Button
-                label={gt("Remove note")}
+                label={gt`Remove note`}
                 tone="danger"
                 disabled={saving}
                 onPress={() => void save(null)}

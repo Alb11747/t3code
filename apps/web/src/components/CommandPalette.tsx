@@ -1687,7 +1687,7 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: "action:context-note",
       searchTerms: ["context", "note", "thread", "prepend", "replace"],
-      title: gt("Context note…"),
+      title: gt`Context note…`,
       icon: <MessageSquareIcon className={ITEM_ICON_CLASS} />,
       run: async () => openContextNoteDialog(threadRef),
     });

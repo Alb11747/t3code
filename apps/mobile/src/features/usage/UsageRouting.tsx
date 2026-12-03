@@ -73,12 +73,10 @@ export function UsageRouting(props: {
   };
   const until = (iso: string | undefined) =>
     iso
-      ? gt("until {time}", {
-          time: new Date(iso).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" }),
-        })
+      ? gt`until ${{ time: new Date(iso).toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" }) }}`
       : undefined;
   const titleOf = (thread: { readonly title: string } | null, session: string | null) =>
-    thread ? thread.title || gt("Untitled thread") : `${session}…`;
+    thread ? thread.title || gt`Untitled thread` : `${session}…`;
   const providers = ROUTER_PROVIDERS.filter((entry) =>
     source.accounts.some(
       (account) => account.driver === entry.driver && account.routerAlias !== undefined,
@@ -92,7 +90,7 @@ export function UsageRouting(props: {
     setPending(false);
     if (AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
-      setError(cause instanceof Error ? cause.message : gt("Could not change the routing."));
+      setError(cause instanceof Error ? cause.message : gt`Could not change the routing.`);
     }
     query.refresh();
   }
@@ -100,7 +98,7 @@ export function UsageRouting(props: {
   return (
     <View className="gap-3 rounded-xl border border-border-subtle p-4">
       <Text className="text-base font-t3-medium text-foreground">
-        {gt("Routing · {label}", { label: props.label })}
+        {gt`Routing · ${{ label: props.label }}`}
       </Text>
       <Text className="text-xs text-foreground-muted">
         <T>New threads</T>
@@ -112,13 +110,13 @@ export function UsageRouting(props: {
             key={provider}
             title={name}
             detail={[
-              steer ? nameOf(steer.account) : gt("Automatic"),
-              steer?.active === false ? gt("stored, not active") : undefined,
+              steer ? nameOf(steer.account) : gt`Automatic`,
+              steer?.active === false ? gt`stored, not active` : undefined,
             ]}
             action={
               steer
                 ? {
-                    label: gt("Clear"),
+                    label: gt`Clear`,
                     disabled,
                     onPress: () =>
                       void run(() =>
@@ -142,17 +140,17 @@ export function UsageRouting(props: {
         const thread = pin.thread;
         const detail = [
           nameOf(pin.account),
-          pin.stall ? gt("waits when it runs out") : gt("falls back when it runs out"),
+          pin.stall ? gt`waits when it runs out` : gt`falls back when it runs out`,
           until(pin.expiresAt),
-          thread ? (pin.active ? undefined : gt("stored, not active")) : gt("set outside T3"),
+          thread ? (pin.active ? undefined : gt`stored, not active`) : gt`set outside T3`,
         ];
         return thread ? (
           <Row
             key={`thread:${thread.id}`}
-            title={thread.title || gt("Untitled thread")}
+            title={thread.title || gt`Untitled thread`}
             detail={detail}
             action={{
-              label: gt("Remove"),
+              label: gt`Remove`,
               disabled,
               onPress: () =>
                 void run(() =>
@@ -178,8 +176,8 @@ export function UsageRouting(props: {
           key={`held:${hold.thread?.id ?? hold.session}:${hold.account}:${hold.kind}`}
           title={titleOf(hold.thread, hold.session)}
           detail={[
-            hold.account ? nameOf(hold.account) : gt("Unknown account"),
-            hold.kind === "keep_warm" ? gt("keeping its cache warm") : gt("waiting for quota"),
+            hold.account ? nameOf(hold.account) : gt`Unknown account`,
+            hold.kind === "keep_warm" ? gt`keeping its cache warm` : gt`waiting for quota`,
             until(hold.releaseAt),
           ]}
         />
@@ -194,10 +192,8 @@ export function UsageRouting(props: {
           key={`margin:${margin.thread?.id ?? margin.session}`}
           title={titleOf(margin.thread, margin.session)}
           detail={[
-            gt("{percent}% of the usual headroom", {
-              percent: Math.round(margin.headroomScale * 100),
-            }),
-            margin.actor ? gt("set by {actor}", { actor: margin.actor }) : undefined,
+            gt`${{ percent: Math.round(margin.headroomScale * 100) }}% of the usual headroom`,
+            margin.actor ? gt`set by ${{ actor: margin.actor }}` : undefined,
             until(margin.expiresAt),
           ]}
         />

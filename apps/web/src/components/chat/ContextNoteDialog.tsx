@@ -72,7 +72,7 @@ function ContextNoteDialog({
       onClose();
     } else if (!isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
-      setError(failure instanceof Error ? failure.message : gt("Could not save the context note."));
+      setError(failure instanceof Error ? failure.message : gt`Could not save the context note.`);
     }
   };
 
@@ -120,7 +120,7 @@ function ContextNoteDialog({
                 </p>
               </div>
               <RadioGroup
-                aria-label={gt("Opening context")}
+                aria-label={gt`Opening context`}
                 value={mode}
                 disabled={!canUpdate || saving}
                 onValueChange={(value) => {
@@ -138,10 +138,7 @@ function ContextNoteDialog({
               </RadioGroup>
               {note && (
                 <p className="text-xs text-muted-foreground">
-                  {gt("Last edited by {author} · {timestamp}", {
-                    author: note.author.kind === "agent" ? gt("an agent") : gt("a user"),
-                    timestamp: new Date(note.updatedAt).toLocaleString(),
-                  })}
+                  {gt`Last edited by ${{ author: note.author.kind === "agent" ? gt`an agent` : gt`a user` }} · ${{ timestamp: new Date(note.updatedAt).toLocaleString() }}`}
                 </p>
               )}
               {error && (
@@ -166,7 +163,7 @@ function ContextNoteDialog({
               <T>Cancel</T>
             </Button>
             <Button type="submit" disabled={!canUpdate || saving || !text.trim()}>
-              {saving ? gt("Saving…") : gt("Save note")}
+              {saving ? gt`Saving…` : gt`Save note`}
             </Button>
           </DialogFooter>
         </form>

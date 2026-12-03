@@ -264,8 +264,8 @@ function SendActionButton(props: {
           ? [
               {
                 id: "compact",
-                title: gt("Compact and send"),
-                subtitle: gt("Summarize the history first, then send this"),
+                title: gt`Compact and send`,
+                subtitle: gt`Summarize the history first, then send this`,
               },
             ]
           : []),

@@ -415,16 +415,14 @@ export function buildThreadActionMenuItems(
       ? [
           {
             id: "paced" as const,
-            label: resolve(
-              msg("Paced", { $context: "submenu for pacing a thread to usage windows" }),
-            ),
+            label: resolve(msg({ context: "submenu for pacing a thread to usage windows" })`Paced`),
             icon: "timer",
             children: (
               [
-                ["off", msg("Off", { $context: "pacing disabled" })],
+                ["off", msg({ context: "pacing disabled" })`Off`],
                 ["5h", msg("5-hour window")],
                 ["7d", msg("Weekly window")],
-                ["both", msg("Both", { $context: "both 5-hour and weekly usage windows" })],
+                ["both", msg({ context: "both 5-hour and weekly usage windows" })`Both`],
               ] as const
             ).map(([choice, label]) => ({
               id: `paced:${choice}` as const,

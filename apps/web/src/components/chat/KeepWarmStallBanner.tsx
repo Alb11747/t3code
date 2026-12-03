@@ -61,9 +61,7 @@ export function keepWarmStallBannerItem(
       icon: <SnowflakeIcon />,
       title: resolve(msg("Usage hold overridden")),
       description: resolve(
-        msg("Requests may run until {time}.", {
-          time: formatUpcomingTimestamp(hold.overrideUntil ?? hold.resetAt, timestampFormat),
-        }),
+        msg`Requests may run until ${{ time: formatUpcomingTimestamp(hold.overrideUntil ?? hold.resetAt, timestampFormat) }}.`,
       ),
       actions: <StallActions key={hold.resetAt} {...props} />,
     };
@@ -77,16 +75,10 @@ export function keepWarmStallBannerItem(
       title: resolve(msg("Held by the router’s usage reserve")),
       description: hold.resetUnknown
         ? resolve(
-            msg(
-              "The router protects the usage reserve on {account} and checks again {releaseAt}.",
-              { account, releaseAt },
-            ),
+            msg`The router protects the usage reserve on ${{ account }} and checks again ${{ releaseAt }}.`,
           )
         : resolve(
-            msg(
-              "The router is protecting the usage reserve on {account}. The usage window resets {resetAt}. The router checks again {releaseAt}.",
-              { account, resetAt: reset, releaseAt },
-            ),
+            msg`The router is protecting the usage reserve on ${{ account }}. The usage window resets ${{ resetAt: reset }}. The router checks again ${{ releaseAt }}.`,
           ),
       actions: <StallActions key={hold.resetAt} {...props} />,
     };
@@ -97,15 +89,9 @@ export function keepWarmStallBannerItem(
       id,
       variant: "warning",
       icon: <HourglassIcon />,
-      title: resolve(msg("{account} reached its short-session cap", { account: capped })),
+      title: resolve(msg`${{ account: capped }} reached its short-session cap`),
       description: resolve(
-        msg(
-          "The rest of its 5-hour limit, which resets {resetAt}, is kept for long-running threads. It checks again {releaseAt}.",
-          {
-            resetAt: reset,
-            releaseAt: formatUpcomingTimestamp(hold.releaseAt, timestampFormat),
-          },
-        ),
+        msg`The rest of its 5-hour limit, which resets ${{ resetAt: reset }}, is kept for long-running threads. It checks again ${{ releaseAt: formatUpcomingTimestamp(hold.releaseAt, timestampFormat) }}.`,
       ),
       actions: <StallActions key={hold.resetAt} {...props} />,
     };
@@ -117,16 +103,9 @@ export function keepWarmStallBannerItem(
       id,
       variant: "warning",
       icon: <HourglassIcon />,
-      title: resolve(msg("Paced on {account}", { account: paced })),
+      title: resolve(msg`Paced on ${{ account: paced }}`),
       description: resolve(
-        msg(
-          "{account} is ahead of its usage pace, so this thread waits until it is back on pace {resetAt}. It checks again {releaseAt}.",
-          {
-            account: paced,
-            resetAt: reset,
-            releaseAt: formatUpcomingTimestamp(hold.releaseAt, timestampFormat),
-          },
-        ),
+        msg`${{ account: paced }} is ahead of its usage pace, so this thread waits until it is back on pace ${{ resetAt: reset }}. It checks again ${{ releaseAt: formatUpcomingTimestamp(hold.releaseAt, timestampFormat) }}.`,
       ),
       actions: <StallActions key={hold.resetAt} {...props} />,
     };
@@ -137,33 +116,21 @@ export function keepWarmStallBannerItem(
       id,
       variant: "warning",
       icon: <HourglassIcon />,
-      title: resolve(msg("Waiting for {account}", { account: pinned })),
+      title: resolve(msg`Waiting for ${{ account: pinned }}`),
       description: hold.resetUnknown
         ? resolve(
-            msg("The router cannot use {account} right now. It checks again {releaseAt}.", {
-              account: pinned,
-              releaseAt: formatUpcomingTimestamp(hold.releaseAt, timestampFormat),
-            }),
+            msg`The router cannot use ${{ account: pinned }} right now. It checks again ${{ releaseAt: formatUpcomingTimestamp(hold.releaseAt, timestampFormat) }}.`,
           )
         : resolve(
             hold.waitingForAccount
-              ? msg("This thread is set to wait for {account}, which resets {resetAt}.", {
-                  account: pinned,
-                  resetAt: reset,
-                })
-              : msg(
-                  "The router is holding requests on {account}. The usage window resets {resetAt}.",
-                  {
-                    account: pinned,
-                    resetAt: reset,
-                  },
-                ),
+              ? msg`This thread is set to wait for ${{ account: pinned }}, which resets ${{ resetAt: reset }}.`
+              : msg`The router is holding requests on ${{ account: pinned }}. The usage window resets ${{ resetAt: reset }}.`,
           ),
       actions: <StallActions key={hold.resetAt} {...props} />,
     };
   }
   const account = hold.account
-    ? resolve(msg("Claude account {account}", { account: hold.account }))
+    ? resolve(msg`Claude account ${{ account: hold.account }}`)
     : "Claude";
   return {
     id,
@@ -172,32 +139,14 @@ export function keepWarmStallBannerItem(
     title: resolve(msg("Stalled to keep cache warm")),
     description: hold.paced
       ? resolve(
-          msg("{account} is ahead of its usage pace until {resetAt}. Next request {releaseAt}.", {
-            account,
-            resetAt: reset,
-            releaseAt: formatUpcomingTimestamp(hold.releaseAt, timestampFormat),
-          }),
+          msg`${{ account }} is ahead of its usage pace until ${{ resetAt: reset }}. Next request ${{ releaseAt: formatUpcomingTimestamp(hold.releaseAt, timestampFormat) }}.`,
         )
       : hold.window === "7d"
         ? resolve(
-            msg(
-              "{account} is nearly out of its weekly limit, which resets {resetAt}. Next request {releaseAt}.",
-              {
-                account,
-                resetAt: reset,
-                releaseAt: formatUpcomingTimestamp(hold.releaseAt, timestampFormat),
-              },
-            ),
+            msg`${{ account }} is nearly out of its weekly limit, which resets ${{ resetAt: reset }}. Next request ${{ releaseAt: formatUpcomingTimestamp(hold.releaseAt, timestampFormat) }}.`,
           )
         : resolve(
-            msg(
-              "{account} is nearly out of its 5-hour limit, which resets {resetAt}. Next request {releaseAt}.",
-              {
-                account,
-                resetAt: reset,
-                releaseAt: formatUpcomingTimestamp(hold.releaseAt, timestampFormat),
-              },
-            ),
+            msg`${{ account }} is nearly out of its 5-hour limit, which resets ${{ resetAt: reset }}. Next request ${{ releaseAt: formatUpcomingTimestamp(hold.releaseAt, timestampFormat) }}.`,
           ),
     actions: <StallActions key={hold.resetAt} {...props} />,
   };
@@ -276,8 +225,8 @@ function StallActions({ environmentId, threadId, hold, snoozedUntil }: StallProp
       const cause = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
-        title: snoozed ? gt("Could not wake thread") : gt("Could not snooze thread"),
-        description: cause instanceof Error ? cause.message : gt("An error occurred."),
+        title: snoozed ? gt`Could not wake thread` : gt`Could not snooze thread`,
+        description: cause instanceof Error ? cause.message : gt`An error occurred.`,
       });
     }
   }
@@ -306,11 +255,11 @@ function StallActions({ environmentId, threadId, hold, snoozedUntil }: StallProp
       </Tooltip>
       <MenuPopup {...composerFloatingLayerProps} side="top" align="end" width="content">
         <MenuItem onClick={() => void act("release")}>
-          {gt("Run for {minutes} minutes", { minutes: DEFAULT_CLAUDE_HOLD_OVERRIDE_MINUTES })}
+          {gt`Run for ${{ minutes: DEFAULT_CLAUDE_HOLD_OVERRIDE_MINUTES }} minutes`}
         </MenuItem>
         {!hold.resetUnknown && Date.parse(hold.resetAt) > now ? (
           <MenuItem onClick={() => void act("release", { untilReset: true })}>
-            {gt("Until reset")}
+            {gt`Until reset`}
           </MenuItem>
         ) : null}
       </MenuPopup>
@@ -378,15 +327,13 @@ function StallActions({ environmentId, threadId, hold, snoozedUntil }: StallProp
           <Menu>
             <MenuTrigger
               disabled={disabled}
-              render={
-                <Button size="icon-xs" variant="ghost" aria-label={gt("More stall actions")} />
-              }
+              render={<Button size="icon-xs" variant="ghost" aria-label={gt`More stall actions`} />}
             >
               <EllipsisIcon />
             </MenuTrigger>
             <MenuPopup {...composerFloatingLayerProps} side="top" align="end" width="content">
               <MenuItem onClick={() => void toggleSnooze()}>
-                {snoozed ? gt("Wake now") : gt("Snooze until reset")}
+                {snoozed ? gt`Wake now` : gt`Snooze until reset`}
               </MenuItem>
               {canSwitch ? (
                 <MenuItem onClick={() => void act("pause")}>
@@ -426,7 +373,7 @@ function StallActions({ environmentId, threadId, hold, snoozedUntil }: StallProp
       <Menu>
         <MenuTrigger
           disabled={disabled}
-          render={<Button size="icon-xs" variant="ghost" aria-label={gt("More stall actions")} />}
+          render={<Button size="icon-xs" variant="ghost" aria-label={gt`More stall actions`} />}
         >
           <EllipsisIcon />
         </MenuTrigger>
@@ -445,11 +392,11 @@ function StallActions({ environmentId, threadId, hold, snoozedUntil }: StallProp
                 <span className="text-xs text-muted-foreground">{compactionNote}</span>
               </span>
             ) : (
-              gt("Compact")
+              gt`Compact`
             )}
           </MenuItem>
           <MenuItem onClick={() => void toggleSnooze()}>
-            {snoozed ? gt("Wake now") : gt("Snooze until reset")}
+            {snoozed ? gt`Wake now` : gt`Snooze until reset`}
           </MenuItem>
           <MenuItem onClick={() => void act("pause")}>
             <T>Pause until reset</T>

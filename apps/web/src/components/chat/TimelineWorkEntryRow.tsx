@@ -494,12 +494,12 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             </Button>
           </div>
         ) : null}
-        {failureItem.runId !== null && isClaudeThinkingPrefixMismatch(failureItem.failure) ? (
+        {item.runId !== null && isClaudeThinkingPrefixMismatch(item.failure) ? (
           <DroppedThinkingRetryAction
             environmentId={ctx.activeThreadEnvironmentId}
-            threadId={failureItem.threadId}
-            runId={failureItem.runId}
-            nodeId={failureItem.nodeId}
+            threadId={item.threadId}
+            runId={item.runId}
+            nodeId={item.nodeId}
           />
         ) : null}
       </WorkLogRow>

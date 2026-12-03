@@ -204,13 +204,10 @@ function ThreadAccountPickerChip(
     next !== undefined &&
     next.routerAlias !== chosen.routerAlias;
   const driver = state.accounts[0]?.driver;
-  const provider = PROVIDER_NAMES[driver ?? ""] ?? gt("Provider");
+  const provider = PROVIDER_NAMES[driver ?? ""] ?? gt`Provider`;
   const triggerLabel = [
-    gt("{provider} account: {account}", {
-      provider,
-      account: chosen ? accountLabel(chosen) : gt("Automatic"),
-    }),
-    next ? gt("Next request: {account}", { account: accountLabel(next) }) : undefined,
+    gt`${{ provider }} account: ${{ account: chosen ? accountLabel(chosen) : gt`Automatic` }}`,
+    next ? gt`Next request: ${{ account: accountLabel(next) }}` : undefined,
     compactionNote,
   ]
     .filter(Boolean)
@@ -231,17 +228,15 @@ function ThreadAccountPickerChip(
     props.contextTokens >= THREAD_ACCOUNT_MOVE_COMPACTION_MIN_TOKENS;
   const contextNote =
     props.contextTokens !== null && props.contextTokens > 0
-      ? gt("Switching re-sends the thread's {tokens} context as a cold cache write.", {
-          tokens: formatContextWindowTokens(props.contextTokens),
-        })
-      : gt("Switching re-sends the thread's context as a cold cache write.");
+      ? gt`Switching re-sends the thread's ${{ tokens: formatContextWindowTokens(props.contextTokens) }} context as a cold cache write.`
+      : gt`Switching re-sends the thread's context as a cold cache write.`;
 
   const fail = (title: string, result: Parameters<typeof squashAtomCommandFailure>[0]) => {
     const cause = squashAtomCommandFailure(result);
     toastManager.add({
       type: "error",
       title,
-      description: cause instanceof Error ? cause.message : gt("An error occurred."),
+      description: cause instanceof Error ? cause.message : gt`An error occurred.`,
     });
   };
 
@@ -284,18 +279,15 @@ function ThreadAccountPickerChip(
         setPendingMove(target);
         return;
       }
-      fail(gt("Could not switch accounts"), result);
+      fail(gt`Could not switch accounts`, result);
     } else {
       accountSendGuard.noteOwnChange(threadKey);
       const target = byAlias(account);
       if (result.value === "pending" && target) {
         toastManager.add({
           type: "info",
-          title: gt("Compacting first"),
-          description: gt(
-            "The thread switches to {account} on its next turn after the compaction. If the compaction is skipped, it stays on its account.",
-            { account: accountLabel(target) },
-          ),
+          title: gt`Compacting first`,
+          description: gt`The thread switches to ${{ account: accountLabel(target) }} on its next turn after the compaction. If the compaction is skipped, it stays on its account.`,
         });
       }
     }
@@ -322,7 +314,7 @@ function ThreadAccountPickerChip(
       input: { instanceId: state.instanceId, account },
     });
     setBusy(false);
-    if (result._tag === "Failure") fail(gt("Could not change the account for new threads"), result);
+    if (result._tag === "Failure") fail(gt`Could not change the account for new threads`, result);
     // A steer moves where Automatic sends the next request; that is the user's own change.
     else accountSendGuard.noteOwnChange(threadKey);
     props.refresh();
@@ -375,9 +367,9 @@ function ThreadAccountPickerChip(
                 accountShortLabel(chosen, state.accounts)
               )
             ) : next ? (
-              gt("Auto · {account}", { account: accountShortLabel(next, state.accounts) })
+              gt`Auto · ${{ account: accountShortLabel(next, state.accounts) }}`
             ) : (
-              gt("Auto")
+              gt`Auto`
             )}
           </span>
           <ChevronDownIcon data-composer-control-chevron aria-hidden />
@@ -391,7 +383,7 @@ function ThreadAccountPickerChip(
         >
           <div className="flex flex-col gap-1">
             <div className="flex items-center justify-between px-1 text-xs text-muted-foreground">
-              <span>{gt("{provider} account", { provider })}</span>
+              <span>{gt`${{ provider }} account`}</span>
               <span>
                 <T>this thread</T>
               </span>
@@ -399,13 +391,11 @@ function ThreadAccountPickerChip(
             <AccountOption
               selected={chosen === undefined}
               disabled={busy || (!isDraft && !permitted)}
-              title={gt("Automatic")}
+              title={gt`Automatic`}
               detail={
                 next
-                  ? gt("Router picks · would use {account} next", {
-                      account: accountShortLabel(next, state.accounts),
-                    })
-                  : gt("Router picks")
+                  ? gt`Router picks · would use ${{ account: accountShortLabel(next, state.accounts) }} next`
+                  : gt`Router picks`
               }
               onSelect={() => pick(null)}
             />
@@ -431,8 +421,8 @@ function ThreadAccountPickerChip(
                     </span>
                     <span className="text-xs text-muted-foreground">
                       {waits
-                        ? gt("On: waits for this account to reset.")
-                        : gt("Off: falls back to another account.")}
+                        ? gt`On: waits for this account to reset.`
+                        : gt`Off: falls back to another account.`}
                     </span>
                   </span>
                   <Switch
@@ -448,14 +438,8 @@ function ThreadAccountPickerChip(
               {fallbackNote ? (
                 <p className="text-xs text-warning-foreground">
                   {canWaitForAccount
-                    ? gt(
-                        "{chosen} cannot take the next request, so it goes to {next}. Turn on Wait when it runs out to wait instead.",
-                        fallbackNote,
-                      )
-                    : gt(
-                        "{chosen} cannot take the next request, so it goes to {next}.",
-                        fallbackNote,
-                      )}
+                    ? gt`${{ chosen: fallbackNote.chosen }} cannot take the next request, so it goes to ${{ next: fallbackNote.next }}. Turn on Wait when it runs out to wait instead.`
+                    : gt`${{ chosen: fallbackNote.chosen }} cannot take the next request, so it goes to ${{ next: fallbackNote.next }}.`}
                 </p>
               ) : null}
               {compactionNote ? (
@@ -469,7 +453,7 @@ function ThreadAccountPickerChip(
                   disabled={busy || !permitted}
                   onClick={() => void steer(chosen.routerAlias ?? null)}
                 >
-                  {gt("Use for new {provider} threads too", { provider })}
+                  {gt`Use for new ${{ provider }} threads too`}
                 </Button>
               ) : steered ? (
                 <Button
@@ -478,10 +462,7 @@ function ThreadAccountPickerChip(
                   disabled={busy || !permitted}
                   onClick={() => void steer(null)}
                 >
-                  {gt("Stop sending new {provider} threads to {account}", {
-                    provider,
-                    account: accountShortLabel(steered, state.accounts),
-                  })}
+                  {gt`Stop sending new ${{ provider }} threads to ${{ account: accountShortLabel(steered, state.accounts) }}`}
                 </Button>
               ) : null}
             </div>
@@ -497,20 +478,13 @@ function ThreadAccountPickerChip(
         <AlertDialogPopup>
           <AlertDialogHeader>
             <AlertDialogTitle>
-              {gt("Switch this thread to {account}?", {
-                account: pendingMove ? accountLabel(pendingMove) : gt("another account"),
-              })}
+              {gt`Switch this thread to ${{ account: pendingMove ? accountLabel(pendingMove) : gt`another account` }}?`}
             </AlertDialogTitle>
             <AlertDialogDescription>
-              {gt(
-                "Earlier thinking will be dropped. It is tied to {account} and the new account cannot read it. Messages, tool results and files stay.",
-                {
-                  account: owner ? accountLabel(owner) : gt("the current account"),
-                },
-              )}{" "}
+              {gt`Earlier thinking will be dropped. It is tied to ${{ account: owner ? accountLabel(owner) : gt`the current account` }} and the new account cannot read it. Messages, tool results and files stay.`}{" "}
               {contextNote}
               {offersCompaction
-                ? ` ${gt("Compacting first runs the compaction on the warm cache, so the new account writes only the summary.")}`
+                ? ` ${gt`Compacting first runs the compaction on the warm cache, so the new account writes only the summary.`}`
                 : null}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -570,12 +544,12 @@ function describeAccount(
   if (exhausted?.resetsAt) {
     const limit =
       exhausted.kind === "other" ? exhausted.label : resolve(WINDOW_LIMIT_LABELS[exhausted.kind]);
-    parts.push(resolve(msg("{limit} · back {time}", { limit, time: at(exhausted.resetsAt) })));
+    parts.push(resolve(msg`${{ limit }} · back ${{ time: at(exhausted.resetsAt) }}`));
   } else if (session?.resetsAt) {
-    parts.push(resolve(msg("5-hour limit resets {time}", { time: at(session.resetsAt) })));
+    parts.push(resolve(msg`5-hour limit resets ${{ time: at(session.resetsAt) }}`));
   }
   if (account.subscriptionEndsAt) {
-    parts.push(resolve(msg("Plan ends {date}", { date: at(account.subscriptionEndsAt) })));
+    parts.push(resolve(msg`Plan ends ${{ date: at(account.subscriptionEndsAt) }}`));
   }
   return parts.join(" · ");
 }
@@ -612,12 +586,12 @@ function AccountOption(props: {
           <span className="truncate">{props.title}</span>
           {props.inUse ? (
             <Badge size="sm" variant="info">
-              {gt("in use")}
+              {gt`in use`}
             </Badge>
           ) : null}
           {props.forNewThreads ? (
             <Badge size="sm" variant="secondary">
-              {gt("new threads")}
+              {gt`new threads`}
             </Badge>
           ) : null}
         </span>
@@ -627,9 +601,9 @@ function AccountOption(props: {
       </span>
       {props.windows ? (
         <span className="flex shrink-0 flex-col gap-1 pt-1">
-          <UsageBar label={gt("5h")} window={props.windows.session} />
+          <UsageBar label={gt`5h`} window={props.windows.session} />
           <UsageBar
-            label={gt("wk", { $context: "short weekly quota label" })}
+            label={gt({ context: "short weekly quota label" })`wk`}
             window={props.windows.weekly}
           />
         </span>
@@ -649,8 +623,8 @@ function UsageBar(props: {
       className="flex items-center justify-end gap-1 text-3xs text-muted-foreground tabular-nums"
       aria-label={
         left === null
-          ? gt("{label}: unknown", { label: props.label })
-          : gt("{label}: {left}% left", { label: props.label, left: Math.round(left) })
+          ? gt`${{ label: props.label }}: unknown`
+          : gt`${{ label: props.label }}: ${{ left: Math.round(left) }}% left`
       }
     >
       <span className="min-w-4 whitespace-nowrap">{props.label}</span>

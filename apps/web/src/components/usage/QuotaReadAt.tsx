@@ -11,10 +11,7 @@ export function QuotaReadAt({ readAt, now }: { readonly readAt: string; readonly
   if (!Number.isFinite(Date.parse(readAt))) return null;
   return (
     <span className="block text-xs text-muted-foreground">
-      {gt("Read {age} · {time}", {
-        age: formatRelativeTimeLabel(readAt, now, m),
-        time: formatDateTimeTimestamp(readAt, timestampFormat),
-      })}
+      {gt`Read ${{ age: formatRelativeTimeLabel(readAt, now, m) }} · ${{ time: formatDateTimeTimestamp(readAt, timestampFormat) }}`}
     </span>
   );
 }

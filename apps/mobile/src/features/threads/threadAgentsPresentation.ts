@@ -129,7 +129,7 @@ export function resolveSubagentRowPresentation(
     title: rowTitle(subagent, resolve),
     detail: subagentDetailPreview(subagent),
     statusLabel: held
-      ? resolve(msg("Stalling", { $context: "agent status" }))
+      ? resolve(msg({ context: "agent status" })`Stalling`)
       : rowStatusLabel(subagent.status, resolve),
     tone: held ? "stalled" : rowTone(subagent.status),
     live,

@@ -57,10 +57,10 @@ export const make = Effect.gen(function* () {
   const updateTrayMenu = () =>
     tray?.setContextMenu(
       Electron.Menu.buildFromTemplate([
-        { label: m(msg("Open {app}"), { app: environment.displayName }), click: showMainWindow },
+        { label: m(msg`Open ${{ app: environment.displayName }}`), click: showMainWindow },
         { type: "separator" },
         {
-          label: m(msg("Quit {appName}"), { appName: environment.displayName }),
+          label: m(msg`Quit ${{ appName: environment.displayName }}`),
           click: () => void runPromise(electronApp.quit),
         },
       ]),

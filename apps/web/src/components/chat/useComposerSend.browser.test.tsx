@@ -225,6 +225,7 @@ function setup(
     isLocalDraftThread: false,
     sideChatDisabledReason: null,
     isGitRepo: false,
+    knownIsGitRepo: false,
     phase: "ready",
     runtimeMode: "full-access",
     sendEnvMode: "local",

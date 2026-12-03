@@ -76,7 +76,7 @@ export function DroppedThinkingRetryAction(props: {
   return (
     <View className="ml-7 mt-2 gap-1">
       <Button
-        label={gt("Retry with dropped thinking")}
+        label={gt`Retry with dropped thinking`}
         tone="secondary"
         disabled={!canOperate || busy}
         loading={busy}
