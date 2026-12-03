@@ -32,6 +32,7 @@ export interface TurnItemPositionStoreV2Shape {
     readonly placement?: "append" | "run_start";
     // Keep an existing position even when it lies outside the run's range.
     readonly keepExisting?: boolean;
+    readonly moveToEnd?: boolean;
   }) => Effect.Effect<number, TurnItemPositionStoreError>;
   readonly reserveBoundary: (input: {
     readonly threadId: ThreadId;
@@ -45,6 +46,7 @@ export interface TurnItemPositionStoreV2Shape {
   readonly normalize: (
     item: OrchestrationV2TurnItem,
     runOrdinal?: number,
+    moveToEnd?: boolean,
   ) => Effect.Effect<OrchestrationV2TurnItem, TurnItemPositionStoreError>;
 }
 
@@ -68,9 +70,7 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
           runOrdinal: suppliedRunOrdinal,
           placement = "append",
           keepExisting = false,
-          replaceExisting = false,
-        }: Parameters<TurnItemPositionStoreV2Shape["allocate"]>[0] & {
-          readonly replaceExisting?: boolean;
+          moveToEnd = false,
         }) {
           const existing = yield* sql<{ readonly ordinal: number }>`
           SELECT ordinal
@@ -90,27 +90,30 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
           const runOrdinal = suppliedRunOrdinal ?? runRows[0]?.ordinal ?? null;
           const lowerBound = runOrdinal === null ? 0 : runOrdinal * 1_000_000;
           const upperBound = runOrdinal === null ? 999_999 : lowerBound + 999_999;
-          if (existing[0] !== undefined) {
+          const current = existing[0]?.ordinal;
+          if (current !== undefined) {
             if (
-              keepExisting ||
-              runOrdinal === null ||
-              (!replaceExisting &&
-                existing[0].ordinal >= lowerBound &&
-                existing[0].ordinal <= upperBound)
+              !moveToEnd &&
+              (keepExisting ||
+                runOrdinal === null ||
+                (current >= lowerBound && current <= upperBound))
             ) {
-              return existing[0].ordinal;
+              return current;
             }
             yield* sql`
           UPDATE orchestration_v2_turn_item_positions
           SET ordinal = (
-            SELECT COALESCE(MAX(ordinal), ${lowerBound}) + 1
+            SELECT CASE
+              WHEN MAX(ordinal) = ${current} THEN ${current}
+              ELSE COALESCE(MAX(ordinal), ${lowerBound}) + 1
+            END
             FROM orchestration_v2_turn_item_positions
             WHERE thread_id = ${threadId}
               AND ordinal >= ${lowerBound}
               AND ordinal <= ${upperBound}
           )
           WHERE thread_id = ${threadId} AND turn_item_id = ${turnItemId}
-            AND (${replaceExisting ? 1 : 0} = 1 OR ordinal < ${lowerBound} OR ordinal > ${upperBound})
+            AND (${moveToEnd ? 1 : 0} = 1 OR ordinal < ${lowerBound} OR ordinal > ${upperBound})
         `;
           } else {
             yield* sql`
@@ -177,7 +180,7 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
           if (reserved.length > 0) return;
           // The invisible token distinguishes a retry in the same run from a duplicate receipt.
           yield* allocate({ ...input, turnItemId: tokenId });
-          yield* allocate({ ...input, replaceExisting: true });
+          yield* allocate({ ...input, moveToEnd: true });
         },
         (effect, { threadId, turnItemId }) =>
           effect.pipe(
@@ -190,13 +193,14 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
           ),
       ),
       // Per-event normalization shares the enclosing orchestration span.
-      normalize: Effect.fnUntraced(function* (item, runOrdinal) {
+      normalize: Effect.fnUntraced(function* (item, runOrdinal, moveToEnd = false) {
         return yield* allocate({
           threadId: item.threadId,
           turnItemId: item.id,
           runId: item.runId,
           // Queued steers keep their submission order until their run starts (see Orchestrator).
           keepExisting: item.status === "pending",
+          moveToEnd,
           ...(runOrdinal === undefined ? {} : { runOrdinal }),
         }).pipe(Effect.map((ordinal) => (item.ordinal === ordinal ? item : { ...item, ordinal })));
       }),

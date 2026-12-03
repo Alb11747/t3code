@@ -532,12 +532,14 @@ export const layerWithOutbox = Layer.effect(
     const scriptStore = TaskScripts.makeScriptStore(sql);
     // A folder that is not a Git repository, Scratch included, cannot hold a worktree.
     // Checked at fire time too: rows saved before this fallback, or whose folder has
-    // since stopped being a repository, still carry a worktree strategy.
+    // since stopped being a repository, still carry a worktree strategy. Selected tracked
+    // repositories get worktrees whether or not the project folder is a repository.
     const resolveWorkspaceStrategy = Effect.fn("ScheduledTaskService.resolveWorkspaceStrategy")(
       function* (projectId: ProjectId, strategy: ScheduledTask["workspaceStrategy"]) {
         return strategy.type === "worktree" &&
           ((yield* managedFolders.isScratchProject(projectId)) ||
-            (yield* threadLaunch.isNonGitProject(projectId)))
+            ((strategy.repositories ?? []).length === 0 &&
+              (yield* threadLaunch.isNonGitProject(projectId))))
           ? ({ type: "root" } as const)
           : strategy;
       },
@@ -999,6 +1001,7 @@ export const layerWithOutbox = Layer.effect(
             runId = receiving;
             continue;
           }
+          if (!awaitsOutcome && run.status === "cancelled" && receiving !== run.id) return null;
           let steerError: string | undefined;
           if (steer !== undefined) {
             const settled = Option.getOrUndefined(yield* outbox.latestSteer(threadId, messageId));
@@ -1091,6 +1094,13 @@ export const layerWithOutbox = Layer.effect(
             if (updated.length === 0 || error !== "") return updated.length > 0;
           }
           if (error === "") {
+            const cleared = yield* sql`
+              UPDATE scheduled_tasks
+              SET last_run_status = 'succeeded', last_run_error = NULL
+              WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
+                AND last_run_status = 'failed' AND last_run_error = ${HELD_OCCURRENCE_ERROR}
+              RETURNING task_id
+            `;
             const removed = yield* sql`
               DELETE FROM scheduled_tasks
               WHERE task_id = ${taskId} AND last_run_at = ${startedAtIso}
@@ -1099,7 +1109,7 @@ export const layerWithOutbox = Layer.effect(
                 AND julianday(last_run_at) >= julianday(json_extract(schedule_json, '$.runAt'))
               RETURNING task_id
             `;
-            return awaitsOutcome || removed.length > 0;
+            return awaitsOutcome || cleared.length > 0 || removed.length > 0;
           }
           const updated = yield* sql`
             UPDATE scheduled_tasks

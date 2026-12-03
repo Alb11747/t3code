@@ -253,6 +253,7 @@ export function subagentStopNotice(
     | Extract<OrchestrationV2TurnItem, { type: "system_notice" | "run_interrupt_result" }>
     | undefined;
   for (const item of projection.turnItems) {
+    if (item.status === "cancelled") continue;
     if (item.type !== "system_notice" && item.type !== "run_interrupt_result") continue;
     if (item.id === restartNoticeId) return item;
     if (providerNotice === undefined && ids.includes(item.id)) providerNotice = item;

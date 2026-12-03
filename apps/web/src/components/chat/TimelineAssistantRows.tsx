@@ -42,7 +42,9 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   );
   const text = liveText ?? row.message.text;
   const messageText =
-    text || (row.message.streaming || row.suppressEmptyResponse ? "" : gt("(empty response)"));
+    !row.message.streaming && !row.suppressEmptyResponse && text.trim().length === 0
+      ? gt`(empty response)`
+      : text;
 
   return (
     <>
@@ -153,7 +155,7 @@ export function TurnForkButton({
         projectedItem,
         capabilities: support.providerSession?.capabilities,
       });
-  const label = isCompaction ? gt("Fork after this turn") : gt("Fork from this response");
+  const label = isCompaction ? gt`Fork after this turn` : gt`Fork from this response`;
 
   const onForkFromRun = ctx.onForkFromRun;
   if (!canFork || onForkFromRun === undefined || projectedItem.item.runId === null) return null;
@@ -181,7 +183,7 @@ export function TurnForkButton({
       label={label}
     >
       <GitForkIcon aria-hidden="true" className="size-3" />
-      {isCompaction ? (busy ? gt("Forking…") : gt("Fork")) : null}
+      {isCompaction ? (busy ? gt`Forking…` : gt`Fork`) : null}
     </SharedTooltipTrigger>
   );
 }
@@ -301,7 +303,7 @@ function AssistantReplyButton({ message, itemId }: { message: ChatMessage; itemI
           size="xs"
           variant="ghost-muted"
           onClick={reply}
-          aria-label={gt("Reply to this response")}
+          aria-label={gt`Reply to this response`}
         />
       }
       label={
@@ -361,6 +363,13 @@ export function ProposedPlanTimelineRow({
         cwd={ctx.markdownCwd}
         workspaceRoot={ctx.workspaceRoot}
         findActive={ctx.findActive}
+        citationSource={{
+          messageId: MessageId.make(row.id),
+          ...(ctx.threadRef ? { threadRef: ctx.threadRef } : {}),
+          itemKey: row.id,
+          request: ctx.citationRequest,
+          listRef: ctx.listRef,
+        }}
       />
     </div>
   );

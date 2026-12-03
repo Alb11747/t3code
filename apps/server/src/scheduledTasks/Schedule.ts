@@ -10,6 +10,10 @@ export function parseTimeOfDay(value: string): { hour: number; minute: number } 
   return { hour: Number(match[1]), minute: Number(match[2]) };
 }
 
+function effectiveIntervalMs(everyMs: number): number {
+  return Math.max(everyMs, MIN_SCHEDULED_TASK_INTERVAL_MS);
+}
+
 export function nextScheduledRunAt(
   schedule: ScheduledTaskSchedule,
   from: DateTime.DateTime,
@@ -24,7 +28,7 @@ export function nextScheduledRunAt(
   }
   if (schedule.type === "interval") {
     // Intervals advance elapsed time, including across daylight-saving changes.
-    return DateTime.addDuration(from, Math.max(schedule.everyMs, MIN_SCHEDULED_TASK_INTERVAL_MS));
+    return DateTime.addDuration(from, effectiveIntervalMs(schedule.everyMs));
   }
 
   const time = parseTimeOfDay(schedule.timeOfDay);
@@ -33,12 +37,11 @@ export function nextScheduledRunAt(
     schedule.weekdays && schedule.weekdays.length > 0 ? new Set(schedule.weekdays) : null;
   const zonedFrom = schedule.timeZone ? DateTime.setZoneNamedUnsafe(from, schedule.timeZone) : from;
   for (let offset = 0; offset <= 7; offset += 1) {
-    const candidate = DateTime.setParts(DateTime.add(zonedFrom, { days: offset }), {
-      hour: time.hour,
-      minute: time.minute,
-      second: 0,
-      millisecond: 0,
-    });
+    // Resolve the wall time afresh: keeping the offset of `from` would pick the
+    // repeated fall-back hour once `from` is in it, scheduling the slot twice.
+    const candidate = DateTime.mutate(DateTime.add(zonedFrom, { days: offset }), (date) =>
+      date.setUTCHours(time.hour, time.minute, 0, 0),
+    );
     if (DateTime.toEpochMillis(candidate) <= DateTime.toEpochMillis(from)) continue;
     if (weekdays !== null && !weekdays.has(DateTime.toParts(candidate).weekDay)) continue;
     return candidate;
@@ -54,7 +57,9 @@ function weekdayKey(weekdays: ReadonlyArray<number> | undefined): string {
 
 export function isSameSchedule(a: ScheduledTaskSchedule, b: ScheduledTaskSchedule): boolean {
   if (a.type === "interval") {
-    return b.type === "interval" && a.everyMs === b.everyMs;
+    return (
+      b.type === "interval" && effectiveIntervalMs(a.everyMs) === effectiveIntervalMs(b.everyMs)
+    );
   }
   if (a.type === "webhook") return b.type === "webhook";
   if (a.type === "once") return b.type === "once" && Date.parse(a.runAt) === Date.parse(b.runAt);

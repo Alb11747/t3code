@@ -300,7 +300,8 @@ export function derivePendingBackgroundWork(input: {
   if (hasActiveRun) {
     return [];
   }
-  if (input.latestRun == null) {
+  // A rewind leaves the thread's watches in place.
+  if (input.latestRun == null || input.latestRun.status === "rolled_back") {
     return [...pullRequestWatchTasks(input.pullRequests), ...issueWatchTasks(input.issueWatches)];
   }
   if (!isLatestRunSettledForBackgroundWait(input.latestRun)) {
