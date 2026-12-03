@@ -128,6 +128,27 @@ function prepareTurn(input: {
   );
 }
 
+describe("latestTokenUsage", () => {
+  it("reads past a later turn that reported no usage, such as a stopped held request", () => {
+    const warm = {
+      updatedAt: "2026-12-03T10:00:00.000Z",
+      promptCacheExpiresAt: "2026-12-03T11:00:00.000Z",
+    };
+    const turns = [
+      {
+        providerThreadId: "conversation",
+        tokenUsage: { ...warm, updatedAt: "2026-12-03T09:00:00.000Z" },
+      },
+      { providerThreadId: "conversation", tokenUsage: warm },
+      { providerThreadId: "other", tokenUsage: { ...warm, updatedAt: "2026-12-03T10:30:00.000Z" } },
+      // Created when the held request was sent; the router never answered it.
+      { providerThreadId: "conversation" },
+    ];
+    expect(ThreadAccountRouting.latestTokenUsage(turns, "conversation")).toBe(warm);
+    expect(ThreadAccountRouting.latestTokenUsage(turns, "missing")).toBeUndefined();
+  });
+});
+
 describe("ThreadAccountRouting.prepareTurn", () => {
   it.effect.each([
     {

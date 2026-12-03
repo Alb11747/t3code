@@ -19742,6 +19742,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* dispatchSubagentStop(command, events, effects);
         break;
       case "run.interrupt":
+        if (command.onlyIfNextMessageId !== undefined) {
+          const queue = yield* loadProjectionForCommand(command, ["runs", "messages"], {
+            messageRoles: ["user"],
+          });
+          if (nextQueuedRun(queue)?.userMessageId !== command.onlyIfNextMessageId) {
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: "Another queued message would start before the expected one.",
+            });
+          }
+        }
         if (pendingRestartStop !== undefined) {
           yield* markStoppedRun({
             ...pendingRestartStop,

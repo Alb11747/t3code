@@ -13242,5 +13242,14 @@
         "stopped": "Starten einer eingereihten Nachricht gestoppt"
       }
     ]
-  ]
+  ],
+  "c31f7c5a6a4c51a6": "Kontowechsel fehlgeschlagen",
+  "a3aba6d212ec05cc": "Zuerst wird komprimiert",
+  "cffe84a9d67fb1a3": [
+    "Der Thread wechselt im nächsten Durchgang nach der Komprimierung zu ",
+    ["account"],
+    ". Wird die Komprimierung übersprungen, bleibt er beim aktuellen Konto."
+  ],
+  "f946d79221443f62": "Komprimieren und wechseln…",
+  "193fb33fdadbd4d2": "Komprimiert auf dem warmen Konto, sodass das neue nur die Zusammenfassung schreibt."
 }

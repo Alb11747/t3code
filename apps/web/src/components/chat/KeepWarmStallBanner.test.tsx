@@ -10,6 +10,8 @@ function bannerItem(hold: ClaudeKeepWarmHold) {
     hold,
     snoozedUntil: null,
     timestampFormat: "24-hour",
+    contextTokens: null,
+    heldCompaction: false,
   });
 }
 

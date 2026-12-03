@@ -11,6 +11,7 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  heldRunIsCompaction,
   keepWarmHoldActions,
   keepWarmHoldCopy,
   pacedWaitAccount,
@@ -217,6 +218,60 @@ describe("keepWarmHoldActions", () => {
     const loading = { hold: { ...pinHold, resetUnknown: true }, model: null, now: NOW };
     expect(keepWarmHoldActions({ ...loading, accounts: undefined }).stopTurn).toBe(false);
     expect(actionsFor({ ...pinHold, resetUnknown: true }, null).stopTurn).toBe(true);
+  });
+
+  it("offers compact and switch for a large warm stall, to every other account", () => {
+    const warm = { account: HELD, resetAt: pinHold.resetAt, releaseAt: pinHold.releaseAt };
+    const hub = { ...accountState(100), compactsHeld: true };
+    const offered = (
+      hold: Parameters<typeof keepWarmHoldActions>[0]["hold"],
+      accounts: Parameters<typeof keepWarmHoldActions>[0]["accounts"],
+      contextTokens: number | null,
+    ) =>
+      keepWarmHoldActions({
+        hold,
+        accounts,
+        model: "claude-opus-5-5",
+        now: NOW,
+        contextTokens,
+      }).compactAndSwitch.map((entry) => entry.email);
+    // Every other account, as the picker lists them; never the held one.
+    expect(offered(warm, hub, 150_000)).toEqual(["spare@example.com"]);
+    expect(offered(warm, hub, 40_000)).toEqual([]);
+    expect(offered(warm, hub, null)).toEqual([]);
+    // An older host would switch a held turn at once.
+    expect(offered(warm, accountState(100), 150_000)).toEqual([]);
+    // A pin, reserve or cap hold's compaction would wait too.
+    expect(offered(pinHold, hub, 150_000)).toEqual([]);
+    expect(offered({ ...warm, protectedReserve: true }, hub, 150_000)).toEqual([]);
+    expect(offered({ ...warm, reason: "short_cap" }, hub, 150_000)).toEqual([]);
+    // A held compaction, such as an earlier move's, is never stopped for another.
+    expect(
+      keepWarmHoldActions({
+        hold: warm,
+        accounts: hub,
+        model: "claude-opus-5-5",
+        now: NOW,
+        contextTokens: 150_000,
+        heldCompaction: true,
+      }).compactAndSwitch,
+    ).toEqual([]);
+  });
+
+  it("tells a held compaction from a held turn", () => {
+    const projection = {
+      runs: [
+        { id: RunId.make("run-compact"), userMessageId: "message-compact" },
+        { id: RunId.make("run-work"), userMessageId: "message-work" },
+      ],
+      messages: [
+        { id: "message-compact", role: "user", text: "/compact", attachments: [] },
+        { id: "message-work", role: "user", text: "Fix the parser", attachments: [] },
+      ],
+    };
+    expect(heldRunIsCompaction(projection, RunId.make("run-compact"))).toBe(true);
+    expect(heldRunIsCompaction(projection, RunId.make("run-work"))).toBe(false);
+    expect(heldRunIsCompaction(projection, null)).toBe(false);
   });
 });
 

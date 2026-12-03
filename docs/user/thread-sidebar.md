@@ -147,6 +147,11 @@ conversation's prompt cache survives until the 5-hour limit resets. **Run now**
 sends the held request now, for 30 minutes or until the reset (older quota
 routers offer **Run until reset**). **Compact** stops the turn, compacts, and
 continues, so the smaller conversation can move to an account with quota.
+For a long conversation, **Compact and switch** picks that account: it compacts
+on the warm account, then continues on the one you chose, which writes only the
+summary. **Switch account** instead sends the whole conversation to the new
+account. If the thread can no longer compact first, for example because its
+cache has gone cold, it stays put and tells you to switch instead.
 **Snooze until reset** hides the thread while the stall continues. **Pause until
 reset** stops the turn as a usage limit and continues it at the reset, even when
 **Resume after usage limits** is off.

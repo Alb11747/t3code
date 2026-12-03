@@ -3,6 +3,7 @@ import {
   agentsCanRedeemResetCreditsOf,
   CommandId,
   IDLE_COMPACTION_TEXT,
+  isCompactionCommandMessage,
   THREAD_ACCOUNT_MOVE_COMPACTION_MIN_TOKENS,
   MessageId,
   type PacedWindow,
@@ -55,6 +56,11 @@ import * as Stream from "effect/Stream";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import {
+  isAutomaticCompletionRun,
+  queuedRunsInDeliveryOrder,
+  queuedSteeringRunIds,
+} from "../orchestration-v2/QueuedRunOrder.ts";
 import { isTerminalRunStatus } from "../orchestration-v2/ThreadManagementService.ts";
 import * as ClaudeKeepWarm from "../provider/ClaudeKeepWarm.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
@@ -569,6 +575,7 @@ export const make = Effect.gen(function* () {
       steer: alias(routerSteer),
       owner: alias(pick?.owner),
       compactFirst: true,
+      compactsHeld: true,
     } as ThreadAccountState;
   });
 
@@ -697,6 +704,123 @@ export const make = Effect.gen(function* () {
       );
   });
 
+  // Stops a warm stall's held request only while the move's compaction is next in the queue, so
+  // nothing queued meanwhile reaches the held account first; then continues after the compaction.
+  // False when the queue changed and the request was left held.
+  const stopHeldForCompaction = Effect.fn("ThreadAccounts.stopHeldForCompaction")(function* (
+    threadId: ThreadId,
+    runId: RunId,
+    compactionMessageId: MessageId,
+  ) {
+    const continueId = `thread-account-continue:${runId}`;
+    const stopped = yield* orchestrator
+      .dispatch({
+        type: "run.interrupt",
+        commandId: CommandId.make(`${continueId}:stop`),
+        threadId,
+        runId,
+        preserveDelegatedTasks: true,
+        onlyIfNextMessageId: compactionMessageId,
+        reason: "Stopped to compact before moving to the chosen account.",
+      })
+      .pipe(
+        Effect.as(true),
+        // The router may have returned the held request on its own meanwhile.
+        Effect.catch(() =>
+          orchestrator.getThreadRecords(threadId, ["runs"]).pipe(
+            Effect.map(({ runs }) =>
+              runs.some((run) => run.id === runId && isTerminalRunStatus(run.status)),
+            ),
+            Effect.orElseSucceed(() => false),
+          ),
+        ),
+      );
+    if (!stopped) return false;
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(continueId),
+      messageId: MessageId.make(continueId),
+      threadId,
+      afterCompactionMessageId: compactionMessageId,
+      text: "Continue where you left off.",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "user",
+      creationSource: "server",
+    });
+    return true;
+  });
+
+  // Withdraws a move, and its own queued compaction, after its held request could not be stopped.
+  const withdrawMove = Effect.fn("ThreadAccounts.withdrawMove")(function* (
+    threadId: ThreadId,
+    compactionMessageId: MessageId,
+    ownCompaction: boolean,
+  ) {
+    yield* accountRouting.cancelMove(threadId, compactionMessageId);
+    if (!ownCompaction) return;
+    const { runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
+    const run = runs.find(
+      (candidate) =>
+        candidate.userMessageId === compactionMessageId && candidate.status === "queued",
+    );
+    if (run === undefined) return;
+    yield* orchestrator.dispatch({
+      type: "queued-run.cancel",
+      commandId: CommandId.make(`${compactionMessageId}:withdraw`),
+      threadId,
+      runId: run.id,
+    });
+  });
+
+  // Messages queued while the request was held would run first on the held account and stall
+  // again, so the move's compaction leads the queue. Automatic completion deliveries stay ahead:
+  // the orchestrator keeps them first.
+  const leadQueue = Effect.fn("ThreadAccounts.leadQueue")(function* (
+    threadId: ThreadId,
+    messageId: MessageId,
+  ) {
+    const projection = yield* orchestrator.getThreadRecords(threadId, ["runs", "messages"]);
+    const queued = queuedRunsInDeliveryOrder(projection).filter(
+      (run) => !isAutomaticCompletionRun(projection, run),
+    );
+    const compaction = queued.find((run) => run.userMessageId === messageId);
+    const first = queued[0];
+    if (compaction === undefined || first === undefined || first.id === compaction.id) return;
+    yield* orchestrator.dispatch({
+      type: "queued-run.reorder",
+      commandId: CommandId.make(`${messageId}:lead`),
+      threadId,
+      runId: compaction.id,
+      beforeRunId: first.id,
+    });
+  });
+
+  // Steers, automatic completion deliveries and offered messages run before any reordered
+  // message; with one queued, stopping the held request would only stall that one instead. A held
+  // compaction (such as an earlier move's) is not stopped for another one.
+  const queueYieldsToCompaction = Effect.fn("ThreadAccounts.queueYieldsToCompaction")(function* (
+    threadId: ThreadId,
+    heldRunId: RunId,
+  ) {
+    const projection = yield* orchestrator
+      .getThreadRecords(threadId, ["runs", "messages"])
+      .pipe(Effect.option);
+    if (Option.isNone(projection)) return false;
+    const heldRun = projection.value.runs.find((run) => run.id === heldRunId);
+    const heldMessage = projection.value.messages.find(
+      (message) => message.id === heldRun?.userMessageId,
+    );
+    if (heldMessage !== undefined && isCompactionCommandMessage(heldMessage)) return false;
+    const steering = queuedSteeringRunIds(projection.value.runs);
+    return !queuedRunsInDeliveryOrder(projection.value).some(
+      (run) =>
+        steering.has(run.id) ||
+        run.boundaryOffer !== undefined ||
+        isAutomaticCompletionRun(projection.value, run),
+    );
+  });
+
   // Undefined when unreadable or when the router lists no pins at all.
   const matchingPins = (
     target: Target,
@@ -727,10 +851,7 @@ export const make = Effect.gen(function* () {
         turnItemTypes: ["compaction"],
       })
       .pipe(Effect.orElseSucceed(() => ({ providerTurns: [], turnItems: [] })));
-    const usage = providerTurns
-      .filter((turn) => turn.providerThreadId === providerThreadId)
-      .flatMap((turn) => (turn.tokenUsage === undefined ? [] : [turn.tokenUsage]))
-      .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))[0];
+    const usage = AccountRouting.latestTokenUsage(providerTurns, providerThreadId);
     if (usage === undefined || usage.usedTokens < THREAD_ACCOUNT_MOVE_COMPACTION_MIN_TOKENS)
       return false;
     // A compaction since that reading already shrank the context: another would only lose detail.
@@ -851,6 +972,9 @@ export const make = Effect.gen(function* () {
     const previousSourceId = storedSourceId === target?.source.id ? undefined : storedSourceId;
     const now = yield* DateTime.now;
     const commandId = accountMoveCommandId(input.threadId, DateTime.toEpochMillis(now));
+    if (input.requireCompaction === true && (input.account === null || !options?.compactFirst)) {
+      return yield* fail("Compacting before a move needs an account to move to.");
+    }
     if (input.account === null) {
       if (target === null && storedSourceId === undefined) return yield* fail(NOT_ROUTED);
       const sessions = yield* threadSessions(input.threadId, session);
@@ -884,6 +1008,9 @@ export const make = Effect.gen(function* () {
     // Changing only the account keeps the stored wait-when-out setting.
     const current = threadAccountChoiceFor(storedChoice, target.instanceId);
     const sameAccount = current !== null && rename(current.account) === account;
+    if (input.requireCompaction === true && sameAccount) {
+      return yield* fail("The thread already uses that account.");
+    }
     const stall =
       canWait &&
       (input.stall ??
@@ -929,14 +1056,22 @@ export const make = Effect.gen(function* () {
     const leavesCache = cacheHolder !== null && rename(cacheHolder) !== account;
     // The move wakes the router hold. Capture its run before the pin round-trip.
     const held = leavesCache ? yield* keepWarm.find(input.threadId) : null;
-    // A held request needs its account now, so only a running or idle conversation waits.
+    // A warm stall's request stops and continues after the compaction, which the proxy sends
+    // unheld to the warm account. Other holds need their account now: a compaction would wait too.
+    const warmHeld =
+      held !== null &&
+      held.turn.hold.released !== true &&
+      held.turn.hold.kind !== "pin" &&
+      held.turn.hold.protectedReserve !== true &&
+      held.turn.hold.reason !== "short_cap";
+    const stopsHeld = warmHeld && (yield* queueYieldsToCompaction(input.threadId, held.turn.runId));
     if (
       leavesCache &&
       options?.compactFirst === true &&
       canWait &&
       session !== undefined &&
       providerThread !== undefined &&
-      (held === null || held.turn.hold.released === true) &&
+      (held === null || held.turn.hold.released === true || stopsHeld) &&
       // The router skips a warm-only compaction pinned away from the warm account. Turn starts renew
       // the stored pin and keep a router-only one, so either pinned elsewhere could never compact;
       // an unreadable router cannot vouch for it either.
@@ -966,7 +1101,14 @@ export const make = Effect.gen(function* () {
         account: (yield* describeChoice(choice)).name,
         waitWhenOut: stall,
         compaction: moveCompaction(input.threadId, compactionMessageId, providerThread.id, session),
-        apply: applyMove({ ...input, stall, dropThinking: true }),
+        // Only the pin: the strict request's guards were for this deferral, not the apply.
+        apply: applyMove({
+          threadId: input.threadId,
+          account: input.account,
+          stall,
+          dropThinking: true,
+          ...(input.stallResumesAt === undefined ? {} : { stallResumesAt: input.stallResumesAt }),
+        }),
       });
       if (!reuse) {
         // Its own turn after the current one. An agent's message, so it never joins another
@@ -990,7 +1132,31 @@ export const make = Effect.gen(function* () {
           );
         yield* accountRouting.markDispatched(input.threadId, compactionMessageId);
       }
+      if (stopsHeld) {
+        // A failed reorder leaves another message first, which the stop below then refuses.
+        yield* leadQueue(input.threadId, compactionMessageId).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not move the account move's compaction ahead of the queue.", {
+              threadId: input.threadId,
+              cause,
+            }),
+          ),
+        );
+        if (!(yield* stopHeldForCompaction(input.threadId, held.turn.runId, compactionMessageId))) {
+          // A reused compaction was queued by an earlier move, which this one replaced.
+          yield* withdrawMove(input.threadId, compactionMessageId, !reuse);
+          return yield* fail(
+            "Another message was queued ahead of the compaction, so the thread stays held. Try again, or switch accounts instead.",
+          );
+        }
+      }
       return "pending";
+    }
+    // An explicit compact and switch must not fall back to rewriting the whole context.
+    if (options?.compactFirst === true && input.requireCompaction === true) {
+      return yield* fail(
+        "This thread can't compact before the move now: its cache is no longer warm, its context is small, a message queued during the stall would run first, or its request is held by a pin, reserve or cap. Switch accounts instead.",
+      );
     }
     if (moved && input.dropThinking !== true) {
       return yield* new ThreadAccountError({

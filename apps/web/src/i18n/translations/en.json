@@ -22539,5 +22539,7 @@
         "stopped": "Stopped starting a queued message"
       }
     ]
-  ]
+  ],
+  "f7447032a1d49888": "Compact and switch",
+  "4eda5d9d5a7c8c19": "Compacts on the warm account, so the new one writes only the summary."
 }

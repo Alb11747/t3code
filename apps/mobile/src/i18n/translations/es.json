@@ -13205,5 +13205,14 @@
         "stopped": "Se detuvo el inicio de un mensaje en cola"
       }
     ]
-  ]
+  ],
+  "c31f7c5a6a4c51a6": "No se pudo cambiar de cuenta",
+  "a3aba6d212ec05cc": "Compactando primero",
+  "cffe84a9d67fb1a3": [
+    "El hilo cambia a ",
+    ["account"],
+    " en su siguiente turno tras la compactación. Si se omite la compactación, sigue en su cuenta actual."
+  ],
+  "f946d79221443f62": "Compactar y cambiar…",
+  "193fb33fdadbd4d2": "Compacta en la cuenta caliente, así que la nueva solo escribe el resumen."
 }

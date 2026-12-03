@@ -50,7 +50,11 @@ import {
 } from "./chat/UsageLimitRecoveryBanner";
 import { keepWarmStallBannerItem } from "./chat/KeepWarmStallBanner";
 import { pacedWaitBannerItem } from "./chat/PacedWaitBanner";
-import { activeKeepWarmHold, threadPacedWait } from "@t3tools/client-runtime/state/claudeKeepWarm";
+import {
+  activeKeepWarmHold,
+  heldRunIsCompaction,
+  threadPacedWait,
+} from "@t3tools/client-runtime/state/claudeKeepWarm";
 import {
   isThreadEnvironmentLocked,
   resolveDraftHeroState,
@@ -3041,6 +3045,10 @@ export default function ChatView(props: ChatViewProps) {
             hold: keepWarmHold,
             snoozedUntil: activeThreadShell.snoozedUntil,
             timestampFormat,
+            contextTokens: activeContextWindow?.usedTokens ?? null,
+            heldCompaction:
+              serverProjection !== null &&
+              heldRunIsCompaction(serverProjection, serverRuntime?.activeRunId ?? null),
           },
           messages,
         )

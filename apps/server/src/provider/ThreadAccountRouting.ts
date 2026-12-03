@@ -77,6 +77,27 @@ export const accountMoveCompactionMessageId = (threadId: ThreadId, at: number) =
 export const isAccountMoveCompaction = (messageId: string) =>
   messageId.startsWith(MOVE_COMPACTION_PREFIX);
 
+/**
+ * The conversation's latest token usage, which carries Claude's reported cache expiry. A turn
+ * whose request never got an answer, such as one stopped while the router held it, reports none
+ * and must not hide the reading before it.
+ */
+export const latestTokenUsage = <
+  Turn extends {
+    readonly providerThreadId: string;
+    readonly tokenUsage?: { readonly updatedAt: string } | undefined;
+  },
+>(
+  turns: ReadonlyArray<Turn>,
+  providerThreadId: string,
+): NonNullable<Turn["tokenUsage"]> | undefined =>
+  turns
+    .filter((turn) => turn.providerThreadId === providerThreadId)
+    .flatMap((turn): Array<NonNullable<Turn["tokenUsage"]>> =>
+      turn.tokenUsage == null ? [] : [turn.tokenUsage],
+    )
+    .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt))[0];
+
 /** An account move waiting for the compaction it queued; see `deferMove`. */
 export interface DeferredAccountMove {
   readonly threadId: ThreadId;

@@ -1,4 +1,5 @@
 import {
+  isCompactionCommandMessage,
   hasHoldAccountAlternative,
   hasHoldAccountChoice,
   type ClaudeKeepWarmHold,
@@ -10,6 +11,8 @@ import {
   type ThreadAccountChoice,
   type ThreadAccountState,
   type ThreadId,
+  THREAD_ACCOUNT_MOVE_COMPACTION_MIN_TOKENS,
+  type UsageLimitSourceAccount,
 } from "@t3tools/contracts";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -68,6 +71,19 @@ export function activeKeepWarmHold(
     }
   }
   return null;
+}
+
+/** Whether the held run is itself a compaction, such as an earlier account move's. */
+export function heldRunIsCompaction(
+  projection: {
+    readonly runs: ReadonlyArray<{ readonly id: RunId; readonly userMessageId: string }>;
+    readonly messages: ReadonlyArray<Parameters<typeof isCompactionCommandMessage>[0]>;
+  },
+  activeRunId: RunId | null,
+): boolean {
+  const run = projection.runs.find((candidate) => candidate.id === activeRunId);
+  const message = projection.messages.find((candidate) => candidate.id === run?.userMessageId);
+  return message !== undefined && isCompactionCommandMessage(message);
 }
 
 const NO_STALLED_SUBAGENTS: ReadonlyMap<ThreadId, ReadonlyArray<ThreadId>> = new Map();
@@ -153,9 +169,18 @@ export interface KeepWarmHoldActions {
   readonly pause: boolean;
   readonly snooze: boolean;
   readonly compact: boolean;
+  /**
+   * Accounts a warm stall can compact for and then move to (a `compactFirst` set): the compaction
+   * runs on the warm cache, so the new account writes only the summary. Empty when not offered.
+   */
+  readonly compactAndSwitch: ReadonlyArray<UsageLimitSourceAccount>;
   /** Offered only when nothing else would end the wait. */
   readonly stopTurn: boolean;
 }
+
+const isHoldAccount = (account: UsageLimitSourceAccount, held: string | undefined) =>
+  held !== undefined &&
+  (account.routerAlias === held || account.email?.toLowerCase() === held.toLowerCase());
 
 /**
  * Fork: one decision for web and mobile. `accounts` is the thread's account state, null when the
@@ -166,6 +191,10 @@ export function keepWarmHoldActions(input: {
   readonly accounts: ThreadAccountState | undefined;
   readonly model: string | null;
   readonly now: number;
+  /** The conversation's context size, null when unknown. */
+  readonly contextTokens?: number | null;
+  /** The held run is itself a compaction, which the server never stops for another. */
+  readonly heldCompaction?: boolean;
 }): KeepWarmHoldActions {
   const { hold, accounts, model, now } = input;
   const resetAhead = hold.resetUnknown !== true && Date.parse(hold.resetAt) > now;
@@ -210,6 +239,14 @@ export function keepWarmHoldActions(input: {
     pause,
     snooze: hold.resetUnknown !== true,
     compact: !pinLike,
+    // A smaller context gains little from compacting, and older hosts would switch at once.
+    compactAndSwitch:
+      !pinLike &&
+      input.heldCompaction !== true &&
+      accounts?.compactsHeld === true &&
+      (input.contextTokens ?? 0) >= THREAD_ACCOUNT_MOVE_COMPACTION_MIN_TOKENS
+        ? accounts.accounts.filter((account) => !isHoldAccount(account, hold.account))
+        : [],
     // Until account state loads, a switch or fallback may still appear; don't flash Stop turn.
     stopTurn:
       accounts !== undefined &&

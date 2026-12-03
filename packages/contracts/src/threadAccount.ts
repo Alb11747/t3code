@@ -130,6 +130,8 @@ export const ThreadAccountState = Schema.NullOr(
     owner: Schema.NullOr(RouterAccountAlias),
     /** The host takes `compactFirst` on a set; older hosts omit it and would switch at once. */
     compactFirst: Schema.optional(Schema.Boolean),
+    /** `compactFirst` also stops a warm stall's held turn and compacts it before the move. */
+    compactsHeld: Schema.optional(Schema.Boolean),
   }),
 );
 export type ThreadAccountState = typeof ThreadAccountState.Type;
@@ -179,6 +181,8 @@ export const ThreadAccountSetInput = Schema.Struct({
    * the compaction finishes; the result is then "pending". Otherwise the move applies at once.
    */
   compactFirst: Schema.optional(Schema.Boolean),
+  /** With `compactFirst`: refuse instead of moving at once when the move cannot compact first. */
+  requireCompaction: Schema.optional(Schema.Literal(true)),
 });
 export type ThreadAccountSetInput = typeof ThreadAccountSetInput.Type;
 

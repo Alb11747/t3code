@@ -4,9 +4,11 @@ import { StackActions, useNavigation } from "@react-navigation/native";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
   activeKeepWarmHold,
+  heldRunIsCompaction,
   keepWarmHoldActions,
   keepWarmHoldCopy,
 } from "@t3tools/client-runtime/state/claudeKeepWarm";
+import { threadContextTokens } from "@t3tools/client-runtime/state/context-window";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { deriveThreadStructureRuntime } from "@t3tools/client-runtime/state/thread-execution";
@@ -16,6 +18,7 @@ import {
   type ClaudeKeepWarmActionInput,
   type EnvironmentId,
   type ScopedThreadRef,
+  type RouterAccountAlias,
   type ThreadAccountState,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
@@ -61,9 +64,14 @@ export function KeepWarmStallCard({
   const snooze = useAtomCommand(threadEnvironment.snooze, { reportFailure: false });
   const unsnooze = useAtomCommand(threadEnvironment.unsnooze, { reportFailure: false });
   const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn, { reportFailure: false });
+  const setAccount = useAtomCommand(serverEnvironment.setThreadAccount, { reportFailure: false });
+  const canSetAccount = useAtomValue(
+    serverEnvironment.setThreadAccount.permissionAtom(environmentId),
+  );
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showMore, setShowMore] = useState(false);
+  const [choosingCompactTarget, setChoosingCompactTarget] = useState(false);
   // Fork: the thread settings sheet holds the account picker a bound conversation needs to move.
   const navigation = useNavigation();
   const accounts = useEnvironmentQuery<ThreadAccountState, unknown>(
@@ -129,6 +137,26 @@ export function KeepWarmStallCard({
           : snooze({ environmentId, input: { threadId: thread.id, snoozedUntil: hold.resetAt } }),
       snoozed ? gt`Could not wake the thread.` : gt`Could not snooze the thread.`,
     );
+  const compactAndSwitch = async (alias: RouterAccountAlias, account: string) => {
+    setPending(true);
+    setError(null);
+    const result = await setAccount({
+      environmentId,
+      input: { threadId: thread.id, account: alias, compactFirst: true, requireCompaction: true },
+    });
+    setPending(false);
+    if (AsyncResult.isFailure(result)) {
+      const cause = squashAtomCommandFailure(result);
+      setError(cause instanceof Error ? cause.message : gt`Could not switch accounts`);
+      return;
+    }
+    setChoosingCompactTarget(false);
+    // An alert, since the card goes away once the held turn stops.
+    Alert.alert(
+      gt`Compacting first`,
+      gt`The thread switches to ${{ account }} on its next turn after the compaction. If the compaction is skipped, it stays on its account.`,
+    );
+  };
   const stopTurn = () =>
     run(
       () => interruptTurn({ environmentId, input: { threadId: thread.id } }),
@@ -171,11 +199,20 @@ export function KeepWarmStallCard({
     accounts,
     model: thread.modelSelection.model,
     now,
+    contextTokens: projection ? threadContextTokens(projection) : null,
+    heldCompaction:
+      projection !== undefined && heldRunIsCompaction(projection, runtime?.activeRunId ?? null),
   });
+  const compactTargets = canSetAccount ? actions.compactAndSwitch : [];
   const pinLike = hold.kind === "pin" || hold.protectedReserve || hold.reason === "short_cap";
   // A pin hold keeps Pause on the card unless an account switch takes the spot.
   const pauseInMore = actions.pause && (!pinLike || actions.switchAccount !== null);
-  const hasMore = actions.snooze || pauseInMore || actions.compact || actions.chooseAccount;
+  const hasMore =
+    actions.snooze ||
+    pauseInMore ||
+    actions.compact ||
+    actions.chooseAccount ||
+    compactTargets.length > 0;
   const runNow = () => {
     const runNowOption = actions.runNow;
     if (runNowOption === null) return;
@@ -261,6 +298,14 @@ export function KeepWarmStallCard({
                 onPress={() => void act("compact")}
               />
             ) : null}
+            {compactTargets.length > 0 && !choosingCompactTarget ? (
+              <Button
+                label={gt`Compact and switch…`}
+                tone="secondary"
+                disabled={disabled}
+                onPress={() => setChoosingCompactTarget(true)}
+              />
+            ) : null}
             {actions.snooze ? (
               <Button
                 label={snoozed ? gt`Wake now` : gt`Snooze until reset`}
@@ -282,6 +327,31 @@ export function KeepWarmStallCard({
           <Button label={gt`More`} tone="secondary" onPress={() => setShowMore(true)} />
         )}
       </View>
+      {choosingCompactTarget && compactTargets.length > 0 ? (
+        <View className="gap-2">
+          <Text className="text-xs text-foreground-muted">
+            {gt`Compacts on the warm account, so the new one writes only the summary.`}
+          </Text>
+          <View className="flex-row flex-wrap gap-2">
+            {compactTargets.map(({ id, email, routerAlias }) =>
+              routerAlias === undefined ? null : (
+                <Button
+                  key={id}
+                  label={email ?? routerAlias}
+                  tone="secondary"
+                  disabled={disabled}
+                  onPress={() => void compactAndSwitch(routerAlias, email ?? routerAlias)}
+                />
+              ),
+            )}
+            <Button
+              label={gt`Cancel`}
+              tone="text"
+              onPress={() => setChoosingCompactTarget(false)}
+            />
+          </View>
+        </View>
+      ) : null}
       {actions.allowFallback ? (
         <Text className="text-xs text-foreground-muted">
           <T>

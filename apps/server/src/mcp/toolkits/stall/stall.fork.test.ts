@@ -14,6 +14,7 @@ import { McpSchema, McpServer } from "effect/ai";
 
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ClaudeKeepWarm from "../../../provider/ClaudeKeepWarm.ts";
+import * as ThreadAccountService from "../../../usage/ThreadAccountService.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
@@ -144,3 +145,23 @@ it.effect("reports a thread that is not held and refuses clients without orchest
     ).toMatchObject({ code: "capability_denied" });
   }).pipe(Effect.provide(layer(null, []))),
 );
+
+it.effect("compacts before an account move when compact names an account", () => {
+  const moves: Array<unknown> = [];
+  return Effect.gen(function* () {
+    const result = yield* call({ threadId, action: "compact", account: "spare@example.com" });
+    expect(result.isError).not.toBe(true);
+    expect(result.structuredContent).toEqual({
+      threadId,
+      action: "compact",
+      accountMove: "pending",
+    });
+    expect(moves).toEqual([{ threadId, account: "spare@example.com", requireCompaction: true }]);
+  }).pipe(
+    Effect.provide(layer(hold, [])),
+    Effect.provideService(ThreadAccountService.ThreadAccounts, {
+      ...ThreadAccountService.ThreadAccounts.defaultValue(),
+      move: (input) => Effect.sync(() => moves.push(input)).pipe(Effect.as("pending" as const)),
+    }),
+  );
+});

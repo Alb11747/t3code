@@ -1,3 +1,4 @@
+import { ClaudeKeepWarmActionError } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import * as ClaudeKeepWarmActions from "../../../orchestration-v2/ClaudeKeepWarmActions.ts";
@@ -16,6 +17,22 @@ const make = Effect.gen(function* () {
       (input) =>
         Effect.gen(function* () {
           yield* readCaller();
+          if (input.action === "compact" && input.account !== undefined) {
+            if (input.forMinutes !== undefined || input.untilReset !== undefined) {
+              return yield* new ClaudeKeepWarmActionError({
+                threadId: input.threadId,
+                detail: "Use either forMinutes or untilReset on release.",
+              });
+            }
+            // Stops a warm stall's turn, compacts on the warm account, then continues on `account`.
+            const accountMove = yield* threadAccounts.move({
+              threadId: input.threadId,
+              account: input.account,
+              requireCompaction: true,
+              ...(input.dropThinking === undefined ? {} : { dropThinking: input.dropThinking }),
+            });
+            return { threadId: input.threadId, action: input.action, accountMove };
+          }
           if (
             input.action === "switch" &&
             input.account !== undefined &&

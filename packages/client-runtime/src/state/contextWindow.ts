@@ -364,3 +364,24 @@ export function compactBeforeSendTokens(input: {
     ? contextWindow.usedTokens
     : null;
 }
+
+/** Fork: the active conversation's context size, as the composer's context meter reads it. */
+export function threadContextTokens(
+  projection: Pick<
+    ThreadStructure,
+    "thread" | "contextTransfers" | "providerThreads" | "providerTurns" | "visibleTurnItems"
+  >,
+): number | null {
+  const providerThread = projection.providerThreads.find(
+    (thread) => thread.id === projection.thread.activeProviderThreadId,
+  );
+  const liveUsage = latestProviderTurnTokenUsage(
+    projection.providerTurns.filter((turn) => turn.providerThreadId === providerThread?.id),
+    projection,
+    providerThread,
+  );
+  return (
+    deriveLatestContextWindowSnapshot(projection.visibleTurnItems, liveUsage, providerThread)
+      ?.usedTokens ?? null
+  );
+}

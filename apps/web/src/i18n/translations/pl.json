@@ -24476,5 +24476,7 @@
         "stopped": "Zatrzymano uruchamianie wiadomości z kolejki"
       }
     ]
-  ]
+  ],
+  "f7447032a1d49888": "Skompaktuj i przełącz",
+  "4eda5d9d5a7c8c19": "Kompaktuje na ciepłym koncie, więc nowe zapisuje tylko podsumowanie."
 }

@@ -937,6 +937,32 @@ it.effect("a message the user sends after Stop releases the held queue; an agent
   }).pipe(Effect.provide(layerTest)),
 );
 
+// Fork: an account move stops a held request only while its compaction starts next.
+it.effect("a conditional interrupt stops the run only when the named message starts next", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const threadId = ThreadId.make("thread:stop-if-next");
+    yield* createWatchingThread(threadId, 6);
+    yield* send(threadId, "active", "start_immediately");
+    yield* send(threadId, "first", "queue_after_active");
+    yield* send(threadId, "second", "queue_after_active");
+    const active = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+    const interrupt = (next: string) =>
+      orchestrator.dispatch({
+        type: "run.interrupt",
+        commandId: CommandId.make(`stop-if-next:${next}`),
+        threadId,
+        runId: active.id,
+        onlyIfNextMessageId: MessageId.make(`message:${threadId}:${next}`),
+      });
+    const refused = yield* interrupt("second").pipe(Effect.flip);
+    assert.equal(refused._tag, "OrchestratorDispatchError");
+    assert.notEqual((yield* threadState(threadId)).runs[0], "interrupted");
+    yield* interrupt("first");
+    assert.equal((yield* threadState(threadId)).runs[0], "interrupted");
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("after Stop, an agent's restart compacts and sends ahead of the held queue", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

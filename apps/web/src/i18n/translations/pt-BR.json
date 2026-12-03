@@ -22848,5 +22848,7 @@
         "stopped": "Parou de iniciar uma mensagem da fila"
       }
     ]
-  ]
+  ],
+  "f7447032a1d49888": "Compactar e trocar",
+  "4eda5d9d5a7c8c19": "Compacta na conta aquecida, então a nova grava só o resumo."
 }

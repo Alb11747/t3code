@@ -17,6 +17,7 @@ import {
   type ClaudeKeepWarmHold,
   type EnvironmentId,
   type ThreadId,
+  type UsageLimitSourceAccount,
 } from "@t3tools/contracts";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { EllipsisIcon, HourglassIcon, SnowflakeIcon } from "lucide-react";
@@ -26,18 +27,31 @@ import { useThreadActions } from "../../hooks/useThreadActions";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useQuietThreadShell } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
+import { serverEnvironment } from "../../state/server";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { Button } from "../ui/button";
-import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import {
+  Menu,
+  MenuItem,
+  MenuPopup,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
+  MenuTrigger,
+} from "../ui/menu";
 import { toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import type { ComposerBannerStackItem } from "./ComposerBannerStack";
-import { openThreadAccountPicker } from "./threadAccountChoice";
+import { accountLabel, openThreadAccountPicker } from "./threadAccountChoice";
 import { useThreadAccountState } from "./ThreadAccountPicker";
-import { confirmAccountForSend, useCompactionAccountNote } from "./threadAccountSendGuard";
+import {
+  accountSendGuard,
+  confirmAccountForSend,
+  useCompactionAccountNote,
+} from "./threadAccountSendGuard";
 
 type StallProps = {
   environmentId: EnvironmentId;
@@ -45,6 +59,10 @@ type StallProps = {
   hold: ClaudeKeepWarmHold;
   snoozedUntil: string | null;
   timestampFormat: TimestampFormat;
+  /** The conversation's context size, null when unknown. */
+  contextTokens: number | null;
+  /** The held run is itself a compaction. */
+  heldCompaction: boolean;
 };
 
 /**
@@ -83,7 +101,14 @@ const ACTION_FAILURES: Record<ClaudeKeepWarmAction, string> = {
   allow_fallback: msg("Could not allow fallback"),
 };
 
-function StallActions({ environmentId, threadId, hold, snoozedUntil }: StallProps) {
+function StallActions({
+  environmentId,
+  threadId,
+  hold,
+  snoozedUntil,
+  contextTokens,
+  heldCompaction,
+}: StallProps) {
   const gt = useGT();
   const now = Date.parse(`${useNowMinute()}:00Z`);
   const runAction = useAtomCommand(orchestrationEnvironment.claudeKeepWarmAction, {
@@ -93,6 +118,10 @@ function StallActions({ environmentId, threadId, hold, snoozedUntil }: StallProp
     orchestrationEnvironment.claudeKeepWarmAction.permissionAtom(environmentId),
   );
   const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn, { reportFailure: false });
+  const setAccount = useAtomCommand(serverEnvironment.setThreadAccount, { reportFailure: false });
+  const canSetAccount = useAtomValue(
+    serverEnvironment.setThreadAccount.permissionAtom(environmentId),
+  );
   const { snoozeThread, unsnoozeThread } = useThreadActions();
   const [pending, setPending] = useState(false);
   const snoozed = snoozedUntil !== null && Date.parse(snoozedUntil) === Date.parse(hold.resetAt);
@@ -154,6 +183,36 @@ function StallActions({ environmentId, threadId, hold, snoozedUntil }: StallProp
     }
   }
 
+  async function compactAndSwitch(account: UsageLimitSourceAccount) {
+    if (account.routerAlias === undefined) return;
+    setPending(true);
+    const result = await setAccount({
+      environmentId,
+      input: {
+        threadId,
+        account: account.routerAlias,
+        compactFirst: true,
+        requireCompaction: true,
+      },
+    });
+    setPending(false);
+    if (result._tag === "Failure") {
+      const cause = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: gt`Could not switch accounts`,
+        description: cause instanceof Error ? cause.message : gt`An error occurred.`,
+      });
+      return;
+    }
+    accountSendGuard.noteOwnChange(scopedThreadKey(threadRef));
+    toastManager.add({
+      type: "info",
+      title: gt`Compacting first`,
+      description: gt`The thread switches to ${{ account: accountLabel(account) }} on its next turn after the compaction. If the compaction is skipped, it stays on its account.`,
+    });
+  }
+
   async function stopTurn() {
     setPending(true);
     const result = await interruptTurn({ environmentId, input: { threadId } });
@@ -181,7 +240,10 @@ function StallActions({ environmentId, threadId, hold, snoozedUntil }: StallProp
     accounts,
     model: shell?.modelSelection.model ?? null,
     now,
+    contextTokens,
+    heldCompaction,
   });
+  const compactTargets = canSetAccount ? actions.compactAndSwitch : [];
   const pinLike = hold.kind === "pin" || hold.protectedReserve || hold.reason === "short_cap";
   // A pin hold keeps Pause on the banner unless an account switch takes the spot.
   const pauseInMenu = actions.pause && (!pinLike || actions.switchAccount !== null);
@@ -294,7 +356,11 @@ function StallActions({ environmentId, threadId, hold, snoozedUntil }: StallProp
           <T>Stop turn</T>
         </Button>
       ) : null}
-      {actions.snooze || pauseInMenu || actions.compact || actions.chooseAccount ? (
+      {actions.snooze ||
+      pauseInMenu ||
+      actions.compact ||
+      actions.chooseAccount ||
+      compactTargets.length > 0 ? (
         <Menu>
           <MenuTrigger
             disabled={disabled}
@@ -321,6 +387,27 @@ function StallActions({ environmentId, threadId, hold, snoozedUntil }: StallProp
                   gt`Compact`
                 )}
               </MenuItem>
+            ) : null}
+            {compactTargets.length > 0 ? (
+              <MenuSub>
+                <MenuSubTrigger>
+                  <span className="flex flex-col">
+                    <span>
+                      <T>Compact and switch</T>
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      <T>Compacts on the warm account, so the new one writes only the summary.</T>
+                    </span>
+                  </span>
+                </MenuSubTrigger>
+                <MenuSubPopup>
+                  {compactTargets.map((account) => (
+                    <MenuItem key={account.id} onClick={() => void compactAndSwitch(account)}>
+                      {accountLabel(account)}
+                    </MenuItem>
+                  ))}
+                </MenuSubPopup>
+              </MenuSub>
             ) : null}
             {actions.snooze ? (
               <MenuItem onClick={() => void toggleSnooze()}>

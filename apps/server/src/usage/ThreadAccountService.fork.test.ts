@@ -119,10 +119,13 @@ function testLayer(input: {
   readonly cacheHubUrl?: string;
   readonly providerTurns?: ReadonlyArray<unknown>;
   readonly runs?: Array<unknown>;
+  readonly messages?: Array<unknown>;
   readonly turnItems?: Array<{ readonly runId: string }>;
   readonly attempts?: Array<unknown>;
   // Runs inside a dispatch, before it returns.
   readonly onDispatch?: { current?: Effect.Effect<unknown> | undefined };
+  // The orchestrator refuses a conditional stop because another message would start first.
+  readonly refuseConditionalStop?: boolean;
   // An HTTP quota source beside the hub, as the private Antigravity source serves.
   readonly quotaSource?: UsageLimitSourceSnapshot;
 }) {
@@ -216,6 +219,7 @@ function testLayer(input: {
             ? [{ id: input.heldRunId, status: "failed" }]
             : (input.runs ?? []),
           providerTurns: input.providerTurns ?? [],
+          messages: input.messages ?? [],
           attempts: input.attempts ?? [],
           turnItems: (input.turnItems ?? []).filter(
             (item) =>
@@ -248,7 +252,12 @@ function testLayer(input: {
         Effect.gen(function* () {
           input.commands?.push(command);
           if (input.onDispatch?.current) yield* input.onDispatch.current;
-          if (input.heldCompletedBeforeInterrupt && command.type === "run.interrupt") {
+          if (
+            (input.heldCompletedBeforeInterrupt && command.type === "run.interrupt") ||
+            (input.refuseConditionalStop &&
+              command.type === "run.interrupt" &&
+              command.onlyIfNextMessageId !== undefined)
+          ) {
             return yield* new Orchestrator.OrchestratorDispatchError({
               commandId: command.commandId,
               commandType: command.type,
@@ -862,8 +871,21 @@ describe("ThreadAccountService.move (unowned cache)", () => {
       routerPin: ELSEWHERE,
       result: "applied",
     },
-    // The router re-places a held request on the new pin; nothing restarts it.
-    { name: "moves a held request at once", usage: warm, held: true, result: "applied" },
+    // A warm stall's request stops; the proxy sends the compaction unheld to the warm account.
+    {
+      name: "compacts a warm stall's held request first",
+      usage: warm,
+      held: true,
+      result: "pending",
+    },
+    // A pin's compaction would wait too. The router re-places the held request on the new pin.
+    {
+      name: "moves a pin hold's request at once",
+      usage: warm,
+      held: true,
+      heldByPin: "moves",
+      result: "applied",
+    },
   ] as const)("$name", (row) => {
     const pins: Array<Parameters<UsageLimitSources.UsageLimitSources["Service"]["pin"]>[1]> = [];
     const commands: OrchestrationV2ServerCommand[] = [];
@@ -879,6 +901,17 @@ describe("ThreadAccountService.move (unowned cache)", () => {
             text: "/compact",
             modelSelection: { model: "claude-opus-5-5" },
           },
+          // The held turn continues on the new account once the compaction finishes.
+          ...("held" in row
+            ? [
+                { type: "run.interrupt", runId: "run-7" },
+                {
+                  type: "message.dispatch",
+                  text: "Continue where you left off.",
+                  afterCompactionMessageId: (commands[0] as { messageId?: unknown }).messageId,
+                },
+              ]
+            : []),
         ]);
       } else {
         // No owner, so nothing signed thinking for another account: nothing to drop.
@@ -895,6 +928,7 @@ describe("ThreadAccountService.move (unowned cache)", () => {
           commands,
           providerTurns: row.usage,
           ...("held" in row ? { heldRunId: "run-7" } : {}),
+          ...("heldByPin" in row ? { heldByPin: row.heldByPin } : {}),
           ...("routerPin" in row
             ? { control: { pins: [{ session: "native-session", account: row.routerPin }] } }
             : {}),
@@ -912,6 +946,228 @@ describe("ThreadAccountService.move (unowned cache)", () => {
       ),
     );
   });
+});
+
+describe("ThreadAccountService.move (held warm stall)", () => {
+  const heldSetup = () => {
+    const providerThreadId = ProviderThreadId.make("provider-thread:routed");
+    const pins: Array<Parameters<UsageLimitSources.UsageLimitSources["Service"]["pin"]>[1]> = [];
+    const commands: OrchestrationV2ServerCommand[] = [];
+    const turnItems: Array<Record<string, unknown>> = [];
+    const attempts: Array<unknown> = [];
+    // A message sent while the request was held; it would run first on the held account.
+    const runs: Array<Record<string, unknown>> = [
+      {
+        id: "run-q",
+        status: "queued",
+        userMessageId: "message-q",
+        ordinal: 1,
+        queuePosition: 1,
+        requestedAt: DateTime.makeUnsafe(NOW - 60_000),
+      },
+    ];
+    const onDispatch: { current?: Effect.Effect<unknown> | undefined } = {
+      current: Effect.sync(() => {
+        const command = commands.at(-1);
+        if (command?.type === "message.dispatch" && command.text === "/compact") {
+          runs.push({
+            id: "run-compact",
+            status: "queued",
+            userMessageId: command.messageId,
+            ordinal: 2,
+            queuePosition: 2,
+            requestedAt: DateTime.makeUnsafe(NOW),
+          });
+        }
+      }),
+    };
+    const layer = (refuseConditionalStop: boolean) =>
+      testLayer({
+        owner: null,
+        model: "claude-opus-5-5",
+        pins,
+        commands,
+        runs: runs as never,
+        turnItems: turnItems as never,
+        attempts,
+        onDispatch,
+        heldRunId: "run-7",
+        refuseConditionalStop,
+        providerTurns: [
+          {
+            providerThreadId,
+            tokenUsage: {
+              usedTokens: 190_000,
+              promptCacheExpiresAt: DateTime.formatIso(DateTime.makeUnsafe(NOW + 30 * 60_000)),
+              updatedAt: DateTime.formatIso(DateTime.makeUnsafe(NOW)),
+            },
+          },
+          // The held request's own turn, which never got an answer to report usage.
+          { providerThreadId },
+        ],
+      });
+    return { providerThreadId, pins, commands, turnItems, attempts, runs, layer };
+  };
+
+  it.effect("compacts ahead of queued messages, then continues on the new account", () => {
+    const setup = heldSetup();
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const routing = yield* ThreadAccountRouting.make;
+      const service = yield* ThreadAccountService.make.pipe(
+        Effect.provideService(ThreadAccountRouting.ThreadAccountRouting, routing),
+      );
+      expect(yield* service.move({ threadId, account: OTHER, requireCompaction: true })).toBe(
+        "pending",
+      );
+      const compactionId = (setup.commands[0] as { messageId?: unknown }).messageId;
+      // The stop is conditional on the compaction starting next; the continuation follows it.
+      expect(setup.commands).toMatchObject([
+        { type: "message.dispatch", text: "/compact" },
+        { type: "queued-run.reorder", runId: "run-compact", beforeRunId: "run-q" },
+        { type: "run.interrupt", runId: "run-7", onlyIfNextMessageId: compactionId },
+        {
+          type: "message.dispatch",
+          text: "Continue where you left off.",
+          afterCompactionMessageId: compactionId,
+        },
+      ]);
+      expect(setup.pins).toEqual([]);
+
+      // The compaction completes on the warm account, and the continuation's turn starts.
+      const compaction = setup.runs.find((run) => run.id === "run-compact")!;
+      compaction.status = "completed";
+      setup.turnItems.push({
+        type: "compaction",
+        status: "completed",
+        runId: "run-compact",
+        providerThreadId: setup.providerThreadId,
+        completedAt: DateTime.makeUnsafe(NOW + 1_000),
+      });
+      setup.attempts.push({
+        runId: "run-compact",
+        providerThreadId: setup.providerThreadId,
+        nativeThreadId: "native-session",
+      });
+      yield* routing.prepareTurn({
+        appThread: { id: threadId, accountChoice: null } as never,
+        providerThread: {
+          id: setup.providerThreadId,
+          driver: "claudeAgent",
+          providerInstanceId: "claude",
+          nativeThreadRef: { nativeId: "native-session" },
+        } as never,
+        loadCompactions: Effect.succeed([]),
+      });
+      // The continuation starts pinned to the chosen account.
+      expect(setup.pins).toMatchObject([{ sessions: ["native-session"], account: OTHER }]);
+      expect(setup.commands.at(-1)).toMatchObject({
+        type: "thread.account-choice.set",
+        accountChoice: { account: OTHER },
+      });
+      expect(yield* service.pendingMove(threadId)).toBeNull();
+    }).pipe(Effect.scoped, Effect.provide(setup.layer(false)));
+  });
+
+  it.effect("withdraws the move when another message got ahead of its compaction", () => {
+    const setup = heldSetup();
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const routing = yield* ThreadAccountRouting.make;
+      const service = yield* ThreadAccountService.make.pipe(
+        Effect.provideService(ThreadAccountRouting.ThreadAccountRouting, routing),
+      );
+      const result = yield* service
+        .move({ threadId, account: OTHER, requireCompaction: true })
+        .pipe(Effect.result);
+      expect(Result.isFailure(result) && result.failure.detail).toContain("queued ahead");
+      // The held request was not stopped, no continuation was queued and nothing moves.
+      expect(setup.commands.map((command) => command.type)).toEqual([
+        "message.dispatch",
+        "queued-run.reorder",
+        "run.interrupt",
+        "queued-run.cancel",
+      ]);
+      expect(setup.commands.at(-1)).toMatchObject({ runId: "run-compact" });
+      expect(yield* service.pendingMove(threadId)).toBeNull();
+      expect(setup.pins).toEqual([]);
+    }).pipe(Effect.scoped, Effect.provide(setup.layer(true)));
+  });
+
+  it.effect.each([
+    {
+      name: "a pin hold",
+      heldByPin: "moves" as const,
+      usedTokens: 190_000,
+      runs: [],
+      messages: [],
+    },
+    { name: "a small context", heldByPin: undefined, usedTokens: 10_000, runs: [], messages: [] },
+    // Stopping a held compaction, such as an earlier move's, for another would strand both.
+    {
+      name: "a held compaction",
+      heldByPin: undefined,
+      usedTokens: 190_000,
+      runs: [{ id: "run-7", status: "running", userMessageId: "message-7", ordinal: 1 }],
+      messages: [{ id: "message-7", role: "user", text: "/compact", attachments: [] }],
+    },
+    // A steer runs before any reordered message, so it would go to the held account first.
+    {
+      name: "a steer queued during the stall",
+      heldByPin: undefined,
+      usedTokens: 190_000,
+      runs: [
+        {
+          id: "run-steer",
+          status: "queued",
+          deliveryIntent: "steer",
+          userMessageId: "message-steer",
+          ordinal: 1,
+          queuePosition: 1,
+          requestedAt: DateTime.makeUnsafe(NOW - 60_000),
+        },
+      ],
+      messages: [],
+    },
+  ])("refuses an explicit compact and switch for $name instead of switching", (row) =>
+    Effect.gen(function* () {
+      const pins: Array<Parameters<UsageLimitSources.UsageLimitSources["Service"]["pin"]>[1]> = [];
+      const commands: OrchestrationV2ServerCommand[] = [];
+      yield* TestClock.setTime(NOW);
+      const result = yield* Effect.gen(function* () {
+        const service = yield* ThreadAccountService.make;
+        return yield* service
+          .move({ threadId, account: OTHER, requireCompaction: true })
+          .pipe(Effect.result);
+      }).pipe(
+        Effect.provide(
+          testLayer({
+            owner: null,
+            model: "claude-opus-5-5",
+            pins,
+            commands,
+            heldRunId: "run-7",
+            runs: row.runs,
+            messages: row.messages,
+            ...(row.heldByPin === undefined ? {} : { heldByPin: row.heldByPin }),
+            providerTurns: [
+              {
+                providerThreadId: ProviderThreadId.make("provider-thread:routed"),
+                tokenUsage: {
+                  usedTokens: row.usedTokens,
+                  promptCacheExpiresAt: DateTime.formatIso(DateTime.makeUnsafe(NOW + 30 * 60_000)),
+                  updatedAt: DateTime.formatIso(DateTime.makeUnsafe(NOW)),
+                },
+              },
+            ],
+          }),
+        ),
+      );
+      expect(Result.isFailure(result) && result.failure.detail).toContain("can't compact");
+      expect(pins).toEqual([]);
+      expect(commands).toEqual([]);
+    }),
+  );
 });
 
 describe("ThreadAccountService.move (unowned cache, after compaction)", () => {

@@ -3079,14 +3079,11 @@ export const layer: Layer.Layer<
         ThreadAccountRouting.isAccountMoveCompaction(message.id);
       let promptCacheExpiresAt: DateTime.Utc | undefined;
       if (warmOnlyCompaction) {
-        const latestProviderTurn = projection.providerTurns
-          .filter((turn) => turn.providerThreadId === providerThread.id)
-          .reduce<(typeof projection.providerTurns)[number] | undefined>(
-            (latest, turn) =>
-              latest === undefined || turn.ordinal > latest.ordinal ? turn : latest,
-            undefined,
-          );
-        const reportedCacheExpiry = latestProviderTurn?.tokenUsage?.promptCacheExpiresAt;
+        // The same reading the move checked, so a stopped held turn cannot skip its compaction.
+        const reportedCacheExpiry = ThreadAccountRouting.latestTokenUsage(
+          projection.providerTurns,
+          providerThread.id,
+        )?.promptCacheExpiresAt;
         if (reportedCacheExpiry !== undefined) {
           promptCacheExpiresAt = Option.getOrUndefined(DateTime.make(reportedCacheExpiry));
         }

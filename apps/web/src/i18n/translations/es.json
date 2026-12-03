@@ -22833,5 +22833,7 @@
         "stopped": "Se detuvo el inicio de un mensaje en cola"
       }
     ]
-  ]
+  ],
+  "f7447032a1d49888": "Compactar y cambiar",
+  "4eda5d9d5a7c8c19": "Compacta en la cuenta caliente, así que la nueva solo escribe el resumen."
 }

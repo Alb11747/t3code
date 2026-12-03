@@ -4046,6 +4046,8 @@ export const OrchestrationV2Command = Schema.Union([
     holdQueue: Schema.optional(Schema.Boolean),
     /** Maintenance interruptions keep app-owned children and their completion deliveries alive. */
     preserveDelegatedTasks: Schema.optional(Schema.Boolean),
+    /** Fork: stop only if this message's run is the next to start, checked under the thread lock. */
+    onlyIfNextMessageId: Schema.optional(MessageId),
   }),
   Schema.Struct({
     type: Schema.Literal("run.retry"),

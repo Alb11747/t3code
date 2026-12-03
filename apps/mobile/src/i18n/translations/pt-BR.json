@@ -13202,5 +13202,14 @@
         "stopped": "Parou de iniciar uma mensagem da fila"
       }
     ]
-  ]
+  ],
+  "c31f7c5a6a4c51a6": "Não foi possível trocar de conta",
+  "a3aba6d212ec05cc": "Compactando primeiro",
+  "cffe84a9d67fb1a3": [
+    "A conversa muda para ",
+    ["account"],
+    " no turno seguinte à compactação. Se a compactação for ignorada, ela permanece na conta atual."
+  ],
+  "f946d79221443f62": "Compactar e trocar…",
+  "193fb33fdadbd4d2": "Compacta na conta aquecida, então a nova grava só o resumo."
 }

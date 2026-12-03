@@ -13075,5 +13075,14 @@
         "stopped": "Slutade starta ett köat meddelande"
       }
     ]
-  ]
+  ],
+  "c31f7c5a6a4c51a6": "Det gick inte att byta konto",
+  "a3aba6d212ec05cc": "Komprimerar först",
+  "cffe84a9d67fb1a3": [
+    "Tråden byter till ",
+    ["account"],
+    " på nästa tur efter komprimeringen. Om komprimeringen hoppas över behåller tråden sitt nuvarande konto."
+  ],
+  "f946d79221443f62": "Komprimera och byt…",
+  "193fb33fdadbd4d2": "Komprimerar på det varma kontot, så det nya skriver bara sammanfattningen."
 }

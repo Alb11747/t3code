@@ -12992,5 +12992,14 @@
         "stopped": "Stopped starting a queued message"
       }
     ]
-  ]
+  ],
+  "c31f7c5a6a4c51a6": "Could not switch accounts",
+  "a3aba6d212ec05cc": "Compacting first",
+  "cffe84a9d67fb1a3": [
+    "The thread switches to ",
+    ["account"],
+    " on its next turn after the compaction. If the compaction is skipped, it stays on its account."
+  ],
+  "f946d79221443f62": "Compact and switch…",
+  "193fb33fdadbd4d2": "Compacts on the warm account, so the new one writes only the summary."
 }
