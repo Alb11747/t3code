@@ -1651,6 +1651,14 @@ function ScheduledTaskEditorForm({
     );
   };
 
+  const resolveProjectId = async (onFailure: (error: unknown) => void) => {
+    if (!noProject) return selectedProject?.id;
+    const result = await openScratch({ environmentId, input: {} });
+    if (result._tag === "Success") return result.value.id;
+    if (!isAtomCommandInterrupted(result)) onFailure(squashAtomCommandFailure(result));
+    return undefined;
+  };
+
   const submit = async () => {
     if (
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
@@ -1720,18 +1728,13 @@ function ScheduledTaskEditorForm({
     // Lock before resolving Scratch, which may create the folder on first use.
     submissionPending.current = true;
     setSaving(true);
-    let projectId = selectedProject?.id;
-    if (noProject) {
-      const result = await openScratch({ environmentId, input: {} });
-      if (result._tag === "Failure") {
-        submissionPending.current = false;
-        setSaving(false);
-        if (!isAtomCommandInterrupted(result)) {
-          reportFailure(gt`Could not save scheduled task`, squashAtomCommandFailure(result));
-        }
-        return;
-      }
-      projectId = result.value.id;
+    const projectId = await resolveProjectId((error) =>
+      reportFailure(gt`Could not save scheduled task`, error),
+    );
+    if (projectId === undefined) {
+      submissionPending.current = false;
+      setSaving(false);
+      return;
     }
     const input: ScheduledTaskUpsertInput = {
       ...(draft.editingId ? { id: draft.editingId as ScheduledTaskId, requireExisting: true } : {}),
@@ -1739,7 +1742,7 @@ function ScheduledTaskEditorForm({
       prompt: draft.prompt.trim(),
       enabled: draft.enabled,
       schedule,
-      projectId: projectId as ProjectId,
+      projectId,
       threadId: draft.threadId ? (draft.threadId as ThreadId) : null,
       ...(draft.threadId === "" && draft.savedThreadId !== "" ? { unbindThread: true } : {}),
       ...(offersThreadModes ? { threadMode: draft.threadMode } : {}),
@@ -2468,10 +2471,14 @@ function ScheduledTaskEditorForm({
             onChange={setScriptDraft}
             testTarget={{
               prompt: draft.prompt,
-              projectId: (selectedProject?.id ?? null) as ProjectId | null,
               threadId: draft.threadId ? (draft.threadId as ThreadId) : null,
               modelSelection: activeSelection,
             }}
+            resolveTestProjectId={
+              (noProject ? canSelectNoProject : selectedProject !== undefined)
+                ? resolveProjectId
+                : undefined
+            }
             disabled={saving}
           />
         </fieldset>

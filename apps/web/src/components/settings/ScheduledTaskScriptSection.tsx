@@ -82,6 +82,7 @@ export function ScheduledTaskScriptSection({
   draft,
   onChange,
   testTarget,
+  resolveTestProjectId,
   disabled,
 }: {
   readonly environmentId: EnvironmentId;
@@ -92,10 +93,12 @@ export function ScheduledTaskScriptSection({
   readonly onChange: (draft: ScheduledTaskScriptDraft) => void;
   readonly testTarget: {
     readonly prompt: string;
-    readonly projectId: ProjectId | null;
     readonly threadId: ThreadId | null;
     readonly modelSelection: ModelSelection | null;
   };
+  readonly resolveTestProjectId:
+    | ((onFailure: (error: unknown) => void) => Promise<ProjectId | undefined>)
+    | undefined;
   readonly disabled: boolean;
 }) {
   const gt = useGT();
@@ -113,16 +116,21 @@ export function ScheduledTaskScriptSection({
   const lastCheck = script?.lastCheck ?? null;
 
   const runTest = async () => {
-    if (!hasSource || testing) return;
+    if (!hasSource || testing || resolveTestProjectId === undefined) return;
     setTesting(true);
     setTestError(null);
+    const projectId = await resolveTestProjectId((error) => setTestError(String(error)));
+    if (projectId === undefined) {
+      setTesting(false);
+      return;
+    }
     const outcome = await testScript({
       environmentId,
       input: {
         source: draft.source,
         ...(taskId === null ? {} : { id: taskId }),
         prompt: testTarget.prompt,
-        ...(testTarget.projectId === null ? {} : { projectId: testTarget.projectId }),
+        projectId,
         threadId: testTarget.threadId,
         ...(testTarget.modelSelection === null
           ? {}
@@ -244,7 +252,13 @@ export function ScheduledTaskScriptSection({
               <Button
                 size="sm"
                 variant="outline"
-                disabled={disabled || !canEdit || !hasSource || testing}
+                disabled={
+                  disabled ||
+                  !canEdit ||
+                  !hasSource ||
+                  testing ||
+                  resolveTestProjectId === undefined
+                }
                 onClick={() => void runTest()}
               >
                 <FlaskConicalIcon />

@@ -24,6 +24,7 @@ import { ConfirmDialogHost } from "../ConfirmDialogHost";
 
 const environmentId = EnvironmentId.make("laptop");
 const projectId = ProjectId.make("project");
+const scratchProjectId = ProjectId.make("scratch");
 const task: ScheduledTask = {
   id: ScheduledTaskId.make("nightly"),
   title: "Review issues",
@@ -67,6 +68,9 @@ const state = vi.hoisted(() => ({
   secondary: false,
   providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
   settings: null as unknown as UnifiedSettings,
+  scratchWorkspaceRoot: null as string | null,
+  openScratch: vi.fn(),
+  testScript: vi.fn(),
   upsert: vi.fn(),
 }));
 const secondaryId = EnvironmentId.make("secondary");
@@ -90,6 +94,18 @@ function setup() {
   state.secondary = false;
   state.providers = Atom.make<ReadonlyArray<ServerProvider>>([]);
   state.settings = DEFAULT_UNIFIED_SETTINGS;
+  state.scratchWorkspaceRoot = null;
+  state.openScratch.mockReset().mockReturnValue(Effect.succeed({ id: scratchProjectId }));
+  state.testScript.mockReset().mockReturnValue(
+    Effect.succeed({
+      outcome: "run",
+      decision: null,
+      error: null,
+      logs: "",
+      durationMs: 1,
+      context: "{}",
+    }),
+  );
   state.upsert.mockReset().mockReturnValue(Effect.succeed({ id: task.id }));
   permissions.clear();
   taskLists.clear();
@@ -114,7 +130,10 @@ function environment() {
     entry: { target: { _tag: "PrimaryConnectionTarget" } },
     connection: { phase: state.connected ? "connected" : "disconnected" },
     serverConfig: state.connected
-      ? { environment: { platform: "linux", capabilities: { oneTimeSchedules: true } } }
+      ? {
+          environment: { platform: "linux", capabilities: { oneTimeSchedules: true } },
+          scratchWorkspaceRoot: state.scratchWorkspaceRoot,
+        }
       : null,
   };
 }
@@ -154,11 +173,26 @@ vi.mock(import("../../state/server"), async (original) => {
       providersValueAtom: (() => state.providers) as never,
       scheduledTasksLive: (({ environmentId }: { environmentId: string }) =>
         taskList(environmentId)) as never,
+      testScheduledTaskScript: {
+        ...actual.serverEnvironment.testScheduledTaskScript,
+        run: state.testScript,
+        permissionAtom: (id: string | null) => permissions.get(id ?? "")!,
+      },
       upsertScheduledTask: {
         ...actual.serverEnvironment.upsertScheduledTask,
         run: state.upsert,
         permissionAtom: (id: string | null) => permissions.get(id ?? "")!,
       },
+    },
+  };
+});
+vi.mock(import("../../state/projects"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    projectEnvironment: {
+      ...actual.projectEnvironment,
+      openScratch: { ...actual.projectEnvironment.openScratch, run: state.openScratch },
     },
   };
 });
@@ -301,6 +335,47 @@ describe("ScheduledTasksSettings", () => {
           input: expect.objectContaining({ modelSelection: selection }),
         }),
       );
+    },
+  );
+
+  it.each([
+    { editing: false, scratchUnavailable: false },
+    { editing: true, scratchUnavailable: false },
+    { editing: true, scratchUnavailable: true },
+  ])(
+    "resolves Scratch before testing a No project script (editing: $editing, unavailable: $scratchUnavailable)",
+    async ({ editing, scratchUnavailable }) => {
+      setupEffortTask();
+      state.scratchWorkspaceRoot = "/work/scratch";
+      if (scratchUnavailable)
+        state.openScratch.mockReturnValue(Effect.fail("Scratch is unavailable"));
+      await using screen = await render(
+        <ScheduledTasksSettings {...(editing ? { taskId: task.id } : {})} />,
+      );
+      if (!editing) await screen.getByRole("button", { name: "New task" }).click();
+      await page.getByRole("combobox", { name: "Project", exact: true }).click();
+      await page.getByRole("option", { name: "No project", exact: true }).click();
+      await page.getByRole("button", { name: "Advanced" }).click();
+      await userEvent.fill(page.getByLabelText("Check script"), "return true;");
+      const testButton = page.getByRole("button", { name: "Test script" });
+      await testButton.click();
+
+      if (scratchUnavailable) {
+        await expect.element(page.getByText(/Scratch is unavailable/)).toBeVisible();
+        await expect.element(testButton).toBeEnabled();
+        expect(state.testScript).not.toHaveBeenCalled();
+        return;
+      }
+
+      await expect.element(page.getByText("Runs", { exact: true })).toBeVisible();
+      expect(state.testScript).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+        environmentId,
+        input: expect.objectContaining({
+          ...(editing ? { id: task.id } : {}),
+          projectId: scratchProjectId,
+          source: "return true;",
+        }),
+      });
     },
   );
 
