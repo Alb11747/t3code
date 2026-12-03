@@ -42,6 +42,7 @@ import type { MenuAction } from "@react-native-menu/menu";
 
 import type { ThreadListProvider } from "../../state/thread-list-environments";
 import type { ThreadMoveAvailability } from "./threadOrder";
+import type { ThreadListV2Status } from "./threadListV2Status";
 import { groupThreadsByReportTo } from "@t3tools/client-runtime/state/report-folders";
 import {
   resolveThreadListV2ReportRollup,
@@ -75,18 +76,7 @@ export function resolveThreadListV2ProviderStack(
   return stack.at(-1)?.instanceId === currentInstanceId ? stack : [];
 }
 
-export type ThreadListV2Status =
-  | "connecting"
-  | "reconnecting"
-  | "offline"
-  | "approval"
-  | "input"
-  | "request"
-  | "working"
-  | "waiting"
-  | "failed"
-  | "limited"
-  | "ready";
+export type { ThreadListV2Status } from "./threadListV2Status";
 export type ThreadListV2SwipeAction = "archive" | "settle" | "unsettle" | "snooze" | "unsnooze";
 
 /**

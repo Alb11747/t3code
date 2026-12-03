@@ -1,4 +1,4 @@
-import type { ThreadListV2Status } from "./threadListV2";
+import type { ThreadListV2Status } from "./threadListV2Status";
 
 /**
  * Fork: a closed reporting-thread folder's most urgent hidden state, shown on its folder row so a
