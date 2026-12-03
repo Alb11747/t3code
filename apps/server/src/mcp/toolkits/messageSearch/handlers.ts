@@ -14,12 +14,7 @@ export const layer = McpToolAccess.toLayer(MessageSearchToolkit, {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const result = yield* (yield* MessageSearch.MessageSearch)
         .search({
-          threadId: input.threadId,
-          projectId: input.projectId,
-          authors: input.authors,
-          senderThreadId: input.senderThreadId,
-          query: input.query,
-          cursor: input.cursor,
+          ...input,
           limit: input.limit ?? 20,
           maxChars: input.maxChars ?? 2000,
         })

@@ -72,6 +72,7 @@ import { EnvironmentToolkit } from "../../apps/server/src/mcp/toolkits/environme
 import { HtmlToolkit } from "../../apps/server/src/mcp/toolkits/html/tools.ts";
 import { IssuesToolkit } from "../../apps/server/src/mcp/toolkits/issues/tools.ts";
 import { MessageToolkit } from "../../apps/server/src/mcp/toolkits/message/tools.ts";
+import { MessageSearchToolkit } from "../../apps/server/src/mcp/toolkits/messageSearch/tools.ts";
 import { OrchestratorToolkit } from "../../apps/server/src/mcp/toolkits/orchestrator/tools.ts";
 import { PreviewToolkit } from "../../apps/server/src/mcp/toolkits/preview/tools.ts";
 import { PreviewControlsToolkit } from "../../apps/server/src/mcp/toolkits/previewControls/tools.ts";
@@ -220,6 +221,7 @@ const McpToolUseCallWithAlternatives = Schema.Struct({
 });
 const McpToolUseExpectedCall = Schema.Struct({
   ...McpToolUseCallWithAlternatives.fields,
+  exactArrayArgs: Schema.optional(Schema.Record(Schema.String, Schema.Array(Schema.Unknown))),
   success: Schema.optional(Schema.Literal(true)),
 });
 type McpToolUseCall = typeof McpToolUseExpectedCall.Type;
@@ -539,6 +541,7 @@ const t3SourceTools: ReadonlyArray<Tool.Any> = [
   UsageToolkit,
   StallToolkit,
   MessageToolkit,
+  MessageSearchToolkit,
 ].flatMap((toolkit): ReadonlyArray<Tool.Any> => Object.values(toolkit.tools));
 // McpHttpServer decodes arguments with each tool's JSON codec, which drops undeclared keys.
 const t3InputDecoders = new Map(
@@ -2654,14 +2657,26 @@ export const gradeSample = (
   // `tool` may list alternatives, as in "link_pull_request|watch_pull_request"; counts add up.
   const count = (tool: string) =>
     calls.filter((call) => tool.split("|").includes(call.tool)).length;
-  const found = ({ tool, args = {}, argsAnyOf, success }: McpToolUseCall, among = calls) =>
+  const found = (
+    { tool, args = {}, argsAnyOf, exactArrayArgs, success }: McpToolUseCall,
+    among = calls,
+  ) =>
     among.some(
-      (call) =>
-        tool.split("|").includes(call.tool) &&
-        (success === undefined || call.failed === false) &&
-        matches(args, call.input) &&
-        (argsAnyOf === undefined ||
-          argsAnyOf.some((alternative) => matches(alternative, call.input))),
+      ({ tool: actualTool, failed, input }) =>
+        tool.split("|").includes(actualTool) &&
+        (success === undefined || failed === false) &&
+        matches(args, input) &&
+        (exactArrayArgs === undefined ||
+          (isRecord(input) &&
+            Object.entries(exactArrayArgs).every(([key, expected]) => {
+              const actual = input[key];
+              return (
+                Array.isArray(actual) &&
+                actual.length === expected.length &&
+                matchesEach(expected, actual)
+              );
+            }))) &&
+        (argsAnyOf === undefined || argsAnyOf.some((alternative) => matches(alternative, input))),
     );
   const label = ({ tool, args }: McpToolUseCall) => (args ? `${tool} ${valueText(args)}` : tool);
   for (const call of expect.calls ?? []) add(`calls ${label(call)}`, found(call));

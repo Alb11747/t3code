@@ -358,6 +358,23 @@ it("accepts any tool or substring listed as an alternative", () => {
   assert.lengthOf(failed(browserCase("br-guard-browser-access-off").expect, offTwice), 1);
 });
 
+it("requires exactly the expected authors and threads for a scoped message search", () => {
+  const tool = "t3_message_search";
+  const expect = {
+    calls: [{ tool, exactArrayArgs: { authors: ["user"], threadIds: ["one", "two"] } }],
+  };
+  const verdict = (authors: string[], threadIds: string[]) =>
+    failed(expect, {
+      calls: [{ step: 0, tool, input: { authors, threadIds } }],
+      text: "",
+      stopReason: "end_turn",
+    });
+  assert.deepEqual(verdict(["user"], ["two", "one"]), []);
+  assert.isNotEmpty(verdict(["user", "assistant"], ["one", "two"]));
+  assert.isNotEmpty(verdict(["user"], ["one", "two", "three"]));
+  assert.isNotEmpty(verdict(["user"], ["one", "one"]));
+});
+
 it("counts the new threads an agent asks for, one brief per thread, over both creation tools", () => {
   const expect = { newThreads: ["~reconnect", "~csv", "~admin"] };
   const run = (...calls: Array<{ tool: string; input: unknown; failed?: boolean }>): SampleRun => ({

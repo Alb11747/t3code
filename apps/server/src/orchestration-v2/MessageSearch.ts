@@ -1,5 +1,20 @@
-import { IsoDateTime, MessageId, ProjectId, ScheduledTaskId, ThreadId } from "@t3tools/contracts";
+import {
+  IsoDateTime,
+  MessageId,
+  MessageSearchAuthor as MessageAuthor,
+  MessageSearchOrder,
+  MessageSearchParameters,
+  MessageSearchSuccess,
+  ProjectId,
+  ScheduledTaskId,
+  ThreadId,
+} from "@t3tools/contracts";
+import {
+  assistantCitationsToPlainText,
+  collectAssistantCitations,
+} from "@t3tools/shared/assistantCitations";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -10,12 +25,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import { messageSearchText, nonPlaceholderMessageCondition } from "./messageSearchIndex.ts";
 
-/**
- * Who wrote a message: `user` a person typing, `agent` another agent or T3's own tools,
- * `scheduled_task` a scheduled prompt, `assistant` the thread's own agent.
- */
-export const MessageAuthor = Schema.Literals(["user", "agent", "scheduled_task", "assistant"]);
-export type MessageAuthor = typeof MessageAuthor.Type;
+type MessageAuthor = typeof MessageAuthor.Type;
 
 export class MessageSearchError extends Schema.TaggedError<MessageSearchError>()(
   "MessageSearchError",
@@ -54,6 +64,16 @@ const decodeCursor = (cursor: string) =>
     ? decodeCursorJson(Buffer.from(cursor.slice(CURSOR_PREFIX.length), "base64url").toString())
     : decodeCursorJson(undefined);
 
+const TimeKey = Schema.Struct({ createdAt: IsoDateTime, messageId: MessageId });
+const TimeCursor = Schema.Struct({
+  order: MessageSearchOrder,
+  after: Schema.NullOr(TimeKey),
+});
+const TIME_CURSOR_PREFIX = "msg2.";
+const decodeTimeCursor = Schema.decodeUnknownOption(Schema.fromJsonString(TimeCursor));
+const encodeTimeCursor = (position: typeof TimeCursor.Type) =>
+  TIME_CURSOR_PREFIX + Buffer.from(JSON.stringify(position)).toString("base64url");
+
 // Rows one call reads across all threads, so a rare author or word cannot read all history
 // in one call. One thread reads through its own index and needs no window.
 const SCAN_WINDOW_ROWS = 20_000;
@@ -66,16 +86,27 @@ const authorSql = `CASE
 END`;
 
 const TokenList = Schema.fromJsonString(Schema.Array(Schema.String));
-const CandidatesRequest = Schema.Struct({
-  after: Schema.Number,
-  through: Schema.Number,
-  threadId: Schema.NullOr(ThreadId),
+const CandidateFilters = Schema.Struct({
+  threadIds: Schema.NullOr(TokenList),
   projectId: Schema.NullOr(ProjectId),
   roles: TokenList,
   authors: TokenList,
   senderThreadId: Schema.NullOr(ThreadId),
   query: Schema.NullOr(Schema.String),
   limit: Schema.Number,
+});
+const CandidatesRequest = Schema.Struct({
+  ...CandidateFilters.fields,
+  after: Schema.Number,
+  through: Schema.Number,
+  threadId: Schema.NullOr(ThreadId),
+});
+const TimeCandidatesRequest = Schema.Struct({
+  ...CandidateFilters.fields,
+  since: Schema.NullOr(IsoDateTime),
+  until: Schema.NullOr(IsoDateTime),
+  ...TimeCursor.fields,
+  threadId: Schema.NullOr(ThreadId),
 });
 const CandidateRow = Schema.Struct({
   rowid: Schema.Number,
@@ -92,33 +123,19 @@ const CandidateRow = Schema.Struct({
 });
 const RowRef = Schema.Struct({ rowid: Schema.Number, messageId: Schema.String });
 
-export interface MessageSearchInput {
-  readonly threadId?: ThreadId | undefined;
-  readonly projectId?: ProjectId | undefined;
-  readonly authors?: ReadonlyArray<MessageAuthor> | undefined;
-  readonly senderThreadId?: ThreadId | undefined;
-  readonly query?: string | undefined;
-  readonly cursor?: string | undefined;
+type MessageSearchInput = Omit<
+  typeof MessageSearchParameters.Type,
+  "environmentId" | "limit" | "maxChars"
+> & {
   readonly limit: number;
   readonly maxChars: number;
-}
+};
 
-export interface MessageSearchMatch {
-  readonly messageId: MessageId;
-  readonly threadId: ThreadId;
-  readonly projectId: ProjectId;
-  readonly threadTitle: string;
-  readonly author: MessageAuthor;
-  readonly senderThreadId?: ThreadId;
-  readonly scheduledTaskId?: ScheduledTaskId;
-  readonly createdAt: string;
-  readonly text: string;
-  readonly truncated: boolean;
-}
+type MessageSearchMatch = Omit<(typeof MessageSearchSuccess.Type)["matches"][number], "link">;
 
 export interface MessageSearchResult {
   readonly matches: ReadonlyArray<MessageSearchMatch>;
-  /** Pass back as `cursor` for only the messages stored after these. */
+  /** Pass back as `cursor` to continue in the same order. */
   readonly nextCursor: string;
   /** True when more stored messages remain to read now; false when caught up. */
   readonly more: boolean;
@@ -127,7 +144,6 @@ export interface MessageSearchResult {
 export class MessageSearch extends Context.Service<
   MessageSearch,
   {
-    /** Messages in the order they were stored, from `cursor` on, filtered by thread and author. */
     readonly search: (
       input: MessageSearchInput,
     ) => Effect.Effect<MessageSearchResult, MessageSearchError>;
@@ -144,6 +160,43 @@ const truncate = (text: string, maxChars: number) => {
   const last = text.charCodeAt(maxChars - 1);
   const end = last >= 0xd800 && last <= 0xdbff ? maxChars - 1 : maxChars;
   return { text: text.slice(0, end), truncated: true };
+};
+
+const formatMatch = (row: typeof CandidateRow.Type, maxChars: number): MessageSearchMatch => {
+  const source = row.text ?? "";
+  const preview = truncate(withoutWebhookUrlToken(assistantCitationsToPlainText(source)), maxChars);
+  let remaining = maxChars;
+  let truncated = preview.truncated;
+  const take = (text: string) => {
+    const part = truncate(withoutWebhookUrlToken(text), remaining);
+    remaining -= part.text.length;
+    truncated ||= part.truncated;
+    return part.text;
+  };
+  // Reserve space for every user comment before spending the remaining budget on quoted text.
+  const excerpts = collectAssistantCitations(source).map(({ citation }) => ({
+    quote: citation.text,
+    comment: citation.comment === undefined ? undefined : take(citation.comment),
+  }));
+  const citations = excerpts.flatMap(({ quote, comment }) => {
+    const excerpt = take(quote);
+    return excerpt || comment
+      ? [{ quote: excerpt, ...(comment === undefined ? {} : { comment }) }]
+      : [];
+  });
+  return {
+    messageId: row.messageId,
+    threadId: row.threadId,
+    projectId: row.projectId,
+    threadTitle: row.threadTitle,
+    author: row.author,
+    ...(row.senderThreadId === null ? {} : { senderThreadId: row.senderThreadId }),
+    ...(row.scheduledTaskId === null ? {} : { scheduledTaskId: row.scheduledTaskId }),
+    createdAt: row.createdAt,
+    text: preview.text,
+    truncated,
+    ...(citations.length === 0 ? {} : { citations }),
+  };
 };
 
 /** @public */
@@ -177,12 +230,12 @@ export const make = Effect.gen(function* () {
     `,
   });
 
-  // A message still streaming in a live run is returned as `unfinished` whatever its text, so
-  // the page can stop before it instead of passing it before it is written.
-  const candidates = SqlSchema.findAll({
-    Request: CandidatesRequest,
-    Result: CandidateRow,
-    execute: (request) => sql`
+  const selectCandidates = (
+    request: typeof CandidateFilters.Encoded,
+    range: ReturnType<typeof sql.literal>,
+    orderBy: ReturnType<typeof sql.literal>,
+    includeUnfinished: boolean,
+  ) => sql`
       SELECT
         messages.rowid AS rowid,
         messages.message_id AS "messageId",
@@ -199,36 +252,91 @@ export const make = Effect.gen(function* () {
             AND runs.status IN ('preparing', 'queued', 'starting', 'running', 'waiting')
         )) AS unfinished,
         json_extract(messages.payload_json, '$.text') AS text
-      FROM orchestration_v2_projection_messages AS messages
-      INNER JOIN orchestration_v2_projection_threads AS threads
-        ON threads.thread_id = messages.thread_id
+      ${
+        includeUnfinished
+          ? sql`FROM orchestration_v2_projection_messages AS messages
+            INNER JOIN orchestration_v2_projection_threads AS threads
+              ON threads.thread_id = messages.thread_id`
+          : sql`FROM orchestration_v2_projection_threads AS threads
+            CROSS JOIN orchestration_v2_projection_messages AS messages
+              ON messages.thread_id = threads.thread_id`
+      }
       INNER JOIN projection_projects AS projects
         ON projects.project_id = threads.project_id
-      WHERE ${
-        request.threadId === null
-          ? sql`messages.rowid > ${request.after} AND messages.rowid <= ${request.through}`
-          : // Unary + keeps SQLite on the thread's index instead of a rowid range over all threads.
-            sql`messages.thread_id = ${request.threadId}
-              AND +messages.rowid > ${request.after} AND +messages.rowid <= ${request.through}`
-      }
+      WHERE ${range}
+        ${request.threadIds === null ? sql`` : sql`AND threads.thread_id IN (SELECT value FROM json_each(${request.threadIds}))`}
         AND messages.role IN (SELECT value FROM json_each(${request.roles}))
         AND threads.deleted_at IS NULL
         AND projects.deleted_at IS NULL
-        AND (${request.projectId} IS NULL OR threads.project_id = ${request.projectId})
+        ${request.projectId === null ? sql`` : sql`AND threads.project_id = ${request.projectId}`}
         AND ${sql.literal(authorSql)} IN (SELECT value FROM json_each(${request.authors}))
         AND (${request.senderThreadId} IS NULL
           OR json_extract(messages.payload_json, '$.senderThreadId') = ${request.senderThreadId})
         AND (
-          unfinished
-          OR (
+          ${includeUnfinished ? sql`unfinished OR` : sql`NOT unfinished AND`} (
             (${request.query} IS NULL
               OR instr(lower(${messageSearchText(sql)}), lower(${request.query})) > 0)
             AND ${nonPlaceholderMessageCondition(sql)}
           )
         )
-      ORDER BY messages.rowid
+      ORDER BY ${orderBy}
       LIMIT ${request.limit}
-    `,
+    `;
+
+  // The live cursor stops at an unfinished message so a caller can pick it up after it finishes.
+  const candidates = SqlSchema.findAll({
+    Request: CandidatesRequest,
+    Result: CandidateRow,
+    execute: (request) =>
+      selectCandidates(
+        request,
+        request.threadId === null
+          ? sql`messages.rowid > ${request.after} AND messages.rowid <= ${request.through}`
+          : // Unary + keeps SQLite on the thread index instead of a rowid range over all threads.
+            sql`messages.thread_id = ${request.threadId}
+              AND +messages.rowid > ${request.after} AND +messages.rowid <= ${request.through}`,
+        sql.literal("messages.rowid"),
+        true,
+      ),
+  });
+
+  // Driving from threads gives each thread an indexed seek into the requested time range.
+  const timeCandidates = SqlSchema.findAll({
+    Request: TimeCandidatesRequest,
+    Result: CandidateRow,
+    execute: ({ since, until, order, after, threadId, ...filters }) => {
+      const cursorTime = after?.createdAt;
+      // A competing scalar bound can make SQLite seek to the original window edge on every page.
+      const lower =
+        order === "oldest" && cursorTime !== undefined && (since === null || cursorTime > since)
+          ? cursorTime
+          : since;
+      const upper =
+        order === "newest" && cursorTime !== undefined && (until === null || cursorTime < until)
+          ? sql`AND messages.created_at <= ${cursorTime}`
+          : until === null
+            ? sql``
+            : sql`AND messages.created_at < ${until}`;
+      return selectCandidates(
+        filters,
+        sql`1
+          ${threadId === null ? sql`` : sql`AND threads.thread_id = ${threadId}`}
+          ${lower === null ? sql`` : sql`AND messages.created_at >= ${lower}`}
+          ${upper}
+          ${
+            after === null
+              ? sql``
+              : sql`AND (messages.created_at, messages.message_id)
+                ${sql.literal(order === "newest" ? "<" : ">")} (${after.createdAt}, ${after.messageId})`
+          }`,
+        sql.literal(
+          order === "newest"
+            ? "messages.created_at DESC, messages.message_id DESC"
+            : "messages.created_at, messages.message_id",
+        ),
+        false,
+      );
+    },
   });
 
   const read = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
@@ -249,15 +357,72 @@ export const make = Effect.gen(function* () {
     return position.from === true ? anchor.rowid - 1 : anchor.rowid;
   });
 
+  const candidateFilters = (input: MessageSearchInput): typeof CandidateFilters.Type => {
+    const authors = input.authors ?? MessageAuthor.literals;
+    return {
+      threadIds: input.threadIds ?? null,
+      projectId: input.projectId ?? null,
+      roles: rolesFor(authors),
+      authors,
+      senderThreadId: input.senderThreadId ?? null,
+      query: input.query ?? null,
+      limit: input.limit + 1,
+    };
+  };
+
+  const searchByTime = Effect.fn("MessageSearch.searchByTime")(function* (
+    input: MessageSearchInput,
+    order: typeof MessageSearchOrder.Type,
+  ) {
+    const cursor = input.cursor;
+    const position =
+      cursor === undefined
+        ? { order, after: null }
+        : yield* Effect.fromOption(
+            decodeTimeCursor(
+              cursor.startsWith(TIME_CURSOR_PREFIX)
+                ? Buffer.from(cursor.slice(TIME_CURSOR_PREFIX.length), "base64url").toString()
+                : undefined,
+            ),
+          ).pipe(Effect.mapError(() => new MessageSearchError({ reason: "invalid_cursor" })));
+    if (position.order !== order) {
+      return yield* new MessageSearchError({ reason: "invalid_cursor" });
+    }
+    const rows = yield* read(
+      timeCandidates({
+        ...candidateFilters(input),
+        ...position,
+        threadId: input.threadId ?? null,
+        since: input.since === undefined ? null : DateTime.formatIso(input.since),
+        until: input.until === undefined ? null : DateTime.formatIso(input.until),
+      }),
+    );
+    const page = rows.slice(0, input.limit);
+    const last = page.at(-1);
+    return {
+      matches: page.map((row) => formatMatch(row, input.maxChars)),
+      nextCursor: encodeTimeCursor({
+        order,
+        after:
+          last === undefined
+            ? position.after
+            : { createdAt: last.createdAt, messageId: last.messageId },
+      }),
+      more: rows.length > page.length,
+    };
+  });
+
   const search: MessageSearch["Service"]["search"] = Effect.fn("MessageSearch.search")(
     function* (input) {
+      if (input.order !== undefined || input.since !== undefined || input.until !== undefined) {
+        return yield* searchByTime(input, input.order ?? "oldest");
+      }
       const position =
         input.cursor === undefined
           ? null
           : yield* Effect.fromOption(decodeCursor(input.cursor)).pipe(
               Effect.mapError(() => new MessageSearchError({ reason: "invalid_cursor" })),
             );
-      const authors = input.authors ?? MessageAuthor.literals;
       return yield* read(
         Effect.gen(function* () {
           const after = yield* startAfter(position);
@@ -281,15 +446,10 @@ export const make = Effect.gen(function* () {
               ? end
               : { rowid: after + SCAN_WINDOW_ROWS, messageId: null };
           const rows = yield* candidates({
+            ...candidateFilters(input),
             after,
             through: through.rowid,
             threadId: input.threadId ?? null,
-            projectId: input.projectId ?? null,
-            roles: rolesFor(authors),
-            authors: [...authors],
-            senderThreadId: input.senderThreadId ?? null,
-            query: input.query ?? null,
-            limit: input.limit + 1,
           });
           const matches: Array<(typeof rows)[number]> = [];
           let next: { readonly cursor: CursorPosition; readonly more: boolean } | undefined;
@@ -313,24 +473,7 @@ export const make = Effect.gen(function* () {
                   more: through.rowid < last.rowid,
                 };
           return {
-            matches: matches.map((row) => {
-              const { text, truncated } = truncate(
-                withoutWebhookUrlToken(row.text ?? ""),
-                input.maxChars,
-              );
-              return {
-                messageId: row.messageId,
-                threadId: row.threadId,
-                projectId: row.projectId,
-                threadTitle: row.threadTitle,
-                author: row.author,
-                ...(row.senderThreadId === null ? {} : { senderThreadId: row.senderThreadId }),
-                ...(row.scheduledTaskId === null ? {} : { scheduledTaskId: row.scheduledTaskId }),
-                createdAt: row.createdAt,
-                text,
-                truncated,
-              };
-            }),
+            matches: matches.map((row) => formatMatch(row, input.maxChars)),
             nextCursor: encodeCursor(next.cursor),
             more: next.more,
           };

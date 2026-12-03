@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
+  EnvironmentId,
   EventId,
   MessageId,
   ProjectId,
@@ -10,10 +11,12 @@ import {
   ThreadId,
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
+import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as MessageSearch from "./MessageSearch.ts";
@@ -33,31 +36,32 @@ const coordinator = ThreadId.make("thread:coordinator");
 const worker = ThreadId.make("thread:worker");
 const deleted = ThreadId.make("thread:deleted");
 
-const createProject = Effect.flatMap(ProjectStore.ProjectStoreV2, (projects) =>
-  projects.apply({
-    sequence: 0,
-    eventId: EventId.make(`created:${project}`),
-    aggregateKind: "project",
-    aggregateId: project,
-    occurredAt: DateTime.formatIso(at(0)),
-    commandId: null,
-    causationEventId: null,
-    correlationId: null,
-    metadata: {},
-    type: "project.created",
-    payload: {
-      projectId: project,
-      title: "Messages",
-      workspaceRoot: "/work/messages",
-      defaultModelSelection: null,
-      scripts: [],
-      createdAt: DateTime.formatIso(at(0)),
-      updatedAt: DateTime.formatIso(at(0)),
-    },
-  }),
-);
+const createProject = (projectId = project) =>
+  Effect.flatMap(ProjectStore.ProjectStoreV2, (projects) =>
+    projects.apply({
+      sequence: 0,
+      eventId: EventId.make(`created:${projectId}`),
+      aggregateKind: "project",
+      aggregateId: projectId,
+      occurredAt: DateTime.formatIso(at(0)),
+      commandId: null,
+      causationEventId: null,
+      correlationId: null,
+      metadata: {},
+      type: "project.created",
+      payload: {
+        projectId,
+        title: "Messages",
+        workspaceRoot: "/work/messages",
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt: DateTime.formatIso(at(0)),
+        updatedAt: DateTime.formatIso(at(0)),
+      },
+    }),
+  );
 
-const thread = (threadId: ThreadId, deletedAt: DateTime.Utc | null = null) =>
+const thread = (threadId: ThreadId, deletedAt: DateTime.Utc | null = null, projectId = project) =>
   ({
     id: EventId.make(`created:${threadId}`),
     type: "thread.created",
@@ -68,7 +72,7 @@ const thread = (threadId: ThreadId, deletedAt: DateTime.Utc | null = null) =>
       createdBy: "user",
       creationSource: "web",
       id: threadId,
-      projectId: project,
+      projectId,
       title: `Title of ${threadId}`,
       providerInstanceId,
       modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
@@ -102,7 +106,6 @@ const message = (
     readonly scheduledTaskId?: ScheduledTaskId;
     readonly streaming?: boolean;
     readonly runId?: RunId;
-    // Stored order, not this time, is the order the search reads.
     readonly minute?: number;
   } = {},
 ) =>
@@ -140,7 +143,7 @@ it.effect("filters by author and resumes from a saved cursor with only newer mes
     const sql = yield* SqlClient.SqlClient;
     const apply = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =>
       Effect.forEach(events, projections.apply, { discard: true });
-    yield* createProject;
+    yield* createProject();
     yield* apply([
       thread(coordinator),
       thread(worker),
@@ -250,7 +253,7 @@ it.effect("stops before a reply still streaming in a live run, then returns it f
     const runId = RunId.make("run:streaming");
     const apply = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =>
       Effect.forEach(events, projections.apply, { discard: true });
-    yield* createProject;
+    yield* createProject();
     yield* apply([thread(threadId)]);
     yield* sql`
       INSERT INTO orchestration_v2_projection_runs
@@ -284,5 +287,178 @@ it.effect("stops before a reply still streaming in a live run, then returns it f
       MessageId.make("streaming-reply"),
       MessageId.make("after-reply"),
     ]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("seeks to a project time range and pages messages across selected threads", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const messages = yield* MessageSearch.MessageSearch;
+    const sql = yield* SqlClient.SqlClient;
+    const outsideProject = ProjectId.make("project:outside");
+    const outsideThread = ThreadId.make("thread:outside");
+    const unselected = ThreadId.make("thread:unselected");
+    const comment = "Hold the release until Tuesday. 🕒";
+    const quote = "Ship on Monday?";
+    const citation = serializeAssistantCitation({
+      version: 1,
+      environmentId: EnvironmentId.make("env:messages"),
+      threadId: coordinator,
+      messageId: MessageId.make("quoted-answer"),
+      text: quote,
+      start: 0,
+      end: quote.length,
+      prefix: "",
+      suffix: "",
+      comment,
+    });
+    const longQuote = "Prior explanation. ".repeat(112);
+    const quoted = {
+      version: 1 as const,
+      environmentId: EnvironmentId.make("env:messages"),
+      threadId: coordinator,
+      messageId: MessageId.make("long-answer"),
+      text: longQuote,
+      start: 0,
+      end: longQuote.length,
+      prefix: "",
+      suffix: "",
+    };
+    const decision = "Keep the exact switch setting.";
+    yield* createProject();
+    yield* createProject(outsideProject);
+    yield* Effect.forEach(
+      [
+        thread(coordinator),
+        thread(worker),
+        thread(unselected),
+        thread(deleted, at(0)),
+        thread(outsideThread, null, outsideProject),
+        message(worker, "z-tie", "Proceed with the release", { minute: 3 }),
+        message(coordinator, "at-end", "Release confirmed", { minute: 4 }),
+        message(coordinator, "at-start", "Release requested", { minute: 2 }),
+        message(coordinator, "a-tie", `My decision: ${citation}`, { minute: 3 }),
+        message(worker, "too-early", "Release postponed", { minute: 1 }),
+        message(unselected, "unselected", "Release postponed", { minute: 3 }),
+        message(deleted, "deleted", "Release postponed", { minute: 3 }),
+        message(outsideThread, "outside", "Release postponed", { minute: 3 }),
+        message(worker, "agent", "Release postponed", { minute: 3, createdBy: "agent" }),
+        message(worker, "no-match", "Check the docs", { minute: 3 }),
+        message(
+          coordinator,
+          "long-quote",
+          `${serializeAssistantCitation(quoted)} ${serializeAssistantCitation({ ...quoted, comment: decision })}`,
+          { minute: 3 },
+        ),
+      ],
+      projections.apply,
+      { discard: true },
+    );
+
+    const input = {
+      projectId: project,
+      authors: ["user"] as const,
+      query: "release",
+      since: at(2),
+      until: at(4),
+      limit: 10,
+      maxChars: 150,
+    };
+    const statements: Array<ReturnType<Statement.Statement<unknown>["compile"]>> = [];
+    const observe: Statement.Transformer = (statement) => {
+      const compiled = statement.compile();
+      if (compiled[0].includes("ORDER BY messages.created_at")) statements.push(compiled);
+      return Effect.succeed(statement);
+    };
+    const projectWide = yield* messages
+      .search(input)
+      .pipe(Effect.provideService(Statement.CurrentTransformer, observe));
+    assert.deepEqual(ids(projectWide), [
+      MessageId.make("at-start"),
+      MessageId.make("a-tie"),
+      MessageId.make("unselected"),
+      MessageId.make("z-tie"),
+    ]);
+    const explain = ([query, params]: (typeof statements)[number]) =>
+      sql
+        .unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, params)
+        .pipe(Effect.map((plan) => plan.map(({ detail }) => detail).join("\n")));
+    assert.lengthOf(statements, 1);
+    const projectPlan = yield* explain(statements[0]!);
+    const dateSeek =
+      /SEARCH messages USING INDEX orchestration_v2_projection_messages_thread_created_idx \(thread_id=\? AND created_at>\? AND created_at<\?\)/;
+    assert.match(projectPlan, dateSeek);
+
+    const newest = {
+      ...input,
+      threadIds: [coordinator, worker],
+      order: "newest" as const,
+      limit: 1,
+    };
+    statements.length = 0;
+    const first = yield* messages
+      .search(newest)
+      .pipe(Effect.provideService(Statement.CurrentTransformer, observe));
+    assert.lengthOf(statements, 1);
+    assert.match(yield* explain(statements[0]!), dateSeek);
+    assert.deepEqual(ids(first), [MessageId.make("z-tie")]);
+    assert.isTrue(first.more);
+    const second = yield* messages
+      .search({ ...newest, cursor: first.nextCursor })
+      .pipe(Effect.provideService(Statement.CurrentTransformer, observe));
+    assert.deepEqual(ids(second), [MessageId.make("a-tie")]);
+    assert.isTrue(second.more);
+    assert.deepInclude(second.matches[0], {
+      text: `My decision: ${quote}\nComment: ${comment}`,
+      citations: [{ quote, comment }],
+    });
+    const indexedBound = (statement: (typeof statements)[number], operator: "<=" | ">=") => {
+      const [query, params] = statement;
+      const scalar = `messages.created_at ${operator} ?`;
+      const start = query.indexOf(scalar);
+      assert.isAtLeast(start, 0, query);
+      return params[query.slice(0, start).split("?").length - 1];
+    };
+    assert.equal(indexedBound(statements[1]!, "<="), DateTime.formatIso(at(3)));
+    assert.match(yield* explain(statements[1]!), dateSeek);
+    const oldest = yield* messages.search({ ...input, limit: 2 });
+    yield* messages
+      .search({ ...input, limit: 2, cursor: oldest.nextCursor })
+      .pipe(Effect.provideService(Statement.CurrentTransformer, observe));
+    assert.equal(indexedBound(statements[2]!, ">="), DateTime.formatIso(at(3)));
+    assert.match(yield* explain(statements[2]!), dateSeek);
+    const quotedDecision = yield* messages.search({
+      ...input,
+      query: "exact switch",
+      maxChars: 2000,
+    });
+    assert.deepEqual(ids(quotedDecision), [MessageId.make("long-quote")]);
+    assert.deepInclude(quotedDecision.matches[0], {
+      citations: [
+        { quote: longQuote.slice(0, 2000 - decision.length) },
+        { quote: "", comment: decision },
+      ],
+      truncated: true,
+    });
+    const last = yield* messages.search({ ...newest, cursor: second.nextCursor });
+    assert.deepEqual(ids(last), [MessageId.make("at-start")]);
+    assert.isFalse(last.more);
+    const reversed = yield* Effect.flip(
+      messages.search({ ...newest, order: "oldest", cursor: first.nextCursor }),
+    );
+    assert.strictEqual(reversed.reason, "invalid_cursor");
+    const noThreads = yield* messages.search({ ...input, threadIds: [] });
+    assert.deepEqual(ids(noThreads), []);
+    for (const [since, until] of [
+      [at(-2), at(0)],
+      [at(5), at(6)],
+    ] as const) {
+      const empty = yield* messages.search({ ...newest, since, until });
+      assert.deepEqual(ids(empty), []);
+      assert.isFalse(empty.more);
+      const emptyThread = yield* messages.search({ ...input, threadId: coordinator, since, until });
+      assert.deepEqual(ids(emptyThread), []);
+      assert.isFalse(emptyThread.more);
+    }
   }).pipe(Effect.provide(layerTest)),
 );
