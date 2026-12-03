@@ -482,7 +482,15 @@ it.effect.each([
               Deferred.await(ended).pipe(
                 Effect.as({
                   threadId: input.threadId,
-                  run: { ...run, id: input.runId, userMessageId: "" },
+                  run:
+                    input.runId === "run:1"
+                      ? {
+                          ...run,
+                          id: input.runId,
+                          status: "completed",
+                          userMessageId: "message:earlier",
+                        }
+                      : { ...run, userMessageId: "" },
                   timedOut: false,
                 } as never),
               ),
