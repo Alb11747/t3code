@@ -53,6 +53,15 @@ a link to the closed one. For a closed PR, open a new PR that links it. Check
 the state (`gh issue view <n> -R pingdotgg/t3code --json state`) right before
 you post anything, because issues close while you work.
 
+Upstream maintainers take over PRs with an automated pipeline and mark it
+with `takeover:*` labels. On any upstream PR you work on, check its labels
+(`gh pr view <n> -R pingdotgg/t3code --json labels`) before starting work, at
+each milestone, and right before every push or comment. While
+`takeover:in-progress` is set, stop: push and post nothing and keep local
+commits unpushed. Resume once the takeover is idle (that label is gone). A
+push during a takeover stops the pipeline for good; if it does, close the PR
+and open a new one on the pipeline's commits instead of pushing again.
+
 If the user asks you to file an issue and you confirm the bug only affects
 the fork, that request also authorizes a fork fix. Fix it yourself, delegate
 the fix to a subagent, or start a new top-level T3 thread to fix it. Give
