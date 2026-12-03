@@ -307,7 +307,8 @@ export function resolveThreadListV2Status(
     | "connectionPhase"
     | "pendingBackgroundTasks"
     | "remoteWorking"
-  >,
+  > &
+    Partial<Pick<EnvironmentThreadShell, "source">>,
 ): ThreadListV2Status {
   if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
     return "approval";
@@ -321,6 +322,7 @@ export function resolveThreadListV2Status(
   }
   const connectionStatus = resolveThreadConnectionStatus(thread);
   if (connectionStatus !== null) return connectionStatus;
+  if (thread.source?.codexUsageHold != null) return "waiting";
   if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) {
     return "waiting";
   }

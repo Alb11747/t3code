@@ -50,7 +50,14 @@ import {
 } from "@t3tools/client-runtime/state/thread-sort";
 import { resolveProjectExpanded } from "../uiStateStore";
 import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
-import { EnvironmentId, ProjectId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  EventId,
+  ProjectId,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
 
 import {
   DEFAULT_INTERACTION_MODE,
@@ -548,6 +555,29 @@ describe("resolveThreadStatusPill", () => {
     // Its own work comes first once it stops waiting on the held child.
     expect(resolveThreadStatusPill({ thread: { ...resumed, ...stalledChild } })).toMatchObject({
       label: "Working",
+    });
+  });
+
+  it("keeps a quota-held Codex run in the inbox with a waiting status", () => {
+    const base = makeThreadFixture();
+    const source = {
+      ...base.source,
+      activeRunId: RunId.make("held-codex-run"),
+      latestRunId: RunId.make("held-codex-run"),
+      status: "waiting" as const,
+      activityRunStatus: "waiting" as const,
+    };
+    const unheld = presentThreadShell(base.environmentId, source);
+    const held = presentThreadShell(base.environmentId, {
+      ...source,
+      codexUsageHold: { token: EventId.make("quota-hold"), reason: "usage-limit", resetAt: null },
+    });
+    expect(resolveSidebarRowStatus(unheld)).toBe("working");
+    expect(resolveSidebarRowStatus(held)).toBe("waiting");
+    expect(isSidebarThreadWorking(held)).toBe(false);
+    expect(resolveThreadStatusPill({ thread: held })).toMatchObject({
+      label: "Waiting for Codex quota",
+      pulse: false,
     });
   });
 

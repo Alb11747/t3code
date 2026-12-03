@@ -681,6 +681,7 @@ type ThreadStatusInput = Pick<
   | "connectionPhase"
   | "remoteWorking"
 > & {
+  source?: Pick<SidebarThreadSummary["source"], "codexUsageHold"> | undefined;
   pacedUntil?: SidebarThreadSummary["pacedUntil"] | undefined;
   lastVisitedAt?: string | null | undefined;
   pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"] | undefined;
@@ -988,7 +989,7 @@ type SidebarThreadStatusInput = Pick<
   | "remoteWorking"
 > & {
   readonly pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"];
-};
+} & Pick<ThreadStatusInput, "source">;
 
 export function resolveSidebarThreadStatus(thread: SidebarThreadStatusInput): SidebarThreadStatus {
   if (thread.hasPendingApprovals || thread.pendingSubagentRequest === "approval") {
@@ -1003,6 +1004,7 @@ export function resolveSidebarThreadStatus(thread: SidebarThreadStatusInput): Si
   }
   const connectionStatus = resolveThreadConnectionStatus(thread);
   if (connectionStatus !== null) return connectionStatus;
+  if (thread.source?.codexUsageHold != null) return "waiting";
   if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) {
     return "waiting";
   }
@@ -1316,6 +1318,14 @@ export function resolveThreadStatusPill(input: {
     };
   }
 
+  const codexHold = thread.source?.codexUsageHold;
+  if (codexHold != null) {
+    return {
+      ...STALLING_PILL,
+      label:
+        codexHold.reason === "paused" ? msg("Codex is paused") : msg("Waiting for Codex quota"),
+    };
+  }
   if (
     thread.remoteWorking ||
     (thread.runtime?.status === "running" && thread.blockedOnThreadWait !== true) ||

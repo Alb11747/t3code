@@ -18,6 +18,7 @@ import { canSnooze, resolveSnoozePresets } from "@t3tools/client-runtime/state/t
 import {
   CommandId,
   EnvironmentId,
+  EventId,
   MessageId,
   OrchestrationV2ThreadShell,
   ProjectId,
@@ -239,6 +240,23 @@ describe("resolveThreadListV2Status", () => {
       expect(resolveThreadListV2Status({ ...thread, hasPendingUserInput: true })).toBe("input");
     },
   );
+
+  it("presents quota-held Codex runs as Waiting instead of Working", () => {
+    const runId = RunId.make("held-codex-run");
+    const raw = makeRawThreadShell({
+      status: "waiting",
+      activityRunStatus: "waiting",
+      activeRunId: runId,
+      latestRunId: runId,
+    });
+    const unheld = presentThreadShell(environmentId, raw);
+    const held = presentThreadShell(environmentId, {
+      ...raw,
+      codexUsageHold: { token: EventId.make("quota-hold"), reason: "usage-limit", resetAt: null },
+    });
+    expect(resolveThreadListV2Status(unheld)).toBe("working");
+    expect(resolveThreadListV2Status(held)).toBe("waiting");
+  });
 
   it("presents decoded thread waits as Waiting while preserving requests and older servers", () => {
     const raw = makeRawThreadShell({
