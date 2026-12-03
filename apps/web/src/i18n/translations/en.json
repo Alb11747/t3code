@@ -22479,5 +22479,14 @@
   "8cda06b6262a3119": "Codex pause resume quota",
   "92cdc1af3848fec2": "Require permission to spend credits on this hub",
   "cbb6d6ec6229a334": "Applies to every client that routes through this hub.",
-  "7cd7cc4a3705f09b": "All Codex accounts"
+  "7cd7cc4a3705f09b": "All Codex accounts",
+  "fb55df1adb7cc4c5": [
+    "Switched from ",
+    ["from"],
+    " to ",
+    ["to"],
+    ": ",
+    ["from"],
+    " ran out of usage."
+  ]
 }

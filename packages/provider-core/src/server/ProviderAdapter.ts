@@ -79,6 +79,11 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   workspace: Schema.optional(ProviderAdapterV2RuntimeWorkspace),
   /** Fork: the thread's auto-compaction limit in tokens; adapters cap it at the model's window. */
   autoCompactLimit: Schema.optional(PositiveInt),
+  /**
+   * Fork: the thread's hub account choice waits when its account runs out, so a quota router must
+   * not fail its requests over to another account.
+   */
+  waitWhenOut: Schema.optional(Schema.Boolean),
 });
 export type ProviderAdapterV2RuntimePolicy = typeof ProviderAdapterV2RuntimePolicy.Type;
 

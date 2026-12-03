@@ -7,7 +7,10 @@ import {
   ProviderInstanceId,
   RuntimeMode,
   ThreadId,
+  threadAccountChoiceFor,
+  threadAccountChoiceStalls,
 } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -82,6 +85,16 @@ export class RuntimePolicyV2 extends Context.Service<RuntimePolicyV2, RuntimePol
 // Fork: every provider start, resume and fork resolves this policy, so the limit reaches them all.
 const threadAutoCompactLimit = (thread: OrchestrationV2AppThread) =>
   thread.autoCompactLimit == null ? {} : { autoCompactLimit: thread.autoCompactLimit };
+
+// Fork: resolved per turn start, so a stopped wait that resumes at a reset waits again then.
+const threadWaitsWhenOut = (
+  thread: OrchestrationV2AppThread,
+  modelSelection: ModelSelection,
+  now: number,
+) => {
+  const choice = threadAccountChoiceFor(thread.accountChoice, modelSelection.instanceId);
+  return choice !== null && threadAccountChoiceStalls(choice, now);
+};
 
 export function providerRuntimeMode(
   runtimeMode: RuntimeMode,
@@ -202,6 +215,9 @@ export const layerFromProjectStore: Layer.Layer<
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
           ...threadAutoCompactLimit(input.thread),
           ...(input.thread.planUsageOnly ? { planUsageOnly: true } : {}),
+          ...(threadWaitsWhenOut(input.thread, input.modelSelection, yield* Clock.currentTimeMillis)
+            ? { waitWhenOut: true }
+            : {}),
         });
       }),
     });

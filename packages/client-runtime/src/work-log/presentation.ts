@@ -94,6 +94,18 @@ export function contextCompactionLabel(item: CompactionLabelItem, resolve: M = m
     : resolve(msg("Context compacted"));
 }
 
+type SystemNoticeLabelItem = Pick<
+  Extract<OrchestrationV2TurnItem, { type: "system_notice" }>,
+  "message" | "accountSwitch"
+>;
+
+/** Fork: a system notice's text; a quota router's account switch is worded here to translate it. */
+export function systemNoticeLabel(item: SystemNoticeLabelItem, resolve: M = mFallback): string {
+  if (!item.accountSwitch) return item.message;
+  const { from, to } = item.accountSwitch;
+  return resolve(msg`Switched from ${{ from }} to ${{ to }}: ${{ from }} ran out of usage.`);
+}
+
 export interface WorkLogPresentationEntry {
   readonly questionAnswer?: import("@t3tools/contracts").UserInputAttachmentAnswerPayload;
   readonly id: string;

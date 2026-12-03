@@ -136,6 +136,7 @@ export class UsageLimitSources extends Context.Service<
     | "unsteer"
     | "margin"
     | "subscriptionEnd"
+    | "accountSwitches"
   >
 >()("t3/usage/UsageLimitSources") {}
 
@@ -752,6 +753,7 @@ export const make = Effect.gen(function* () {
     unsteer: api.unsteer,
     margin: api.margin,
     subscriptionEnd: api.subscriptionEnd,
+    accountSwitches: api.accountSwitches,
     refresh,
     refreshCodexCreditPolicies: refreshCodexCreditPolicies(),
     updateCodexCreditPolicy,

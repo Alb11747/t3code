@@ -213,4 +213,54 @@ describe("quota-router account controls", () => {
       expect(accounts.map((account) => account.routerAlias)).toEqual(aliases);
     }),
   );
+
+  it.effect("reads a session's silent account switches and skips unreadable entries", () =>
+    Effect.gen(function* () {
+      const test = routerHub(() => ({
+        switches: [
+          {
+            id: "sw-1",
+            session: "sanitized",
+            provider: "claude",
+            from_account: "account-0123456789abcdef",
+            to_account: "account-fedcba9876543210",
+            reason: "usage_limit",
+            at: "2026-12-03T01:20:00Z",
+          },
+          {
+            id: "sw-2",
+            from_account: "account-0123456789abcdef",
+            to_account: "account-fedcba9876543210",
+            reason: "usage_limit",
+            at: "not a time",
+          },
+        ],
+      }));
+      const switches = yield* (yield* test.api).accountSwitches(hub, {
+        provider: "claude",
+        session,
+      });
+      expect(switches).toEqual([
+        {
+          id: "sw-1",
+          from: "account-0123456789abcdef",
+          to: "account-fedcba9876543210",
+          reason: "usage_limit",
+          at: "2026-12-03T01:20:00.000Z",
+        },
+      ]);
+      expect(test.requests[0]?.path).toBe(
+        `/v0/management/control/subscription-outcomes?provider=claude&session=${session}`,
+      );
+    }),
+  );
+
+  it.effect("reads no switches from a hub without the endpoint", () =>
+    Effect.gen(function* () {
+      const test = routerHub(() => new Response("", { status: 404 }));
+      expect(
+        yield* (yield* test.api).accountSwitches(hub, { provider: "codex", session }),
+      ).toBeNull();
+    }),
+  );
 });

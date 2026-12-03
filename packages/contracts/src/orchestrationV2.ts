@@ -1977,6 +1977,12 @@ const OrchestrationV2SystemNoticeLevel = Schema.Literals(["info", "warning", "er
 /** A notice about an MCP server that a sign-in from the thread would fix. */
 const OrchestrationV2McpSignIn = Schema.Struct({ server: Schema.String });
 
+/**
+ * Fork: a quota router moved the thread's requests to another account because `from` ran out of
+ * usage. Both are the account names T3 shows; clients word the notice from them.
+ */
+const OrchestrationV2AccountSwitch = Schema.Struct({ from: Schema.String, to: Schema.String });
+
 /** A same-harness model or effort change that took effect with this message. */
 export const OrchestrationV2ModelSwitch = Schema.Struct({
   from: ModelSelection,
@@ -2281,6 +2287,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     keepWarm: Schema.optionalKey(ClaudeKeepWarmHold),
     level: Schema.optional(OrchestrationV2SystemNoticeLevel),
     mcpSignIn: Schema.optional(OrchestrationV2McpSignIn),
+    accountSwitch: Schema.optionalKey(OrchestrationV2AccountSwitch),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -3222,6 +3229,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     keepWarm: Schema.optionalKey(ClaudeKeepWarmHold),
     level: Schema.optional(OrchestrationV2SystemNoticeLevel),
     mcpSignIn: Schema.optional(OrchestrationV2McpSignIn),
+    accountSwitch: Schema.optionalKey(OrchestrationV2AccountSwitch),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,

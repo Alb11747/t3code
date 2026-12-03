@@ -13192,5 +13192,14 @@
   "2255d8f83c53873c": "Impossible d’utiliser les crédits",
   "92cdc1af3848fec2": "Exiger une autorisation pour dépenser des crédits sur ce hub",
   "cbb6d6ec6229a334": "S’applique à tous les clients qui passent par ce hub.",
-  "7cd7cc4a3705f09b": "Tous les comptes Codex"
+  "7cd7cc4a3705f09b": "Tous les comptes Codex",
+  "fb55df1adb7cc4c5": [
+    "Passage de ",
+    ["from"],
+    " à ",
+    ["to"],
+    " : le quota de ",
+    ["from"],
+    " est épuisé."
+  ]
 }

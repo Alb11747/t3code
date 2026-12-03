@@ -102,6 +102,7 @@ import * as ClaudeKeepWarm from "./provider/ClaudeKeepWarm.ts";
 import * as HubModelAliases from "./provider/HubModelAliases.ts";
 import * as HubModelAliasSync from "./usage/HubModelAliasSync.ts";
 import * as ThreadAccountRouting from "./provider/ThreadAccountRouting.ts";
+import * as RouterAccountSwitchNotices from "./usage/RouterAccountSwitchNotices.ts";
 import * as ThreadAccountService from "./usage/ThreadAccountService.ts";
 import * as PacedThreads from "./usage/PacedThreads.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
@@ -828,6 +829,15 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       yield* (yield* OrchestrationMilestones.OrchestrationMilestones).start();
     }),
   ).pipe(Layer.provide(OrchestrationMilestones.layer), Layer.provide(ProjectionStoreV2.layer)),
+  // Fork: notices for a quota router's silent account switches.
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      yield* (yield* RouterAccountSwitchNotices.RouterAccountSwitchNotices).start();
+    }),
+  ).pipe(
+    Layer.provide(RouterAccountSwitchNotices.layer),
+    Layer.provide(Layer.merge(ProjectionStoreV2.layer, RuntimeLayer.layerEventSink)),
+  ),
   ProviderUsageLimitsIngestion.layer,
   layerThreadAccounts,
   PacedThreads.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),

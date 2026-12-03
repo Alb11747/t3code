@@ -6,6 +6,7 @@ import { compactT3McpToolOutput } from "@t3tools/shared/toolOutput";
 
 import {
   contextCompactionLabel,
+  systemNoticeLabel,
   resolveViewedImageAsset,
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
@@ -52,6 +53,16 @@ it("explains a skipped idle compaction distinctly from a stopped compaction", ()
       summary: "The warm account was unavailable.",
     }),
   ).toBe("Idle compaction skipped · The warm account was unavailable.");
+});
+
+it("words a router account switch from its accounts, not the server's text", () => {
+  expect(
+    systemNoticeLabel({
+      message: "server-authored English",
+      accountSwitch: { from: "work", to: "spare (Pro)" },
+    }),
+  ).toBe("Switched from work to spare (Pro): work ran out of usage.");
+  expect(systemNoticeLabel({ message: "Other notice" })).toBe("Other notice");
 });
 
 describe("workEntryIndicatesToolFailure", () => {

@@ -300,6 +300,22 @@ const NextPick = Schema.Struct({
   switch_below_context_tokens: Schema.optional(Schema.NullOr(Schema.Number)),
 });
 
+// Fork: quota router 0.62 reports the accounts it moved a session off silently after a usage limit.
+const SubscriptionOutcomes = Schema.Struct({
+  switches: Schema.NullOr(
+    Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        from_account: Schema.String,
+        to_account: Schema.String,
+        reason: Schema.String,
+        at: Schema.String,
+      }),
+    ),
+  ),
+});
+const decodeSubscriptionOutcomes = Schema.decodeUnknownEffect(SubscriptionOutcomes);
+
 const decodeCacheExpiry = Schema.decodeUnknownEffect(
   Schema.NullOr(
     Schema.Struct({ expires_at: Schema.String, ttl_ms: Schema.Literals([300_000, 3_600_000]) }),
@@ -1266,6 +1282,39 @@ export const makeCliproxyApi = Effect.gen(function* () {
     };
   });
 
+  /**
+   * The router's silent account switches for a session; null when the hub does not report them
+   * (stock CLIProxyAPI or a router before 0.62). `session` is the native session id.
+   */
+  const accountSwitches = Effect.fn("CliproxyApi.accountSwitches")(function* (
+    config: CliproxyHub,
+    input: { readonly provider: RouterProvider; readonly session: string },
+  ) {
+    const query = new URLSearchParams({ provider: input.provider, session: input.session });
+    const outcomes = yield* management(config, `control/subscription-outcomes?${query}`).pipe(
+      Effect.flatMap(decodeSubscriptionOutcomes),
+      Effect.tapError((error) =>
+        Effect.logDebug("quota router could not report account switches", { error }),
+      ),
+      Effect.option,
+    );
+    if (Option.isNone(outcomes)) return null;
+    return (outcomes.value.switches ?? []).flatMap((entry) => {
+      const at = Option.getOrNull(Option.map(DateTime.make(entry.at), DateTime.formatIso));
+      return at === null || entry.id === ""
+        ? []
+        : [
+            {
+              id: entry.id,
+              from: entry.from_account,
+              to: entry.to_account,
+              reason: entry.reason,
+              at,
+            },
+          ];
+    });
+  });
+
   const cacheExpiry = Effect.fn("CliproxyApi.cacheExpiry")(function* (
     config: CliproxyHub,
     session: string,
@@ -1500,6 +1549,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
     nextPickReset,
     nextPick,
     codexCreditPolicy,
+    accountSwitches,
     cacheExpiry,
     control,
     pin,

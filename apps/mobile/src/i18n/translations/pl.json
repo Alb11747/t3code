@@ -14181,5 +14181,14 @@
   "2255d8f83c53873c": "Nie udało się użyć kredytów",
   "92cdc1af3848fec2": "Wymagaj zgody na wydawanie kredytów w tym hubie",
   "cbb6d6ec6229a334": "Dotyczy wszystkich klientów korzystających z tego huba.",
-  "7cd7cc4a3705f09b": "Wszystkie konta Codex"
+  "7cd7cc4a3705f09b": "Wszystkie konta Codex",
+  "fb55df1adb7cc4c5": [
+    "Przełączono z ",
+    ["from"],
+    " na ",
+    ["to"],
+    ": ",
+    ["from"],
+    " wyczerpało limit."
+  ]
 }

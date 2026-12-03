@@ -13007,5 +13007,14 @@
   "2255d8f83c53873c": "Det gick inte att använda krediter",
   "92cdc1af3848fec2": "Kräv tillstånd för att använda krediter på den här hubben",
   "cbb6d6ec6229a334": "Gäller alla klienter som använder den här hubben.",
-  "7cd7cc4a3705f09b": "Alla Codex-konton"
+  "7cd7cc4a3705f09b": "Alla Codex-konton",
+  "fb55df1adb7cc4c5": [
+    "Bytte från ",
+    ["from"],
+    " till ",
+    ["to"],
+    ": ",
+    ["from"],
+    " har nått sin gräns."
+  ]
 }

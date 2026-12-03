@@ -114,6 +114,7 @@ export interface ClaudeAdapterForkSuiteInput<HarnessError, CaptureError> {
     readonly messageCreatedBy?: ProviderAdapter.ProviderAdapterV2TurnInput["message"]["createdBy"];
     readonly messageCreationSource?: ProviderAdapter.ProviderAdapterV2TurnInput["message"]["creationSource"];
     readonly modelSelection?: ModelSelection;
+    readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
   }) => ProviderAdapter.ProviderAdapterV2TurnInput;
   readonly captureSdkExecutablePaths: (
     binaryPath: string,
@@ -1943,6 +1944,62 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
           ),
         ),
       ),
+  );
+
+  it.effect("tells a quota router when the thread waits for its account", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarnessWithOptions({
+        settings: {
+          ...DEFAULT_CLAUDE_SETTINGS,
+          launchArgs: `--settings '{"env":{"ANTHROPIC_BASE_URL":"https://gateway.example/api","ANTHROPIC_CUSTOM_HEADERS":"X-Team: blue\\nX-T3-Wait-When-Out: 0"}}'`,
+        },
+        freshQueueOnReopen: true,
+      });
+      const now = yield* DateTime.now;
+      const turn = (ordinal: number, waitWhenOut: boolean) =>
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make(`attempt-wait-when-out-${ordinal}`),
+          text: "Continue",
+          attachments: [],
+          providerTurnOrdinal: ordinal,
+          nativeThreadHasTurns: ordinal > 1,
+          runtimePolicy: {
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: "/workspace",
+            ...(waitWhenOut ? { waitWhenOut: true } : {}),
+          },
+        });
+
+      yield* harness.runtime.startTurn(turn(1, true));
+      assert.equal(
+        harness.getOpenedOptions()?.env?.ANTHROPIC_CUSTOM_HEADERS,
+        "X-Team: blue\nX-T3-Wait-When-Out: 1",
+      );
+      yield* Queue.offer(harness.sdkMessages, turnOneResult);
+      yield* Queue.take(harness.terminalReceipts);
+
+      // Dropping the wait reopens the query without the header, so the router may fail over.
+      yield* harness.runtime.startTurn(turn(2, false));
+      assert.lengthOf(harness.processQueues, 2);
+      assert.notInclude(
+        harness.getOpenedOptions()?.env?.ANTHROPIC_CUSTOM_HEADERS ?? "",
+        "X-T3-Wait-When-Out: 1",
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+        ),
+      ),
+    ),
   );
 
   describe("compaction", () => {

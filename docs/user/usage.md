@@ -77,6 +77,8 @@ This also appears when another tool set the wait, and the actions then change th
 choice in T3 Code. With a quota router older than 0.27.0, switching or stopping the wait
 restarts the thread's current step.
 
+When a thread's account runs out of usage before the reply starts and another account can serve it, the quota router (0.62.0 or newer) moves the request there instead of failing it. The thread then shows a notice such as "Switched from work to spare: work ran out of usage" after that turn ends, and agents see the same notice when they read the thread. A thread with **Wait when it runs out** is never moved this way.
+
 A hub can also cap how much of an account's 5-hour limit shorter threads use, keeping the rest for long-running ones. A thread held by that short-session cap, chosen account or not, shows the same banner naming the cap. **Switch account…** moves it; there is no **Stop waiting**, because the cap holds any shorter thread on that account.
 
 Switching an existing thread re-sends its context to the new account as a cold cache write.

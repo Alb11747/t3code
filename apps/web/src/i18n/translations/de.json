@@ -22823,5 +22823,14 @@
   "8cda06b6262a3119": "Codex pausieren fortsetzen Kontingent",
   "92cdc1af3848fec2": "Berechtigung zum Ausgeben von Credits auf diesem Hub verlangen",
   "cbb6d6ec6229a334": "Gilt für alle Clients, die diesen Hub nutzen.",
-  "7cd7cc4a3705f09b": "Alle Codex-Konten"
+  "7cd7cc4a3705f09b": "Alle Codex-Konten",
+  "fb55df1adb7cc4c5": [
+    "Von ",
+    ["from"],
+    " zu ",
+    ["to"],
+    " gewechselt: Das Limit von ",
+    ["from"],
+    " ist ausgeschöpft."
+  ]
 }

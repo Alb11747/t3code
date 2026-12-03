@@ -13135,5 +13135,6 @@
   "2255d8f83c53873c": "No se pudieron usar los créditos",
   "92cdc1af3848fec2": "Exigir permiso para gastar créditos en este hub",
   "cbb6d6ec6229a334": "Se aplica a todos los clientes que pasan por este hub.",
-  "7cd7cc4a3705f09b": "Todas las cuentas de Codex"
+  "7cd7cc4a3705f09b": "Todas las cuentas de Codex",
+  "fb55df1adb7cc4c5": ["Cambiado de ", ["from"], " a ", ["to"], ": ", ["from"], " agotó su límite."]
 }

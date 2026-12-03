@@ -22788,5 +22788,14 @@
   "8cda06b6262a3119": "Codex pausar retomar cota",
   "92cdc1af3848fec2": "Exigir permissão para gastar créditos neste hub",
   "cbb6d6ec6229a334": "Aplica-se a todos os clientes que passam por este hub.",
-  "7cd7cc4a3705f09b": "Todas as contas do Codex"
+  "7cd7cc4a3705f09b": "Todas as contas do Codex",
+  "fb55df1adb7cc4c5": [
+    "Alternado de ",
+    ["from"],
+    " para ",
+    ["to"],
+    ": ",
+    ["from"],
+    " esgotou o limite."
+  ]
 }
