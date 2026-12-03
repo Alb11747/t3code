@@ -13,9 +13,9 @@ import * as Stream from "effect/Stream";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { ClaudePacing } from "./ClaudePacing.ts";
+import { CodexPacing } from "./CodexPacing.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { routerProviderOf, type CliproxyApi, type CliproxyHub } from "./cliproxyApi.ts";
-import { accountPace, pacedUntil } from "./pacedSessions.ts";
 import { hubSourceOf } from "./ThreadAccountService.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
 
@@ -36,6 +36,7 @@ export const make = Effect.gen(function* () {
   const sources = yield* UsageLimitSources.UsageLimitSources;
   const providers = yield* ProviderRegistry.ProviderRegistry;
   const claudePacing = yield* ClaudePacing;
+  const codexPacing = yield* CodexPacing;
 
   let kicked = true;
   let lastSweep = 0;
@@ -59,22 +60,20 @@ export const make = Effect.gen(function* () {
     const instanceId = thread.modelSelection.instanceId;
     const provider = context.providerList.find((entry) => entry.instanceId === instanceId);
     const routerProvider = provider ? routerProviderOf(provider.driver) : undefined;
-    const choice = threadAccountChoiceFor(thread.accountChoice, instanceId);
-    const sourceId =
-      choice?.sourceId ??
-      (provider ? hubSourceOf(provider, yield* sources.current)?.id : undefined);
-    const hub = sourceId === undefined ? null : yield* sources.hub(sourceId);
     const providerThreads = (yield* projections.getThreadRecords(thread.id, ["providerThreads"]))
       .providerThreads;
 
-    if (routerProvider === "claude" && paced !== null && hub !== null) {
+    if (provider !== undefined && routerProvider === "claude" && paced !== null) {
+      const choice = threadAccountChoiceFor(thread.accountChoice, instanceId);
+      const sourceId = choice?.sourceId ?? hubSourceOf(provider, yield* sources.current)?.id;
+      const hub = sourceId === undefined ? null : yield* sources.hub(sourceId);
       const sessions = providerThreads.flatMap((providerThread) =>
         routerProviderOf(providerThread.driver) === "claude" &&
         providerThread.nativeThreadRef?.nativeId != null
           ? [providerThread.nativeThreadRef.nativeId]
           : [],
       );
-      yield* claudePacing.sync(thread.id, hub, sessions, paced.windows);
+      if (hub !== null) yield* claudePacing.sync(thread.id, hub, sessions, paced.windows);
     } else if (paced === null || (provider !== undefined && routerProvider !== "claude")) {
       yield* claudePacing.remove(thread.id);
     }
@@ -86,28 +85,15 @@ export const make = Effect.gen(function* () {
     let until: string | null = null;
     if (paced !== null && provider === undefined) {
       until = kept;
-    } else if (routerProvider === "codex" && paced !== null) {
-      const control =
-        hub === null || sourceId === undefined ? null : yield* context.control(sourceId, hub);
+    } else if (provider !== undefined && routerProvider === "codex" && paced !== null) {
       const session = providerThreads.find(
         (providerThread) => providerThread.id === thread.activeProviderThreadId,
       )?.nativeThreadRef?.nativeId;
-      const account =
-        control === null || hub === null
-          ? null
-          : choice
-            ? (yield* sources.routerAlias(choice.sourceId))(choice.account)
-            : yield* sources
-                .nextPick(hub, {
-                  provider: "codex",
-                  model: thread.modelSelection.model,
-                  ...(session ? { session } : {}),
-                })
-                .pipe(Effect.map((pick) => pick?.current ?? pick?.owner ?? pick?.account ?? null));
-      until =
-        control === null || account === null
-          ? kept
-          : pacedUntil(accountPace(control.accounts, account), paced.windows, nowIso);
+      until = yield* codexPacing.resolve(thread, {
+        provider,
+        session: session ?? undefined,
+        control: context.control,
+      });
     }
     const moved =
       (until === null) !== (current === null) ||

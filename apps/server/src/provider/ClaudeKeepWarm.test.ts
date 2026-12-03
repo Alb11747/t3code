@@ -136,7 +136,7 @@ function fixture(
   return { requests, mutations, layer };
 }
 
-function fakeSession(session: string, index: number) {
+function fakeSession(session: string, index: number, startedAt?: number) {
   const shown: Array<ClaudeKeepWarmHold | null> = [];
   const paused: Array<ClaudeKeepWarmHold> = [];
   let hold: ClaudeKeepWarmHold | null = null;
@@ -146,6 +146,7 @@ function fakeSession(session: string, index: number) {
     providerTurnId: ProviderTurnId.make(`turn-${index}`),
     session,
     hold,
+    ...(startedAt === undefined ? {} : { startedAt }),
   });
   return {
     shown,
@@ -166,6 +167,52 @@ function fakeSession(session: string, index: number) {
     } satisfies ClaudeKeepWarm.ClaudeKeepWarmSession,
   };
 }
+
+it.effect.each([
+  { name: "clears an earlier request beyond the skew allowance", skewSeconds: 11, held: false },
+  {
+    name: "preserves the adapter deadline for a router clock two seconds behind",
+    skewSeconds: 2,
+    held: true,
+  },
+])("$name when polling a reused session", ({ skewSeconds, held }) => {
+  const { layer } = fixture({
+    status: 200,
+    body: {
+      pins: [],
+      held: [
+        {
+          session: "reused",
+          kind: "keep_warm",
+          since: "2026-11-03T13:00:00Z",
+          release_at: "2026-11-03T14:00:00Z",
+          reset_at: "2026-11-03T15:00:00Z",
+        },
+      ],
+    },
+  });
+  return Effect.gen(function* () {
+    const keepWarm = yield* ClaudeKeepWarm.ClaudeKeepWarm;
+    const startedAt = Date.parse("2026-11-03T13:00:00Z") + skewSeconds * 1_000;
+    const reused = fakeSession("reused", 1, startedAt);
+    yield* keepWarm.register(reused.session);
+    const turn = (yield* reused.session.turn)!;
+    assert.isTrue(yield* keepWarm.checkStartupHold!(turn.threadId, turn.runId));
+    assert.deepEqual(reused.shown, []);
+    yield* TestClock.adjust("30 seconds");
+    const live = yield* keepWarm.find(turn.threadId);
+    if (held) {
+      assert.isNotNull(live);
+      assert.equal(
+        ClaudeKeepWarm.routerHoldDeadline(live?.turn.hold, startedAt),
+        Date.parse("2026-11-03T14:00:00Z"),
+      );
+    } else {
+      assert.deepEqual(reused.shown, [null]);
+      assert.isNull(live);
+    }
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
 
 it.effect("shows the session's earliest keep-warm hold, with one control read per interval", () => {
   const { requests, layer } = fixture(

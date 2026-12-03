@@ -1202,9 +1202,18 @@ const make = Effect.gen(function* () {
         event.payload.runId !== run.id,
     )?.event;
     const restartedAsNextTurn = mode === "restart" && interrupt !== undefined;
+    const queuedAtDispatch = dispatched.storedEvents.some(
+      ({ event }) =>
+        event.type === "run.created" &&
+        event.payload.id === run.id &&
+        event.payload.status === "queued",
+    );
     const delivery: ThreadManagementSendResult["delivery"] = restartedAsNextTurn
       ? "restarted"
-      : turnItem === null || turnItem.inputIntent === "queued_turn"
+      : queuedAtDispatch ||
+          run.status === "queued" ||
+          turnItem === null ||
+          turnItem.inputIntent === "queued_turn"
         ? "queued"
         : turnItem.inputIntent === "turn_start"
           ? "started"

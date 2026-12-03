@@ -81,12 +81,19 @@ export const layer = Layer.effect(
           previous?.hub.url === hub.url
             ? [...new Set([...previous.sessions, ...sessions])]
             : sessions;
-        if (previous !== undefined && previous.hub.url !== hub.url) {
-          yield* sources.unpace(previous.hub, previous.sessions);
-          registered.delete(threadId);
-        }
         yield* sources.pace(hub, next, windows, controlExpiry(now));
         registered.set(threadId, { hub, sessions: next, windows: key, at });
+        if (previous !== undefined && previous.hub.url !== hub.url) {
+          yield* sources.unpace(previous.hub, previous.sessions).pipe(
+            Effect.timeout("1 second"),
+            Effect.catch((cause) =>
+              Effect.logWarning("Could not remove pacing from the former router.", {
+                threadId,
+                cause,
+              }),
+            ),
+          );
+        }
       },
       (effect, threadId) => lock.withLock(threadId, effect),
     );

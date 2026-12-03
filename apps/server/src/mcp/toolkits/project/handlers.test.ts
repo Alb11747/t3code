@@ -14,7 +14,9 @@ import {
   type ProjectScript,
   type RuntimeMode,
   type OrchestrationV2ThreadShell,
+  type OrchestrationV2Run,
   RouterAccountAlias,
+  RunId,
   ThreadAccountError,
   ThreadId,
   UsageLimitSourceId,
@@ -76,6 +78,8 @@ const clientLaunchHarness = (input: {
   readonly launchChoice?: (typeof ThreadAccounts.ThreadAccounts)["Service"]["launchChoice"];
   /** A thread making the call, instead of a client. */
   readonly callerThread?: OrchestrationV2ThreadShell;
+  readonly initialRun?: Pick<OrchestrationV2Run, "id" | "status">;
+  readonly startupQueries?: Partial<ThreadManagement.ThreadManagementService["Service"]>;
 }) => {
   const projectId = ProjectId.make("project:client-target");
   const modelSelection = {
@@ -157,6 +161,7 @@ const clientLaunchHarness = (input: {
               } as unknown as OrchestrationV2ThreadShell),
         );
       },
+      ...input.startupQueries,
     }),
     Layer.mock(ThreadLaunch.ThreadLaunchService)({
       checkWorktreeBase: input.checkWorktreeBase ?? (() => Effect.void),
@@ -188,7 +193,10 @@ const clientLaunchHarness = (input: {
               title: launch.title,
               modelSelection: launch.modelSelection,
             },
-            runs: [],
+            runs:
+              input.initialRun === undefined
+                ? []
+                : [{ ...input.initialRun, userMessageId: launch.initialMessage?.messageId }],
           },
           resumed: false,
         } as unknown as ThreadLaunch.ThreadLaunchResult);
@@ -229,6 +237,82 @@ const clientLaunchHarness = (input: {
   );
   return { projectId, modelSelection, projectDefaults, dependencies: layerDependencies };
 };
+
+it.effect.each([
+  { before: "preparing", after: "running" },
+  { before: "starting", after: "completed" },
+] as const)(
+  "reports the launch run as $after when observation advances it from $before",
+  ({ before, after }) =>
+    Effect.gen(function* () {
+      const observing = yield* Deferred.make<void>();
+      const advanced = yield* Deferred.make<void>();
+      const runId = RunId.make("run:launch-receipt");
+      let didAdvance = false;
+      const { projectId, dependencies } = clientLaunchHarness({
+        runtimeModeCeiling: "auto",
+        launched: [],
+        initialRun: { id: runId, status: before },
+        startupQueries: {
+          getThreadEventSequence: () => Effect.succeed(0),
+          getThreadRecords: () =>
+            Effect.sync(
+              () =>
+                ({
+                  runs: [
+                    {
+                      id: runId,
+                      status: didAdvance ? after : before,
+                      activeAttemptId: didAdvance && after === "running" ? "attempt:launch" : null,
+                      rootNodeId: "node:launch",
+                    },
+                  ],
+                  providerTurns:
+                    didAdvance && after === "running"
+                      ? [
+                          {
+                            runAttemptId: "attempt:launch",
+                            nodeId: "node:launch",
+                            startedAt: "2026-12-03T00:00:00.000Z",
+                            status: "running",
+                            nativeTurnRef: { driver: "codex", strength: "strong" },
+                          },
+                        ]
+                      : [],
+                }) as never,
+            ),
+          streamStoredEventsFrom: () =>
+            Stream.fromEffect(
+              Deferred.succeed(observing, undefined).pipe(
+                Effect.andThen(Deferred.await(advanced)),
+                Effect.as({ event: { type: "run.updated", runId } } as never),
+              ),
+            ),
+        },
+      });
+      const toolkit = yield* ProjectToolkit.pipe(
+        Effect.provide(
+          McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(
+            Layer.provide(dependencies),
+          ),
+        ),
+      );
+      const receipt = yield* toolkit
+        .handle("t3_thread_launch", { title: "Work", projectId, message: "Start." })
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies), Effect.forkScoped);
+      yield* Effect.raceFirst(
+        Deferred.await(observing),
+        Fiber.join(receipt).pipe(Effect.andThen(Effect.die("Launch did not observe its run."))),
+      );
+      didAdvance = true;
+      yield* Deferred.succeed(advanced, undefined);
+      expect((yield* Fiber.join(receipt)).at(-1)?.result).toMatchObject({
+        runId,
+        status: after,
+        startOutcome: { state: "started" },
+      });
+    }),
+);
 
 it.effect(
   "a client launches with the project's default model and mode, capped at its ceiling",

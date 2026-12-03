@@ -36,6 +36,14 @@ const SWITCH_SETTLE = "1 second";
 // a T3 on another machine can run seconds ahead, which made a turn's own first hold look older.
 const ROUTER_CLOCK_SKEW_MS = 10_000;
 
+export function routerHoldFollowsTurn(hold: ClaudeKeepWarmHold, startedAt: number | undefined) {
+  return (
+    startedAt !== undefined &&
+    hold.quotaWaitSince !== undefined &&
+    Date.parse(hold.quotaWaitSince) >= startedAt
+  );
+}
+
 /** End of the current request's known quota wait, rather than the whole quota window. */
 function quotaPinHoldDeadline(
   hold: ClaudeKeepWarmHold | null | undefined,
@@ -122,7 +130,7 @@ export class ClaudeKeepWarm extends Context.Reference<{
   } | null>;
   /** Makes the next poll read the router again, after a change the hold may not survive. */
   readonly forget: Effect.Effect<void>;
-  readonly checkStartupHold?: (threadId: ThreadId, runId: RunId) => Effect.Effect<void>;
+  readonly checkStartupHold?: (threadId: ThreadId, runId: RunId) => Effect.Effect<boolean | void>;
   /** Overrides a hold on the router that reported it. Null removes that override. */
   readonly overrideUsageHold?: (
     turn: ClaudeKeepWarmTurn,
@@ -287,6 +295,7 @@ export const make = Effect.gen(function* () {
     if (active.length === 0) return;
     // A startup receipt can expire before the next background poll. Share fresh reads across starts.
     const holds = yield* readHolds(target === undefined ? READ_TTL_MS : 2_000);
+    let ambiguous = false;
     yield* Effect.forEach(
       active,
       ({ session, turn }) => {
@@ -297,18 +306,32 @@ export const make = Effect.gen(function* () {
           .filter((candidate) => candidate.session === turn.session)
           .toSorted(
             (left, right) =>
+              Number(routerHoldFollowsTurn(right, turn.startedAt)) -
+                Number(routerHoldFollowsTurn(left, turn.startedAt)) ||
               Number(quotaPinHoldDeadline(right, turn.startedAt) !== null) -
                 Number(quotaPinHoldDeadline(left, turn.startedAt) !== null) ||
               pinFirst(left) - pinFirst(right) ||
               left.releaseAt.localeCompare(right.releaseAt),
           )[0];
         if (held === undefined) return session.show(turn, null);
+        // Session-level evidence can belong to a prior request that outlived its turn.
+        if (!routerHoldFollowsTurn(held, turn.startedAt)) {
+          ambiguous = true;
+          if (target !== undefined) return Effect.void;
+          if (
+            held.quotaWaitSince !== undefined &&
+            turn.startedAt !== undefined &&
+            routerHoldDeadline(held, turn.startedAt) === null
+          )
+            return session.show(turn, null);
+        }
         const { session: _session, hub, ...hold } = held;
         if (hold.usageHoldOverride) reportedHubs.set(hold, hub);
         return session.show(turn, hold);
       },
       { discard: true },
     );
+    return ambiguous;
   }, holdChecks.withPermit);
   yield* check(undefined).pipe(
     Effect.delay(POLL_INTERVAL),

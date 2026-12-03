@@ -3,6 +3,8 @@ import {
   CommandId,
   EventId,
   MessageId,
+  ProviderThreadId,
+  ProviderTurnId,
   type NodeId,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
@@ -242,6 +244,31 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
     const now = yield* DateTime.now;
     const releaseAt = DateTime.formatIso(DateTime.add(now, { seconds: 30 }));
     const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 4 }));
+    const providerTurnId = ProviderTurnId.make("provider-turn:delegated-usage-hold");
+    const providerThreadId =
+      run.providerThreadId ?? ProviderThreadId.make("provider-thread:delegated-usage-hold");
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("event:delegated-usage-hold:provider-turn"),
+          type: "provider-turn.updated",
+          threadId: childThreadId,
+          occurredAt: now,
+          payload: {
+            id: providerTurnId,
+            providerThreadId,
+            nodeId: run.rootNodeId!,
+            runAttemptId: run.activeAttemptId,
+            nativeTurnRef: null,
+            ordinal: 1,
+            status: "running",
+            startedAt: now,
+            completedAt: null,
+          },
+        },
+      ],
+    });
+    const quotaWaitSince = DateTime.formatIso(now);
     const hold = {
       id: EventId.make("event:delegated-usage-hold:opened"),
       type: "turn-item.updated" as const,
@@ -253,8 +280,8 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
         threadId: childThreadId,
         runId: run.id,
         nodeId: run.rootNodeId,
-        providerThreadId: run.providerThreadId,
-        providerTurnId: null,
+        providerThreadId,
+        providerTurnId,
         nativeItemRef: null,
         parentItemId: null,
         ordinal: 10,
@@ -265,12 +292,48 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
         startedAt: now,
         completedAt: null,
         updatedAt: now,
-        keepWarm: { kind: "pin" as const, protectedReserve: true as const, releaseAt, resetAt },
+        keepWarm: {
+          kind: "pin" as const,
+          protectedReserve: true as const,
+          releaseAt,
+          resetAt,
+          quotaWaitSince,
+        },
       },
     };
-    yield* eventSink.write({ events: [hold] });
+    const stale = {
+      ...hold,
+      id: EventId.make("event:delegated-usage-hold:stale"),
+      payload: {
+        ...hold.payload,
+        id: TurnItemId.make("item:delegated-usage-hold:stale"),
+        keepWarm: {
+          ...hold.payload.keepWarm,
+          quotaWaitSince: DateTime.formatIso(DateTime.subtract(now, { seconds: 1 })),
+        },
+      },
+    };
+    yield* eventSink.write({ events: [stale] });
+    yield* reactor.handle(stale);
+    assert.lengthOf(
+      heldWakes(yield* orchestrator.getThreadProjection(parentThreadId), run.delegatedTaskId!),
+      0,
+    );
+    yield* eventSink.write({
+      events: [
+        {
+          ...stale,
+          id: EventId.make("event:delegated-usage-hold:stale-cleared"),
+          payload: { ...stale.payload, status: "completed", completedAt: now },
+        },
+        hold,
+      ],
+    });
     yield* reactor.handle(hold);
-    yield* reactor.handle(hold);
+    yield* reactor.handle({
+      ...hold,
+      payload: { ...hold.payload, keepWarm: { ...hold.payload.keepWarm, releaseAt: resetAt } },
+    });
     const parent = yield* orchestrator.getThreadProjection(parentThreadId);
     const wakes = heldWakes(parent, run.delegatedTaskId!);
     assert.lengthOf(wakes, 1);
@@ -283,7 +346,17 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
     const reopened = {
       ...hold,
       id: EventId.make("event:delegated-usage-hold:reopened"),
-      payload: { ...hold.payload, id: TurnItemId.make("item:delegated-usage-hold:reopened") },
+      payload: {
+        ...hold.payload,
+        id: TurnItemId.make("item:delegated-usage-hold:reopened"),
+        keepWarm: {
+          kind: "pin" as const,
+          reason: "short_cap" as const,
+          releaseAt,
+          resetAt,
+          quotaWaitSince,
+        },
+      },
     };
     yield* eventSink.write({
       events: [
@@ -296,11 +369,18 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
       ],
     });
     yield* reactor.handle(reopened);
-    yield* reactor.handle(reopened);
+    yield* reactor.handle({
+      ...reopened,
+      payload: {
+        ...reopened.payload,
+        keepWarm: { ...reopened.payload.keepWarm, releaseAt: resetAt },
+      },
+    });
     const parentAfterReopen = yield* orchestrator.getThreadProjection(parentThreadId);
     const wakesAfterReopen = heldWakes(parentAfterReopen, run.delegatedTaskId!);
     assert.lengthOf(wakesAfterReopen, 2);
     const reopenedWake = wakesAfterReopen.find((row) => row.id !== wake!.id)!;
+    assert.include(reopenedWake.text, "short-session cap");
     const reopenedWakeRun = parentAfterReopen.runs.find(
       (row) => row.userMessageId === reopenedWake.id,
     )!;

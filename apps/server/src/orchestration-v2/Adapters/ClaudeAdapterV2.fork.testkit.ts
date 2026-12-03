@@ -1633,12 +1633,39 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         keepWarm: hold,
       });
 
-      yield* session.pause({ ...turn, hold }, hold);
+      const reserve = { ...hold, protectedReserve: true } as const;
+      yield* session.show(turn, reserve);
+      assert.deepInclude((yield* Queue.take(harness.systemNoticeReceipts)).turnItem, {
+        id: reopened.id,
+        status: "completed",
+      });
+      const reserveNotice = (yield* Queue.take(harness.systemNoticeReceipts)).turnItem;
+      assert.notEqual(reserveNotice.id, reopened.id);
+      yield* session.show(turn, { ...reserve, releaseAt: reserve.resetAt });
+      assert.deepInclude((yield* Queue.take(harness.systemNoticeReceipts)).turnItem, {
+        id: reserveNotice.id,
+        status: "running",
+      });
+      const shortCap = { ...hold, reason: "short_cap" } as const;
+      yield* session.show(turn, shortCap);
+      assert.deepInclude((yield* Queue.take(harness.systemNoticeReceipts)).turnItem, {
+        id: reserveNotice.id,
+        status: "completed",
+      });
+      const shortCapNotice = (yield* Queue.take(harness.systemNoticeReceipts)).turnItem;
+      assert.notEqual(shortCapNotice.id, reserveNotice.id);
+      yield* session.show(turn, { ...shortCap, releaseAt: shortCap.resetAt });
+      assert.deepInclude((yield* Queue.take(harness.systemNoticeReceipts)).turnItem, {
+        id: shortCapNotice.id,
+        status: "running",
+      });
+
+      yield* session.pause({ ...turn, hold: shortCap }, shortCap);
       const terminal = yield* Queue.take(harness.terminalReceipts);
       assert.equal(terminal.status, "failed");
       assert.deepInclude(terminal.failure, { class: "usage_limit", resetAt: hold.resetAt });
       const completed = (yield* Queue.take(harness.systemNoticeReceipts)).turnItem;
-      assert.deepInclude(completed, { id: reopened.id, status: "completed", keepWarm: hold });
+      assert.deepInclude(completed, { id: shortCapNotice.id, status: "completed" });
       // A poll that read the hold before the turn ended cannot reopen its notice.
       yield* session.show(turn, hold);
       assert.isNull(yield* session.turn);
@@ -1646,7 +1673,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         harness.events.filter(
           (event) => event.type === "turn_item.updated" && event.turnItem.type === "system_notice",
         ),
-        8,
+        14,
       );
     }).pipe(
       Effect.provideService(ClaudeKeepWarm.ClaudeKeepWarm, {

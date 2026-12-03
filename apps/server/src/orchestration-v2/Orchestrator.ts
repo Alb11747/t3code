@@ -148,6 +148,7 @@ import {
   SHARED_WORKSPACE_RESTORE_MESSAGE,
 } from "./CheckpointRestoreSafety.ts";
 import { CheckpointServiceV2 } from "./CheckpointService.ts";
+import { CodexPacing } from "../usage/CodexPacing.ts";
 import {
   CommandPolicyV2,
   followUpOwnerRun,
@@ -1818,6 +1819,7 @@ const hasRunningDelegatedTasks = (subagents: ReadonlyArray<OrchestrationV2Subage
 
 const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(function* () {
   const checkpointService = yield* CheckpointServiceV2;
+  const codexPacing = yield* CodexPacing;
   const commandPolicy = yield* CommandPolicyV2;
   const contextHandoffService = yield* ContextHandoffServiceV2;
   const eventSink = yield* EventSinkV2;
@@ -9653,16 +9655,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       )
         ? (latestRun ?? undefined)
         : undefined;
-    // Fork: a paced thread whose account is ahead of pace starts no turn; the message queues until
-    // PacedThreads clears the hold. A new thread has no run to queue behind, so it starts.
-    const pacedUntil = projection.thread.pacedUntil;
+    const startsOrQueuesRun =
+      dispatchMode.type === "defer_start" ||
+      dispatchMode.type === "start_immediately" ||
+      dispatchMode.type === "queue_after_active";
+    const firstRun = projection.runs.length === 0;
+    // The first message can arrive before the pacing sweep has read this thread.
+    const pacedUntil =
+      firstRun && startsOrQueuesRun && projection.thread.paced != null
+        ? yield* codexPacing.resolve({ ...projection.thread, modelSelection })
+        : (projection.thread.pacedUntil ?? null);
+    if (pacedUntil !== (projection.thread.pacedUntil ?? null)) {
+      const now = yield* DateTime.now;
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.metadata-updated",
+        threadId: command.threadId,
+        occurredAt: now,
+        payload: { ...projection.thread, pacedUntil, updatedAt: now },
+      });
+    }
+    const pacingActive =
+      pacedUntil !== null && pacedUntil > DateTime.formatIso(yield* DateTime.now);
+    const queueFirstForPacing = firstRun && pacingActive && startsOrQueuesRun;
     const pacedQueueRun =
       activeRun === undefined &&
       worktreeMissingRun === undefined &&
       (dispatchMode.type === "queue_after_active" || dispatchMode.type === "start_immediately") &&
-      pacedUntil != null &&
-      pacedUntil > DateTime.formatIso(yield* DateTime.now)
-        ? (latestRun ?? undefined)
+      pacingActive
+        ? (latestRun ?? projection.runs.find((run) => run.status === "queued"))
         : undefined;
     const requiredCompactionRun =
       command.afterCompactionMessageId === undefined
@@ -9682,10 +9705,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.afterCompactionMessageId,
         projection.runs,
       ));
-    const startsOrQueuesRun =
-      dispatchMode.type === "defer_start" ||
-      dispatchMode.type === "start_immediately" ||
-      dispatchMode.type === "queue_after_active";
     // Client messages resume held queues; server continuations and scheduled tasks do not.
     // Provider failure or usage limits re-hold the queue.
     const worktreeSetupUnresolved = worktreeSetupPending(projection);
@@ -10465,7 +10484,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         userMessageId: command.messageId,
         rootNodeId,
         activeAttemptId: attemptId,
-        status: dispatchMode.type === "defer_start" ? "preparing" : "starting",
+        status:
+          dispatchMode.type === "defer_start"
+            ? "preparing"
+            : queueFirstForPacing
+              ? "queued"
+              : "starting",
         queuePosition: null,
         requestedAt: now,
         startedAt: null,
@@ -10742,7 +10766,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: command.threadId,
         request: { type: "provider-turn.start", runId },
       } satisfies PendingOrchestrationEffectV2;
-      if (dispatchMode.type !== "defer_start") {
+      if (run.status === "starting") {
         yield* Ref.update(effects, (existing) => [...existing, pendingEffect]);
       }
       return;
@@ -11286,7 +11310,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       userMessageId: command.messageId,
       rootNodeId,
       activeAttemptId: attemptId,
-      status: "starting",
+      status: queueFirstForPacing ? "queued" : "starting",
       queuePosition: null,
       requestedAt: now,
       startedAt: null,
@@ -11792,7 +11816,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       threadId: command.threadId,
       request: { type: "provider-turn.start", runId },
     } satisfies PendingOrchestrationEffectV2;
-    yield* Ref.update(effects, (existing) => [...existing, pendingEffect]);
+    if (run.status === "starting") {
+      yield* Ref.update(effects, (existing) => [...existing, pendingEffect]);
+    }
   });
 
   // A native background subagent keeps working, and delegating, after the latest run settles.
@@ -15865,6 +15891,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           updatedAt: now,
         },
       });
+      const pacedUntil = projection.thread.pacedUntil;
+      const heldForPacing = pacedUntil != null && pacedUntil > DateTime.formatIso(now);
       yield* emitEvent({
         type: "run.updated",
         threadId: command.threadId,
@@ -15872,8 +15900,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         nodeId: state.rootNode.id,
         providerInstanceId: state.run.providerInstanceId,
         occurredAt: now,
-        payload: { ...state.run, status: "starting" },
+        payload: { ...state.run, status: heldForPacing ? "queued" : "starting" },
       });
+      if (heldForPacing) return;
       yield* Ref.update(effects, (existing) => [
         ...existing,
         {

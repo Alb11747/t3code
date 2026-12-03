@@ -1126,8 +1126,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
       if (!movesHeld && waitingAccount === undefined) return [];
       const quotaWaitSince =
         held.root_request === true &&
-        resetAt !== null &&
-        (held.window === "5h" || held.window === "7d")
+        (resetAt === null || held.window === "5h" || held.window === "7d")
           ? iso(held.since)
           : null;
       return [

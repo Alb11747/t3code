@@ -11,10 +11,13 @@ import {
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 
 import { pacedUntil } from "../usage/pacedSessions.ts";
+import { CodexPacing } from "../usage/CodexPacing.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as EventSink from "./EventSink.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
@@ -33,6 +36,85 @@ const layerTest = ProviderReplayHarness.layerWithRegistry(
     } as ProviderAdapter.ProviderAdapterV2["Service"],
   ]),
   { runEffectWorker: false },
+);
+
+it.effect.each(["direct", "workspace preparation"] as const)(
+  "queues a paced Codex thread's first turn before the sweep (%s)",
+  (startup) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make("thread:first-paced-turn");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:first-paced-turn"),
+        projectId: ProjectId.make("project:paced-hold"),
+        threadId,
+        title: "Paced from the start",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        paced: { windows: ["5h"] },
+        branch: null,
+        worktreePath: null,
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      const send = (id: string, prepare = false) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(id),
+          messageId: MessageId.make(id),
+          threadId,
+          text: id,
+          attachments: [],
+          dispatchMode: prepare
+            ? { type: "defer_start", workspaceStrategy: { type: "root" } }
+            : { type: "start_immediately" },
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+      yield* send("first-paced-message", startup === "workspace preparation");
+      const first = yield* orchestrator.getThreadProjection(threadId);
+      expect(first.thread.pacedUntil).toBe("1970-01-01T01:00:00.000Z");
+      expect(yield* outbox.listByCommandId(CommandId.make("first-paced-message"))).toEqual([]);
+      if (startup === "workspace preparation") {
+        expect(first.runs.map((run) => run.status)).toEqual(["preparing"]);
+        const commandId = CommandId.make("prepared:first-paced-turn");
+        yield* orchestrator.dispatch({
+          type: "prepared-run.release",
+          commandId,
+          threadId,
+          runId: first.runs[0]!.id,
+        });
+        expect(yield* outbox.listByCommandId(commandId)).toEqual([]);
+      }
+      const held = yield* orchestrator.getThreadProjection(threadId);
+      expect(held.runs.map((run) => run.status)).toEqual(["queued"]);
+
+      yield* send("second-paced-message");
+      const queued = yield* orchestrator.getThreadProjection(threadId);
+      expect(queued.runs.map((run) => run.status)).toEqual(["queued", "queued"]);
+
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("back-on-pace:first-paced-turn"),
+        threadId,
+        pacedUntil: null,
+      });
+      const released = yield* orchestrator.getThreadProjection(threadId);
+      expect(released.runs.map((run) => run.status)).toEqual(["starting", "queued"]);
+    }).pipe(
+      Effect.provide(
+        layerTest.pipe(
+          Layer.provide(
+            Layer.succeed(CodexPacing, {
+              resolve: () => Effect.succeed("1970-01-01T01:00:00.000Z"),
+            }),
+          ),
+        ),
+      ),
+    ),
 );
 
 it.effect("a paced hold keeps the next turn queued until it is cleared", () =>

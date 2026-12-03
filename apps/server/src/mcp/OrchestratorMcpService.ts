@@ -77,8 +77,22 @@ import {
   pacedFromChoice,
   threadAccountChoiceStalls,
 } from "@t3tools/contracts";
-import { queuedStartOutcome, observeRunStart } from "./RunStartOutcome.ts";
-import { routerHoldOutcome } from "../provider/ClaudeKeepWarm.ts";
+import {
+  queuedStartOutcome,
+  observeRunStart,
+  observeRunReceipt,
+  pacedStartOutcome,
+  runReceiptStatus,
+  startupOutcomeInEnvironment,
+  holdActionInEnvironment,
+  withDelegateStartOutcome,
+  isTerminalTaskStatus,
+} from "./RunStartOutcome.ts";
+import {
+  ClaudeKeepWarm,
+  routerHoldFollowsTurn,
+  routerHoldOutcome,
+} from "../provider/ClaudeKeepWarm.ts";
 
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { isModelFamilyAlias, resolveFamilyAlias } from "@t3tools/shared/latestModel";
@@ -226,11 +240,6 @@ interface ResolvedTarget {
   readonly modelSelection: ModelSelection;
   readonly supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined;
 }
-
-type TerminalTaskStatus = Extract<
-  OrchestratorMcpDelegateTaskResult["status"],
-  "completed" | "failed" | "cancelled" | "interrupted"
->;
 
 export interface OrchestratorMcpServiceShape {
   readonly capabilities: (
@@ -769,32 +778,6 @@ function hasPendingChildRuns(
       !ThreadManagementService.isTerminalRunStatus(run.status) &&
       !(run.status === "queued" && run.queueHeld === true) &&
       (delegatedRun === undefined || run.ordinal > delegatedRun.ordinal),
-  );
-}
-
-function withDelegateStartOutcome(
-  result: OrchestratorMcpDelegateTaskResult,
-  startOutcome: OrchestratorMcpRunStartOutcome | undefined,
-): OrchestratorMcpDelegateTaskResult {
-  if (startOutcome === undefined) return result;
-  const holdNext = startOutcome.state === "held" ? startOutcome.next : undefined;
-  return {
-    ...result,
-    startOutcome,
-    ...(holdNext === undefined || isTerminalTaskStatus(result.status)
-      ? {}
-      : { next: result.next === undefined ? holdNext : `${holdNext} ${result.next}` }),
-  };
-}
-
-function isTerminalTaskStatus(
-  status: OrchestratorMcpDelegateTaskResult["status"],
-): status is TerminalTaskStatus {
-  return (
-    status === "completed" ||
-    status === "failed" ||
-    status === "cancelled" ||
-    status === "interrupted"
   );
 }
 
@@ -2939,8 +2922,8 @@ const make = Effect.gen(function* () {
       task.result === null
         ? hold !== undefined
           ? "waiting"
-          : remoteRun?.status === "starting"
-            ? "starting"
+          : remoteRun?.status === "starting" || remoteRun?.status === "queued"
+            ? remoteRun.status
             : "running"
         : task.status === "completed" ||
             task.status === "failed" ||
@@ -4863,12 +4846,20 @@ const make = Effect.gen(function* () {
           (thread) =>
             thread.runId === null
               ? Effect.succeed(thread)
-              : observeRunStart(threadManagement, {
+              : observeRunReceipt(threadManagement, {
                   threadId: thread.threadId,
                   runId: thread.runId,
                 }).pipe(
-                  Effect.map((startOutcome) =>
-                    startOutcome === undefined ? thread : { ...thread, startOutcome },
+                  Effect.map((observed) =>
+                    observed === undefined
+                      ? thread
+                      : {
+                          ...thread,
+                          ...(observed.startOutcome === undefined
+                            ? {}
+                            : { startOutcome: observed.startOutcome }),
+                          status: runReceiptStatus(observed.status, observed.startOutcome),
+                        },
                   ),
                 ),
           { concurrency: "unbounded" },
@@ -5230,15 +5221,6 @@ const make = Effect.gen(function* () {
           commandId,
         });
       }
-      const startOutcome =
-        result.delivery === "started" || result.delivery === "restarted"
-          ? yield* observeRunStart(threadManagement, {
-              threadId: input.threadId,
-              runId: result.run.id,
-            })
-          : result.delivery === "queued"
-            ? queuedStartOutcome(result.run)
-            : undefined;
       const activeShell =
         result.delivery === "queued" || result.delivery === "steered"
           ? yield* threadManagement
@@ -5251,11 +5233,37 @@ const make = Effect.gen(function* () {
                 ),
               )
           : null;
+      const observed =
+        result.delivery === "started" || result.delivery === "restarted"
+          ? yield* observeRunReceipt(threadManagement, {
+              threadId: input.threadId,
+              runId: result.run.id,
+            })
+          : undefined;
+      const observedStart =
+        observed?.startOutcome ??
+        (result.delivery === "queued"
+          ? (queuedStartOutcome(result.run) ??
+            (result.run.status !== "queued" || activeShell?.pacedUntil == null
+              ? undefined
+              : pacedStartOutcome(
+                  activeShell.pacedUntil,
+                  yield* Clock.currentTimeMillis,
+                  input.threadId,
+                )))
+          : undefined);
+      const destination = scope.client?.linked === true ? scope.environmentId : undefined;
+      const startOutcome = startupOutcomeInEnvironment(observedStart, destination);
+      const liveHold =
+        activeShell?.activeRunId == null || activeShell.keepWarmHold == null
+          ? null
+          : yield* (yield* ClaudeKeepWarm).find(input.threadId);
       const activeHold =
-        activeShell?.activeRunId != null &&
-        activeShell.keepWarmHold != null &&
-        !activeShell.keepWarmHold.released
-          ? routerHoldOutcome(input.threadId, activeShell.keepWarmHold)
+        liveHold !== null &&
+        liveHold.turn.runId === activeShell?.activeRunId &&
+        !liveHold.turn.hold.released &&
+        routerHoldFollowsTurn(liveHold.turn.hold, liveHold.turn.startedAt)
+          ? routerHoldOutcome(input.threadId, liveHold.turn.hold)
           : undefined;
       return {
         ...(startOutcome === undefined ? {} : { startOutcome }),
@@ -5263,7 +5271,9 @@ const make = Effect.gen(function* () {
           ? {}
           : {
               activeHold: { ...activeHold.hold, runId: activeShell.activeRunId },
-              next: activeHold.next,
+              ...(activeHold.next === undefined
+                ? {}
+                : { next: holdActionInEnvironment(activeHold.next, destination) }),
             }),
         ...(input.alias === undefined ? {} : { alias: input.alias }),
         threadId: input.threadId,
@@ -5271,7 +5281,7 @@ const make = Effect.gen(function* () {
         messageId,
         runId: result.run.id,
         ...(result.run.delegatedTaskId === undefined ? {} : { taskId: result.run.delegatedTaskId }),
-        status: result.run.status,
+        status: runReceiptStatus(observed?.status ?? result.run.status, startOutcome),
         delivery: result.delivery,
         ...(result.run.queueHeld === true ? { queueHeld: true } : {}),
         ...(result.delivery === "queued"

@@ -22,7 +22,11 @@ import * as ThreadImportService from "../../../orchestration-v2/ThreadImportServ
 import * as ThreadLaunch from "../../../orchestration-v2/ThreadLaunchService.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
-import { observeRunStart } from "../../RunStartOutcome.ts";
+import {
+  observeRunReceipt,
+  runReceiptStatus,
+  startupOutcomeInEnvironment,
+} from "../../RunStartOutcome.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
@@ -581,17 +585,24 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         );
         const thread = result.projection.thread;
         const run = result.projection.runs.find((run) => run.userMessageId === messageId);
-        const startOutcome =
+        const observed =
           run === undefined
             ? undefined
-            : yield* observeRunStart(context.threads, { threadId: thread.id, runId: run.id });
+            : yield* observeRunReceipt(context.threads, { threadId: thread.id, runId: run.id });
+        const startOutcome = startupOutcomeInEnvironment(
+          observed?.startOutcome,
+          scope.client?.linked === true ? scope.environmentId : undefined,
+        );
         return {
           threadId: thread.id,
           link: McpInvocationContext.threadLinkFor(scope, thread.id, thread.title),
           projectId: thread.projectId,
           modelSelection: thread.modelSelection,
           runId: run?.id ?? null,
-          status: run?.status ?? null,
+          status:
+            run === undefined
+              ? null
+              : runReceiptStatus(observed?.status ?? run.status, startOutcome),
           ...(startOutcome === undefined ? {} : { startOutcome }),
         };
       }),

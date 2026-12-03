@@ -5,6 +5,7 @@ import {
   ProviderThreadId,
   ThreadId,
   UsageLimitSourceId,
+  UsageLimitSourceError,
   type OrchestrationV2AppThread,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -17,6 +18,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ClaudePacing from "./ClaudePacing.ts";
+import * as CodexPacing from "./CodexPacing.ts";
 import * as PacedThreads from "./PacedThreads.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
 
@@ -41,6 +43,7 @@ const harness = (driver: "codex" | "claudeAgent", options: { readonly booting?: 
     dispatched: [] as Array<string | null | undefined>,
     paced: [] as Array<ReadonlyArray<string>>,
     unpaced: [] as Array<ReadonlyArray<string>>,
+    unreachableHub: undefined as string | undefined,
   };
   const layer = Layer.mergeAll(
     Layer.mock(ProjectionStore.ProjectionStoreV2)({
@@ -89,7 +92,12 @@ const harness = (driver: "codex" | "claudeAgent", options: { readonly booting?: 
           ],
         }),
       pace: (_hub, sessions) => Effect.sync(() => void state.paced.push(sessions)),
-      unpace: (_hub, sessions) => Effect.sync(() => void state.unpaced.push(sessions)),
+      unpace: (source, sessions) =>
+        Effect.suspend(() =>
+          source.url === state.unreachableHub
+            ? Effect.fail(new UsageLimitSourceError({ detail: "Former hub is unreachable." }))
+            : Effect.sync(() => void state.unpaced.push(sessions)),
+        ),
     }),
     Layer.mock(ProviderRegistry.ProviderRegistry)({
       getProviders: Effect.suspend(() =>
@@ -108,7 +116,11 @@ const harness = (driver: "codex" | "claudeAgent", options: { readonly booting?: 
       ),
     }),
   );
-  return { state, layer: ClaudePacing.layer.pipe(Layer.provideMerge(layer)), threadId };
+  return {
+    state,
+    layer: Layer.merge(ClaudePacing.layer, CodexPacing.layer).pipe(Layer.provideMerge(layer)),
+    threadId,
+  };
 };
 
 it.effect("holds a paced Codex thread while its account is ahead, then clears the hold", () => {
@@ -158,4 +170,18 @@ it.effect("keeps a Codex hold it cannot check yet, as at startup", () => {
     yield* TestClock.adjust("5 seconds");
     expect(state.dispatched).toEqual([]);
   }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
+it.effect("registers a Claude session at its new hub even if the former hub is unreachable", () => {
+  const { state, layer, threadId } = harness("claudeAgent");
+  return Effect.gen(function* () {
+    const pacing = yield* ClaudePacing.ClaudePacing;
+    yield* pacing.sync(threadId, hub, ["old-session"], ["5h"]);
+    state.unreachableHub = hub.url;
+    const newHub = { ...hub, url: "http://new-hub.test" };
+    yield* pacing.sync(threadId, newHub, ["new-session"], ["5h"]);
+    expect(state.paced).toEqual([["old-session"], ["new-session"]]);
+    yield* pacing.remove(threadId);
+    expect(state.unpaced).toEqual([["new-session"]]);
+  }).pipe(Effect.provide(layer));
 });

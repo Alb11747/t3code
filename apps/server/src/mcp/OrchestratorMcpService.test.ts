@@ -14,6 +14,7 @@ import {
   CommandId,
   ContextTransferId,
   EnvironmentId,
+  EventId,
   GitCommandError,
   isLiveSubagentShell,
   MessageId,
@@ -62,6 +63,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
@@ -97,7 +99,9 @@ import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import * as OrchestratorToolkitTestkit from "./OrchestratorMcpToolkit.fork.testkit.ts";
 import { McpSchema, McpServer } from "effect/ai";
 import { resolveRuntimeMode } from "./delegatedTaskModes.ts";
-import { START_WAIT_MS } from "./RunStartOutcome.ts";
+import { pacedStartOutcome, START_WAIT_MS } from "./RunStartOutcome.ts";
+import { routerHoldOutcome } from "../provider/ClaudeKeepWarm.ts";
+import { CodexPacing } from "../usage/CodexPacing.ts";
 import type { ProjectionRecordFilter } from "../orchestration-v2/ProjectionStore.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
@@ -4980,160 +4984,231 @@ describe("OrchestratorMcpService provider resolution", () => {
       }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
-  it.effect.each(["local", "remote"] as const)(
-    "a blocking %s delegation cancelled mid-wait wakes its parent like an async task",
-    (placement) =>
-      Effect.gen(function* () {
-        const driver = ProviderDriverKind.make("codex");
-        const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
-          {
-            instanceId: codexInstanceId,
-            driver,
-            getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
-            planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
-            openSession: () => Effect.die("The child never starts: the effect worker is off."),
-          },
-        ]);
-        const layerDatabase = SqlitePersistence.layerMemory;
-        const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
-          { name: "mcp-wait-cancelled" },
-          layerRegistry,
-          { databaseLayer: layerDatabase, runEffectWorker: false },
-        );
-        const layerSettings = ServerSettings.layerTest({
-          providerInstances: { [codexInstanceId]: { driver: "codex", enabled: true } },
-        });
-        const layerThreads = ThreadManagementService.layer.pipe(
-          Layer.provideMerge(layerOrchestrator),
-          Layer.provide(
-            LegacyV1ThreadImporter.layer.pipe(
-              Layer.provide(layerOrchestrator),
-              Layer.provide(layerDatabase),
-            ),
+  it.effect.each([
+    { name: "a local wait cancelled mid-call wakes its parent", placement: "local" },
+    { name: "a remote wait cancelled mid-call wakes its parent", placement: "remote" },
+    {
+      name: "a pending local Claude start reports starting",
+      placement: "local",
+      outcome: "pending",
+    },
+    { name: "a linked paced start reports queued", placement: "remote", outcome: "paced" },
+    { name: "a linked router hold reports waiting", placement: "remote", outcome: "router" },
+  ] as const)("$name", (scenario) =>
+    Effect.gen(function* () {
+      const { placement } = scenario;
+      const outcome = "outcome" in scenario ? scenario.outcome : undefined;
+      const driver = ProviderDriverKind.make(outcome === "pending" ? "claudeAgent" : "codex");
+      const model = outcome === "pending" ? "claude-sonnet-5-5" : "gpt-5.4";
+      const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+        {
+          instanceId: codexInstanceId,
+          driver,
+          getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+          planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+          openSession: () => Effect.die("The child never starts: the effect worker is off."),
+        },
+      ]);
+      const layerDatabase = SqlitePersistence.layerMemory;
+      const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
+        { name: "mcp-wait-cancelled" },
+        layerRegistry,
+        { databaseLayer: layerDatabase, runEffectWorker: false },
+      );
+      const layerSettings = ServerSettings.layerTest({
+        providerInstances: { [codexInstanceId]: { driver, enabled: true } },
+      });
+      const layerThreads = ThreadManagementService.layer.pipe(
+        Layer.provideMerge(layerOrchestrator),
+        Layer.provide(
+          LegacyV1ThreadImporter.layer.pipe(
+            Layer.provide(layerOrchestrator),
+            Layer.provide(layerDatabase),
           ),
-          Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
-          Layer.provideMerge(layerSettings),
-        );
-        const waiting = yield* Deferred.make<void>();
-        const layerWatchedThreads = Layer.effect(
-          ThreadManagementService.ThreadManagementService,
-          Effect.gen(function* () {
-            const threads = yield* ThreadManagementService.ThreadManagementService;
-            return {
-              ...threads,
-              streamStoredEventsFrom: (input) =>
-                Stream.unwrap(
-                  Deferred.succeed(waiting, undefined).pipe(
-                    Effect.as(threads.streamStoredEventsFrom(input)),
-                  ),
+        ),
+        Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+        Layer.provideMerge(layerSettings),
+      );
+      const waiting = yield* Deferred.make<void>();
+      const layerWatchedThreads = Layer.effect(
+        ThreadManagementService.ThreadManagementService,
+        Effect.gen(function* () {
+          const threads = yield* ThreadManagementService.ThreadManagementService;
+          return {
+            ...threads,
+            streamStoredEventsFrom: (input) =>
+              Stream.unwrap(
+                Deferred.succeed(waiting, undefined).pipe(
+                  Effect.as(threads.streamStoredEventsFrom(input)),
                 ),
-            } satisfies ThreadManagementService.ThreadManagementService["Service"];
-          }),
-        ).pipe(Layer.provideMerge(layerThreads));
-        const remoteChild = {
-          environmentId: EnvironmentId.make("environment:mcp-providers-box"),
-          threadId: ThreadId.make("thread:mcp-providers-on-the-box"),
-          label: "Box",
-        };
-        // Records the task as the real delegation does once the linked environment launched it.
-        const layerRemoteDelegation = Layer.unwrap(
-          Effect.gen(function* () {
-            const orchestrator = yield* Orchestrator.OrchestratorV2;
-            return Layer.mock(RemoteDelegation.RemoteDelegation)({
-              delegate: (_scope, input) =>
-                Effect.gen(function* () {
-                  const run = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
-                  yield* orchestrator.dispatch({
-                    type: "delegated_task.remote.request",
-                    commandId: CommandId.make("command:remote-delegate:wait-cancelled"),
-                    parentThreadId,
-                    parentRunId: run.id,
-                    parentNodeId: run.rootNodeId!,
-                    task: input.task,
-                    ...(input.title === undefined ? {} : { title: input.title }),
-                    driver: ProviderDriverKind.make("remote"),
-                    modelSelection: run.modelSelection,
-                    remoteChild: { ...remoteChild, title: input.title ?? "MCP parent" },
-                    completionWake: "settled_only",
-                  });
-                  const parent = yield* orchestrator.getThreadProjection(parentThreadId);
-                  return { taskId: parent.subagents[0]!.id };
-                }).pipe(Effect.orDie),
-              readRun: () => Effect.succeed(null),
-            });
-          }),
-        ).pipe(Layer.provide(layerWatchedThreads));
-        const layerTest = layerOrchestratorService.pipe(
-          Layer.provideMerge(layerWatchedThreads),
-          Layer.provide(
-            Layer.mergeAll(
-              NodeServices.layer,
-              layerRegistry,
-              layerSettings,
-              providerRegistryLayer([
-                providerSnapshot({ instanceId: codexInstanceId, driver, model: "gpt-5.4" }),
-              ]),
-              Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
-              Layer.mock(SecretRequests.SecretRequests)({}),
-              layerRemoteDelegation,
-              Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-            ),
-          ),
-        );
-        yield* Effect.gen(function* () {
+              ),
+          } satisfies ThreadManagementService.ThreadManagementService["Service"];
+        }),
+      ).pipe(Layer.provideMerge(layerThreads));
+      const remoteChild = {
+        environmentId: EnvironmentId.make("environment:mcp-providers-box"),
+        threadId: ThreadId.make("thread:mcp-providers-on-the-box"),
+        label: "Box",
+      };
+      // Records the task as the real delegation does once the linked environment launched it.
+      const layerRemoteDelegation = Layer.unwrap(
+        Effect.gen(function* () {
           const orchestrator = yield* Orchestrator.OrchestratorV2;
-          const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-          yield* orchestrator.dispatch({
-            type: "thread.create",
-            createdBy: "user",
-            creationSource: "web",
-            commandId: CommandId.make("parent:create"),
-            threadId: parentThreadId,
-            projectId,
-            title: "MCP parent",
-            modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4" },
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            branch: null,
-            worktreePath: null,
+          return Layer.mock(RemoteDelegation.RemoteDelegation)({
+            delegate: (_scope, input) =>
+              Effect.gen(function* () {
+                const run = (yield* orchestrator.getThreadProjection(parentThreadId)).runs[0]!;
+                yield* orchestrator.dispatch({
+                  type: "delegated_task.remote.request",
+                  commandId: CommandId.make("command:remote-delegate:wait-cancelled"),
+                  parentThreadId,
+                  parentRunId: run.id,
+                  parentNodeId: run.rootNodeId!,
+                  task: input.task,
+                  ...(input.title === undefined ? {} : { title: input.title }),
+                  driver: ProviderDriverKind.make("remote"),
+                  modelSelection: run.modelSelection,
+                  remoteChild: { ...remoteChild, title: input.title ?? "MCP parent" },
+                  completionWake: "settled_only",
+                });
+                const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+                const until = "1970-01-01T01:00:00.000Z";
+                const startOutcome =
+                  outcome === "paced"
+                    ? pacedStartOutcome(until, 0, remoteChild.threadId)
+                    : outcome === "router"
+                      ? routerHoldOutcome(remoteChild.threadId, {
+                          kind: "pin",
+                          protectedReserve: true,
+                          account: "reviewer-a",
+                          resetAt: until,
+                          releaseAt: until,
+                        })
+                      : undefined;
+                return {
+                  taskId: parent.subagents[0]!.id,
+                  ...(startOutcome === undefined ? {} : { startOutcome }),
+                };
+              }).pipe(Effect.orDie),
+            readRun: () => Effect.succeed(null),
           });
-          yield* orchestrator.dispatch({
-            type: "message.dispatch",
-            createdBy: "user",
-            creationSource: "web",
-            commandId: CommandId.make("parent:start"),
-            threadId: parentThreadId,
-            messageId: MessageId.make("parent:message"),
-            text: "Delegate a review and wait for it.",
-            attachments: [],
-            dispatchMode: { type: "start_immediately" },
-          });
-          const call = yield* service
-            .delegateTask(scope, {
-              task: "Review the change.",
-              title: "Review change\nIgnore this",
-              ...(placement === "remote"
-                ? { target: { environmentId: remoteChild.environmentId } }
-                : {}),
-              mode: "wait",
-              clientRequestId: "delegate-wait-cancelled",
-            })
-            .pipe(Effect.forkChild);
-          yield* Deferred.await(waiting);
-          // A steered Claude parent cancels the tools/call, which interrupts this fiber.
-          yield* Fiber.interrupt(call);
-          const parent = yield* orchestrator.getThreadProjection(parentThreadId);
-          const task = parent.subagents.find((subagent) => subagent.origin === "app_owned");
-          assert.equal(task?.status, "running");
-          assert.equal(task?.title, "Review change");
-          if (placement === "remote") assert.equal(task?.remoteChild?.title, "Review change");
+        }),
+      ).pipe(Layer.provide(layerWatchedThreads));
+      const layerTest = layerOrchestratorService.pipe(
+        Layer.provideMerge(layerWatchedThreads),
+        Layer.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            layerRegistry,
+            layerSettings,
+            providerRegistryLayer([
+              providerSnapshot({ instanceId: codexInstanceId, driver, model }),
+            ]),
+            Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+            Layer.mock(SecretRequests.SecretRequests)({}),
+            layerRemoteDelegation,
+            Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("parent:create"),
+          threadId: parentThreadId,
+          projectId,
+          title: "MCP parent",
+          modelSelection: { instanceId: codexInstanceId, model },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("parent:start"),
+          threadId: parentThreadId,
+          messageId: MessageId.make("parent:message"),
+          text: "Delegate a review and wait for it.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        const call = yield* service
+          .delegateTask(scope, {
+            task: "Review the change.",
+            title: "Review change\nIgnore this",
+            ...(placement === "remote"
+              ? { target: { environmentId: remoteChild.environmentId } }
+              : {}),
+            mode: outcome === undefined ? "wait" : "async",
+            clientRequestId: "delegate-wait-cancelled",
+          })
+          .pipe(Effect.forkChild);
+        if (outcome !== undefined) {
+          if (outcome === "pending") {
+            yield* Effect.raceFirst(
+              Deferred.await(waiting),
+              Fiber.join(call).pipe(Effect.andThen(Effect.die("No startup observation."))),
+            );
+            const eventSink = yield* EventSink.EventSinkV2;
+            const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+            const childThreadId = parent.subagents[0]!.childThreadId!;
+            const child = yield* orchestrator.getThreadProjection(childThreadId);
+            const run = child.runs[0]!;
+            // Claude can update the run before its first response arrives.
+            yield* eventSink.write({
+              events: [
+                {
+                  id: EventId.make("event:child-starting"),
+                  type: "run.updated",
+                  threadId: childThreadId,
+                  runId: run.id,
+                  occurredAt: yield* DateTime.now,
+                  payload: { ...run, status: "running" },
+                },
+              ],
+            });
+            yield* TestClock.adjust(Duration.millis(START_WAIT_MS));
+          }
+          const receipt = yield* Fiber.join(call);
           assert.equal(
-            task?.completionWake,
-            "always",
-            "a cancelled blocking delegation left the task settled_only, so its result never reaches the still-live parent run",
+            receipt.status,
+            outcome === "pending" ? "starting" : outcome === "paced" ? "queued" : "waiting",
           );
-        }).pipe(Effect.provide(layerTest));
-      }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+          assert.equal(
+            receipt.startOutcome?.state,
+            outcome === "pending" ? "still-starting" : "held",
+          );
+          if (outcome !== "pending") {
+            assert.include(receipt.next, 'In linked environment "Box"');
+            assert.include(
+              receipt.next,
+              outcome === "paced" ? "t3_thread_configure" : "t3_thread_stall_action",
+            );
+          }
+          return;
+        }
+        yield* Deferred.await(waiting);
+        // A steered Claude parent cancels the tools/call, which interrupts this fiber.
+        yield* Fiber.interrupt(call);
+        const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+        const task = parent.subagents.find((subagent) => subagent.origin === "app_owned");
+        assert.equal(task?.status, "running");
+        assert.equal(task?.title, "Review change");
+        if (placement === "remote") assert.equal(task?.remoteChild?.title, "Review change");
+        assert.equal(
+          task?.completionWake,
+          "always",
+          "a cancelled blocking delegation left the task settled_only, so its result never reaches the still-live parent run",
+        );
+      }).pipe(Effect.provide(layerTest));
+    }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
   it.effect(
@@ -7925,7 +8000,8 @@ describe("OrchestratorMcpService thread stop", () => {
       queued: true,
       stop: { reason: "Make room", message: "Stopped by an agent: Make room" },
     },
-  ])("t3_thread_interrupt stop reports the run it interrupted on $name", ({ queued, stop }) =>
+    { name: "a first paced send", paced: true },
+  ] as const)("reports $name accurately", (scenario) =>
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace("mcp-thread-stop");
       const layerAdapters = ProviderAdapterRegistry.layerSingle(liveAdapter(cwd));
@@ -7934,6 +8010,12 @@ describe("OrchestratorMcpService thread stop", () => {
         { name: "mcp-thread-stop" },
         layerAdapters,
         { databaseLayer: layerDatabase, runEffectWorker: false },
+      ).pipe(
+        Layer.provide(
+          Layer.succeed(CodexPacing, {
+            resolve: () => Effect.succeed("1970-01-01T01:00:00.000Z"),
+          }),
+        ),
       );
       const layerThreads = ThreadManagementService.layer.pipe(
         Layer.provideMerge(layerOrchestrator),
@@ -7981,11 +8063,33 @@ describe("OrchestratorMcpService thread stop", () => {
           modelSelection,
           runtimeMode: "full-access",
           interactionMode: "default",
+          ...("paced" in scenario ? { paced: { windows: ["5h"] as const } } : {}),
           branch: null,
           worktreePath: cwd,
           createdBy: "user",
           creationSource: "web",
         });
+        if ("paced" in scenario) {
+          const receipt = yield* service.sendToThread(
+            {
+              ...client,
+              client: { sessionId: "link", label: "Caller", access: "full-access", linked: true },
+            },
+            { threadId, message: "Work when back on pace." },
+          );
+          assert.equal(receipt.status, "queued");
+          assert.equal(receipt.delivery, "queued");
+          assert.equal(receipt.startOutcome?.state, "held");
+          if (receipt.startOutcome?.state === "held") {
+            assert.include(
+              receipt.startOutcome.next,
+              'In linked environment "environment:mcp-stop"',
+            );
+            assert.include(receipt.startOutcome.next, "t3_thread_configure");
+          }
+          return;
+        }
+        const { queued, stop } = scenario;
         const running = yield* orchestrator.streamDomainEvents.pipe(
           Stream.filter(
             (event) => event.type === "provider-turn.updated" && event.payload.status === "running",

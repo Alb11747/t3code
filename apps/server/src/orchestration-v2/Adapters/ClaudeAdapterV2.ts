@@ -11211,17 +11211,19 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           // Clients read the newest notice, so the older one's mark needs no rewrite.
           state.released = null;
           releasedKeepWarmByConversation.delete(context.nativeThreadId);
-          // A hold of another kind or reason is a new wait, so its duration starts again.
+          const sameHold =
+            notice !== null &&
+            notice.hold.kind === hold.kind &&
+            notice.hold.reason === hold.reason &&
+            notice.hold.protectedReserve === hold.protectedReserve &&
+            notice.hold.paced === hold.paced &&
+            notice.hold.waitingForAccount === hold.waitingForAccount &&
+            notice.hold.usageHoldOverride === hold.usageHoldOverride;
+          // Completing the old item makes its queued owner notice stale.
+          if (notice !== null && !sameHold) yield* emitKeepWarmNotice(context, notice, "completed");
           state.notice = {
-            nativeItemId: notice?.nativeItemId ?? (yield* allocateKeepWarmNoticeId(context)),
-            startedAt:
-              notice !== null &&
-              notice.hold.kind === hold.kind &&
-              notice.hold.reason === hold.reason &&
-              notice.hold.protectedReserve === hold.protectedReserve &&
-              notice.hold.paced === hold.paced
-                ? notice.startedAt
-                : yield* DateTime.now,
+            nativeItemId: sameHold ? notice.nativeItemId : yield* allocateKeepWarmNoticeId(context),
+            startedAt: sameHold ? notice.startedAt : yield* DateTime.now,
             hold,
           };
           yield* emitKeepWarmNotice(context, state.notice, "running");

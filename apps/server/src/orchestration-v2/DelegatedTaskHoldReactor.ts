@@ -16,7 +16,7 @@ import { reportLabel } from "@t3tools/provider-core/server/notification";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 import { forkParked } from "../serverActivation.ts";
-import { routerHoldOutcome } from "../provider/ClaudeKeepWarm.ts";
+import { routerHoldFollowsTurn, routerHoldOutcome } from "../provider/ClaudeKeepWarm.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -101,14 +101,28 @@ const make = Effect.gen(function* () {
       item.status !== "running" ||
       item.keepWarm === undefined ||
       item.keepWarm.released ||
-      item.runId === null
+      item.runId === null ||
+      item.providerTurnId === null ||
+      item.keepWarm.quotaWaitSince === undefined
     )
       return;
     const { thread: child, runs } = yield* projections.getThreadRecords(event.threadId, ["runs"], {
       runIds: [item.runId],
     });
     const run = runs[0];
-    if (run === undefined) return;
+    if (run?.activeAttemptId == null) return;
+    const {
+      providerTurns: [turn],
+    } = yield* projections.getThreadRecords(event.threadId, ["providerTurns"], {
+      providerTurnIds: [item.providerTurnId],
+    });
+    if (
+      turn?.startedAt == null ||
+      turn.status !== "running" ||
+      turn.runAttemptId !== run.activeAttemptId ||
+      !routerHoldFollowsTurn(item.keepWarm, DateTime.toEpochMillis(turn.startedAt))
+    )
+      return;
     // The initial delegated run inherits its task identity from the child's fork point.
     const taskId =
       run.delegatedTaskId ??

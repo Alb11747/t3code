@@ -8,16 +8,23 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { ClaudeKeepWarm } from "../provider/ClaudeKeepWarm.ts";
-import { waitForRunStart } from "./RunStartOutcome.ts";
+import { runReceiptStatus, waitForRunStart } from "./RunStartOutcome.ts";
 
 const threadId = ThreadId.make("thread:startup");
 const runId = RunId.make("run:startup");
 const resetAt = "2026-12-01T23:30:00.000Z";
+const startedAt = DateTime.makeUnsafe("2026-12-01T23:00:00.000Z");
+const quotaWaitSince = "2026-12-01T23:00:01.000Z";
 
 const setup = (
   provider?: "claudeAgent" | "codex" | "muse" | "acpRegistry",
   strength: "strong" | "weak" = provider === "acpRegistry" ? "weak" : "strong",
-  hold: ClaudeKeepWarmHold = { account: "claude-test", releaseAt: resetAt, resetAt },
+  hold: ClaudeKeepWarmHold = {
+    account: "claude-test",
+    releaseAt: resetAt,
+    resetAt,
+    quotaWaitSince,
+  },
 ) =>
   Effect.gen(function* () {
     const listening = yield* Deferred.make<void>();
@@ -29,57 +36,75 @@ const setup = (
     const events = yield* Queue.unbounded<{
       event: typeof progress | { type: "thread.metadata-updated" };
     }>();
-    let state: "starting" | "started" | "held" | "failed" | "accepted-failed" = "starting";
+    let state:
+      | "starting"
+      | "preparing"
+      | "completed"
+      | "starting-paced"
+      | "started"
+      | "held"
+      | "paced"
+      | "failed"
+      | "accepted-failed" = "starting";
+    let completeOnProviderRead = false;
     const threads = {
       getThreadEventSequence: () => Effect.succeed(0),
-      getThreadRecords: () =>
-        Effect.sync(() => ({
-          runs: [
-            {
-              id: runId,
-              status:
-                state === "held" || state === "started"
-                  ? "running"
-                  : state === "accepted-failed"
-                    ? "failed"
-                    : state,
-              activeAttemptId: provider === undefined ? null : "attempt:startup",
-              rootNodeId: "node:startup",
-            },
-          ],
-          providerTurns:
-            provider === undefined
-              ? []
-              : [
-                  {
-                    id: "turn:startup",
-                    nodeId: "node:startup",
-                    runAttemptId: "attempt:startup",
-                    startedAt: resetAt,
-                    status:
-                      state === "accepted-failed" || state === "failed" ? "failed" : "running",
-                    nativeTurnRef: { driver: provider, strength },
-                  },
-                ],
-          turnItems:
-            state === "started" || state === "accepted-failed"
-              ? [{ type: "assistant_message", providerTurnId: "turn:startup" }]
-              : state === "failed"
-                ? [
+      getThreadRecords: (_threadId: ThreadId, fields: ReadonlyArray<string>) =>
+        Effect.sync(() => {
+          if (completeOnProviderRead && fields.includes("providerTurns")) state = "completed";
+          return {
+            runs: [
+              {
+                id: runId,
+                status:
+                  state === "held" || state === "started"
+                    ? "running"
+                    : state === "paced"
+                      ? "queued"
+                      : state === "accepted-failed"
+                        ? "failed"
+                        : state === "starting-paced"
+                          ? "starting"
+                          : state,
+                activeAttemptId: provider === undefined ? null : "attempt:startup",
+                rootNodeId: "node:startup",
+              },
+            ],
+            providerTurns:
+              provider === undefined || state === "preparing"
+                ? []
+                : [
                     {
-                      type: "error",
-                      status: "failed",
-                      runId,
+                      id: "turn:startup",
                       nodeId: "node:startup",
-                      updatedAt: DateTime.makeUnsafe(0),
-                      failure: { message: "Account refused the request." },
+                      runAttemptId: "attempt:startup",
+                      startedAt,
+                      status:
+                        state === "accepted-failed" || state === "failed" ? "failed" : "running",
+                      nativeTurnRef: { driver: provider, strength },
                     },
-                  ]
-                : [],
-        })),
+                  ],
+            turnItems:
+              state === "started" || state === "accepted-failed"
+                ? [{ type: "assistant_message", providerTurnId: "turn:startup" }]
+                : state === "failed"
+                  ? [
+                      {
+                        type: "error",
+                        status: "failed",
+                        runId,
+                        nodeId: "node:startup",
+                        updatedAt: DateTime.makeUnsafe(0),
+                        failure: { message: "Account refused the request." },
+                      },
+                    ]
+                  : [],
+          };
+        }),
       getThreadShell: () =>
         Effect.sync(() => ({
-          activeRunId: runId,
+          activeRunId: state === "paced" ? null : runId,
+          pacedUntil: state === "paced" || state === "starting-paced" ? resetAt : null,
           deletedAt: null,
           lastError: "An unrelated run failed.",
           keepWarmHold: state === "held" ? hold : null,
@@ -89,9 +114,15 @@ const setup = (
           Stream.flatMap(() => Stream.fromQueue(events)),
         ),
     } as unknown as Parameters<typeof waitForRunStart>[0];
+    const observe = waitForRunStart(threads, { threadId, runId });
     return {
       listening,
-      wait: waitForRunStart(threads, { threadId, runId }),
+      observe,
+      wait: observe.pipe(Effect.map(({ startOutcome }) => startOutcome!)),
+      completeDuringEvidence: Effect.sync(() => {
+        state = "started";
+        completeOnProviderRead = true;
+      }),
       move: (next: typeof state) =>
         Effect.sync(() => {
           state = next;
@@ -105,9 +136,36 @@ const setup = (
     };
   });
 
+it.effect("reports completion between the initial run read and the provider evidence", () =>
+  Effect.gen(function* () {
+    const harness = yield* setup("codex");
+    yield* harness.completeDuringEvidence;
+    const observation = yield* harness.observe;
+    assert.equal(observation.startOutcome?.state, "started");
+    assert.equal(observation.status, "completed");
+  }),
+);
+
+it.effect.each([
+  { from: "preparing", to: "started", status: "running" },
+  { from: "starting", to: "completed", status: "completed" },
+  { from: "starting", to: "accepted-failed", status: "failed" },
+] as const)("carries $status into a receipt after starting from $from", ({ from, to, status }) =>
+  Effect.gen(function* () {
+    const harness = yield* setup("claudeAgent");
+    yield* harness.move(from);
+    const observing = yield* Effect.forkScoped(harness.observe);
+    yield* Deferred.await(harness.listening);
+    yield* harness.move(to);
+    const observation = yield* Fiber.join(observing);
+    assert.equal(observation.startOutcome?.state, "started");
+    assert.equal(runReceiptStatus(observation.status, observation.startOutcome), status);
+  }),
+);
+
 it.effect("reports a router hold that arrives while the first turn is starting", () =>
   Effect.gen(function* () {
-    const harness = yield* setup();
+    const harness = yield* setup("claudeAgent");
     const waiting = yield* Effect.forkScoped(harness.wait);
     yield* Deferred.await(harness.listening);
     yield* harness.move("held");
@@ -139,6 +197,7 @@ it.effect.each([
         account: "claude-test",
         resetAt,
         releaseAt: resetAt,
+        quotaWaitSince,
         ...flags,
       });
       yield* harness.move("held");
@@ -162,9 +221,50 @@ it.effect("uses the persisted startup failure even if the provider never accepts
   }),
 );
 
-it.effect("checks a pending run before the background router poll would report it", () =>
+it.effect("reports a Codex pacing hold while its first turn is still queued", () =>
   Effect.gen(function* () {
     const harness = yield* setup();
+    yield* harness.move("paced");
+    const waiting = yield* Effect.forkScoped(harness.wait);
+    yield* TestClock.adjust("15 seconds");
+    const outcome = yield* Fiber.join(waiting);
+    assert.equal(outcome.state, "held");
+    if (outcome.state === "held") assert.equal(outcome.until, resetAt);
+  }),
+);
+
+it.effect("waits for an in-flight Codex start when the next turn becomes paced", () =>
+  Effect.gen(function* () {
+    const harness = yield* setup("codex", "weak");
+    const waiting = yield* Effect.forkScoped(harness.wait);
+    yield* Deferred.await(harness.listening);
+    yield* harness.move("starting-paced");
+    yield* TestClock.adjust("1 second");
+    yield* harness.move("started");
+    assert.equal((yield* Fiber.join(waiting)).state, "started");
+  }),
+);
+
+it.effect("keeps a hold older than the current provider turn ambiguous", () =>
+  Effect.gen(function* () {
+    const harness = yield* setup("claudeAgent", "strong", {
+      releaseAt: resetAt,
+      resetAt,
+      quotaWaitSince: "2026-12-01T22:59:59.000Z",
+    });
+    yield* harness.move("held");
+    const waiting = yield* Effect.forkScoped(harness.wait);
+    yield* Deferred.await(harness.listening);
+    yield* TestClock.adjust("15 seconds");
+    const outcome = yield* Fiber.join(waiting);
+    assert.equal(outcome.state, "still-starting");
+    assert.include(outcome.reason, "cannot confirm it applies to this turn");
+  }),
+);
+
+it.effect("checks a pending run before the background router poll would report it", () =>
+  Effect.gen(function* () {
+    const harness = yield* setup("claudeAgent");
     const keepWarm = yield* ClaudeKeepWarm;
     const waiting = yield* Effect.forkScoped(
       harness.wait.pipe(
