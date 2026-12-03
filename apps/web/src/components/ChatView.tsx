@@ -3979,6 +3979,13 @@ export default function ChatView(props: ChatViewProps) {
                     activePendingApproval?.requestId ?? activePendingUserInput?.requestId ?? null
                   }
                   activeTurnStartedAt={activeWorkStartedAt}
+                  codexHoldLabel={
+                    codexHold?.reason === "paused"
+                      ? gt("Codex is paused")
+                      : codexHold
+                        ? gt("Waiting for Codex quota")
+                        : null
+                  }
                   providerStartingLabel={
                     providerStartingRun?.providerStartingLabelMsg
                       ? messages(providerStartingRun.providerStartingLabelMsg)

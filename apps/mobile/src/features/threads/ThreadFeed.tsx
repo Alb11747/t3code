@@ -420,6 +420,7 @@ export interface ThreadFeedProps {
   readonly contentPresentation: ThreadContentPresentation;
   readonly latestRun: ThreadFeedLatestRun | null;
   readonly activeWorkStartedAt: string | null;
+  readonly codexHoldLabel: string | null;
   readonly runlessWorkActive?: boolean;
   readonly listRef: RefObject<LegendListRef | null>;
   readonly freeze: SharedValue<boolean>;
@@ -1917,9 +1918,13 @@ function compactionLabel(
 function RunFoldWorking(props: {
   environmentId: EnvironmentId;
   startedAt: string;
+  codexHoldLabel: string | null;
   rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
 }) {
-  const nowMs = toServerClock(props.environmentId, useVisibleSecondClock(true));
+  const nowMs = toServerClock(
+    props.environmentId,
+    useVisibleSecondClock(props.codexHoldLabel === null),
+  );
   const seconds = Math.floor((nowMs - Date.parse(props.startedAt)) / 1_000);
   const gt = useGT();
   const messages = useMessages();
@@ -1933,10 +1938,11 @@ function RunFoldWorking(props: {
         numberOfLines={1}
         className="shrink font-t3-medium text-sm tabular-nums text-foreground-muted"
       >
-        {gt`Working for ${{
-          duration:
-            seconds > 0 ? formatDuration(seconds * 1_000, messages) : gt`${{ seconds: 0 }}s`,
-        }}`}
+        {props.codexHoldLabel ??
+          gt`Working for ${{
+            duration:
+              seconds > 0 ? formatDuration(seconds * 1_000, messages) : gt`${{ seconds: 0 }}s`,
+          }}`}
       </Text>
     </View>
   );
@@ -2059,6 +2065,7 @@ function renderFeedEntry(
     | "threadId"
     | "workspaceRoot"
     | "worktreeSetup"
+    | "codexHoldLabel"
   > & {
     /** The fold row of the turn the worktree setup handed off to. */
     readonly setupFoldRowId: string | null;
@@ -2154,6 +2161,7 @@ function renderFeedEntry(
           <RunFoldWorking
             environmentId={props.environmentId}
             startedAt={entry.workingSince}
+            codexHoldLabel={props.codexHoldLabel}
             rowSizing={props.workRowSizing}
           />
         ) : (
@@ -2179,6 +2187,7 @@ function renderFeedEntry(
   }
 
   if (entry.type === "thinking") {
+    if (props.codexHoldLabel !== null) return null;
     return (
       <ThreadThinkingRow
         rowSizing={props.workRowSizing}
@@ -3897,6 +3906,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     formatMessageTime,
     worktreeSetup: props.worktreeSetup,
     preparingWorktree: props.preparingWorktree,
+    codexHoldLabel: props.codexHoldLabel,
     dispatchingMessageId: props.dispatchingMessageId,
     unsettledTurnId,
     copiedRowId,
@@ -4411,6 +4421,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             pendingFoldMessageId,
             setupFoldRowId,
             worktreeSetup: props.worktreeSetup,
+            codexHoldLabel: props.codexHoldLabel,
             setupDetailsOpen,
             onOpenSetupDetails: openSetupDetails,
             onEditPendingMessage: props.onEditPendingMessage,

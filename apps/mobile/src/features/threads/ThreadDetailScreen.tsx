@@ -552,6 +552,7 @@ function ThreadDetailBody(
   const defaultComposerEditorRef = useRef<ComposerEditorHandle>(null);
   const composerEditorRef = props.draftMode?.editorRef ?? defaultComposerEditorRef;
   const isProviderSubagent = isProviderNativeSubagentThread(props.selectedThread.source);
+  const codexHold = props.selectedThread.source.codexUsageHold;
   const editingRunId = props.queuedRunEdit?.runId ?? null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focuses the composer editor on the next animation frame when a queued run edit starts
   useEffect(() => {
@@ -1613,6 +1614,13 @@ function ThreadDetailBody(
                   threadTitle={props.selectedThread.title}
                   latestRun={props.activityRun}
                   activeWorkStartedAt={props.activeWorkStartedAt}
+                  codexHoldLabel={
+                    codexHold?.reason === "paused"
+                      ? gt("Codex is paused")
+                      : codexHold
+                        ? gt("Waiting for Codex quota")
+                        : null
+                  }
                   runlessWorkActive={props.runlessWorkActive ?? false}
                   listRef={listRef}
                   freeze={freeze}

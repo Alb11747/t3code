@@ -260,6 +260,7 @@ interface MessagesTimelineProps {
   syncing?: boolean;
   runlessWorkActive?: boolean;
   activeTurnStartedAt?: string | null;
+  codexHoldLabel?: string | null;
   /** Replaces "Thinking" while the active run's provider has not started a turn. */
   providerStartingLabel?: string | null;
   providerStarting?: NonNullable<ThreadRunSummary["providerStarting"]> | null;
@@ -387,6 +388,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   syncing = false,
   runlessWorkActive = false,
   activeTurnStartedAt = null,
+  codexHoldLabel = null,
   providerStartingLabel = null,
   providerStarting = null,
   worktreeSetup = null,
@@ -1146,6 +1148,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     backgroundWorktreeSetup,
     awaitingUser: awaitingUser !== null,
     isPreparingWorktree,
+    codexHoldLabel,
     providerStartingLabel,
     providerStarting,
     latestRunId: latestRun?.runId ?? null,

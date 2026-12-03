@@ -484,6 +484,32 @@ describe("MessagesTimeline work rows", () => {
     expect(row.getBoundingClientRect().height).toBe(collapsedHeight);
   });
 
+  it.each(["Waiting for Codex quota", "Codex is paused"])(
+    "replaces the working timer and start indicator while the timeline says %s",
+    async (codexHoldLabel) => {
+      const props = {
+        ...baseProps(),
+        timelineEntries: [message("Start a Codex task")],
+        isWorking: true,
+        activeTurnStartedAt: CREATED_AT,
+        providerStartingLabel: "Starting Codex",
+      };
+      await using screen = await renderElement(<MessagesTimeline {...props} />);
+      await expect.poll(screen.text).toContain("Working for");
+      await expect.poll(screen.text).toContain("Starting Codex");
+
+      await screen.rerender(<MessagesTimeline {...props} codexHoldLabel={codexHoldLabel} />);
+      await expect.poll(screen.text).toContain(codexHoldLabel);
+      expect(screen.text()).not.toContain("Working for");
+      expect(screen.text()).not.toContain("Starting Codex");
+
+      await screen.rerender(<MessagesTimeline {...props} />);
+      await expect.poll(screen.text).toContain("Working for");
+      await expect.poll(screen.text).toContain("Starting Codex");
+      expect(screen.text()).not.toContain(codexHoldLabel);
+    },
+  );
+
   it("keeps a tall HTML preview in place when its last accordion opens at the bottom", async () => {
     const props = baseProps();
     const html = injectHtmlRenderBootstrap(`<div style="height:1400px">Earlier preview content</div>

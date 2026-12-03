@@ -344,21 +344,23 @@ function ExpandedWorkGroupEntries({
 const workEntryKey = (entry: TimelineWorkEntry) => entry.id;
 
 export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "working" }> }) {
-  const { isCompacting, isPreparingWorktree, backgroundWorktreeSetup } =
+  const { isCompacting, isPreparingWorktree, backgroundWorktreeSetup, codexHoldLabel } =
     use(TimelineRowActivityCtx);
   const compacting = row.compacting === true || isCompacting;
-  const shimmer = isPreparingWorktree || compacting;
-  const label = isPreparingWorktree ? (
-    <T>Setting up worktree…</T>
-  ) : compacting ? (
-    <CompactingLabel createdAt={row.createdAt} />
-  ) : row.createdAt ? (
-    <T>
-      Working for <WorkingTimer createdAt={row.createdAt} />
-    </T>
-  ) : (
-    <T>Working...</T>
-  );
+  const shimmer = codexHoldLabel === null && (isPreparingWorktree || compacting);
+  const label =
+    codexHoldLabel ??
+    (isPreparingWorktree ? (
+      <T>Setting up worktree…</T>
+    ) : compacting ? (
+      <CompactingLabel createdAt={row.createdAt} />
+    ) : row.createdAt ? (
+      <T>
+        Working for <WorkingTimer createdAt={row.createdAt} />
+      </T>
+    ) : (
+      <T>Working...</T>
+    ));
   return (
     <div className="border-b border-border/60 pb-2 pt-1">
       <div className="flex h-6 min-w-0 items-baseline gap-2 px-1 text-sm leading-relaxed text-muted-foreground tabular-nums">
@@ -439,23 +441,27 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
     isCompacting,
     isPreparingWorktree,
     liveAnswerPreview,
+    codexHoldLabel,
     providerStartingLabel,
     providerStarting,
   } = use(TimelineRowActivityCtx);
   if (isPreparingWorktree || isCompacting) return <WorkLogRow label="" />;
+  if (codexHoldLabel !== null && row.groupId === undefined) return null;
   // A failed group keeps this disclosure while an approval waits, but nothing is thinking then.
-  const live = ctx.pendingApprovals.size === 0;
+  const live = codexHoldLabel === null && ctx.pendingApprovals.size === 0;
   const activity = (
     <LiveActivityRow
       label={
-        (providerStartingLabel === null ? null : m(providerStartingLabel)) ??
-        row.label ??
-        liveAnswerPreview ??
-        gt`Thinking`
+        codexHoldLabel !== null
+          ? gt`Tool calls`
+          : ((providerStartingLabel === null ? null : m(providerStartingLabel)) ??
+            row.label ??
+            liveAnswerPreview ??
+            gt`Thinking`)
       }
       iconName="brain"
       iconNode={
-        providerStarting === null ? undefined : (
+        providerStarting === null || codexHoldLabel !== null ? undefined : (
           <ProviderStartingIcon
             environmentId={ctx.activeThreadEnvironmentId ?? null}
             instanceId={providerStarting.instanceId}
