@@ -550,6 +550,33 @@ describe("authenticated environment HTTP requests", () => {
       }),
   );
 
+  it.effect("waits 30 seconds for an older thread history page before timing out", () =>
+    Effect.gen(function* () {
+      const requests = yield* Queue.unbounded<number>();
+      const harness = makeHarness((requestNumber) => {
+        Queue.offerUnsafe(requests, requestNumber);
+        return new Promise<Response>(() => {});
+      });
+      const load = yield* fetchEnvironmentThreadHistoryPage({
+        ...harness.input,
+        threadId: ThreadId.make("thread-slow-history"),
+        cursor: "older-page",
+      }).pipe(Effect.provide(harness.httpLayer), Effect.forkChild({ startImmediately: true }));
+
+      yield* Queue.take(requests);
+      yield* TestClock.adjust("29 seconds");
+      expect(load.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust("1 second");
+
+      expect(yield* Fiber.await(load)).toMatchObject({
+        _tag: "Failure",
+        cause: {
+          reasons: [{ error: { _tag: "RemoteEnvironmentAuthTimeoutError", timeoutMs: 30_000 } }],
+        },
+      });
+    }),
+  );
+
   it.effect("gives up on session permissions once a 60 second wait also times out", () =>
     Effect.gen(function* () {
       const requests = yield* Queue.unbounded<number>();
