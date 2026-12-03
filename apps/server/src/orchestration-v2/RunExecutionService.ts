@@ -35,6 +35,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
@@ -42,6 +43,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
+import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as PreviewAgentActivity from "../preview/PreviewAgentActivity.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -763,6 +766,7 @@ export const layer: Layer.Layer<
     const providerEventIngestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
+    const environment = yield* Effect.serviceOption(ServerEnvironmentIdentity);
     const previewAgentActivity = yield* PreviewAgentActivity.PreviewAgentActivity;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
@@ -2347,6 +2351,26 @@ export const layer: Layer.Layer<
           mcpAppModelContext,
           input.run.threadId,
         );
+        const reportTo = input.appThread.reportTo;
+        if (reportTo !== undefined) {
+          const link =
+            reportTo === null
+              ? null
+              : formatThreadLink({
+                  threadId: reportTo.threadId,
+                  environmentId:
+                    reportTo.environmentId ??
+                    (Option.isSome(environment) ? yield* environment.value.getEnvironmentId : null),
+                });
+          appContext.push({
+            key: "t3_report_to",
+            text:
+              link === null
+                ? "This thread no longer has a reporting thread."
+                : `This thread reports to ${link}.`,
+            updatedAt: reportTo?.boundAt ?? DateTime.formatIso(input.appThread.updatedAt),
+          });
+        }
         const prepareProviderInput = input.prepareProviderInput;
         const preparePrompt =
           prepareProviderInput === undefined

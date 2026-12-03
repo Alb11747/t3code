@@ -96,6 +96,12 @@ it.effect("keeps FYIs in the inbox until the queue is resumed", () =>
     const parked = yield* orchestrator.getThreadRecords(threadId, ["runs", "messages"]);
     expect(parked.runs.map((run) => run.status)).toEqual(["queued", "queued"]);
     expect(parked.messages.every((message) => message.atToolBoundary !== true)).toBe(true);
+    const shell = yield* orchestrator.getThreadShell(threadId);
+    expect(shell?.status).toBe("idle");
+    expect(shell?.agentInbox).toEqual({
+      count: 2,
+      oldestAt: DateTime.formatIso(parked.runs[0]!.requestedAt),
+    });
 
     yield* orchestrator.dispatch({
       type: "queue.resume",

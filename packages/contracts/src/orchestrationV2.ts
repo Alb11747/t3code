@@ -2676,7 +2676,13 @@ export const OrchestrationV2LatestVisibleMessageSummary = Schema.Struct({
 export type OrchestrationV2LatestVisibleMessageSummary =
   typeof OrchestrationV2LatestVisibleMessageSummary.Type;
 
+export const OrchestrationV2AgentInbox = Schema.Struct({
+  count: PositiveInt,
+  oldestAt: IsoDateTime,
+});
+
 export const OrchestrationV2ThreadShell = Schema.Struct({
+  agentInbox: Schema.optional(OrchestrationV2AgentInbox),
   ...OrchestrationV2CreationFields,
   id: ThreadId,
   projectId: ProjectId,

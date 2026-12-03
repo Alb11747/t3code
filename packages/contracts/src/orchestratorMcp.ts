@@ -665,7 +665,14 @@ export const OrchestratorMcpThreadBackgroundTask = Schema.Struct({
 });
 export type OrchestratorMcpThreadBackgroundTask = typeof OrchestratorMcpThreadBackgroundTask.Type;
 
+const OrchestratorMcpAgentInbox = Schema.Struct({
+  count: PositiveInt,
+  oldestAt: IsoDateTime,
+  oldestAgeMs: NonNegativeInt,
+});
+
 export const OrchestratorMcpThreadListItem = Schema.Struct({
+  agentInbox: Schema.optional(OrchestratorMcpAgentInbox),
   threadId: ThreadId,
   projectId: ProjectId,
   title: Schema.String,
@@ -784,6 +791,7 @@ export const OrchestratorMcpThreadReadInput = Schema.Struct({
 export type OrchestratorMcpThreadReadInput = typeof OrchestratorMcpThreadReadInput.Type;
 
 export const OrchestratorMcpThreadDetail = Schema.Struct({
+  agentInbox: Schema.optional(OrchestratorMcpAgentInbox),
   threadId: ThreadId,
   projectId: ProjectId,
   title: Schema.String,

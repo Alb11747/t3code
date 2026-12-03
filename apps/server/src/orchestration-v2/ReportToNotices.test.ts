@@ -477,7 +477,15 @@ it.effect("stops telling the owner once reportTo is cleared", () =>
     const [run] = yield* childRuns;
     yield* notices.handle(yield* endRun(run!, "completed"));
     expect(yield* ownerNotices).toEqual([]);
-    expect((yield* orchestrator.getThreadProjection(childId)).thread.reportTo).toBeNull();
+    const { thread, turnItems } = yield* orchestrator.getThreadProjection(childId);
+    expect(thread.reportTo).toBeNull();
+    expect(turnItems).toContainEqual(
+      expect.objectContaining({
+        type: "system_notice",
+        title: "Reporting thread changed",
+        message: "This thread no longer has a reporting thread.",
+      }),
+    );
   }).pipe(Effect.provide(layerTest)),
 );
 

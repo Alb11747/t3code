@@ -1,5 +1,9 @@
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
-import { applyOrchestrationV2ThreadVisit, pendingGuestMessageCount } from "@t3tools/contracts";
+import {
+  applyOrchestrationV2ThreadVisit,
+  OrchestrationV2AgentInbox,
+  pendingGuestMessageCount,
+} from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
 import { hydrateCompactionForkSupport } from "./CompactionForkSupport.ts";
@@ -1429,6 +1433,7 @@ export type AgentAwarenessThread = ProjectThreadAwarenessV2Input["thread"] &
   >;
 
 type ShellThreadRow = {
+  readonly agent_inbox_json: string | null;
   readonly fork_run_ids_json: string | null;
   readonly thread_id: string;
   readonly payload_json: string;
@@ -1530,6 +1535,7 @@ const matchesNothing = (...filters: ReadonlyArray<ReadonlyArray<unknown> | undef
   filters.some((values) => values?.length === 0);
 
 const decodeCodexUsageHold = Schema.decodeEffect(Schema.fromJsonString(CodexUsageHold));
+const decodeAgentInbox = Schema.decodeEffect(Schema.fromJsonString(OrchestrationV2AgentInbox));
 const encodeThreadPayload = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2AppThreadJsonSchema),
 );
@@ -2060,6 +2066,23 @@ function threadPlanUsageOnly(
 export function threadShellFromProjection(
   projection: OrchestrationV2ThreadProjection,
 ): OrchestrationV2ThreadShell {
+  const queued = new Map(
+    projection.runs.filter((run) => run.status === "queued").map((run) => [run.userMessageId, run]),
+  );
+  const agentInboxDates = projection.messages.flatMap((message) => {
+    const run = queued.get(message.id);
+    const kind = message.notification?.source.kind;
+    return run !== undefined &&
+      message.createdBy === "agent" &&
+      message.scheduledTaskId === undefined &&
+      message.creationSource !== "provider" &&
+      (message.creationSource === "mcp" ||
+        kind === "reporting_thread" ||
+        kind === "background_task" ||
+        message.delegatedCompletion !== undefined)
+      ? [DateTime.formatIso(run.requestedAt)]
+      : [];
+  });
   const providerSession =
     projection.providerSessions
       .filter((session) => session.providerInstanceId === projection.thread.providerInstanceId)
@@ -2243,6 +2266,11 @@ export function threadShellFromProjection(
     ),
     pendingRuntimeRequest,
     pendingGuestMessageCount: pendingGuestMessageCount(projection.thread.guestShare),
+    ...(agentInboxDates.length === 0
+      ? {}
+      : {
+          agentInbox: { count: agentInboxDates.length, oldestAt: agentInboxDates.toSorted()[0]! },
+        }),
     // Thread detail owns message bodies. Keeping them out of shell rows makes
     // initial hydration and streaming updates independent of transcript size.
     latestVisibleMessage: null,
@@ -2320,6 +2348,7 @@ function isSilentRunForShell(
   run: OrchestrationV2ThreadProjection["runs"][number],
   projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems">,
 ): boolean {
+  if (run.status === "queued" && run.inboxOnly === true) return true;
   return (
     run.status !== "failed" &&
     projection.messages.some(
@@ -2365,6 +2394,7 @@ function isActivityRunForShell(
 }
 
 type ShellThreadState = {
+  readonly agentInbox: OrchestrationV2ThreadShell["agentInbox"];
   readonly thread: OrchestrationV2ThreadProjection["thread"];
   readonly planUsageOnly: boolean;
   readonly latestRunId: RunId | null;
@@ -2590,6 +2620,7 @@ function shellFromState(input: {
     usageLimitResetAt: input.state.usageLimitResetAt,
     pendingRuntimeRequest: input.state.pendingRuntimeRequest,
     pendingGuestMessageCount: pendingGuestMessageCount(input.state.thread.guestShare),
+    ...(input.state.agentInbox === undefined ? {} : { agentInbox: input.state.agentInbox }),
     latestVisibleMessage: null,
     latestUserMessageAt: input.state.latestUserMessageAt,
     latestUserAuthoredMessageAt: input.state.latestUserAuthoredMessageAt,
@@ -9293,7 +9324,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       WHERE candidate.thread_id = ${threadId}
         AND NOT (
           candidate.status = 'queued'
-          AND json_extract(candidate.payload_json, '$.queueHeld') IS 1
+          AND (
+            json_extract(candidate.payload_json, '$.queueHeld') IS 1
+            OR json_extract(candidate.payload_json, '$.inboxOnly') IS 1
+          )
         )
         AND NOT (
           candidate.status = 'cancelled'
@@ -9356,6 +9390,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             SELECT
               t.thread_id,
               t.payload_json,
+              (
+                SELECT CASE WHEN COUNT(*) > 0 THEN json_object(
+                  'count', COUNT(*), 'oldestAt', MIN(inbox_run.requested_at)
+                ) END
+                FROM orchestration_v2_projection_runs inbox_run
+                  INDEXED BY orchestration_v2_projection_runs_thread_status_idx
+                JOIN orchestration_v2_projection_messages inbox_message
+                  ON inbox_message.message_id = json_extract(inbox_run.payload_json, '$.userMessageId')
+                WHERE inbox_run.thread_id = t.thread_id AND inbox_run.status = 'queued'
+                  AND json_extract(inbox_message.payload_json, '$.createdBy') = 'agent'
+                  AND json_extract(inbox_message.payload_json, '$.scheduledTaskId') IS NULL
+                  AND json_extract(inbox_message.payload_json, '$.creationSource') IS NOT 'provider'
+                  AND (
+                    json_extract(inbox_message.payload_json, '$.creationSource') = 'mcp'
+                    OR json_extract(inbox_message.payload_json, '$.notification.source.kind') IN ('reporting_thread', 'background_task')
+                    OR json_extract(inbox_message.payload_json, '$.delegatedCompletion') IS NOT NULL
+                  )
+              ) AS agent_inbox_json,
               t.fork_run_ids_json,
               CASE
                 WHEN json_extract(t.payload_json, '$.forkedFrom.type') = 'run'
@@ -10538,6 +10590,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           latestRunStopRequested,
           latestRunBackgroundWake,
           activeRunId: row.active_run_id === null ? null : RunId.make(row.active_run_id),
+          agentInbox:
+            row.agent_inbox_json === null
+              ? undefined
+              : yield* decodeAgentInbox(row.agent_inbox_json),
           codexUsageHold:
             row.codex_usage_hold_json === null
               ? null

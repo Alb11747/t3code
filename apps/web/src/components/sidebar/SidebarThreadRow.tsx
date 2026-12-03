@@ -1351,6 +1351,25 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     </span>
   );
 
+  const inboxCount = thread.agentInbox?.count;
+  const inboxLabel =
+    inboxCount === undefined ? undefined : gt`Agent inbox · ${{ count: inboxCount }}`;
+  const inboxBadge =
+    inboxLabel === undefined ? null : (
+      <SharedTooltipTrigger
+        render={
+          <span
+            role="img"
+            aria-label={inboxLabel}
+            className="shrink-0 rounded bg-muted px-1 text-secondary-label text-xs tabular-nums"
+          />
+        }
+        label={inboxLabel}
+      >
+        {inboxCount}
+      </SharedTooltipTrigger>
+    );
+
   const reportFolderToggle =
     props.reportFolderCount !== undefined && props.onToggleReportFolder !== undefined ? (
       <SidebarReportFolderToggle
@@ -1713,6 +1732,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           <>
             {reportFolderToggle}
             {title}
+            {inboxBadge}
             {isRegeneratingTitle ? (
               <span role="status" className="sr-only">
                 <T>Regenerating title</T>
@@ -1884,6 +1904,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {draftIndicator}
             {reportFolderToggle}
             {title}
+            {inboxBadge}
             {multiline ? titleLineItems : null}
             {pinIndicator}
             {hostPressureIcon}

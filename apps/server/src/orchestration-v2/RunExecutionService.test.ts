@@ -4,6 +4,7 @@ import {
   ChatAttachmentId,
   ChatFileAttachment,
   CommandId,
+  EnvironmentId,
   MessageId,
   NodeId,
   type OrchestrationV2AppThread,
@@ -941,7 +942,7 @@ it.effect("rechecks run ownership immediately before calling the provider", () =
   }).pipe(Effect.provide(layerRunExecutionTest)),
 );
 
-it.effect("passes the thread's MCP app context to the provider under a safe key", () =>
+it.effect("passes MCP app context and the reporting thread link to the provider", () =>
   Effect.gen(function* () {
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const started = yield* Deferred.make<ProviderAdapter.ProviderAdapterV2TurnInput>();
@@ -956,7 +957,14 @@ it.effect("passes the thread's MCP app context to the provider under a safe key"
 
     yield* runExecution.startRootRun({
       commandId: CommandId.make("command:run-execution-app-context"),
-      appThread: rootAppThread(threadId),
+      appThread: {
+        ...rootAppThread(threadId),
+        reportTo: {
+          threadId: ThreadId.make("report-owner"),
+          environmentId: EnvironmentId.make("linked-env"),
+          boundAt: "2026-11-23T14:02:17.000Z",
+        },
+      },
       providerSessionId: ProviderSessionId.make("session:run-execution-app-context"),
       session,
       run: {
@@ -994,6 +1002,11 @@ it.effect("passes the thread's MCP app context to the provider under a safe key"
       {
         key: "mcp_app_turn-item_provider_codex_native-item_call-1",
         text: "2 overdue",
+        updatedAt: "2026-11-23T14:02:17.000Z",
+      },
+      {
+        key: "t3_report_to",
+        text: "This thread reports to <t3-thread://v2/linked-env/report-owner>.",
         updatedAt: "2026-11-23T14:02:17.000Z",
       },
     ]);

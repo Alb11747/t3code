@@ -1288,6 +1288,17 @@ function threadReportTo(
   };
 }
 
+function threadAgentInbox(shell: OrchestrationV2ThreadShell, nowMs: number) {
+  return shell.agentInbox === undefined
+    ? {}
+    : {
+        agentInbox: {
+          ...shell.agentInbox,
+          oldestAgeMs: Math.max(0, nowMs - Date.parse(shell.agentInbox.oldestAt)),
+        },
+      };
+}
+
 function listItemFromShell(
   scope: McpInvocationScope,
   shell: OrchestrationV2ThreadShell,
@@ -1314,6 +1325,7 @@ function listItemFromShell(
     ...threadStall(shell),
     ...threadPaced(shell, nowMs),
     ...threadReportTo(scope, shell.reportTo, ownerTitles),
+    ...threadAgentInbox(shell, nowMs),
     pinned: shell.pinnedAt != null,
     ...threadBackgroundWork(shell),
     parentThreadId: shell.lineage.parentThreadId,
@@ -1404,6 +1416,7 @@ function threadDetail(
     ...threadStall(shell),
     ...threadPaced(shell, nowMs),
     ...threadReportTo(scope, shell.reportTo, report.ownerTitles, report.reportToInactive),
+    ...threadAgentInbox(shell, nowMs),
     ...(projection.thread.foldChildren === false ? { foldChildren: false as const } : {}),
     ...(report.reporting.length === 0
       ? {}

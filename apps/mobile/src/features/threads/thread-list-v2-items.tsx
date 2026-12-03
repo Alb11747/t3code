@@ -1813,6 +1813,16 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   };
   const showsError =
     (rawStatus === "failed" || rawStatus === "limited") && Boolean(thread.runtime?.lastError);
+  const inboxCount = thread.agentInbox?.count;
+  const inboxBadge =
+    inboxCount === undefined ? null : (
+      <Text
+        className={cn("rounded bg-muted px-1 text-xs tabular-nums", rowItemContent.tone.text)}
+        accessibilityLabel={gt`Agent inbox · ${{ count: inboxCount }}`}
+      >
+        {inboxCount}
+      </Text>
+    );
   const cardContent = (
     <ThreadRowLines
       content={rowItemContent}
@@ -1831,6 +1841,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       }
       topTrailing={
         <>
+          {inboxBadge}
           {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
           {pinnedRow ? (
             <SymbolView
@@ -2000,6 +2011,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               />
             ) : null}
           </View>
+          {inboxBadge}
           {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
           <Text
             className={cn(

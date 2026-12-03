@@ -6885,6 +6885,44 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* releaseGuestAttachments(command, thread.guestShare, updatedThread.guestShare, effects);
 
     if (
+      command.type === "thread.metadata.update" &&
+      (thread.reportTo?.threadId !== updatedThread.reportTo?.threadId ||
+        thread.reportTo?.environmentId !== updatedThread.reportTo?.environmentId ||
+        thread.reportTo?.on !== updatedThread.reportTo?.on)
+    ) {
+      const reportTo = updatedThread.reportTo;
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "turn-item.updated",
+        threadId: thread.id,
+        occurredAt: now,
+        payload: {
+          id: TurnItemId.make(`report-to-changed:${command.commandId}`),
+          threadId: thread.id,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: yield* nextTurnItemOrdinal({ thread }),
+          type: "system_notice",
+          status: "completed",
+          title: "Reporting thread changed",
+          message:
+            reportTo == null
+              ? "This thread no longer has a reporting thread."
+              : `This thread reports to ${reportTo.threadId} ${reportTo.on === "turn" ? "after each turn" : "when it settles"}.`,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+        },
+      });
+    }
+
+    if (
       command.type === "thread.model-selection.set" &&
       providerSwitchPlan !== null &&
       !providerSwitchPlan.instanceChanged &&
