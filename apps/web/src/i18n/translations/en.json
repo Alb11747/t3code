@@ -22494,5 +22494,39 @@
   "8f331167ea7912b5": ["Paced: ", ["account"], " is ahead of pace until ", ["time"]],
   "fa4f582c8db941bf": "Starts the queued turn now. Later turns stay paced.",
   "2cfa7869a94c89e1": "Stop pacing",
-  "c1bfafc98148de39": ["Off until ", ["time"], ", then waits again."]
+  "c1bfafc98148de39": ["Off until ", ["time"], ", then waits again."],
+  "15b840bbfcf94f79": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sent ", ["count"], " queued message now"],
+        "other": ["Sent ", ["count"], " queued messages now"]
+      }
+    ]
+  ],
+  "773cb2d41d9ed8c3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to send ", ["count"], " queued message now"],
+        "other": ["Tried to send ", ["count"], " queued messages now"]
+      }
+    ]
+  ],
+  "3721e113d4924c09": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Sent a queued message now",
+        "declined": "Declined to send a queued message now",
+        "failed": "Failed to send a queued message now",
+        "inProgress": "Sending a queued message now",
+        "other": "Sending a queued message now",
+        "stopped": "Stopped sending a queued message now"
+      }
+    ]
+  ]
 }

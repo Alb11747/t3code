@@ -33,6 +33,9 @@ import {
   OrchestratorMcpPacedChoice,
   CodexFunding,
   CodexQuotaWait,
+  OrchestratorMcpAutoSettle,
+  OrchestratorMcpAutoSettleChoice,
+  OrchestratorMcpResetWindow,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
@@ -49,7 +52,7 @@ import { ServerSettingsService } from "../../../serverSettings.ts";
 
 const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
   description:
-    "Pin, snooze, settle, archive, or mark a thread unread. Omit `threadId` for this thread. `snooze` needs `snoozedUntil`; `snooze_until_reset` wakes it when its next account has quota again. Settling this thread applies at turn end. A failed turn or queued message leaves it active.",
+    "Pin, snooze, settle, archive, or mark a thread unread. Omit `threadId` for this thread. `snooze` needs `snoozedUntil`; `snooze_until_reset` wakes it when its next account has quota again, or when `resetWindow` resets. Settling this thread applies at turn end. A failed turn or queued message leaves it active.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
@@ -66,6 +69,7 @@ const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
       "mark_unread",
     ]),
     snoozedUntil: Schema.optional(IsoDateTime),
+    resetWindow: OrchestratorMcpResetWindow,
   }),
   success: Schema.Union([
     Schema.Struct({ ...OrchestrationV2DispatchCommandResult.fields, snoozedUntil: IsoDateTime }),
@@ -104,7 +108,7 @@ const QUEUE_READ_ACTIONS = ["list", "read"] as const;
 const QueueTool = Tool.make("t3_queue", {
   ...commandTool,
   description:
-    "Manage a thread's queued messages. Omit `threadId` for this thread. list: send order, paged by `cursor` and `limit`. read: up to 16,000 chars of one. edit: replace its `text`; attachments stay. cancel. reorder: before `beforeRunId`, or to the end with null. promote_to_steer: steer active `targetRunId`. Writes fail once the message leaves the queue. Claude uses its native queue by default. At tool boundary waits for the next tool batch or turn. Other providers with interrupting steering defer text-only steers and keep messages with attachments queued.",
+    "Manage a thread's queued messages. Omit `threadId` for this thread. list: send order, paged by `cursor` and `limit`. read: up to 16,000 chars of one. edit: replace its `text`; attachments stay. cancel. reorder: before `beforeRunId`, or to the end with null. promote_to_steer: steer active `targetRunId`. start: send it now while the thread is idle, even if paced. Writes fail once the message leaves the queue. Claude uses its native queue by default. At tool boundary waits for the next tool batch or turn. Other providers with interrupting steering defer text-only steers and keep messages with attachments queued.",
   parameters: Schema.Struct({
     action: Schema.Literals([
       ...QUEUE_READ_ACTIONS,
@@ -112,6 +116,7 @@ const QueueTool = Tool.make("t3_queue", {
       "cancel",
       "reorder",
       "promote_to_steer",
+      "start",
     ]),
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
@@ -191,6 +196,7 @@ const threadConfiguration = Schema.Struct({
   codexFunding: Schema.optional(CodexFunding),
   codexQuotaWait: Schema.optional(CodexQuotaWait),
   paced: OrchestratorMcpPacedChoice,
+  autoSettle: OrchestratorMcpAutoSettleChoice,
   // Fork: the thread this one reports to, and when it hears of finished work.
   reportTo: Schema.optional(Schema.NullOr(ThreadId)),
   reportOn: Schema.optional(Schema.Literals(["settle", "turn"])),
@@ -220,7 +226,7 @@ const CompactBeforeCacheExpires = CompactBeforeCacheExpiresValue.annotate({
 const ThreadConfigureTool = Tool.make("t3_thread_configure", {
   ...commandTool,
   description:
-    "Read a thread's provider, model, and modes, or set options such as `modelSelection`, `compactBeforeCacheExpires`, `autoCompactLimit`, or `paced` (wait while usage is ahead of pace). Set `reportTo` to route notices to another thread (null stops). Omit `threadId` for this thread. For Codex, set `codexFunding` and `codexQuotaWait` separately. Legacy `planUsageOnly:true` uses subscription quota and waits at exhaustion on Codex, or protects subscription quota on Claude. Permission modes stay. Behind a CLI Proxy hub, the read lists `accounts`; `account` (email or alias) sends the thread's requests to one (null: automatic), and `waitWhenOut` waits for it instead of falling back; a request already waiting follows a change at once, so don't interrupt it. Moving a large Claude conversation off its warm `owner` account returns `accountMove: 'pending'`: T3 compacts it there (after the running turn) and moves it when the compaction finishes, so don't compact or wait for it yourself; to move your own thread, queue your next instructions with t3_thread_send `mode:'queue'` without a context policy. Other switches apply at once and rewrite the context cache once; moving off an `owner` account then drops the conversation's earlier thinking: pass `dropThinking: true` to move anyway, and say in your reply that its earlier thinking was dropped.",
+    "Read a thread's provider, model, and modes, or set options such as `modelSelection`, `compactBeforeCacheExpires`, `autoCompactLimit`, `paced` (wait while usage is ahead of pace), or `autoSettle`. Set `reportTo` to route notices to another thread (null stops). Omit `threadId` for this thread. For Codex, set `codexFunding` and `codexQuotaWait` separately. Legacy `planUsageOnly:true` uses subscription quota and waits at exhaustion on Codex, or protects subscription quota on Claude. Permission modes stay. Behind a CLI Proxy hub, the read lists `accounts`; `account` (email or alias) sends the thread's requests to one (null: automatic), and `waitWhenOut` waits for it instead of falling back; a request already waiting follows a change at once, so don't interrupt it. Moving a large Claude conversation off its warm `owner` account returns `accountMove: 'pending'`: T3 compacts it there (after the running turn) and moves it when the compaction finishes, so don't compact or wait for it yourself; to move your own thread, queue your next instructions with t3_thread_send `mode:'queue'` without a context policy. Other switches apply at once and rewrite the context cache once; moving off an `owner` account then drops the conversation's earlier thinking: pass `dropThinking: true` to move anyway, and say in your reply that its earlier thinking was dropped.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
@@ -247,6 +253,7 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
       }),
     ),
     paced: OrchestratorMcpPaced,
+    autoSettle: OrchestratorMcpAutoSettle,
     reportTo: OrchestratorMcpReportToUpdate,
     reportOn: OrchestratorMcpReportOn,
     foldChildren: OrchestratorMcpFoldChildren,

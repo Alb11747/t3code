@@ -13160,5 +13160,39 @@
   "54e5942273625e7c": "Dejar de seguir el ritmo",
   "d8334407df110576": "No se pudo actualizar la regulación",
   "2e0c7c606b343e53": "Solo uso incluido en el plan",
-  "c1bfafc98148de39": ["Desactivado hasta ", ["time"], "; después vuelve a esperar."]
+  "c1bfafc98148de39": ["Desactivado hasta ", ["time"], "; después vuelve a esperar."],
+  "15b840bbfcf94f79": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se envió ahora ", ["count"], " mensaje en cola"],
+        "other": ["Se enviaron ahora ", ["count"], " mensajes en cola"]
+      }
+    ]
+  ],
+  "773cb2d41d9ed8c3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Se intentó enviar ahora ", ["count"], " mensaje en cola"],
+        "other": ["Se intentó enviar ahora ", ["count"], " mensajes en cola"]
+      }
+    ]
+  ],
+  "3721e113d4924c09": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Se envió ahora un mensaje en cola",
+        "declined": "Se rechazó enviar ahora un mensaje en cola",
+        "failed": "No se pudo enviar ahora un mensaje en cola",
+        "inProgress": "Enviando ahora un mensaje en cola",
+        "other": "Enviando ahora un mensaje en cola",
+        "stopped": "Se dejó de enviar un mensaje en cola"
+      }
+    ]
+  ]
 }

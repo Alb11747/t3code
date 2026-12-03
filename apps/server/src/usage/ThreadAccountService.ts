@@ -5,6 +5,7 @@ import {
   IDLE_COMPACTION_TEXT,
   THREAD_ACCOUNT_MOVE_COMPACTION_MIN_TOKENS,
   MessageId,
+  type PacedWindow,
   THREAD_ACCOUNT_MOVE_WARNING,
   ThreadAccountError,
   type ModelSelection,
@@ -69,6 +70,7 @@ import { routerProviderOf } from "./cliproxyApi.ts";
 import { accountPaceRows } from "./pacedSessions.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
 import * as UsageResetSnoozeService from "./UsageResetSnoozeService.ts";
+import { usageResetAtFor } from "./usageResetSnooze.ts";
 
 const fail = (detail: string) => new ThreadAccountError({ detail });
 const isThreadAccountError = Schema.is(ThreadAccountError);
@@ -332,9 +334,10 @@ export class ThreadAccounts extends Context.Reference<{
   readonly redeem: (
     input: ThreadAccountRedeemInput,
   ) => Effect.Effect<ProviderConsumeResetCreditResult, ThreadAccountError>;
-  /** When the account the thread's next message would use gets quota back. */
+  /** When the account the thread's next message would use gets quota back, or resets `window`. */
   readonly usageResetAt: (
     threadId: ThreadId,
+    window?: PacedWindow,
   ) => Effect.Effect<{ readonly resetsAt: string }, ThreadAccountError>;
   /** A stored choice's account as its hub's router names it now, with its name for agents. */
   readonly describeChoice: (
@@ -1572,15 +1575,21 @@ export const make = Effect.gen(function* () {
     });
   });
 
-  const usageResetAt = Effect.fn("ThreadAccounts.usageResetAt")(function* (threadId: ThreadId) {
+  const usageResetAt = Effect.fn("ThreadAccounts.usageResetAt")(function* (
+    threadId: ThreadId,
+    window?: PacedWindow,
+  ) {
     const thread = yield* threadOf(threadId);
-    const { resetsAt } = yield* usageResetSnooze.resolve({
+    const answer = yield* usageResetSnooze.resolve({
       threadId,
       modelSelection: thread.modelSelection,
     });
+    const resetsAt = usageResetAtFor(answer, window);
     if (resetsAt === undefined) {
       return yield* fail(
-        "The account this thread will use has not reported when its usage resets.",
+        window === undefined
+          ? "The account this thread will use has not reported when its usage resets."
+          : `The account this thread last used has not reported when its ${window === "5h" ? "5-hour" : "weekly"} window resets.`,
       );
     }
     return { resetsAt };
@@ -1673,7 +1682,8 @@ export const make = Effect.gen(function* () {
     end: (input: ThreadAccountEndInput) => asThreadAccountError(end(input)),
     consumeResetCredit,
     redeem: (input: ThreadAccountRedeemInput) => asThreadAccountError(redeem(input)),
-    usageResetAt: (threadId: ThreadId) => asThreadAccountError(usageResetAt(threadId)),
+    usageResetAt: (threadId: ThreadId, window?: PacedWindow) =>
+      asThreadAccountError(usageResetAt(threadId, window)),
     describeChoice,
   } satisfies (typeof ThreadAccounts)["Service"];
 });

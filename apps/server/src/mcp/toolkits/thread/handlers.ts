@@ -9,6 +9,8 @@ import {
   type RunId,
   OrchestratorMcpFailure,
   type OrchestrationV2Command,
+  autoSettleChoiceOf,
+  autoSettleFromChoice,
   pacedChoiceOf,
   pacedFromChoice,
   threadAccountChoiceFor,
@@ -295,6 +297,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       input.codexFunding === undefined &&
       input.codexQuotaWait === undefined &&
       input.paced === undefined &&
+      input.autoSettle === undefined &&
       input.reportTo === undefined &&
       input.reportOn === undefined &&
       input.foldChildren === undefined &&
@@ -330,6 +333,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           ...(shell.codexFunding === undefined ? {} : { codexFunding: shell.codexFunding }),
           ...(shell.codexQuotaWait === undefined ? {} : { codexQuotaWait: shell.codexQuotaWait }),
           paced: pacedChoiceOf(thread.paced),
+          autoSettle: autoSettleChoiceOf(thread),
           reportTo: thread.reportTo?.threadId ?? null,
           ...(thread.reportTo ? { reportOn: reportOnChoiceOf(thread.reportTo) } : {}),
           foldChildren: thread.foldChildren !== false,
@@ -505,6 +509,17 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             .pipe(Effect.mapError(dispatchFailure));
           sequence = result.sequence;
         }
+        if (input.autoSettle !== undefined) {
+          const result = yield* threads
+            .dispatch({
+              type: "thread.auto-settle.set",
+              threadId: thread.id,
+              commandId: yield* newCommandId(),
+              ...autoSettleFromChoice(input.autoSettle),
+            })
+            .pipe(Effect.mapError(dispatchFailure));
+          sequence = result.sequence;
+        }
         if (input.account !== undefined) {
           accountMove = yield* (yield* ThreadAccountService.ThreadAccounts).move({
             threadId: thread.id,
@@ -529,7 +544,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         return {
           sequence: yield* required(
             sequence,
-            "modelSelection`, `compactBeforeCacheExpires`, `compactAfterIdle`, `autoCompactLimit`, `paced`, `reportTo` or `account",
+            "modelSelection`, `compactBeforeCacheExpires`, `compactAfterIdle`, `autoCompactLimit`, `paced`, `autoSettle`, `reportTo` or `account",
           ),
           ...(accountMove === "pending" ? { accountMove } : {}),
           ...(modelSelection === undefined ? {} : { modelSelection }),
@@ -708,6 +723,14 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               beforeRunId,
             }));
           }
+          case "start":
+            // The orchestrator refuses notices and delegated results and keeps every hold.
+            return yield* dispatch(input.threadId, (common) => ({
+              ...common,
+              type: "queued-run.start",
+              runId,
+              requestedBy: "agent",
+            }));
           case "promote_to_steer": {
             const targetRunId = yield* required(input.targetRunId, "targetRunId");
             return yield* dispatch(input.threadId, (common) => ({
@@ -751,6 +774,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         case "snooze_until_reset": {
           const { resetsAt } = yield* (yield* ThreadAccountService.ThreadAccounts).usageResetAt(
             projection.thread.id,
+            input.resetWindow,
           );
           const result = yield* threads
             .dispatch({ ...common, type: "thread.snooze", snoozedUntil: resetsAt })

@@ -22838,5 +22838,39 @@
   "8f331167ea7912b5": ["Gedrosselt: ", ["account"], " liegt bis ", ["time"], " vor dem Tempo"],
   "fa4f582c8db941bf": "Startet die wartende Runde jetzt. Spätere Runden bleiben gedrosselt.",
   "2cfa7869a94c89e1": "Drosselung beenden",
-  "c1bfafc98148de39": ["Aus bis ", ["time"], ", danach wird wieder gewartet."]
+  "c1bfafc98148de39": ["Aus bis ", ["time"], ", danach wird wieder gewartet."],
+  "15b840bbfcf94f79": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " eingereihte Nachricht jetzt gesendet"],
+        "other": [["count"], " eingereihte Nachrichten jetzt gesendet"]
+      }
+    ]
+  ],
+  "773cb2d41d9ed8c3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versuch, ", ["count"], " eingereihte Nachricht jetzt zu senden"],
+        "other": ["Versuch, ", ["count"], " eingereihte Nachrichten jetzt zu senden"]
+      }
+    ]
+  ],
+  "3721e113d4924c09": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Eingereihte Nachricht jetzt gesendet",
+        "declined": "Senden einer eingereihten Nachricht abgelehnt",
+        "failed": "Eingereihte Nachricht konnte nicht jetzt gesendet werden",
+        "inProgress": "Sendet eine eingereihte Nachricht jetzt",
+        "other": "Sendet eine eingereihte Nachricht jetzt",
+        "stopped": "Senden einer eingereihten Nachricht gestoppt"
+      }
+    ]
+  ]
 }

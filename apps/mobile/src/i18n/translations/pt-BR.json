@@ -13157,5 +13157,39 @@
   "54e5942273625e7c": "Parar o ritmo",
   "d8334407df110576": "Falha ao atualizar o cadenciamento",
   "2e0c7c606b343e53": "Usar apenas a cota do plano",
-  "c1bfafc98148de39": ["Desativado até ", ["time"], "; depois volta a esperar."]
+  "c1bfafc98148de39": ["Desativado até ", ["time"], "; depois volta a esperar."],
+  "15b840bbfcf94f79": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " mensagem da fila enviada agora"],
+        "other": [["count"], " mensagens da fila enviadas agora"]
+      }
+    ]
+  ],
+  "773cb2d41d9ed8c3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou enviar agora ", ["count"], " mensagem da fila"],
+        "other": ["Tentou enviar agora ", ["count"], " mensagens da fila"]
+      }
+    ]
+  ],
+  "3721e113d4924c09": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Mensagem da fila enviada agora",
+        "declined": "Recusou enviar agora uma mensagem da fila",
+        "failed": "Falha ao enviar agora uma mensagem da fila",
+        "inProgress": "Enviando agora uma mensagem da fila",
+        "other": "Enviando agora uma mensagem da fila",
+        "stopped": "Parou de enviar uma mensagem da fila"
+      }
+    ]
+  ]
 }

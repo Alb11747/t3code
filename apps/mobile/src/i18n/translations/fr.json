@@ -13220,5 +13220,39 @@
   "54e5942273625e7c": "Arrêter la cadence",
   "d8334407df110576": "Impossible de mettre à jour le cadencement",
   "2e0c7c606b343e53": "Utiliser uniquement le quota de l’abonnement",
-  "c1bfafc98148de39": ["Désactivé jusqu’à ", ["time"], ", puis attend de nouveau."]
+  "c1bfafc98148de39": ["Désactivé jusqu’à ", ["time"], ", puis attend de nouveau."],
+  "15b840bbfcf94f79": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " message en file envoyé maintenant"],
+        "other": [["count"], " messages en file envoyés maintenant"]
+      }
+    ]
+  ],
+  "773cb2d41d9ed8c3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative d'envoi immédiat de ", ["count"], " message en file"],
+        "other": ["Tentative d'envoi immédiat de ", ["count"], " messages en file"]
+      }
+    ]
+  ],
+  "3721e113d4924c09": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Message en file envoyé maintenant",
+        "declined": "Envoi immédiat d'un message en file refusé",
+        "failed": "Échec de l'envoi immédiat d'un message en file",
+        "inProgress": "Envoi immédiat d'un message en file",
+        "other": "Envoi immédiat d'un message en file",
+        "stopped": "Envoi d'un message en file arrêté"
+      }
+    ]
+  ]
 }

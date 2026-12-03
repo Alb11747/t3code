@@ -4,7 +4,9 @@ import {
   type ServerProvider,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
+  type PacedWindow,
   type UsageLimitSourceAccount,
+  type UsageResetSnooze,
   type UsageResetSnoozeWindow,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -114,4 +116,14 @@ export function windowResets(
       },
     ];
   });
+}
+
+/** The answer's overall reset, or one window's when an agent names it ("5h" is the session). */
+export function usageResetAtFor(
+  answer: UsageResetSnooze,
+  window: PacedWindow | undefined,
+): string | undefined {
+  if (window === undefined) return answer.resetsAt;
+  const kind = window === "5h" ? "session" : "weekly";
+  return answer.windows?.find((reset) => reset.window === kind)?.resetsAt;
 }

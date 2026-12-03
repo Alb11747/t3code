@@ -6,7 +6,7 @@ import type {
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
-import { accountResetAtMs, soonestHubReset } from "./usageResetSnooze.ts";
+import { accountResetAtMs, soonestHubReset, usageResetAtFor } from "./usageResetSnooze.ts";
 
 const CLAUDE = "claudeAgent" as ProviderDriverKind;
 const NOW = Date.parse("2026-11-12T12:00:00.000Z");
@@ -149,5 +149,29 @@ describe("soonestHubReset", () => {
         NOW,
       ),
     ).toEqual({ resetsAtMs: Date.parse(at(4)), accountLabel: "claude-b" });
+  });
+});
+
+describe("usageResetAtFor", () => {
+  const answer = {
+    resetsAt: at(30),
+    basis: "account" as const,
+    windows: [
+      { window: "session" as const, resetsAt: at(2) },
+      { window: "weekly" as const, resetsAt: at(30) },
+    ],
+  };
+  it("names the overall reset, or the chosen window's", () => {
+    expect(usageResetAtFor(answer, undefined)).toBe(at(30));
+    expect(usageResetAtFor(answer, "5h")).toBe(at(2));
+    expect(usageResetAtFor(answer, "7d")).toBe(at(30));
+  });
+  it("never stands one reset in for another", () => {
+    expect(usageResetAtFor({ basis: "router", windows: [answer.windows[1]!] }, "5h")).toBe(
+      undefined,
+    );
+    expect(usageResetAtFor({ basis: "router", windows: answer.windows }, undefined)).toBe(
+      undefined,
+    );
   });
 });

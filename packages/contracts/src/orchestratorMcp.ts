@@ -173,6 +173,37 @@ export const pacedFromChoice = (choice: OrchestratorMcpPacedChoice): ThreadPaced
 export const pacedChoiceOf = (paced: ThreadPaced | null | undefined): OrchestratorMcpPacedChoice =>
   !paced ? "off" : paced.windows.length > 1 ? "both" : paced.windows[0];
 
+/** Fork: the thread menu's auto-settle choice (Follow settings, When done, Never). */
+export const OrchestratorMcpAutoSettleChoice = Schema.Literals(["settings", "when_done", "never"]);
+export type OrchestratorMcpAutoSettleChoice = typeof OrchestratorMcpAutoSettleChoice.Type;
+export const OrchestratorMcpAutoSettle = Schema.optional(
+  OrchestratorMcpAutoSettleChoice.annotate({
+    description:
+      'When it settles by itself: "when_done" as soon as a turn completes (for a thread still running), "never" stays active until settled by hand, "settings" follows the auto-settle settings.',
+  }),
+);
+export const autoSettleFromChoice = (choice: OrchestratorMcpAutoSettleChoice) => ({
+  enabled: choice !== "never",
+  always: choice === "when_done",
+});
+export const autoSettleChoiceOf = (thread: {
+  readonly autoSettleDisabledAt?: unknown;
+  readonly autoSettleAlwaysAt?: unknown;
+}): OrchestratorMcpAutoSettleChoice =>
+  thread.autoSettleDisabledAt != null
+    ? "never"
+    : thread.autoSettleAlwaysAt != null
+      ? "when_done"
+      : "settings";
+
+/** Fork: `snooze_until_reset` waits for one usage window's reset instead of quota coming back. */
+export const OrchestratorMcpResetWindow = Schema.optional(
+  PacedWindow.annotate({
+    description:
+      'snooze_until_reset only, when asked for a window: wake when the 5-hour ("5h") or weekly ("7d") window resets. Omit to wake when quota is back.',
+  }),
+);
+
 /** Fork: who a thread reports to. "caller" names the calling thread. */
 const ReportToTarget = TrimmedNonEmptyString.annotate({
   description:

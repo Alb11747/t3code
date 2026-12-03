@@ -1346,6 +1346,23 @@ const T3_TOOL_SENTENCES: ReadonlyMap<string, T3ToolSentence> = new Map<string, T
     },
   ],
   [
+    "Send\nSending\nSent\na queued message now",
+    {
+      detail: ({ status }: { status: string }) =>
+        msg`${select(
+          { status },
+          {
+            inProgress: "Sending a queued message now",
+            completed: "Sent a queued message now",
+            failed: "Failed to send a queued message now",
+            declined: "Declined to send a queued message now",
+            stopped: "Stopped sending a queued message now",
+            other: "Sending a queued message now",
+          },
+        )}`,
+    },
+  ],
+  [
     "List\nListing\nListed\npending questions",
     {
       detail: ({ status }: { status: string }) =>

@@ -14206,5 +14206,43 @@
   "54e5942273625e7c": "Wyłącz tempo",
   "d8334407df110576": "Nie udało się zmienić ustawień automatycznego tempa",
   "2e0c7c606b343e53": "Używaj tylko limitu z abonamentu",
-  "c1bfafc98148de39": ["Wyłączone do ", ["time"], ", potem znów czeka."]
+  "c1bfafc98148de39": ["Wyłączone do ", ["time"], ", potem znów czeka."],
+  "15b840bbfcf94f79": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Wysłano teraz ", ["count"], " wiadomości z kolejki"],
+        "many": ["Wysłano teraz ", ["count"], " wiadomości z kolejki"],
+        "one": ["Wysłano teraz ", ["count"], " wiadomość z kolejki"],
+        "other": ["Wysłano teraz ", ["count"], " wiadomości z kolejki"]
+      }
+    ]
+  ],
+  "773cb2d41d9ed8c3": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano wysłać teraz ", ["count"], " wiadomości z kolejki"],
+        "many": ["Próbowano wysłać teraz ", ["count"], " wiadomości z kolejki"],
+        "one": ["Próbowano wysłać teraz ", ["count"], " wiadomość z kolejki"],
+        "other": ["Próbowano wysłać teraz ", ["count"], " wiadomości z kolejki"]
+      }
+    ]
+  ],
+  "3721e113d4924c09": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wysłano teraz wiadomość z kolejki",
+        "declined": "Odrzucono wysłanie teraz wiadomości z kolejki",
+        "failed": "Nie udało się wysłać teraz wiadomości z kolejki",
+        "inProgress": "Wysyłanie teraz wiadomości z kolejki",
+        "other": "Wysyłanie teraz wiadomości z kolejki",
+        "stopped": "Zatrzymano wysyłanie wiadomości z kolejki"
+      }
+    ]
+  ]
 }

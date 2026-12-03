@@ -24425,5 +24425,43 @@
   "8f331167ea7912b5": ["Tempo: ", ["account"], " wyprzedza tempo do ", ["time"]],
   "fa4f582c8db941bf": "Uruchamia teraz turę z kolejki. Kolejne tury nadal podlegają tempu.",
   "2cfa7869a94c89e1": "Wyłącz tempo",
-  "c1bfafc98148de39": ["Wyłączone do ", ["time"], ", potem znów czeka."]
+  "c1bfafc98148de39": ["Wyłączone do ", ["time"], ", potem znów czeka."],
+  "15b840bbfcf94f79": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Wysłano teraz ", ["count"], " wiadomości z kolejki"],
+        "many": ["Wysłano teraz ", ["count"], " wiadomości z kolejki"],
+        "one": ["Wysłano teraz ", ["count"], " wiadomość z kolejki"],
+        "other": ["Wysłano teraz ", ["count"], " wiadomości z kolejki"]
+      }
+    ]
+  ],
+  "773cb2d41d9ed8c3": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano wysłać teraz ", ["count"], " wiadomości z kolejki"],
+        "many": ["Próbowano wysłać teraz ", ["count"], " wiadomości z kolejki"],
+        "one": ["Próbowano wysłać teraz ", ["count"], " wiadomość z kolejki"],
+        "other": ["Próbowano wysłać teraz ", ["count"], " wiadomości z kolejki"]
+      }
+    ]
+  ],
+  "3721e113d4924c09": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wysłano teraz wiadomość z kolejki",
+        "declined": "Odrzucono wysłanie teraz wiadomości z kolejki",
+        "failed": "Nie udało się wysłać teraz wiadomości z kolejki",
+        "inProgress": "Wysyłanie teraz wiadomości z kolejki",
+        "other": "Wysyłanie teraz wiadomości z kolejki",
+        "stopped": "Zatrzymano wysyłanie wiadomości z kolejki"
+      }
+    ]
+  ]
 }

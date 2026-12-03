@@ -22909,5 +22909,39 @@
   ],
   "fa4f582c8db941bf": "Lance maintenant le tour en file d’attente. Les tours suivants restent cadencés.",
   "2cfa7869a94c89e1": "Arrêter la cadence",
-  "c1bfafc98148de39": ["Désactivé jusqu’à ", ["time"], ", puis attend de nouveau."]
+  "c1bfafc98148de39": ["Désactivé jusqu’à ", ["time"], ", puis attend de nouveau."],
+  "15b840bbfcf94f79": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " message en file envoyé maintenant"],
+        "other": [["count"], " messages en file envoyés maintenant"]
+      }
+    ]
+  ],
+  "773cb2d41d9ed8c3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative d'envoi immédiat de ", ["count"], " message en file"],
+        "other": ["Tentative d'envoi immédiat de ", ["count"], " messages en file"]
+      }
+    ]
+  ],
+  "3721e113d4924c09": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Message en file envoyé maintenant",
+        "declined": "Envoi immédiat d'un message en file refusé",
+        "failed": "Échec de l'envoi immédiat d'un message en file",
+        "inProgress": "Envoi immédiat d'un message en file",
+        "other": "Envoi immédiat d'un message en file",
+        "stopped": "Envoi d'un message en file arrêté"
+      }
+    ]
+  ]
 }

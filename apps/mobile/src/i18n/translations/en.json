@@ -12947,5 +12947,39 @@
   "54e5942273625e7c": "Stop pacing",
   "d8334407df110576": "Failed to update pacing",
   "2e0c7c606b343e53": "Plan usage only",
-  "c1bfafc98148de39": ["Off until ", ["time"], ", then waits again."]
+  "c1bfafc98148de39": ["Off until ", ["time"], ", then waits again."],
+  "15b840bbfcf94f79": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Sent ", ["count"], " queued message now"],
+        "other": ["Sent ", ["count"], " queued messages now"]
+      }
+    ]
+  ],
+  "773cb2d41d9ed8c3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to send ", ["count"], " queued message now"],
+        "other": ["Tried to send ", ["count"], " queued messages now"]
+      }
+    ]
+  ],
+  "3721e113d4924c09": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Sent a queued message now",
+        "declined": "Declined to send a queued message now",
+        "failed": "Failed to send a queued message now",
+        "inProgress": "Sending a queued message now",
+        "other": "Sending a queued message now",
+        "stopped": "Stopped sending a queued message now"
+      }
+    ]
+  ]
 }

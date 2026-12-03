@@ -22640,5 +22640,39 @@
   "8f331167ea7912b5": ["Taktad: ", ["account"], " ligger före takten till ", ["time"]],
   "fa4f582c8db941bf": "Startar den köade omgången nu. Senare omgångar förblir taktade.",
   "2cfa7869a94c89e1": "Sluta takta",
-  "c1bfafc98148de39": ["Av till ", ["time"], ", sedan väntar den igen."]
+  "c1bfafc98148de39": ["Av till ", ["time"], ", sedan väntar den igen."],
+  "15b840bbfcf94f79": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Skickade ", ["count"], " köat meddelande nu"],
+        "other": ["Skickade ", ["count"], " köade meddelanden nu"]
+      }
+    ]
+  ],
+  "773cb2d41d9ed8c3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte skicka ", ["count"], " köat meddelande nu"],
+        "other": ["Försökte skicka ", ["count"], " köade meddelanden nu"]
+      }
+    ]
+  ],
+  "3721e113d4924c09": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Skickade ett köat meddelande nu",
+        "declined": "Avböjde att skicka ett köat meddelande nu",
+        "failed": "Kunde inte skicka ett köat meddelande nu",
+        "inProgress": "Skickar ett köat meddelande nu",
+        "other": "Skickar ett köat meddelande nu",
+        "stopped": "Slutade skicka ett köat meddelande"
+      }
+    ]
+  ]
 }

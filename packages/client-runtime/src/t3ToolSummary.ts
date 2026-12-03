@@ -525,6 +525,29 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "queue-start": {
+      const count = countEntities(entityIds("queuedRunId"));
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Sent ${{ count }} queued message now`,
+                other: part`Sent ${{ count }} queued messages now`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to send ${{ count }} queued message now`,
+                other: part`Tried to send ${{ count }} queued messages now`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "question-read": {
       const count = countEntities(entityIds("requestId"));
       label = done

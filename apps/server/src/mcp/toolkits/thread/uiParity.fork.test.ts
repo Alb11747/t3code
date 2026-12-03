@@ -1,0 +1,233 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { expect, it } from "@effect/vitest";
+import {
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  type PacedWindow,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { McpSchema, McpServer } from "effect/ai";
+
+import { CodexProviderCapabilitiesV2 } from "../../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import * as CommandReceiptStore from "../../../orchestration-v2/CommandReceiptStore.ts";
+import * as EventSink from "../../../orchestration-v2/EventSink.ts";
+import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "../../../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
+import * as ProviderReplayHarness from "../../../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
+import * as ProjectService from "../../../project/ProjectService.ts";
+import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
+import * as ThreadAccountService from "../../../usage/ThreadAccountService.ts";
+import * as McpHttpServer from "../../McpHttpServer.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+
+// Fork: the thread menu's auto-settle, the queue's Send now and per-window usage-reset snoozes,
+// driven through the real thread tools against a real orchestrator.
+
+const instanceId = ProviderInstanceId.make("codex");
+const threadId = ThreadId.make("thread:ui-parity");
+const resetsAt = "2026-12-02T15:00:00.000Z";
+const layerDatabase = SqlitePersistence.layerMemory;
+const layerOrchestration = ThreadManagement.layer.pipe(
+  Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+  Layer.provideMerge(
+    Layer.mergeAll(
+      layerDatabase,
+      ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer), Layer.provide(layerDatabase)),
+      ProviderReplayHarness.layerWithRegistry(
+        { name: "ui-parity" },
+        ProviderAdapterRegistry.layerFromAdapters([
+          {
+            instanceId,
+            driver: ProviderDriverKind.make("codex"),
+            getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+            planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+            openSession: () => Effect.die("No provider process needed for these commands"),
+          } as ProviderAdapter.ProviderAdapterV2["Service"],
+        ]),
+        { databaseLayer: layerDatabase, runEffectWorker: false },
+      ),
+      ServerSettings.layerTest(),
+    ),
+  ),
+);
+const resetWindows: Array<PacedWindow | undefined> = [];
+const layerTest = McpHttpServer.layerThreadToolkit.pipe(
+  Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+  Layer.provide(NodeCrypto.layer),
+  Layer.provide(
+    Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+  ),
+  Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
+  Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
+  Layer.provide(Layer.mock(ThreadSearch.ThreadSearch)({})),
+  Layer.provide(
+    Layer.mock(ThreadAccountService.ThreadAccounts)({
+      state: () => Effect.succeed(null),
+      usageResetAt: (_threadId, window) =>
+        Effect.sync(() => {
+          resetWindows.push(window);
+          return { resetsAt };
+        }),
+    }),
+  ),
+  Layer.provideMerge(layerOrchestration),
+);
+
+const scope: McpInvocationContext.McpInvocationScope = {
+  environmentId: EnvironmentId.make("environment:ui-parity"),
+  requestNamespace: "client:ui-parity",
+  thread: undefined,
+  client: { sessionId: "ui-parity", label: "ui-parity", access: "full-access", linked: false },
+  capabilities: new Set(["orchestration"]),
+  issuedAt: 0,
+};
+const client = McpSchema.McpServerClient.of({
+  clientId: 1,
+  protocolVersion: "2025-06-18",
+  clientCapabilities: {},
+  clientInfo: { name: "ui-parity", version: "1" },
+  initializePayload: {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "ui-parity", version: "1" },
+  },
+  getClient: Effect.die("unused"),
+});
+const call = (name: string, args: Record<string, unknown>) =>
+  McpServer.McpServer.pipe(
+    Effect.flatMap((server) => server.callTool({ name, arguments: { threadId, ...args } })),
+    Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+    Effect.provideService(McpSchema.McpServerClient, client),
+  );
+const succeeded = (result: McpSchema.CallToolResult) => {
+  const { isError, value } = resultOf(result);
+  return isError ? value : "ok";
+};
+const resultOf = (result: McpSchema.CallToolResult) => {
+  const text = result.content[0];
+  return {
+    isError: result.isError === true,
+    value: text?.type === "text" ? JSON.parse(text.text) : result.structuredContent,
+  };
+};
+
+it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
+  it.effect("sets auto-settle, sends a queued message now and snoozes until a window resets", () =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const sink = yield* EventSink.EventSinkV2;
+      yield* threads.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:ui-parity"),
+        projectId: ProjectId.make("project:ui-parity"),
+        threadId,
+        title: "UI parity",
+        modelSelection: { instanceId, model: "test" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        paced: { windows: ["5h"] },
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+
+      // Auto-settle: each menu choice, and the read names it.
+      for (const choice of ["when_done", "never", "settings"] as const) {
+        expect(succeeded(yield* call("t3_thread_configure", { autoSettle: choice }))).toBe("ok");
+        const read = resultOf(yield* call("t3_thread_configure", {}));
+        expect(read.value.autoSettle).toBe(choice);
+      }
+      const projected = (yield* threads.getThreadProjection(threadId)).thread;
+      expect(projected.autoSettleDisabledAt ?? null).toBeNull();
+      expect(projected.autoSettleAlwaysAt ?? null).toBeNull();
+
+      // Send now: a paced, idle thread keeps the message queued until an agent starts it.
+      const send = (id: string, extra: object = {}) =>
+        threads
+          .dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`dispatch:${id}`),
+            messageId: MessageId.make(id),
+            threadId,
+            text: id,
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+            ...extra,
+          })
+          .pipe(
+            Effect.andThen(threads.getThreadProjection(threadId)),
+            Effect.map((projection) =>
+              projection.runs.find((run) => run.userMessageId === MessageId.make(id))!,
+            ),
+          );
+      const first = yield* send("first");
+      const now = yield* DateTime.now;
+      yield* sink.write({
+        events: [
+          {
+            id: "event:ui-parity-first-done" as never,
+            type: "run.updated",
+            threadId,
+            runId: first.id,
+            occurredAt: now,
+            payload: { ...first, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
+      });
+      yield* threads.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("hold:ui-parity"),
+        threadId,
+        pacedUntil: DateTime.formatIso(DateTime.add(now, { hours: 1 })),
+      });
+      const notice = yield* send("notice", {
+        createdBy: "agent",
+        creationSource: "server",
+        dispatchMode: { type: "queue_after_active" },
+        notification: { source: { kind: "command" }, outcome: "completed", summary: "Done" },
+      });
+      const refused = resultOf(
+        yield* call("t3_queue", { action: "start", queuedRunId: notice.id }),
+      );
+      expect(refused.isError).toBe(true);
+      expect(refused.value.message).toContain("only be sent now");
+      const queued = yield* send("queued");
+      expect(queued.status).toBe("queued");
+      expect(succeeded(yield* call("t3_queue", { action: "start", queuedRunId: queued.id }))).toBe(
+        "ok",
+      );
+      const started = (yield* threads.getThreadProjection(threadId)).runs.find(
+        (run) => run.id === queued.id,
+      );
+      expect(started?.status).toBe("starting");
+
+      // Snooze until a window resets: the window reaches the shared resolver.
+      for (const resetWindow of ["5h", "7d", undefined] as const) {
+        const snoozed = resultOf(
+          yield* call("t3_thread_organize", {
+            action: "snooze_until_reset",
+            ...(resetWindow ? { resetWindow } : {}),
+          }),
+        );
+        expect(snoozed.value.snoozedUntil).toBe(resetsAt);
+      }
+      expect(resetWindows).toEqual(["5h", "7d", undefined]);
+    }),
+  );
+});

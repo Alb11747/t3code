@@ -13197,5 +13197,39 @@
   "54e5942273625e7c": "Drosselung beenden",
   "d8334407df110576": "Drosselung konnte nicht aktualisiert werden",
   "2e0c7c606b343e53": "Nur Kontingent aus dem Abo",
-  "c1bfafc98148de39": ["Aus bis ", ["time"], ", danach wird wieder gewartet."]
+  "c1bfafc98148de39": ["Aus bis ", ["time"], ", danach wird wieder gewartet."],
+  "15b840bbfcf94f79": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " eingereihte Nachricht jetzt gesendet"],
+        "other": [["count"], " eingereihte Nachrichten jetzt gesendet"]
+      }
+    ]
+  ],
+  "773cb2d41d9ed8c3": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versuch, ", ["count"], " eingereihte Nachricht jetzt zu senden"],
+        "other": ["Versuch, ", ["count"], " eingereihte Nachrichten jetzt zu senden"]
+      }
+    ]
+  ],
+  "3721e113d4924c09": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Eingereihte Nachricht jetzt gesendet",
+        "declined": "Senden einer eingereihten Nachricht abgelehnt",
+        "failed": "Eingereihte Nachricht konnte nicht jetzt gesendet werden",
+        "inProgress": "Sendet eine eingereihte Nachricht jetzt",
+        "other": "Sendet eine eingereihte Nachricht jetzt",
+        "stopped": "Senden einer eingereihten Nachricht gestoppt"
+      }
+    ]
+  ]
 }
