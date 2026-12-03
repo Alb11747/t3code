@@ -71,7 +71,7 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
           placement = "append",
           keepExisting = false,
           moveToEnd = false,
-        }) {
+        }: Parameters<TurnItemPositionStoreV2Shape["allocate"]>[0]) {
           const existing = yield* sql<{ readonly ordinal: number }>`
           SELECT ordinal
           FROM orchestration_v2_turn_item_positions

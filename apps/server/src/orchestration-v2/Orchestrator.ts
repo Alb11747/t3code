@@ -3526,7 +3526,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (selectionChanged &&
           projection.thread.modelSelection.instanceId !== queuedRun.providerInstanceId)
       ) {
-        projection = yield* readCommandProjection(threadId, { recentCommandRuns: recentRuns });
+        projection = yield* readCommandProjection(threadId);
       }
       const switchPlan =
         selectionChanged || switchFromActiveProvider
@@ -5756,10 +5756,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         turnItemTypes: [],
       });
       // A completed run's turn-end capture still reads the thread's folders.
-      const latest = latestStartedRun(records.runs);
+      const latest = latestExecutedRun(records.runs);
       if (
         threadHasUnfinishedWork(records) ||
-        (latest !== undefined && (yield* awaitsCheckpointCapture(latest)))
+        (latest !== null && (yield* awaitsCheckpointCapture(latest)))
       ) {
         return yield* reject("Finish or stop the thread's current work before moving it.");
       }

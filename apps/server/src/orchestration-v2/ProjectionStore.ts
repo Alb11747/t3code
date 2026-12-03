@@ -8546,7 +8546,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   start -= 1;
                 }
                 const batch = yield* materialize(candidates.slice(start, end));
-                for (const row of batch.reverse()) {
+                for (const row of batch.toReversed()) {
                   const bytes = projectedRowEncodedBytes(row);
                   projectedBytes.set(row, bytes);
                   wireBytes += bytes;

@@ -20,7 +20,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as Path from "effect/Path";
 import * as CodexSchema from "effect-codex-app-server/schema";
-import { execScriptSource, writeFakeCli } from "@t3tools/provider-testing/fakeCli";
+import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 import {
   applyPreferredCodexDefaultModel,
   checkCodexProviderStatus,
@@ -332,10 +332,7 @@ const probeUsage = (account: CodexSchema.V2GetAccountResponse, usageReadFails = 
     const binaryPath = writeFakeCli({
       directory,
       name: "codex",
-      source: execScriptSource({
-        scriptPath: path.resolve(__dirname, "fixtures/codex-usage-probe.mjs"),
-        expectedArgs: ["app-server"],
-      }),
+      source: `await import(${JSON.stringify(new URL("./fixtures/codex-usage-probe.mjs", import.meta.url).href)});`,
       env: {
         CODEX_PROBE_ACCOUNT: encodeProbeAccount(account),
         CODEX_PROBE_METHODS: methodsPath,

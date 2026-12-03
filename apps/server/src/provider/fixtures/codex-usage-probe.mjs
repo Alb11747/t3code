@@ -2,6 +2,9 @@ import * as NodeFS from "node:fs";
 import * as NodeReadline from "node:readline";
 
 // Exercise the real JSON-RPC client and process lifecycle without account access.
+if (process.argv[2] !== "app-server") {
+  throw new Error(`Unexpected arguments: ${process.argv.slice(2).join(" ")}`);
+}
 const account = JSON.parse(process.env.CODEX_PROBE_ACCOUNT);
 // App-server refreshes its model catalog at startup; ChatGPT probes wait for it.
 NodeFS.writeFileSync(

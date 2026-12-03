@@ -6521,6 +6521,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           undefined,
           undefined,
           undefined,
+          undefined,
+          undefined,
           Effect.succeed<ReadonlyArray<ServerProviderModel>>([
             {
               slug: CODEX_TEST_MODEL_SELECTION.model,
@@ -8580,6 +8582,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         const release = yield* Deferred.make<void>();
         const harness = yield* makeCodexReplayHarness(
           transcript,
+          undefined,
+          undefined,
           undefined,
           undefined,
           undefined,
