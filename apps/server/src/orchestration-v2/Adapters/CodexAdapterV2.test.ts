@@ -1963,6 +1963,88 @@ describe("CodexAdapterV2 session initialize", () => {
       ),
     ),
   );
+
+  it.effect("holds a busy turn start instead of retrying once Codex is paused", () =>
+    Effect.gen(function* () {
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const written = yield* Deferred.make<void>();
+      let creditGates = 0;
+      // The transcript ends at the busy refusal, so a resent turn/start has no reply.
+      const session = yield* openReplaySession(
+        makeCodexReplayTranscript({
+          scenario: "turn-start-busy-paused",
+          entries: [
+            ...turnPreamble.slice(0, 6),
+            requestWritten,
+            {
+              type: "emit_inbound",
+              label: "busy",
+              frame: { id: 3, error: { code: -32001, message: "Server busy" } },
+            },
+          ],
+        }),
+        awaitRequestWritten(written),
+        undefined,
+        true,
+      );
+      const threadId = ThreadId.make("thread-turn-start-busy-paused");
+      const providerThread = yield* session.ensureThread(threadId);
+      const outcome = yield* session.runtime
+        .startTurn({
+          ...makeCodexTestTurnInput({
+            threadId,
+            providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("turn-start-busy-paused-attempt"),
+            text: "Hello",
+          }),
+          preparePrompt: () => Effect.succeed({ blocks: [], leadPrefix: "" }),
+          beforeCodexSubmission: () =>
+            Effect.gen(function* () {
+              creditGates++;
+              if ((yield* settings.getSettings.pipe(Effect.orDie)).codexPaused) {
+                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver: CodexAdapterV2.CODEX_DRIVER_KIND,
+                  detail: "Codex is paused.",
+                });
+              }
+            }),
+        })
+        .pipe(Effect.exit, Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(written);
+      yield* session.runtime.events.pipe(
+        Stream.filter(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "system_notice" &&
+            event.turnItem.title === "Waiting for Codex to confirm startup",
+        ),
+        Stream.runHead,
+      );
+      yield* settings.updateSettings({ codexPaused: true }).pipe(Effect.orDie);
+      yield* TestClock.adjust("5 seconds");
+      const exit = yield* Fiber.join(outcome);
+
+      let error: unknown = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined;
+      while (Predicate.hasProperty(error, "cause") && !Predicate.hasProperty(error, "detail")) {
+        error = error.cause;
+      }
+      assert.deepInclude(error, { detail: "Codex is paused." });
+      // The first admission and the paused hold; no gate-free resend.
+      assert.equal(creditGates, 2);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+          ServerSettings.layerTest(),
+        ),
+      ),
+    ),
+  );
 });
 
 describe("CodexAdapterV2 post-settle continuation", () => {

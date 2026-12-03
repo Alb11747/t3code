@@ -9341,6 +9341,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             }
             yield* Effect.sleep("5 seconds");
             if (stopped()) return yield* result.failure;
+            // A pause during the backoff must hold the start through the credit gate, not resend it.
+            if (yield* codexPaused) {
+              const gate = acceptance?.input.beforeCodexSubmission;
+              if (gate === undefined) return yield* pausedSubmission;
+              yield* gate();
+            }
           }
         });
 
