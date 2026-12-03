@@ -36,6 +36,7 @@ import {
   OrchestratorMcpAutoSettle,
   OrchestratorMcpAutoSettleChoice,
   OrchestratorMcpResetWindow,
+  OrchestratorMcpQueueStartResult,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
@@ -108,7 +109,7 @@ const QUEUE_READ_ACTIONS = ["list", "read"] as const;
 const QueueTool = Tool.make("t3_queue", {
   ...commandTool,
   description:
-    "Manage a thread's queued messages. Omit `threadId` for this thread. list: send order, paged by `cursor` and `limit`. read: up to 16,000 chars of one. edit: replace its `text`; attachments stay. cancel. reorder: before `beforeRunId`, or to the end with null. promote_to_steer: steer active `targetRunId`. start: send it now while the thread is idle, even if paced. Writes fail once the message leaves the queue. Claude uses its native queue by default. At tool boundary waits for the next tool batch or turn. Other providers with interrupting steering defer text-only steers and keep messages with attachments queued.",
+    "Manage a thread's queued messages. Omit `threadId` for this thread. list: send order, paged by `cursor` and `limit`. read: up to 16,000 chars of one. edit: replace its `text`; attachments stay. cancel. reorder: before `beforeRunId`, or to the end with null. promote_to_steer: steer active `targetRunId`. start: send it now while the thread is idle, even if paced; `status` says whether it left the queue. Writes fail once the message leaves the queue. Claude uses its native queue by default. At tool boundary waits for the next tool batch or turn. Other providers with interrupting steering defer text-only steers and keep messages with attachments queued.",
   parameters: Schema.Struct({
     action: Schema.Literals([
       ...QUEUE_READ_ACTIONS,
@@ -130,6 +131,7 @@ const QueueTool = Tool.make("t3_queue", {
   success: Schema.Union([
     Schema.Struct({ items: Schema.Array(queueEntry), nextCursor: Schema.NullOr(NonNegativeInt) }),
     queueEntry,
+    OrchestratorMcpQueueStartResult,
     OrchestrationV2DispatchCommandResult,
   ]),
 }).annotate(Tool.Destructive, true);

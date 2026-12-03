@@ -13221,37 +13221,48 @@
   "d8334407df110576": "Impossible de mettre à jour le cadencement",
   "2e0c7c606b343e53": "Utiliser uniquement le quota de l’abonnement",
   "c1bfafc98148de39": ["Désactivé jusqu’à ", ["time"], ", puis attend de nouveau."],
-  "15b840bbfcf94f79": [
+  "dac5acc3a6df5791": ["Message en file toujours en attente : ", ["reason"]],
+  "07670098aacea52f": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " message en file envoyé maintenant"],
-        "other": [["count"], " messages en file envoyés maintenant"]
+        "one": [["count"], " message en file toujours en attente"],
+        "other": [["count"], " messages en file toujours en attente"]
       }
     ]
   ],
-  "773cb2d41d9ed8c3": [
+  "7c2bab11be0ba6a4": [
     [
       "count",
       "plural",
       {
-        "one": ["Tentative d'envoi immédiat de ", ["count"], " message en file"],
-        "other": ["Tentative d'envoi immédiat de ", ["count"], " messages en file"]
+        "one": [["count"], " message en file démarré"],
+        "other": [["count"], " messages en file démarrés"]
       }
     ]
   ],
-  "3721e113d4924c09": [
+  "13da806df44f3e80": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de démarrer ", ["count"], " message en file"],
+        "other": ["Tentative de démarrer ", ["count"], " messages en file"]
+      }
+    ]
+  ],
+  "0e0d510af4eb8fd3": [
     [
       "status",
       "select",
       {
-        "completed": "Message en file envoyé maintenant",
-        "declined": "Envoi immédiat d'un message en file refusé",
-        "failed": "Échec de l'envoi immédiat d'un message en file",
-        "inProgress": "Envoi immédiat d'un message en file",
-        "other": "Envoi immédiat d'un message en file",
-        "stopped": "Envoi d'un message en file arrêté"
+        "completed": "Message en file démarré",
+        "declined": "Démarrage d’un message en file refusé",
+        "failed": "Échec du démarrage d’un message en file",
+        "inProgress": "Démarrage d’un message en file",
+        "other": "Démarrage d’un message en file",
+        "stopped": "Démarrage d’un message en file arrêté"
       }
     ]
   ]

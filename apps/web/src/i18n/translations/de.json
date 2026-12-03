@@ -22839,37 +22839,48 @@
   "fa4f582c8db941bf": "Startet die wartende Runde jetzt. Spätere Runden bleiben gedrosselt.",
   "2cfa7869a94c89e1": "Drosselung beenden",
   "c1bfafc98148de39": ["Aus bis ", ["time"], ", danach wird wieder gewartet."],
-  "15b840bbfcf94f79": [
+  "dac5acc3a6df5791": ["Eingereihte Nachricht weiterhin eingereiht: ", ["reason"]],
+  "07670098aacea52f": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " eingereihte Nachricht jetzt gesendet"],
-        "other": [["count"], " eingereihte Nachrichten jetzt gesendet"]
+        "one": [["count"], " eingereihte Nachricht weiterhin eingereiht"],
+        "other": [["count"], " eingereihte Nachrichten weiterhin eingereiht"]
       }
     ]
   ],
-  "773cb2d41d9ed8c3": [
+  "7c2bab11be0ba6a4": [
     [
       "count",
       "plural",
       {
-        "one": ["Versuch, ", ["count"], " eingereihte Nachricht jetzt zu senden"],
-        "other": ["Versuch, ", ["count"], " eingereihte Nachrichten jetzt zu senden"]
+        "one": [["count"], " eingereihte Nachricht gestartet"],
+        "other": [["count"], " eingereihte Nachrichten gestartet"]
       }
     ]
   ],
-  "3721e113d4924c09": [
+  "13da806df44f3e80": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versuch, ", ["count"], " eingereihte Nachricht zu starten"],
+        "other": ["Versuch, ", ["count"], " eingereihte Nachrichten zu starten"]
+      }
+    ]
+  ],
+  "0e0d510af4eb8fd3": [
     [
       "status",
       "select",
       {
-        "completed": "Eingereihte Nachricht jetzt gesendet",
-        "declined": "Senden einer eingereihten Nachricht abgelehnt",
-        "failed": "Eingereihte Nachricht konnte nicht jetzt gesendet werden",
-        "inProgress": "Sendet eine eingereihte Nachricht jetzt",
-        "other": "Sendet eine eingereihte Nachricht jetzt",
-        "stopped": "Senden einer eingereihten Nachricht gestoppt"
+        "completed": "Eingereihte Nachricht gestartet",
+        "declined": "Starten einer eingereihten Nachricht abgelehnt",
+        "failed": "Eingereihte Nachricht konnte nicht gestartet werden",
+        "inProgress": "Startet eine eingereihte Nachricht",
+        "other": "Startet eine eingereihte Nachricht",
+        "stopped": "Starten einer eingereihten Nachricht gestoppt"
       }
     ]
   ]

@@ -13,7 +13,9 @@ import {
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer } from "effect/ai";
 
 import { CodexProviderCapabilitiesV2 } from "../../../orchestration-v2/Adapters/CodexAdapterV2.ts";
@@ -207,11 +209,41 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
       );
       expect(refused.isError).toBe(true);
       expect(refused.value.message).toContain("only be sent now");
+      // A start the orchestrator accepts but a hold keeps queued says so, with the reason.
+      const compacting = yield* send("compacting", {
+        createdBy: "agent",
+        creationSource: "mcp",
+        dispatchMode: { type: "queue_after_active" },
+        afterCompactionMessageId: first.userMessageId,
+      });
+      const held = resultOf(
+        yield* call("t3_queue", { action: "start", queuedRunId: compacting.id }),
+      );
+      expect(held.isError).toBe(false);
+      expect(held.value).toMatchObject({
+        queuedRunId: compacting.id,
+        status: "queued",
+        startOutcome: { state: "held", reason: expect.stringContaining("compaction") },
+      });
+      expect(
+        succeeded(yield* call("t3_queue", { action: "cancel", queuedRunId: compacting.id })),
+      ).toBe("ok");
       const queued = yield* send("queued");
       expect(queued.status).toBe("queued");
-      expect(succeeded(yield* call("t3_queue", { action: "start", queuedRunId: queued.id }))).toBe(
-        "ok",
+      // The receipt waits for the provider to confirm, which this test never does.
+      const starting = yield* Effect.forkChild(
+        call("t3_queue", { action: "start", queuedRunId: queued.id }),
       );
+      // Step past START_WAIT_MS whenever the receipt's timers register.
+      for (let second = 0; second < 20; second++) {
+        yield* Effect.yieldNow;
+        yield* TestClock.adjust("1 second");
+      }
+      expect(resultOf(yield* Fiber.join(starting)).value).toMatchObject({
+        queuedRunId: queued.id,
+        status: "starting",
+        startOutcome: { state: "still-starting" },
+      });
       const started = (yield* threads.getThreadProjection(threadId)).runs.find(
         (run) => run.id === queued.id,
       );

@@ -431,6 +431,16 @@ export const OrchestratorMcpRunStartOutcome = Schema.Union([
 ]);
 export type OrchestratorMcpRunStartOutcome = typeof OrchestratorMcpRunStartOutcome.Type;
 
+/** Fork: `t3_queue` `start` reports whether the message left the queue, and what holds it if not. */
+export const OrchestratorMcpQueueStartResult = Schema.Struct({
+  sequence: NonNegativeInt,
+  queuedRunId: RunId,
+  status: OrchestrationV2RunStatus.annotate({
+    description: "queued: still in the queue, see startOutcome.reason; starting or running: sent.",
+  }),
+  startOutcome: Schema.optional(OrchestratorMcpRunStartOutcome),
+});
+
 export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   startOutcome: Schema.optional(OrchestratorMcpRunStartOutcome),
   codexUsageHold: Schema.optional(CodexUsageHold),

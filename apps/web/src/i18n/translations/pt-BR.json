@@ -22804,37 +22804,48 @@
   "fa4f582c8db941bf": "Inicia agora o turno na fila. Os turnos seguintes continuam com ritmo.",
   "2cfa7869a94c89e1": "Parar o ritmo",
   "c1bfafc98148de39": ["Desativado até ", ["time"], "; depois volta a esperar."],
-  "15b840bbfcf94f79": [
+  "dac5acc3a6df5791": ["Mensagem na fila ainda na fila: ", ["reason"]],
+  "07670098aacea52f": [
     [
       "count",
       "plural",
       {
-        "one": [["count"], " mensagem da fila enviada agora"],
-        "other": [["count"], " mensagens da fila enviadas agora"]
+        "one": [["count"], " mensagem na fila ainda está na fila"],
+        "other": [["count"], " mensagens na fila ainda estão na fila"]
       }
     ]
   ],
-  "773cb2d41d9ed8c3": [
+  "7c2bab11be0ba6a4": [
     [
       "count",
       "plural",
       {
-        "one": ["Tentou enviar agora ", ["count"], " mensagem da fila"],
-        "other": ["Tentou enviar agora ", ["count"], " mensagens da fila"]
+        "one": [["count"], " mensagem da fila iniciada"],
+        "other": [["count"], " mensagens da fila iniciadas"]
       }
     ]
   ],
-  "3721e113d4924c09": [
+  "13da806df44f3e80": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou iniciar ", ["count"], " mensagem da fila"],
+        "other": ["Tentou iniciar ", ["count"], " mensagens da fila"]
+      }
+    ]
+  ],
+  "0e0d510af4eb8fd3": [
     [
       "status",
       "select",
       {
-        "completed": "Mensagem da fila enviada agora",
-        "declined": "Recusou enviar agora uma mensagem da fila",
-        "failed": "Falha ao enviar agora uma mensagem da fila",
-        "inProgress": "Enviando agora uma mensagem da fila",
-        "other": "Enviando agora uma mensagem da fila",
-        "stopped": "Parou de enviar uma mensagem da fila"
+        "completed": "Mensagem da fila iniciada",
+        "declined": "Recusou iniciar uma mensagem da fila",
+        "failed": "Falha ao iniciar uma mensagem da fila",
+        "inProgress": "Iniciando uma mensagem da fila",
+        "other": "Iniciando uma mensagem da fila",
+        "stopped": "Parou de iniciar uma mensagem da fila"
       }
     ]
   ]

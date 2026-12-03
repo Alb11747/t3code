@@ -381,7 +381,7 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     ["Steer with", "Steering with", "Requested steering with", "a queued message"],
     "queue-steer",
   ),
-  t3_queue_start: tool(["Send", "Sending", "Sent", "a queued message now"], "queue-start"),
+  t3_queue_start: tool(["Start", "Starting", "Started", "a queued message"], "queue-start"),
   t3_pending_request_list: tool(
     ["List", "Listing", "Listed", "pending questions"],
     "question-list",

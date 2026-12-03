@@ -80,7 +80,8 @@ export function t3ToolOutcomeLabel(
     action !== "create-pr" &&
     action !== "merge-pr" &&
     action !== "write-pr-guides" &&
-    action !== "ci-rerun"
+    action !== "ci-rerun" &&
+    action !== "queue-start"
   ) {
     return undefined;
   }
@@ -92,12 +93,14 @@ export function t3ToolOutcomeLabel(
         ? output?.state === undefined
           ? readInput(call.input)?.auto === true
           : output.state !== "merged"
-        : action === "write-pr-guides"
-          ? Array.isArray(output?.guides) &&
-            output.guides.some((guide) => asRecord(guide)?.outcome === "failed")
-          : Array.isArray(output?.checks) &&
-            (output.checks.length === 0 ||
-              output.checks.some((check) => asRecord(check)?.rerun !== true));
+        : action === "queue-start"
+          ? output?.status === "queued"
+          : action === "write-pr-guides"
+            ? Array.isArray(output?.guides) &&
+              output.guides.some((guide) => asRecord(guide)?.outcome === "failed")
+            : Array.isArray(output?.checks) &&
+              (output.checks.length === 0 ||
+                output.checks.some((check) => asRecord(check)?.rerun !== true));
   return contradicted ? summarizeT3ToolCalls(action, [call], resolve).label : undefined;
 }
 
@@ -526,26 +529,52 @@ export function summarizeT3ToolCalls(
       break;
     }
     case "queue-start": {
+      // The command succeeds while a hold keeps the message queued; the result says which.
+      const queuedRunId = (call: (typeof completed)[number]) =>
+        id(call.output?.queuedRunId) ?? id(call.input?.queuedRunId);
+      const held = completed.filter((call) => call.output?.status === "queued");
+      const heldCount = countEntities(held.map(queuedRunId));
+      const started = countEntities(
+        completed.filter((call) => call.output?.status !== "queued").map(queuedRunId),
+      );
+      const reason = asRecord(held[0]?.output?.startOutcome)?.reason;
+      const heldLabel =
+        heldCount === 1 && typeof reason === "string"
+          ? resolve(msg`Queued message still queued: ${{ reason }}`)
+          : resolve(
+              msg`${plural(
+                { count: heldCount },
+                {
+                  one: part`${{ count: heldCount }} queued message still queued`,
+                  other: part`${{ count: heldCount }} queued messages still queued`,
+                },
+              )}`,
+            );
+      const startedLabel = resolve(
+        msg`${plural(
+          { count: started },
+          {
+            one: part`Started ${{ count: started }} queued message`,
+            other: part`Started ${{ count: started }} queued messages`,
+          },
+        )}`,
+      );
       const count = countEntities(entityIds("queuedRunId"));
-      label = done
+      label = !done
         ? resolve(
             msg`${plural(
               { count },
               {
-                one: part`Sent ${{ count }} queued message now`,
-                other: part`Sent ${{ count }} queued messages now`,
+                one: part`Tried to start ${{ count }} queued message`,
+                other: part`Tried to start ${{ count }} queued messages`,
               },
             )}`,
           )
-        : resolve(
-            msg`${plural(
-              { count },
-              {
-                one: part`Tried to send ${{ count }} queued message now`,
-                other: part`Tried to send ${{ count }} queued messages now`,
-              },
-            )}`,
-          );
+        : heldCount === 0
+          ? startedLabel
+          : started === 0
+            ? heldLabel
+            : `${startedLabel}; ${heldLabel}`;
       break;
     }
     case "question-read": {

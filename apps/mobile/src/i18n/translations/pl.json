@@ -14207,41 +14207,54 @@
   "d8334407df110576": "Nie udało się zmienić ustawień automatycznego tempa",
   "2e0c7c606b343e53": "Używaj tylko limitu z abonamentu",
   "c1bfafc98148de39": ["Wyłączone do ", ["time"], ", potem znów czeka."],
-  "15b840bbfcf94f79": [
+  "dac5acc3a6df5791": ["Wiadomość w kolejce nadal czeka: ", ["reason"]],
+  "07670098aacea52f": [
     [
       "count",
       "plural",
       {
-        "few": ["Wysłano teraz ", ["count"], " wiadomości z kolejki"],
-        "many": ["Wysłano teraz ", ["count"], " wiadomości z kolejki"],
-        "one": ["Wysłano teraz ", ["count"], " wiadomość z kolejki"],
-        "other": ["Wysłano teraz ", ["count"], " wiadomości z kolejki"]
+        "few": [["count"], " wiadomości w kolejce nadal czekają"],
+        "many": [["count"], " wiadomości w kolejce nadal czeka"],
+        "one": [["count"], " wiadomość w kolejce nadal czeka"],
+        "other": [["count"], " wiadomości w kolejce nadal czeka"]
       }
     ]
   ],
-  "773cb2d41d9ed8c3": [
+  "7c2bab11be0ba6a4": [
     [
       "count",
       "plural",
       {
-        "few": ["Próbowano wysłać teraz ", ["count"], " wiadomości z kolejki"],
-        "many": ["Próbowano wysłać teraz ", ["count"], " wiadomości z kolejki"],
-        "one": ["Próbowano wysłać teraz ", ["count"], " wiadomość z kolejki"],
-        "other": ["Próbowano wysłać teraz ", ["count"], " wiadomości z kolejki"]
+        "few": ["Uruchomiono ", ["count"], " wiadomości z kolejki"],
+        "many": ["Uruchomiono ", ["count"], " wiadomości z kolejki"],
+        "one": ["Uruchomiono ", ["count"], " wiadomość z kolejki"],
+        "other": ["Uruchomiono ", ["count"], " wiadomości z kolejki"]
       }
     ]
   ],
-  "3721e113d4924c09": [
+  "13da806df44f3e80": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano uruchomić ", ["count"], " wiadomości z kolejki"],
+        "many": ["Próbowano uruchomić ", ["count"], " wiadomości z kolejki"],
+        "one": ["Próbowano uruchomić ", ["count"], " wiadomość z kolejki"],
+        "other": ["Próbowano uruchomić ", ["count"], " wiadomości z kolejki"]
+      }
+    ]
+  ],
+  "0e0d510af4eb8fd3": [
     [
       "status",
       "select",
       {
-        "completed": "Wysłano teraz wiadomość z kolejki",
-        "declined": "Odrzucono wysłanie teraz wiadomości z kolejki",
-        "failed": "Nie udało się wysłać teraz wiadomości z kolejki",
-        "inProgress": "Wysyłanie teraz wiadomości z kolejki",
-        "other": "Wysyłanie teraz wiadomości z kolejki",
-        "stopped": "Zatrzymano wysyłanie wiadomości z kolejki"
+        "completed": "Uruchomiono wiadomość z kolejki",
+        "declined": "Odmówiono uruchomienia wiadomości z kolejki",
+        "failed": "Nie udało się uruchomić wiadomości z kolejki",
+        "inProgress": "Uruchamianie wiadomości z kolejki",
+        "other": "Uruchamianie wiadomości z kolejki",
+        "stopped": "Zatrzymano uruchamianie wiadomości z kolejki"
       }
     ]
   ]

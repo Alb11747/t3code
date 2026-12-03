@@ -49,6 +49,11 @@ import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOr
 import * as ThreadAccountService from "../../../usage/ThreadAccountService.ts";
 import { ServerSettingsService } from "../../../serverSettings.ts";
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
+import {
+  observeRunReceipt,
+  runReceiptStatus,
+  startupOutcomeInEnvironment,
+} from "../../RunStartOutcome.ts";
 import { ThreadToolkit } from "./tools.ts";
 
 function queueEntry(
@@ -723,14 +728,32 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               beforeRunId,
             }));
           }
-          case "start":
-            // The orchestrator refuses notices and delegated results and keeps every hold.
-            return yield* dispatch(input.threadId, (common) => ({
-              ...common,
-              type: "queued-run.start",
-              runId,
-              requestedBy: "agent",
-            }));
+          case "start": {
+            // The orchestrator refuses notices and delegated results and keeps every hold, so
+            // a successful command can leave the message queued; report what happened to it.
+            const { scope, threads, projection } = yield* readThread(input.threadId);
+            const threadId = projection.thread.id;
+            const result = yield* threads
+              .dispatch({
+                type: "queued-run.start",
+                commandId: yield* newCommandId(),
+                threadId,
+                runId,
+                requestedBy: "agent",
+              })
+              .pipe(Effect.mapError(dispatchFailure));
+            const observed = yield* observeRunReceipt(threads, { threadId, runId });
+            const startOutcome = startupOutcomeInEnvironment(
+              observed?.startOutcome,
+              scope.client?.linked === true ? scope.environmentId : undefined,
+            );
+            return {
+              sequence: result.sequence,
+              queuedRunId: runId,
+              status: runReceiptStatus(observed?.status ?? "queued", startOutcome),
+              ...(startOutcome === undefined ? {} : { startOutcome }),
+            };
+          }
           case "promote_to_steer": {
             const targetRunId = yield* required(input.targetRunId, "targetRunId");
             return yield* dispatch(input.threadId, (common) => ({
