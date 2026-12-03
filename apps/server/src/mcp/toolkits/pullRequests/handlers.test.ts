@@ -277,15 +277,26 @@ describe("pull request toolkit handlers", () => {
     }),
   );
 
-  it.effect("links through a bare UUID using the canonical MCP thread ID", () =>
+  it.effect("suggests a canonical MCP thread ID for a bare UUID and links through a short ID", () =>
     Effect.gen(function* () {
       const bareId = ThreadId.make("5d0b4a3e-8c1f-4a52-9d37-2f6c7e1b9a04");
       const threadId = ThreadId.make(`mcp:${bareId}`);
+      const url = "https://github.com/t3tools/t3code/pull/123";
       const harness = yield* makeHarness({ thread: { ...makeThread([]), id: threadId } });
 
+      const error = yield* harness
+        .call("link_pull_request", { threadId: bareId, url })
+        .pipe(Effect.flip);
+      expect(error).toMatchObject({
+        _tag: "OrchestratorMcpFailure",
+        code: "thread_not_found",
+        message: expect.stringContaining(`Did you mean \`${threadId}\`?`),
+      });
+      expect(yield* Ref.get(harness.commands)).toEqual([]);
+
       const result = yield* harness.call("link_pull_request", {
-        threadId: bareId,
-        url: "https://github.com/t3tools/t3code/pull/123",
+        threadId: ThreadId.make(bareId.slice(0, 8)),
+        url,
       });
       expect(result).toMatchObject({ number: 123, alreadyLinked: false });
       expect(yield* Ref.get(harness.commands)).toMatchObject([
