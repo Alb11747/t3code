@@ -1245,7 +1245,7 @@ export const layerWithOutbox = Layer.effect(
                 task: active,
                 prompt: webhook?.prompt ?? active.prompt,
                 projectId: active.projectId,
-                threadId: active.threadId === null ? null : ThreadId.make(active.threadId),
+                threadId: boundThreadId,
                 stateJson: scriptState.stateJson,
                 modelSelection: active.modelSelection,
                 webhook:
@@ -2273,14 +2273,22 @@ export const layerWithOutbox = Layer.effect(
       "ScheduledTaskService.testScript",
     )(function* (input) {
       const task = input.id === undefined ? null : yield* loadTask(input.id);
-      const threadId = input.threadId === undefined ? (task?.threadId ?? null) : input.threadId;
+      const binding = input.threadId === undefined ? (task?.threadId ?? null) : input.threadId;
+      const threadId =
+        binding !== null && isThreadAlias(binding)
+          ? yield* resolveThreadAlias(binding).pipe(
+              Effect.mapError((cause) =>
+                taskError(cause.message, task === null ? undefined : { taskId: task.id }),
+              ),
+            )
+          : binding;
       const evaluation = yield* scripts.evaluate({
         source: input.source,
         trigger: "test",
         task,
         prompt: input.prompt ?? task?.prompt ?? "",
         projectId: input.projectId ?? task?.projectId ?? null,
-        threadId: threadId === null ? null : ThreadId.make(threadId),
+        threadId,
         stateJson: task?.script?.state ?? null,
         webhook: null,
         modelSelection: input.modelSelection ?? task?.modelSelection ?? null,
