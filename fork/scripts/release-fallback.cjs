@@ -4,7 +4,11 @@ const { appendFileSync } = require("node:fs");
 const repository = "Alb11747/t3code";
 // Fork release checks the budget in its settle job; runs from before October
 // 2026 checked it in a separate reusable job.
-const budgetJobs = ["Wait for pushes to settle", "Job budget / Check job budget"];
+const budgetJobs = [
+  "Check what changed",
+  "Wait for pushes to settle",
+  "Job budget / Check job budget",
+];
 const failedBudgetJob = (jobs) =>
   jobs.find((job) => budgetJobs.includes(job.name) && job.conclusion === "failure");
 
