@@ -252,14 +252,45 @@ jobs:
       repository: Alb11747/t3code
       ref: ${{ needs.preflight.outputs.sha }}
 
+  # Local validation skips oxlint for ChatView.tsx (oxc-project/oxc#30737: its
+  # React Compiler rules need ~6 GiB). When that validation replaces the
+  # checks, lint the file here so a release never ships it unlinted. Remove
+  # together with the local skip.
+  chatview_lint:
+    name: Lint ChatView.tsx (skipped locally)
+    needs: [preflight]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.checked == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          repository: Alb11747/t3code
+          ref: ${{ needs.preflight.outputs.sha }}
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - uses: voidzero-dev/setup-vp@v1
+        with:
+          node-version-file: package.json
+          cache: true
+          run-install: true
+
+      - name: Lint ChatView.tsx
+        run: vp lint apps/web/src/components/ChatView.tsx
+
   # Builds wait for the checks so a failing commit doesn't also spend the
   # desktop builds. Checks skipped because they already passed count as
   # passed; GitHub would otherwise skip every job that depends on them, so
   # the jobs below test results explicitly.
   build_bundle:
     name: Build JS bundle
-    needs: [preflight, checks]
-    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.checks.result == 'success' || (needs.checks.result == 'skipped' && needs.preflight.outputs.checked == 'true')) }}
+    needs: [preflight, checks, chatview_lint]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.checks.result == 'success' || (needs.checks.result == 'skipped' && needs.preflight.outputs.checked == 'true' && needs.chatview_lint.result == 'success')) }}
     runs-on: ${{ github.repository == 'Alb11747/t3code' && 'ubuntu-24.04' || vars.FORK_RELEASE_LINUX_RUNNER || 'blacksmith-8vcpu-ubuntu-2404' }}
     timeout-minutes: 45
     # T3 Connect needs upstream's Clerk/relay deployment. These optional
