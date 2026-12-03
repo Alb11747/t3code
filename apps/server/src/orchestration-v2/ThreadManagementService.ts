@@ -1330,14 +1330,43 @@ const make = Effect.gen(function* () {
               messageIds: [original.userMessageId],
             })).messages[0]?.runId
           : undefined;
+      const receivingRun = runs.find((candidate) => candidate.id === takenBy);
       const current =
-        runs.find((candidate) => candidate.id === takenBy) ??
+        receivingRun ??
         (input.runId === undefined && found.status === "cancelled"
           ? latestUnheldRun(runs.filter((candidate) => candidate.ordinal <= found.ordinal))
           : undefined) ??
         found;
       targetRunId = current.id;
       const run = latestRestartContinuation(runs, current);
+      const terminal = isTerminalRunStatus(run.status);
+      let steerPending = takenBy != null && receivingRun === undefined;
+      if (
+        terminal &&
+        original !== undefined &&
+        receivingRun === current &&
+        original.id !== current.id
+      ) {
+        // Run completion can commit before the reaction that retires or requeues an unread steer.
+        const { messages, turnItems } = yield* getProjectThreadRecords(
+          input,
+          ["messages", "turnItems"],
+          {
+            messageIds: [original.userMessageId],
+            turnItemRunIds: [current.id],
+            turnItemTypes: ["user_message"],
+            turnItemStatuses: ["pending"],
+          },
+        );
+        steerPending =
+          messages[0]?.runId !== current.id ||
+          turnItems.some(
+            (item) =>
+              item.type === "user_message" &&
+              item.messageId === original.userMessageId &&
+              (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"),
+          );
+      }
       if (
         input.runId !== undefined &&
         run.status === "queued" &&
@@ -1364,14 +1393,13 @@ const make = Effect.gen(function* () {
           }
         }
       }
-      const pending =
-        isTerminalRunStatus(run.status) && (yield* orchestrator.restartContinuationPending(run));
+      const pending = terminal && (yield* orchestrator.restartContinuationPending(run));
       const owesOutput =
         input.untilOutput === true &&
         run.status === "completed" &&
         run.outputSchema !== undefined &&
         run.output === undefined;
-      return { run, pending, settled: isTerminalRunStatus(run.status) && !pending && !owesOutput };
+      return { run, pending, settled: terminal && !pending && !steerPending && !owesOutput };
     });
     const untilDelegatedWorkSettled = input.untilDelegatedWorkSettled === true;
     const delegatedWorkResult = Effect.gen(function* () {
@@ -1443,6 +1471,9 @@ const make = Effect.gen(function* () {
           [
             "run.updated",
             "thread.deleted",
+            ...(selectedRun.status === "queued" || cancelledBeforeStart(selectedRun)
+              ? (["turn-item.updated"] as const)
+              : []),
             ...(input.untilOutput === true ? (["run.output-submitted"] as const) : []),
             // What delegated work reads besides runs: tasks and their
             // deliveries, and a provider thread's background tasks.
@@ -1460,15 +1491,22 @@ const make = Effect.gen(function* () {
         { concurrency: "unbounded" },
       ).pipe(
         Stream.mapError(loadError),
-        Stream.filter(
-          (stored) =>
+        Stream.filter((stored) => {
+          if (stored.event.type === "turn-item.updated") {
+            return (
+              stored.event.payload.type === "user_message" &&
+              stored.event.payload.messageId === selectedRun.userMessageId
+            );
+          }
+          return (
             untilDelegatedWorkSettled ||
             stored.event.type !== "run.updated" ||
             stored.event.payload.id === targetRunId ||
             (input.runId === undefined && stored.event.payload.ordinal < selectedRun.ordinal) ||
             isTerminalRunStatus(stored.event.payload.status) ||
-            stored.event.payload.restartContinuationOfRunId !== undefined,
-        ),
+            stored.event.payload.restartContinuationOfRunId !== undefined
+          );
+        }),
       ),
       initial.pending
         ? Stream.fromEffect(orchestrator.awaitRestartContinuation(initial.run))

@@ -563,86 +563,121 @@ it.effect("waitForThread follows a restart continuation instead of the cut run",
   }),
 );
 
-it.effect("waitForThread follows a promoted message when its steer is requeued", () =>
-  Effect.gen(function* () {
-    const projectId = ProjectId.make("project:wait-requeued-steer");
-    const threadId = ThreadId.make("thread:wait-requeued-steer");
-    const original = RunId.make("run:original");
-    const receiving = RunId.make("run:receiving");
-    const fallback = RunId.make("run:fallback");
-    const messageId = MessageId.make("message:promoted");
-    const subscribed = yield* Deferred.make<void>();
-    const events = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
-    const originalRun = {
-      id: original,
-      status: "cancelled" as const,
-      startedAt: null,
-      ordinal: 2,
-      userMessageId: messageId,
-    };
-    const receivingRun = {
-      id: receiving,
-      startedAt: DateTime.makeUnsafe(0),
-      ordinal: 1,
-      userMessageId: MessageId.make("message:earlier"),
-    };
-    const fallbackRun = { id: fallback, ordinal: 3, userMessageId: messageId };
-    let runs: ReadonlyArray<object> = [originalRun, { ...receivingRun, status: "running" }];
-    let destination = receiving;
-    const layerTest = ThreadManagementService.layer.pipe(
-      Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
-      Layer.provide(
-        Layer.mock(Orchestrator.OrchestratorV2)({
-          getThreadEventSequence: () => Effect.succeed(0),
-          restartContinuationPending: () => Effect.succeed(false),
-          streamStoredEventsFrom: (input) =>
-            input?.eventType === "run.updated"
-              ? Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
-                  Stream.drain,
-                  Stream.concat(Stream.fromQueue(events)),
-                )
-              : Stream.never,
-          getThreadRecords: () =>
-            Effect.sync(
-              () =>
-                ({
+it.effect.each(["requeued", "retired"] as const)(
+  "waitForThread follows a promoted message when its steer is %s",
+  (outcome) =>
+    Effect.gen(function* () {
+      const projectId = ProjectId.make("project:wait-requeued-steer");
+      const threadId = ThreadId.make("thread:wait-requeued-steer");
+      const original = RunId.make("run:original");
+      const receiving = RunId.make("run:receiving");
+      const fallback = RunId.make("run:fallback");
+      const messageId = MessageId.make("message:promoted");
+      const subscribed = yield* Deferred.make<void>();
+      const terminalPendingRead = yield* Deferred.make<void>();
+      const events = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
+      const deliveries = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
+      const originalRun = {
+        id: original,
+        status: "cancelled" as const,
+        startedAt: null,
+        ordinal: 2,
+        userMessageId: messageId,
+      };
+      const receivingRun = {
+        id: receiving,
+        startedAt: DateTime.makeUnsafe(0),
+        ordinal: 1,
+        userMessageId: MessageId.make("message:earlier"),
+      };
+      const fallbackRun = { id: fallback, ordinal: 3, userMessageId: messageId };
+      let runs: ReadonlyArray<object> = [originalRun, { ...receivingRun, status: "running" }];
+      let destination = receiving;
+      let receivingEnded = false;
+      let pending = true;
+      const steerItem = {
+        type: "user_message",
+        runId: receiving,
+        messageId,
+        status: "pending",
+        inputIntent: "promoted_queued_to_steer",
+      };
+      const layerTest = ThreadManagementService.layer.pipe(
+        Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+        Layer.provide(
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            getThreadEventSequence: () => Effect.succeed(0),
+            restartContinuationPending: () => Effect.succeed(false),
+            streamStoredEventsFrom: (input) =>
+              input?.eventType === "run.updated"
+                ? Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
+                    Stream.drain,
+                    Stream.concat(Stream.fromQueue(events)),
+                  )
+                : input?.eventType === "turn-item.updated"
+                  ? Stream.fromQueue(deliveries)
+                  : Stream.never,
+            getThreadRecords: (_id, fields) =>
+              Effect.gen(function* () {
+                const projection = {
                   thread: { id: threadId, projectId, deletedAt: null },
                   runs,
                   messages: [{ id: messageId, runId: destination }],
-                }) as unknown as OrchestrationV2ThreadProjection,
-            ),
-        }),
-      ),
-      Layer.provide(ServerSettings.layerTest()),
-      Layer.provide(layerReceiptsTest),
-    );
-    const service = yield* ThreadManagementService.ThreadManagementService.pipe(
-      Effect.provide(layerTest),
-    );
-    const waited = yield* service
-      .waitForThread({ projectId, threadId, runId: original, timeoutMs: 60_000 })
-      .pipe(Effect.forkChild);
-    yield* Deferred.await(subscribed);
+                  turnItems: pending ? [steerItem] : [],
+                } as unknown as OrchestrationV2ThreadProjection;
+                if (pending && receivingEnded && fields.includes("turnItems")) {
+                  yield* Deferred.succeed(terminalPendingRead, undefined);
+                }
+                return projection;
+              }),
+          }),
+        ),
+        Layer.provide(ServerSettings.layerTest()),
+        Layer.provide(layerReceiptsTest),
+      );
+      const service = yield* ThreadManagementService.ThreadManagementService.pipe(
+        Effect.provide(layerTest),
+      );
+      const waited = yield* service
+        .waitForThread({ projectId, threadId, runId: original, timeoutMs: 60_000 })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(subscribed);
 
-    const completed = { ...receivingRun, status: "completed" };
-    destination = fallback;
-    runs = [originalRun, completed, { ...fallbackRun, status: "queued" }];
-    yield* Queue.offer(events, {
-      sequence: 1,
-      event: { type: "run.updated", threadId, payload: completed },
-    } as unknown as OrchestrationV2StoredEvent);
-    const resolved = { ...fallbackRun, status: "completed" };
-    runs = [originalRun, completed, resolved];
-    yield* Queue.offer(events, {
-      sequence: 2,
-      event: { type: "run.updated", threadId, payload: resolved },
-    } as unknown as OrchestrationV2StoredEvent);
+      const completed = { ...receivingRun, status: "completed" };
+      receivingEnded = true;
+      runs = [originalRun, completed];
+      yield* Queue.offer(events, {
+        sequence: 1,
+        event: { type: "run.updated", threadId, payload: completed },
+      } as unknown as OrchestrationV2StoredEvent);
+      yield* Effect.race(Deferred.await(terminalPendingRead), Fiber.await(waited));
+      expect(yield* Deferred.isDone(terminalPendingRead)).toBe(true);
 
-    expect(yield* Fiber.join(waited)).toMatchObject({
-      timedOut: false,
-      run: { id: fallback, status: "completed" },
-    });
-  }),
+      pending = false;
+      if (outcome === "requeued") {
+        destination = fallback;
+        const resolved = { ...fallbackRun, status: "completed" };
+        runs = [originalRun, completed, resolved];
+        yield* Queue.offer(events, {
+          sequence: 2,
+          event: { type: "run.updated", threadId, payload: resolved },
+        } as unknown as OrchestrationV2StoredEvent);
+      } else {
+        yield* Queue.offer(deliveries, {
+          sequence: 2,
+          event: {
+            type: "turn-item.updated",
+            threadId,
+            payload: { ...steerItem, status: "cancelled" },
+          },
+        } as unknown as OrchestrationV2StoredEvent);
+      }
+
+      expect(yield* Fiber.join(waited)).toMatchObject({
+        timedOut: false,
+        run: { id: outcome === "requeued" ? fallback : receiving, status: "completed" },
+      });
+    }),
 );
 
 it.effect(
