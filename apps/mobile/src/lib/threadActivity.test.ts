@@ -52,6 +52,23 @@ it.each(["info", "warning", "error", undefined] as const)(
   },
 );
 
+it("words a router account switch notice from its accounts", () => {
+  const item = {
+    ...base("switch", "2026-08-29T00:00:00.000Z", 1),
+    type: "system_notice" as const,
+    message: "server-authored English",
+    level: "info" as const,
+    accountSwitch: { from: "work@example.com", to: "spare@example.com (Pro)" },
+  };
+  const activity = buildThreadFeed([projected(item, 0)]).flatMap((entry) =>
+    entry.type === "activity-group" ? entry.activities : [],
+  )[0];
+  expect(activity?.icon).toBe("zap");
+  expect(activity?.summary).toBe(
+    "Switched from work@example.com to spare@example.com (Pro): work@example.com ran out of usage.",
+  );
+});
+
 it("shows a captured MCP app for a failed deferred write", () => {
   const mcpApp = {
     attachmentId: "deferred-app-html",
