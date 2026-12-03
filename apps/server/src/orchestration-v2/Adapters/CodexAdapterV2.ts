@@ -874,6 +874,9 @@ const decodeTurnReasoningEffort = Schema.decodeUnknownEffect(
 
 type CodexTurnStartParams = typeof CodexClient.V2TurnStartParams.Type;
 const decodeCodexTurnStartParams = Schema.decodeUnknownEffect(CodexClient.V2TurnStartParams);
+const isProviderAdapterSteerDeclinedError = Schema.is(
+  ProviderAdapter.ProviderAdapterSteerDeclinedError,
+);
 const isProviderMcpSignInError = Schema.is(ProviderMcpSignInError);
 const isProviderAdapterRuntimeRequestResponseError = Schema.is(
   ProviderAdapter.ProviderAdapterRuntimeRequestResponseError,
@@ -10020,7 +10023,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             (effect, turnInput) =>
               effect.pipe(
                 Effect.mapError((cause) =>
-                  Schema.is(ProviderAdapter.ProviderAdapterSteerDeclinedError)(cause)
+                  isProviderAdapterSteerDeclinedError(cause)
                     ? cause
                     : new ProviderAdapter.ProviderAdapterSteerRunError({
                         driver: CODEX_PROVIDER,

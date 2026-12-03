@@ -1503,6 +1503,7 @@ const encodeIdList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema
 const matchesNothing = (...filters: ReadonlyArray<ReadonlyArray<unknown> | undefined>) =>
   filters.some((values) => values?.length === 0);
 
+const decodeCodexUsageHold = Schema.decodeEffect(Schema.fromJsonString(CodexUsageHold));
 const encodeThreadPayload = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2AppThreadJsonSchema),
 );
@@ -10356,9 +10357,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           codexUsageHold:
             row.codex_usage_hold_json === null
               ? null
-              : yield* Schema.decodeEffect(Schema.fromJsonString(CodexUsageHold))(
-                  row.codex_usage_hold_json,
-                ),
+              : yield* decodeCodexUsageHold(row.codex_usage_hold_json),
           keepWarmHold: deriveKeepWarmHold(
             row.active_run_id === null ? null : RunId.make(row.active_run_id),
             pendingTurnItemsByThreadId.get(thread.id) ?? [],

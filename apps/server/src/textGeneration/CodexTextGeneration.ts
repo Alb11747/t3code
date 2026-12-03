@@ -80,6 +80,7 @@ const codexMcpServerOffFlags = (names: ReadonlyArray<string>) =>
   names
     .filter((name) => !name.includes(".") && !name.includes("="))
     .flatMap((name) => ["--config", `mcp_servers.${name}.enabled=false`]);
+const isTextGenerationError = Schema.is(TextGenerationError);
 const encodeJsonString = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 type CodexTextGenerationSnapshot = Pick<ServerProvider, "models" | "version" | "installedVersion">;
 // Codex's own snake_case feature names; Codex special-cases an ephemeral "thread_title".
@@ -296,7 +297,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       return preferences.codexPlanUsageOnly;
     }).pipe(
       Effect.mapError((cause) =>
-        Schema.is(TextGenerationError)(cause)
+        isTextGenerationError(cause)
           ? cause
           : new TextGenerationError({ operation, detail: cause.message }),
       ),

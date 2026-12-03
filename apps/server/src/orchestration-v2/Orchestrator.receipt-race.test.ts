@@ -41,6 +41,26 @@ import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { presentThreadShell } from "../../../../packages/client-runtime/src/state/models.ts";
 
+const encodeShellSnapshot = Schema.encodeEffect(OrchestrationV2ShellSnapshotJson);
+const oldRecovery = Schema.Struct({
+  requestId: OrchestrationV2LimitRecovery.fields.requestId,
+  runId: RunId,
+  resetAt: IsoDateTime,
+  nextCheckAt: Schema.optional(IsoDateTime),
+  autoResume: Schema.Boolean,
+  snooze: Schema.optional(Schema.Boolean),
+});
+const oldThread = OrchestrationV2ThreadShellJson.mapFields((fields) => ({
+  ...fields,
+  limitRecovery: Schema.optional(Schema.NullOr(oldRecovery)),
+}));
+const oldSnapshot = OrchestrationV2ShellSnapshotJson.mapFields((fields) => ({
+  ...fields,
+  threads: Schema.Array(oldThread),
+  archivedThreads: Schema.Array(oldThread),
+}));
+const decodeLegacyShellSnapshot = Schema.decodeEffect(oldSnapshot);
+
 const instanceId = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId, model: "gpt-5.1-codex" };
 // Holds model-selection planning until both racing commands have read no receipt.
@@ -424,28 +444,11 @@ it.effect("decodes a snapshot with an unknown Codex reset using the old recovery
       ],
     });
     const snapshot = yield* projections.getShellSnapshot();
-    const candidate = yield* Schema.encodeEffect(OrchestrationV2ShellSnapshotJson)({
+    const candidate = yield* encodeShellSnapshot({
       ...snapshot,
       projects: [],
     });
-    const oldRecovery = Schema.Struct({
-      requestId: OrchestrationV2LimitRecovery.fields.requestId,
-      runId: RunId,
-      resetAt: IsoDateTime,
-      nextCheckAt: Schema.optional(IsoDateTime),
-      autoResume: Schema.Boolean,
-      snooze: Schema.optional(Schema.Boolean),
-    });
-    const oldThread = OrchestrationV2ThreadShellJson.mapFields((fields) => ({
-      ...fields,
-      limitRecovery: Schema.optional(Schema.NullOr(oldRecovery)),
-    }));
-    const oldSnapshot = OrchestrationV2ShellSnapshotJson.mapFields((fields) => ({
-      ...fields,
-      threads: Schema.Array(oldThread),
-      archivedThreads: Schema.Array(oldThread),
-    }));
-    const decoded = yield* Schema.decodeEffect(oldSnapshot)(candidate);
+    const decoded = yield* decodeLegacyShellSnapshot(candidate);
     assert.equal(
       decoded.threads.find((row) => row.id === threadId)?.limitRecovery?.resetAt,
       resetAt,
