@@ -367,7 +367,9 @@ it.effect("seeks to a project time range and pages messages across selected thre
     const statements: Array<ReturnType<Statement.Statement<unknown>["compile"]>> = [];
     const observe: Statement.Transformer = (statement) => {
       const compiled = statement.compile();
-      if (compiled[0].includes("ORDER BY messages.created_at")) statements.push(compiled);
+      if (compiled[0].includes("AS text") && compiled[0].includes("ORDER BY messages.created_at")) {
+        statements.push(compiled);
+      }
       return Effect.succeed(statement);
     };
     const projectWide = yield* messages
@@ -460,5 +462,70 @@ it.effect("seeks to a project time range and pages messages across selected thre
       assert.deepEqual(ids(emptyThread), []);
       assert.isFalse(emptyThread.more);
     }
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("continues a newest-first keyword search after an empty scan window", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const messages = yield* MessageSearch.MessageSearch;
+    const third = ThreadId.make("thread:third");
+    yield* createProject();
+    yield* Effect.forEach([thread(coordinator), thread(worker), thread(third)], projections.apply, {
+      discard: true,
+    });
+
+    const timestamp = DateTime.formatIso(at(1));
+    const keyword = "launch decision";
+    // Every row ties on the timestamp, so advancing by date alone would skip the match.
+    yield* sql`
+      WITH RECURSIVE fixture(n) AS (VALUES (1) UNION ALL SELECT n + 1 FROM fixture WHERE n < 30000)
+      INSERT INTO orchestration_v2_projection_messages
+        (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
+      SELECT printf('message:%05d', n),
+        CASE n % 3 WHEN 0 THEN ${coordinator} WHEN 1 THEN ${worker} ELSE ${third} END,
+        'user', 0, ${timestamp}, ${timestamp},
+        json_object('text', CASE n WHEN 1 THEN ${keyword} ELSE 'ordinary message' END)
+      FROM fixture
+    `;
+
+    const statements: Array<ReturnType<Statement.Statement<unknown>["compile"]>> = [];
+    const observe: Statement.Transformer = (statement) => {
+      const compiled = statement.compile();
+      if (compiled[0].includes("ORDER BY messages.created_at")) statements.push(compiled);
+      return Effect.succeed(statement);
+    };
+    const input = {
+      projectId: project,
+      query: keyword,
+      order: "newest" as const,
+      limit: 1,
+      maxChars: 100,
+    };
+    const first = yield* messages
+      .search(input)
+      .pipe(Effect.provideService(Statement.CurrentTransformer, observe));
+    assert.deepEqual(ids(first), []);
+    assert.isTrue(first.more);
+    assert.lengthOf(statements, 2);
+    const [keyQuery, keyParams] = statements[0]!;
+    const plan = yield* sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${keyQuery}`, keyParams);
+    assert.include(
+      plan.map(({ detail }) => detail).join("\n"),
+      "COVERING INDEX orchestration_v2_projection_messages_thread_created_idx",
+    );
+
+    // Make the keyword accept every candidate and lift the output limit to count the payload
+    // window itself. A LIMIT on matched rows alone would let all 30,000 through.
+    const [payloadQuery, payloadParams] = statements[1]!;
+    const count = yield* sql.unsafe<{ checked: number }>(
+      `SELECT count(*) AS checked FROM (${payloadQuery})`,
+      [...payloadParams.slice(0, -1).map((value) => (value === keyword ? "" : value)), 30000],
+    );
+    assert.equal(count[0]?.checked, 20000);
+    const next = yield* messages.search({ ...input, cursor: first.nextCursor });
+    assert.deepEqual(ids(next), [MessageId.make("message:00001")]);
+    assert.isFalse(next.more);
   }).pipe(Effect.provide(layerTest)),
 );

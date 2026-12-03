@@ -74,8 +74,7 @@ const decodeTimeCursor = Schema.decodeUnknownOption(Schema.fromJsonString(TimeCu
 const encodeTimeCursor = (position: typeof TimeCursor.Type) =>
   TIME_CURSOR_PREFIX + Buffer.from(JSON.stringify(position)).toString("base64url");
 
-// Rows one call reads across all threads, so a rare author or word cannot read all history
-// in one call. One thread reads through its own index and needs no window.
+// Payload rows searched per page across threads. One thread reads through its own index.
 const SCAN_WINDOW_ROWS = 20_000;
 
 const authorSql = `CASE
@@ -86,9 +85,12 @@ const authorSql = `CASE
 END`;
 
 const TokenList = Schema.fromJsonString(Schema.Array(Schema.String));
-const CandidateFilters = Schema.Struct({
+const SearchScope = Schema.Struct({
   threadIds: Schema.NullOr(TokenList),
   projectId: Schema.NullOr(ProjectId),
+});
+const CandidateFilters = Schema.Struct({
+  ...SearchScope.fields,
   roles: TokenList,
   authors: TokenList,
   senderThreadId: Schema.NullOr(ThreadId),
@@ -101,12 +103,20 @@ const CandidatesRequest = Schema.Struct({
   through: Schema.Number,
   threadId: Schema.NullOr(ThreadId),
 });
-const TimeCandidatesRequest = Schema.Struct({
-  ...CandidateFilters.fields,
+const TimeRange = Schema.Struct({
   since: Schema.NullOr(IsoDateTime),
   until: Schema.NullOr(IsoDateTime),
   ...TimeCursor.fields,
+});
+const TimeWindowRequest = Schema.Struct({
+  ...TimeRange.fields,
+  ...SearchScope.fields,
+});
+const TimeCandidatesRequest = Schema.Struct({
+  ...CandidateFilters.fields,
+  ...TimeRange.fields,
   threadId: Schema.NullOr(ThreadId),
+  through: Schema.NullOr(TimeKey),
 });
 const CandidateRow = Schema.Struct({
   rowid: Schema.Number,
@@ -230,12 +240,37 @@ export const make = Effect.gen(function* () {
     `,
   });
 
+  const timeSource = sql`FROM orchestration_v2_projection_threads AS threads
+    CROSS JOIN orchestration_v2_projection_messages AS messages
+      ON messages.thread_id = threads.thread_id
+    INNER JOIN projection_projects AS projects
+      ON projects.project_id = threads.project_id`;
+  const scopedThreads = ({ threadIds, projectId }: typeof SearchScope.Encoded) =>
+    sql`threads.deleted_at IS NULL
+      AND projects.deleted_at IS NULL
+      ${threadIds === null ? sql`` : sql`AND threads.thread_id IN (SELECT value FROM json_each(${threadIds}))`}
+      ${projectId === null ? sql`` : sql`AND threads.project_id = ${projectId}`}`;
+
   const selectCandidates = (
     request: typeof CandidateFilters.Encoded,
     range: ReturnType<typeof sql.literal>,
     orderBy: ReturnType<typeof sql.literal>,
     includeUnfinished: boolean,
-  ) => sql`
+    payloadGuard?: ReturnType<typeof sql.literal>,
+  ) => {
+    const matches = sql`
+      messages.role IN (SELECT value FROM json_each(${request.roles}))
+      AND ${sql.literal(authorSql)} IN (SELECT value FROM json_each(${request.authors}))
+      AND (${request.senderThreadId} IS NULL
+        OR json_extract(messages.payload_json, '$.senderThreadId') = ${request.senderThreadId})
+      AND (
+        ${includeUnfinished ? sql`unfinished OR` : sql`NOT unfinished AND`} (
+          (${request.query} IS NULL
+            OR instr(lower(${messageSearchText(sql)}), lower(${request.query})) > 0)
+          AND ${nonPlaceholderMessageCondition(sql)}
+        )
+      )`;
+    return sql`
       SELECT
         messages.rowid AS rowid,
         messages.message_id AS "messageId",
@@ -256,32 +291,17 @@ export const make = Effect.gen(function* () {
         includeUnfinished
           ? sql`FROM orchestration_v2_projection_messages AS messages
             INNER JOIN orchestration_v2_projection_threads AS threads
-              ON threads.thread_id = messages.thread_id`
-          : sql`FROM orchestration_v2_projection_threads AS threads
-            CROSS JOIN orchestration_v2_projection_messages AS messages
-              ON messages.thread_id = threads.thread_id`
+              ON threads.thread_id = messages.thread_id
+            INNER JOIN projection_projects AS projects
+              ON projects.project_id = threads.project_id`
+          : timeSource
       }
-      INNER JOIN projection_projects AS projects
-        ON projects.project_id = threads.project_id
-      WHERE ${range}
-        ${request.threadIds === null ? sql`` : sql`AND threads.thread_id IN (SELECT value FROM json_each(${request.threadIds}))`}
-        AND messages.role IN (SELECT value FROM json_each(${request.roles}))
-        AND threads.deleted_at IS NULL
-        AND projects.deleted_at IS NULL
-        ${request.projectId === null ? sql`` : sql`AND threads.project_id = ${request.projectId}`}
-        AND ${sql.literal(authorSql)} IN (SELECT value FROM json_each(${request.authors}))
-        AND (${request.senderThreadId} IS NULL
-          OR json_extract(messages.payload_json, '$.senderThreadId') = ${request.senderThreadId})
-        AND (
-          ${includeUnfinished ? sql`unfinished OR` : sql`NOT unfinished AND`} (
-            (${request.query} IS NULL
-              OR instr(lower(${messageSearchText(sql)}), lower(${request.query})) > 0)
-            AND ${nonPlaceholderMessageCondition(sql)}
-          )
-        )
+      WHERE ${range} AND ${scopedThreads(request)}
+        AND ${payloadGuard === undefined ? matches : sql`CASE WHEN ${payloadGuard} THEN ${matches} ELSE 0 END`}
       ORDER BY ${orderBy}
       LIMIT ${request.limit}
     `;
+  };
 
   // The live cursor stops at an unfinished message so a caller can pick it up after it finishes.
   const candidates = SqlSchema.findAll({
@@ -300,41 +320,71 @@ export const make = Effect.gen(function* () {
       ),
   });
 
-  // Driving from threads gives each thread an indexed seek into the requested time range.
+  const timeOrder = (order: typeof MessageSearchOrder.Type) =>
+    sql.literal(
+      order === "newest"
+        ? "messages.created_at DESC, messages.message_id DESC"
+        : "messages.created_at, messages.message_id",
+    );
+  const timeRange = (
+    { since, until, order, after }: typeof TimeRange.Encoded,
+    through: typeof TimeKey.Encoded | null,
+  ) => {
+    // A competing scalar bound can make SQLite seek to the original window edge on every page.
+    const lowerTime = (order === "oldest" ? after : through)?.createdAt;
+    const upperTime = (order === "newest" ? after : through)?.createdAt;
+    const lower =
+      lowerTime !== undefined && (since === null || lowerTime > since) ? lowerTime : since;
+    const upper =
+      upperTime !== undefined && (until === null || upperTime < until)
+        ? sql`AND messages.created_at <= ${upperTime}`
+        : until === null
+          ? sql``
+          : sql`AND messages.created_at < ${until}`;
+    return sql`1
+      ${lower === null ? sql`` : sql`AND messages.created_at >= ${lower}`}
+      ${upper}
+      ${
+        after === null
+          ? sql``
+          : sql`AND (messages.created_at, messages.message_id)
+            ${sql.literal(order === "newest" ? "<" : ">")} (${after.createdAt}, ${after.messageId})`
+      }
+      ${
+        through === null
+          ? sql``
+          : sql`AND (messages.created_at, messages.message_id)
+            ${sql.literal(order === "newest" ? ">=" : "<=")} (${through.createdAt}, ${through.messageId})`
+      }`;
+  };
+
+  // The thread-created index covers this prepass. Only the cutoff and its lookahead cross the
+  // database boundary, and neither row requires reading message payloads.
+  const timeWindowEnd = SqlSchema.findAll({
+    Request: TimeWindowRequest,
+    Result: TimeKey,
+    execute: (request) => sql`
+      SELECT messages.created_at AS "createdAt", messages.message_id AS "messageId"
+      ${timeSource}
+      WHERE ${timeRange(request, null)} AND ${scopedThreads(request)}
+      ORDER BY ${timeOrder(request.order)}
+      LIMIT 2 OFFSET ${SCAN_WINDOW_ROWS - 1}
+    `,
+  });
+
   const timeCandidates = SqlSchema.findAll({
     Request: TimeCandidatesRequest,
     Result: CandidateRow,
-    execute: ({ since, until, order, after, threadId, ...filters }) => {
-      const cursorTime = after?.createdAt;
-      // A competing scalar bound can make SQLite seek to the original window edge on every page.
-      const lower =
-        order === "oldest" && cursorTime !== undefined && (since === null || cursorTime > since)
-          ? cursorTime
-          : since;
-      const upper =
-        order === "newest" && cursorTime !== undefined && (until === null || cursorTime < until)
-          ? sql`AND messages.created_at <= ${cursorTime}`
-          : until === null
-            ? sql``
-            : sql`AND messages.created_at < ${until}`;
+    execute: ({ since, until, order, after, threadId, through, ...filters }) => {
+      const range = timeRange({ since, until, order, after }, through);
       return selectCandidates(
         filters,
-        sql`1
-          ${threadId === null ? sql`` : sql`AND threads.thread_id = ${threadId}`}
-          ${lower === null ? sql`` : sql`AND messages.created_at >= ${lower}`}
-          ${upper}
-          ${
-            after === null
-              ? sql``
-              : sql`AND (messages.created_at, messages.message_id)
-                ${sql.literal(order === "newest" ? "<" : ">")} (${after.createdAt}, ${after.messageId})`
-          }`,
-        sql.literal(
-          order === "newest"
-            ? "messages.created_at DESC, messages.message_id DESC"
-            : "messages.created_at, messages.message_id",
-        ),
+        sql`${range} ${threadId === null ? sql`` : sql`AND threads.thread_id = ${threadId}`}`,
+        timeOrder(order),
         false,
+        // Keep the seek predicates visible to the planner and short-circuit payload checks even
+        // if SQLite visits keys outside the tuple bounds at a shared timestamp.
+        through === null ? undefined : range,
       );
     },
   });
@@ -388,27 +438,31 @@ export const make = Effect.gen(function* () {
     if (position.order !== order) {
       return yield* new MessageSearchError({ reason: "invalid_cursor" });
     }
-    const rows = yield* read(
-      timeCandidates({
-        ...candidateFilters(input),
-        ...position,
-        threadId: input.threadId ?? null,
-        since: input.since === undefined ? null : DateTime.formatIso(input.since),
-        until: input.until === undefined ? null : DateTime.formatIso(input.until),
+    const request = {
+      ...candidateFilters(input),
+      ...position,
+      threadId: input.threadId ?? null,
+      since: input.since === undefined ? null : DateTime.formatIso(input.since),
+      until: input.until === undefined ? null : DateTime.formatIso(input.until),
+    };
+    const { rows, through } = yield* read(
+      Effect.gen(function* () {
+        const [end, lookahead] = request.threadId === null ? yield* timeWindowEnd(request) : [];
+        const through = lookahead === undefined ? null : (end ?? null);
+        const rows = yield* timeCandidates({ ...request, through });
+        return { rows, through };
       }),
     );
     const page = rows.slice(0, input.limit);
-    const last = page.at(-1);
+    const moreMatches = rows.length > page.length;
+    const last = (moreMatches ? page.at(-1) : (through ?? page.at(-1))) ?? position.after;
     return {
       matches: page.map((row) => formatMatch(row, input.maxChars)),
       nextCursor: encodeTimeCursor({
         order,
-        after:
-          last === undefined
-            ? position.after
-            : { createdAt: last.createdAt, messageId: last.messageId },
+        after: last === null ? null : { createdAt: last.createdAt, messageId: last.messageId },
       }),
-      more: rows.length > page.length,
+      more: moreMatches || through !== null,
     };
   });
 
