@@ -10,6 +10,7 @@ import {
   AuthOrchestrationOperateScope,
   DEFAULT_SERVER_SETTINGS,
   pacedChoiceOf,
+  pacedForMenu,
   pacedFromChoice,
   ProviderInstanceId,
 } from "@t3tools/contracts";
@@ -331,6 +332,9 @@ type ThreadSettingsSessionProps = {
   /** Fork: low-importance pacing windows; undefined when the server does not support pacing. */
   readonly paced?: ThreadPaced | null | undefined;
   readonly onUpdatePaced?: ((paced: ThreadPaced | null) => void) | undefined;
+  /** Fork: requests use plan quota only; undefined where the provider or server lacks it. */
+  readonly planUsageOnly?: boolean | undefined;
+  readonly onUpdatePlanUsageOnly?: ((planUsageOnly: boolean) => void) | undefined;
   /** Fork: the existing thread's CLI Proxy account section. */
   readonly accountSection?: ReactNode;
 };
@@ -359,6 +363,8 @@ type ThreadSettingsSessionValue = {
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
   readonly paced: ThreadPaced | null | undefined;
   readonly onUpdatePaced: ((paced: ThreadPaced | null) => void) | undefined;
+  readonly planUsageOnly: boolean | undefined;
+  readonly onUpdatePlanUsageOnly: ((planUsageOnly: boolean) => void) | undefined;
   readonly displayedDescriptors: ReadonlyArray<ProviderOptionDescriptor>;
   readonly promptTraits: ReturnType<typeof getPromptControlledTraits>;
   readonly displayedModelSelection: ModelSelection | null;
@@ -695,6 +701,8 @@ function ThreadSettingsSessionProvider(
     onUpdateRuntimeMode: props.onUpdateRuntimeMode,
     paced: props.paced,
     onUpdatePaced: props.onUpdatePaced,
+    planUsageOnly: props.planUsageOnly,
+    onUpdatePlanUsageOnly: props.onUpdatePlanUsageOnly,
     displayedDescriptors,
     promptTraits,
     displayedModelSelection: pendingModel?.selection ?? props.selectedModel,
@@ -1084,6 +1092,9 @@ function ThreadSettingsOptionsItem(props: {
   const gt = useGT();
   const m = useMessages();
   const session = useThreadSettingsSession();
+  const showsPaced = session.paced !== undefined && session.onUpdatePaced !== undefined;
+  const showsPlanUsageOnly =
+    session.planUsageOnly !== undefined && session.onUpdatePlanUsageOnly !== undefined;
   const configs = useAtomValue(environmentServerConfigsAtom);
   const selectedProvider = session.environmentId
     ? (configs
@@ -1146,7 +1157,7 @@ function ThreadSettingsOptionsItem(props: {
         })}
         <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
           <DisclosureRow
-            isLast={session.paced === undefined || session.onUpdatePaced === undefined}
+            isLast={!showsPaced && !showsPlanUsageOnly}
             label={gt({ context: "agent permission mode setting" })`Runtime`}
             value={(() => {
               const label = session.runtimeModeChoices.find(
@@ -1157,13 +1168,23 @@ function ThreadSettingsOptionsItem(props: {
             onPress={() => props.onOpenSubmenu({ kind: "runtime" })}
           />
         </Animated.View>
-        {session.paced !== undefined && session.onUpdatePaced !== undefined ? (
+        {showsPaced ? (
           <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
             <DisclosureRow
-              isLast
+              isLast={!showsPlanUsageOnly}
               label={gt({ context: "thread setting for pacing to usage windows" })`Paced`}
               value={m(PACED_CHOICE_LABELS[pacedChoiceOf(session.paced)])}
               onPress={() => props.onOpenSubmenu({ kind: "paced" })}
+            />
+          </Animated.View>
+        ) : null}
+        {session.planUsageOnly !== undefined && session.onUpdatePlanUsageOnly !== undefined ? (
+          <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
+            <SwitchRow
+              isLast
+              label={gt`Plan usage only`}
+              value={session.planUsageOnly}
+              onValueChange={session.onUpdatePlanUsageOnly}
             />
           </Animated.View>
         ) : null}
@@ -1696,6 +1717,10 @@ export function ExistingThreadSettingsRouteScreen({
     ) ?? null;
   const updateModelSelection = (selection: ModelSelection) =>
     selectThreadModel(route.params, selection);
+  // Fork: pacing and plan-only usage follow the thread's provider, not an unsent model choice.
+  const threadProvider = serverConfig?.providers.find(
+    (provider) => provider.instanceId === selectedThread.modelSelection.instanceId,
+  );
 
   return (
     <ThreadSettingsPickerScreen
@@ -1728,11 +1753,22 @@ export function ExistingThreadSettingsRouteScreen({
       }}
       runtimeMode={threadDraftSettings.runtimeMode ?? selectedThread.runtimeMode}
       onUpdateRuntimeMode={(runtimeMode) => updateComposerDraftSettings(threadKey, { runtimeMode })}
-      paced={selectedThread.paced}
+      paced={pacedForMenu(selectedThread.paced, threadProvider)}
       onUpdatePaced={(paced) => {
         void updateMetadata({
           environmentId: selectedThread.environmentId,
           input: { threadId: selectedThread.id, paced },
+        });
+      }}
+      planUsageOnly={
+        threadProvider?.driver === "codex" || threadProvider?.driver === "claudeAgent"
+          ? selectedThread.planUsageOnly
+          : undefined
+      }
+      onUpdatePlanUsageOnly={(planUsageOnly) => {
+        void updateMetadata({
+          environmentId: selectedThread.environmentId,
+          input: { threadId: selectedThread.id, planUsageOnly },
         });
       }}
       accountSection={

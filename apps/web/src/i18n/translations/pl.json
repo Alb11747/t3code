@@ -9216,7 +9216,6 @@
   "2d8ddf92810b7fc5": "Przypnij wątek",
   "f3d6329e49155a25": "Cofnij dokończenie wątku",
   "62430a10261a50af": "Dokończ wątek",
-  "b4ed06cfd051c3f4": "Wybudź wątek",
   "05c1a270adf3cba8": "Uśpij",
   "8b6b79702f5776bd": "Zmień nazwę wątku",
   "3c857a9759c68dc6": "Ponowne generowanie…",
@@ -24008,8 +24007,6 @@
   "91fbc797703f3c06": "Przywróć wstrzymanie",
   "886b1dd2bff4174a": "Natychmiastowe uruchomienie może wyczerpać limit użycia konta.",
   "0671f892f8e0b46b": "Przełącz konto…",
-  "058720d22f4103dd": "Zezwól na konto zastępcze",
-  "e51ab068fe2b2a7d": "Tymczasowo zezwala routerowi na użycie innego konta. Zmiana konta zapisuje kontekst w nowej pamięci podręcznej.",
   "2f513713b744ca19": "Wstrzymaj do odnowienia limitu",
   "f2f23e07cf6ed0fc": "Przełącz konto",
   "b2afeab6b76bb6cd": "Przenosi ten wątek na inne konto. Kontekst trafi jednorazowo do zimnej pamięci podręcznej tego konta. W rozmowie powiązanej z kontem pominięte zostanie też wcześniejsze rozumowanie.",
@@ -24419,5 +24416,14 @@
     ": ",
     ["from"],
     " wyczerpało limit."
-  ]
+  ],
+  "662f326c081fd919": "Uruchom do resetu",
+  "0d341e20a039e8eb": "Zezwól na zapasowe konto do resetu",
+  "8bb7b8fc3947d56e": "Pozwala routerowi używać innego konta do resetu tego konta (przez godzinę, gdy czas resetu jest nieznany), po czym wątek znów na nie czeka. Zmiana konta zapisuje kontekst w nowej pamięci podręcznej.",
+  "ad79a6910e42e1cb": "Zatrzymaj turę",
+  "35fa31ada764eea6": "Konto",
+  "8f331167ea7912b5": ["Tempo: ", ["account"], " wyprzedza tempo do ", ["time"]],
+  "fa4f582c8db941bf": "Uruchamia teraz turę z kolejki. Kolejne tury nadal podlegają tempu.",
+  "2cfa7869a94c89e1": "Wyłącz tempo",
+  "c1bfafc98148de39": ["Wyłączone do ", ["time"], ", potem znów czeka."]
 }

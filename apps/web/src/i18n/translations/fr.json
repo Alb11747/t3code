@@ -8378,7 +8378,6 @@
   "2d8ddf92810b7fc5": "Épingler le fil",
   "f3d6329e49155a25": "Rouvrir le fil",
   "62430a10261a50af": "Clore le fil",
-  "b4ed06cfd051c3f4": "Réveiller le fil",
   "05c1a270adf3cba8": "Reporter",
   "8b6b79702f5776bd": "Renommer le fil",
   "3c857a9759c68dc6": "Régénération…",
@@ -22502,8 +22501,6 @@
   "91fbc797703f3c06": "Rétablir la mise en attente",
   "886b1dd2bff4174a": "L’exécution immédiate peut atteindre la limite d’utilisation du compte.",
   "0671f892f8e0b46b": "Changer de compte…",
-  "058720d22f4103dd": "Autoriser un compte de remplacement",
-  "e51ab068fe2b2a7d": "Autorise temporairement le routeur à utiliser un autre compte. Le changement de compte écrit le contexte dans un nouveau cache.",
   "2f513713b744ca19": "Mettre en pause jusqu’à la réinitialisation",
   "f2f23e07cf6ed0fc": "Changer de compte",
   "b2afeab6b76bb6cd": "Déplace ce fil sur un autre compte. Son contexte est écrit une fois dans le cache de ce compte (cache froid). Une conversation liée à son compte perd aussi son raisonnement précédent.",
@@ -22898,5 +22895,19 @@
     " : le quota de ",
     ["from"],
     " est épuisé."
-  ]
+  ],
+  "662f326c081fd919": "Exécuter jusqu’à la réinitialisation",
+  "0d341e20a039e8eb": "Autoriser le repli jusqu’à la réinitialisation",
+  "8bb7b8fc3947d56e": "Permet au routeur d’utiliser un autre compte jusqu’à la réinitialisation de ce compte (une heure si elle est inconnue), puis le fil l’attend de nouveau. Changer de compte écrit le contexte dans un nouveau cache.",
+  "ad79a6910e42e1cb": "Arrêter le tour",
+  "35fa31ada764eea6": "Le compte",
+  "8f331167ea7912b5": [
+    "Cadencé : ",
+    ["account"],
+    " est en avance sur son rythme jusqu’à ",
+    ["time"]
+  ],
+  "fa4f582c8db941bf": "Lance maintenant le tour en file d’attente. Les tours suivants restent cadencés.",
+  "2cfa7869a94c89e1": "Arrêter la cadence",
+  "c1bfafc98148de39": ["Désactivé jusqu’à ", ["time"], ", puis attend de nouveau."]
 }

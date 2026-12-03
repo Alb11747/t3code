@@ -138,6 +138,15 @@ describe("limitRecoveryCommand arming", () => {
     }
     assert.isNull(limitRecoveryCommand({ ...thread, codexQuotaWait: "return-error" }, true, nowMs));
   });
+
+  it("arms auto-resume for a turn paused until its reset even with the setting off", () => {
+    const thread = failedThread(HOUR_MS, -HOUR_MS);
+    assert.isNull(limitRecoveryCommand(thread, false, nowMs));
+    const arm = limitRecoveryCommand({ ...thread, pausedUntilReset: true }, false, nowMs);
+    assert.deepInclude(arm?.type === "thread.metadata.update" ? arm.limitRecovery : null, {
+      autoResume: true,
+    });
+  });
 });
 
 describe("usage recovery checks", () => {

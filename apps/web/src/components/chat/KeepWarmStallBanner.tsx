@@ -2,11 +2,16 @@ import { m, type MessageResolver } from "~/i18n/messages";
 import { msg, useGT, T } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import {
+  keepWarmHoldActions,
+  keepWarmHoldCopy,
+} from "@t3tools/client-runtime/state/claudeKeepWarm";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
 import {
   DEFAULT_CLAUDE_HOLD_OVERRIDE_MINUTES,
-  hasHoldAccountAlternative,
-  hasHoldAccountChoice,
   type ClaudeKeepWarmAction,
   type ClaudeKeepWarmActionInput,
   type ClaudeKeepWarmHold,
@@ -21,6 +26,7 @@ import { useThreadActions } from "../../hooks/useThreadActions";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useQuietThreadShell } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
+import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { Button } from "../ui/button";
@@ -51,103 +57,18 @@ export function keepWarmStallBannerItem(
   resolve: MessageResolver = m,
 ): ComposerBannerStackItem {
   const { hold, timestampFormat } = props;
-  const reset = formatUpcomingTimestamp(hold.resetAt, timestampFormat);
-  const releaseAt = formatUpcomingTimestamp(hold.releaseAt, timestampFormat);
-  const id = `keep-warm-stall:${props.threadId}`;
-  if (hold.released) {
-    return {
-      id,
-      variant: "info",
-      icon: <SnowflakeIcon />,
-      title: resolve(msg("Usage hold overridden")),
-      description: resolve(
-        msg`Requests may run until ${{ time: formatUpcomingTimestamp(hold.overrideUntil ?? hold.resetAt, timestampFormat) }}.`,
-      ),
-      actions: <StallActions key={hold.resetAt} {...props} />,
-    };
-  }
-  if (hold.protectedReserve) {
-    const account = hold.account ?? resolve(msg("the chosen account"));
-    return {
-      id,
-      variant: "warning",
-      icon: <HourglassIcon />,
-      title: resolve(msg("Held by the router’s usage reserve")),
-      description: hold.resetUnknown
-        ? resolve(
-            msg`The router protects the usage reserve on ${{ account }} and checks again ${{ releaseAt }}.`,
-          )
-        : resolve(
-            msg`The router is protecting the usage reserve on ${{ account }}. The usage window resets ${{ resetAt: reset }}. The router checks again ${{ releaseAt }}.`,
-          ),
-      actions: <StallActions key={hold.resetAt} {...props} />,
-    };
-  }
-  if (hold.reason === "short_cap") {
-    const capped = hold.account ?? resolve(msg("This account"));
-    return {
-      id,
-      variant: "warning",
-      icon: <HourglassIcon />,
-      title: resolve(msg`${{ account: capped }} reached its short-session cap`),
-      description: resolve(
-        msg`The rest of its 5-hour limit, which resets ${{ resetAt: reset }}, is kept for long-running threads. It checks again ${{ releaseAt: formatUpcomingTimestamp(hold.releaseAt, timestampFormat) }}.`,
-      ),
-      actions: <StallActions key={hold.resetAt} {...props} />,
-    };
-  }
-  // The account has quota left; the router spreads it over the window, whatever the thread's pin.
-  if (hold.kind === "pin" && hold.paced) {
-    const paced = hold.account ?? resolve(msg("This account"));
-    return {
-      id,
-      variant: "warning",
-      icon: <HourglassIcon />,
-      title: resolve(msg`Paced on ${{ account: paced }}`),
-      description: resolve(
-        msg`${{ account: paced }} is ahead of its usage pace, so this thread waits until it is back on pace ${{ resetAt: reset }}. It checks again ${{ releaseAt: formatUpcomingTimestamp(hold.releaseAt, timestampFormat) }}.`,
-      ),
-      actions: <StallActions key={hold.resetAt} {...props} />,
-    };
-  }
-  if (hold.kind === "pin") {
-    const pinned = hold.account ?? resolve(msg("the chosen account"));
-    return {
-      id,
-      variant: "warning",
-      icon: <HourglassIcon />,
-      title: resolve(msg`Waiting for ${{ account: pinned }}`),
-      description: hold.resetUnknown
-        ? resolve(
-            msg`The router cannot use ${{ account: pinned }} right now. It checks again ${{ releaseAt: formatUpcomingTimestamp(hold.releaseAt, timestampFormat) }}.`,
-          )
-        : resolve(
-            hold.waitingForAccount
-              ? msg`This thread is set to wait for ${{ account: pinned }}, which resets ${{ resetAt: reset }}.`
-              : msg`The router is holding requests on ${{ account: pinned }}. The usage window resets ${{ resetAt: reset }}.`,
-          ),
-      actions: <StallActions key={hold.resetAt} {...props} />,
-    };
-  }
-  const account = hold.account
-    ? resolve(msg`Claude account ${{ account: hold.account }}`)
-    : "Claude";
+  const { title, description } = keepWarmHoldCopy(
+    hold,
+    (iso) => formatUpcomingTimestamp(iso, timestampFormat),
+    resolve,
+  );
+  const warm = hold.kind !== "pin" && !hold.protectedReserve && hold.reason === undefined;
   return {
-    id,
-    variant: "warning",
-    icon: <SnowflakeIcon />,
-    title: resolve(msg("Stalled to keep cache warm")),
-    description: hold.paced
-      ? resolve(
-          msg`${{ account }} is ahead of its usage pace until ${{ resetAt: reset }}. Next request ${{ releaseAt: formatUpcomingTimestamp(hold.releaseAt, timestampFormat) }}.`,
-        )
-      : hold.window === "7d"
-        ? resolve(
-            msg`${{ account }} is nearly out of its weekly limit, which resets ${{ resetAt: reset }}. Next request ${{ releaseAt: formatUpcomingTimestamp(hold.releaseAt, timestampFormat) }}.`,
-          )
-        : resolve(
-            msg`${{ account }} is nearly out of its 5-hour limit, which resets ${{ resetAt: reset }}. Next request ${{ releaseAt: formatUpcomingTimestamp(hold.releaseAt, timestampFormat) }}.`,
-          ),
+    id: `keep-warm-stall:${props.threadId}`,
+    variant: hold.released ? "info" : "warning",
+    icon: hold.released || warm ? <SnowflakeIcon /> : <HourglassIcon />,
+    title,
+    description,
     actions: <StallActions key={hold.resetAt} {...props} />,
   };
 }
@@ -159,6 +80,7 @@ const ACTION_FAILURES: Record<ClaudeKeepWarmAction, string> = {
   compact: msg("Could not compact the thread"),
   pause: msg("Could not pause the thread"),
   stop_waiting: msg("Could not allow fallback"),
+  allow_fallback: msg("Could not allow fallback"),
 };
 
 function StallActions({ environmentId, threadId, hold, snoozedUntil }: StallProps) {
@@ -170,6 +92,7 @@ function StallActions({ environmentId, threadId, hold, snoozedUntil }: StallProp
   const permitted = useAtomValue(
     orchestrationEnvironment.claudeKeepWarmAction.permissionAtom(environmentId),
   );
+  const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn, { reportFailure: false });
   const { snoozeThread, unsnoozeThread } = useThreadActions();
   const [pending, setPending] = useState(false);
   const snoozed = snoozedUntil !== null && Date.parse(snoozedUntil) === Date.parse(hold.resetAt);
@@ -231,6 +154,20 @@ function StallActions({ environmentId, threadId, hold, snoozedUntil }: StallProp
     }
   }
 
+  async function stopTurn() {
+    setPending(true);
+    const result = await interruptTurn({ environmentId, input: { threadId } });
+    setPending(false);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const cause = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: gt`Failed to interrupt the current turn.`,
+        description: cause instanceof Error ? cause.message : gt`An error occurred.`,
+      });
+    }
+  }
+
   const disabled = pending || !permitted;
   if (hold.released) {
     return (
@@ -239,116 +176,42 @@ function StallActions({ environmentId, threadId, hold, snoozedUntil }: StallProp
       </Button>
     );
   }
-  const runNow = hold.usageHoldOverride ? (
-    <Menu>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <MenuTrigger disabled={disabled} render={<Button size="xs" variant="ghost" />}>
-              <T>Run now</T>
-            </MenuTrigger>
-          }
-        />
-        <TooltipPopup side="top">
-          <T>Running now can hit the account’s usage limit.</T>
-        </TooltipPopup>
-      </Tooltip>
-      <MenuPopup {...composerFloatingLayerProps} side="top" align="end" width="content">
-        <MenuItem onClick={() => void act("release")}>
-          {gt`Run for ${{ minutes: DEFAULT_CLAUDE_HOLD_OVERRIDE_MINUTES }} minutes`}
-        </MenuItem>
-        {!hold.resetUnknown && Date.parse(hold.resetAt) > now ? (
-          <MenuItem onClick={() => void act("release", { untilReset: true })}>
-            {gt`Until reset`}
+  const actions = keepWarmHoldActions({
+    hold,
+    accounts,
+    model: shell?.modelSelection.model ?? null,
+    now,
+  });
+  const pinLike = hold.kind === "pin" || hold.protectedReserve || hold.reason === "short_cap";
+  // A pin hold keeps Pause on the banner unless an account switch takes the spot.
+  const pauseInMenu = actions.pause && (!pinLike || actions.switchAccount !== null);
+  const runNow =
+    actions.runNow?.kind === "override" ? (
+      <Menu>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <MenuTrigger disabled={disabled} render={<Button size="xs" variant="ghost" />}>
+                <T>Run now</T>
+              </MenuTrigger>
+            }
+          />
+          <TooltipPopup side="top">
+            <T>Running now can hit the account’s usage limit.</T>
+          </TooltipPopup>
+        </Tooltip>
+        <MenuPopup {...composerFloatingLayerProps} side="top" align="end" width="content">
+          <MenuItem onClick={() => void act("release")}>
+            {gt`Run for ${{ minutes: DEFAULT_CLAUDE_HOLD_OVERRIDE_MINUTES }} minutes`}
           </MenuItem>
-        ) : null}
-      </MenuPopup>
-    </Menu>
-  ) : (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button size="xs" variant="ghost" disabled={disabled} onClick={() => void act("release")}>
-            <T>Run now</T>
-          </Button>
-        }
-      />
-      <TooltipPopup side="top">
-        <T>Running now can hit the account’s usage limit.</T>
-      </TooltipPopup>
-    </Tooltip>
-  );
-  if (hold.kind === "pin" || hold.protectedReserve || hold.reason === "short_cap") {
-    const canSwitch = hasHoldAccountChoice(accounts, hold.account);
-    const canFallback =
-      !hold.usageHoldOverride &&
-      shell !== null &&
-      !accounts?.owner &&
-      hold.waitingForAccount &&
-      !hold.reason &&
-      !hold.protectedReserve &&
-      hasHoldAccountAlternative(accounts, hold.account, shell.modelSelection.model, now);
-    return (
-      <>
-        {hold.kind !== "pin" || hold.usageHoldOverride ? runNow : null}
-        {canSwitch ? (
-          <Button size="xs" variant="ghost" disabled={disabled} onClick={chooseAccount}>
-            <T>Switch account…</T>
-          </Button>
-        ) : null}
-        {canFallback ? (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  disabled={disabled}
-                  onClick={() => void act("stop_waiting")}
-                >
-                  <T>Allow fallback</T>
-                </Button>
-              }
-            />
-            <TooltipPopup side="top">
-              <T>
-                Temporarily lets the router use another account. Switching accounts writes the
-                context to a new cache.
-              </T>
-            </TooltipPopup>
-          </Tooltip>
-        ) : null}
-        {!canSwitch && !hold.resetUnknown ? (
-          <Button size="xs" variant="ghost" disabled={disabled} onClick={() => void act("pause")}>
-            <T>Pause until reset</T>
-          </Button>
-        ) : null}
-        {hold.resetUnknown ? null : (
-          <Menu>
-            <MenuTrigger
-              disabled={disabled}
-              render={<Button size="icon-xs" variant="ghost" aria-label={gt`More stall actions`} />}
-            >
-              <EllipsisIcon />
-            </MenuTrigger>
-            <MenuPopup {...composerFloatingLayerProps} side="top" align="end" width="content">
-              <MenuItem onClick={() => void toggleSnooze()}>
-                {snoozed ? gt`Wake now` : gt`Snooze until reset`}
-              </MenuItem>
-              {canSwitch ? (
-                <MenuItem onClick={() => void act("pause")}>
-                  <T>Pause until reset</T>
-                </MenuItem>
-              ) : null}
-            </MenuPopup>
-          </Menu>
-        )}
-      </>
-    );
-  }
-  return (
-    <>
-      {runNow}
+          {actions.runNow.untilReset ? (
+            <MenuItem onClick={() => void act("release", { untilReset: true })}>
+              {gt`Until reset`}
+            </MenuItem>
+          ) : null}
+        </MenuPopup>
+      </Menu>
+    ) : actions.runNow?.kind === "until_reset" ? (
       <Tooltip>
         <TooltipTrigger
           render={
@@ -356,53 +219,122 @@ function StallActions({ environmentId, threadId, hold, snoozedUntil }: StallProp
               size="xs"
               variant="ghost"
               disabled={disabled}
-              onClick={() => (accounts?.owner ? chooseAccount() : void act("switch"))}
+              onClick={() => void act("release")}
             >
-              <T>Switch account</T>
+              <T>Run until reset</T>
             </Button>
           }
         />
         <TooltipPopup side="top">
-          <T>
-            Moves this thread to another account. Its context is written to that account's cache
-            once (cold cache write). A conversation bound to its account also drops its earlier
-            thinking.
-          </T>
+          <T>Running now can hit the account’s usage limit.</T>
         </TooltipPopup>
       </Tooltip>
-      <Menu>
-        <MenuTrigger
-          disabled={disabled}
-          render={<Button size="icon-xs" variant="ghost" aria-label={gt`More stall actions`} />}
-        >
-          <EllipsisIcon />
-        </MenuTrigger>
-        <MenuPopup {...composerFloatingLayerProps} side="top" align="end" width="content">
-          {accounts ? (
-            <MenuItem onClick={chooseAccount}>
-              <T>Choose account…</T>
-            </MenuItem>
-          ) : null}
-          <MenuItem onClick={() => void act("compact")}>
-            {compactionNote ? (
-              <span className="flex flex-col">
-                <span>
-                  <T>Compact</T>
-                </span>
-                <span className="text-xs text-muted-foreground">{compactionNote}</span>
-              </span>
-            ) : (
-              gt`Compact`
-            )}
-          </MenuItem>
-          <MenuItem onClick={() => void toggleSnooze()}>
-            {snoozed ? gt`Wake now` : gt`Snooze until reset`}
-          </MenuItem>
-          <MenuItem onClick={() => void act("pause")}>
-            <T>Pause until reset</T>
-          </MenuItem>
-        </MenuPopup>
-      </Menu>
+    ) : null;
+  return (
+    <>
+      {runNow}
+      {actions.switchAccount === "picker" ? (
+        <Button size="xs" variant="ghost" disabled={disabled} onClick={chooseAccount}>
+          <T>Switch account…</T>
+        </Button>
+      ) : actions.switchAccount === "router" ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                size="xs"
+                variant="ghost"
+                disabled={disabled}
+                onClick={() => void act("switch")}
+              >
+                <T>Switch account</T>
+              </Button>
+            }
+          />
+          <TooltipPopup side="top">
+            <T>
+              Moves this thread to another account. Its context is written to that account's cache
+              once (cold cache write). A conversation bound to its account also drops its earlier
+              thinking.
+            </T>
+          </TooltipPopup>
+        </Tooltip>
+      ) : null}
+      {actions.allowFallback ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                size="xs"
+                variant="ghost"
+                disabled={disabled}
+                // `stop_waiting` is the name older servers accept.
+                onClick={() => void act("stop_waiting")}
+              >
+                <T>Allow fallback until reset</T>
+              </Button>
+            }
+          />
+          <TooltipPopup side="top">
+            <T>
+              Lets the router use another account until this account resets (for an hour when the
+              reset is unknown), then the thread waits for it again. Switching accounts writes the
+              context to a new cache.
+            </T>
+          </TooltipPopup>
+        </Tooltip>
+      ) : null}
+      {actions.pause && !pauseInMenu ? (
+        <Button size="xs" variant="ghost" disabled={disabled} onClick={() => void act("pause")}>
+          <T>Pause until reset</T>
+        </Button>
+      ) : null}
+      {actions.stopTurn ? (
+        <Button size="xs" variant="ghost" disabled={disabled} onClick={() => void stopTurn()}>
+          <T>Stop turn</T>
+        </Button>
+      ) : null}
+      {actions.snooze || pauseInMenu || actions.compact || actions.chooseAccount ? (
+        <Menu>
+          <MenuTrigger
+            disabled={disabled}
+            render={<Button size="icon-xs" variant="ghost" aria-label={gt`More stall actions`} />}
+          >
+            <EllipsisIcon />
+          </MenuTrigger>
+          <MenuPopup {...composerFloatingLayerProps} side="top" align="end" width="content">
+            {actions.chooseAccount ? (
+              <MenuItem onClick={chooseAccount}>
+                <T>Choose account…</T>
+              </MenuItem>
+            ) : null}
+            {actions.compact ? (
+              <MenuItem onClick={() => void act("compact")}>
+                {compactionNote ? (
+                  <span className="flex flex-col">
+                    <span>
+                      <T>Compact</T>
+                    </span>
+                    <span className="text-xs text-muted-foreground">{compactionNote}</span>
+                  </span>
+                ) : (
+                  gt`Compact`
+                )}
+              </MenuItem>
+            ) : null}
+            {actions.snooze ? (
+              <MenuItem onClick={() => void toggleSnooze()}>
+                {snoozed ? gt`Wake now` : gt`Snooze until reset`}
+              </MenuItem>
+            ) : null}
+            {pauseInMenu ? (
+              <MenuItem onClick={() => void act("pause")}>
+                <T>Pause until reset</T>
+              </MenuItem>
+            ) : null}
+          </MenuPopup>
+        </Menu>
+      ) : null}
     </>
   );
 }

@@ -865,7 +865,8 @@ function ScheduledTaskRow({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt`Could not update scheduled task`,
+          title:
+            action === "run" ? gt`Could not run automation` : gt`Could not update scheduled task`,
           description: String(squashAtomCommandFailure(result)),
         }),
       );
@@ -949,7 +950,10 @@ function ScheduledTaskRow({
                   <T>Deliveries</T>
                 </MenuItem>
               ) : (
-                <MenuItem onClick={() => void act("run")}>
+                <MenuItem
+                  disabled={task.lastRunStatus === "running"}
+                  onClick={() => void act("run")}
+                >
                   <PlayIcon />
                   <T>Run now</T>
                 </MenuItem>

@@ -169,7 +169,8 @@ function ThreadAccountPickerChip(
     state.instanceId,
   );
   // Stopping the wait on a held thread lasts until the hold's reset.
-  const stallResumed = useDeadlinePassed(threadAccountChoiceResumesAt(choice));
+  const resumesAt = threadAccountChoiceResumesAt(choice);
+  const stallResumed = useDeadlinePassed(resumesAt);
   const externallyOpen = useThreadAccountPickerOpen(threadKey);
   const [open, setOpen] = useState(false);
   const [pendingMove, setPendingMove] = useState<UsageLimitSourceAccount | null>(null);
@@ -423,7 +424,9 @@ function ThreadAccountPickerChip(
                     <span className="text-xs text-muted-foreground">
                       {waits
                         ? gt`On: waits for this account to reset.`
-                        : gt`Off: falls back to another account.`}
+                        : resumesAt !== null
+                          ? gt`Off until ${{ time: formatUpcomingTimestamp(new Date(resumesAt).toISOString(), timestampFormat) }}, then waits again.`
+                          : gt`Off: falls back to another account.`}
                     </span>
                   </span>
                   <Switch

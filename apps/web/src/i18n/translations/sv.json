@@ -8277,7 +8277,6 @@
   "2d8ddf92810b7fc5": "Fäst tråd",
   "f3d6329e49155a25": "Markera tråden som ej klar",
   "62430a10261a50af": "Markera tråden som klar",
-  "b4ed06cfd051c3f4": "Väck tråd",
   "05c1a270adf3cba8": "Snooza",
   "8b6b79702f5776bd": "Byt namn på tråd",
   "3c857a9759c68dc6": "Genererar om…",
@@ -22255,8 +22254,6 @@
   "91fbc797703f3c06": "Återställ vänteläget",
   "886b1dd2bff4174a": "Om du kör nu kan kontot nå sin användningsgräns.",
   "0671f892f8e0b46b": "Byt konto…",
-  "058720d22f4103dd": "Tillåt reservkonto",
-  "e51ab068fe2b2a7d": "Låter routern tillfälligt använda ett annat konto. Vid ett kontobyte skrivs kontexten till en ny cache.",
   "2f513713b744ca19": "Pausa tills gränsen återställs",
   "f2f23e07cf6ed0fc": "Byt konto",
   "b2afeab6b76bb6cd": "Flyttar tråden till ett annat konto. Kontexten skrivs en gång till det kontots cache (kall cache). En konversation som är knuten till sitt konto tappar också sitt tidigare resonemang.",
@@ -22634,5 +22631,14 @@
     ": ",
     ["from"],
     " har nått sin gräns."
-  ]
+  ],
+  "662f326c081fd919": "Kör till återställning",
+  "0d341e20a039e8eb": "Tillåt reserv till återställning",
+  "8bb7b8fc3947d56e": "Låter routern använda ett annat konto tills det här kontot återställs (en timme när tiden är okänd), sedan väntar tråden på det igen. Att byta konto skriver kontexten till en ny cache.",
+  "ad79a6910e42e1cb": "Stoppa omgången",
+  "35fa31ada764eea6": "Kontot",
+  "8f331167ea7912b5": ["Taktad: ", ["account"], " ligger före takten till ", ["time"]],
+  "fa4f582c8db941bf": "Startar den köade omgången nu. Senare omgångar förblir taktade.",
+  "2cfa7869a94c89e1": "Sluta takta",
+  "c1bfafc98148de39": ["Av till ", ["time"], ", sedan väntar den igen."]
 }

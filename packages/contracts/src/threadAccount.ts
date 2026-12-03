@@ -10,6 +10,7 @@ import {
   UsageLimitSourceAccount,
 } from "./providerUsageLimits.ts";
 import { ProviderDriverKind } from "./providerInstance.ts";
+import type { ServerProvider } from "./server.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 
 /**
@@ -55,6 +56,36 @@ export type PacedWindow = typeof PacedWindow.Type;
  */
 export const ThreadPaced = Schema.Struct({ windows: Schema.NonEmptyArray(PacedWindow) });
 export type ThreadPaced = typeof ThreadPaced.Type;
+
+/** Fork: whether the provider's requests go through a CLI Proxy hub. */
+export const providerBehindHub = (provider: Pick<ServerProvider, "auth" | "usageLimits">) =>
+  provider.auth.type === "customEndpoint" ||
+  (provider.usageLimits?.unavailable?.reason === "unsupported" && provider.auth.type !== "apiKey");
+
+/**
+ * Fork: whether pacing can hold a thread on this provider: the quota router paces Claude, and T3
+ * holds Codex turns, both only behind a hub. Elsewhere a paced setting does nothing.
+ */
+export const providerSupportsPacing = (
+  provider: Pick<ServerProvider, "driver" | "auth" | "usageLimits">,
+): boolean =>
+  (provider.driver === "codex" || provider.driver === "claudeAgent") && providerBehindHub(provider);
+
+/**
+ * Fork: a thread's pacing as menus offer it: undefined (hidden) where pacing would do nothing, unless
+ * it is already set, so it can still be turned off. `provider` is the thread's provider, or whether
+ * it supports pacing.
+ */
+export const pacedForMenu = (
+  paced: ThreadPaced | null | undefined,
+  provider: Pick<ServerProvider, "driver" | "auth" | "usageLimits"> | boolean | undefined,
+): ThreadPaced | null | undefined =>
+  paced !== null ||
+  (typeof provider === "boolean"
+    ? provider
+    : provider !== undefined && providerSupportsPacing(provider))
+    ? paced
+    : undefined;
 
 /** The choice when it applies to `instanceId`; a provider or model switch leaves it stale. */
 export const threadAccountChoiceFor = (

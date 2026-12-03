@@ -1,21 +1,22 @@
-import { T, useGT } from "gt-react-native";
+import { T, useGT, useMessages } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { scopedThreadKey } from "../../lib/scopedEntities";
-import { activeKeepWarmHold } from "@t3tools/client-runtime/state/claudeKeepWarm";
+import {
+  activeKeepWarmHold,
+  keepWarmHoldActions,
+  keepWarmHoldCopy,
+} from "@t3tools/client-runtime/state/claudeKeepWarm";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   DEFAULT_CLAUDE_HOLD_OVERRIDE_MINUTES,
-  hasHoldAccountAlternative,
-  hasHoldAccountChoice,
   type ClaudeKeepWarmAction,
   type ClaudeKeepWarmActionInput,
   type EnvironmentId,
   type ScopedThreadRef,
   type ThreadAccountState,
 } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
 import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
 import { Alert, View } from "react-native";
@@ -30,9 +31,8 @@ import { confirmThreadAccountForSend } from "../../state/thread-account-send-gua
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useQuietThreadStructure } from "../../state/use-thread-detail";
+import { formatUpcomingTime } from "../../lib/upcomingTime";
 import type { ExistingThreadSettingsRouteParams } from "./ThreadSettingsSheet";
-
-const formatTime = (iso: string) => DateTime.toDateUtc(DateTime.makeUnsafe(iso)).toLocaleString();
 
 /**
  * Fork: the quota router holds this Claude turn's requests, to keep its prompt cache warm,
@@ -48,6 +48,7 @@ export function KeepWarmStallCard({
   environmentId: EnvironmentId;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const now = useNowMinuteMs();
   const structure = useQuietThreadStructure(threadRef);
   const runAction = useAtomCommand(orchestrationEnvironment.claudeKeepWarmAction, {
@@ -58,6 +59,7 @@ export function KeepWarmStallCard({
   );
   const snooze = useAtomCommand(threadEnvironment.snooze, { reportFailure: false });
   const unsnooze = useAtomCommand(threadEnvironment.unsnooze, { reportFailure: false });
+  const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn, { reportFailure: false });
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showMore, setShowMore] = useState(false);
@@ -128,28 +130,17 @@ export function KeepWarmStallCard({
           : snooze({ environmentId, input: { threadId: thread.id, snoozedUntil: hold.resetAt } }),
       snoozed ? gt`Could not wake the thread.` : gt`Could not snooze the thread.`,
     );
+  const stopTurn = () =>
+    run(
+      () => interruptTurn({ environmentId, input: { threadId: thread.id } }),
+      gt`Failed to interrupt the current turn.`,
+    );
   const disabled = pending || !permitted;
-  const runNow = () =>
-    Alert.alert(gt`Run now`, gt`Running now can hit the account’s usage limit.`, [
-      { text: gt`Cancel`, style: "cancel" },
-      {
-        text: hold.usageHoldOverride
-          ? gt`Run for ${{ minutes: DEFAULT_CLAUDE_HOLD_OVERRIDE_MINUTES }} minutes`
-          : gt`Run now`,
-        onPress: () => void act("release"),
-      },
-      ...(hold.usageHoldOverride && !hold.resetUnknown && Date.parse(hold.resetAt) > now
-        ? [{ text: gt`Until reset`, onPress: () => void act("release", { untilReset: true }) }]
-        : []),
-    ]);
-  const limit =
-    hold.window === "7d"
-      ? hold.account
-        ? gt`The weekly limit of ${{ account: hold.account }}`
-        : gt`The weekly limit`
-      : hold.account
-        ? gt`The 5-hour limit of ${{ account: hold.account }}`
-        : gt`The 5-hour limit`;
+  const { title, description } = keepWarmHoldCopy(
+    hold,
+    (iso) => formatUpcomingTime(iso, now, messages),
+    messages,
+  );
   const failure = error ? (
     <Text accessibilityRole="alert" className="text-sm text-destructive">
       {error}
@@ -159,9 +150,10 @@ export function KeepWarmStallCard({
   if (hold.released) {
     return (
       <View className="mx-3 mb-2 gap-2 rounded-xl border border-border bg-screen p-3">
-        <Text className="text-sm">
-          {gt`Usage hold overridden. Requests may run until ${{ time: formatTime(hold.overrideUntil ?? hold.resetAt) }}.`}
-        </Text>
+        <View className="gap-0.5">
+          <Text className="text-sm font-t3-medium">{title}</Text>
+          <Text className="text-xs text-foreground-muted">{description}</Text>
+        </View>
         <View className="flex-row flex-wrap gap-2">
           <Button
             label={gt`Restore hold`}
@@ -175,145 +167,138 @@ export function KeepWarmStallCard({
     );
   }
 
-  if (hold.kind === "pin" || hold.protectedReserve || hold.reason === "short_cap") {
-    const pinned = hold.account ?? gt`the chosen account`;
-    const capped = hold.reason === "short_cap";
-    const canSwitch = hasHoldAccountChoice(accounts, hold.account);
-    const canFallback =
-      !hold.usageHoldOverride &&
-      !accounts?.owner &&
-      hold.waitingForAccount &&
-      !capped &&
-      !hold.protectedReserve &&
-      hasHoldAccountAlternative(accounts, hold.account, thread.modelSelection.model, now);
-    return (
-      <View className="mx-3 mb-2 gap-2 rounded-xl border border-warning-foreground/25 bg-screen p-3">
-        <Text className="text-sm text-warning-foreground">
-          {hold.protectedReserve
-            ? hold.resetUnknown
-              ? gt`The router protects the usage reserve on ${{ account: pinned }} and checks again at ${{ releaseAt: formatTime(hold.releaseAt) }}.`
-              : gt`The router is protecting the usage reserve on ${{ account: pinned }}. The usage window resets at ${{ resetAt: formatTime(hold.resetAt) }}. The router checks again at ${{ releaseAt: formatTime(hold.releaseAt) }}.`
-            : capped
-              ? gt`${{ account: hold.account ?? gt`This account` }} reached its short-session cap. The rest of its 5-hour limit, which resets at ${{ resetAt: formatTime(hold.resetAt) }}, is kept for long-running threads. It checks again at ${{ releaseAt: formatTime(hold.releaseAt) }}.`
-              : hold.paced
-                ? gt`${{ account: hold.account ?? gt`This account` }} is ahead of its usage pace, so this thread waits until it is back on pace at ${{ resetAt: formatTime(hold.resetAt) }}. It checks again at ${{ releaseAt: formatTime(hold.releaseAt) }}.`
-                : hold.resetUnknown
-                  ? gt`The router cannot use ${{ pinned }} right now. It checks again at ${{ releaseAt: formatTime(hold.releaseAt) }}.`
-                  : hold.waitingForAccount
-                    ? gt`Waiting for ${{ pinned }} to reset at ${{ resetAt: formatTime(hold.resetAt) }} (this thread is set to wait for it).`
-                    : gt`The router is holding requests on ${{ pinned }}. The usage window resets at ${{ resetAt: formatTime(hold.resetAt) }}.`}
-        </Text>
-        <View className="flex-row flex-wrap gap-2">
-          {hold.kind !== "pin" || hold.usageHoldOverride ? (
-            <Button label={gt`Run now`} tone="secondary" disabled={disabled} onPress={runNow} />
-          ) : null}
-          {canSwitch ? (
-            <Button
-              label={gt`Switch account…`}
-              tone="secondary"
-              disabled={disabled}
-              onPress={chooseAccount}
-            />
-          ) : null}
-          {canFallback ? (
-            <Button
-              label={gt`Allow fallback`}
-              tone="secondary"
-              disabled={disabled}
-              onPress={() => void act("stop_waiting")}
-            />
-          ) : null}
-          {!canSwitch && !hold.resetUnknown ? (
-            <Button
-              label={gt`Pause until reset`}
-              tone="secondary"
-              disabled={disabled}
-              onPress={() => void act("pause")}
-            />
-          ) : null}
-          {hold.resetUnknown ? null : showMore ? (
-            <>
+  const actions = keepWarmHoldActions({
+    hold,
+    accounts,
+    model: thread.modelSelection.model,
+    now,
+  });
+  const pinLike = hold.kind === "pin" || hold.protectedReserve || hold.reason === "short_cap";
+  // A pin hold keeps Pause on the card unless an account switch takes the spot.
+  const pauseInMore = actions.pause && (!pinLike || actions.switchAccount !== null);
+  const hasMore = actions.snooze || pauseInMore || actions.compact || actions.chooseAccount;
+  const runNow = () => {
+    const runNowOption = actions.runNow;
+    if (runNowOption === null) return;
+    Alert.alert(
+      runNowOption.kind === "override" ? gt`Run now` : gt`Run until reset`,
+      gt`Running now can hit the account’s usage limit.`,
+      [
+        { text: gt`Cancel`, style: "cancel" },
+        {
+          text:
+            runNowOption.kind === "override"
+              ? gt`Run for ${{ minutes: DEFAULT_CLAUDE_HOLD_OVERRIDE_MINUTES }} minutes`
+              : gt`Run until reset`,
+          onPress: () => void act("release"),
+        },
+        ...(runNowOption.kind === "override" && runNowOption.untilReset
+          ? [{ text: gt`Until reset`, onPress: () => void act("release", { untilReset: true }) }]
+          : []),
+      ],
+    );
+  };
+
+  return (
+    <View className="mx-3 mb-2 gap-2 rounded-xl border border-warning-foreground/25 bg-screen p-3">
+      <View className="gap-0.5">
+        <Text className="text-sm font-t3-medium text-warning-foreground">{title}</Text>
+        <Text className="text-xs text-foreground-muted">{description}</Text>
+      </View>
+      <View className="flex-row flex-wrap gap-2">
+        {actions.runNow === null ? null : (
+          <Button
+            label={actions.runNow.kind === "override" ? gt`Run now` : gt`Run until reset`}
+            tone="secondary"
+            disabled={disabled}
+            onPress={runNow}
+          />
+        )}
+        {actions.switchAccount === null ? null : (
+          <Button
+            label={actions.switchAccount === "picker" ? gt`Switch account…` : gt`Switch account`}
+            tone="secondary"
+            disabled={disabled}
+            onPress={() =>
+              actions.switchAccount === "picker" ? chooseAccount() : void act("switch")
+            }
+          />
+        )}
+        {actions.allowFallback ? (
+          <Button
+            label={gt`Allow fallback until reset`}
+            tone="secondary"
+            disabled={disabled}
+            // `stop_waiting` is the name older servers accept.
+            onPress={() => void act("stop_waiting")}
+          />
+        ) : null}
+        {actions.pause && !pauseInMore ? (
+          <Button
+            label={gt`Pause until reset`}
+            tone="secondary"
+            disabled={disabled}
+            onPress={() => void act("pause")}
+          />
+        ) : null}
+        {actions.stopTurn ? (
+          <Button
+            label={gt`Stop turn`}
+            tone="secondary"
+            disabled={disabled}
+            onPress={() => void stopTurn()}
+          />
+        ) : null}
+        {!hasMore ? null : showMore ? (
+          <>
+            {actions.chooseAccount ? (
+              <Button label={gt`Choose account…`} tone="secondary" onPress={chooseAccount} />
+            ) : null}
+            {actions.compact ? (
+              <Button
+                label={gt`Compact`}
+                tone="secondary"
+                disabled={disabled}
+                onPress={() => void act("compact")}
+              />
+            ) : null}
+            {actions.snooze ? (
               <Button
                 label={snoozed ? gt`Wake now` : gt`Snooze until reset`}
                 tone="secondary"
                 disabled={disabled}
                 onPress={() => void toggleSnooze()}
               />
-              {canSwitch ? (
-                <Button
-                  label={gt`Pause until reset`}
-                  tone="secondary"
-                  disabled={disabled}
-                  onPress={() => void act("pause")}
-                />
-              ) : null}
-            </>
-          ) : (
-            <Button label={gt`More`} tone="secondary" onPress={() => setShowMore(true)} />
-          )}
-        </View>
-        {canFallback ? (
-          <Text className="text-xs text-foreground-muted">
-            <T>
-              Temporarily lets the router use another account. Switching accounts writes the context
-              to a new cache.
-            </T>
-          </Text>
-        ) : null}
-        {failure}
-      </View>
-    );
-  }
-
-  return (
-    <View className="mx-3 mb-2 gap-2 rounded-xl border border-warning-foreground/25 bg-screen p-3">
-      <Text className="text-sm text-warning-foreground">
-        {hold.paced
-          ? gt`Stalled to keep Claude's cache warm. ${{ account: hold.account ?? gt`This account` }} is ahead of its usage pace until ${{ resetAt: formatTime(hold.resetAt) }}. The next request runs at ${{ releaseAt: formatTime(hold.releaseAt) }}.`
-          : gt`Stalled to keep Claude's cache warm. ${{ limit }} resets at ${{ resetAt: formatTime(hold.resetAt) }}. The next request runs at ${{ releaseAt: formatTime(hold.releaseAt) }}.`}
-      </Text>
-      <View className="flex-row flex-wrap gap-2">
-        <Button label={gt`Run now`} tone="secondary" disabled={disabled} onPress={runNow} />
-        <Button
-          label={gt`Switch account`}
-          tone="secondary"
-          disabled={disabled}
-          onPress={() => (accounts?.owner ? chooseAccount() : void act("switch"))}
-        />
-        {showMore ? (
-          <>
-            {accounts ? (
-              <Button label={gt`Choose account…`} tone="secondary" onPress={chooseAccount} />
             ) : null}
-            <Button
-              label={gt`Compact`}
-              tone="secondary"
-              disabled={disabled}
-              onPress={() => void act("compact")}
-            />
-            <Button
-              label={snoozed ? gt`Wake now` : gt`Snooze until reset`}
-              tone="secondary"
-              disabled={disabled}
-              onPress={() => void toggleSnooze()}
-            />
-            <Button
-              label={gt`Pause until reset`}
-              tone="secondary"
-              disabled={disabled}
-              onPress={() => void act("pause")}
-            />
+            {pauseInMore ? (
+              <Button
+                label={gt`Pause until reset`}
+                tone="secondary"
+                disabled={disabled}
+                onPress={() => void act("pause")}
+              />
+            ) : null}
           </>
         ) : (
           <Button label={gt`More`} tone="secondary" onPress={() => setShowMore(true)} />
         )}
       </View>
-      <Text className="text-xs text-foreground-muted">
-        <T>
-          Switching writes the context to the other account's cache once (cold cache write). A
-          conversation bound to its account also drops its earlier thinking.
-        </T>
-      </Text>
+      {actions.allowFallback ? (
+        <Text className="text-xs text-foreground-muted">
+          <T>
+            Lets the router use another account until this account resets (for an hour when the
+            reset is unknown), then the thread waits for it again. Switching accounts writes the
+            context to a new cache.
+          </T>
+        </Text>
+      ) : actions.switchAccount === "router" ? (
+        <Text className="text-xs text-foreground-muted">
+          <T>
+            Switching writes the context to the other account's cache once (cold cache write). A
+            conversation bound to its account also drops its earlier thinking.
+          </T>
+        </Text>
+      ) : null}
       {failure}
     </View>
   );

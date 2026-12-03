@@ -8385,7 +8385,6 @@
   "2d8ddf92810b7fc5": "Thread anheften",
   "f3d6329e49155a25": "Erledigt aufheben",
   "62430a10261a50af": "Thread erledigen",
-  "b4ed06cfd051c3f4": "Thread wecken",
   "05c1a270adf3cba8": "Zurückstellen",
   "8b6b79702f5776bd": "Thread umbenennen",
   "3c857a9759c68dc6": "Wird neu erzeugt…",
@@ -22451,8 +22450,6 @@
   "91fbc797703f3c06": "Wartestatus wiederherstellen",
   "886b1dd2bff4174a": "Bei sofortiger Ausführung kann das Nutzungslimit des Kontos erreicht werden.",
   "0671f892f8e0b46b": "Konto wechseln…",
-  "058720d22f4103dd": "Ausweichkonto erlauben",
-  "e51ab068fe2b2a7d": "Erlaubt dem Router vorübergehend, ein anderes Konto zu verwenden. Beim Kontowechsel wird der Kontext in einen neuen Cache geschrieben.",
   "2f513713b744ca19": "Bis zur Zurücksetzung pausieren",
   "f2f23e07cf6ed0fc": "Konto wechseln",
   "b2afeab6b76bb6cd": "Verschiebt diesen Thread zu einem anderen Konto. Sein Kontext wird einmal in den Cache dieses Kontos geschrieben (kalter Cache). Eine an ihr Konto gebundene Unterhaltung verwirft außerdem ihre bisherigen Gedankengänge.",
@@ -22832,5 +22829,14 @@
     " gewechselt: Das Limit von ",
     ["from"],
     " ist ausgeschöpft."
-  ]
+  ],
+  "662f326c081fd919": "Bis zur Zurücksetzung ausführen",
+  "0d341e20a039e8eb": "Ausweichen bis zur Zurücksetzung erlauben",
+  "8bb7b8fc3947d56e": "Erlaubt dem Router, ein anderes Konto zu nutzen, bis dieses Konto zurückgesetzt wird (eine Stunde, wenn der Zeitpunkt unbekannt ist). Danach wartet der Thread wieder darauf. Ein Kontowechsel schreibt den Kontext in einen neuen Cache.",
+  "ad79a6910e42e1cb": "Runde beenden",
+  "35fa31ada764eea6": "Das Konto",
+  "8f331167ea7912b5": ["Gedrosselt: ", ["account"], " liegt bis ", ["time"], " vor dem Tempo"],
+  "fa4f582c8db941bf": "Startet die wartende Runde jetzt. Spätere Runden bleiben gedrosselt.",
+  "2cfa7869a94c89e1": "Drosselung beenden",
+  "c1bfafc98148de39": ["Aus bis ", ["time"], ", danach wird wieder gewartet."]
 }

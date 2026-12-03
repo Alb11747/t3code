@@ -1674,7 +1674,7 @@ function EnvironmentTasks({
           : await remove({ environmentId, input: { id: task.id } });
     failure(
       action === "run"
-        ? gt`Could not run task`
+        ? gt`Could not run automation`
         : action === "toggle"
           ? gt`Could not update task`
           : gt`Could not delete task`,
@@ -1759,7 +1759,15 @@ function EnvironmentTasks({
                 },
                 ...(task.schedule.type === "webhook"
                   ? []
-                  : [{ id: "run", title: gt`Run now`, attributes: { disabled: !canOperate } }]),
+                  : [
+                      {
+                        id: "run",
+                        title: gt`Run now`,
+                        attributes: {
+                          disabled: !canOperate || task.lastRunStatus === "running",
+                        },
+                      },
+                    ]),
                 {
                   id: "delete",
                   title: gt`Delete`,

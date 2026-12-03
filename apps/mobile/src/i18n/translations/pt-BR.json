@@ -9848,7 +9848,6 @@
   "5711fad64864f5bd": "A URL atual deixa de funcionar imediatamente.",
   "0e518931a3263996": "Trocar",
   "5bc4fd28bc869955": "Não foi possível trocar a URL",
-  "0e7073cce8b153c8": "Não foi possível executar a tarefa",
   "a38658ac69f74ec8": "Não foi possível atualizar a tarefa",
   "6ae5ca29f022cd56": "Não foi possível excluir a tarefa",
   "788414c42b1badd7": "Nenhuma tarefa agendada ainda.",
@@ -11545,7 +11544,6 @@
   "ceaaa8a697aee9fd": "Meta",
   "768276567a03861e": "Concluir",
   "52bae2226f9ab016": "Excluir",
-  "b4ed06cfd051c3f4": "Despertar thread",
   "d49a2e7210b8429e": "Arquivar",
   "d5b0e09ba936e07b": "Trabalhando",
   "d6b473a058bd2034": [
@@ -12851,97 +12849,15 @@
   "5c0a1d2f85e457c0": "Executar agora pode atingir o limite de uso da conta.",
   "d4b9a4fe29b918ac": ["Executar por ", ["minutes"], " minutos"],
   "35e1313561192d07": "Até a redefinição",
-  "a18c3ba723ec7d95": ["O limite semanal de ", ["account"]],
-  "0882d347917c5d46": "O limite semanal",
-  "59887253fcb26966": ["O limite de 5 horas de ", ["account"]],
-  "bd92140060bdaee6": "O limite de 5 horas",
-  "8a8857d6f68f9d91": [
-    "Espera por uso suspensa. As solicitações podem ser executadas até ",
-    ["time"],
-    "."
-  ],
   "94289077e97b413c": "Restaurar a espera",
   "8f7729ff072dd2fd": "a conta escolhida",
-  "86d442c70c8ccf9b": [
-    "O roteador protege a reserva de uso de ",
-    ["account"],
-    " e verifica novamente às ",
-    ["releaseAt"],
-    "."
-  ],
-  "e101d17c9b80bd5c": [
-    "O roteador está protegendo a reserva de uso de ",
-    ["account"],
-    ". A janela de uso é redefinida às ",
-    ["resetAt"],
-    ". O roteador verifica novamente às ",
-    ["releaseAt"],
-    "."
-  ],
-  "6606833fa87d4a44": [
-    ["account"],
-    " atingiu o limite para sessões curtas. O restante do limite de 5 horas, redefinido às ",
-    ["resetAt"],
-    ", fica reservado para conversas longas. Verifica de novo às ",
-    ["releaseAt"],
-    "."
-  ],
   "f6bf19f64237f40f": "Esta conta",
-  "29dc1d62e24f7963": [
-    ["account"],
-    " está acima do ritmo de uso, então esta conversa espera até voltar ao ritmo às ",
-    ["resetAt"],
-    ". Verifica de novo às ",
-    ["releaseAt"],
-    "."
-  ],
-  "762da708d1607cb8": [
-    "O roteador não pode usar ",
-    ["pinned"],
-    " agora. Ele verifica novamente às ",
-    ["releaseAt"],
-    "."
-  ],
-  "dc0cbea839bf5a6f": [
-    "Aguardando a redefinição do limite de ",
-    ["pinned"],
-    " às ",
-    ["resetAt"],
-    ", conforme a configuração da conversa."
-  ],
-  "20dd216c9e7ab1e4": [
-    "O roteador está retendo as solicitações de ",
-    ["pinned"],
-    ". A janela de uso é redefinida às ",
-    ["resetAt"],
-    "."
-  ],
   "18592a2768d554d4": "Trocar de conta…",
-  "93fc035f544bb76b": "Permitir conta alternativa",
   "1fcb4b73dea387fc": "Pausar até o limite ser redefinido",
   "cbc8c349c33c0b8b": "Mais",
-  "df95429209d1eb6c": [
-    "Em espera para manter o cache do Claude ativo. ",
-    ["account"],
-    " está acima do ritmo de uso até ",
-    ["resetAt"],
-    ". A próxima solicitação é executada às ",
-    ["releaseAt"],
-    "."
-  ],
-  "672013fd7a32ffa9": [
-    "Em espera para manter o cache do Claude ativo. ",
-    ["limit"],
-    " é redefinido às ",
-    ["resetAt"],
-    ". A próxima solicitação é executada às ",
-    ["releaseAt"],
-    "."
-  ],
   "17d92bc7d0d96b75": "Trocar de conta",
   "d9216e3f05fa16fa": "Escolher conta…",
   "972334b269bdd611": "Compactar",
-  "e51ab068fe2b2a7d": "Permite temporariamente que o roteador use outra conta. Trocar de conta grava o contexto em um novo cache.",
   "9924e020d214bb77": "Ao trocar, o contexto é gravado uma vez no cache da outra conta (gravação a frio). Se a conversa estiver vinculada à conta, o raciocínio anterior também é descartado.",
   "80331c531a6cc8b4": ["Limite de 5 horas: ", ["left"], "% restante"],
   "c77c8bff33df72d5": ["Limite semanal: ", ["left"], "% restante"],
@@ -13143,5 +13059,103 @@
     ": ",
     ["from"],
     " esgotou o limite."
-  ]
+  ],
+  "8057be95cfd9b2fb": "Espera por uso suspensa",
+  "f92d1aad3bb5c0dc": ["As solicitações podem ser executadas até ", ["time"], "."],
+  "fbddf815c2b0f034": "Em espera devido à reserva de uso do roteador",
+  "6bdca01a1bf01886": [
+    "O roteador protege a reserva de uso de ",
+    ["account"],
+    " e verifica novamente ",
+    ["releaseAt"],
+    "."
+  ],
+  "f7fadde3de8be2bc": [
+    "O roteador está protegendo a reserva de uso de ",
+    ["account"],
+    ". A janela de uso é redefinida ",
+    ["resetAt"],
+    ". O roteador verifica novamente ",
+    ["releaseAt"],
+    "."
+  ],
+  "2f0cbd8b31133209": [["account"], " atingiu o limite para sessões curtas"],
+  "47983fef3ad08d2c": [
+    "O restante do limite de 5 horas, redefinido ",
+    ["resetAt"],
+    ", fica reservado para conversas longas. Verifica de novo ",
+    ["releaseAt"],
+    "."
+  ],
+  "9fceae3cedf23d63": ["Ritmo limitado em ", ["account"]],
+  "8acd70400ebc68d8": [
+    ["account"],
+    " está acima do ritmo de uso, então esta conversa espera até voltar ao ritmo ",
+    ["resetAt"],
+    ". Verifica de novo ",
+    ["releaseAt"],
+    "."
+  ],
+  "8fdb6b18b46a7c10": ["Aguardando ", ["account"]],
+  "a850e55cc5924f26": [
+    "O roteador não pode usar ",
+    ["account"],
+    " agora. Ele verifica novamente ",
+    ["releaseAt"],
+    "."
+  ],
+  "3fba92b59bb22a64": [
+    "Esta conversa aguarda ",
+    ["account"],
+    ", cujo limite é redefinido ",
+    ["resetAt"],
+    "."
+  ],
+  "6a77eb47d618cc62": [
+    "O roteador está retendo as solicitações de ",
+    ["account"],
+    ". A janela de uso é redefinida ",
+    ["resetAt"],
+    "."
+  ],
+  "274447b6f3e8d04c": ["Conta Claude ", ["account"]],
+  "2d0124971bafc5bc": "Em espera para manter o cache ativo",
+  "30ad1709f53cb5a6": [
+    ["account"],
+    " está acima do ritmo de uso até ",
+    ["resetAt"],
+    ". Próxima solicitação ",
+    ["releaseAt"],
+    "."
+  ],
+  "3e9c43b0e4d9c3c4": [
+    ["account"],
+    " está perto do limite semanal, que é redefinido ",
+    ["resetAt"],
+    ". Próxima solicitação ",
+    ["releaseAt"],
+    "."
+  ],
+  "8bb3cd4d2ccb1846": [
+    ["account"],
+    " está perto do limite de 5 horas, que é redefinido ",
+    ["resetAt"],
+    ". Próxima solicitação ",
+    ["releaseAt"],
+    "."
+  ],
+  "268dae0b09025f0b": ["amanhã às ", ["time"]],
+  "31e1de387cb2bfdf": "Não foi possível executar a automação",
+  "e4213495c52a2956": "Falha ao interromper o turno atual.",
+  "dd11f287accd6755": "Executar até a redefinição",
+  "53e7bcd4a4451bf2": "Permitir alternativa até a redefinição",
+  "6ee801afff4a592c": "Parar turno",
+  "8bb7b8fc3947d56e": "Permite que o roteador use outra conta até esta conta ser redefinida (por uma hora quando a redefinição é desconhecida); depois, o thread volta a esperar por ela. Trocar de conta grava o contexto em um novo cache.",
+  "35fa31ada764eea6": "A conta",
+  "8f331167ea7912b5": ["Com ritmo: ", ["account"], " está à frente do ritmo até ", ["time"]],
+  "0783e66e1ce7a7d2": "Não foi possível executar agora",
+  "54e5942273625e7c": "Parar o ritmo",
+  "d8334407df110576": "Falha ao atualizar o cadenciamento",
+  "2e0c7c606b343e53": "Usar apenas a cota do plano",
+  "c1bfafc98148de39": ["Desativado até ", ["time"], "; depois volta a esperar."]
 }

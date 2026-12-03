@@ -19,6 +19,7 @@ import {
   type ScopedThreadRef,
   type ThreadId,
   type ContextMenuSource,
+  pacedForMenu,
 } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { useEffect } from "react";
@@ -158,10 +159,11 @@ export function useThreadActionMenu(input: {
     if (!thread) return null;
     const now = new Date();
     const configLoaded = readEnvironmentServerConfigLoaded(threadRef.environmentId);
-    const providerDriver = appAtomRegistry
+    const threadProvider = appAtomRegistry
       .get(environmentPresentations.providersByEnvironmentAtom)
       .get(threadRef.environmentId)
-      ?.find((provider) => provider.instanceId === thread.providerInstanceId)?.driver;
+      ?.find((provider) => provider.instanceId === thread.providerInstanceId);
+    const providerDriver = threadProvider?.driver;
     const supports = {
       settlement: configLoaded,
       autoSettleOptOut: readEnvironmentSupportsAutoSettleOptOut(threadRef.environmentId),
@@ -187,7 +189,7 @@ export function useThreadActionMenu(input: {
         thread.autoSettleAlwaysAt === undefined ? undefined : thread.autoSettleAlwaysAt != null,
       compactBeforeCacheExpires: thread.compactBeforeCacheExpires,
       compactOnce: thread.compactOnce,
-      paced: thread.paced,
+      paced: pacedForMenu(thread.paced, threadProvider),
       reportTopLevel: reportFoldMenuState(thread, readThreadShells()),
       codexFunding: providerDriver === "codex" ? thread.source.codexFunding : undefined,
       codexQuotaWait: providerDriver === "codex" ? thread.source.codexQuotaWait : undefined,

@@ -25,6 +25,7 @@ import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
 import { KeepWarmStallCard } from "./KeepWarmStallCard";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import { ThreadHandoffCard } from "./ThreadHandoffCard";
+import { PacedWaitCard } from "./PacedWaitCard";
 import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
 import { useAppActive } from "../../lib/appState";
 import {
@@ -1814,6 +1815,11 @@ function ThreadDetailBody(
                       }
                     />
                     <KeepWarmStallCard
+                      thread={props.selectedThread}
+                      threadRef={props.selectedThreadDetailRef}
+                      environmentId={props.environmentId}
+                    />
+                    <PacedWaitCard
                       thread={props.selectedThread}
                       threadRef={props.selectedThreadDetailRef}
                       environmentId={props.environmentId}

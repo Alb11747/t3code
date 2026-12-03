@@ -83,7 +83,7 @@ saving thread metadata or rebuilding its database views.
 
 ### Snooze options
 
-Customize presets in **Settings → Threads → Snooze options** (durations like `3 hours` or times like `9:00 PM tomorrow`), or pick **Snooze → Custom…** for an exact date/time or duration. **Snooze → Indefinitely** keeps a thread snoozed until you wake it (it still wakes early on approvals, questions, errors, or new messages). Choose **Wake thread** to bring a thread back early.
+Customize presets in **Settings → Threads → Snooze options** (durations like `3 hours` or times like `9:00 PM tomorrow`), or pick **Snooze → Custom…** for an exact date/time or duration. **Snooze → Indefinitely** keeps a thread snoozed until you wake it (it still wakes early on approvals, questions, errors, or new messages). Choose **Wake now** to bring a thread back early.
 
 When the account the thread last used reports a 5-hour and a weekly limit, the
 **Snooze** menu offers **Until usage resets (5h)** and **Until usage resets (Weekly)**,
@@ -143,12 +143,13 @@ retry and the normal snooze choices.
 If your Claude traffic goes through a CLIProxyAPI usage limit source whose quota
 router holds requests for nearly exhausted accounts, a held turn shows **Stalled
 to keep cache warm**: the proxy sends one request about every hour so the
-conversation's prompt cache survives until the 5-hour limit resets. **Back to
-normal** sends the held request now and stops holding this conversation until
-the reset. **Compact** stops the turn, compacts, and continues, so the smaller
-conversation can move to an account with quota. **Snooze until reset** hides the
-thread while the stall continues. **Pause until reset** stops the turn as a
-usage limit, so the reset choices above apply.
+conversation's prompt cache survives until the 5-hour limit resets. **Run now**
+sends the held request now, for 30 minutes or until the reset (older quota
+routers offer **Run until reset**). **Compact** stops the turn, compacts, and
+continues, so the smaller conversation can move to an account with quota.
+**Snooze until reset** hides the thread while the stall continues. **Pause until
+reset** stops the turn as a usage limit and continues it at the reset, even when
+**Resume after usage limits** is off.
 
 ### Agents and thread details
 

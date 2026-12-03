@@ -140,10 +140,9 @@ export const OrchestratorMcpThreadAccountHold = Schema.Struct({
 });
 
 /**
- * Keep-warm: `release` stops holding until the reset (`restore` undoes it), `switch` moves to
- * another account, `compact` compacts on the warm account and continues, `pause` ends the turn as
- * a usage limit. A router advertising usage hold overrides accepts `release` and `restore`
- * for every kind. On older routers `stop_waiting` enables fallback for a waiting pin.
+ * `release` lifts a hold (`restore` undoes it); `pause` ends the turn and resumes it at the reset.
+ * `allow_fallback` lets a waiting pin use another account until the reset. Clients send its older
+ * name `stop_waiting`, which older servers accept.
  */
 export const ClaudeKeepWarmAction = Schema.Literals([
   "release",
@@ -152,6 +151,7 @@ export const ClaudeKeepWarmAction = Schema.Literals([
   "compact",
   "pause",
   "stop_waiting",
+  "allow_fallback",
 ]);
 export type ClaudeKeepWarmAction = typeof ClaudeKeepWarmAction.Type;
 

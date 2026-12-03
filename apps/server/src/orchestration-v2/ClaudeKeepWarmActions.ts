@@ -46,7 +46,16 @@ export const make = Effect.gen(function* () {
   const keepWarm = yield* ClaudeKeepWarm.ClaudeKeepWarm;
   const threadAccounts = yield* ThreadAccountService.ThreadAccounts;
 
-  const run = Effect.fn("ClaudeKeepWarmActions.run")(function* (input: ClaudeKeepWarmActionInput) {
+  const run = Effect.fn("ClaudeKeepWarmActions.run")(function* (
+    requested: ClaudeKeepWarmActionInput,
+  ) {
+    // `allow_fallback` is the agent-facing name; clients still send `stop_waiting`.
+    const input: ClaudeKeepWarmActionInput & {
+      readonly action: Exclude<ClaudeKeepWarmActionInput["action"], "allow_fallback">;
+    } =
+      requested.action === "allow_fallback"
+        ? { ...requested, action: "stop_waiting" }
+        : { ...requested, action: requested.action };
     const { threadId } = input;
     const failWith = (cause: { readonly message: string }) =>
       new ClaudeKeepWarmActionError({ threadId, detail: cause.message });
@@ -58,9 +67,6 @@ export const make = Effect.gen(function* () {
       return yield* failWith({ message: "Use either forMinutes or untilReset on release." });
     }
     const stalled = yield* keepWarm.find(threadId);
-    if (stalled?.turn.hold.usageHoldOverride && input.action === "stop_waiting") {
-      return yield* failWith({ message: "Use release to override this usage hold." });
-    }
     if (
       stalled?.turn.hold.usageHoldOverride &&
       (input.action === "release" || input.action === "restore")
@@ -208,6 +214,13 @@ export const make = Effect.gen(function* () {
     switch (input.action) {
       case "release":
       case "stop_waiting": {
+        // Only a waiting pin can fall back; an override router lifts the other holds itself.
+        if (
+          turn.hold.usageHoldOverride &&
+          (turn.hold.protectedReserve || capped || !turn.hold.waitingForAccount)
+        ) {
+          return yield* refuse("Use release to override this usage hold.");
+        }
         if (turn.hold.protectedReserve) {
           return yield* refuse(
             `The router's usage reserve is holding ${heldAccount}. This router cannot run this held request now. Choose another account or pause until reset.`,
@@ -301,7 +314,7 @@ export const make = Effect.gen(function* () {
               ? "The router's usage reserve would hold a compaction too. Choose another account or pause until reset."
               : turn.hold.paced
                 ? `${heldAccount} is ahead of its usage pace, so a compaction would wait too. Switch accounts or pause until it is back on pace instead.`
-                : "This thread waits for its chosen account, which is out, so a compaction would wait too. Switch accounts or stop waiting instead.",
+                : "This thread waits for its chosen account, which is out, so a compaction would wait too. Switch accounts or allow fallback until reset instead.",
         );
     }
   });

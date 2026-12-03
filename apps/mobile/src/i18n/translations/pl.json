@@ -10821,7 +10821,6 @@
   "5711fad64864f5bd": "Bieżący adres URL przestaje działać natychmiast.",
   "0e518931a3263996": "Zmień",
   "5bc4fd28bc869955": "Nie udało się zmienić adresu URL",
-  "0e7073cce8b153c8": "Nie udało się uruchomić zadania",
   "a38658ac69f74ec8": "Nie udało się zaktualizować zadania",
   "6ae5ca29f022cd56": "Nie udało się usunąć zadania",
   "788414c42b1badd7": "Nie ma jeszcze zaplanowanych zadań.",
@@ -12564,7 +12563,6 @@
   "ceaaa8a697aee9fd": "Cel",
   "768276567a03861e": "Dokończ",
   "52bae2226f9ab016": "Usuń",
-  "b4ed06cfd051c3f4": "Obudź wątek",
   "d49a2e7210b8429e": "Zarchiwizuj",
   "d5b0e09ba936e07b": "Działające",
   "d6b473a058bd2034": [
@@ -13897,99 +13895,15 @@
   "5c0a1d2f85e457c0": "Natychmiastowe uruchomienie może wyczerpać limit użycia konta.",
   "d4b9a4fe29b918ac": ["Uruchom na ", ["minutes"], " min"],
   "35e1313561192d07": "Do resetu",
-  "a18c3ba723ec7d95": ["Limit tygodniowy konta ", ["account"]],
-  "0882d347917c5d46": "Limit tygodniowy",
-  "59887253fcb26966": ["Limit 5-godzinny konta ", ["account"]],
-  "bd92140060bdaee6": "Limit 5-godzinny",
-  "8a8857d6f68f9d91": [
-    "Tymczasowo zniesiono wstrzymanie. Żądania mogą być wykonywane do ",
-    ["time"],
-    "."
-  ],
   "94289077e97b413c": "Przywróć wstrzymanie",
   "8f7729ff072dd2fd": "wybrane konto",
-  "86d442c70c8ccf9b": [
-    "Router chroni rezerwę użycia konta ",
-    ["account"],
-    " i sprawdzi ją ponownie o ",
-    ["releaseAt"],
-    "."
-  ],
-  "e101d17c9b80bd5c": [
-    "Router chroni rezerwę użycia konta ",
-    ["account"],
-    ". Okres użycia resetuje się o ",
-    ["resetAt"],
-    ". Router sprawdzi ponownie o ",
-    ["releaseAt"],
-    "."
-  ],
-  "6606833fa87d4a44": [
-    "Konto ",
-    ["account"],
-    " osiągnęło limit krótkich sesji. Pozostała część limitu 5-godzinnego, który resetuje się o ",
-    ["resetAt"],
-    ", jest zarezerwowana na długie wątki. Ponowne sprawdzenie nastąpi o ",
-    ["releaseAt"],
-    "."
-  ],
   "f6bf19f64237f40f": "To konto",
-  "29dc1d62e24f7963": [
-    "Konto ",
-    ["account"],
-    " wyprzedza swoje tempo użycia, więc ten wątek czeka, aż wróci do tempa o ",
-    ["resetAt"],
-    ". Ponowne sprawdzenie nastąpi o ",
-    ["releaseAt"],
-    "."
-  ],
-  "762da708d1607cb8": [
-    "Router nie może teraz użyć konta ",
-    ["pinned"],
-    ". Sprawdzi ponownie o ",
-    ["releaseAt"],
-    "."
-  ],
-  "dc0cbea839bf5a6f": [
-    "Oczekiwanie na reset limitu konta ",
-    ["pinned"],
-    " o ",
-    ["resetAt"],
-    ", zgodnie z ustawieniem wątku."
-  ],
-  "20dd216c9e7ab1e4": [
-    "Router wstrzymuje żądania konta ",
-    ["pinned"],
-    ". Okres użycia resetuje się o ",
-    ["resetAt"],
-    "."
-  ],
   "18592a2768d554d4": "Zmień konto…",
-  "93fc035f544bb76b": "Zezwól na konto zastępcze",
   "1fcb4b73dea387fc": "Wstrzymaj do resetu limitu",
   "cbc8c349c33c0b8b": "Więcej",
-  "df95429209d1eb6c": [
-    "Wstrzymano żądania, aby utrzymać aktywną pamięć podręczną Claude’a. Konto ",
-    ["account"],
-    " wyprzedza swoje tempo użycia do ",
-    ["resetAt"],
-    ". Następne żądanie zostanie wysłane o ",
-    ["releaseAt"],
-    "."
-  ],
-  "672013fd7a32ffa9": [
-    "Wstrzymano żądania, aby utrzymać aktywną pamięć podręczną Claude’a. Reset nastąpi o ",
-    ["resetAt"],
-    " (",
-    ["limit"],
-    "). Następne żądanie zostanie wysłane o ",
-    ["releaseAt"],
-    "."
-  ],
   "17d92bc7d0d96b75": "Zmień konto",
   "d9216e3f05fa16fa": "Wybierz konto…",
   "972334b269bdd611": "Kompaktuj",
-  "e51ab068fe2b2a7d": "Tymczasowo zezwala routerowi na użycie innego konta. Zmiana konta zapisuje kontekst w nowej pamięci podręcznej.",
   "9924e020d214bb77": "Zmiana konta zapisze kontekst w pustej pamięci podręcznej drugiego konta. Jeśli rozmowa jest przypisana do konta, utraci też wcześniejsze rozumowanie.",
   "80331c531a6cc8b4": ["Limit 5-godzinny: pozostało ", ["left"], "%"],
   "c77c8bff33df72d5": ["Limit tygodniowy: pozostało ", ["left"], "%"],
@@ -14190,5 +14104,107 @@
     ": ",
     ["from"],
     " wyczerpało limit."
-  ]
+  ],
+  "8057be95cfd9b2fb": "Tymczasowo zniesiono wstrzymanie",
+  "f92d1aad3bb5c0dc": ["Żądania mogą być wykonywane do ", ["time"], "."],
+  "fbddf815c2b0f034": "Wstrzymano ze względu na rezerwę użycia routera",
+  "6bdca01a1bf01886": [
+    "Router chroni rezerwę użycia konta ",
+    ["account"],
+    " i sprawdzi ją ponownie ",
+    ["releaseAt"],
+    "."
+  ],
+  "f7fadde3de8be2bc": [
+    "Router chroni rezerwę użycia konta ",
+    ["account"],
+    ". Okres użycia resetuje się ",
+    ["resetAt"],
+    ". Router sprawdzi ponownie ",
+    ["releaseAt"],
+    "."
+  ],
+  "2f0cbd8b31133209": ["Konto ", ["account"], " osiągnęło limit krótkich sesji"],
+  "47983fef3ad08d2c": [
+    "Pozostała część limitu 5-godzinnego, który odnowi się ",
+    ["resetAt"],
+    ", jest zarezerwowana dla długotrwałych wątków. Ponowne sprawdzenie ",
+    ["releaseAt"],
+    "."
+  ],
+  "9fceae3cedf23d63": ["Tempo ograniczone na koncie ", ["account"]],
+  "8acd70400ebc68d8": [
+    "Konto ",
+    ["account"],
+    " wyprzedza swoje tempo użycia, więc ten wątek czeka, aż wróci do tempa ",
+    ["resetAt"],
+    ". Ponowne sprawdzenie ",
+    ["releaseAt"],
+    "."
+  ],
+  "8fdb6b18b46a7c10": ["Oczekiwanie na konto ", ["account"]],
+  "a850e55cc5924f26": [
+    "Router nie może teraz użyć konta ",
+    ["account"],
+    ". Sprawdzi ponownie ",
+    ["releaseAt"],
+    "."
+  ],
+  "3fba92b59bb22a64": [
+    "Ten wątek czeka na konto ",
+    ["account"],
+    ". Limit odnowi się ",
+    ["resetAt"],
+    "."
+  ],
+  "6a77eb47d618cc62": [
+    "Router wstrzymuje żądania konta ",
+    ["account"],
+    ". Okres użycia resetuje się ",
+    ["resetAt"],
+    "."
+  ],
+  "274447b6f3e8d04c": ["Konto Claude ", ["account"]],
+  "2d0124971bafc5bc": "Wstrzymano, aby zachować pamięć podręczną",
+  "30ad1709f53cb5a6": [
+    "Konto ",
+    ["account"],
+    " wyprzedza swoje tempo użycia do ",
+    ["resetAt"],
+    ". Następne żądanie ",
+    ["releaseAt"],
+    "."
+  ],
+  "3e9c43b0e4d9c3c4": [
+    "Konto ",
+    ["account"],
+    " jest bliskie wyczerpania limitu tygodniowego, który odnowi się ",
+    ["resetAt"],
+    ". Następne żądanie ",
+    ["releaseAt"],
+    "."
+  ],
+  "8bb3cd4d2ccb1846": [
+    "Konto ",
+    ["account"],
+    " jest bliskie wyczerpania limitu 5-godzinnego, który odnowi się ",
+    ["resetAt"],
+    ". Następne żądanie ",
+    ["releaseAt"],
+    "."
+  ],
+  "268dae0b09025f0b": ["jutro o ", ["time"]],
+  "31e1de387cb2bfdf": "Nie udało się uruchomić automatyzacji",
+  "e4213495c52a2956": "Nie udało się przerwać bieżącej tury.",
+  "dd11f287accd6755": "Uruchom do resetu",
+  "53e7bcd4a4451bf2": "Zezwól na zapasowe konto do resetu",
+  "6ee801afff4a592c": "Zatrzymaj turę",
+  "8bb7b8fc3947d56e": "Pozwala routerowi używać innego konta do resetu tego konta (przez godzinę, gdy czas resetu jest nieznany), po czym wątek znów na nie czeka. Zmiana konta zapisuje kontekst w nowej pamięci podręcznej.",
+  "35fa31ada764eea6": "Konto",
+  "8f331167ea7912b5": ["Tempo: ", ["account"], " wyprzedza tempo do ", ["time"]],
+  "0783e66e1ce7a7d2": "Nie udało się uruchomić teraz",
+  "54e5942273625e7c": "Wyłącz tempo",
+  "d8334407df110576": "Nie udało się zmienić ustawień automatycznego tempa",
+  "2e0c7c606b343e53": "Używaj tylko limitu z abonamentu",
+  "c1bfafc98148de39": ["Wyłączone do ", ["time"], ", potem znów czeka."]
 }

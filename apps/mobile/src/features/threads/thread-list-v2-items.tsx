@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { environmentPresentations } from "../../state/presentation";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
 import {
@@ -33,8 +34,11 @@ import {
 } from "@t3tools/client-runtime/state/models";
 import {
   pacedChoiceOf,
+  pacedForMenu,
   pacedFromChoice,
+  providerSupportsPacing,
   type EnvironmentId,
+  type ServerProvider,
   type EnvironmentMachineKind,
   type OrchestratorMcpPacedChoice,
 } from "@t3tools/contracts";
@@ -346,7 +350,7 @@ const SLIM_MENU_ACTIONS: UnresolvedMenuAction[] = [
 ];
 
 const SNOOZED_MENU_ACTIONS: UnresolvedMenuAction[] = [
-  { id: "unsnooze", title: msg("Wake thread"), image: "clock" },
+  { id: "unsnooze", title: msg("Wake now"), image: "clock" },
   {
     id: "delete",
     title: msg({ context: "verb, thread action" })`Delete`,
@@ -1231,6 +1235,28 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         : [],
     [gt, props.pinningSupported, thread.pinnedAt],
   );
+  // Fork: offered only where they act, like web's thread menu.
+  // Primitives only: provider statuses are rebuilt on every usage push.
+  const threadProviderIn = (map: ReadonlyMap<EnvironmentId, ReadonlyArray<ServerProvider>>) =>
+    map
+      .get(thread.environmentId)
+      ?.find((provider) => provider.instanceId === thread.modelSelection.instanceId);
+  const providerDriver = useAtomValue(
+    environmentPresentations.providersByEnvironmentAtom,
+    (map) => threadProviderIn(map)?.driver,
+  );
+  const pacingSupported = useAtomValue(
+    environmentPresentations.providersByEnvironmentAtom,
+    (map) => {
+      const provider = threadProviderIn(map);
+      return provider !== undefined && providerSupportsPacing(provider);
+    },
+  );
+  const paced = pacedForMenu(thread.paced, pacingSupported);
+  const planUsageOnly =
+    providerDriver === "codex" || providerDriver === "claudeAgent"
+      ? thread.planUsageOnly
+      : undefined;
   const autoSettleMenuItems = useMemo<MenuAction[]>(
     () => [
       ...(props.autoSettleOptOutSupported
@@ -1310,8 +1336,17 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               ],
             } satisfies MenuAction,
           ]),
+      ...(planUsageOnly === undefined
+        ? []
+        : [
+            {
+              id: "plan-usage-only",
+              title: gt`Plan usage only`,
+              state: planUsageOnly ? "on" : "off",
+            } satisfies MenuAction,
+          ]),
       // Servers without pacing omit the field.
-      ...(thread.paced === undefined
+      ...(paced === undefined
         ? []
         : [
             {
@@ -1328,7 +1363,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               ).map(([choice, title]) => ({
                 id: `paced:${choice}`,
                 title,
-                state: pacedChoiceOf(thread.paced) === choice ? "on" : "off",
+                state: pacedChoiceOf(paced) === choice ? "on" : "off",
               })),
             } satisfies MenuAction,
           ]),
@@ -1340,7 +1375,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       thread.autoSettleAlwaysAt,
       thread.compactBeforeCacheExpires,
       thread.compactOnce,
-      thread.paced,
+      paced,
+      planUsageOnly,
     ],
   );
   const canTurnIntoProject = canTurnThreadIntoProject(thread);
@@ -1544,6 +1580,12 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                   : nativeEvent.event === "compact-before-expiry:on",
           },
         });
+      if (nativeEvent.event === "plan-usage-only") {
+        void updateMetadata({
+          environmentId: thread.environmentId,
+          input: { threadId: thread.id, planUsageOnly: !thread.planUsageOnly },
+        });
+      }
       if (nativeEvent.event.startsWith("paced:")) {
         const choice = nativeEvent.event.slice("paced:".length) as OrchestratorMcpPacedChoice;
         void updateMetadata({

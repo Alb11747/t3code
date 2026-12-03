@@ -25,7 +25,8 @@ import * as Dialog from "../../components/ui/Dialog";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/cn";
-import { useDeadlinePassed } from "../../lib/clock";
+import { useDeadlinePassed, useNowMinuteMs } from "../../lib/clock";
+import { formatUpcomingTime } from "../../lib/upcomingTime";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { noteThreadAccountChange } from "../../state/thread-account-send-guard";
@@ -111,7 +112,9 @@ export function ThreadAccountSection(props: {
   const [error, setError] = useState<string | null>(null);
   const state = query.data;
   // Stopping the wait on a held thread lasts until the hold's reset.
-  const stallResumed = useDeadlinePassed(threadAccountChoiceResumesAt(props.choice));
+  const resumesAt = threadAccountChoiceResumesAt(props.choice);
+  const stallResumed = useDeadlinePassed(resumesAt);
+  const now = useNowMinuteMs();
   if (!state || state.accounts.length < 2) return null;
 
   const byAlias = (alias: string | null | undefined) =>
@@ -266,7 +269,9 @@ export function ThreadAccountSection(props: {
               <Text className="text-xs text-foreground-muted">
                 {waits
                   ? gt`On: waits for the account to reset.`
-                  : gt`Off: falls back to another account.`}
+                  : resumesAt !== null
+                    ? gt`Off until ${{ time: formatUpcomingTime(new Date(resumesAt).toISOString(), now, messages) }}, then waits again.`
+                    : gt`Off: falls back to another account.`}
               </Text>
             </View>
             <ThemedSwitch

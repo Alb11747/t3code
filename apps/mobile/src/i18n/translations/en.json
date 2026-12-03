@@ -9679,7 +9679,6 @@
   "5711fad64864f5bd": "The current URL stops working immediately.",
   "0e518931a3263996": "Rotate",
   "5bc4fd28bc869955": "Could not rotate URL",
-  "0e7073cce8b153c8": "Could not run task",
   "a38658ac69f74ec8": "Could not update task",
   "6ae5ca29f022cd56": "Could not delete task",
   "788414c42b1badd7": "No scheduled tasks yet.",
@@ -11349,7 +11348,6 @@
   "ceaaa8a697aee9fd": "Goal",
   "768276567a03861e": "Settle",
   "52bae2226f9ab016": "Delete",
-  "b4ed06cfd051c3f4": "Wake thread",
   "d49a2e7210b8429e": "Archive",
   "d5b0e09ba936e07b": "Working",
   "d6b473a058bd2034": [
@@ -12652,93 +12650,15 @@
   "5c0a1d2f85e457c0": "Running now can hit the account’s usage limit.",
   "d4b9a4fe29b918ac": ["Run for ", ["minutes"], " minutes"],
   "35e1313561192d07": "Until reset",
-  "a18c3ba723ec7d95": ["The weekly limit of ", ["account"]],
-  "0882d347917c5d46": "The weekly limit",
-  "59887253fcb26966": ["The 5-hour limit of ", ["account"]],
-  "bd92140060bdaee6": "The 5-hour limit",
-  "8a8857d6f68f9d91": ["Usage hold overridden. Requests may run until ", ["time"], "."],
   "94289077e97b413c": "Restore hold",
   "8f7729ff072dd2fd": "the chosen account",
-  "86d442c70c8ccf9b": [
-    "The router protects the usage reserve on ",
-    ["account"],
-    " and checks again at ",
-    ["releaseAt"],
-    "."
-  ],
-  "e101d17c9b80bd5c": [
-    "The router is protecting the usage reserve on ",
-    ["account"],
-    ". The usage window resets at ",
-    ["resetAt"],
-    ". The router checks again at ",
-    ["releaseAt"],
-    "."
-  ],
-  "6606833fa87d4a44": [
-    ["account"],
-    " reached its short-session cap. The rest of its 5-hour limit, which resets at ",
-    ["resetAt"],
-    ", is kept for long-running threads. It checks again at ",
-    ["releaseAt"],
-    "."
-  ],
   "f6bf19f64237f40f": "This account",
-  "29dc1d62e24f7963": [
-    ["account"],
-    " is ahead of its usage pace, so this thread waits until it is back on pace at ",
-    ["resetAt"],
-    ". It checks again at ",
-    ["releaseAt"],
-    "."
-  ],
-  "762da708d1607cb8": [
-    "The router cannot use ",
-    ["pinned"],
-    " right now. It checks again at ",
-    ["releaseAt"],
-    "."
-  ],
-  "dc0cbea839bf5a6f": [
-    "Waiting for ",
-    ["pinned"],
-    " to reset at ",
-    ["resetAt"],
-    " (this thread is set to wait for it)."
-  ],
-  "20dd216c9e7ab1e4": [
-    "The router is holding requests on ",
-    ["pinned"],
-    ". The usage window resets at ",
-    ["resetAt"],
-    "."
-  ],
   "18592a2768d554d4": "Switch account…",
-  "93fc035f544bb76b": "Allow fallback",
   "1fcb4b73dea387fc": "Pause until reset",
   "cbc8c349c33c0b8b": "More",
-  "df95429209d1eb6c": [
-    "Stalled to keep Claude's cache warm. ",
-    ["account"],
-    " is ahead of its usage pace until ",
-    ["resetAt"],
-    ". The next request runs at ",
-    ["releaseAt"],
-    "."
-  ],
-  "672013fd7a32ffa9": [
-    "Stalled to keep Claude's cache warm. ",
-    ["limit"],
-    " resets at ",
-    ["resetAt"],
-    ". The next request runs at ",
-    ["releaseAt"],
-    "."
-  ],
   "17d92bc7d0d96b75": "Switch account",
   "d9216e3f05fa16fa": "Choose account…",
   "972334b269bdd611": "Compact",
-  "e51ab068fe2b2a7d": "Temporarily lets the router use another account. Switching accounts writes the context to a new cache.",
   "9924e020d214bb77": "Switching writes the context to the other account's cache once (cold cache write). A conversation bound to its account also drops its earlier thinking.",
   "80331c531a6cc8b4": ["5-hour limit: ", ["left"], "% left"],
   "c77c8bff33df72d5": ["Weekly limit: ", ["left"], "% left"],
@@ -12929,5 +12849,103 @@
     ": ",
     ["from"],
     " ran out of usage."
-  ]
+  ],
+  "8057be95cfd9b2fb": "Usage hold overridden",
+  "f92d1aad3bb5c0dc": ["Requests may run until ", ["time"], "."],
+  "fbddf815c2b0f034": "Held by the router’s usage reserve",
+  "6bdca01a1bf01886": [
+    "The router protects the usage reserve on ",
+    ["account"],
+    " and checks again ",
+    ["releaseAt"],
+    "."
+  ],
+  "f7fadde3de8be2bc": [
+    "The router is protecting the usage reserve on ",
+    ["account"],
+    ". The usage window resets ",
+    ["resetAt"],
+    ". The router checks again ",
+    ["releaseAt"],
+    "."
+  ],
+  "2f0cbd8b31133209": [["account"], " reached its short-session cap"],
+  "47983fef3ad08d2c": [
+    "The rest of its 5-hour limit, which resets ",
+    ["resetAt"],
+    ", is kept for long-running threads. It checks again ",
+    ["releaseAt"],
+    "."
+  ],
+  "9fceae3cedf23d63": ["Paced on ", ["account"]],
+  "8acd70400ebc68d8": [
+    ["account"],
+    " is ahead of its usage pace, so this thread waits until it is back on pace ",
+    ["resetAt"],
+    ". It checks again ",
+    ["releaseAt"],
+    "."
+  ],
+  "8fdb6b18b46a7c10": ["Waiting for ", ["account"]],
+  "a850e55cc5924f26": [
+    "The router cannot use ",
+    ["account"],
+    " right now. It checks again ",
+    ["releaseAt"],
+    "."
+  ],
+  "3fba92b59bb22a64": [
+    "This thread is set to wait for ",
+    ["account"],
+    ", which resets ",
+    ["resetAt"],
+    "."
+  ],
+  "6a77eb47d618cc62": [
+    "The router is holding requests on ",
+    ["account"],
+    ". The usage window resets ",
+    ["resetAt"],
+    "."
+  ],
+  "274447b6f3e8d04c": ["Claude account ", ["account"]],
+  "2d0124971bafc5bc": "Stalled to keep cache warm",
+  "30ad1709f53cb5a6": [
+    ["account"],
+    " is ahead of its usage pace until ",
+    ["resetAt"],
+    ". Next request ",
+    ["releaseAt"],
+    "."
+  ],
+  "3e9c43b0e4d9c3c4": [
+    ["account"],
+    " is nearly out of its weekly limit, which resets ",
+    ["resetAt"],
+    ". Next request ",
+    ["releaseAt"],
+    "."
+  ],
+  "8bb3cd4d2ccb1846": [
+    ["account"],
+    " is nearly out of its 5-hour limit, which resets ",
+    ["resetAt"],
+    ". Next request ",
+    ["releaseAt"],
+    "."
+  ],
+  "268dae0b09025f0b": ["tomorrow at ", ["time"]],
+  "31e1de387cb2bfdf": "Could not run automation",
+  "e4213495c52a2956": "Failed to interrupt the current turn.",
+  "dd11f287accd6755": "Run until reset",
+  "53e7bcd4a4451bf2": "Allow fallback until reset",
+  "6ee801afff4a592c": "Stop turn",
+  "8bb7b8fc3947d56e": "Lets the router use another account until this account resets (for an hour when the reset is unknown), then the thread waits for it again. Switching accounts writes the context to a new cache.",
+  "35fa31ada764eea6": "The account",
+  "8f331167ea7912b5": ["Paced: ", ["account"], " is ahead of pace until ", ["time"]],
+  "0783e66e1ce7a7d2": "Could not run now",
+  "54e5942273625e7c": "Stop pacing",
+  "d8334407df110576": "Failed to update pacing",
+  "2e0c7c606b343e53": "Plan usage only",
+  "c1bfafc98148de39": ["Off until ", ["time"], ", then waits again."]
 }

@@ -9803,6 +9803,33 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       });
       yield* applyRun("failed");
       yield* assertSummary("Plan limit reached.", "usage_limit");
+      // Fork: "Pause until reset" resumes its own run even with auto-resume off.
+      const manualOnly = { now, autoResume: false, snooze: false };
+      assert.isUndefined(
+        (yield* store.getLimitRecoveryCandidates(manualOnly)).find((row) => row.id === threadId),
+      );
+      const pausedItem = {
+        ...limitItem,
+        failure: { ...limitItem.failure, code: "keep_warm_paused" },
+      };
+      yield* store.apply({
+        id: EventId.make("event:limit-shell:error:paused"),
+        type: "turn-item.updated",
+        threadId,
+        occurredAt: now,
+        payload: pausedItem,
+      });
+      assert.deepInclude(
+        (yield* store.getLimitRecoveryCandidates(manualOnly)).find((row) => row.id === threadId),
+        { pausedUntilReset: true },
+      );
+      yield* store.apply({
+        id: EventId.make("event:limit-shell:error:unpaused"),
+        type: "turn-item.updated",
+        threadId,
+        occurredAt: now,
+        payload: limitItem,
+      });
       assert.deepEqual(yield* store.getObservedQuotaResets([original.providerInstanceId], now), [
         {
           instanceId: original.providerInstanceId,

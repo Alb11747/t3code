@@ -8181,7 +8181,6 @@
   "2d8ddf92810b7fc5": "Pin thread",
   "f3d6329e49155a25": "Un-settle thread",
   "62430a10261a50af": "Settle thread",
-  "b4ed06cfd051c3f4": "Wake thread",
   "05c1a270adf3cba8": "Snooze",
   "8b6b79702f5776bd": "Rename thread",
   "3c857a9759c68dc6": "Regenerating…",
@@ -22106,8 +22105,6 @@
   "91fbc797703f3c06": "Restore hold",
   "886b1dd2bff4174a": "Running now can hit the account’s usage limit.",
   "0671f892f8e0b46b": "Switch account…",
-  "058720d22f4103dd": "Allow fallback",
-  "e51ab068fe2b2a7d": "Temporarily lets the router use another account. Switching accounts writes the context to a new cache.",
   "2f513713b744ca19": "Pause until reset",
   "f2f23e07cf6ed0fc": "Switch account",
   "b2afeab6b76bb6cd": "Moves this thread to another account. Its context is written to that account's cache once (cold cache write). A conversation bound to its account also drops its earlier thinking.",
@@ -22488,5 +22485,14 @@
     ": ",
     ["from"],
     " ran out of usage."
-  ]
+  ],
+  "662f326c081fd919": "Run until reset",
+  "0d341e20a039e8eb": "Allow fallback until reset",
+  "8bb7b8fc3947d56e": "Lets the router use another account until this account resets (for an hour when the reset is unknown), then the thread waits for it again. Switching accounts writes the context to a new cache.",
+  "ad79a6910e42e1cb": "Stop turn",
+  "35fa31ada764eea6": "The account",
+  "8f331167ea7912b5": ["Paced: ", ["account"], " is ahead of pace until ", ["time"]],
+  "fa4f582c8db941bf": "Starts the queued turn now. Later turns stay paced.",
+  "2cfa7869a94c89e1": "Stop pacing",
+  "c1bfafc98148de39": ["Off until ", ["time"], ", then waits again."]
 }

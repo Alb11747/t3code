@@ -61,6 +61,8 @@ export function limitRecoveryCommand(
     (recovery.resetUnknown ? null : recovery.resetAt) !== resetAt
   ) {
     if (nowMs - resetMs > MAX_OVERDUE_ARM_MS) return null;
+    // "Pause until reset" promises a resume, whatever the global setting.
+    autoResume ||= thread.pausedUntilReset === true;
     if (!autoResume && (resetAt === null || !snooze || resetMs <= nowMs)) return null;
     return {
       type: "thread.metadata.update",

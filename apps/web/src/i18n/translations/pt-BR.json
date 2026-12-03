@@ -8359,7 +8359,6 @@
   "2d8ddf92810b7fc5": "Fixar thread",
   "f3d6329e49155a25": "Reabrir thread",
   "62430a10261a50af": "Concluir thread",
-  "b4ed06cfd051c3f4": "Despertar thread",
   "05c1a270adf3cba8": "Adiar",
   "8b6b79702f5776bd": "Renomear thread",
   "3c857a9759c68dc6": "Gerando novamente…",
@@ -22413,8 +22412,6 @@
   "91fbc797703f3c06": "Restaurar a espera",
   "886b1dd2bff4174a": "Executar agora pode atingir o limite de uso da conta.",
   "0671f892f8e0b46b": "Trocar de conta…",
-  "058720d22f4103dd": "Permitir conta alternativa",
-  "e51ab068fe2b2a7d": "Permite temporariamente que o roteador use outra conta. Trocar de conta grava o contexto em um novo cache.",
   "2f513713b744ca19": "Pausar até a redefinição",
   "f2f23e07cf6ed0fc": "Trocar de conta",
   "b2afeab6b76bb6cd": "Move esta conversa para outra conta. O contexto é gravado uma vez no cache dessa conta (cache frio). Se a conversa estiver vinculada à conta, o raciocínio anterior também é descartado.",
@@ -22797,5 +22794,14 @@
     ": ",
     ["from"],
     " esgotou o limite."
-  ]
+  ],
+  "662f326c081fd919": "Executar até a redefinição",
+  "0d341e20a039e8eb": "Permitir alternativa até a redefinição",
+  "8bb7b8fc3947d56e": "Permite que o roteador use outra conta até esta conta ser redefinida (por uma hora quando a redefinição é desconhecida); depois, o thread volta a esperar por ela. Trocar de conta grava o contexto em um novo cache.",
+  "ad79a6910e42e1cb": "Parar turno",
+  "35fa31ada764eea6": "A conta",
+  "8f331167ea7912b5": ["Com ritmo: ", ["account"], " está à frente do ritmo até ", ["time"]],
+  "fa4f582c8db941bf": "Inicia agora o turno na fila. Os turnos seguintes continuam com ritmo.",
+  "2cfa7869a94c89e1": "Parar o ritmo",
+  "c1bfafc98148de39": ["Desativado até ", ["time"], "; depois volta a esperar."]
 }

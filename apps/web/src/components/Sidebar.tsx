@@ -2,7 +2,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { m } from "../i18n/messages";
 import { attachSidebarTree } from "../lib/sidebarTree";
-import { type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
+import { pacedForMenu, type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import {
   dropThreadContext,
@@ -2804,10 +2804,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           projectByKey.get(`${thread.environmentId}:${thread.projectId}`)?.workspaceRoot ??
           null;
         const configLoaded = serverConfigs.has(thread.environmentId);
-        const providerDriver = appAtomRegistry
+        const threadProvider = appAtomRegistry
           .get(environmentPresentations.providersByEnvironmentAtom)
           .get(thread.environmentId)
-          ?.find((provider) => provider.instanceId === thread.providerInstanceId)?.driver;
+          ?.find((provider) => provider.instanceId === thread.providerInstanceId);
+        const providerDriver = threadProvider?.driver;
         const supportsAutoSettleOptOut =
           serverConfigs.get(thread.environmentId)?.environment.capabilities
             .threadAutoSettleOptOut === true;
@@ -2861,7 +2862,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   : thread.autoSettleAlwaysAt != null,
               compactBeforeCacheExpires: thread.compactBeforeCacheExpires,
               compactOnce: thread.compactOnce,
-              paced: thread.paced,
+              paced: pacedForMenu(thread.paced, threadProvider),
               reportTopLevel: reportFoldMenuState(thread, readThreadShells()),
               codexFunding: providerDriver === "codex" ? thread.source.codexFunding : undefined,
               codexDefaultPlanOnly: serverConfigs.get(thread.environmentId)?.settings

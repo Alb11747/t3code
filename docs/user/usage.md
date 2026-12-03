@@ -71,15 +71,19 @@ needs a quota router newer than 0.24.0.
 While a Claude thread with **Wait when it runs out** is waiting for its account, it shows
 **Stalling** and a banner (on mobile, a card) naming the account and when it has quota again.
 **Switch account…** opens the picker; picking another account or **Automatic** sends the waiting
-request there at once. **Stop waiting** keeps the account but turns the wait off, so the request
-goes elsewhere now. **Snooze until reset** and **Pause until reset** wait out the reset instead.
+request there at once. When another account has quota, **Allow fallback until reset** keeps the
+account but turns the wait off for now, so the request goes elsewhere. The wait comes back on its
+own when the account resets (after an hour when the reset is unknown); until then the picker shows
+when it ends. The banner offers no **Run now** here, because it would send the request to the
+account that is out. **Snooze until reset** and **Pause until reset** wait out the reset instead,
+and a paused turn continues at the reset. If none of these apply, **Stop turn** ends the turn.
 This also appears when another tool set the wait, and the actions then change the thread's
-choice in T3 Code. With a quota router older than 0.27.0, switching or stopping the wait
+choice in T3 Code. With a quota router older than 0.27.0, switching or allowing fallback
 restarts the thread's current step.
 
 When a thread's account runs out of usage before the reply starts and another account can serve it, the quota router (0.62.0 or newer) moves the request there instead of failing it. Shortly after that turn ends, the thread shows a notice such as "Switched from work (Pro) to spare (Max 5x): work (Pro) ran out of usage.", naming accounts as the account chip does, and agents see the same notice when they read the thread. A thread you keep on a chosen account is never moved this way.
 
-A hub can also cap how much of an account's 5-hour limit shorter threads use, keeping the rest for long-running ones. A thread held by that short-session cap, chosen account or not, shows the same banner naming the cap. **Switch account…** moves it; there is no **Stop waiting**, because the cap holds any shorter thread on that account.
+A hub can also cap how much of an account's 5-hour limit shorter threads use, keeping the rest for long-running ones. A thread held by that short-session cap, chosen account or not, shows the same banner naming the cap. **Switch account…** moves it; there is no **Allow fallback until reset**, because the cap holds any shorter thread on that account.
 
 Switching an existing thread re-sends its context to the new account as a cold cache write.
 Some conversations stay bound to the account they started on; moving one asks first, because its

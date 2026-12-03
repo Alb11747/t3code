@@ -694,6 +694,13 @@ it.effect("runs keep-warm actions against the stalled turn", () => {
 
 it.effect.each([
   { action: "stop_waiting", set: { account: WARM, stall: false, stallResumesAt: hold.resetAt } },
+  { action: "allow_fallback", set: { account: WARM, stall: false, stallResumesAt: hold.resetAt } },
+  // An override would send the request to the spent pinned account, so fallback stays available.
+  {
+    action: "stop_waiting",
+    override: true,
+    set: { account: WARM, stall: false, stallResumesAt: hold.resetAt },
+  },
   // What older clients' Back to normal sends; it means the same for a pin hold.
   { action: "release", set: { account: WARM, stall: false, stallResumesAt: hold.resetAt } },
   {
@@ -761,8 +768,10 @@ it.effect.each([
 ] as const)("maps $action on a pin hold (short cap: $shortCap, paced: $paced)", (row) => {
   const { requests, layer } = fixture({
     status: 200,
+    ...("override" in row ? { usageOverride: true } : {}),
     body: {
-      plugin: { version: "0.58.0" },
+      ...("override" in row ? { usage_override: true } : {}),
+      plugin: { version: "override" in row ? "0.59.0" : "0.58.0" },
       pins: [
         {
           session: "root",

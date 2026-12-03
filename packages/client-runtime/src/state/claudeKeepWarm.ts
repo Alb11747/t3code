@@ -1,9 +1,20 @@
-import type {
-  ClaudeKeepWarmHold,
-  OrchestrationV2ThreadShell,
-  RunId,
-  ThreadId,
+import {
+  hasHoldAccountAlternative,
+  hasHoldAccountChoice,
+  type ClaudeKeepWarmHold,
+  type OrchestrationV2ThreadShell,
+  threadAccountChoiceFor,
+  type ModelSelection,
+  type OrchestrationV2Run,
+  type RunId,
+  type ThreadAccountChoice,
+  type ThreadAccountState,
+  type ThreadId,
 } from "@t3tools/contracts";
+import { mFallback, msg } from "gt-i18n";
+import type { M } from "gt-i18n";
+
+import { getUserQueuedThreadRuns } from "./threadWorkflows.ts";
 
 import type {
   EnvironmentThreadShell,
@@ -120,4 +131,223 @@ export function threadShowsKeepWarmStall(
     thread.keepWarmStalled === true ||
     (waiting && (thread.stalledSubagentThreadIds?.length ?? 0) > 0)
   );
+}
+
+/**
+ * How Run now lifts a hold: a router with usage hold overrides offers a timed override (and one
+ * until the reset when it is ahead); an older router releases the conversation until the reset.
+ */
+export type KeepWarmRunNow =
+  | { readonly kind: "override"; readonly untilReset: boolean }
+  | { readonly kind: "until_reset" };
+
+/** The actions a stall banner or card offers for a live (not released) hold. */
+export interface KeepWarmHoldActions {
+  readonly runNow: KeepWarmRunNow | null;
+  /** `picker` opens the account picker; `router` asks the router to move the conversation. */
+  readonly switchAccount: "picker" | "router" | null;
+  /** A warm stall's secondary "Choose account…", next to a router switch. */
+  readonly chooseAccount: boolean;
+  /** Stop waiting for the pinned account until its reset (the `stop_waiting` action). */
+  readonly allowFallback: boolean;
+  readonly pause: boolean;
+  readonly snooze: boolean;
+  readonly compact: boolean;
+  /** Offered only when nothing else would end the wait. */
+  readonly stopTurn: boolean;
+}
+
+/**
+ * Fork: one decision for web and mobile. `accounts` is the thread's account state, null when the
+ * provider has no hub with two or more accounts, undefined while it loads; `model` is the thread's.
+ */
+export function keepWarmHoldActions(input: {
+  readonly hold: ClaudeKeepWarmHold;
+  readonly accounts: ThreadAccountState | undefined;
+  readonly model: string | null;
+  readonly now: number;
+}): KeepWarmHoldActions {
+  const { hold, accounts, model, now } = input;
+  const resetAhead = hold.resetUnknown !== true && Date.parse(hold.resetAt) > now;
+  const pinLike =
+    hold.kind === "pin" || hold.protectedReserve === true || hold.reason === "short_cap";
+  const waitsForPin =
+    hold.kind === "pin" &&
+    hold.waitingForAccount === true &&
+    hold.reason === undefined &&
+    hold.protectedReserve !== true;
+  // An override sends a waiting pin to its own account even when spent, so an account that is
+  // out (not merely ahead of pace) gets fallback instead of a Run now that hits its limit.
+  const runNow: KeepWarmRunNow | null =
+    (waitsForPin && hold.paced !== true) || (hold.kind === "pin" && !hold.usageHoldOverride)
+      ? null
+      : hold.usageHoldOverride
+        ? { kind: "override", untilReset: resetAhead }
+        : resetAhead
+          ? { kind: "until_reset" }
+          : null;
+  const hasChoice = hasHoldAccountChoice(accounts ?? undefined, hold.account);
+  const hasAlternative =
+    model !== null && hasHoldAccountAlternative(accounts ?? undefined, hold.account, model, now);
+  const switchAccount = pinLike
+    ? hasChoice
+      ? "picker"
+      : null
+    : accounts?.owner
+      ? hasChoice
+        ? "picker"
+        : null
+      : (hold.account === undefined ? hasChoice : hasAlternative)
+        ? "router"
+        : null;
+  const allowFallback = waitsForPin && !accounts?.owner && hasAlternative;
+  const pause = !pinLike || hold.resetUnknown !== true;
+  return {
+    runNow,
+    switchAccount,
+    chooseAccount: !pinLike && switchAccount === "router" && hasChoice,
+    allowFallback,
+    pause,
+    snooze: hold.resetUnknown !== true,
+    compact: !pinLike,
+    // Until account state loads, a switch or fallback may still appear; don't flash Stop turn.
+    stopTurn:
+      accounts !== undefined &&
+      runNow === null &&
+      switchAccount === null &&
+      !allowFallback &&
+      !pause,
+  };
+}
+
+/**
+ * Fork: the account a paced Codex thread waits on, as the server reads it: the thread's chosen
+ * account, else the router's next pick. Null when neither is known.
+ */
+export function pacedWaitAccount(
+  thread: {
+    readonly accountChoice?: ThreadAccountChoice | null | undefined;
+    readonly modelSelection: ModelSelection;
+  },
+  accounts: ThreadAccountState | undefined,
+): string | null {
+  const alias =
+    threadAccountChoiceFor(thread.accountChoice, thread.modelSelection.instanceId)?.account ??
+    accounts?.next ??
+    null;
+  if (alias === null) return null;
+  const account = accounts?.accounts.find((entry) => entry.routerAlias === alias);
+  return account?.email ?? alias;
+}
+
+/**
+ * Fork: the queued run a paced thread's Run now starts despite the pacing: the first user message
+ * in queue order. The server refuses reports and notifications, so they are skipped.
+ */
+export function pacedWaitRunId(
+  projection: Parameters<typeof getUserQueuedThreadRuns>[0],
+): RunId | null {
+  let next: OrchestrationV2Run | null = null;
+  for (const run of getUserQueuedThreadRuns(projection)) {
+    if (
+      run.queueHeld === true ||
+      run.boundaryOffer !== undefined ||
+      !projection.messages.some((message) => message.id === run.userMessageId)
+    ) {
+      continue;
+    }
+    const position = run.queuePosition ?? run.ordinal;
+    const best = next === null ? null : (next.queuePosition ?? next.ordinal);
+    if (best === null || position < best || (position === best && run.ordinal < next!.ordinal)) {
+      next = run;
+    }
+  }
+  return next?.id ?? null;
+}
+
+/**
+ * Fork: a stall banner's or card's title and description, shared by web and mobile. `formatTime`
+ * renders an upcoming ISO time in the client's format.
+ */
+export function keepWarmHoldCopy(
+  hold: ClaudeKeepWarmHold,
+  formatTime: (iso: string) => string,
+  resolve: M = mFallback,
+): { readonly title: string; readonly description: string } {
+  const resetAt = formatTime(hold.resetAt);
+  const releaseAt = formatTime(hold.releaseAt);
+  if (hold.released) {
+    return {
+      title: resolve(msg("Usage hold overridden")),
+      description: resolve(
+        msg`Requests may run until ${{ time: formatTime(hold.overrideUntil ?? hold.resetAt) }}.`,
+      ),
+    };
+  }
+  if (hold.protectedReserve) {
+    const account = hold.account ?? resolve(msg("the chosen account"));
+    return {
+      title: resolve(msg("Held by the router’s usage reserve")),
+      description: hold.resetUnknown
+        ? resolve(
+            msg`The router protects the usage reserve on ${{ account }} and checks again ${{ releaseAt }}.`,
+          )
+        : resolve(
+            msg`The router is protecting the usage reserve on ${{ account }}. The usage window resets ${{ resetAt }}. The router checks again ${{ releaseAt }}.`,
+          ),
+    };
+  }
+  if (hold.reason === "short_cap") {
+    const account = hold.account ?? resolve(msg("This account"));
+    return {
+      title: resolve(msg`${{ account }} reached its short-session cap`),
+      description: resolve(
+        msg`The rest of its 5-hour limit, which resets ${{ resetAt }}, is kept for long-running threads. It checks again ${{ releaseAt }}.`,
+      ),
+    };
+  }
+  // The account has quota left; the router spreads it over the window, whatever the thread's pin.
+  if (hold.kind === "pin" && hold.paced) {
+    const account = hold.account ?? resolve(msg("This account"));
+    return {
+      title: resolve(msg`Paced on ${{ account }}`),
+      description: resolve(
+        msg`${{ account }} is ahead of its usage pace, so this thread waits until it is back on pace ${{ resetAt }}. It checks again ${{ releaseAt }}.`,
+      ),
+    };
+  }
+  if (hold.kind === "pin") {
+    const account = hold.account ?? resolve(msg("the chosen account"));
+    return {
+      title: resolve(msg`Waiting for ${{ account }}`),
+      description: hold.resetUnknown
+        ? resolve(
+            msg`The router cannot use ${{ account }} right now. It checks again ${{ releaseAt }}.`,
+          )
+        : hold.waitingForAccount
+          ? resolve(
+              msg`This thread is set to wait for ${{ account }}, which resets ${{ resetAt }}.`,
+            )
+          : resolve(
+              msg`The router is holding requests on ${{ account }}. The usage window resets ${{ resetAt }}.`,
+            ),
+    };
+  }
+  const account = hold.account
+    ? resolve(msg`Claude account ${{ account: hold.account }}`)
+    : "Claude";
+  return {
+    title: resolve(msg("Stalled to keep cache warm")),
+    description: hold.paced
+      ? resolve(
+          msg`${{ account }} is ahead of its usage pace until ${{ resetAt }}. Next request ${{ releaseAt }}.`,
+        )
+      : hold.window === "7d"
+        ? resolve(
+            msg`${{ account }} is nearly out of its weekly limit, which resets ${{ resetAt }}. Next request ${{ releaseAt }}.`,
+          )
+        : resolve(
+            msg`${{ account }} is nearly out of its 5-hour limit, which resets ${{ resetAt }}. Next request ${{ releaseAt }}.`,
+          ),
+  };
 }

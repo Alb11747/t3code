@@ -241,6 +241,8 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   readonly codex?: boolean;
   readonly allowCodexCredits?: boolean;
   readonly nativeSession?: string | undefined;
+  /** Fork: the user paused a held Claude turn until its reset, which resumes it then. */
+  readonly pausedUntilReset?: boolean | undefined;
 };
 
 /** Fork: a thread whose latest run failed because the provider could not be reached. */
@@ -5548,6 +5550,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 )
                 AND (
                   ${booleanInt(options.autoResume)}
+                  OR json_extract(item.payload_json, '$.failure.code') IS 'keep_warm_paused'
                   OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
                   OR json_extract(native.payload_json, '$.driver') IS 'codex'
                 )
@@ -5603,6 +5606,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   allowCodexCredits: row.allow_codex_credits === 1,
                 }),
             ...(row.native_session === null ? {} : { nativeSession: row.native_session }),
+            ...(item.type === "error" && item.failure?.code === "keep_warm_paused"
+              ? { pausedUntilReset: true }
+              : {}),
             limitRecovery: thread.limitRecovery ?? null,
             snoozedUntil: thread.snoozedUntil ?? null,
           });

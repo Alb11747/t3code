@@ -37,6 +37,7 @@ import {
   UsageLimitSourceError,
   type UsageLimitSourceId,
   type UsageLimitSourceSnapshot,
+  providerBehindHub,
   threadAccountChoiceFor,
   threadAccountChoiceStalls,
 } from "@t3tools/contracts";
@@ -212,9 +213,7 @@ const bareSession = (session: string) => session.replace(/^(claude|codex):/, "")
 // Claude marks a gateway as a custom endpoint; Codex marks native usage unsupported for custom
 // providers (not for direct API keys). Such a provider's own windows describe whichever hub
 // account served its last turn.
-export const behindHub = (provider: ServerProvider) =>
-  provider.auth.type === "customEndpoint" ||
-  (provider.usageLimits?.unavailable?.reason === "unsupported" && provider.auth.type !== "apiKey");
+export const behindHub = providerBehindHub;
 
 // Hub settings do not name the endpoint they serve, so only a single hub holding the provider's
 // accounts identifies where its requests go, as for "Snooze until usage resets".

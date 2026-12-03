@@ -9857,7 +9857,6 @@
   "5711fad64864f5bd": "La URL actual deja de funcionar de inmediato.",
   "0e518931a3263996": "Rotar",
   "5bc4fd28bc869955": "No se pudo rotar la URL",
-  "0e7073cce8b153c8": "No se pudo ejecutar la tarea",
   "a38658ac69f74ec8": "No se pudo actualizar la tarea",
   "6ae5ca29f022cd56": "No se pudo eliminar la tarea",
   "788414c42b1badd7": "Aún no hay tareas programadas.",
@@ -11544,7 +11543,6 @@
   "ceaaa8a697aee9fd": "Objetivo",
   "768276567a03861e": "Resolver",
   "52bae2226f9ab016": "Eliminar",
-  "b4ed06cfd051c3f4": "Reactivar hilo",
   "d49a2e7210b8429e": "Archivar",
   "d5b0e09ba936e07b": "En curso",
   "d6b473a058bd2034": [
@@ -12859,97 +12857,15 @@
   "5c0a1d2f85e457c0": "Al ejecutar ahora, se puede alcanzar el límite de uso de la cuenta.",
   "d4b9a4fe29b918ac": ["Ejecutar durante ", ["minutes"], " minutos"],
   "35e1313561192d07": "Hasta el restablecimiento",
-  "a18c3ba723ec7d95": ["El límite semanal de ", ["account"]],
-  "0882d347917c5d46": "El límite semanal",
-  "59887253fcb26966": ["El límite de 5 horas de ", ["account"]],
-  "bd92140060bdaee6": "El límite de 5 horas",
-  "8a8857d6f68f9d91": [
-    "Espera por uso anulada. Las solicitudes pueden ejecutarse hasta ",
-    ["time"],
-    "."
-  ],
   "94289077e97b413c": "Restablecer la espera",
   "8f7729ff072dd2fd": "la cuenta elegida",
-  "86d442c70c8ccf9b": [
-    "El enrutador protege la reserva de uso de ",
-    ["account"],
-    " y vuelve a comprobarla a las ",
-    ["releaseAt"],
-    "."
-  ],
-  "e101d17c9b80bd5c": [
-    "El enrutador protege la reserva de uso de ",
-    ["account"],
-    ". El período de uso se restablece a las ",
-    ["resetAt"],
-    ". El enrutador vuelve a comprobarlo a las ",
-    ["releaseAt"],
-    "."
-  ],
-  "6606833fa87d4a44": [
-    ["account"],
-    " alcanzó su límite para sesiones cortas. El resto de su límite de 5 horas, que se restablece a las ",
-    ["resetAt"],
-    ", se reserva para los hilos de larga duración. Vuelve a comprobarlo a las ",
-    ["releaseAt"],
-    "."
-  ],
   "f6bf19f64237f40f": "Esta cuenta",
-  "29dc1d62e24f7963": [
-    ["account"],
-    " va por delante de su ritmo de uso, así que este hilo espera hasta que vuelva a su ritmo a las ",
-    ["resetAt"],
-    ". Vuelve a comprobarlo a las ",
-    ["releaseAt"],
-    "."
-  ],
-  "762da708d1607cb8": [
-    "El enrutador no puede usar ",
-    ["pinned"],
-    " ahora. Vuelve a comprobarlo a las ",
-    ["releaseAt"],
-    "."
-  ],
-  "dc0cbea839bf5a6f": [
-    "El hilo espera a que se restablezca el límite de ",
-    ["pinned"],
-    " a las ",
-    ["resetAt"],
-    ", según su configuración."
-  ],
-  "20dd216c9e7ab1e4": [
-    "El enrutador retiene las solicitudes de ",
-    ["pinned"],
-    ". El período de uso se restablece a las ",
-    ["resetAt"],
-    "."
-  ],
   "18592a2768d554d4": "Cambiar de cuenta…",
-  "93fc035f544bb76b": "Permitir una cuenta alternativa",
   "1fcb4b73dea387fc": "Pausar hasta el restablecimiento",
   "cbc8c349c33c0b8b": "Más",
-  "df95429209d1eb6c": [
-    "En espera para mantener activa la caché de Claude. ",
-    ["account"],
-    " va por delante de su ritmo de uso hasta las ",
-    ["resetAt"],
-    ". La siguiente solicitud se ejecuta a las ",
-    ["releaseAt"],
-    "."
-  ],
-  "672013fd7a32ffa9": [
-    "En espera para mantener activa la caché de Claude. ",
-    ["limit"],
-    " se restablece a las ",
-    ["resetAt"],
-    ". La siguiente solicitud se ejecuta a las ",
-    ["releaseAt"],
-    "."
-  ],
   "17d92bc7d0d96b75": "Cambiar de cuenta",
   "d9216e3f05fa16fa": "Elegir cuenta…",
   "972334b269bdd611": "Compactar",
-  "e51ab068fe2b2a7d": "Permite al enrutador usar temporalmente otra cuenta. Cambiar de cuenta escribe el contexto en una nueva caché.",
   "9924e020d214bb77": "Al cambiar, se escribe el contexto una vez en la caché de la otra cuenta (escritura en frío). Si la conversación está vinculada a su cuenta, también se descarta el razonamiento anterior.",
   "80331c531a6cc8b4": ["Límite de 5 horas: queda el ", ["left"], " %"],
   "c77c8bff33df72d5": ["Límite semanal: queda el ", ["left"], " %"],
@@ -13136,5 +13052,113 @@
   "92cdc1af3848fec2": "Exigir permiso para gastar créditos en este hub",
   "cbb6d6ec6229a334": "Se aplica a todos los clientes que pasan por este hub.",
   "7cd7cc4a3705f09b": "Todas las cuentas de Codex",
-  "fb55df1adb7cc4c5": ["Cambiado de ", ["from"], " a ", ["to"], ": ", ["from"], " agotó su límite."]
+  "fb55df1adb7cc4c5": [
+    "Cambiado de ",
+    ["from"],
+    " a ",
+    ["to"],
+    ": ",
+    ["from"],
+    " agotó su límite."
+  ],
+  "8057be95cfd9b2fb": "Espera por uso anulada",
+  "f92d1aad3bb5c0dc": ["Las solicitudes pueden ejecutarse hasta ", ["time"], "."],
+  "fbddf815c2b0f034": "En espera por la reserva de uso del enrutador",
+  "6bdca01a1bf01886": [
+    "El enrutador protege la reserva de uso de ",
+    ["account"],
+    " y vuelve a comprobarla ",
+    ["releaseAt"],
+    "."
+  ],
+  "f7fadde3de8be2bc": [
+    "El enrutador protege la reserva de uso de ",
+    ["account"],
+    ". El período de uso se restablece ",
+    ["resetAt"],
+    ". El enrutador vuelve a comprobarlo ",
+    ["releaseAt"],
+    "."
+  ],
+  "2f0cbd8b31133209": [["account"], " alcanzó su límite para sesiones cortas"],
+  "47983fef3ad08d2c": [
+    "El resto de su límite de 5 horas, que se restablece ",
+    ["resetAt"],
+    ", se reserva para los hilos de larga duración. Vuelve a comprobarlo ",
+    ["releaseAt"],
+    "."
+  ],
+  "9fceae3cedf23d63": ["Ritmo limitado en ", ["account"]],
+  "8acd70400ebc68d8": [
+    ["account"],
+    " va por delante de su ritmo de uso, así que este hilo espera hasta que vuelva a su ritmo ",
+    ["resetAt"],
+    ". Vuelve a comprobarlo ",
+    ["releaseAt"],
+    "."
+  ],
+  "8fdb6b18b46a7c10": ["Esperando a ", ["account"]],
+  "a850e55cc5924f26": [
+    "El enrutador no puede usar ",
+    ["account"],
+    " ahora. Vuelve a comprobarlo ",
+    ["releaseAt"],
+    "."
+  ],
+  "3fba92b59bb22a64": [
+    "Este hilo está configurado para esperar a ",
+    ["account"],
+    ", cuyo límite se restablece ",
+    ["resetAt"],
+    "."
+  ],
+  "6a77eb47d618cc62": [
+    "El enrutador retiene las solicitudes de ",
+    ["account"],
+    ". El período de uso se restablece ",
+    ["resetAt"],
+    "."
+  ],
+  "274447b6f3e8d04c": ["Cuenta de Claude ", ["account"]],
+  "2d0124971bafc5bc": "En pausa para mantener activa la caché",
+  "30ad1709f53cb5a6": [
+    ["account"],
+    " va por delante de su ritmo de uso hasta ",
+    ["resetAt"],
+    ". Próxima solicitud ",
+    ["releaseAt"],
+    "."
+  ],
+  "3e9c43b0e4d9c3c4": [
+    "A ",
+    ["account"],
+    " le queda poco del límite semanal, que se restablece ",
+    ["resetAt"],
+    ". Próxima solicitud ",
+    ["releaseAt"],
+    "."
+  ],
+  "8bb3cd4d2ccb1846": [
+    "A ",
+    ["account"],
+    " le queda poco del límite de 5 horas, que se restablece ",
+    ["resetAt"],
+    ". Próxima solicitud ",
+    ["releaseAt"],
+    "."
+  ],
+  "268dae0b09025f0b": ["mañana a las ", ["time"]],
+  "31e1de387cb2bfdf": "No se pudo ejecutar la automatización",
+  "e4213495c52a2956": "No se pudo interrumpir el turno actual.",
+  "dd11f287accd6755": "Ejecutar hasta el reinicio",
+  "53e7bcd4a4451bf2": "Permitir alternativa hasta el reinicio",
+  "6ee801afff4a592c": "Detener turno",
+  "8bb7b8fc3947d56e": "Permite que el router use otra cuenta hasta que esta cuenta se reinicie (una hora si se desconoce el reinicio); después, el hilo vuelve a esperarla. Cambiar de cuenta escribe el contexto en una caché nueva.",
+  "35fa31ada764eea6": "La cuenta",
+  "8f331167ea7912b5": ["Con ritmo: ", ["account"], " va por delante del ritmo hasta ", ["time"]],
+  "0783e66e1ce7a7d2": "No se pudo ejecutar ahora",
+  "54e5942273625e7c": "Dejar de seguir el ritmo",
+  "d8334407df110576": "No se pudo actualizar la regulación",
+  "2e0c7c606b343e53": "Solo uso incluido en el plan",
+  "c1bfafc98148de39": ["Desactivado hasta ", ["time"], "; después vuelve a esperar."]
 }
