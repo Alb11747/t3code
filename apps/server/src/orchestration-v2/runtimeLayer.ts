@@ -256,6 +256,7 @@ const layerOrchestratorProvided = Orchestrator.layer.pipe(
     Layer.mergeAll(
       layerCheckpointServiceProvided,
       CommandPolicy.layer,
+      ServerEnvironment.layerIdentity,
       layerStores,
       layerEventSink,
       layerCommandReceiptStoreProvided,

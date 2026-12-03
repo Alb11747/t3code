@@ -115,6 +115,8 @@ import { outputRequestProblem } from "./runOutput.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import { formatThreadLink } from "@t3tools/shared/threadLinks";
+import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import {
   awaitedBackgroundWorkHolds,
   backgroundWorkHoldsCompletion,
@@ -1857,6 +1859,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const providerSessions = yield* ProviderSessionManagerV2;
   const providerSwitchService = yield* ProviderSwitchServiceV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const environment = yield* Effect.serviceOption(ServerEnvironmentIdentity);
   const runtimePolicy = yield* RuntimePolicyV2;
   const threadForkService = yield* ThreadForkServiceV2;
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
@@ -6891,6 +6894,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         thread.reportTo?.on !== updatedThread.reportTo?.on)
     ) {
       const reportTo = updatedThread.reportTo;
+      const link =
+        reportTo == null
+          ? null
+          : formatThreadLink({
+              threadId: reportTo.threadId,
+              environmentId:
+                reportTo.environmentId ??
+                (Option.isSome(environment) ? yield* environment.value.getEnvironmentId : null),
+            });
       yield* emit(
         events,
         command,
@@ -6914,7 +6926,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           message:
             reportTo == null
               ? "This thread no longer has a reporting thread."
-              : `This thread reports to ${reportTo.threadId} ${reportTo.on === "turn" ? "after each turn" : "when it settles"}.`,
+              : `This thread reports to ${link} ${reportTo.on === "turn" ? "after each turn" : "when it settles"}.`,
           startedAt: now,
           completedAt: now,
           updatedAt: now,

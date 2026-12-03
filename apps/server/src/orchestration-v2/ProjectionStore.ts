@@ -2079,6 +2079,7 @@ export function threadShellFromProjection(
       (message.creationSource === "mcp" ||
         kind === "reporting_thread" ||
         kind === "background_task" ||
+        (kind === "command" && message.notification?.outcome !== "updated") ||
         message.delegatedCompletion !== undefined)
       ? [DateTime.formatIso(run.requestedAt)]
       : [];
@@ -9380,17 +9381,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         threadIds,
         listedOnly = false,
         includeDeleted = false,
+        includeAgentInbox = true,
       }: ShellSnapshotOptions & {
         readonly listedOnly?: boolean;
         // A retained fork still shows the history of a deleted source run.
         readonly includeDeleted?: boolean;
+        readonly includeAgentInbox?: boolean;
       } = {},
     ) =>
       sql<ShellThreadRow>`
             SELECT
               t.thread_id,
               t.payload_json,
-              (
+              ${
+                includeAgentInbox
+                  ? sql`(
                 SELECT CASE WHEN COUNT(*) > 0 THEN json_object(
                   'count', COUNT(*), 'oldestAt', MIN(inbox_run.requested_at)
                 ) END
@@ -9404,10 +9409,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND json_extract(inbox_message.payload_json, '$.creationSource') IS NOT 'provider'
                   AND (
                     json_extract(inbox_message.payload_json, '$.creationSource') = 'mcp'
-                    OR json_extract(inbox_message.payload_json, '$.notification.source.kind') IN ('reporting_thread', 'background_task')
+                    OR json_extract(inbox_message.payload_json, '$.notification.source.kind') = 'reporting_thread'
+                    OR (
+                      json_extract(inbox_message.payload_json, '$.notification.source.kind') = 'background_task'
+                      AND json_extract(inbox_message.payload_json, '$.notification.source.work') IS NULL
+                    )
+                    OR (
+                      json_extract(inbox_message.payload_json, '$.notification.source.kind') IN ('background_command', 'command')
+                      AND json_extract(inbox_message.payload_json, '$.notification.outcome') IS NOT 'updated'
+                    )
                     OR json_extract(inbox_message.payload_json, '$.delegatedCompletion') IS NOT NULL
                   )
-              ) AS agent_inbox_json,
+              )`
+                  : sql`NULL`
+              } AS agent_inbox_json,
               t.fork_run_ids_json,
               CASE
                 WHEN json_extract(t.payload_json, '$.forkedFrom.type') = 'run'
@@ -10836,10 +10851,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const { threadRows, providerThreadRows, pendingTurnItemRows, sequenceRows } =
           yield* sql.withTransaction(
             Effect.gen(function* () {
-              const threadRows = yield* selectShellThreadRows(
-                threadId,
-                threadId === undefined ? { location: "active", listedOnly: true } : {},
-              );
+              const threadRows = yield* selectShellThreadRows(threadId, {
+                ...(threadId === undefined ? { location: "active", listedOnly: true } : {}),
+                includeAgentInbox: false,
+              });
               const ids = threadRows.map((row) => ThreadId.make(row.thread_id));
               const providerThreadRows =
                 ids.length === 0 ? [] : yield* selectShellProviderThreadRows(ids);
