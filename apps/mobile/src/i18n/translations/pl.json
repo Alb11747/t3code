@@ -13862,14 +13862,14 @@
   "224891332b2c1775": "Oczekiwanie na wstrzymanego subagenta",
   "5e05e000fd6fb098": [["title"], " · wstrzymane: ", ["count"]],
   "e68406ce62b9b61d": "Przekazywanie",
-  "915c92ecde05b381": "Pending",
+  "915c92ecde05b381": "Oczekuje",
   "5fd3e9d8430ef53c": "W kolejce",
   "4000c9e4fca4461d": "Trwa przekazywanie tej wiadomości agentowi",
   "4fe31fad257888fd": "Pominięto kompaktowanie podczas bezczynności",
   "b6cfd43490b9b3a4": "Nieznany limit planu jest liczony jako 1×.",
   "fadd75f097ad516e": "Limit danego modelu jest szacowany na podstawie wielkości planu.",
   "f486ec4000936e35": "Bez limitu",
-  "4d5c1ce83f944507": "Available",
+  "4d5c1ce83f944507": "Dostępne",
   "5f5be0bd1c41c30e": "Brak",
   "6857473d49f2fb81": "Zmiana konta po kompaktowaniu",
   "7db05236357ecd42": "Zmiana konta",
@@ -14147,7 +14147,10 @@
       "count",
       "plural",
       {
-        "other": ["Open pending and queued messages, ", ["count"], " messages"]
+        "few": ["Otwórz wiadomości oczekujące i w kolejce: ", ["count"], " wiadomości"],
+        "many": ["Otwórz wiadomości oczekujące i w kolejce: ", ["count"], " wiadomości"],
+        "one": ["Otwórz wiadomości oczekujące i w kolejce: ", ["count"], " wiadomość"],
+        "other": ["Otwórz wiadomości oczekujące i w kolejce: ", ["count"], " wiadomości"]
       }
     ]
   ],

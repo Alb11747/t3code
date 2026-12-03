@@ -20736,12 +20736,12 @@
   "9ad0ea9ecca76edc": "直到使用额度重置（每周）",
   "8e0887a2c95fe692": ["直到使用额度重置（", ["hours"], " 小时）"],
   "5954a83525d3f180": "直到使用额度重置（会话）",
-  "b997ec9c19fba71c": "Until usage resets",
+  "b997ec9c19fba71c": "直到使用额度重置",
   "37cbb45eff3df810": ["停滞中 · ", ["label"]],
   "224891332b2c1775": "正在等待停滞的子代理",
   "5e05e000fd6fb098": [["title"], " · ", ["count"], " 个停滞中"],
   "e68406ce62b9b61d": "正在送达",
-  "5fd3e9d8430ef53c": "Queued",
+  "5fd3e9d8430ef53c": "已排队",
   "4000c9e4fca4461d": "这条消息正在送达代理",
   "4fe31fad257888fd": "已跳过空闲时的上下文压缩",
   "b6cfd43490b9b3a4": "套餐额度未知时按 1 倍计入。",
@@ -20906,8 +20906,7 @@
       "count",
       "plural",
       {
-        "one": [["count"], " message awaiting delivery"],
-        "other": [["count"], " messages awaiting delivery"]
+        "other": [["count"], " 条消息等待送达"]
       }
     ]
   ],
@@ -21151,7 +21150,7 @@
   "d06d4b6219e1816f": "停滞中",
   "767aca19c6381cd2": "因路由器的用量预留策略而等待。",
   "6a09262c8594e58a": "正在等待用量重置，以保持缓存有效。",
-  "a1598370349f89d4": "Until usage resets",
+  "a1598370349f89d4": "直到用量重置",
   "7e28a532b74d0814": [
     [
       "count",
@@ -21198,7 +21197,7 @@
     }
   ],
   "7227fa8bd55c5c1e": "新会话",
-  "4f113bb0bc732b3d": "Clear",
+  "4f113bb0bc732b3d": "清除",
   "86994e44d6b6624f": "已固定的线程",
   "3f41d09a051eb840": "暂缓的请求",
   "51a8c878d09e097a": "安全余量覆盖设置",
@@ -21208,8 +21207,7 @@
       "count",
       "plural",
       {
-        "one": ["Show ", ["count"], " message"],
-        "other": ["Show all ", ["count"], " messages"]
+        "other": ["显示全部 ", ["count"], " 条消息"]
       }
     ]
   ]

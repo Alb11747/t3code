@@ -22343,8 +22343,8 @@
   "b6cfd43490b9b3a4": "Une capacité de forfait inconnue compte pour 1×.",
   "fadd75f097ad516e": "La capacité propre au modèle est estimée d’après le forfait.",
   "f486ec4000936e35": "Illimités",
-  "4d5c1ce83f944507": "Available",
-  "5f5be0bd1c41c30e": "None",
+  "4d5c1ce83f944507": "Disponibles",
+  "5f5be0bd1c41c30e": "Aucun",
   "ef31ef3339ca09ab": "Note de contexte…",
   "f9a4e2b6ad1f1038": [
     "Installez t3 ",
@@ -22370,7 +22370,7 @@
   "f5a870a9cadf1380": "Cette fois uniquement",
   "2e0c7c606b343e53": "Utiliser uniquement le quota de l’abonnement",
   "7499c554370e18d5": "Cadencé",
-  "a9e0be43a7a98844": "Off",
+  "a9e0be43a7a98844": "Désactivé",
   "6cd668adc41ae312": "Fenêtre de 5 heures",
   "4047fc713c18607f": "Fenêtre hebdomadaire",
   "24daab4217fae30b": "Les deux",
@@ -22636,7 +22636,7 @@
   "ed476fd16eb8467c": "Moment où les messages de guidage sont transmis à Claude pendant un tour en cours.",
   "4bf8da805ed18a48": "File native de Claude",
   "a07f211561b09cb7": "Après les appels d’outils en cours",
-  "9df234c85ea4dd13": "Runs",
+  "9df234c85ea4dd13": "S’exécute",
   "4ed377cde728eee0": "Ignoré",
   "ecea0195303bda42": "Test en cours…",
   "1296bfed3d3a0ecb": "Tester le script",
@@ -22838,7 +22838,7 @@
     }
   ],
   "7227fa8bd55c5c1e": "Nouveaux fils",
-  "4f113bb0bc732b3d": "Clear",
+  "4f113bb0bc732b3d": "Effacer",
   "86994e44d6b6624f": "Fils épinglés",
   "3f41d09a051eb840": "Requêtes mises en attente",
   "51a8c878d09e097a": "Dérogations à la marge de sécurité",
@@ -22848,8 +22848,8 @@
       "count",
       "plural",
       {
-        "one": ["Show ", ["count"], " message"],
-        "other": ["Show all ", ["count"], " messages"]
+        "one": ["Afficher ", ["count"], " message"],
+        "other": ["Afficher les ", ["count"], " messages"]
       }
     ]
   ]

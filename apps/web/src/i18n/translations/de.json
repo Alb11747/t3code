@@ -22283,19 +22283,19 @@
   "9ad0ea9ecca76edc": "Bis zum Zurücksetzen des Kontingents (wöchentlich)",
   "8e0887a2c95fe692": ["Bis zum Zurücksetzen des Kontingents (", ["hours"], " Std.)"],
   "5954a83525d3f180": "Bis zum Zurücksetzen des Kontingents (Sitzung)",
-  "b997ec9c19fba71c": "Until usage resets",
+  "b997ec9c19fba71c": "Bis zum Zurücksetzen des Kontingents",
   "37cbb45eff3df810": ["Stockt · ", ["label"]],
   "224891332b2c1775": "Wartet auf einen pausierten Subagenten",
   "5e05e000fd6fb098": [["title"], " · ", ["count"], " stocken"],
   "e68406ce62b9b61d": "Wird zugestellt",
-  "5fd3e9d8430ef53c": "Queued",
+  "5fd3e9d8430ef53c": "In Warteschlange",
   "4000c9e4fca4461d": "Diese Nachricht wird gerade an den Agenten zugestellt",
   "4fe31fad257888fd": "Leerlaufkomprimierung übersprungen",
   "b6cfd43490b9b3a4": "Bei unbekannter Tarifgröße wird 1× angesetzt.",
   "fadd75f097ad516e": "Das modellspezifische Kontingent wird anhand der Tarifgröße geschätzt.",
   "f486ec4000936e35": "Unbegrenzt",
   "4d5c1ce83f944507": "Verfügbar",
-  "5f5be0bd1c41c30e": "None",
+  "5f5be0bd1c41c30e": "Keine",
   "ef31ef3339ca09ab": "Kontextnotiz…",
   "f9a4e2b6ad1f1038": [
     "Installiere t3 ",
@@ -22585,7 +22585,7 @@
   "ed476fd16eb8467c": "Wann Steuernachrichten während eines laufenden Turns an Claude übergeben werden.",
   "4bf8da805ed18a48": "Claudes eigene Warteschlange",
   "a07f211561b09cb7": "Nach den laufenden Tool-Aufrufen",
-  "9df234c85ea4dd13": "Runs",
+  "9df234c85ea4dd13": "Wird ausgeführt",
   "4ed377cde728eee0": "Wird übersprungen",
   "ecea0195303bda42": "Test läuft…",
   "1296bfed3d3a0ecb": "Skript testen",
@@ -22730,7 +22730,7 @@
   "d06d4b6219e1816f": "Stockt",
   "767aca19c6381cd2": "Wegen der Nutzungsreserve des Routers zurückgestellt.",
   "6a09262c8594e58a": "Pausiert bis zur Limit-Zurücksetzung, damit der Cache warm bleibt.",
-  "a1598370349f89d4": "Until usage resets",
+  "a1598370349f89d4": "Bis das Nutzungslimit zurückgesetzt wird",
   "7e28a532b74d0814": [
     [
       "count",
@@ -22779,7 +22779,7 @@
     }
   ],
   "7227fa8bd55c5c1e": "Neue Threads",
-  "4f113bb0bc732b3d": "Clear",
+  "4f113bb0bc732b3d": "Löschen",
   "86994e44d6b6624f": "Angeheftete Threads",
   "3f41d09a051eb840": "Zurückgehaltene Anfragen",
   "51a8c878d09e097a": "Abweichungen von der Sicherheitsreserve",
@@ -22789,8 +22789,8 @@
       "count",
       "plural",
       {
-        "one": ["Show ", ["count"], " message"],
-        "other": ["Show all ", ["count"], " messages"]
+        "one": [["count"], " Nachricht anzeigen"],
+        "other": ["Alle ", ["count"], " Nachrichten anzeigen"]
       }
     ]
   ]

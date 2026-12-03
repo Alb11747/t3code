@@ -12870,13 +12870,13 @@
   "5e05e000fd6fb098": [["title"], " · ", ["count"], " en cours de blocage"],
   "e68406ce62b9b61d": "En cours de livraison",
   "915c92ecde05b381": "En attente",
-  "5fd3e9d8430ef53c": "Queued",
+  "5fd3e9d8430ef53c": "En file",
   "4000c9e4fca4461d": "Ce message est en cours de livraison à l’agent",
   "4fe31fad257888fd": "Compactage en veille ignoré",
   "b6cfd43490b9b3a4": "Une capacité de forfait inconnue compte pour 1×.",
   "fadd75f097ad516e": "La capacité propre au modèle est estimée d’après le forfait.",
   "f486ec4000936e35": "Illimités",
-  "4d5c1ce83f944507": "Available",
+  "4d5c1ce83f944507": "Disponibles",
   "5f5be0bd1c41c30e": "Aucun",
   "6857473d49f2fb81": "La compaction change de compte",
   "7db05236357ecd42": "Changement de compte",
@@ -13061,7 +13061,7 @@
   "80168ef3db6c51b6": "Les messages en file attendent un tour ultérieur.",
   "adfdc85d45e5db24": "Aucun message en attente.",
   "a9355a91629c0c1e": "Afficher les fils qui rendent compte au premier niveau",
-  "a9e0be43a7a98844": "Off",
+  "a9e0be43a7a98844": "Désactivé",
   "6cd668adc41ae312": "Fenêtre de 5 heures",
   "4047fc713c18607f": "Fenêtre hebdomadaire",
   "24daab4217fae30b": "Les deux",
@@ -13081,7 +13081,7 @@
       }
     ]
   ],
-  "d06d4b6219e1816f": "Stalling",
+  "d06d4b6219e1816f": "En cours de blocage",
   "d0a0c278a6b09e48": [["count"], " en attente de ressources"],
   "7118b93d17eb6359": "À la fin",
   "c996738d3783c0ef": "Compacter avant l’expiration du cache",
@@ -13102,7 +13102,7 @@
   ],
   "503c2a2d89e03232": "Réduit les fils qui rendent compte.",
   "3a8fe060c6f5b5d1": "Développe les fils qui rendent compte.",
-  "459e29aed31cb7bb": "Stalling",
+  "459e29aed31cb7bb": "En attente de ressources",
   "f730fb0960cde8e7": "Retirer le message",
   "93e277261df1faed": "Impossible de mettre en veille jusqu’à la réinitialisation du quota",
   "9df4af61936e4e29": "L’heure de réinitialisation est inconnue.",
@@ -13153,7 +13153,8 @@
       "count",
       "plural",
       {
-        "other": ["Open pending and queued messages, ", ["count"], " messages"]
+        "one": ["Ouvrir les messages en attente et en file, ", ["count"], " message"],
+        "other": ["Ouvrir les messages en attente et en file, ", ["count"], " messages"]
       }
     ]
   ],

@@ -12823,7 +12823,7 @@
   "b6cfd43490b9b3a4": "Planos com capacidade desconhecida contam como 1×.",
   "fadd75f097ad516e": "A capacidade por modelo é estimada com base na capacidade do plano.",
   "f486ec4000936e35": "Ilimitados",
-  "4d5c1ce83f944507": "Available",
+  "4d5c1ce83f944507": "Disponíveis",
   "5f5be0bd1c41c30e": "Nenhum",
   "6857473d49f2fb81": "A compactação muda de conta",
   "7db05236357ecd42": "Mudança de conta",
@@ -13003,7 +13003,7 @@
   "80168ef3db6c51b6": "As mensagens na fila aguardam um turno posterior.",
   "adfdc85d45e5db24": "Nenhuma mensagem em espera.",
   "a9355a91629c0c1e": "Mostrar as threads que reportam no nível superior",
-  "a9e0be43a7a98844": "Off",
+  "a9e0be43a7a98844": "Desativado",
   "6cd668adc41ae312": "Janela de 5 horas",
   "4047fc713c18607f": "Janela semanal",
   "24daab4217fae30b": "Ambas",
@@ -13023,7 +13023,7 @@
       }
     ]
   ],
-  "d06d4b6219e1816f": "Stalling",
+  "d06d4b6219e1816f": "Travando",
   "d0a0c278a6b09e48": [["count"], " em espera"],
   "7118b93d17eb6359": "Ao concluir",
   "c996738d3783c0ef": "Compactar antes que o cache expire",
@@ -13044,7 +13044,7 @@
   ],
   "503c2a2d89e03232": "Recolhe as threads que reportam.",
   "3a8fe060c6f5b5d1": "Expande as threads que reportam.",
-  "459e29aed31cb7bb": "Stalling",
+  "459e29aed31cb7bb": "Em espera",
   "f730fb0960cde8e7": "Remover mensagem",
   "93e277261df1faed": "Não foi possível adiar até a cota ser renovada",
   "9df4af61936e4e29": "O horário da renovação é desconhecido.",
@@ -13095,7 +13095,8 @@
       "count",
       "plural",
       {
-        "other": ["Open pending and queued messages, ", ["count"], " messages"]
+        "one": ["Abrir mensagens pendentes e na fila, ", ["count"], " mensagem"],
+        "other": ["Abrir mensagens pendentes e na fila, ", ["count"], " mensagens"]
       }
     ]
   ],

@@ -22243,7 +22243,7 @@
   "9ad0ea9ecca76edc": "Até a cota ser renovada (semanal)",
   "8e0887a2c95fe692": ["Até a cota ser renovada (", ["hours"], " h)"],
   "5954a83525d3f180": "Até a cota ser renovada (sessão)",
-  "b997ec9c19fba71c": "Until usage resets",
+  "b997ec9c19fba71c": "Até a cota ser renovada",
   "37cbb45eff3df810": ["Em espera · ", ["label"]],
   "224891332b2c1775": "Aguardando um subagente em espera",
   "5e05e000fd6fb098": [["title"], " · ", ["count"], " em espera"],
@@ -22254,8 +22254,8 @@
   "b6cfd43490b9b3a4": "Planos com capacidade desconhecida contam como 1×.",
   "fadd75f097ad516e": "A capacidade por modelo é estimada com base na capacidade do plano.",
   "f486ec4000936e35": "Ilimitados",
-  "4d5c1ce83f944507": "Available",
-  "5f5be0bd1c41c30e": "None",
+  "4d5c1ce83f944507": "Disponíveis",
+  "5f5be0bd1c41c30e": "Nenhum",
   "ef31ef3339ca09ab": "Nota de contexto…",
   "f9a4e2b6ad1f1038": [
     "Instale t3 ",
@@ -22281,7 +22281,7 @@
   "f5a870a9cadf1380": "Só desta vez",
   "2e0c7c606b343e53": "Usar apenas a cota do plano",
   "7499c554370e18d5": "Cadenciado",
-  "a9e0be43a7a98844": "Off",
+  "a9e0be43a7a98844": "Desativado",
   "6cd668adc41ae312": "Janela de 5 horas",
   "4047fc713c18607f": "Janela semanal",
   "24daab4217fae30b": "Ambas",
@@ -22547,7 +22547,7 @@
   "ed476fd16eb8467c": "Quando as mensagens de direcionamento são entregues ao Claude durante um turno em andamento.",
   "4bf8da805ed18a48": "Fila nativa do Claude",
   "a07f211561b09cb7": "No fim das chamadas de ferramentas",
-  "9df234c85ea4dd13": "Runs",
+  "9df234c85ea4dd13": "Executa",
   "4ed377cde728eee0": "Ignora",
   "ecea0195303bda42": "Testando…",
   "1296bfed3d3a0ecb": "Testar script",
@@ -22688,7 +22688,7 @@
   "d06d4b6219e1816f": "Em espera",
   "767aca19c6381cd2": "Em espera devido à reserva de uso do roteador.",
   "6a09262c8594e58a": "Em espera até o limite ser redefinido para manter o cache ativo.",
-  "a1598370349f89d4": "Until usage resets",
+  "a1598370349f89d4": "Até o limite de uso ser redefinido",
   "7e28a532b74d0814": [
     [
       "count",
@@ -22737,7 +22737,7 @@
     }
   ],
   "7227fa8bd55c5c1e": "Novas threads",
-  "4f113bb0bc732b3d": "Clear",
+  "4f113bb0bc732b3d": "Limpar",
   "86994e44d6b6624f": "Conversas fixadas",
   "3f41d09a051eb840": "Solicitações retidas",
   "51a8c878d09e097a": "Ajustes da margem de segurança",
@@ -22747,8 +22747,8 @@
       "count",
       "plural",
       {
-        "one": ["Show ", ["count"], " message"],
-        "other": ["Show all ", ["count"], " messages"]
+        "one": ["Mostrar ", ["count"], " mensagem"],
+        "other": ["Mostrar todas as ", ["count"], " mensagens"]
       }
     ]
   ]

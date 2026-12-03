@@ -12696,7 +12696,7 @@
   "b6cfd43490b9b3a4": "Ett abonnemang med okänd kapacitet räknas som 1×.",
   "fadd75f097ad516e": "Den modellspecifika kapaciteten uppskattas utifrån abonnemangets kapacitet.",
   "f486ec4000936e35": "Obegränsade",
-  "4d5c1ce83f944507": "Available",
+  "4d5c1ce83f944507": "Tillgängliga",
   "5f5be0bd1c41c30e": "Inga",
   "6857473d49f2fb81": "Komprimering byter konto",
   "7db05236357ecd42": "Kontobyte",
@@ -12896,7 +12896,7 @@
       }
     ]
   ],
-  "d06d4b6219e1816f": "Stalling",
+  "d06d4b6219e1816f": "Har fastnat",
   "d0a0c278a6b09e48": [["count"], " står stilla"],
   "7118b93d17eb6359": "När klart",
   "c996738d3783c0ef": "Komprimera innan cachen löper ut",
@@ -12917,7 +12917,7 @@
   ],
   "503c2a2d89e03232": "Fäller ihop de rapporterande trådarna.",
   "3a8fe060c6f5b5d1": "Fäller ut de rapporterande trådarna.",
-  "459e29aed31cb7bb": "Stalling",
+  "459e29aed31cb7bb": "Står stilla",
   "f730fb0960cde8e7": "Ta bort meddelande",
   "93e277261df1faed": "Det gick inte att pausa tills användningsgränsen återställs",
   "9df4af61936e4e29": "Tidpunkten för återställningen är okänd.",
@@ -12968,7 +12968,8 @@
       "count",
       "plural",
       {
-        "other": ["Open pending and queued messages, ", ["count"], " messages"]
+        "one": ["Öppna väntande och köade meddelanden, ", ["count"], " meddelande"],
+        "other": ["Öppna väntande och köade meddelanden, ", ["count"], " meddelanden"]
       }
     ]
   ],

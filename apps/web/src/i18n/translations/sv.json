@@ -22100,8 +22100,8 @@
   "b6cfd43490b9b3a4": "Ett abonnemang med okänd kapacitet räknas som 1×.",
   "fadd75f097ad516e": "Den modellspecifika kapaciteten uppskattas utifrån abonnemangets kapacitet.",
   "f486ec4000936e35": "Obegränsade",
-  "4d5c1ce83f944507": "Available",
-  "5f5be0bd1c41c30e": "None",
+  "4d5c1ce83f944507": "Tillgängliga",
+  "5f5be0bd1c41c30e": "Inga",
   "ef31ef3339ca09ab": "Kontextanteckning…",
   "f9a4e2b6ad1f1038": [
     "Installera t3 ",
@@ -22384,7 +22384,7 @@
   "ed476fd16eb8467c": "När styrmeddelanden skickas till Claude under en pågående tur.",
   "4bf8da805ed18a48": "Claudes inbyggda kö",
   "a07f211561b09cb7": "När verktygsanropen är klara",
-  "9df234c85ea4dd13": "Runs",
+  "9df234c85ea4dd13": "Körs",
   "4ed377cde728eee0": "Hoppas över",
   "ecea0195303bda42": "Testar…",
   "1296bfed3d3a0ecb": "Testa skript",
@@ -22574,7 +22574,7 @@
     }
   ],
   "7227fa8bd55c5c1e": "Nya trådar",
-  "4f113bb0bc732b3d": "Clear",
+  "4f113bb0bc732b3d": "Rensa",
   "86994e44d6b6624f": "Fästa trådar",
   "3f41d09a051eb840": "Pausade förfrågningar",
   "51a8c878d09e097a": "Åsidosatta säkerhetsmarginaler",
@@ -22584,8 +22584,8 @@
       "count",
       "plural",
       {
-        "one": ["Show ", ["count"], " message"],
-        "other": ["Show all ", ["count"], " messages"]
+        "one": ["Visa ", ["count"], " meddelande"],
+        "other": ["Visa alla ", ["count"], " meddelanden"]
       }
     ]
   ]

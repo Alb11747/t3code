@@ -12862,7 +12862,7 @@
   "5e05e000fd6fb098": [["title"], " · ", ["count"], " stocken"],
   "e68406ce62b9b61d": "Wird zugestellt",
   "915c92ecde05b381": "Ausstehend",
-  "5fd3e9d8430ef53c": "Queued",
+  "5fd3e9d8430ef53c": "Eingereiht",
   "4000c9e4fca4461d": "Diese Nachricht wird gerade an den Agenten zugestellt",
   "4fe31fad257888fd": "Leerlaufkomprimierung übersprungen",
   "b6cfd43490b9b3a4": "Bei unbekannter Tarifgröße wird 1× angesetzt.",
@@ -13140,7 +13140,8 @@
       "count",
       "plural",
       {
-        "other": ["Open pending and queued messages, ", ["count"], " messages"]
+        "one": ["Ausstehende und eingereihte Nachrichten öffnen, ", ["count"], " Nachricht"],
+        "other": ["Ausstehende und eingereihte Nachrichten öffnen, ", ["count"], " Nachrichten"]
       }
     ]
   ],

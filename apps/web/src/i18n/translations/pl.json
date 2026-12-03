@@ -23833,7 +23833,7 @@
   "9ad0ea9ecca76edc": "Do resetu limitu tygodniowego",
   "8e0887a2c95fe692": ["Do resetu limitu (", ["hours"], " godz.)"],
   "5954a83525d3f180": "Do resetu limitu sesji",
-  "b997ec9c19fba71c": "Until usage resets",
+  "b997ec9c19fba71c": "Do resetu limitu użycia",
   "37cbb45eff3df810": ["Wstrzymane · ", ["label"]],
   "224891332b2c1775": "Oczekiwanie na wstrzymanego subagenta",
   "5e05e000fd6fb098": [["title"], " · wstrzymane: ", ["count"]],
@@ -23862,7 +23862,7 @@
     },
     "."
   ],
-  "e57d4ecd1a4273ab": "Stalling",
+  "e57d4ecd1a4273ab": "Wstrzymano",
   "46b22e525ded0dd9": "Nie udało się zmienić ustawienia kompaktowania",
   "0ec8cb661cc1bef6": "Nie udało się zmienić ustawienia limitu abonamentu",
   "99fe5b977c22aa33": "Nie udało się zaktualizować wątków raportujących",
@@ -23872,7 +23872,7 @@
   "f5a870a9cadf1380": "Tylko tym razem",
   "2e0c7c606b343e53": "Używaj tylko limitu z abonamentu",
   "7499c554370e18d5": "Regulowane tempo",
-  "a9e0be43a7a98844": "Off",
+  "a9e0be43a7a98844": "Wyłączone",
   "6cd668adc41ae312": "Okno 5-godzinne",
   "4047fc713c18607f": "Okno tygodniowe",
   "24daab4217fae30b": "Oba",
@@ -23882,7 +23882,7 @@
   "4e26aab4f1116773": "Środowisko zwróciło nieprawidłowy adres URL pliku.",
   "42bf1ce4f75bbc09": "Aplikacja desktopowa nie mogła rozpocząć pobierania.",
   "660ec5ac83cd5fb4": "Pobieranie nie powiodło się.",
-  "c684f051d6a87c0e": "Stalling",
+  "c684f051d6a87c0e": "Wstrzymano",
   "782caae3cc16b97d": [
     "Kliknij prawym przyciskiem lub naciśnij ",
     ["shortcut"],
@@ -23897,7 +23897,7 @@
   "f645ece3b0ebb6b2": "Zapisz notatkę",
   "b7c3ab0b86d4a0d0": "Notatka kontekstowa",
   "22e1b00fdee0b4d7": "Udostępnij agentom aktualny kontekst, gdy czytają lub załączają ten wątek. Możesz używać Markdownu. Notatka nie wysyła wiadomości ani nie zmienia rozmowy.",
-  "16062ac4bcd9ab9e": "Note",
+  "16062ac4bcd9ab9e": "Notatka",
   "07b3599742502697": "Przed wiadomościami początkowymi",
   "aefb3c6d29b8f6a9": "Zamiast wiadomości początkowych",
   "8896453ad633460f": "Usuń notatkę",
@@ -24004,7 +24004,7 @@
   "d4b9a4fe29b918ac": ["Uruchom na ", ["minutes"], " min"],
   "35e1313561192d07": "Do resetu",
   "317d1df45fc8f997": "Więcej opcji wstrzymania",
-  "972334b269bdd611": "Compact",
+  "972334b269bdd611": "Kompaktuj",
   "91fbc797703f3c06": "Przywróć wstrzymanie",
   "886b1dd2bff4174a": "Natychmiastowe uruchomienie może wyczerpać limit użycia konta.",
   "0671f892f8e0b46b": "Przełącz konto…",
@@ -24014,7 +24014,7 @@
   "f2f23e07cf6ed0fc": "Przełącz konto",
   "b2afeab6b76bb6cd": "Przenosi ten wątek na inne konto. Kontekst trafi jednorazowo do zimnej pamięci podręcznej tego konta. W rozmowie powiązanej z kontem pominięte zostanie też wcześniejsze rozumowanie.",
   "c455f4894c1cf246": "Wybierz konto…",
-  "4c44b3387b645081": "Compact",
+  "4c44b3387b645081": "Skompaktuj",
   "f87ef993ffdaa685": "Wiadomości oczekujące i w kolejce",
   "a4ae325a6fc1abeb": "Wiadomości oczekujące",
   "75ec802a4eef0f25": "Wiadomości w kolejce",
@@ -24040,7 +24040,7 @@
   "dd506e79a2c862d1": ["Usuń wiadomość (", ["delivery"], ")"],
   "2957ea80f9265a9a": "Wiadomości są przekazywane, gdy agent może je bezpiecznie odebrać.",
   "80168ef3db6c51b6": "Wiadomości w kolejce czekają na następną turę.",
-  "9d2a59bee7efc5d1": "Stalling",
+  "9d2a59bee7efc5d1": "Wstrzymano",
   "65bbedbce6dd23d4": "Limit sesji",
   "1ab673a0ed313801": "Limit tygodniowy",
   "700ad84e997f75a3": "Limit miesięczny",
@@ -24113,7 +24113,7 @@
   "aab1c62e9884a745": ["przy ", ["tokens"]],
   "5e203be2391697be": ["Dla tego wątku ustawiono próg kompaktowania na ", ["tokens"], " tokenów."],
   "8d67ed342f39d189": "Otwórz zagnieżdżonego subagenta w tym czacie",
-  "459e29aed31cb7bb": "Stalling",
+  "459e29aed31cb7bb": "Wstrzymane",
   "89cd6d5531cbcf56": "Otwórz wątek raportujący",
   "6b0e5fd8a45fc1ae": "Otwórz wątek, któremu ten raportuje",
   "3cb8b4242a9f1771": "Raportuje do",
@@ -24302,10 +24302,10 @@
   "1f91ce9d8497d3ec": ["Wstrzymano, dopóki konto ", ["account"], " wyprzedza swoje tempo użycia."],
   "471951f31f3805d5": ["Oczekiwanie na konto ", ["account"], ", którego hub nie może teraz użyć."],
   "e5cfc69a5fdb0212": ["Oczekiwanie na odnowienie limitu konta ", ["account"], "."],
-  "d06d4b6219e1816f": "Stalling",
+  "d06d4b6219e1816f": "Wstrzymane",
   "767aca19c6381cd2": "Wstrzymano ze względu na rezerwę użycia routera.",
   "6a09262c8594e58a": "Wstrzymano do odnowienia limitu, aby zachować pamięć podręczną.",
-  "a1598370349f89d4": "Until usage resets",
+  "a1598370349f89d4": "Do odnowienia limitu",
   "7e28a532b74d0814": [
     [
       "count",
@@ -24364,7 +24364,7 @@
     }
   ],
   "7227fa8bd55c5c1e": "Nowe wątki",
-  "4f113bb0bc732b3d": "Clear",
+  "4f113bb0bc732b3d": "Wyczyść",
   "86994e44d6b6624f": "Przypięte wątki",
   "3f41d09a051eb840": "Wstrzymane żądania",
   "51a8c878d09e097a": "Nadpisania marginesu bezpieczeństwa",
@@ -24374,8 +24374,10 @@
       "count",
       "plural",
       {
-        "one": ["Show ", ["count"], " message"],
-        "other": ["Show all ", ["count"], " messages"]
+        "few": ["Pokaż wszystkie ", ["count"], " wiadomości"],
+        "many": ["Pokaż wszystkie ", ["count"], " wiadomości"],
+        "one": ["Pokaż ", ["count"], " wiadomość"],
+        "other": ["Pokaż wszystkie ", ["count"], " wiadomości"]
       }
     ]
   ]

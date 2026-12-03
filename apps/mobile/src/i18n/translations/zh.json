@@ -11718,7 +11718,7 @@
   "224891332b2c1775": "正在等待停滞的子代理",
   "5e05e000fd6fb098": [["title"], " · ", ["count"], " 个停滞"],
   "e68406ce62b9b61d": "传递中",
-  "915c92ecde05b381": "Pending",
+  "915c92ecde05b381": "待处理",
   "5fd3e9d8430ef53c": "排队中",
   "4000c9e4fca4461d": "正在将此消息传递给代理",
   "4fe31fad257888fd": "已跳过空闲时的上下文压缩",
@@ -11977,7 +11977,7 @@
       "count",
       "plural",
       {
-        "other": ["Open pending and queued messages, ", ["count"], " messages"]
+        "other": ["打开待处理及排队消息，共 ", ["count"], " 条"]
       }
     ]
   ],
