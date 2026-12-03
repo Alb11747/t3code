@@ -2465,9 +2465,22 @@ const threadPathCandidatesUseTheWorktreeKeyIndex = Effect.gen(function* () {
   const candidates = (key: string, ancestorKeys: ReadonlyArray<string>) =>
     store.listThreadPathCandidates({ key, ancestorKeys }).pipe(
       Effect.map(({ threads, projects }) => ({
-        threads: threads
-          .map((row) => [String(row.threadId), row.field, row.archived, row.deleted, row.settled])
-          .toSorted((left, right) => String(left[0]).localeCompare(String(right[0]))),
+        // One candidate per matching folder (a task folder's root and real root, say); the
+        // service keeps each thread's closest.
+        threads: [
+          ...new Map(
+            threads.map((row) => {
+              const entry = [
+                String(row.threadId),
+                row.field,
+                row.archived,
+                row.deleted,
+                row.settled,
+              ];
+              return [JSON.stringify(entry), entry] as const;
+            }),
+          ).values(),
+        ].toSorted((left, right) => String(left[0]).localeCompare(String(right[0]))),
         projects: projects.map((row) => [row.projectId, row.field, row.path]),
       })),
     );
