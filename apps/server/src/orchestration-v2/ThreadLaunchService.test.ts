@@ -1444,12 +1444,18 @@ it.effect.each([
         }),
       );
       const projection = yield* preparationSettled(launched.threadId);
-      assert.match(projection.thread.branch!, scenario.expected);
       yield* Deferred.await(namingAttempted);
+      const temporary = harness.createWorktree.mock.calls[0]?.[0]?.newRefName ?? "";
+      assert.match(temporary, scenario.expected);
       assert.equal(projection.runs[0]?.status, "starting");
-      assert.equal(harness.createWorktree.mock.calls[0]?.[0]?.newRefName, projection.thread.branch);
-      assert.equal(harness.renameBranch.mock.calls.length, 0);
-      assert.isFalse(projection.turnItems.some((item) => item.type === "error"));
+      assert.deepInclude(harness.renameBranch.mock.calls[0]?.[0], {
+        oldBranch: temporary,
+        newBranch: `${scenario.prefix}/fix-the-parser`,
+      });
+      assert.equal(projection.thread.branch, `${scenario.prefix}/fix-the-parser`);
+      assert.isFalse(
+        projection.turnItems.some((item) => item.type === "error" || item.type === "system_notice"),
+      );
     }).pipe(Effect.provide(harness.layer));
   }),
 );
@@ -3124,14 +3130,19 @@ it.effect(
     }),
 );
 
-it.effect(
-  "schedules an accepted preparing message exactly once, from its accepted worktree base",
-  () =>
+it.effect.each([
+  { titleRenamed: true, branch: "t3/accepted-title" },
+  { titleRenamed: false, branch: "t3/resume-preparation" },
+])(
+  "schedules an accepted preparing message exactly once, from its accepted base, as $branch",
+  ({ titleRenamed, branch }) =>
     Effect.gen(function* () {
       const setupEntered = yield* Deferred.make<void>();
       const allowSetup = yield* Deferred.make<void>();
       const fetched: Array<string> = [];
       const harness = makeHarness({
+        generateBranchName: () =>
+          Effect.fail(new TextGenerationError({ operation: "generateBranchName", detail: "Down" })),
         fetchWorktreeBaseCommit: ({ refName }) =>
           Effect.sync(() => {
             fetched.push(refName);
@@ -3150,7 +3161,7 @@ it.effect(
         const input = launchInput({
           command: "command:launch:accepted-before-fork",
           thread: "thread:launch:accepted-before-fork",
-          message: "Resume preparation",
+          message: "Replay message",
           workspace: { type: "worktree", baseRef: "main" },
         });
         const messageId = MessageId.make("message:launch:accepted-before-fork");
@@ -3160,7 +3171,8 @@ it.effect(
           commandId: input.commandId,
           threadId: input.threadId,
           projectId: input.projectId,
-          title: input.title,
+          title: "Accepted title",
+          titleRenamed,
           modelSelection: input.modelSelection,
           runtimeMode: input.runtimeMode,
           interactionMode: input.interactionMode,
@@ -3187,8 +3199,9 @@ it.effect(
         const preparing = yield* threads.getThreadProjection(input.threadId);
         assert.equal(preparing.runs[0]?.status, "preparing");
 
+        const replay = { ...input, title: "Replay title", titleRenamed: true };
         const [first, second] = yield* Effect.all(
-          [launches.launch(input), launches.launch(input)],
+          [launches.launch(replay), launches.launch(replay)],
           {
             concurrency: "unbounded",
           },
@@ -3199,6 +3212,8 @@ it.effect(
         assert.equal(harness.runSetup.mock.calls.length, 1);
         assert.deepEqual(fetched, ["main"]);
         yield* Deferred.succeed(allowSetup, undefined);
+        const prepared = yield* preparationSettled(input.threadId);
+        assert.equal(prepared.thread.branch, branch);
       }).pipe(Effect.provide(harness.layer));
     }),
 );
@@ -4452,6 +4467,7 @@ it.effect("names a new worktree thread's branch while its worktree is being crea
 it.effect("tells the thread when its worktree branch could not be renamed", () =>
   Effect.gen(function* () {
     const harness = makeHarness({
+      serverSettings: { branchNamingMode: "custom", branchNameInstructions: "Use ABC-<n>." },
       generateBranchName: () =>
         Effect.fail(
           new TextGenerationError({
@@ -4487,13 +4503,17 @@ it.effect("tells the thread when its worktree branch could not be renamed", () =
   }),
 );
 
-it.effect("starts the agent on the temporary branch when branch naming hangs", () =>
+it.effect("names the branch from the request when branch naming hangs", () =>
   Effect.gen(function* () {
     const branchNameStarted = yield* Deferred.make<void>();
+    const branchNameInterrupted = yield* Deferred.make<void>();
     const harness = makeHarness({
       // A rate-limited provider retries until the CLI's own timeout, minutes later.
       generateBranchName: () =>
-        Deferred.succeed(branchNameStarted, undefined).pipe(Effect.andThen(Effect.never)),
+        Deferred.succeed(branchNameStarted, undefined).pipe(
+          Effect.andThen(Effect.never),
+          Effect.onInterrupt(() => Deferred.succeed(branchNameInterrupted, undefined)),
+        ),
     });
     yield* Effect.gen(function* () {
       const launches = yield* ThreadLaunch.ThreadLaunchService;
@@ -4503,23 +4523,111 @@ it.effect("starts the agent on the temporary branch when branch naming hangs", (
         launchInput({
           command: "launch:rename-hangs",
           thread: "thread:rename-hangs",
-          message: "Start",
+          message: "[from: coordinator | role: owner]\nFix the parser",
           workspace: { type: "worktree", baseRef: "main" },
         }),
       );
       yield* Deferred.await(branchNameStarted);
+      // The timeout starts once the checkout exists; the setup stage follows it.
+      yield* tracker.stream(launched.threadId).pipe(
+        Stream.filter(
+          (snapshot) =>
+            snapshot?.stages.some(
+              (stage) => stage.id === "setup-script" && stage.status !== "pending",
+            ) === true,
+        ),
+        Stream.runHead,
+      );
       yield* TestClock.adjust("20 seconds");
       yield* tracker.stream(launched.threadId).pipe(
         Stream.filter((snapshot) => snapshot?.phase === "done"),
         Stream.runHead,
       );
-      assert.equal(harness.renameBranch.mock.calls.length, 0);
+      yield* Deferred.await(branchNameInterrupted);
+      assert.equal(harness.renameBranch.mock.calls[0]?.[0]?.newBranch, "t3/fix-the-parser");
+      assert.isUndefined(harness.renameBranch.mock.calls[0]?.[0]?.exactName);
       const projection = yield* threads.getThreadProjection(launched.threadId);
-      const notice = projection.turnItems.find((item) => item.type === "system_notice");
-      assert.include(
-        notice?.type === "system_notice" ? notice.message : "",
-        `stays ${projection.thread.branch}. Text generation failed in generateBranchName: Timed out after 20 seconds.`,
+      assert.equal(projection.thread.branch, "t3/fix-the-parser");
+      assert.isFalse(projection.turnItems.some((item) => item.type === "system_notice"));
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);
+
+it.effect.each([
+  { title: "Parser crash", branch: "t3/parser-crash" },
+  { title: "修正", branch: "t3/fix-parser" },
+])("chooses $branch when the title is $title and generation fails", ({ title, branch }) =>
+  Effect.gen(function* () {
+    const harness = makeHarness({
+      generateBranchName: () =>
+        Effect.fail(new TextGenerationError({ operation: "generateBranchName", detail: "Down" })),
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const launched = yield* launches.launch({
+        ...launchInput({
+          command: "launch:rename-from-title",
+          thread: "thread:rename-from-title",
+          message: "Fix parser",
+          workspace: { type: "worktree", baseRef: "main" },
+        }),
+        title,
+        titleRenamed: true,
+      });
+      yield* tracker.stream(launched.threadId).pipe(
+        Stream.filter((snapshot) => snapshot?.phase === "done"),
+        Stream.runHead,
       );
+      assert.equal(harness.renameBranch.mock.calls[0]?.[0]?.newBranch, branch);
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);
+
+it.effect("lets branch naming run for as long as the worktree takes to create", () =>
+  Effect.gen(function* () {
+    const branchNameStarted = yield* Deferred.make<void>();
+    const allowBranchName = yield* Deferred.make<void>();
+    const checkoutStarted = yield* Deferred.make<void>();
+    const allowCheckout = yield* Deferred.make<void>();
+    const renamedTo = yield* Deferred.make<string>();
+    const harness = makeHarness({
+      generateBranchName: () =>
+        Deferred.succeed(branchNameStarted, undefined).pipe(
+          Effect.andThen(Deferred.await(allowBranchName)),
+          Effect.as({ branch: "generated-branch" }),
+        ),
+      createWorktree: (input) =>
+        Deferred.succeed(checkoutStarted, undefined).pipe(
+          Effect.andThen(Deferred.await(allowCheckout)),
+          Effect.as({
+            worktree: {
+              path: "/repo-worktrees/feature",
+              refName: input.newRefName,
+              headSha: "abc",
+            },
+          } as never),
+        ),
+      renameBranch: (input) =>
+        Deferred.succeed(renamedTo, input.newBranch).pipe(Effect.as({ branch: input.newBranch })),
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      yield* launches.launch(
+        launchInput({
+          command: "launch:slow-checkout",
+          thread: "thread:slow-checkout",
+          message: "Start",
+          workspace: { type: "worktree", baseRef: "main" },
+        }),
+      );
+      yield* Deferred.await(branchNameStarted);
+      yield* Deferred.await(checkoutStarted);
+      // A large repository's checkout outlasts the timeout, and the name isn't needed before it.
+      yield* TestClock.adjust("60 seconds");
+      yield* Deferred.succeed(allowBranchName, undefined);
+      yield* Deferred.succeed(allowCheckout, undefined);
+      assert.equal(yield* Deferred.await(renamedTo), "generated-branch");
     }).pipe(Effect.provide(harness.layer));
   }),
 );

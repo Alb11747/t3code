@@ -975,6 +975,23 @@ it.live("gives every repository one branch name when one of them already has it"
         yield* run(path.join(taskFolder.root, "web"), "symbolic-ref", "--short", "HEAD"),
         "fix-login-2",
       );
+
+      yield* run(api, "branch", "t3");
+      yield* run(web, "branch", "t3-fix-parser");
+      assert.deepEqual(
+        yield* (yield* TaskFolders.TaskFolders).renameBranch({
+          root: taskFolder.root,
+          oldBranch: "fix-login-2",
+          newBranch: "t3/fix-parser",
+        }),
+        { branch: "t3-fix-parser-2" },
+      );
+      for (const { worktreePath } of taskFolder.repositories) {
+        assert.equal(
+          yield* run(worktreePath, "symbolic-ref", "--short", "HEAD"),
+          "t3-fix-parser-2",
+        );
+      }
     }),
   ),
 );

@@ -51,6 +51,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import {
   buildTemporaryWorktreeBranchName,
+  fallbackBranchNameFromText,
   flattenTemporaryWorktreeBranchName,
   formatGeneratedBranchName,
   isTemporaryWorktreeBranch,
@@ -79,7 +80,8 @@ import * as ThreadManagement from "./ThreadManagementService.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import * as TaskFolders from "../workspace/TaskFolders.ts";
 
-// The agent waits for its branch name; a rate-limited provider would hold it for minutes.
+// How long the agent waits for its branch name once its checkout exists; a rate-limited provider
+// would hold it for minutes.
 const BRANCH_NAME_TIMEOUT = "20 seconds";
 
 export type ThreadLaunchWorkspaceStrategy =
@@ -158,6 +160,8 @@ type PreparationInput = Pick<
   readonly reusedWorktree?: { readonly baseRef: string };
   /** Set when an agent asked for this run, with the thread it asked from if it has one. */
   readonly askedByAgent?: { readonly threadId: ThreadId | undefined };
+  /** A title the caller chose, which names the branch if generating a name fails. */
+  readonly chosenTitle?: string;
 };
 
 export interface ThreadLaunchPreparationInput {
@@ -399,6 +403,11 @@ const make = Effect.gen(function* () {
     (message?.createdBy ?? thread.createdBy) === "agent"
       ? { askedByAgent: { threadId: message?.senderThreadId } }
       : {};
+
+  const chosenTitle = (
+    thread: Pick<OrchestrationV2ThreadProjection["thread"], "title" | "titleRenamed">,
+  ): Pick<PreparationInput, "chosenTitle"> =>
+    thread.titleRenamed === true ? { chosenTitle: thread.title } : {};
 
   const recordBranchRenameFailure = Effect.fn("ThreadLaunchService.recordBranchRenameFailure")(
     function* (threadId: ThreadId, runId: RunId, branch: string, cause: Cause.Cause<unknown>) {
@@ -728,16 +737,6 @@ const make = Effect.gen(function* () {
               projectId: input.projectId,
             })
             .pipe(
-              Effect.timeoutOrElse({
-                duration: BRANCH_NAME_TIMEOUT,
-                orElse: () =>
-                  Effect.fail(
-                    new TextGenerationError({
-                      operation: "generateBranchName",
-                      detail: `Timed out after ${BRANCH_NAME_TIMEOUT}.`,
-                    }),
-                  ),
-              }),
               Effect.map((result) => ({
                 branch: result.branch,
                 exactName: settings.branchNamingMode === "custom",
@@ -745,6 +744,25 @@ const make = Effect.gen(function* () {
             );
         },
       );
+      const fallbackBranchNameFor = (message: ThreadLaunchInitialMessage) =>
+        serverSettings.getSettings.pipe(
+          Effect.map((settings) => {
+            const { branchNamingMode, branchNamePrefix, branchNameInstructions } =
+              resolveProjectSettings(settings, input.projectId).settings;
+            const naming = {
+              mode: branchNamingMode,
+              prefix: branchNamePrefix,
+              instructions: branchNameInstructions,
+            };
+            return (
+              (input.chosenTitle === undefined
+                ? null
+                : fallbackBranchNameFromText(input.chosenTitle, naming)) ??
+              fallbackBranchNameFromText(message.text, naming)
+            );
+          }),
+          Effect.orElseSucceed(() => null),
+        );
 
       const requestedBranch = input.workspaceStrategy.branch;
       const generatedTemporaryBranch =
@@ -1044,10 +1062,41 @@ const make = Effect.gen(function* () {
       ) {
         const oldBranch = branch;
         const worktreeCwd = worktreePath;
-        const generatedName =
+        // The timeout starts once the checkout exists: until then a slow name costs nothing, and
+        // creating a large worktree can take far longer than a cold provider CLI.
+        const generatedName = (
           branchName === null
             ? generateBranchNameFor(worktreeCwd, initialMessage)
-            : Fiber.join(branchName);
+            : Fiber.join(branchName)
+        ).pipe(
+          Effect.timeoutOrElse({
+            duration: BRANCH_NAME_TIMEOUT,
+            orElse: () =>
+              stopBranchName.pipe(
+                Effect.andThen(
+                  Effect.fail(
+                    new TextGenerationError({
+                      operation: "generateBranchName",
+                      detail: `Timed out after ${BRANCH_NAME_TIMEOUT}.`,
+                    }),
+                  ),
+                ),
+              ),
+          }),
+          Effect.catch((error) =>
+            fallbackBranchNameFor(initialMessage).pipe(
+              Effect.flatMap((fallback) =>
+                fallback === null
+                  ? Effect.fail(error)
+                  : Effect.logWarning("Branch name generation failed; using a fallback name", {
+                      threadId,
+                      fallback,
+                      cause: error,
+                    }).pipe(Effect.as({ branch: fallback, exactName: false })),
+              ),
+            ),
+          ),
+        );
         branchRename = yield* generatedName.pipe(
           Effect.flatMap(({ branch: newBranch, exactName }) =>
             Effect.suspend(
@@ -1809,16 +1858,14 @@ const make = Effect.gen(function* () {
                 : yield* threads
                     .getThreadRecords(threadId, ["runs"], { runIds: [runId] })
                     .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
-            if (
-              current !== null &&
-              !current.runs.some((run) => run.id === runId && run.status === "preparing")
-            ) {
+            const acceptedRun = current?.runs.find((run) => run.id === runId);
+            if (current !== null && acceptedRun?.status !== "preparing") {
               return yield* releasePreparation(input.commandId);
             }
             const boundWorktreePath = current?.thread.worktreePath ?? null;
             // A retry prepares the workspace the accepted launch asked for, not the
             // retry's own strategy, whose defaults may resolve differently.
-            const accepted = current?.runs.find((run) => run.id === runId)?.workspacePreparation;
+            const accepted = acceptedRun?.workspacePreparation;
             const retryStrategy =
               Option.isSome(launchReceipt) && accepted?.type === "root"
                 ? accepted
@@ -1839,30 +1886,38 @@ const make = Effect.gen(function* () {
             // The thread's link decides, as it does when preparation is retried: a request
             // that reuses a thread names none.
             const { linkOrigin: _requestLinkOrigin, ...preparation } = input;
-            // The accepted run's message says who asked, as it does when preparation is
-            // retried: a request that repeats the launch may name someone else.
-            const acceptedRun = current?.runs.find((run) => run.id === runId);
             const acceptedMessages =
               acceptedRun === undefined
-                ? null
+                ? []
                 : (yield* threads
                     .getThreadRecords(threadId, ["messages"], {
                       messageIds: [acceptedRun.userMessageId],
                     })
                     .pipe(Effect.mapError(mapError(input, "update-thread", threadId)))).messages;
+            // A replay may carry a different sender or request from the accepted run.
+            const acceptedMessage = acceptedMessages.find(
+              (message) => message.id === acceptedRun?.userMessageId,
+            );
             const askedBy =
-              current === null || acceptedRun === undefined || acceptedMessages === null
+              current === null
                 ? input.createdBy === "agent"
                   ? { askedByAgent: { threadId: input.initialMessage?.senderThreadId } }
                   : {}
-                : askedByAgent(
-                    current.thread,
-                    acceptedMessages.find((message) => message.id === acceptedRun.userMessageId),
-                  );
+                : askedByAgent(current.thread, acceptedMessage);
             yield* schedulePreparation(
               {
                 ...preparation,
                 ...askedBy,
+                ...(current === null ? {} : chosenTitle(current.thread)),
+                ...(acceptedMessage === undefined
+                  ? {}
+                  : {
+                      initialMessage: {
+                        text: acceptedMessage.text,
+                        attachments: acceptedMessage.attachments,
+                        context: acceptedMessage.context,
+                      },
+                    }),
                 workspaceStrategy: preparationStrategy,
                 ...(committedThread.linkOrigin === undefined
                   ? {}
@@ -1981,6 +2036,7 @@ const make = Effect.gen(function* () {
         ...(run.workspaceBasePinned ? { workspaceBasePinned: true } : {}),
         ...(thread.linkOrigin === undefined ? {} : { linkOrigin: thread.linkOrigin }),
         ...askedByAgent(thread, message),
+        ...chosenTitle(thread),
         ...(reuse === null ? {} : { reusedWorktree: reuse.reusedWorktree }),
         ...(message === undefined
           ? {}

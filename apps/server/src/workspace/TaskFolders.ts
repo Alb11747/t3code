@@ -1651,16 +1651,19 @@ const make = Effect.gen(function* () {
     if (cwds.length === 0 || input.oldBranch === input.newBranch)
       return { branch: input.oldBranch };
     const renameFailed = fail("create", "Could not rename the branch");
-    const branch =
-      input.exactName === true
-        ? input.newBranch
-        : yield* freeBranchName(
-            "create",
-            input.newBranch,
-            (yield* branchNames(cwds).pipe(Effect.mapError(renameFailed))).map((list) =>
-              list.filter((existing) => existing !== input.oldBranch),
-            ),
-          );
+    let branch = input.newBranch;
+    if (input.exactName !== true) {
+      const names = (yield* branchNames(cwds).pipe(Effect.mapError(renameFailed))).map((list) =>
+        list.filter((existing) => existing !== input.oldBranch),
+      );
+      // A branch at an ancestor ref blocks every suffix below it.
+      const preferred = names.some((list) =>
+        list.some((existing) => input.newBranch.startsWith(`${existing}/`)),
+      )
+        ? input.newBranch.replaceAll("/", "-")
+        : input.newBranch;
+      branch = yield* freeBranchName("create", preferred, names);
+    }
     const renamed: string[] = [];
     yield* Effect.forEach(
       cwds,
