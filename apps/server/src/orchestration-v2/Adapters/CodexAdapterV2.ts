@@ -4964,14 +4964,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               if (context === undefined) {
                 return;
               }
+              const finalAnswerItemIds = (yield* Ref.get(finalAnswerItemIdsByTurn)).get(
+                update.turnId,
+              );
+              const tracksAnswer = finalAnswerItemIds?.has(update.itemId) === true;
               const finalAnswerItem =
-                (yield* Ref.get(finalAnswerItemIdsByTurn)).get(update.turnId)?.has(update.itemId) &&
+                tracksAnswer &&
                 (!update.completed ||
                   context.assistantMessagePhases.get(update.itemId) !== "pending_final_answer");
               if (finalAnswerItem && !update.discarded) {
-                const finalAnswerItemIds = (yield* Ref.get(finalAnswerItemIdsByTurn)).get(
-                  update.turnId,
-                );
                 const completedTexts =
                   (yield* Ref.get(completedFinalAnswerTextsByTurn)).get(update.turnId) ??
                   new Set<string>();
@@ -5017,8 +5018,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 driver: CODEX_PROVIDER,
                 turnItem: artifacts.turnItem,
               });
-              if (finalAnswerItem && update.completed && !update.discarded) {
+              if (
+                update.completed &&
+                !update.discarded &&
+                (finalAnswerItem || (tracksAnswer && message.interrupted))
+              ) {
                 imageTurn(update.turnId).answer = message;
+              }
+              if (finalAnswerItem && update.completed && !update.discarded) {
                 yield* Ref.update(completedFinalAnswerTextsByTurn, (current) => {
                   const updated = new Map(current);
                   const texts = new Set(updated.get(update.turnId) ?? []);
