@@ -1009,8 +1009,9 @@ describe("ThreadAccountService.move (held warm stall)", () => {
     return { providerThreadId, pins, commands, turnItems, attempts, runs, layer };
   };
 
-  it.effect("compacts ahead of queued messages, then continues on the new account", () => {
+  it.effect.each([false, true])("compacts ahead of a queued message (FYI: %s)", (fyi) => {
     const setup = heldSetup();
+    if (fyi) setup.runs[0]!.inboxOnly = true;
     return Effect.gen(function* () {
       yield* TestClock.setTime(NOW);
       const routing = yield* ThreadAccountRouting.make;
@@ -1128,6 +1129,30 @@ describe("ThreadAccountService.move (held warm stall)", () => {
         },
       ],
       messages: [],
+    },
+    {
+      name: "an automatic delivery queued during the stall",
+      heldByPin: undefined,
+      usedTokens: 190_000,
+      runs: [
+        {
+          id: "run-notice",
+          status: "queued",
+          userMessageId: "message-notice",
+          ordinal: 1,
+          queuePosition: 1,
+          requestedAt: DateTime.makeUnsafe(NOW - 60_000),
+        },
+      ],
+      messages: [
+        {
+          id: "message-notice",
+          role: "user",
+          text: "Delegated task completed",
+          attachments: [],
+          delegatedCompletion: { taskIds: ["task-child"] },
+        },
+      ],
     },
   ])("refuses an explicit compact and switch for $name instead of switching", (row) =>
     Effect.gen(function* () {

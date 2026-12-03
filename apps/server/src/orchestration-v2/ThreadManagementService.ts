@@ -81,6 +81,7 @@ import {
 } from "./CompactionBacklog.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import { isBatchableAgentText } from "./AgentMessageBatch.ts";
+import { isPassiveInboxRun } from "./QueuedRunOrder.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { projectedRowEncodedBytes } from "./threadHistoryPaging.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
@@ -1039,7 +1040,9 @@ const make = Effect.gen(function* () {
       }
       const heldByStop = (run: (typeof target.runs)[number]) =>
         run.status === "queued" && run.queueHeld === true;
-      const busy = target.runs.some((run) => !isTerminalRunStatus(run.status) && !heldByStop(run));
+      const busy = target.runs.some(
+        (run) => !isTerminalRunStatus(run.status) && !heldByStop(run) && !isPassiveInboxRun(run),
+      );
       // An agent compacting its own thread is busy with the calling turn; compact after it.
       if (busy && input.senderThreadId !== input.threadId) {
         return yield* new ThreadManagementContextPolicyError({
@@ -1052,7 +1055,12 @@ const make = Effect.gen(function* () {
       if (
         input.mode !== "restart" &&
         input.senderThreadId !== input.threadId &&
-        target.runs.some((run) => heldByStop(run) && run.afterCompactionMessageId === undefined)
+        target.runs.some(
+          (run) =>
+            heldByStop(run) &&
+            !isPassiveInboxRun(run) &&
+            run.afterCompactionMessageId === undefined,
+        )
       ) {
         return yield* new ThreadManagementContextPolicyError({
           threadId: input.threadId,

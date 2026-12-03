@@ -44,6 +44,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import { receivingTurnAccepted } from "./ProviderTurnAcceptance.ts";
+import { restoreBatchInbox } from "./QueuedAgentReportDelivery.ts";
 import {
   REPORT_TO_NOTICE_MESSAGE_PREFIX,
   reportToDeliveryFailuresForMessages,
@@ -461,6 +462,7 @@ const layerBase: Layer.Layer<
       moveTurnItemToEnd?: OrchestrationV2TurnItem["id"],
     ) {
       const reportFailures = [];
+      const restoredInbox = [];
       for (const event of events) {
         if (event.type !== "run.updated") continue;
         const run = event.payload;
@@ -478,6 +480,13 @@ const layerBase: Layer.Layer<
             ? [run.userMessageId]
             : [];
         if (messageIds.length === 0) continue;
+        if (
+          isBatch &&
+          (run.queuedBatchMembers?.length ?? 0) > 0 &&
+          !(yield* receivingTurnAccepted(projectionStore, run, events))
+        ) {
+          restoredInbox.push(...(yield* restoreBatchInbox(projectionStore, event, run)));
+        }
         const messages = yield* projectionStore.getMessagesById(run.threadId, messageIds);
         const reports = [...messages.values()].filter(
           (message) =>
@@ -532,7 +541,7 @@ const layerBase: Layer.Layer<
         ),
       );
       return yield* Effect.forEach(
-        [...events, ...reportFailures],
+        [...events, ...restoredInbox, ...reportFailures],
         (event): Effect.Effect<OrchestrationV2DomainEvent, unknown> =>
           event.type === "turn-item.updated"
             ? turnItemPositions

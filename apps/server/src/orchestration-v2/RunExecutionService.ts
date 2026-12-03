@@ -1,3 +1,4 @@
+import { refusedBeforePrompt } from "./ProviderPromptRefusal.ts";
 import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
@@ -893,6 +894,9 @@ export const layer: Layer.Layer<
           input.run;
         const finalizedRun: OrchestrationV2Run = {
           ...runWithoutDelegatedCompletion,
+          ...(input.terminal.promptDropped === true && input.run.queuedBatchMembers !== undefined
+            ? { queuedBatchPromptRejected: true as const }
+            : {}),
           ...(input.run.codexUsageHold == null ? {} : { codexUsageHold: null }),
           status: persistedStatus,
           completedAt,
@@ -2532,13 +2536,18 @@ export const layer: Layer.Layer<
                               : { unlessInterruptRequested: true }),
                           },
                           openRunOwnedSubagents: openSubagents,
-                          terminal: makeFailedTerminalEvent(
-                            makeProviderFailure({
-                              cause: Cause.squash(cause),
-                              class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
-                            }),
-                            latestItemOrdinal + 1,
-                          ),
+                          terminal: {
+                            ...makeFailedTerminalEvent(
+                              makeProviderFailure({
+                                cause: Cause.squash(cause),
+                                class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
+                              }),
+                              latestItemOrdinal + 1,
+                            ),
+                            ...(refusedBeforePrompt(Cause.squash(cause))
+                              ? { promptDropped: true as const }
+                              : {}),
+                          },
                           failureItemPersisted: false,
                           refreshAfterTurn,
                         }),

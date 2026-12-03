@@ -1,11 +1,13 @@
 import {
+  EventId,
+  TurnItemId,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
-import type { IdAllocatorV2 } from "@t3tools/provider-core/server/IdAllocator";
+import { derive, type IdAllocatorV2 } from "@t3tools/provider-core/server/IdAllocator";
 import { notificationTurnItem } from "@t3tools/provider-core/server/notification";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -125,6 +127,12 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
       ...run,
       batchQueuedReports: undefined,
       queuedReportMessageIds: batch.map(({ message }) => message.id),
+      queuedBatchMembers: batch.flatMap(({ run, message }) =>
+        message.delegatedCompletion !== undefined ||
+        message.notification?.source.kind === "reporting_thread"
+          ? []
+          : [{ runId: run.id, queuePosition: run.queuePosition ?? null }],
+      ),
     };
     const events = yield* Effect.forEach(batch, ({ run: queued, message: report }, index) =>
       Effect.gen(function* () {
@@ -214,3 +222,126 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
     return { run: receivingRun, blocks, leadPrefix: batchLeadPrefix(message) };
   },
 );
+
+export const restoreBatchInbox = Effect.fnUntraced(function* (
+  store: ProjectionStoreV2Shape,
+  terminal: Extract<OrchestrationV2DomainEvent, { type: "run.updated" }>,
+  receiving: OrchestrationV2Run,
+) {
+  const members = receiving.queuedBatchMembers ?? [];
+  if (members.length === 0) return [];
+  const { threadId } = receiving;
+  const { runs } = yield* store.getThreadRecords(threadId, ["runs"], {
+    runIds: members.map(({ runId }) => runId),
+  });
+  const { messages, nodes, attempts } = yield* store.getThreadRecords(
+    threadId,
+    ["messages", "nodes", "attempts"],
+    {
+      messageIds: runs.map((run) => run.userMessageId),
+      nodeIds: runs.flatMap((run) => run.rootNodeId ?? []),
+      attemptIds: runs.flatMap((run) => run.activeAttemptId ?? []),
+    },
+  );
+  const uncertain = terminal.payload.queuedBatchPromptRejected !== true;
+  const events: OrchestrationV2DomainEvent[] = [];
+  for (const { runId, queuePosition } of members) {
+    const run = runs.find((candidate) => candidate.id === runId);
+    if (run?.status !== "cancelled") continue;
+    const message = messages.find((candidate) => candidate.id === run.userMessageId);
+    if (message?.runId !== receiving.id) continue;
+    const item = yield* store.getTurnItem({
+      threadId,
+      itemId: derive.userTurnItem({ messageId: message.id }),
+    });
+    const node = nodes.find((candidate) => candidate.id === run.rootNodeId);
+    const attempt = attempts.find((candidate) => candidate.id === run.activeAttemptId);
+    const { occurredAt } = terminal;
+    const scope = { threadId, runId, providerInstanceId: run.providerInstanceId, occurredAt };
+    const id = (kind: string) => EventId.make(`${terminal.id}:restore-batch:${runId}:${kind}`);
+    events.push(
+      {
+        ...scope,
+        id: id("run"),
+        type: "run.updated",
+        payload: {
+          ...run,
+          status: "queued",
+          queuePosition,
+          completedAt: null,
+          ...(uncertain ? { queueHeld: true } : {}),
+        },
+      },
+      {
+        ...scope,
+        id: id("message"),
+        type: "message.updated",
+        payload: { ...message, runId, nodeId: run.rootNodeId, updatedAt: occurredAt },
+      },
+    );
+    if (node !== undefined)
+      events.push({
+        ...scope,
+        id: id("node"),
+        nodeId: node.id,
+        type: "node.updated",
+        payload: { ...node, status: "pending", completedAt: null },
+      });
+    if (attempt !== undefined)
+      events.push({
+        ...scope,
+        id: id("attempt"),
+        type: "run-attempt.updated",
+        payload: { ...attempt, status: "pending", completedAt: null },
+      });
+    if (
+      item?.runId === receiving.id &&
+      (item.type === "user_message" || item.type === "notification")
+    )
+      events.push({
+        ...scope,
+        id: id("item"),
+        type: "turn-item.updated",
+        payload: {
+          ...item,
+          runId,
+          nodeId: run.rootNodeId,
+          providerThreadId: run.providerThreadId,
+          status: "pending",
+          startedAt: null,
+          completedAt: null,
+          updatedAt: occurredAt,
+        },
+      });
+  }
+  if (uncertain && events.length > 0) {
+    const { occurredAt } = terminal;
+    events.push({
+      id: EventId.make(`${terminal.id}:batch-delivery-uncertain`),
+      type: "turn-item.updated",
+      threadId,
+      runId: receiving.id,
+      occurredAt,
+      payload: {
+        id: TurnItemId.make(`batch-delivery-uncertain:${receiving.id}`),
+        threadId,
+        runId: receiving.id,
+        nodeId: receiving.rootNodeId,
+        providerThreadId: receiving.providerThreadId,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed",
+        type: "system_notice",
+        title: "Inbox delivery unconfirmed",
+        message:
+          "These inbox messages are held. Check whether the provider read them before resuming the queue.",
+        startedAt: occurredAt,
+        completedAt: occurredAt,
+        updatedAt: occurredAt,
+      },
+    });
+  }
+  return events;
+});

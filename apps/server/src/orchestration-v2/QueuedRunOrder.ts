@@ -35,6 +35,7 @@ export function queuedSteeringRunIds(
       .filter(
         (run) =>
           run.status === "queued" &&
+          !isPassiveInboxRun(run) &&
           (run.deliveryIntent === "steer" ||
             ((run.deliveryIntent === "auto" || boundaryMessageIds.has(run.userMessageId)) &&
               (run.queuePosition ?? run.ordinal) < firstFreshPosition)),
@@ -132,8 +133,6 @@ export function queuedAgentReportBatch(
   for (const run of first.status === "queued" ? ordered.slice(1) : ordered) {
     const member = messages.get(run.userMessageId);
     if (!canJoinQueuedBatch(first, run) || member === undefined) break;
-    // User and scheduled prompts keep their own turns and their relative order.
-    if (member.createdBy === "user" || member.scheduledTaskId !== undefined) continue;
     const report = queuedAgentReportText(run, member);
     // Members join only while their run's model still matches the lead's (checked above), and
     // leave the queue when they join, so a later model change cannot split them.
@@ -195,6 +194,18 @@ export function canBatchQueuedMessage(
     (message.senderThreadId !== run.threadId || run.inboxOnly === true) &&
     isBatchableAgentMessage(message)
   );
+}
+
+export const isPassiveInboxRun = (run: OrchestrationV2Run) =>
+  run.status === "queued" && run.inboxOnly === true;
+
+export function withDirectBatch(
+  run: OrchestrationV2Run,
+  message: OrchestrationV2ConversationMessage,
+): OrchestrationV2Run {
+  return run.status === "starting" && canBatchQueuedMessage(run, message)
+    ? { ...run, batchQueuedReports: true }
+    : run;
 }
 
 /**

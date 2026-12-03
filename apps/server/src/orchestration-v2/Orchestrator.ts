@@ -244,6 +244,8 @@ import { receivingTurnAccepted } from "./ProviderTurnAcceptance.ts";
 import {
   isAutomaticCompletionRun,
   canBatchQueuedMessage,
+  isPassiveInboxRun,
+  withDirectBatch,
   queuedRunsInDeliveryOrder,
   queuedSteeringRunIds,
 } from "./QueuedRunOrder.ts";
@@ -2928,7 +2930,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Only a wake that starts a turn on its own; a busy or held thread keeps its order.
     if (
       projection.thread.compactBeforeCacheExpires === false ||
-      projection.runs.some((run) => isActiveRun(run) || run.status === "queued") ||
+      projection.runs.some(
+        (run) => isActiveRun(run) || (run.status === "queued" && !isPassiveInboxRun(run)),
+      ) ||
       projection.messages.some((message) => message.id === command.messageId)
     )
       return false;
@@ -8310,6 +8314,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       userMessageId: input.messageId,
       batchQueuedReports: undefined,
       queuedReportMessageIds: undefined,
+      queuedBatchMembers: undefined,
+      queuedBatchPromptRejected: undefined,
       status: "starting",
       contextHandoffId: restartHandoff?.id ?? targetRun.contextHandoffId,
     };
@@ -10439,16 +10445,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               createdAt: now,
               updatedAt: now,
             }
-          : {
-              ...reusableProviderThread,
-              providerSessionId,
-              lastRunOrdinal: ordinal,
-              handoffIds: appendContextHandoffId(
-                reusableProviderThread.handoffIds,
-                legacyImportHandoff?.id ?? null,
-              ),
-              updatedAt: now,
-            };
+          : command.inboxOnly === true
+            ? reusableProviderThread
+            : {
+                ...reusableProviderThread,
+                providerSessionId,
+                lastRunOrdinal: ordinal,
+                handoffIds: appendContextHandoffId(
+                  reusableProviderThread.handoffIds,
+                  legacyImportHandoff?.id ?? null,
+                ),
+                updatedAt: now,
+              };
       const attemptId = idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 });
       const rootNodeId = idAllocator.derive.rootNode({ runId });
       const checkpointScope =
@@ -10630,14 +10638,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }
           : null;
       const emitEvent = emit(events, command);
-      yield* emitEvent({
-        type: "provider-thread.updated",
-        threadId: command.threadId,
-        driver: adapter.driver,
-        providerInstanceId: modelSelection.instanceId,
-        occurredAt: now,
-        payload: providerThread,
-      });
+      // Parking an FYI does not use the provider or refresh its cache age.
+      if (providerThread !== reusableProviderThread) {
+        yield* emitEvent({
+          type: "provider-thread.updated",
+          threadId: command.threadId,
+          driver: adapter.driver,
+          providerInstanceId: modelSelection.instanceId,
+          occurredAt: now,
+          payload: providerThread,
+        });
+      }
       if (legacyImportHandoff !== null) {
         yield* emitEvent({
           type: "context-handoff.updated",
@@ -10655,7 +10666,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         nodeId: rootNodeId,
         providerInstanceId: modelSelection.instanceId,
         occurredAt: now,
-        payload: run,
+        payload: command.freshContext === true ? run : withDirectBatch(run, message),
       });
       yield* completeSourcePlan(now);
       const supersededForkTransfer = supersedesForkTransfer
@@ -11695,7 +11706,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       nodeId: rootNodeId,
       providerInstanceId: modelSelection.instanceId,
       occurredAt: now,
-      payload: run,
+      payload: command.freshContext === true ? run : withDirectBatch(run, message),
     });
     yield* completeSourcePlan(now);
     yield* emitEvent({

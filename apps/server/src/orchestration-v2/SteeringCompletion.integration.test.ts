@@ -639,6 +639,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     beforeFirstTurnStarts = () => Effect.void,
     beforePrompt = () => Effect.void,
     rejectPrompt = () => false,
+    rejectionConfirmed = true,
     replacementNativeThreadId,
   }: {
     canRestart?: boolean;
@@ -667,6 +668,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
       turn: ProviderAdapter.ProviderAdapterV2TurnInput,
     ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error>;
     rejectPrompt?: (turn: ProviderAdapter.ProviderAdapterV2TurnInput) => boolean;
+    rejectionConfirmed?: boolean;
     replacementNativeThreadId?: string;
   } = {},
 ) {
@@ -748,7 +750,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
                 threadId: turn.threadId,
                 providerThreadId: turn.providerThread.id,
                 runId: turn.runId,
-                refusedBeforePrompt: true,
+                refusedBeforePrompt: rejectionConfirmed,
               });
             }
             yield* turnUpdated(turn, "running");
@@ -855,9 +857,8 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     Layer.provide(CommandReceiptStore.layer.pipe(Layer.provide(databaseLayer))),
     Layer.provideMerge(layerRuntime),
   );
-  const startFirstTurn = Effect.gen(function* () {
+  const createThread = Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
     const threadId = ThreadId.make(`thread:${name}`);
     yield* orchestrator.dispatch({
       type: "thread.create",
@@ -873,6 +874,12 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
       createdBy: "user",
       creationSource: "web",
     });
+    return threadId;
+  });
+  const startFirstTurn = Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    const threadId = yield* createThread;
     const running = yield* orchestrator.streamDomainEvents.pipe(
       Stream.filter(
         (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
@@ -910,6 +917,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     interrupted,
     backgrounded,
     layer,
+    createThread,
     startFirstTurn,
   };
 });
@@ -2829,6 +2837,167 @@ const queueReportingNotice = Effect.fn("queueReportingNotice")(function* (
   });
   return reporterId;
 });
+
+const sendBatchFixture = Effect.fnUntraced(function* (
+  threadId: ThreadId,
+  text: string,
+  kind: "agent" | "user" | "scheduled" | "command",
+) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  yield* orchestrator.dispatch({
+    type: "message.dispatch",
+    commandId: CommandId.make(`send:${text}`),
+    threadId,
+    messageId: MessageId.make(`message:${text}`),
+    text,
+    attachments: [],
+    dispatchMode: { type: "queue_after_active" },
+    createdBy: kind === "user" ? "user" : "agent",
+    creationSource: kind === "user" ? "web" : kind === "agent" ? "mcp" : "server",
+    ...(kind === "user" || kind === "scheduled" ? { queueIntent: "queue" as const } : {}),
+    senderThreadId: kind === "agent" ? ThreadId.make("thread:sender") : undefined,
+    scheduledTaskId: kind === "scheduled" ? ScheduledTaskId.make("task:barrier") : undefined,
+    notification:
+      kind === "command"
+        ? { source: { kind: "command" }, outcome: "completed", summary: text }
+        : undefined,
+  });
+});
+
+const finishBatchFixtureTurn = Effect.fnUntraced(function* (
+  harness: Effect.Success<ReturnType<typeof nextTurnSelectionHarness>>,
+  threadId: ThreadId,
+  index: number,
+) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+  const input = harness.started[index]!;
+  const running = yield* orchestrator.streamDomainEvents.pipe(
+    Stream.filter(
+      (event) =>
+        event.type === "provider-turn.updated" && event.payload.runAttemptId === input.attemptId,
+    ),
+    Stream.take(1),
+    Stream.runCollect,
+    Effect.forkScoped({ startImmediately: true }),
+  );
+  const settled = yield* orchestrator.streamDomainEvents.pipe(
+    Stream.filter(
+      (event) =>
+        event.type === "run.updated" &&
+        event.payload.id === input.runId &&
+        event.payload.status === "completed",
+    ),
+    Stream.take(1),
+    Stream.runDrain,
+    Effect.forkScoped,
+  );
+  let turn = (yield* orchestrator.getThreadProjection(threadId)).providerTurns.find(
+    (candidate) => candidate.runAttemptId === input.attemptId,
+  );
+  if (turn === undefined) {
+    const [event] = yield* Fiber.join(running);
+    turn = event?.type === "provider-turn.updated" ? event.payload : undefined;
+  } else yield* Fiber.interrupt(running);
+  if (turn === undefined) return yield* Effect.die("The test provider never opened its turn");
+  yield* Queue.offer(harness.events, {
+    type: "provider_turn.updated",
+    driver: input.providerThread.driver,
+    providerTurn: { ...turn, status: "completed", completedAt: yield* DateTime.now },
+  });
+  yield* Queue.offer(harness.events, {
+    type: "turn.terminal",
+    driver: input.providerThread.driver,
+    providerThreadId: turn.providerThreadId,
+    providerTurnId: turn.id,
+    runOrdinal: input.runOrdinal,
+    status: "completed",
+    failure: null,
+    threadDisposition: "reusable",
+  });
+  yield* Fiber.join(settled);
+  yield* worker.drain();
+  yield* orchestrator.resumeQueuedRuns;
+  yield* worker.drain();
+});
+
+it.effect.each(["user", "scheduled"] as const)(
+  "keeps an intervening %s prompt ahead of the later agent input",
+  (kind) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* nextTurnSelectionHarness("inbox-queue-barrier");
+        yield* Effect.gen(function* () {
+          const threadId = yield* harness.startFirstTurn;
+          yield* sendBatchFixture(threadId, "alpha", "agent");
+          yield* sendBatchFixture(threadId, "barrier", kind);
+          yield* sendBatchFixture(threadId, "bravo", "agent");
+          for (const index of [0, 1, 2]) yield* finishBatchFixtureTurn(harness, threadId, index);
+          assert.deepEqual(
+            harness.started.map(({ message }) => message.messageId),
+            ["message:first", "message:alpha", "message:barrier", "message:bravo"],
+          );
+          assert.notInclude(harness.started[1]!.message.text, "bravo");
+        }).pipe(Effect.provide(harness.layer));
+      }),
+    ),
+);
+
+it.effect.each([false, true])(
+  "batches co-arriving command and agent notices on idle start (command first: %s)",
+  (commandFirst) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* nextTurnSelectionHarness("inbox-idle-start");
+        yield* Effect.gen(function* () {
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const threadId = yield* harness.createThread;
+          yield* sendBatchFixture(threadId, "alpha", commandFirst ? "command" : "agent");
+          yield* sendBatchFixture(threadId, "bravo", commandFirst ? "agent" : "command");
+          yield* worker.drain();
+          assert.lengthOf(harness.started, 1);
+          assert.include(harness.started[0]!.message.text, "alpha");
+          assert.include(harness.started[0]!.message.text, "bravo");
+        }).pipe(Effect.provide(harness.layer));
+      }),
+    ),
+);
+
+it.effect.each([true, false])(
+  "restores rejected batch members and holds uncertain ones (refused before prompt: %s)",
+  (rejectionConfirmed) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* nextTurnSelectionHarness("inbox-rejected-batch", {
+          rejectPrompt: (turn) => turn.message.messageId === "message:alpha",
+          rejectionConfirmed,
+        });
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const threadId = yield* harness.startFirstTurn;
+          yield* sendBatchFixture(threadId, "alpha", "agent");
+          yield* sendBatchFixture(threadId, "bravo", "command");
+          const before = yield* orchestrator.getThreadProjection(threadId);
+          const member = before.runs.find((run) => run.userMessageId === "message:bravo")!;
+          yield* finishBatchFixtureTurn(harness, threadId, 0);
+          const after = yield* orchestrator.getThreadProjection(threadId);
+          const restored = after.runs.find((run) => run.id === member.id);
+          assert.isDefined(restored);
+          assert.notEqual(restored!.status, "cancelled");
+          if (!rejectionConfirmed) {
+            assert.isTrue(restored!.queueHeld);
+            assert.isTrue(
+              after.turnItems.some((item) => item.title === "Inbox delivery unconfirmed"),
+            );
+          }
+          assert.equal(
+            after.messages.find((message) => message.id === member.userMessageId)?.runId,
+            member.id,
+          );
+        }).pipe(Effect.provide(harness.layer));
+      }),
+    ),
+);
 
 // regression: #33454 a steer that restarts a completion wake run left its cohort claimed forever
 const startCompletionWake = Effect.fn("startCompletionWake")(function* (

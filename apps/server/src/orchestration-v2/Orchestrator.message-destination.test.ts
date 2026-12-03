@@ -346,6 +346,13 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
         : {}),
     };
     if (scenario === "compact") {
+      const fyi = yield* messages.sendToThread({
+        ...input,
+        commandId: CommandId.make("send:passive-inbox"),
+        messageId: MessageId.make("message:passive-inbox"),
+        inboxOnly: true,
+      });
+      expect(fyi.run.status).toBe("queued");
       const sent = yield* messages.sendToThread({ ...input, contextPolicy: "compact" });
       expect(sent.delivery).toBe("queued");
       expect(sent.run.afterCompactionMessageId).toBe(MessageId.make(`${input.messageId}:compact`));
@@ -671,7 +678,7 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
   ),
 );
 
-it.effect.each(["cold", "warm", "off", "never", "snoozed", "issue-watch"] as const)(
+it.effect.each(["cold", "with-fyi", "warm", "off", "never", "snoozed", "issue-watch"] as const)(
   "a server wake into a cold large Claude conversation compacts it first ($0)",
   (scenario) =>
     Effect.gen(function* () {
@@ -720,6 +727,20 @@ it.effect.each(["cold", "warm", "off", "never", "snoozed", "issue-watch"] as con
         ],
       });
       yield* TestClock.adjust(scenario === "warm" ? "69 minutes" : "70 minutes");
+      if (scenario === "with-fyi") {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("send:passive-fyi"),
+          threadId,
+          messageId: MessageId.make("message:passive-fyi"),
+          text: "Saved for the next turn.",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "mcp",
+          inboxOnly: true,
+        });
+      }
       const messageId = MessageId.make("message:server-wake");
       const notice = {
         commandId: CommandId.make("send:server-wake"),

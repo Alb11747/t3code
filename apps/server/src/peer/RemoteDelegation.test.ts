@@ -2723,6 +2723,14 @@ it.effect("stopping the parent stops follow-up work on a task there that has its
       });
 
       // The parent sends the thread there a follow-up, which starts a run there as a new task.
+      const fyi = yield* a.call("t3_thread_send", {
+        environmentId: box.environmentId,
+        threadId: delegated.remoteChild.threadId,
+        message: "For reference, the log is saved.",
+        priority: "fyi",
+      });
+      expect(fyi.isError, JSON.stringify(fyi.content)).toBe(false);
+      expect(fyi.structuredContent).not.toHaveProperty("taskId");
       const sent = yield* a.call("t3_thread_send", {
         environmentId: box.environmentId,
         threadId: delegated.remoteChild.threadId,
@@ -2730,7 +2738,10 @@ it.effect("stopping the parent stops follow-up work on a task there that has its
       });
       expect(sent.isError, JSON.stringify(sent.content)).toBe(false);
       const followUpId = (sent.structuredContent as { taskId: NodeId }).taskId;
-      expect(yield* Ref.get(thread.sent)).toEqual(["Now run the slow suite too."]);
+      expect(yield* Ref.get(thread.sent)).toEqual([
+        "For reference, the log is saved.",
+        "Now run the slow suite too.",
+      ]);
       expect(yield* Ref.get(thread.interrupted)).toBe(0);
 
       yield* a.threads.stopDelegatedTasks({

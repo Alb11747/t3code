@@ -977,6 +977,15 @@ export const OrchestrationV2Run = Schema.Struct({
   userMessageId: MessageId,
   /** Queue admission allows eligible messages to join when the provider is ready. */
   batchQueuedReports: Schema.optional(Schema.Literal(true)),
+  queuedBatchMembers: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        runId: RunId,
+        queuePosition: Schema.NullOr(NonNegativeInt),
+      }),
+    ),
+  ),
+  queuedBatchPromptRejected: Schema.optional(Schema.Literal(true)),
   /** Original messages joined to this provider input, in delivery order. */
   queuedReportMessageIds: Schema.optional(Schema.Array(MessageId)),
   rootNodeId: Schema.NullOr(NodeId),
