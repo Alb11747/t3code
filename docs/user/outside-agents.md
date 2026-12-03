@@ -53,7 +53,7 @@ t3 thread list
 
 - Pass `--worktree <base-branch>`, `--title` / `--generate-title`, `--provider <id> --model <slug>`, `--option id=value` (e.g. `reasoningEffort=high` for Codex, `effort=high` for Claude), or `-` to read the prompt from stdin.
 - `--wait` prints the reply and exits `1` on failure/stop or `2` when waiting for user input. Add `--json` for structured output including the thread ID.
-- `t3 thread list --path <dir> --json` lists the threads and projects in any project working in, under, or above that folder, and says whether the folder exists, is empty, or is still bound to one of them. Add `--include-archived` to list archived and deleted threads too. Agents use `t3_thread_list` with `path`.
+- `t3 thread list --path <dir> --json` lists the threads and projects in any project working in, under, or above that folder, and says whether the folder exists, is empty, or is still bound to one of them. Add `--include-archived` to list archived and deleted threads too. Agents use `t3_thread_list` with `path`. A folder reached through a symlink or junction matches only under the path T3 stored or its real path, and a new worktree can exist on disk briefly before its thread records it, so cleanup scripts should also skip recently modified folders.
 
 ### Delegate from an existing thread
 
