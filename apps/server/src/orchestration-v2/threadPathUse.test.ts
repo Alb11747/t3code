@@ -1,6 +1,15 @@
 import { assert, describe, it } from "@effect/vitest";
+import { ProjectId, ThreadId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 
-import { looseAncestorKeys, looseThreadPathKey, threadPathRelation } from "./threadPathUse.ts";
+import {
+  canonicalAbsolutePath,
+  looseAncestorKeys,
+  looseThreadPathKey,
+  resolvePathUses,
+  threadPathRelation,
+  type PathUseField,
+} from "./threadPathUse.ts";
 
 describe("threadPathRelation", () => {
   it("matches Windows paths across drive-letter case, separators and trailing slashes", () => {
@@ -47,5 +56,80 @@ describe("loose path keys", () => {
     assert.deepStrictEqual(looseAncestorKeys("/home/me"), ["", "/home"]);
     assert.deepStrictEqual(looseAncestorKeys("c:"), []);
     assert.deepStrictEqual(looseAncestorKeys(""), []);
+  });
+});
+
+describe("canonicalAbsolutePath", () => {
+  it("resolves dot segments, doubled and trailing separators by the path's own shape", () => {
+    assert.equal(canonicalAbsolutePath("C:/Work//T3/./wt-1/../wt-2/"), "C:\\Work\\T3\\wt-2");
+    assert.equal(canonicalAbsolutePath("/home//me/./wt/../wt-2/"), "/home/me/wt-2");
+    assert.equal(canonicalAbsolutePath("C:\\"), "C:\\");
+  });
+
+  it("refuses relative and drive-relative paths", () => {
+    assert.isNull(canonicalAbsolutePath("projects/a"));
+    assert.isNull(canonicalAbsolutePath("./a"));
+    assert.isNull(canonicalAbsolutePath("C:"));
+  });
+});
+
+describe("resolvePathUses", () => {
+  const thread = (id: string, field: PathUseField, path: string, deleted = false) => ({
+    threadId: ThreadId.make(id),
+    projectId: ProjectId.make("project:a"),
+    title: id,
+    updatedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
+    archived: false,
+    deleted,
+    settled: false,
+    field,
+    path,
+  });
+
+  it("keeps each thread's closest match and drops loose false positives", () => {
+    const uses = resolvePathUses(
+      {
+        threads: [
+          thread("thread:b", "taskFolder", "C:\\Work\\task"),
+          thread("thread:b", "worktreePath", "C:\\Work\\task\\app"),
+          thread("thread:a", "worktreePath", "C:\\Work\\task\\appendix"),
+        ],
+        projects: [],
+      },
+      "C:\\Work\\task\\app",
+    );
+    assert.deepStrictEqual(
+      uses.threads.map((use) => [use.threadId, use.field, use.relation]),
+      [["thread:b", "worktreePath", "exact"]],
+    );
+    assert.isTrue(uses.bound);
+  });
+
+  it("counts a containing folder and a thread-less project as bound, but not a deleted thread", () => {
+    const project = (deleted: boolean) => ({
+      projectId: ProjectId.make("project:home"),
+      title: "Home",
+      deleted,
+      field: "projectRoot" as const,
+      path: "C:\\Users\\me",
+    });
+    assert.isTrue(
+      resolvePathUses({ threads: [], projects: [project(false)] }, "C:\\Users\\me\\scratch").bound,
+    );
+    assert.isFalse(
+      resolvePathUses(
+        {
+          threads: [thread("thread:gone", "worktreePath", "C:\\Users\\me\\scratch", true)],
+          projects: [project(true)],
+        },
+        "C:\\Users\\me\\scratch",
+      ).bound,
+    );
+    assert.isTrue(
+      resolvePathUses(
+        { threads: [thread("thread:root", "projectRoot", "C:\\Users\\me")], projects: [] },
+        "C:\\Users\\me\\scratch",
+      ).bound,
+    );
   });
 });

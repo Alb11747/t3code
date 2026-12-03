@@ -2415,9 +2415,24 @@ const threadPathCandidatesUseTheWorktreeKeyIndex = Effect.gen(function* () {
       .pipe(Effect.as(thread));
   };
   const nowIso = DateTime.formatIso(now);
+  const tracked = JSON.stringify([{ path: "D:/Shared/lib", name: "lib" }]);
   yield* sql`
-    INSERT INTO projection_projects (project_id, title, workspace_root, scripts_json, created_at, updated_at)
-    VALUES ('project:repo', 'Repo', 'C:\\Repos\\app', '[]', ${nowIso}, ${nowIso})
+    INSERT INTO projection_projects
+      (project_id, title, workspace_root, scripts_json, created_at, updated_at, tracked_folders_json)
+    VALUES
+      ('project:repo', 'Repo', ${"C:\\Repos\\app"}, '[]', ${nowIso}, ${nowIso}, ${tracked}),
+      ('project:idle', 'Idle', 'E:/Idle', '[]', ${nowIso}, ${nowIso}, '[]')
+  `;
+  // A two-repository task folder: the thread works in app/, its sibling lib/ sits beside it.
+  const repositories = JSON.stringify([
+    { repositoryPath: "D:/Shared/lib", worktreePath: "C:/Work/T3/task-1/lib", name: "lib" },
+  ]);
+  yield* sql`
+    INSERT INTO task_folders
+      (root, real_root, project_id, project_root, anchor, project_path, project_is_worktree,
+       repositories_json, created_at)
+    VALUES ('C:/Work/T3/task-1', 'C:/Work/T3/task-1', 'project:repo', ${"C:\\Repos\\app"},
+      'C:/Repos', 'C:/Work/T3/task-1/app', 1, ${repositories}, ${nowIso})
   `;
   yield* create("thread:wt", { projectId: "project:repo", worktreePath: "C:\\Work\\T3\\wt-1" });
   yield* create("thread:wt-archived", {
@@ -2429,6 +2444,10 @@ const threadPathCandidatesUseTheWorktreeKeyIndex = Effect.gen(function* () {
   yield* create("thread:sibling", {
     projectId: "project:repo",
     worktreePath: "C:\\Work\\T3\\wt-10",
+  });
+  yield* create("thread:task", {
+    projectId: "project:repo",
+    worktreePath: "C:/Work/T3/task-1/app",
   });
   yield* create("thread:root", { projectId: "project:repo", worktreePath: null });
   const deleted = yield* create("thread:deleted", {
@@ -2444,38 +2463,61 @@ const threadPathCandidatesUseTheWorktreeKeyIndex = Effect.gen(function* () {
   });
 
   const candidates = (key: string, ancestorKeys: ReadonlyArray<string>) =>
-    store
-      .listThreadPathCandidates({ key, ancestorKeys })
-      .pipe(
-        Effect.map((rows) =>
-          rows
-            .map((row) => [row.threadId, row.field, row.archived, row.deleted, row.settled])
-            .toSorted((left, right) => String(left[0]).localeCompare(String(right[0]))),
-        ),
-      );
+    store.listThreadPathCandidates({ key, ancestorKeys }).pipe(
+      Effect.map(({ threads, projects }) => ({
+        threads: threads
+          .map((row) => [String(row.threadId), row.field, row.archived, row.deleted, row.settled])
+          .toSorted((left, right) => String(left[0]).localeCompare(String(right[0]))),
+        projects: projects.map((row) => [row.projectId, row.field, row.path]),
+      })),
+    );
   // The loose key range keeps wt-10 out of wt-1 and finds archived and deleted threads.
-  assert.deepEqual(yield* candidates("c:/work/t3/wt-1", ["c:", "c:/work", "c:/work/t3"]), [
-    ["thread:deleted", "worktreePath", false, true, false],
-    ["thread:wt", "worktreePath", false, false, false],
-    ["thread:wt-archived", "worktreePath", true, false, true],
-  ]);
-  // A path inside the project root finds the thread working at the root.
-  assert.deepEqual(yield* candidates("c:/repos/app/src", ["c:", "c:/repos", "c:/repos/app"]), [
-    ["thread:root", "projectRoot", false, false, false],
-  ]);
+  assert.deepEqual(yield* candidates("c:/work/t3/wt-1", ["c:", "c:/work", "c:/work/t3"]), {
+    threads: [
+      ["thread:deleted", "worktreePath", false, true, false],
+      ["thread:wt", "worktreePath", false, false, false],
+      ["thread:wt-archived", "worktreePath", true, false, true],
+    ],
+    projects: [],
+  });
+  // A path inside the project root finds the project and the thread working at its root.
+  assert.deepEqual(yield* candidates("c:/repos/app/src", ["c:", "c:/repos", "c:/repos/app"]), {
+    threads: [["thread:root", "projectRoot", false, false, false]],
+    projects: [["project:repo", "projectRoot", "C:\\Repos\\app"]],
+  });
+  // A tracked folder outside the root belongs to the project and its root-mode threads.
+  assert.deepEqual(yield* candidates("d:/shared/lib", ["d:", "d:/shared"]), {
+    threads: [["thread:root", "trackedFolder", false, false, false]],
+    projects: [["project:repo", "trackedFolder", "D:/Shared/lib"]],
+  });
+  // A sibling repository's worktree belongs to the thread working in the task folder.
+  assert.deepEqual(
+    yield* candidates("c:/work/t3/task-1/lib", [
+      "c:",
+      "c:/work",
+      "c:/work/t3",
+      "c:/work/t3/task-1",
+    ]),
+    { threads: [["thread:task", "taskFolder", false, false, false]], projects: [] },
+  );
+  // A project with no threads still claims its folder.
+  assert.deepEqual(yield* candidates("e:/idle", ["e:"]), {
+    threads: [],
+    projects: [["project:idle", "projectRoot", "E:/Idle"]],
+  });
 
   const { tracer, statements } = traceSqlStatements();
   yield* store
     .listThreadPathCandidates({ key: "c:/work", ancestorKeys: ["c:"] })
     .pipe(Effect.withTracer(tracer));
-  const query = statements.find((statement) => statement.includes("projection_projects"));
+  const query = statements.find((statement) => statement.includes("AS worktree_path"));
   assert.isDefined(query);
   const plan = (yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${query}`))
     .map((row) => row.detail)
     .join("\n");
-  // Worktree matches read the key index; only the small project table is scanned.
+  // Worktree matches read the key index instead of scanning threads.
   assert.include(plan, "worktree_path_key_idx");
-  assert.notMatch(plan, /SCAN t/);
+  assert.notMatch(plan, /SCAN t\b/);
 });
 
 const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {

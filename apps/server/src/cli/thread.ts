@@ -12,6 +12,7 @@ import {
   TrimmedNonEmptyString,
   type OrchestratorMcpThreadDetail,
   type OrchestratorMcpThreadListItem,
+  type OrchestratorMcpProjectPathMatch,
   type OrchestratorMcpThreadPathMatch,
   type OrchestratorMcpThreadRun,
   type OrchestratorMcpThreadStatus,
@@ -955,8 +956,8 @@ const decodeThreadId = (value: string) =>
   );
 
 /**
- * Fork: which threads use a folder, for cleanup tools. The folder facts come from
- * this machine, which is the server's: the CLI only reaches a server it runs beside.
+ * Fork: what uses a folder, for cleanup tools. The folder facts come from this
+ * machine, which is the server's: the CLI only reaches a server it runs beside.
  */
 const listThreadsUsingPath = Effect.fn("cli.thread.listThreadsUsingPath")(function* (
   tools: ThreadTools,
@@ -968,17 +969,33 @@ const listThreadsUsingPath = Effect.fn("cli.thread.listThreadsUsingPath")(functi
     yield* HostProcess.WorkingDirectory,
     yield* expandHomePath(options.path),
   );
-  const matches: Array<OrchestratorMcpThreadPathMatch> = [];
-  let cursor: number | null = 0;
-  while (cursor !== null) {
-    const page: OrchestratorMcpThreadListResult = yield* tools.call(
-      "t3_thread_list",
-      // Always fetch archived and deleted threads so `bound` sees every claim.
-      { path: target, includeArchived: true, limit: 100, cursor },
-      OrchestratorMcpThreadListResult,
-    );
-    matches.push(...(page.pathMatches ?? []));
-    cursor = page.nextCursor;
+  const realPath = yield* fileSystem.realPath(target).pipe(Effect.option);
+  // A junction or symlink may be stored under either spelling, so ask about both.
+  const queried = [
+    target,
+    ...(Option.isSome(realPath) && realPath.value !== target ? [realPath.value] : []),
+  ];
+  const threads = new Map<string, OrchestratorMcpThreadPathMatch>();
+  const projects = new Map<string, OrchestratorMcpProjectPathMatch>();
+  let bound = false;
+  for (const queryPath of queried) {
+    let cursor: number | null = 0;
+    while (cursor !== null) {
+      const page: OrchestratorMcpThreadListResult = yield* tools.call(
+        "t3_thread_list",
+        { path: queryPath, includeArchived: options.includeArchived, limit: 100, cursor },
+        OrchestratorMcpThreadListResult,
+      );
+      // The server decides `bound` over every match, archived threads included.
+      bound ||= page.pathBound === true;
+      for (const match of page.pathMatches ?? []) {
+        if (!threads.has(match.threadId)) threads.set(match.threadId, match);
+      }
+      for (const match of page.projectPathMatches ?? []) {
+        projects.set(`${match.projectId}\0${match.matchedField}\0${match.matchedPath}`, match);
+      }
+      cursor = page.nextCursor;
+    }
   }
   const entries = yield* fileSystem.readDirectory(target).pipe(Effect.option);
   const exists =
@@ -986,22 +1003,28 @@ const listThreadsUsingPath = Effect.fn("cli.thread.listThreadsUsingPath")(functi
     (yield* fileSystem.exists(target).pipe(Effect.orElseSucceed(() => false)));
   const folder = {
     path: target,
+    ...(queried.length > 1 ? { realPath: queried[1] } : {}),
     exists,
     // null when the path is missing or not a readable directory.
     empty: Option.isSome(entries) ? entries.value.length === 0 : null,
-    // Bound: a thread that is not deleted (archived included) works in this folder or inside it.
-    bound: matches.some((match) => !match.deleted && match.relation !== "contains"),
+    bound,
   };
-  const listed = options.includeArchived
-    ? matches
-    : matches.filter((match) => !match.archived && !match.deleted);
   if (options.json) {
-    return yield* printJson({ ...folder, threads: listed });
+    return yield* printJson({
+      ...folder,
+      threads: [...threads.values()],
+      projects: [...projects.values()],
+    });
   }
   yield* Console.log(
     `${folder.path}  ${folder.exists ? (folder.empty === true ? "empty" : "exists") : "missing"}  ${folder.bound ? "bound" : "unbound"}`,
   );
-  for (const match of listed) {
+  for (const match of projects.values()) {
+    yield* Console.log(
+      `project ${match.projectId}  ${match.relation.padEnd(8)}  ${match.deleted ? "[deleted] " : ""}${match.title}  ${match.matchedPath}`,
+    );
+  }
+  for (const match of threads.values()) {
     const flags = [match.archived ? "archived" : "", match.deleted ? "deleted" : ""]
       .filter((flag) => flag !== "")
       .join(",");
@@ -1024,7 +1047,9 @@ const threadListCommand = Command.make("list", {
     Flag.optional,
   ),
   includeArchived: Flag.Boolean("include-archived").pipe(
-    Flag.withDescription("With --path, also list archived and deleted threads."),
+    Flag.withDescription(
+      "With --path, also list archived and deleted threads. `bound` counts archived ones either way.",
+    ),
     Flag.withDefault(false),
   ),
   json: jsonFlag,

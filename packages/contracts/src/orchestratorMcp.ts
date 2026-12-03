@@ -652,9 +652,13 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
 });
 export type OrchestratorMcpThreadListItem = typeof OrchestratorMcpThreadListItem.Type;
 
+const OrchestratorMcpPathRelation = Schema.Literals(["exact", "inside", "contains"]);
+
 /**
- * Fork: a thread whose folder (its worktree, else its project's root) is a listed `path`
- * (`exact`), inside it (`inside`), or above it (`contains`).
+ * Fork: a thread using a listed `path`: its folder is the path (`exact`), inside it (`inside`), or
+ * above it (`contains`). The folder is its worktree, the task folder holding that worktree, or,
+ * without a worktree, its project's root or a tracked folder. Each thread appears once, by its
+ * closest match.
  */
 export const OrchestratorMcpThreadPathMatch = Schema.Struct({
   threadId: ThreadId,
@@ -667,19 +671,37 @@ export const OrchestratorMcpThreadPathMatch = Schema.Struct({
   deleted: Schema.Boolean,
   settled: Schema.Boolean,
   updatedAt: IsoDateTime,
-  matchedField: Schema.Literals(["worktreePath", "projectRoot"]),
+  matchedField: Schema.Literals(["worktreePath", "taskFolder", "projectRoot", "trackedFolder"]),
   matchedPath: Schema.String,
-  relation: Schema.Literals(["exact", "inside", "contains"]),
+  relation: OrchestratorMcpPathRelation,
 });
 export type OrchestratorMcpThreadPathMatch = typeof OrchestratorMcpThreadPathMatch.Type;
+
+/** Fork: a project whose root or tracked folder relates to a listed `path`, with or without threads. */
+export const OrchestratorMcpProjectPathMatch = Schema.Struct({
+  projectId: ProjectId,
+  title: Schema.String,
+  deleted: Schema.Boolean,
+  matchedField: Schema.Literals(["projectRoot", "trackedFolder"]),
+  matchedPath: Schema.String,
+  relation: OrchestratorMcpPathRelation,
+});
+export type OrchestratorMcpProjectPathMatch = typeof OrchestratorMcpProjectPathMatch.Type;
 
 export const OrchestratorMcpThreadListResult = Schema.Struct({
   /** null with `allProjects`. */
   projectId: Schema.NullOr(ProjectId),
   currentThreadId: Schema.NullOr(ThreadId),
   threads: Schema.Array(OrchestratorMcpThreadListItem),
-  /** Fork: present only with `path`, which leaves `threads` empty. */
+  /** Fork: present only with `path`, which leaves `threads` empty. Paged, ordered by thread id. */
   pathMatches: Schema.optional(Schema.Array(OrchestratorMcpThreadPathMatch)),
+  /** Fork: with `path`, every matching project on every page. */
+  projectPathMatches: Schema.optional(Schema.Array(OrchestratorMcpProjectPathMatch)),
+  /**
+   * Fork: with `path`, whether anything still uses it, in any relation and across all pages: a
+   * thread that is not deleted (archived counts) or a project that is not deleted.
+   */
+  pathBound: Schema.optional(Schema.Boolean),
   nextCursor: Schema.NullOr(NonNegativeInt),
   total: NonNegativeInt,
 });

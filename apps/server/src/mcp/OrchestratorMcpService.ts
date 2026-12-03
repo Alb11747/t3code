@@ -88,7 +88,6 @@ import {
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
-import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
 import {
   normalizeThreadPullRequestKey,
@@ -135,6 +134,7 @@ import {
   runOutcome,
 } from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import { canonicalAbsolutePath } from "../orchestration-v2/threadPathUse.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
 import { firstLineTitle } from "./firstLineTitle.ts";
 import { reportOnChoiceOf, resolveReportTo } from "./reportTo.ts";
@@ -1776,14 +1776,33 @@ const make = Effect.gen(function* () {
     input: OrchestratorMcpThreadListInput,
     path: string,
   ) {
-    if (!isWindowsAbsolutePath(path) && !path.startsWith("/")) {
+    const canonical = canonicalAbsolutePath(path);
+    if (canonical === null) {
       return yield* failure("invalid_request", "`path` must be an absolute path.");
+    }
+    // Clients that fill every optional field send `[]` and `false`, which filter nothing.
+    const ignored = [
+      input.projectId !== undefined && "projectId",
+      input.allProjects === true && "allProjects",
+      (input.statuses?.length ?? 0) > 0 && "statuses",
+      input.titleContains !== undefined && "titleContains",
+      input.settled !== undefined && "settled",
+      input.snoozed !== undefined && "snoozed",
+      input.stalled !== undefined && "stalled",
+      input.includeSubagents === false && "includeSubagents",
+    ].filter((name) => name !== false);
+    if (ignored.length > 0) {
+      return yield* failure(
+        "invalid_request",
+        `\`path\` lists every project's threads and takes only includeArchived, cursor and limit; drop ${ignored.join(", ")}.`,
+      );
     }
     const listFailure = (error: unknown) =>
       failure("orchestration_error", `Unable to list threads: ${errorMessage(error)}`);
-    const uses = (yield* threadManagement
-      .findThreadsUsingPath(path)
-      .pipe(Effect.mapError(listFailure))).filter(
+    const found = yield* threadManagement
+      .findThreadsUsingPath(canonical)
+      .pipe(Effect.mapError(listFailure));
+    const uses = found.threads.filter(
       (use) => input.includeArchived === true || (!use.archived && !use.deleted),
     );
     const cursor = input.cursor ?? 0;
@@ -1830,6 +1849,15 @@ const make = Effect.gen(function* () {
           relation: use.relation,
         };
       }),
+      projectPathMatches: found.projects.map((project) => ({
+        projectId: project.projectId,
+        title: project.title,
+        deleted: project.deleted,
+        matchedField: project.field,
+        matchedPath: project.path,
+        relation: project.relation,
+      })),
+      pathBound: found.bound,
       nextCursor: cursor + limit < uses.length ? cursor + limit : null,
       total: uses.length,
     } satisfies OrchestratorMcpThreadListResult;

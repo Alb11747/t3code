@@ -229,10 +229,10 @@ import {
   type ActiveShellIndexEntry,
   type ActiveThreadListEntry,
   type OlderSettledThreadsQuery,
-  type ThreadPathCandidate,
   type ShellSnapshotOptions,
 } from "./ProjectionStore.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
+import type { PathUseCandidates } from "./threadPathUse.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
@@ -688,7 +688,7 @@ export interface OrchestratorV2Shape {
   readonly listThreadPathCandidates: (input: {
     readonly key: string;
     readonly ancestorKeys: ReadonlyArray<string>;
-  }) => Effect.Effect<ReadonlyArray<ThreadPathCandidate>, OrchestratorV2Error>;
+  }) => Effect.Effect<PathUseCandidates, OrchestratorV2Error>;
   /** Fork: unarchived threads whose reportTo names this thread. */
   readonly getReportingThreads: (
     ownerThreadId: ThreadId,

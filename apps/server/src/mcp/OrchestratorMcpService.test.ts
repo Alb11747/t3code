@@ -7528,6 +7528,7 @@ describe("OrchestratorMcpService thread list", () => {
     path: input.relation === "exact" ? "/projects/project:a" : "/projects/project:a/wt",
     relation: input.relation,
   });
+  const pathQueries: Array<string> = [];
   const shellRequests: Array<ReadonlyArray<ThreadId>> = [];
   const service = layerOrchestratorService.pipe(
     Layer.provide(
@@ -7549,16 +7550,31 @@ describe("OrchestratorMcpService thread list", () => {
                 hasRemoteTasks: false,
               })),
             ),
-          findThreadsUsingPath: (path) =>
-            Effect.succeed(
+          findThreadsUsingPath: (path) => {
+            pathQueries.push(path);
+            return Effect.succeed(
               path === "/projects/project:a"
-                ? [
-                    pathUse("thread:a-snoozed", { relation: "exact" }),
-                    pathUse("thread:a-archived", { relation: "inside", archived: true }),
-                    pathUse("thread:a-deleted", { relation: "inside", deleted: true }),
-                  ]
-                : [],
-            ),
+                ? {
+                    threads: [
+                      pathUse("thread:a-archived", { relation: "inside", archived: true }),
+                      pathUse("thread:a-deleted", { relation: "inside", deleted: true }),
+                      pathUse("thread:a-snoozed", { relation: "exact" }),
+                    ],
+                    projects: [
+                      {
+                        projectId: ProjectId.make("project:a"),
+                        title: "project:a",
+                        deleted: false,
+                        field: "projectRoot" as const,
+                        path: "/projects/project:a",
+                        relation: "exact" as const,
+                      },
+                    ],
+                    bound: true,
+                  }
+                : { threads: [], projects: [], bound: false },
+            );
+          },
           getShellSnapshot: (options) => {
             const threadIds = options?.threadIds ?? shells.map((thread) => thread.id);
             shellRequests.push(threadIds);
@@ -7726,15 +7742,22 @@ describe("OrchestratorMcpService thread list", () => {
     }).pipe(Effect.provide(service)),
   );
 
-  it.effect("lists the threads using a path, adding archived and deleted ones on request", () =>
+  it.effect("lists what uses a path, adding archived and deleted threads on request", () =>
     Effect.gen(function* () {
       const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
-      const active = yield* mcp.listThreads(client, { path: "/projects/project:a" });
+      const active = yield* mcp.listThreads(client, { path: "/projects//project:a/./" });
+      // The path is canonicalized before the lookup.
+      assert.equal(pathQueries.at(-1), "/projects/project:a");
       assert.deepStrictEqual(active.threads, []);
       assert.deepStrictEqual(
         active.pathMatches?.map((match) => [match.threadId, match.status, match.relation]),
         [["thread:a-snoozed", "running", "exact"]],
       );
+      assert.deepStrictEqual(
+        active.projectPathMatches?.map((match) => [match.projectId, match.matchedField]),
+        [["project:a", "projectRoot"]],
+      );
+      assert.isTrue(active.pathBound);
       const all = yield* mcp.listThreads(client, {
         path: "/projects/project:a",
         includeArchived: true,
@@ -7750,8 +7773,8 @@ describe("OrchestratorMcpService thread list", () => {
           match.matchedPath,
         ]),
         [
-          ["thread:a-snoozed", false, false, false, "worktreePath", "/projects/project:a"],
           ["thread:a-archived", true, false, true, "worktreePath", "/projects/project:a/wt"],
+          ["thread:a-deleted", false, true, false, "worktreePath", "/projects/project:a/wt"],
         ],
       );
       assert.deepStrictEqual([all.total, all.nextCursor], [3, 2]);
@@ -7761,17 +7784,37 @@ describe("OrchestratorMcpService thread list", () => {
         cursor: 2,
       });
       assert.deepStrictEqual(
-        rest.pathMatches?.map((match) => [match.threadId, match.status, match.deleted]),
-        [["thread:a-deleted", "idle", true]],
+        rest.pathMatches?.map((match) => match.threadId),
+        ["thread:a-snoozed"],
+      );
+      // Projects and `pathBound` cover every match on every page.
+      assert.deepStrictEqual([rest.projectPathMatches?.length, rest.pathBound], [1, true]);
+      const unused = yield* mcp.listThreads(client, { path: "/elsewhere" });
+      assert.deepStrictEqual(
+        [unused.pathMatches, unused.projectPathMatches, unused.pathBound],
+        [[], [], false],
       );
     }).pipe(Effect.provide(service)),
   );
 
-  it.effect("refuses a relative path", () =>
+  it.effect("refuses a relative path and filters a path lookup would ignore", () =>
     Effect.gen(function* () {
       const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
-      const error = yield* mcp.listThreads(client, { path: "projects/a" }).pipe(Effect.flip);
-      assert.equal(error.code, "invalid_request");
+      const relative = yield* mcp.listThreads(client, { path: "projects/a" }).pipe(Effect.flip);
+      assert.equal(relative.code, "invalid_request");
+      assert.include(relative.message, "absolute");
+      const combined = yield* mcp
+        .listThreads(client, { path: "/projects/project:a", allProjects: true, settled: false })
+        .pipe(Effect.flip);
+      assert.equal(combined.code, "invalid_request");
+      assert.include(combined.message, "allProjects, settled");
+      // Empty lists and an explicit includeSubagents are what form-filling clients send.
+      const filled = yield* mcp.listThreads(client, {
+        path: "/projects/project:a",
+        statuses: [],
+        includeSubagents: true,
+      });
+      assert.equal(filled.pathBound, true);
     }).pipe(Effect.provide(service)),
   );
 
