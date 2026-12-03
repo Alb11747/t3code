@@ -1056,7 +1056,11 @@ const make = Effect.gen(function* () {
     >["dispatchMode"];
     if (compactBeforeSend || guardedCompactCommand) {
       dispatchMode = { type: "queue_after_active" };
-    } else if (!startsNewTurn && (explicitSteer || mode === "auto") && steeringTarget !== undefined) {
+    } else if (
+      !startsNewTurn &&
+      (explicitSteer || mode === "auto") &&
+      steeringTarget !== undefined
+    ) {
       dispatchMode = {
         type: mode === "restart" ? "restart_active" : "steer_active",
         targetRunId: steeringTarget.id,

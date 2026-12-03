@@ -2332,7 +2332,9 @@ export const layerWsRpc = (
                         runtimeMode: input.runtimeMode,
                         interactionMode: input.interactionMode,
                         workspaceStrategy,
-                        ...(input.accountChoice === undefined ? {} : { accountChoice: input.accountChoice }),
+                        ...(input.accountChoice === undefined
+                          ? {}
+                          : { accountChoice: input.accountChoice }),
                         ...(input.initialMessage === undefined
                           ? {}
                           : {

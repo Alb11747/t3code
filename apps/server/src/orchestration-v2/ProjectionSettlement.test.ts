@@ -353,7 +353,17 @@ it.effect(
       );
       assert.deepEqual(
         new Set(eligible.map((thread) => thread.id)),
-        new Set([idle, completed, queued, snoozed, woke, background, persistent, rolledBack, always]),
+        new Set([
+          idle,
+          completed,
+          queued,
+          snoozed,
+          woke,
+          background,
+          persistent,
+          rolledBack,
+          always,
+        ]),
       );
       assert.deepEqual(
         (yield* store.getSettlementCandidates(undefined, { alwaysOnly: true })).map(

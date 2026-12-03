@@ -20365,7 +20365,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     // A provider update invalidated the plan. The transaction left no receipt to replay.
     if (committed === null) {
-      return yield* dispatchWithReceiptEffect(command, cascadeIds, cancellingTask, pendingRestartStop);
+      return yield* dispatchWithReceiptEffect(
+        command,
+        cascadeIds,
+        cancellingTask,
+        pendingRestartStop,
+      );
     }
     if (committed.receipt.status === "rejected") {
       return yield* new OrchestratorCommandPreviouslyRejectedError({
