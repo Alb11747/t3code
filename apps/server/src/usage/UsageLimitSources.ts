@@ -45,6 +45,7 @@ import {
   type RouterListing,
 } from "./cliproxyApi.ts";
 
+const isUsageLimitSourceError = Schema.is(UsageLimitSourceError);
 const decodeHttpQuotaJson = Schema.decodeUnknownEffect(Schema.fromJsonString(HttpQuotaResponse));
 const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResponse")(function* (
   response: HttpClientResponse.HttpClientResponse,
@@ -640,7 +641,7 @@ export const make = Effect.gen(function* () {
     },
     refreshLock.withPermits(1),
     Effect.mapError((error) =>
-      Schema.is(UsageLimitSourceError)(error)
+      isUsageLimitSourceError(error)
         ? error
         : new UsageLimitSourceError({ detail: "Could not update the Codex credit policy." }),
     ),

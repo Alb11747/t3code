@@ -25,6 +25,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
 
 const encodeConfigEvent = Schema.encodeSync(ServerConfigStreamEvent);
+const decodeConfigEvent = Schema.decodeEffect(ServerConfigStreamEvent);
 
 it.effect("keeps malformed source URLs encodable for config subscribers", () =>
   Effect.gen(function* () {
@@ -170,12 +171,12 @@ it.effect("publishes a Codex credit policy through the server config subscriptio
     expect(snapshots[0]?.codexCreditPolicy).toEqual(policy);
     expect(snapshots[1]?.accounts[0]?.routerAlias).toBe("forecast@example.test");
 
-    const encoded = yield* Schema.encodeEffect(ServerConfigStreamEvent)({
+    const encoded = encodeConfigEvent({
       version: 1,
       type: "usageLimitSourcesUpdated",
       payload: { sources: snapshots },
     });
-    const decoded = yield* Schema.decodeEffect(ServerConfigStreamEvent)(encoded);
+    const decoded = yield* decodeConfigEvent(encoded);
     expect(decoded).toMatchObject({
       type: "usageLimitSourcesUpdated",
       payload: {

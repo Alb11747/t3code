@@ -1319,7 +1319,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
     ).pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(CodexCreditPolicy)),
       Effect.mapError((error) =>
-        Schema.is(UsageLimitSourceError)(error)
+        isUsageLimitSourceError(error)
           ? error
           : new UsageLimitSourceError({
               detail: "The router returned an invalid Codex credit policy.",
