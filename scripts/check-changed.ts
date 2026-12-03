@@ -10,6 +10,7 @@
 //   vp run check:changed                  compare against the closest merge base with any remote main
 //   vp run check:changed <ref>            compare against the merge base with <ref>
 //   vp run check:changed --concurrency 1  run the steps one at a time
+//   vp run check:changed --direct-importers  include tests that import a changed source
 //
 // Uncommitted and untracked files count. Affected packages come from
 // .github/scripts/ci-changes.cjs, the same mapping CI uses to gate its jobs.
@@ -222,6 +223,72 @@ export const splitTests = (tests: Iterable<string>) => {
     nodeTests: all.filter((file) => NODE_TEST.test(file)),
   };
 };
+export const directImporterTests = Effect.fn("checkChanged.directImporterTests")(function* (
+  root: string,
+  changedSources: ReadonlyArray<string>,
+  testFiles: ReadonlyArray<string>,
+  workspacePackages: ReadonlySet<string>,
+) {
+  if (changedSources.length === 0) return [];
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const ts = yield* Effect.promise(() => import("typescript"));
+  const canonicalPath = (file: string) => {
+    const normalized = path.normalize(file);
+    return ts.sys.useCaseSensitiveFileNames ? normalized : normalized.toLowerCase();
+  };
+  const changed = new Set(changedSources.map((file) => canonicalPath(path.join(root, file))));
+  const options = {
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    resolveJsonModule: true,
+  };
+  const cache = ts.createModuleResolutionCache(root, canonicalPath, options);
+  const host = {
+    ...ts.sys,
+    // An import of a deleted source still makes the test relevant.
+    fileExists: (file: string) => changed.has(canonicalPath(file)) || ts.sys.fileExists(file),
+  };
+
+  return yield* Effect.filter(
+    testFiles,
+    (file) =>
+      Effect.gen(function* () {
+        const importer = path.join(root, file);
+        if (!(yield* fs.exists(importer))) return false;
+        const content = yield* fs.readFileString(importer);
+        const { importedFiles } = ts.preProcessFile(content, true, true);
+        return importedFiles.some(({ fileName }) => {
+          const name = fileName
+            .split("/")
+            .slice(0, fileName.startsWith("@") ? 2 : 1)
+            .join("/");
+          const webAlias = fileName.startsWith("~/");
+          if (
+            !fileName.startsWith(".") &&
+            !fileName.startsWith("#") &&
+            !webAlias &&
+            !workspacePackages.has(name)
+          ) {
+            return false;
+          }
+          const specifier = webAlias
+            ? path.join(root, "apps/web/src", fileName.slice(2))
+            : fileName;
+          const resolved = ts.resolveModuleName(
+            specifier,
+            importer,
+            options,
+            host,
+            cache,
+          ).resolvedModule;
+          return resolved !== undefined && changed.has(canonicalPath(resolved.resolvedFileName));
+        });
+      }),
+    { concurrency: 16 },
+  );
+});
+
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // A flag wins over its environment variable; either must be a positive integer.
@@ -247,6 +314,7 @@ export const docReaderTests = (files: ReadonlyArray<string>) =>
 
 const checkChanged = Effect.fn("checkChanged")(function* (input: {
   readonly ref: Option.Option<string>;
+  readonly directImporters: boolean;
   readonly concurrency: Option.Option<number>;
   readonly timeout: Option.Option<number>;
 }) {
@@ -294,6 +362,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     const hash = NodeCrypto.createHash("sha256");
     // CI changes test behavior (vite.config.ts rejects .only under CI).
     hash.update(`${process.version}\0${base}\0${ci}\0`);
+    if (input.directImporters) hash.update("direct-importers\0");
     hash.update(
       yield* git(root, [
         "diff",
@@ -356,6 +425,28 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   for (const test of docReaderTests(files)) tests.add(test);
   // It reads files other than the ones beside it, so no changed file selects it.
   if (affected.includes("t3")) tests.add("apps/server/src/provider/AgentContextBudget.test.ts");
+  if (input.directImporters) {
+    const changedSources = files.filter((file) => CODE.test(file) && !TEST.test(file));
+    if (changedSources.length > 0) {
+      const listed = yield* git(root, [
+        "ls-files",
+        "-z",
+        "--cached",
+        "--others",
+        "--exclude-standard",
+      ]);
+      const candidates = [...new Set(listed.toString().split("\0"))].filter(
+        (file) => TEST.test(file) && !file.startsWith(".repos/"),
+      );
+      const importers = yield* directImporterTests(
+        root,
+        changedSources,
+        candidates,
+        new Set(packages.map((pkg) => pkg.name)),
+      );
+      for (const test of importers) tests.add(test);
+    }
+  }
   const { vitestTests, nodeTests } = splitTests(tests);
 
   // React Compiler coverage compiles every client source file, so run only the
@@ -601,6 +692,9 @@ export const checkChangedCommand = Command.make(
     ref: Argument.String("ref").pipe(
       Argument.withDescription("Compare against the merge base with this ref."),
       Argument.optional,
+    ),
+    directImporters: Flag.Boolean("direct-importers").pipe(
+      Flag.withDescription("Also test files that directly import a changed source."),
     ),
     concurrency: Flag.Int("concurrency").pipe(
       Flag.withDescription(

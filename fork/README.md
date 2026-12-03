@@ -270,6 +270,10 @@ Authorized fork work (features, bug fixes, and workflow fixes) includes pushing 
 
 5. Validate locally as `AGENTS.md` describes: focused regression tests,
    `vp run check:changed`, and a real-client pass when the behavior needs one.
+   For a landing on Lazarus, run the changed-file step with
+   `ssh lazarus t3ci run <commit> -- vp run check:changed <base> --direct-importers`.
+   Use the range's intended base and record the result in the receipt. This also
+   runs tests that directly import changed sources and can take several minutes.
    For changes confined to fork tooling and workflows, run the relevant Node
    script tests, shell/workflow validation and changed-file format/lint checks;
    app-wide tests and typechecks add no evidence for those files.

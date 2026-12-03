@@ -10,6 +10,8 @@ import { afterAll, assert, describe, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
@@ -18,6 +20,7 @@ import * as TestClock from "effect/testing/TestClock";
 import {
   comparisonBase,
   defaultConcurrency,
+  directImporterTests,
   docReaderTests,
   gitLines,
   ignoredCheckInputs,
@@ -173,6 +176,48 @@ describe("check:changed", () => {
       },
     );
   });
+
+  it.effect("adds direct importers without following transitive imports", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped();
+      const entries = {
+        "runtime/EventSink.ts": "export const event = 1;",
+        "runtime/helper.ts": 'export { event } from "./EventSink.ts";',
+        "other/EventSink.ts": "export const event = 2;",
+        "apps/web/src/view.ts": "export const view = 1;",
+        "tests/FoundationPersistence.test.ts":
+          'import {\n  event,\n} from "../runtime/EventSink.js";',
+        "tests/Shutdown.test.ts": 'void import("../runtime/EventSink.ts");',
+        "tests/Alias.test.ts": 'import { view } from "~/view";',
+        "tests/DeletedSource.test.ts": 'import "../runtime/removed.js";',
+        "tests/Transitive.test.ts": 'import { event } from "../runtime/helper.ts";',
+        "tests/SameBasename.test.ts": 'import { event } from "../other/EventSink.ts";',
+        "tests/Comment.test.ts": '// import "../runtime/EventSink.ts";',
+      };
+      for (const [file, source] of Object.entries(entries)) {
+        const target = path.join(root, file);
+        yield* fs.makeDirectory(path.dirname(target), { recursive: true });
+        yield* fs.writeFileString(target, source);
+      }
+      const result = yield* directImporterTests(
+        root,
+        ["runtime/EventSink.ts", "runtime/removed.ts", "apps/web/src/view.ts"],
+        [
+          ...Object.keys(entries).filter((file) => file.endsWith(".test.ts")),
+          "tests/Removed.test.ts",
+        ],
+        new Set(),
+      );
+      assert.deepStrictEqual(result, [
+        "tests/FoundationPersistence.test.ts",
+        "tests/Shutdown.test.ts",
+        "tests/Alias.test.ts",
+        "tests/DeletedSource.test.ts",
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 
   it.effect("fails instead of returning an empty file list when git exits nonzero", () => {
     const spawner = (exitCode: number) =>
