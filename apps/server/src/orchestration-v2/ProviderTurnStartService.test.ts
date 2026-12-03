@@ -1819,6 +1819,7 @@ effectIt.effect(
                   getRuntimeRecoveryProjection: () => Effect.sync(harness.projection),
                 }),
                 Layer.mock(EventSink.EventSinkV2)({
+                  retireReportSteersAfterProcessLoss: Effect.succeed(0),
                   commitCommand: ({ events }) =>
                     Effect.sync(() => {
                       harness.updateProjection((projection) =>

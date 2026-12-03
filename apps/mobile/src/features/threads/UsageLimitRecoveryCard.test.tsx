@@ -33,7 +33,12 @@ vi.mock("../../components/ui/Button", () => ({
     </button>
   ),
 }));
-vi.mock("../../state/threads", () => ({ threadEnvironment: { updateMetadata: {} } }));
+vi.mock("../../lib/uuid", () => ({ uuidv4: () => "message-1" }));
+vi.mock("../../state/session", () => ({ useEnvironmentScope: () => true }));
+vi.mock("../../state/server", () => ({ serverEnvironment: { updateSettings: {} } }));
+vi.mock("../../state/threads", () => ({
+  threadEnvironment: { updateMetadata: {}, startTurn: {} },
+}));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => vi.fn() }));
 
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";

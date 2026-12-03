@@ -95,9 +95,8 @@ function CodexHoldButton(props: {
         description:
           thrownErrorMessage(cause, props.resolve) ?? props.resolve(msg("An error occurred.")),
       });
-    } finally {
-      setPending(false);
     }
+    setPending(false);
   }
   return (
     <Button size="xs" variant="ghost" disabled={pending} onClick={() => void performAction()}>
