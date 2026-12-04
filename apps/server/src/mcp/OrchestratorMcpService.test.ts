@@ -7384,7 +7384,7 @@ describe("OrchestratorMcpService thread lookup", () => {
             .pipe(Effect.flip);
           assert.equal(error.code, "thread_not_sendable");
           assert.include(error.message, 'mode: "auto"');
-          assert.include(error.message, '"queue"');
+          assert.notInclude(error.message, '"queue"');
         }
       }).pipe(
         Effect.provide(

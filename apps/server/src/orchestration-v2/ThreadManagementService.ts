@@ -1081,7 +1081,9 @@ const make = Effect.gen(function* () {
     const restartsAfterStop =
       input.mode === "restart" &&
       steerableRun === undefined &&
-      target.runs.some((run) => run.status === "queued" && run.queueHeld === true);
+      target.runs.some(
+        (run) => run.status === "queued" && run.queueHeld === true && !isPassiveInboxRun(run),
+      );
     // Automatic sends to a router-held turn must stay out of the provider's input queue.
     // A fresh send, or one that asks for a result, never joins a running turn.
     const startsNewTurn = input.freshContext === true || input.outputSchema !== undefined;

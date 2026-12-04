@@ -100,6 +100,15 @@ describe("thread workflows", () => {
     expect(metadataReads).toBe(0);
   });
 
+  it("keeps pending FYIs out of the queue while exposing uncertain deliveries", () => {
+    const pending = { id: "pending", status: "queued", inboxOnly: true };
+    const uncertain = { ...pending, id: "uncertain", deliveryUncertain: true };
+    const regular = { id: "regular", status: "queued" };
+    expect(
+      getUserQueuedThreadRuns({ runs: [pending, uncertain, regular], messages: [] } as never),
+    ).toEqual([uncertain, regular]);
+  });
+
   it("forks paged compactions without source control records while respecting live run status", () => {
     const input = compactionForkInput();
     const projectedItem = {
