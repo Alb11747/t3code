@@ -60,7 +60,7 @@ const layerBatchTest = ProviderReplayHarness.layerWithRegistry(
   { runEffectWorker: false },
 );
 
-it.effect("keeps FYIs in the inbox until the queue is resumed", () =>
+it.effect("keeps FYIs in the inbox even when the queue is resumed", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const threadId = ThreadId.make("thread:agent-inbox");
@@ -109,10 +109,13 @@ it.effect("keeps FYIs in the inbox until the queue is resumed", () =>
       threadId,
     });
     const released = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
-    expect(released.runs.find((run) => run.status === "starting")).toMatchObject({
-      userMessageId: "fyi:first",
-      batchQueuedReports: true,
+    expect(released.runs.map((run) => run.status)).toEqual(["queued", "queued"]);
+    const visible = yield* orchestrator.getThreadRecords(threadId, ["runs"], {
+      latestRunLimit: 1,
+      inboxRuns: "hide",
     });
+    expect(visible.runs).toEqual([]);
+    expect(yield* orchestrator.getRunCount(threadId)).toBe(0);
   }).pipe(Effect.provide(layerTest)),
 );
 

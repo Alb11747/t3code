@@ -84,6 +84,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { prepareQueuedAgentReportDelivery } from "./QueuedAgentReportDelivery.ts";
+import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -3253,6 +3254,13 @@ export const layer: Layer.Layer<
             }),
         ),
       );
+      const includeQueuedReports =
+        runningRun.batchQueuedReports === true && deliverySession === session;
+      const prepareProviderInput =
+        !slashCommand &&
+        !isBufferedProviderNotification(message) &&
+        attempt.recovery === undefined &&
+        unsentResumeMessage === undefined;
       const launching = runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
@@ -3330,10 +3338,7 @@ export const layer: Layer.Layer<
               ),
             }
           : {}),
-        ...(runningRun.batchQueuedReports === true &&
-        deliverySession === session &&
-        attempt.recovery === undefined &&
-        unsentResumeMessage === undefined
+        ...(prepareProviderInput
           ? {
               prepareProviderInput: () =>
                 threadCommands.withLock(
@@ -3352,6 +3357,8 @@ export const layer: Layer.Layer<
                       ids: idAllocator,
                       run: current,
                       message,
+                      providerText: userText,
+                      includeQueuedReports,
                     });
                     return prepared === undefined ? (true as const) : (prepared ?? false);
                   }),

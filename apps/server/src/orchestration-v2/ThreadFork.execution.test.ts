@@ -1666,6 +1666,18 @@ it.effect("merge-back rejects a second fork's context until the first is consume
     const first = yield* forkAndRun("first");
     const second = yield* forkAndRun("second");
 
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("merge-back-guard-fyi"),
+      threadId: parentId,
+      messageId: MessageId.make("merge-back-guard-fyi"),
+      text: "Saved the reference.",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "mcp",
+      inboxOnly: true,
+    });
     yield* mergeBack("merge-back-guard-first", first);
     const refusedFresh = yield* orchestrator
       .dispatch({
