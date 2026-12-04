@@ -143,15 +143,20 @@ it.effect.each([
             return command === "adb" && args.includes("devices")
               ? {
                   code: adbFails ? 1 : 0,
-                  stdout:
-                    "List of devices attached\nR52T10ABCDE            device usb:1-1 product:gts9wifi model:SM_X710 device:gts9wifi transport_id:1\n\n",
+                  stdout: [
+                    "List of devices attached",
+                    "R52T10ABCDE device usb:1-1 product:gts9wifi model:SM_X710 device:gts9wifi transport_id:1",
+                    // The emulator exits before its properties can be read.
+                    ...(args.includes("-l") ? ["emulator-5554 device"] : []),
+                  ].join("\n"),
                   stderr: "",
                 }
               : command === "adb" && args.includes("getprop")
                 ? {
-                    code: 0,
-                    stdout:
-                      "[ro.product.manufacturer]: [samsung]\n[ro.product.model]: [SM-X710]\n[ro.build.version.release]: [15]\n",
+                    code: args.includes("emulator-5554") ? 1 : 0,
+                    stdout: args.includes("emulator-5554")
+                      ? ""
+                      : "[ro.product.manufacturer]: [samsung]\n[ro.product.model]: [SM-X710]\n[ro.build.version.release]: [15]\n",
                     stderr: "",
                   }
                 : { code: 0, stdout: "", stderr: "" };
@@ -167,6 +172,7 @@ it.effect.each([
         expect(listed.detail).toBe("Could not list Android devices (adb devices -l).");
         return;
       }
+      expect(listed.devices.map((device) => device.id)).toEqual(["R52T10ABCDE"]);
       expect(listed.devices).toContainEqual(
         expect.objectContaining({
           id: "R52T10ABCDE",
@@ -320,7 +326,13 @@ const fixture = Effect.fn("fixture")(function* (
             () =>
               connection.adbDevices ?? {
                 code: 0,
-                stdout: `List of devices attached\n${booted ? "emulator-5554\tdevice\n" : ""}`,
+                stdout: [
+                  "List of devices attached",
+                  ...(booted ? ["emulator-5554\tdevice"] : []),
+                  ...devices
+                    .filter((device) => device.platform === "android" && device.booted)
+                    .map((device) => `${device.id}\tdevice`),
+                ].join("\n"),
                 stderr: "",
               },
           )
@@ -926,7 +938,7 @@ it.effect.each([
   },
 ])("when a host stops listing a session's device, $case", ({ endsDevices, kept }) =>
   Effect.gen(function* () {
-    const { service, endDevice } = yield* fixture(
+    const { service, endDevice, connection } = yield* fixture(
       Effect.void,
       undefined,
       false,
@@ -942,6 +954,11 @@ it.effect.each([
       "emulator-5554",
     ]);
     endDevice();
+    connection.adbDevices = {
+      code: 0,
+      stdout: "List of devices attached\nemulator-5554\tdevice\n",
+      stderr: "",
+    };
     yield* service.list;
     expect((yield* service.state).sessions).toHaveLength(kept);
   }),
@@ -1141,6 +1158,42 @@ it.effect.each([
         detail: "The device hub did not answer within 40 seconds.",
         incompletePlatforms,
       });
+    }),
+);
+
+it.effect.each(["offline", "gone"] as const)(
+  "does not publish a booted emulator when adb reports it %s",
+  (state) =>
+    Effect.gen(function* () {
+      const { service, connection, requests } = yield* fixture();
+      const threadId = ThreadId.make("emulator-exited");
+      yield* service.configure({ enabled: true });
+      const session = yield* service.open({
+        threadId,
+        deviceId: "Pixel_API_35",
+        platform: "android",
+      });
+      const offline = state === "offline";
+      connection.adbDevices = {
+        code: 0,
+        stdout: `List of devices attached\n${offline ? "emulator-5554\toffline\n" : ""}`,
+        stderr: "",
+      };
+
+      const listed = yield* service.list;
+      const deviceId = offline ? "emulator-5554" : "Pixel_API_35";
+      expect(listed.devices).toMatchObject([{ id: deviceId, booted: false }]);
+      expect(listed.sessions).toEqual(offline ? [session] : []);
+      const error = yield* service
+        .open({
+          threadId: ThreadId.make("reopening-emulator"),
+          deviceId,
+          platform: "android",
+        })
+        .pipe(Effect.flip);
+      expect(error._tag).toBe(offline ? "DeviceOperationError" : "DeviceNotFoundError");
+      expect(requests.filter((url) => url.endsWith("/boot"))).toHaveLength(offline ? 1 : 2);
+      expect((yield* service.state).sessions).toEqual(offline ? [session] : []);
     }),
 );
 
@@ -1703,7 +1756,12 @@ it.effect.each([LOCAL_DEVICE_HOST_ID, "ssh-fixture"])(
   (hostId) =>
     Effect.gen(function* () {
       let enumeration = { code: 1, stdout: "private stdout", stderr: "private stderr" };
-      const run = () => Effect.sync(() => enumeration);
+      const run = (command: string) =>
+        Effect.sync(() =>
+          command === "adb"
+            ? { code: 0, stdout: "List of devices attached\nemulator-5554\tdevice\n", stderr: "" }
+            : enumeration,
+        );
       const hubDevices = [
         { id: "iphone", name: "iPhone", platform: "ios", physical: false },
         { id: "phone", name: "Pixel", platform: "android", physical: true },
