@@ -384,36 +384,40 @@ it.live.each(["turn", DEFAULT_THREAD_REPORT_ON] as const)(
       const messageId = ReportToNotices.finishedReportToNoticeMessageId(childId, run!.id);
       const effectId = EffectOutbox.peerReportEffectPrefix(reporter!.reportTo!, "send") + messageId;
       expect(Option.getOrThrow(yield* outbox.get(effectId)).status).toBe("pending");
-      yield* remote.start();
-      yield* Deferred.await(sendReceipt).pipe(
-        Effect.timeout("5 seconds"),
-        Effect.catch(() =>
-          outbox.get(effectId).pipe(
-            Effect.flatMap((job) => {
-              const lastError = Option.getOrUndefined(job)?.lastError;
-              return Effect.die(
-                new Error(
-                  `After ${calls} peer calls the report has no receipt. ${lastError ?? "No recorded dispatch error."}`,
-                ),
-              );
-            }),
-          ),
-        ),
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* remote.start();
+          yield* Deferred.await(sendReceipt).pipe(
+            Effect.timeout("5 seconds"),
+            Effect.catch(() =>
+              outbox.get(effectId).pipe(
+                Effect.flatMap((job) => {
+                  const lastError = Option.getOrUndefined(job)?.lastError;
+                  return Effect.die(
+                    new Error(
+                      `After ${calls} peer calls the report has no receipt. ${lastError ?? "No recorded dispatch error."}`,
+                    ),
+                  );
+                }),
+              ),
+            ),
+          );
+          yield* outbox.awaitSettled(effectId).pipe(Effect.timeout("5 seconds"));
+          expect(Option.getOrThrow(yield* outbox.get(effectId)).status).toBe("succeeded");
+          expect(calls).toBe(3);
+          const delivered = yield* ownerNotices;
+          expect(delivered).toHaveLength(1);
+          const { runs: receivingRuns } = yield* engine.getThreadProjection(ownerId);
+          const receiving = receivingRuns.find((run) => run.userMessageId === delivered[0]?.id);
+          expect(receiving?.status).toBe(mode === DEFAULT_THREAD_REPORT_ON ? "queued" : "starting");
+          expect(receiving?.inboxOnly).toBe(mode === DEFAULT_THREAD_REPORT_ON ? true : undefined);
+          expect(delivered[0]?.linkedSender).toMatchObject({
+            environmentId: sourceId,
+            threadId: childId,
+          });
+          expect(delivered[0]?.text).toContain("Reporting thread [Long-lived worker]");
+        }),
       );
-      yield* outbox.awaitSettled(effectId).pipe(Effect.timeout("5 seconds"));
-      expect(Option.getOrThrow(yield* outbox.get(effectId)).status).toBe("succeeded");
-      expect(calls).toBe(3);
-      const delivered = yield* ownerNotices;
-      expect(delivered).toHaveLength(1);
-      const { runs: receivingRuns } = yield* engine.getThreadProjection(ownerId);
-      const receiving = receivingRuns.find((run) => run.userMessageId === delivered[0]?.id);
-      expect(receiving?.status).toBe(mode === DEFAULT_THREAD_REPORT_ON ? "queued" : "starting");
-      expect(receiving?.inboxOnly).toBe(mode === DEFAULT_THREAD_REPORT_ON ? true : undefined);
-      expect(delivered[0]?.linkedSender).toMatchObject({
-        environmentId: sourceId,
-        threadId: childId,
-      });
-      expect(delivered[0]?.text).toContain("Reporting thread [Long-lived worker]");
     }).pipe(Effect.provide(Layer.merge(layerTest, NodeCrypto.layerDigest))),
 );
 
