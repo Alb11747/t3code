@@ -838,13 +838,13 @@ export function ThreadRelationshipsPanel(props: {
   }> = [
     { id: "related", label: null, rows: related, expanded: true },
     { id: "active", label: null, rows: [...active, ...remoteActive], expanded: true },
-    { id: "reports-to", label: gt`Reports to`, rows: reportsTo, expanded: true },
     {
       id: "previous",
       label: gt`Previous agents`,
       rows: [...previous, ...remotePrevious],
       expanded: previousExpanded,
     },
+    { id: "reports-to", label: gt`Reports to`, rows: reportsTo, expanded: true },
     {
       id: "reporting",
       label: gt`Reporting threads`,

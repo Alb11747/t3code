@@ -1055,11 +1055,13 @@ it("updates the lineage row icon, badge, and hover card when a delegated child s
   });
 });
 
-it("renders running subagents before the Reports to heading", async () => {
+it("orders subagents before Reports to and Reporting threads in Lineage", async () => {
   setup();
   const projection = makeThreadProjectionFixture();
   const ownerId = ThreadId.make("report-owner");
-  const subagentId = ThreadId.make("running-subagent");
+  const runningSubagentId = ThreadId.make("running-subagent");
+  const finishedSubagentId = ThreadId.make("finished-subagent");
+  const reportingThreadId = ThreadId.make("reporting-worker");
   state.projection = {
     ...projection,
     thread: {
@@ -1074,7 +1076,7 @@ it("renders running subagents before the Reports to heading", async () => {
     }).source,
     {
       ...makeThreadFixture({
-        id: subagentId,
+        id: runningSubagentId,
         title: "Running worker",
         lineage: {
           parentThreadId: projection.thread.id,
@@ -1084,6 +1086,26 @@ it("renders running subagents before the Reports to heading", async () => {
       }).source,
       status: "running" as const,
       activityRunStatus: "running" as const,
+    },
+    {
+      ...makeThreadFixture({
+        id: finishedSubagentId,
+        title: "Finished worker",
+        lineage: {
+          parentThreadId: projection.thread.id,
+          rootThreadId: projection.thread.id,
+          relationshipToParent: "subagent",
+        },
+      }).source,
+      status: "completed" as const,
+      activityRunStatus: null,
+    },
+    {
+      ...makeThreadFixture({
+        id: reportingThreadId,
+        title: "Reporting worker",
+      }).source,
+      reportTo: { threadId: projection.thread.id },
     },
   ];
 
@@ -1096,19 +1118,20 @@ it("renders running subagents before the Reports to heading", async () => {
     />,
   );
 
-  const runningRow = screen.getByRole("button", { name: /^Running worker/ });
-  const reportsToHeading = screen.getByRole("button", { name: /^Reports to/ });
-  const ownerRow = screen.getByRole("button", { name: /^Main coordinator/ });
-  await expect.element(runningRow).toBeVisible();
-  await expect.element(reportsToHeading).toBeVisible();
-  await expect.element(ownerRow).toBeVisible();
-
-  expect(
-    runningRow.element().compareDocumentPosition(reportsToHeading.element()) &
-      Node.DOCUMENT_POSITION_FOLLOWING,
-  ).not.toBe(0);
-  expect(
-    reportsToHeading.element().compareDocumentPosition(ownerRow.element()) &
-      Node.DOCUMENT_POSITION_FOLLOWING,
-  ).not.toBe(0);
+  const ordered = [
+    screen.getByRole("button", { name: /^Running worker/ }),
+    screen.getByRole("button", { name: /^Previous agents/ }),
+    screen.getByRole("button", { name: /^Reports to/ }),
+    screen.getByRole("button", { name: /^Main coordinator/ }),
+    screen.getByRole("button", { name: /^Reporting threads/ }),
+    screen.getByRole("button", { name: /^Reporting worker/ }),
+  ];
+  for (const locator of ordered) {
+    await expect.element(locator).toBeVisible();
+  }
+  for (let index = 0; index < ordered.length - 1; index += 1) {
+    const current = ordered[index]!.element();
+    const next = ordered[index + 1]!.element();
+    expect(current.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+  }
 });
