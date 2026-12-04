@@ -2777,8 +2777,10 @@ it.effect("delivers agent messages queued behind /compact before a later one ste
   }),
 );
 
-// regression: #41455 one sender's queued message holds back another sender's automatic steer
-it.effect("an agent's automatic send steers past another sender's queued message", () =>
+it.effect.each([
+  { name: "another sender's queued message", sender: "thread:sender-c", inboxOnly: undefined },
+  { name: "the same sender's FYI", sender: "thread:sender-a", inboxOnly: true },
+] as const)("an agent's automatic send steers past $name", ({ sender, inboxOnly }) =>
   Effect.gen(function* () {
     const { started, steered, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
       "agent-steer-past-other-sender",
@@ -2801,6 +2803,7 @@ it.effect("an agent's automatic send steers past another sender's queued message
         createdBy: "agent",
         creationSource: "mcp",
         senderThreadId: ThreadId.make("thread:sender-a"),
+        inboxOnly,
       });
       yield* worker.drain();
       yield* orchestrator.dispatch({
@@ -2814,7 +2817,7 @@ it.effect("an agent's automatic send steers past another sender's queued message
         deliveryIntent: "auto",
         createdBy: "agent",
         creationSource: "mcp",
-        senderThreadId: ThreadId.make("thread:sender-c"),
+        senderThreadId: ThreadId.make(sender),
       });
       yield* worker.drain();
 
@@ -2873,6 +2876,7 @@ const sendBatchFixture = Effect.fnUntraced(function* (
   threadId: ThreadId,
   text: string,
   kind: "agent" | "user" | "scheduled" | "command",
+  starts = false,
 ) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   yield* orchestrator.dispatch({
@@ -2882,10 +2886,12 @@ const sendBatchFixture = Effect.fnUntraced(function* (
     messageId: MessageId.make(`message:${text}`),
     text,
     attachments: [],
-    dispatchMode: { type: "queue_after_active" },
+    dispatchMode: { type: starts ? "start_immediately" : "queue_after_active" },
     createdBy: kind === "user" ? "user" : "agent",
     creationSource: kind === "user" ? "web" : kind === "agent" ? "mcp" : "server",
-    ...(kind === "user" || kind === "scheduled" ? { queueIntent: "queue" as const } : {}),
+    ...(!starts && (kind === "user" || kind === "scheduled")
+      ? { queueIntent: "queue" as const }
+      : {}),
     senderThreadId: kind === "agent" ? ThreadId.make("thread:sender") : undefined,
     scheduledTaskId: kind === "scheduled" ? ScheduledTaskId.make("task:barrier") : undefined,
     notification:
@@ -2969,6 +2975,63 @@ it.effect.each(["user", "scheduled"] as const)(
             ["message:first", "message:alpha", "message:barrier", "message:bravo"],
           );
           assert.notInclude(harness.started[1]!.message.text, "bravo");
+        }).pipe(Effect.provide(harness.layer));
+      }),
+    ),
+);
+
+it.effect.each([
+  { lead: "user", alreadyRunning: false },
+  { lead: "agent", alreadyRunning: false },
+  { lead: "command", alreadyRunning: false },
+  { lead: "user", alreadyRunning: true },
+] as const)(
+  "attaches an FYI to the next $lead prompt (busy: $alreadyRunning)",
+  ({ lead, alreadyRunning }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* nextTurnSelectionHarness("fyi-next-prompt");
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const threadId = yield* alreadyRunning ? harness.startFirstTurn : harness.createThread;
+          const inboxSend = {
+            projectId: ProjectId.make("project:fyi-next-prompt"),
+            commandId: CommandId.make("send:fyi"),
+            messageId: MessageId.make("message:FYI details"),
+            threadId,
+            text: "FYI details",
+            attachments: [],
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: ThreadId.make("thread:sender"),
+            mode: "auto",
+            inboxOnly: true,
+          } as const;
+          const sent = yield* threads.sendToThread(inboxSend);
+          yield* worker.drain();
+          if (alreadyRunning) yield* finishBatchFixtureTurn(harness, threadId, 0);
+          const previousTurns = alreadyRunning ? 1 : 0;
+          assert.lengthOf(harness.started, previousTurns);
+          assert.equal((yield* orchestrator.getThreadShell(threadId))?.agentInbox?.count, 1);
+          yield* sendBatchFixture(threadId, "Next prompt", lead, lead !== "command");
+          yield* worker.drain();
+          assert.lengthOf(harness.started, previousTurns + 1);
+          const receiving = harness.started[previousTurns]!;
+          assert.equal(receiving.message.messageId, "message:Next prompt");
+          assert.include(receiving.message.text, "FYI details");
+          const projection = yield* orchestrator.getThreadProjection(threadId);
+          assert.equal(
+            projection.messages.find((message) => message.id === "message:FYI details")?.runId,
+            receiving.runId,
+          );
+          assert.isUndefined((yield* orchestrator.getThreadShell(threadId))?.agentInbox);
+          const replay = yield* threads.sendToThread(inboxSend);
+          assert.equal(replay.run.id, sent.run.id);
+          assert.equal(replay.delivery, "queued");
+          yield* finishBatchFixtureTurn(harness, threadId, previousTurns);
+          assert.lengthOf(harness.started, previousTurns + 1);
         }).pipe(Effect.provide(harness.layer));
       }),
     ),

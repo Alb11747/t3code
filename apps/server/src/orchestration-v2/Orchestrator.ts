@@ -3201,14 +3201,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       let orderedQueue =
         options?.queuedRunId === undefined ? queuedRunsInDeliveryOrder(projection) : [];
       const firstAvailable = (queue: ReadonlyArray<OrchestrationV2Run>) => {
-        const available = queue.filter(
-          (run) => run.queueHeld !== true && run.boundaryOffer === undefined,
-        );
-        return options?.userStarted === true ||
-          options?.endedRunId !== undefined ||
-          available.some((run) => run.inboxOnly !== true)
-          ? available[0]
-          : undefined;
+        return queue.find((run) => run.queueHeld !== true && run.boundaryOffer === undefined);
       };
       let storedQueuedRun =
         options?.queuedRunId === undefined
@@ -7588,7 +7581,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     // Queued runs cannot consume merge-back context. Refuse under the target's
     // command lock before a pending transfer can block its ordinary messages.
-    if (targetProjection.runs.some((run) => isActiveRun(run) || run.status === "queued")) {
+    if (
+      targetProjection.runs.some(
+        (run) => isActiveRun(run) || (run.status === "queued" && !isPassiveInboxRun(run)),
+      )
+    ) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
@@ -9247,7 +9244,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
     ) {
       const queuedRuns = projection.runs.filter(
-        (run) => run.status === "queued" && run.queueHeld !== true && run.explicitQueue !== true,
+        (run) =>
+          run.status === "queued" &&
+          !isPassiveInboxRun(run) &&
+          run.queueHeld !== true &&
+          run.explicitQueue !== true,
       );
       if (queuedRuns.length > 0) {
         const queuedMessages = yield* projectionStore
@@ -9711,6 +9712,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (run) =>
           run.status === "queued" &&
           run.queueHeld === true &&
+          !isPassiveInboxRun(run) &&
           run.deliveryUncertain !== true &&
           run.afterCompactionMessageId === undefined,
       )
@@ -10048,6 +10050,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : projection.runs.some(
               (candidate) =>
                 candidate.status === "queued" &&
+                !isPassiveInboxRun(candidate) &&
                 candidate.queueHeld === true &&
                 candidate.deliveryUncertain !== true &&
                 candidate.afterCompactionMessageId === undefined,
@@ -12777,6 +12780,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
       }
       const next = command.handoff?.state ?? null;
+      if (next === "departing" && projection.runs.some(isPassiveInboxRun)) {
+        return yield* reject(
+          "Send a message to deliver the pending agent inbox before moving this thread.",
+        );
+      }
       if (
         next === "departing" &&
         projection.runs.some((run) => isActiveRun(run) || run.status === "queued")
@@ -14779,7 +14787,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Thread ${command.threadId} is not active.`,
       });
     }
-    if (storedQueuedRun === undefined || storedQueuedRun.status !== "queued") {
+    if (
+      storedQueuedRun === undefined ||
+      storedQueuedRun.status !== "queued" ||
+      isPassiveInboxRun(storedQueuedRun)
+    ) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
@@ -15647,7 +15659,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       messageRoles: ["user"],
     });
     const queuedRun = projection.runs.find((candidate) => candidate.id === command.runId);
-    if (queuedRun === undefined || queuedRun.status !== "queued") {
+    if (queuedRun === undefined || queuedRun.status !== "queued" || isPassiveInboxRun(queuedRun)) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
@@ -20090,6 +20102,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           );
           if (
             selectedRun === undefined ||
+            isPassiveInboxRun(selectedRun) ||
             selectedMessage === undefined ||
             selectedMessage.delegatedCompletion !== undefined ||
             (selectedMessage.notification !== undefined &&
@@ -20178,6 +20191,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ...run,
               queueHeld: false,
               ...(run.deliveryUncertain === true ? { deliveryUncertain: undefined } : {}),
+              ...(run.id === selectedRunId ? { inboxOnly: undefined } : {}),
               ...(command.type === "queued-run.start" &&
               command.requestedBy !== "agent" &&
               run.id === selectedRunId &&
