@@ -310,7 +310,11 @@ const make = Effect.gen(function* () {
   ) {
     if (settledAt === null) return;
     const context = yield* reportingThread(threadId);
-    if (context === undefined || context.reportTo.on !== undefined) return;
+    if (
+      context === undefined ||
+      (context.reportTo.on ?? DEFAULT_THREAD_REPORT_ON) !== DEFAULT_THREAD_REPORT_ON
+    )
+      return;
     const { thread, reportTo } = context;
     if (
       reportTo.boundAt !== undefined &&
@@ -465,7 +469,10 @@ const make = Effect.gen(function* () {
         yield* keepGoing(
           Effect.gen(function* () {
             const reportTo = thread.reportTo;
-            if (reportTo?.boundAt !== undefined && reportTo.on !== "settle") {
+            if (
+              reportTo?.boundAt !== undefined &&
+              (reportTo.on === "turn" || reportTo.on === DEFAULT_THREAD_REPORT_ON)
+            ) {
               let afterOrdinal = 0;
               for (;;) {
                 const runs = yield* projections.getPendingReportToRuns({
@@ -488,9 +495,18 @@ const make = Effect.gen(function* () {
                 includeLatestExecutedRun: true,
                 runStatuses: [],
               });
-              for (const run of runs) yield* keepGoing(onRunEnded(run));
+              for (const run of runs) {
+                // Reports skipped by the legacy default are not missed FYIs.
+                if (
+                  reportTo?.on === undefined &&
+                  run.status === "interrupted" &&
+                  run.startedAt === null
+                )
+                  continue;
+                yield* keepGoing(onRunEnded(run));
+              }
             }
-            if (reportTo?.on === undefined && thread.settledAt !== null) {
+            if (reportTo?.on === DEFAULT_THREAD_REPORT_ON && thread.settledAt !== null) {
               const lastSettlement = yield* eventStore
                 .read({
                   threadId: thread.id,

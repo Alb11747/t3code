@@ -57,7 +57,13 @@ export const resolveReportTo = Effect.fn("mcp.resolveReportTo")(function* (input
   readonly inspectPeerOwner?: (
     environmentId: EnvironmentId,
     threadId: ThreadId,
-  ) => Effect.Effect<{ readonly reportTo?: ThreadReportTo | undefined }, OrchestratorMcpFailure>;
+  ) => Effect.Effect<
+    {
+      readonly threadId?: ThreadId | undefined;
+      readonly reportTo?: ThreadReportTo | undefined;
+    },
+    OrchestratorMcpFailure
+  >;
   readonly callerThreadId: ThreadId | undefined;
   readonly caller: ReportToCaller;
   /** The thread that will report; absent for one not created yet. */
@@ -81,6 +87,7 @@ export const resolveReportTo = Effect.fn("mcp.resolveReportTo")(function* (input
       "The reportTo link and reportToEnvironmentId name different environments.",
     );
   const seen = new Set<string>();
+  let canonicalOwnerId = ownerId;
   let current: ThreadReportTo | undefined = { threadId: ownerId, environmentId: ownerEnvironment };
   for (let depth = 0; current !== undefined; depth += 1) {
     if (depth >= MAX_CHAIN) return yield* invalid("The reportTo chain is too long.");
@@ -97,9 +104,17 @@ export const resolveReportTo = Effect.fn("mcp.resolveReportTo")(function* (input
         if (depth > 0) break;
         return yield* invalid("Set a linked reportTo owner with t3_thread_configure.");
       }
-      const inspected: { readonly reportTo?: ThreadReportTo | undefined } =
-        yield* input.inspectPeerOwner(environmentId, currentId);
-      const next = inspected.reportTo;
+      const inspected: {
+        readonly threadId?: ThreadId | undefined;
+        readonly reportTo?: ThreadReportTo | undefined;
+      } = yield* input.inspectPeerOwner(environmentId, currentId);
+      if (inspected.threadId !== undefined && inspected.threadId !== currentId) {
+        const canonicalKey = `${encodeURIComponent(environmentId)}:${inspected.threadId}`;
+        if (seen.has(canonicalKey)) return yield* invalid("reportTo would form a loop.");
+        seen.add(canonicalKey);
+        if (depth === 0) canonicalOwnerId = inspected.threadId;
+      }
+      const next: ThreadReportTo | undefined = inspected.reportTo;
       current =
         next === undefined
           ? undefined
@@ -125,7 +140,7 @@ export const resolveReportTo = Effect.fn("mcp.resolveReportTo")(function* (input
     current = thread.reportTo ?? undefined;
   }
   return {
-    threadId: ownerId,
+    threadId: canonicalOwnerId,
     ...(ownerEnvironment === localEnvironment ? {} : { environmentId: ownerEnvironment }),
     ...(input.reportOn === undefined || input.reportOn === DEFAULT_THREAD_REPORT_ON
       ? {}

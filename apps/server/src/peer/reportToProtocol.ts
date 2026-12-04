@@ -27,6 +27,7 @@ export const PeerReportToTool = Tool.make("t3_peer_report_to", {
     cancel: Schema.optional(MessageId),
   }),
   success: Schema.Struct({
+    threadId: Schema.optional(ThreadId),
     reportTo: Schema.optional(ThreadReportTo),
   }),
   failure: OrchestratorMcpFailure,

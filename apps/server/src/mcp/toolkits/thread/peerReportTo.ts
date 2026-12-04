@@ -71,7 +71,10 @@ export const peerReportTo = McpToolAccess.writesThreads(
         });
       if (input.reporterModes !== undefined)
         yield* assertTargetWithinLimits(input.reporterModes, owner);
-      return owner.reportTo == null ? {} : { reportTo: owner.reportTo };
+      return {
+        threadId: owner.id,
+        ...(owner.reportTo == null ? {} : { reportTo: owner.reportTo }),
+      };
     }
 
     if (input.cancel !== undefined) {
