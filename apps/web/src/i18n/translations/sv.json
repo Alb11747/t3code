@@ -22689,5 +22689,14 @@
   "4eda5d9d5a7c8c19": "Komprimerar på det varma kontot, så det nya skriver bara sammanfattningen.",
   "3706e27f33ba48f8": ["Agentinkorg · ", ["count"]],
   "ae5c594130a957ab": "Leverans ej bekräftad",
-  "18a7616fd86b2615": ["Opus ", ["opus"], " · Fable ", ["fable"]]
+  "18a7616fd86b2615": ["Opus ", ["opus"], " · Fable ", ["fable"]],
+  "d37cfceb8f3bacaa": "Rapporterande tråd",
+  "05577a4c32ba0980": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " klara"
+  ],
+  "ef739f0494c3851b": ["Öppna tråden ", ["title"]]
 }

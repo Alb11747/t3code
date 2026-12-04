@@ -22837,5 +22837,14 @@
   "4eda5d9d5a7c8c19": "Compacta en la cuenta caliente, así que la nueva solo escribe el resumen.",
   "3706e27f33ba48f8": ["Bandeja de agentes · ", ["count"]],
   "ae5c594130a957ab": "Entrega sin confirmar",
-  "18a7616fd86b2615": ["Opus ", ["opus"], " · Fable ", ["fable"]]
+  "18a7616fd86b2615": ["Opus ", ["opus"], " · Fable ", ["fable"]],
+  "d37cfceb8f3bacaa": "Hilo informante",
+  "05577a4c32ba0980": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " completados"
+  ],
+  "ef739f0494c3851b": ["Abrir hilo ", ["title"]]
 }

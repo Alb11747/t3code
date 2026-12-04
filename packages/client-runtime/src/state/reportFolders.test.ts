@@ -90,10 +90,23 @@ describe("groupThreadsByReportTo", () => {
     expect(group([thread("owner"), remote]).folderByOwnerKey.size).toBe(0);
   });
 
-  it("flattens chains into the top owner's folder", () => {
+  it("keeps a coordinator at the top with its own reporting folder", () => {
     const grouping = group([thread("root"), thread("middle", "root"), thread("leaf", "middle")]);
-    expect(childIds(grouping.folderByOwnerKey.get(key("root")))).toEqual(["middle", "leaf"]);
-    expect(grouping.folderByOwnerKey.has(key("middle"))).toBe(false);
+    expect(grouping.folderByOwnerKey.has(key("root"))).toBe(false);
+    expect(childIds(grouping.folderByOwnerKey.get(key("middle")))).toEqual(["leaf"]);
+    expect([...grouping.nestedKeys]).toEqual([key("leaf")]);
+  });
+
+  it("keeps coordinators visible when their reporters are outside the list scope", () => {
+    const threads = [thread("owner"), thread("coordinator", "owner")];
+    const grouping = groupThreadsByReportTo({
+      threads,
+      reporters: [...threads, thread("worker", "coordinator")],
+      isOwnerShown: () => true,
+      staysTopLevel: () => false,
+      expandedOwnerKeys: new Set(),
+    });
+    expect(grouping.nestedKeys.size).toBe(0);
   });
 
   it("nests under the nearest shown owner when the top one is hidden", () => {
@@ -104,10 +117,10 @@ describe("groupThreadsByReportTo", () => {
     expect(grouping.nestedKeys.has(key("middle"))).toBe(false);
   });
 
-  it("breaks a reporting cycle at the first thread listed", () => {
+  it("keeps both coordinators visible in a reporting cycle", () => {
     const grouping = group([thread("a", "b"), thread("b", "a")]);
-    expect(childIds(grouping.folderByOwnerKey.get(key("a")))).toEqual(["b"]);
-    expect([...grouping.nestedKeys]).toEqual([key("b")]);
+    expect(grouping.folderByOwnerKey.size).toBe(0);
+    expect(grouping.nestedKeys.size).toBe(0);
   });
 
   it("lists the reporting threads of an owner that does not fold at the top level", () => {

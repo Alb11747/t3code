@@ -1,12 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "../environment/scoped.ts";
 import type { EnvironmentThreadShell } from "./models.ts";
 
-/**
- * Fork: thread lists fold threads that report to another thread (`reportTo`) into a folder under
- * that owner's row. Folders are one level deep: a thread reporting to a nested thread joins the
- * folder of the owner it ends up under. An owner with `foldChildren: false` (a main coordinator)
- * folds nothing, so its reporting threads stay top-level rows with folders of their own.
- */
 export type ReportFolderThread = Pick<
   EnvironmentThreadShell,
   "environmentId" | "id" | "reportTo" | "foldChildren"
@@ -43,12 +37,14 @@ const EMPTY_GROUPING: ReportFolderGrouping<never> = {
 };
 
 /**
- * Groups `threads` (in display order) under their owners. A thread nests only while its owner is
+ * Groups leaf reporters (in display order) under their owners. A thread nests only while its owner is
  * listed and shown; a thread that `staysTopLevel` is drawn at the top level as well. Folders start
  * closed; `keepVisibleKey` (the open thread) stays drawn in a closed folder.
  */
 export function groupThreadsByReportTo<T extends ReportFolderThread>(input: {
   readonly threads: ReadonlyArray<T>;
+  /** All loaded reporters, including threads outside the current project or search. */
+  readonly reporters?: ReadonlyArray<ReportFolderThread>;
   readonly isOwnerShown: (owner: T) => boolean;
   /** A thread that needs the user, or one they pinned: listed in its folder and at the top. */
   readonly staysTopLevel: (thread: T) => boolean;
@@ -57,41 +53,33 @@ export function groupThreadsByReportTo<T extends ReportFolderThread>(input: {
   readonly keepVisibleKey?: string | null | undefined;
 }): ReportFolderGrouping<T> {
   const { threads } = input;
-  if (!threads.some((thread) => reportOwnerKey(thread) !== null)) return EMPTY_GROUPING;
-  const byKey = new Map<string, T>();
-  for (const thread of threads) byKey.set(threadKeyOf(thread), thread);
-  // The top-level row each thread is drawn under (itself when top-level); null while resolving,
-  // so a reporting cycle ends at the thread it was entered from.
-  const topByKey = new Map<string, T | null>();
-  const topOf = (thread: T): T => {
-    const key = threadKeyOf(thread);
-    const known = topByKey.get(key);
-    if (known !== undefined) return known ?? thread;
-    topByKey.set(key, null);
+  const ownerKeys = new Set<string>();
+  for (const thread of input.reporters ?? threads) {
     const ownerKey = reportOwnerKey(thread);
-    const listedOwner = ownerKey === null ? undefined : byKey.get(ownerKey);
-    const owner = listedOwner?.foldChildren === false ? undefined : listedOwner;
-    const ownerTop = owner === undefined ? undefined : topOf(owner);
-    const top =
-      ownerTop !== undefined &&
-      ownerTop !== thread &&
-      input.isOwnerShown(ownerTop) &&
-      (input.canNest?.(ownerTop, thread) ?? true)
-        ? ownerTop
-        : thread;
-    topByKey.set(key, top);
-    return top;
-  };
+    if (ownerKey !== null && ownerKey !== threadKeyOf(thread)) ownerKeys.add(ownerKey);
+  }
+  if (ownerKeys.size === 0) return EMPTY_GROUPING;
+  const byKey = new Map(threads.map((thread) => [threadKeyOf(thread), thread]));
   const nestedKeys = new Set<string>();
   const childrenByOwnerKey = new Map<string, T[]>();
   for (const thread of threads) {
-    const top = topOf(thread);
-    if (top === thread) continue;
-    const ownerKey = threadKeyOf(top);
+    const key = threadKeyOf(thread);
+    // Coordinators have their own folder on the main list.
+    if (ownerKeys.has(key)) continue;
+    const ownerKey = reportOwnerKey(thread);
+    if (ownerKey === null || ownerKey === key) continue;
+    const owner = byKey.get(ownerKey);
+    if (
+      owner === undefined ||
+      owner.foldChildren === false ||
+      !input.isOwnerShown(owner) ||
+      input.canNest?.(owner, thread) === false
+    )
+      continue;
     const children = childrenByOwnerKey.get(ownerKey);
     if (children === undefined) childrenByOwnerKey.set(ownerKey, [thread]);
     else children.push(thread);
-    if (!input.staysTopLevel(thread)) nestedKeys.add(threadKeyOf(thread));
+    if (!input.staysTopLevel(thread)) nestedKeys.add(key);
   }
   const folderByOwnerKey = new Map<string, ReportFolder<T>>();
   for (const [ownerKey, children] of childrenByOwnerKey) {
