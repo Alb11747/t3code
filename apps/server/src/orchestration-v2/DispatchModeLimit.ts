@@ -44,6 +44,7 @@ export const isSubagentParentMessage = (
     caller.lineage.parentThreadId === targetThreadId) ||
     (caller.reportTo != null &&
       caller.reportTo.environmentId === undefined &&
+      caller.reportTo.on !== "never" &&
       caller.reportTo.threadId === targetThreadId)) &&
   !input.message.trimStart().startsWith("/") &&
   (input.mode === undefined || input.mode === "auto" || input.mode === "queue") &&
@@ -60,6 +61,13 @@ export const isReportToRecipient = (
   thread: Pick<OrchestrationV2ThreadShell, "lineage" | "delegatedFrom">,
 ) => thread.lineage.relationshipToParent !== "subagent" && thread.delegatedFrom == null;
 
+export const isLiveReportToRecipient = (
+  thread: Pick<
+    OrchestrationV2ThreadShell,
+    "archivedAt" | "deletedAt" | "lineage" | "delegatedFrom"
+  >,
+) => thread.archivedAt === null && thread.deletedAt === null && isReportToRecipient(thread);
+
 /**
  * Whether a reportTo notice may still reach its owner. Authority was checked when the relationship
  * was saved, so modes are not rechecked here (a lower-mode worker reports to its higher-mode
@@ -71,10 +79,9 @@ export const canDeliverReportTo = (
 ) =>
   sender.archivedAt === null &&
   sender.deletedAt === null &&
-  recipient.archivedAt === null &&
-  recipient.deletedAt === null &&
-  isReportToRecipient(recipient) &&
+  isLiveReportToRecipient(recipient) &&
   sender.reportTo?.environmentId === undefined &&
+  sender.reportTo?.on !== "never" &&
   sender.reportTo?.threadId === recipient.id &&
   (sender.linkOrigin === undefined ||
     !linkOriginIsFenced(sender.linkOrigin) ||

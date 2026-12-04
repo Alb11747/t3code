@@ -1719,7 +1719,11 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
       otherPullRequests: Schema.optional(Schema.Array(MonitorPullRequestStamp)),
     }),
     /** Fork: a lifecycle notice from a thread whose `reportTo` names the receiving thread. */
-    Schema.Struct({ kind: Schema.Literal("reporting_thread"), childThreadId: ThreadId }),
+    Schema.Struct({
+      kind: Schema.Literal("reporting_thread"),
+      childThreadId: ThreadId,
+      environmentId: Schema.optional(EnvironmentId),
+    }),
     Schema.Struct({ kind: Schema.Literal("background_task") }),
     Schema.Struct({ kind: Schema.Literal("system") }),
   ],

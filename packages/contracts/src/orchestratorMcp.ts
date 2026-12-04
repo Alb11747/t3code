@@ -214,12 +214,14 @@ export const OrchestratorMcpReportTo = Schema.optional(ReportToTarget);
 export const OrchestratorMcpReportToUpdate = Schema.optional(
   Schema.Union([ReportToTarget, Schema.Null.annotate({ description: "Stop reporting." })]),
 );
+export const OrchestratorMcpReportOnChoice = Schema.Literals(["settle", "turn", "never"]);
+export type OrchestratorMcpReportOnChoice = typeof OrchestratorMcpReportOnChoice.Type;
 export const OrchestratorMcpReportOn = Schema.optional(
-  Schema.Literals(["settle", "turn"]).annotate({
-    description: '"settle" (default): report once nothing is queued; "turn": after every turn.',
+  OrchestratorMcpReportOnChoice.annotate({
+    description:
+      '"settle" (default): report once nothing is queued. "turn": report after each turn. "never": lineage and sidebar nesting only, with no notices.',
   }),
 );
-export type OrchestratorMcpReportOnChoice = "settle" | "turn";
 export const OrchestratorMcpFoldChildren = Schema.optional(
   Schema.Boolean.annotate({
     description:
@@ -229,15 +231,17 @@ export const OrchestratorMcpFoldChildren = Schema.optional(
 /** Fork: a thread's reportTo owner as thread reads show it. */
 export const OrchestratorMcpThreadReportTo = Schema.Struct({
   threadId: ThreadId,
+  environmentId: Schema.optional(EnvironmentId),
   title: Schema.optional(Schema.String),
   link: Schema.optional(Schema.String),
-  reportOn: Schema.Literals(["settle", "turn"]),
+  reportOn: OrchestratorMcpReportOnChoice,
   inactive: Schema.optional(Schema.String).annotate({
     description: "Why notices to the owner are not being delivered.",
   }),
 });
 export const OrchestratorMcpReportingThread = Schema.Struct({
   threadId: ThreadId,
+  environmentId: Schema.optional(EnvironmentId),
   title: Schema.String,
   link: Schema.optional(Schema.String),
 });
@@ -1328,6 +1332,7 @@ export const OrchestratorMcpScheduledTask = Schema.Struct({
   planUsageOnly: Schema.optional(Schema.Boolean),
   /** Fork: the thread new threads of this task report to. */
   reportTo: Schema.optional(ThreadId),
+  reportOn: Schema.optional(OrchestratorMcpReportOnChoice),
   /** Fork: delivery choice for bound runs. */
   delivery: Schema.optional(Schema.Literals(["auto", "queue"])),
   modelSelection: Schema.optional(ModelSelection),

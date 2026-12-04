@@ -11,6 +11,8 @@ import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReact
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
 import * as IssueWatchService from "./issueWatch/IssueWatchService.ts";
 import * as DelegatedTaskHoldReactor from "./orchestration-v2/DelegatedTaskHoldReactor.ts";
+import * as EffectOutbox from "./orchestration-v2/EffectOutbox.ts";
+import * as RemoteReportToDelivery from "./peer/RemoteReportToDelivery.ts";
 import * as ReportToNotices from "./orchestration-v2/ReportToNotices.ts";
 import * as DelegatedTaskQuestionReactor from "./orchestration-v2/DelegatedTaskQuestionReactor.ts";
 import * as MilestoneHub from "./milestones/MilestoneHub.ts";
@@ -817,14 +819,6 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ).pipe(Layer.provide(DelegatedTaskHoldReactor.layer), Layer.provide(ProjectionStoreV2.layer)),
   Layer.effectDiscard(
     Effect.gen(function* () {
-      yield* (yield* ReportToNotices.ReportToNotices).start();
-    }),
-  ).pipe(
-    Layer.provide(ReportToNotices.layer),
-    Layer.provide(Layer.merge(ProjectionStoreV2.layer, RuntimeLayer.layerEventSink)),
-  ),
-  Layer.effectDiscard(
-    Effect.gen(function* () {
       yield* (yield* OrchestrationMilestones.OrchestrationMilestones).start();
     }),
   ).pipe(Layer.provide(OrchestrationMilestones.layer), Layer.provide(ProjectionStoreV2.layer)),
@@ -1010,6 +1004,17 @@ const layerMakeRoutes = Layer.mergeAll(
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),
     Layer.provide(ProjectionStoreV2.layer),
+  ),
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      yield* (yield* ReportToNotices.ReportToNotices).start();
+    }),
+  ).pipe(
+    Layer.provide(ReportToNotices.layer),
+    Layer.provide(RemoteReportToDelivery.layer),
+    Layer.provide(
+      Layer.mergeAll(ProjectionStoreV2.layer, RuntimeLayer.layerEventSink, EffectOutbox.layer),
+    ),
   ),
   // Follows delegated tasks running in linked environments, including after a restart.
   Layer.effectDiscard(

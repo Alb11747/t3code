@@ -1,5 +1,7 @@
 import {
   type EnvironmentId,
+  type ThreadId,
+  type OrchestratorMcpReportingThread,
   OrchestratorMcpCapabilitiesInput,
   OrchestratorMcpCapabilitiesResult,
   OrchestratorMcpFailure,
@@ -24,6 +26,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Tool from "effect/ai/Tool";
 
+import { PeerReportersTool } from "./reportToProtocol.ts";
 import { runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
 import { assertNotLinked } from "../mcp/linkOrigin.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -84,6 +87,10 @@ export class PeerForwarding extends Context.Service<
       scope: Scope,
       environmentId: EnvironmentId,
     ) => Effect.Effect<void, OrchestratorMcpFailure>;
+    readonly reportingThreads: (
+      scope: Scope,
+      ownerThreadId: ThreadId,
+    ) => Effect.Effect<ReadonlyArray<(typeof OrchestratorMcpReportingThread)["Type"]>>;
     /** The environments this one links to, as an agent sees them. */
     readonly links: (
       scope: Scope,
@@ -387,6 +394,42 @@ const make = Effect.gen(function* () {
     requirePlanUsageOnly: Effect.fn("PeerForwarding.requirePlanUsageOnly")(
       (scope: Scope, environmentId: EnvironmentId) =>
         requireFeature(scope, environmentId, "planUsageOnly", "planUsageOnly"),
+    ),
+    reportingThreads: Effect.fn("PeerForwarding.reportingThreads")(
+      function* (scope, ownerThreadId) {
+        const { limits } = yield* forwardingCaller(scope);
+        const names = yield* links.names;
+        const reports = yield* Effect.forEach(
+          names,
+          ({ environmentId }) =>
+            peers
+              .call({
+                environmentId,
+                tool: PeerReportersTool.name,
+                arguments: { ownerThreadId, ownerEnvironmentId: scope.environmentId },
+                limits,
+                success: PeerReportersTool.successSchema,
+              })
+              .pipe(
+                Effect.map(({ reporters }) =>
+                  reporters.map((reporter) => ({
+                    ...reporter,
+                    environmentId,
+                    link: McpInvocationContext.threadLinkFor(
+                      { ...scope, environmentId },
+                      reporter.threadId,
+                      reporter.title,
+                    ),
+                  })),
+                ),
+                Effect.timeoutOrElse({ duration: "2 seconds", orElse: () => Effect.succeed([]) }),
+                Effect.orElseSucceed(() => []),
+              ),
+          { concurrency: 4 },
+        );
+        return reports.flat().slice(0, 20);
+      },
+      Effect.orElseSucceed(() => []),
     ),
     readThread,
     interruptThread,

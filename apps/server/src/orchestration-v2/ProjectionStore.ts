@@ -827,10 +827,12 @@ export interface ProjectionStoreV2Shape {
    */
   readonly getReportingThreads: (
     ownerThreadId?: ThreadId,
+    ownerEnvironmentId?: EnvironmentId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2AppThread>, ProjectionStoreV2Error>;
   readonly getPendingReportToRuns: (input: {
     readonly reporterId: ThreadId;
-    readonly ownerId: ThreadId;
+    readonly ownerId?: ThreadId;
+    readonly peerEffectPrefix?: string;
     readonly boundAt: string;
     readonly messagePrefix: string;
     readonly issuePrefix: string;
@@ -10221,7 +10223,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     // Keep the reportTo expression identical to fork_threads_report_to_idx so SQLite uses it.
     const getReportingThreads = Effect.fn("ProjectionStore.getReportingThreads")(
-      function* (ownerThreadId?: ThreadId) {
+      function* (ownerThreadId?: ThreadId, ownerEnvironmentId?: EnvironmentId) {
         const rows = yield* sql<PayloadRow>`
           SELECT payload_json FROM orchestration_v2_projection_threads
           WHERE ${
@@ -10230,6 +10232,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               : sql`CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.reportTo.threadId') END = ${ownerThreadId}`
           }
             AND deleted_at IS NULL AND archived_at IS NULL
+          ${
+            ownerThreadId === undefined
+              ? sql``
+              : ownerEnvironmentId === undefined
+                ? sql`AND json_extract(payload_json, '$.reportTo.environmentId') IS NULL`
+                : sql`AND json_extract(payload_json, '$.reportTo.environmentId') = ${ownerEnvironmentId}`
+          }
           ORDER BY thread_id ASC
         `;
         return yield* Effect.forEach(rows, (row) => decodeThreadPayload(row.payload_json));
@@ -10240,7 +10249,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const getPendingReportToRuns: ProjectionStoreV2Shape["getPendingReportToRuns"] = Effect.fn(
       "ProjectionStore.getPendingReportToRuns",
     )(
-      function* ({ reporterId, ownerId, boundAt, messagePrefix, issuePrefix, afterOrdinal }) {
+      function* ({
+        reporterId,
+        ownerId,
+        peerEffectPrefix,
+        boundAt,
+        messagePrefix,
+        issuePrefix,
+        afterOrdinal,
+      }) {
         const rows = yield* sql<PayloadRow>`
         SELECT run.payload_json
         FROM orchestration_v2_projection_runs AS run
@@ -10248,17 +10265,30 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND run.ordinal > ${afterOrdinal}
           AND run.status IN ('completed', 'interrupted', 'failed')
           AND run.completed_at >= ${boundAt}
-          AND NOT EXISTS (
+          ${
+            ownerId === undefined
+              ? sql``
+              : sql`AND NOT EXISTS (
             SELECT 1 FROM orchestration_v2_projection_messages AS message
             WHERE message.thread_id = ${ownerId}
               AND message.message_id = ${messagePrefix} || run.run_id ||
                 CASE WHEN run.status = 'failed' THEN ':failed' ELSE ':finished' END
-          )
+          )`
+          }
           AND NOT EXISTS (
             SELECT 1 FROM orchestration_v2_projection_turn_items AS issue
             WHERE issue.turn_item_id = ${issuePrefix + messagePrefix} || run.run_id ||
               CASE WHEN run.status = 'failed' THEN ':failed' ELSE ':finished' END
           )
+          ${
+            peerEffectPrefix === undefined
+              ? sql``
+              : sql`AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_effect_outbox AS effect
+            WHERE effect.effect_id = ${peerEffectPrefix + messagePrefix} || run.run_id ||
+              CASE WHEN run.status = 'failed' THEN ':failed' ELSE ':finished' END
+          )`
+          }
         ORDER BY run.ordinal
         LIMIT 32
       `;

@@ -168,7 +168,25 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-      return yield* service.readThread(scope, input);
+      const result = yield* service.readThread(scope, input);
+      if (
+        scope.linkedEnvironments !== true ||
+        scope.client?.linked === true ||
+        input.afterPosition !== undefined ||
+        input.beforePosition !== undefined ||
+        input.itemId !== undefined
+      )
+        return result;
+      const forwarding = yield* PeerForwarding.PeerForwarding;
+      const remoteReporters = yield* forwarding.reportingThreads(scope, result.thread.threadId);
+      if (remoteReporters.length === 0) return result;
+      return {
+        ...result,
+        thread: {
+          ...result.thread,
+          reportingThreads: [...(result.thread.reportingThreads ?? []), ...remoteReporters],
+        },
+      };
     }),
   ),
   t3_thread_update: McpToolAccess.writesThreads(

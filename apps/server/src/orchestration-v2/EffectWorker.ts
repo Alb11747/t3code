@@ -812,6 +812,8 @@ export const layerExecutor: Layer.Layer<
                     }),
                 ),
               );
+          case "peer-report-to.deliver":
+            return Effect.die("Peer reports require the peer report worker.");
           case "delegated-tasks.stop":
             return threads
               .stopDelegatedTasks({
@@ -901,6 +903,7 @@ export class OrchestrationEffectWorkerV2 extends Context.Service<
 export interface OrchestrationEffectWorkerOptions {
   readonly workerId?: string;
   readonly maxAttempts?: number;
+  readonly peerReports?: { readonly awaitWork: Effect.Effect<void> };
 }
 
 export const layerWithOptions = (
@@ -1012,7 +1015,13 @@ export const layerWithOptions = (
       // The worker probes for work repeatedly, including when the outbox is empty.
       const runOnce = Effect.fnUntraced(
         function* (filter: ClaimFilter = {}) {
-          const claimExit = yield* Effect.exit(outbox.claimNext({ workerId, ...filter }));
+          const claimExit = yield* Effect.exit(
+            outbox.claimNext({
+              workerId,
+              ...filter,
+              peerReportOnly: options.peerReports !== undefined,
+            }),
+          );
           yield* increment(orchestrationEffectClaimsTotal, {
             result: Exit.isFailure(claimExit)
               ? "error"
@@ -1135,13 +1144,16 @@ export const layerWithOptions = (
       );
 
       return OrchestrationEffectWorkerV2.of({
-        awaitWork: outbox.awaitAvailable,
+        awaitWork: options.peerReports?.awaitWork ?? outbox.awaitAvailable,
         runOnce,
         runRecoveryOnce: runOnce({ excludeRestartContinuations: true }),
         // Idle workers poll this; a span per poll would bury useful traces.
         nextClaimableAt: Effect.fnUntraced(
           function* (input) {
-            return yield* outbox.nextClaimableAt(input);
+            return yield* outbox.nextClaimableAt({
+              ...input,
+              peerReportOnly: options.peerReports !== undefined,
+            });
           },
           Effect.mapError(
             (cause) =>

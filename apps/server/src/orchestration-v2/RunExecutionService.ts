@@ -2361,7 +2361,10 @@ export const layer: Layer.Layer<
           });
           appContext.push({
             key: "t3_report_to",
-            text: `This thread reports to ${link}.`,
+            text:
+              reportTo.on === "never"
+                ? `This thread is grouped under ${link} for lineage. It sends no notices.`
+                : `This thread reports to ${link}.`,
             updatedAt: reportTo.boundAt ?? DateTime.formatIso(input.appThread.updatedAt),
           });
         } else if (reportToClearedAt !== undefined) {

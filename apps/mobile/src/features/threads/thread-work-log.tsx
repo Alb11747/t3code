@@ -1263,8 +1263,14 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         accessibilityState={canExpand ? { expanded } : undefined}
         onPress={() => {
           if (notifiedSubagentThreadId !== undefined) {
+            const item = row.projectedItem?.item;
+            const source = item?.type === "notification" ? item.source : undefined;
             openLinkedThread({
-              environmentId: String(props.environmentId),
+              environmentId: String(
+                source?.kind === "reporting_thread"
+                  ? (source.environmentId ?? props.environmentId)
+                  : props.environmentId,
+              ),
               threadId: String(notifiedSubagentThreadId),
             });
             return;
