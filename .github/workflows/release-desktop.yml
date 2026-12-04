@@ -550,11 +550,12 @@ jobs:
         run: |
           $headers = @{ Authorization = "Bearer $env:GITHUB_TOKEN"; Accept = "application/vnd.github+json" }
           $run = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
-          function Test-Archive {
+          function Test-Archive($startedAt) {
             # The REST list can show an upload before finalization records its digest.
             $artifacts = (Invoke-RestMethod -Headers $headers -Uri "$run/artifacts?name=$env:ARTIFACT").artifacts
             $latest = $artifacts | Sort-Object id -Descending | Select-Object -First 1
-            return $latest -and -not $latest.expired -and $latest.digest
+            return $latest -and -not $latest.expired -and $latest.digest -and
+              (-not $startedAt -or [datetimeoffset]$latest.created_at -ge [datetimeoffset]$startedAt)
           }
           $missingSince = $null
           while ($true) {
@@ -562,8 +563,10 @@ jobs:
               $jobs = Invoke-RestMethod -Headers $headers -Uri "$run/attempts/$env:GITHUB_RUN_ATTEMPT/jobs?per_page=100"
               $linux = $jobs.jobs | Where-Object { $_.name.EndsWith($env:LINUX_JOB) } | Select-Object -First 1
               $upload = $linux.steps | Where-Object { $_.name -eq 'Upload CLI archive' }
-              # A Windows-only rerun can reuse the earlier Linux upload.
-              if ((-not $linux -or $upload.conclusion -eq 'success') -and (Test-Archive)) {
+              # Jobs can report success without step details. When Linux ran
+              # this attempt, require its artifact. A Windows-only rerun can reuse an earlier upload.
+              if ((-not $linux -or $upload.conclusion -eq 'success' -or $linux.conclusion -eq 'success') -and
+                  (Test-Archive $linux.started_at)) {
                 Write-Host "$env:ARTIFACT is ready."
                 exit 0
               }
