@@ -6,6 +6,7 @@ import {
   type ReportFolder,
 } from "@t3tools/client-runtime/state/report-folders";
 import * as Schema from "effect/Schema";
+import { useState } from "react";
 
 import { useClientSettings } from "../../hooks/useSettings";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
@@ -46,16 +47,16 @@ const staysTopLevel = (thread: EnvironmentThreadShell) => {
 /**
  * Fork: folds threads that report to a listed thread into a folder drawn under its row. A thread
  * joins a folder from any section, but only while its owner's row is on screen: an owner in a
- * closed shelf leaves its threads where they are. Project folders keep each project's threads.
+ * closed section leaves its threads where they are.
  */
 export function useSidebarReportFolders<Partition extends SidebarSectionLists>(
   partition: Partition,
   input: {
     readonly workingShelfOpen: boolean;
     readonly snoozedShelfOpen: boolean;
-    readonly settledShelfOpen: boolean;
-    readonly settledVisibleCount: number;
-    readonly projectFolders: boolean;
+    readonly shownSettledOwners: ReadonlyArray<EnvironmentThreadShell>;
+    readonly reporters: ReadonlyArray<EnvironmentThreadShell>;
+    readonly shownActiveOwners: ReadonlyArray<EnvironmentThreadShell>;
     readonly routeThreadKey: string | null;
   },
 ) {
@@ -66,12 +67,15 @@ export function useSidebarReportFolders<Partition extends SidebarSectionLists>(
     [],
     ExpandedOwnerKeys,
   );
+  const [expandedDoneOwnerKeys, setExpandedDoneOwnerKeys] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
   const shownOwners = new Set<EnvironmentThreadShell>([
     ...partition.pinnedThreads,
-    ...partition.activeThreads,
+    ...input.shownActiveOwners,
     ...(input.workingShelfOpen ? partition.workingThreads : []),
     ...(input.snoozedShelfOpen ? partition.snoozedThreads : []),
-    ...(input.settledShelfOpen ? partition.settledThreads.slice(0, input.settledVisibleCount) : []),
+    ...input.shownSettledOwners,
   ]);
   const grouping = enabled
     ? groupThreadsByReportTo({
@@ -82,12 +86,9 @@ export function useSidebarReportFolders<Partition extends SidebarSectionLists>(
           ...partition.snoozedThreads,
           ...partition.settledThreads,
         ],
+        reporters: input.reporters.filter((thread) => thread.archivedAt === null),
         isOwnerShown: (owner) => shownOwners.has(owner),
         staysTopLevel,
-        canNest: input.projectFolders
-          ? (owner, child) =>
-              owner.environmentId === child.environmentId && owner.projectId === child.projectId
-          : undefined,
         expandedOwnerKeys: new Set(expandedOwnerKeys),
         keepVisibleKey: input.routeThreadKey,
       })
@@ -97,9 +98,49 @@ export function useSidebarReportFolders<Partition extends SidebarSectionLists>(
   const reportSectionByKey = new Map<string, SidebarSection>();
   // A closed folder's unread and attention states show on its owner's row, the nearest visible.
   const reportDotByOwnerKey = new Map<string, SidebarReportFolderDot>();
+  const reportChildrenByOwnerKey = new Map<
+    string,
+    {
+      current: EnvironmentThreadShell[];
+      done: EnvironmentThreadShell[];
+      doneExpanded: boolean;
+    }
+  >();
   if (grouping !== null && grouping.folderByOwnerKey.size > 0) {
+    for (const [threads, section] of [
+      [partition.pinnedThreads, "pinned"],
+      [partition.activeThreads, "active"],
+      [partition.workingThreads, "working"],
+      [partition.snoozedThreads, "snoozed"],
+      [partition.settledThreads, "settled"],
+    ] as const) {
+      for (const thread of threads) reportSectionByKey.set(keyOf(thread), section);
+    }
     for (const folder of grouping.folderByOwnerKey.values()) {
-      const hidden = folder.children.filter((child) => !folder.visibleChildren.includes(child));
+      const doneExpanded = expandedDoneOwnerKeys.has(folder.ownerKey);
+      const current: EnvironmentThreadShell[] = [];
+      const done: EnvironmentThreadShell[] = [];
+      const hidden: EnvironmentThreadShell[] = [];
+      const visible = new Set(folder.visibleChildren);
+      for (const child of folder.children) {
+        if (!visible.has(child)) {
+          hidden.push(child);
+          continue;
+        }
+        const key = keyOf(child);
+        const section = reportSectionByKey.get(key);
+        const completed =
+          key !== input.routeThreadKey &&
+          (section === "settled" || child.latestRun?.status === "completed") &&
+          resolveSidebarThreadStatus(child) === "ready";
+        if (completed) {
+          done.push(child);
+          if (!doneExpanded) hidden.push(child);
+        } else {
+          current.push(child);
+        }
+      }
+      reportChildrenByOwnerKey.set(folder.ownerKey, { current, done, doneExpanded });
       const dot = resolveSidebarFolderDot(
         hidden.map((thread) => ({
           ...thread,
@@ -110,15 +151,6 @@ export function useSidebarReportFolders<Partition extends SidebarSectionLists>(
         })),
       );
       if (dot !== null) reportDotByOwnerKey.set(folder.ownerKey, dot);
-    }
-    for (const [threads, section] of [
-      [partition.pinnedThreads, "pinned"],
-      [partition.activeThreads, "active"],
-      [partition.workingThreads, "working"],
-      [partition.snoozedThreads, "snoozed"],
-      [partition.settledThreads, "settled"],
-    ] as const) {
-      for (const thread of threads) reportSectionByKey.set(keyOf(thread), section);
     }
   }
   // Lists keep their identity when nothing nests, so memoized consumers stay quiet.
@@ -134,6 +166,11 @@ export function useSidebarReportFolders<Partition extends SidebarSectionLists>(
     snoozedThreads: unnested(partition.snoozedThreads),
     settledThreads: unnested(partition.settledThreads),
     reportFolders: grouping?.folderByOwnerKey ?? NO_FOLDERS,
+    reportChildrenByOwnerKey,
+    toggleDoneReports: (ownerKey: string) =>
+      setExpandedDoneOwnerKeys(
+        (current) => new Set(toggleReportFolderExpanded([...current], ownerKey)),
+      ),
     reportSectionByKey: reportSectionByKey.size > 0 ? reportSectionByKey : NO_SECTIONS,
     reportDotByOwnerKey: reportDotByOwnerKey.size > 0 ? reportDotByOwnerKey : NO_DOTS,
     toggleReportFolder: (ownerKey: string) =>

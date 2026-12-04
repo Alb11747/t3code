@@ -13216,5 +13216,10 @@
   "f946d79221443f62": "Compactar y cambiar…",
   "193fb33fdadbd4d2": "Compacta en la cuenta caliente, así que la nueva solo escribe el resumen.",
   "3706e27f33ba48f8": ["Bandeja de agentes · ", ["count"]],
-  "ae5c594130a957ab": "Entrega sin confirmar"
+  "ae5c594130a957ab": "Entrega sin confirmar",
+  "293a67c240bdb33b": "Finalizado",
+  "3bbfb30862ee6508": "Fallido",
+  "d4eb1f779523e500": "Detenido",
+  "d7df88d3f5e7494c": "Actualizado",
+  "d37cfceb8f3bacaa": "Hilo informante"
 }

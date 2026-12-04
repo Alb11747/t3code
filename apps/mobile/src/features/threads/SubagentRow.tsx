@@ -22,7 +22,10 @@ import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIco
 import { cn } from "../../lib/cn";
 import { useEnvironmentServerConfig, useProject, useThreadShell } from "../../state/entities";
 import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
-import { resolveSubagentRowPresentation } from "./threadAgentsPresentation";
+import {
+  resolveSubagentRowPresentation,
+  type SubagentRowPresentation,
+} from "./threadAgentsPresentation";
 
 type SubagentRowSubagent = Pick<
   OrchestrationV2Subagent,
@@ -63,6 +66,30 @@ export function SubagentRow(props: {
     messages,
     held,
   );
+  return (
+    <SubagentRowContent
+      presentation={presentation}
+      elapsed={props.elapsed}
+      metadata={<SubagentMetadata environmentId={props.environmentId} subagent={props.subagent} />}
+    />
+  );
+}
+
+export function SubagentCard({ children }: { readonly children: ReactNode }) {
+  return (
+    <View className="mb-1 gap-px rounded-xl border border-border bg-card/30 p-1">{children}</View>
+  );
+}
+
+export function SubagentRowContent(props: {
+  readonly presentation: Pick<
+    SubagentRowPresentation,
+    "title" | "detail" | "statusLabel" | "tone" | "runsOn" | "canOpenThread"
+  >;
+  readonly elapsed?: ReactNode;
+  readonly metadata?: ReactNode;
+}) {
+  const { presentation } = props;
   const detail = subagentCardDetail(presentation.detail);
   return (
     <View className="flex-row gap-3">
@@ -106,7 +133,7 @@ export function SubagentRow(props: {
             <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-subtle" />
           ) : null}
         </View>
-        <SubagentMetadata environmentId={props.environmentId} subagent={props.subagent} />
+        {props.metadata}
         {detail ? (
           <Text
             numberOfLines={3}
