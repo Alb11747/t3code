@@ -599,6 +599,7 @@ const pastedSecret = (name: string, input: Readonly<Record<string, unknown>>) =>
   savesPastedSecrets && name === "request_secret" && typeof input.value === "string";
 // T3 does not offer these to a delegated child, so its harness never lists them.
 const hiddenFromSubagents = enabledWhen(McpInvocationContext.hiddenFromSubagents);
+const linkedCallersOnly = enabledWhen(McpInvocationContext.linkedCallersOnly);
 // The Linked environments beta starts off, and T3 lists its tools only while it is on.
 const hiddenWhileLinksOff = enabledWhen(McpInvocationContext.hiddenWhileLinksOff);
 // Agent feedback starts off, and T3 lists its tools only while it is on.
@@ -628,6 +629,7 @@ const visibleT3Tools = (options: {
 }) =>
   t3Tools.filter(
     (tool) =>
+      !linkedCallersOnly.has(tool.name) &&
       !(options.arm === "raw" && forgeToolNames.has(tool.name)) &&
       (options.links === true || !hiddenWhileLinksOff.has(tool.name)) &&
       ((options.agentFeedback ?? "off") !== "off" || !hiddenWhileFeedbackOff.has(tool.name)) &&

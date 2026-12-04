@@ -30,6 +30,7 @@ import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretReso
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import { PeerForwarding } from "../peer/PeerForwarding.ts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -353,6 +354,7 @@ describe("orchestrator MCP toolkit", () => {
             layerOrchestratorToolkit,
             McpHttpServer.layerThreadToolkit,
           ).pipe(
+            Layer.provide(Layer.mock(PeerForwarding)({})),
             Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
             Layer.provideMerge(layerOrchestration),
             Layer.provide(layerRegistry),

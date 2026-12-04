@@ -1280,13 +1280,16 @@ function threadReportTo(
   inactive?: string,
 ): Pick<OrchestratorMcpThreadListItem, "reportTo"> {
   if (!reportTo) return {};
-  const title = titles[reportTo.threadId];
+  const { environmentId } = reportTo;
+  const title = environmentId === undefined ? titles[reportTo.threadId] : undefined;
   return {
     reportTo: {
       threadId: reportTo.threadId,
-      ...(title === undefined
-        ? {}
-        : { title, link: threadLinkFor(scope, reportTo.threadId, title) }),
+      ...(environmentId !== undefined
+        ? { environmentId, link: threadLinkFor({ ...scope, environmentId }, reportTo.threadId) }
+        : title === undefined
+          ? {}
+          : { title, link: threadLinkFor(scope, reportTo.threadId, title) }),
       reportOn: reportOnChoiceOf(reportTo),
       ...(inactive === undefined ? {} : { inactive }),
     },
@@ -1748,7 +1751,11 @@ const make = Effect.gen(function* () {
     shells: ReadonlyArray<Pick<OrchestrationV2ThreadShell, "reportTo">>,
   ): Effect.Effect<Readonly<Record<string, string>>> => {
     const ids = [
-      ...new Set(shells.flatMap((shell) => (shell.reportTo ? [shell.reportTo.threadId] : []))),
+      ...new Set(
+        shells.flatMap(({ reportTo }) =>
+          reportTo != null && reportTo.environmentId === undefined ? [reportTo.threadId] : [],
+        ),
+      ),
     ];
     return ids.length === 0
       ? Effect.succeed({})

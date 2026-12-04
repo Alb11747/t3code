@@ -12,6 +12,7 @@ import {
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
+import { PeerForwarding } from "../../../peer/PeerForwarding.ts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -67,6 +68,7 @@ const layerOrchestration = ThreadManagement.layer.pipe(
 );
 const resetWindows: Array<PacedWindow | undefined> = [];
 const layerTest = McpHttpServer.layerThreadToolkit.pipe(
+  Layer.provide(Layer.mock(PeerForwarding)({})),
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
   Layer.provide(NodeCrypto.layer),
   Layer.provide(

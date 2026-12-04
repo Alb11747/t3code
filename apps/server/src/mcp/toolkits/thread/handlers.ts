@@ -38,6 +38,7 @@ import {
   refuseUnverifiedAgentOption,
 } from "../../delegatedTaskModes.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
+import { assertNotLinked } from "../../linkOrigin.ts";
 import { reportOnChoiceOf, resolveReportTo } from "../../reportTo.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import type * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -47,6 +48,9 @@ import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts
 import { findScheduledTask } from "../../mcpAddresses.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import * as ThreadAccountService from "../../../usage/ThreadAccountService.ts";
+import { PeerForwarding } from "../../../peer/PeerForwarding.ts";
+import { PeerReportToTool } from "../../../peer/reportToProtocol.ts";
+import { peerReporters, peerReportTo } from "./peerReportTo.ts";
 import { ServerSettingsService } from "../../../serverSettings.ts";
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
 import {
@@ -184,6 +188,8 @@ const writesThread = <P extends { readonly threadId?: ThreadId | undefined }, A,
 ) => McpToolAccess.writesThreads((params: P) => [params.threadId], handle);
 
 export const layer = McpToolAccess.toLayer(ThreadToolkit, {
+  t3_peer_report_to: peerReportTo,
+  t3_peer_reporters: peerReporters,
   run_scheduled_task_now: McpToolAccess.writesEnvironment((input) =>
     Effect.gen(function* () {
       const scheduler = yield* ScheduledTasks.ScheduledTaskService;
@@ -306,6 +312,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       input.paced === undefined &&
       input.autoSettle === undefined &&
       input.reportTo === undefined &&
+      input.reportToEnvironmentId === undefined &&
       input.reportOn === undefined &&
       input.foldChildren === undefined &&
       input.account === undefined,
@@ -342,6 +349,9 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           paced: pacedChoiceOf(thread.paced),
           autoSettle: autoSettleChoiceOf(thread),
           reportTo: thread.reportTo?.threadId ?? null,
+          ...(thread.reportTo?.environmentId === undefined
+            ? {}
+            : { reportToEnvironmentId: thread.reportTo.environmentId }),
           ...(thread.reportTo ? { reportOn: reportOnChoiceOf(thread.reportTo) } : {}),
           foldChildren: thread.foldChildren !== false,
           ...(accounts === null
@@ -459,17 +469,46 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         }
         let sequence: number | undefined;
         let accountMove: "applied" | "pending" | undefined;
+        const forwarding = yield* PeerForwarding;
+        const scope = yield* McpInvocationContext.McpInvocationContext;
         // Fork: reportOn alone changes when the current owner hears; null stops reporting.
+        if (input.reportToEnvironmentId !== undefined && input.reportTo == null)
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "reportToEnvironmentId needs a reportTo thread id.",
+          });
+        const reportOn = input.reportOn ?? thread.reportTo?.on;
         const reportTo =
           input.reportTo === null
             ? null
             : input.reportTo === undefined && input.reportOn === undefined
               ? undefined
-              : input.reportTo === undefined &&
-                  input.reportOn === "never" &&
-                  thread.reportTo != null
+              : input.reportTo === undefined && reportOn === "never" && thread.reportTo != null
                 ? { ...thread.reportTo, on: "never" as const }
                 : yield* resolveReportTo({
+                    ownerEnvironmentId:
+                      input.reportTo === undefined
+                        ? thread.reportTo?.environmentId
+                        : input.reportToEnvironmentId,
+                    inspectPeerOwner: (environmentId, threadId) =>
+                      assertNotLinked(
+                        { scope, caller: thread },
+                        "use this environment's links",
+                      ).pipe(
+                        Effect.andThen(
+                          forwarding.call(scope, PeerReportToTool, environmentId, {
+                            threadId,
+                            ...(reportOn === "never"
+                              ? {}
+                              : {
+                                  reporterModes: {
+                                    runtimeMode: thread.runtimeMode,
+                                    interactionMode: thread.interactionMode,
+                                  },
+                                }),
+                          }),
+                        ),
+                      ),
                     reportTo:
                       input.reportTo ??
                       thread.reportTo?.threadId ??
@@ -477,7 +516,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                         code: "invalid_request",
                         message: "reportOn needs reportTo; this thread reports to no thread.",
                       })),
-                    reportOn: input.reportOn ?? thread.reportTo?.on,
+                    reportOn,
                     callerThreadId: (yield* readCaller()).caller?.id,
                     caller: yield* readCaller(),
                     threadId: thread.id,

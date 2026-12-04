@@ -306,7 +306,11 @@ export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEn
   const item = props.workEntry.projectedItem?.item;
   const childThreadId =
     item?.type === "notification" ? notificationChildThreadId(item.source) : undefined;
-  if (item?.type !== "notification" || childThreadId === undefined) {
+  if (
+    item?.type !== "notification" ||
+    childThreadId === undefined ||
+    (item.source.kind === "reporting_thread" && item.source.environmentId !== undefined)
+  ) {
     return <WorkEntryLogRow {...props} />;
   }
   return (
@@ -755,7 +759,11 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               aria-label={gt`Open subagent thread`}
               onClick={(event) => {
                 event.stopPropagation();
-                ctx.onOpenThread(notifiedSubagentThreadId);
+                const source = item?.type === "notification" ? item.source : undefined;
+                ctx.onOpenThread(
+                  notifiedSubagentThreadId,
+                  source?.kind === "reporting_thread" ? source.environmentId : undefined,
+                );
               }}
               onKeyDown={stopRowToggle}
             >

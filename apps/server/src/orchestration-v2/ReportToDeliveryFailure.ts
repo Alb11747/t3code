@@ -6,6 +6,7 @@ import {
   type OrchestrationV2DomainEvent,
   type ThreadId,
 } from "@t3tools/contracts";
+import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
@@ -25,13 +26,14 @@ export const REPORT_TO_NOTICE_MESSAGE_PREFIX = "message:report-to:";
 export const reportToDeliveryFailureItemId = (messageId: MessageId) =>
   TurnItemId.make(`${REPORT_TO_DELIVERY_FAILURE_ITEM_PREFIX}${messageId}`);
 
-export const reportToDeliveryFailureEvent = Effect.fn("ReportToDeliveryFailure.event")(function* (
+const deliveryFailureEvent = Effect.fn("ReportToDeliveryFailure.event")(function* (
   projections: Pick<ProjectionStoreV2Shape, "findThread" | "getTurnItem">,
-  input: Failure,
+  threadId: ThreadId,
+  messageId: MessageId,
+  message: string,
 ) {
-  const { reporterId: threadId, ownerId, messageId, reason } = input;
-  const reporter = yield* projections.findThread(threadId);
-  if (reporter == null || reporter.deletedAt !== null) return;
+  const thread = yield* projections.findThread(threadId);
+  if (thread == null || thread.deletedAt !== null) return;
   const id = reportToDeliveryFailureItemId(messageId);
   if ((yield* projections.getTurnItem({ threadId, itemId: id })) != null) return;
   const now = yield* DateTime.now;
@@ -53,13 +55,50 @@ export const reportToDeliveryFailureEvent = Effect.fn("ReportToDeliveryFailure.e
       type: "system_notice",
       status: "completed",
       title: "Report delivery issue",
-      message: `The report to thread ${ownerId} needs attention. ${reason}`,
+      message,
       startedAt: now,
       completedAt: now,
       updatedAt: now,
     },
   } satisfies OrchestrationV2DomainEvent;
 });
+
+export const reportToDeliveryFailureEvent = (
+  projections: Parameters<typeof deliveryFailureEvent>[0],
+  input: Failure,
+) =>
+  deliveryFailureEvent(
+    projections,
+    input.reporterId,
+    input.messageId,
+    `The report to thread ${input.ownerId} needs attention. ${input.reason}`,
+  );
+
+export const reportToMessageDeliveryFailure = (
+  projections: Parameters<typeof deliveryFailureEvent>[0],
+  message: OrchestrationV2ConversationMessage,
+  reason: string,
+) => {
+  const source = message.notification?.source;
+  if (source?.kind !== "reporting_thread") return Effect.undefined;
+  if (source.environmentId === undefined)
+    return reportToDeliveryFailureEvent(projections, {
+      reporterId: source.childThreadId,
+      ownerId: message.threadId,
+      messageId: message.id,
+      reason,
+    });
+  const link = formatThreadLink(
+    { environmentId: source.environmentId, threadId: source.childThreadId },
+    message.linkedSender?.title,
+  );
+  return deliveryFailureEvent(
+    projections,
+    message.threadId,
+    message.id,
+    `The report from ${link} needs attention. ${reason}`,
+  );
+};
 
 export const reportToDeliveryFailuresForMessages = Effect.fnUntraced(function* (
   projections: Parameters<typeof reportToDeliveryFailureEvent>[0],
@@ -68,14 +107,7 @@ export const reportToDeliveryFailuresForMessages = Effect.fnUntraced(function* (
 ) {
   const failures = [];
   for (const message of messages) {
-    const source = message.notification?.source;
-    if (source?.kind !== "reporting_thread") continue;
-    const event = yield* reportToDeliveryFailureEvent(projections, {
-      reporterId: source.childThreadId,
-      ownerId: message.threadId,
-      messageId: message.id,
-      reason,
-    });
+    const event = yield* reportToMessageDeliveryFailure(projections, message, reason);
     if (event !== undefined) failures.push(event);
   }
   return failures;

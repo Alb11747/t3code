@@ -35,7 +35,7 @@ import {
 import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
 import {
   REPORT_TO_NOTICE_MESSAGE_PREFIX,
-  reportToDeliveryFailureEvent,
+  reportToMessageDeliveryFailure,
 } from "./ReportToDeliveryFailure.ts";
 import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import {
@@ -756,14 +756,11 @@ export const make = Effect.gen(function* () {
           ),
         );
         for (const report of reports.values()) {
-          const source = report.notification?.source;
-          if (source?.kind !== "reporting_thread") continue;
-          const failure = yield* reportToDeliveryFailureEvent(projections, {
-            reporterId: source.childThreadId,
-            ownerId: projection.thread.id,
-            messageId: report.id,
-            reason: "The report may not have been delivered. Resend it if needed.",
-          }).pipe(
+          const failure = yield* reportToMessageDeliveryFailure(
+            projections,
+            report,
+            "The report may not have been delivered. Check the reporting thread before resending.",
+          ).pipe(
             Effect.mapError(
               (cause) =>
                 new ProviderRuntimeRecoveryError({

@@ -89,6 +89,7 @@ import {
   RuntimeMode,
   ThreadLinkedPullRequest,
   ThreadId,
+  type EnvironmentId,
   TurnItemId,
   TrimmedNonEmptyString,
   managedRuntimeModeCeilingMessage,
@@ -191,6 +192,7 @@ import { EventSinkV2 } from "./EventSink.ts";
 import {
   recordReportToDeliveryFailure,
   reportToDeliveryFailureEvent,
+  reportToMessageDeliveryFailure,
 } from "./ReportToDeliveryFailure.ts";
 import {
   decideGuestMessageSend,
@@ -210,6 +212,7 @@ import {
   exceededDispatchModeLimit,
   canDeliverReportTo,
   isReportToRecipient,
+  isLiveReportToRecipient,
   isSubagentParentMessage,
   narrowToCeiling,
   type RuntimeModeCeiling,
@@ -695,6 +698,7 @@ export interface OrchestratorV2Shape {
   /** Fork: unarchived threads whose reportTo names this thread. */
   readonly getReportingThreads: (
     ownerThreadId: ThreadId,
+    ownerEnvironmentId?: EnvironmentId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2AppThread>, OrchestratorV2Error>;
   readonly getThreadEventSequence: (
     threadId: ThreadId,
@@ -3116,6 +3120,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   ) {
     const source = message?.notification?.source;
     if (source?.kind !== "reporting_thread" || message === undefined) return true;
+    if (source.environmentId !== undefined) return isLiveReportToRecipient(recipient);
     const sender = yield* findThread(source.childThreadId);
     if (sender?.reportTo?.on === "never") return false;
     if (sender !== null && canDeliverReportTo(sender, recipient)) return true;
@@ -3149,17 +3154,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       .getThreadRecords(command.threadId, ["messages"], { messageIds })
       .pipe(mapDispatchError(command));
     const action = command.type === "thread.archive" ? "archived" : "deleted";
-    const notices = yield* Effect.forEach(messages, (message) => {
-      const source = message.notification?.source;
-      return source?.kind === "reporting_thread"
-        ? reportToDeliveryFailureEvent(projectionStore, {
-            reporterId: source.childThreadId,
-            ownerId: command.threadId,
-            messageId: message.id,
-            reason: `The owner thread was ${action} before the report could reach it.`,
-          }).pipe(mapDispatchError(command))
-        : Effect.undefined;
-    });
+    const notices = yield* Effect.forEach(messages, (message) =>
+      reportToMessageDeliveryFailure(
+        projectionStore,
+        message,
+        `The owner thread was ${action} before the report could reach it.`,
+      ).pipe(mapDispatchError(command)),
+    );
     return notices.filter((notice) => notice !== undefined);
   });
 
@@ -14921,12 +14922,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       const { boundaryOffer: _offer, ...run } = queuedRun;
       yield* emitQueuedRunCancellation({ command, events, projection, run, now });
-      const issue = yield* reportToDeliveryFailureEvent(projectionStore, {
-        reporterId: source.childThreadId,
-        ownerId: command.threadId,
-        messageId: queuedMessage.id,
-        reason: "The report may not have been delivered. Resend it if needed.",
-      }).pipe(mapDispatchError(command));
+      const issue = yield* reportToMessageDeliveryFailure(
+        projectionStore,
+        queuedMessage,
+        "The report may not have been delivered. Resend it if needed.",
+      ).pipe(mapDispatchError(command));
       if (issue !== undefined) yield* Ref.update(events, (all) => [...all, issue]);
       return;
     }
@@ -21958,11 +21958,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .pipe(Effect.mapError(shellProjectionError));
       },
     ),
-    getReportingThreads: Effect.fn("OrchestratorV2.getReportingThreads")(function (ownerThreadId) {
-      return projectionStore
-        .getReportingThreads(ownerThreadId)
-        .pipe(Effect.mapError(shellProjectionError));
-    }),
+    getReportingThreads: Effect.fn("OrchestratorV2.getReportingThreads")(
+      function (ownerThreadId, ownerEnvironmentId) {
+        return projectionStore
+          .getReportingThreads(ownerThreadId, ownerEnvironmentId)
+          .pipe(Effect.mapError(shellProjectionError));
+      },
+    ),
     getThreadEventSequence: Effect.fn("OrchestratorV2.getThreadEventSequence")(function (threadId) {
       return eventSink
         .latestSequence({ threadId })

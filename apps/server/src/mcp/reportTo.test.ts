@@ -1,5 +1,11 @@
 import { expect, it } from "@effect/vitest";
-import { EnvironmentId, ThreadId, type RuntimeMode, type ThreadReportTo } from "@t3tools/contracts";
+import {
+  OrchestratorMcpFailure,
+  EnvironmentId,
+  ThreadId,
+  type RuntimeMode,
+  type ThreadReportTo,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
@@ -37,10 +43,19 @@ const resolve = (
   reportOn?: "settle" | "turn",
   runtimeMode: RuntimeMode = "full-access",
   linked = false,
+  remote?: {
+    readonly environmentId: EnvironmentId;
+    readonly inspect: (
+      environmentId: EnvironmentId,
+      threadId: ThreadId,
+    ) => Effect.Effect<{ readonly reportTo?: ThreadReportTo }, OrchestratorMcpFailure>;
+  },
 ) =>
   resolveReportTo({
     reportTo,
     reportOn,
+    ownerEnvironmentId: remote?.environmentId,
+    ...(remote === undefined ? {} : { inspectPeerOwner: remote.inspect }),
     callerThreadId: id("caller-thread"),
     caller: {
       scope: {
@@ -131,5 +146,44 @@ it.effect("refuses a provider-native subagent as a report recipient", () =>
     expect(yield* resolve("native", "worker", threads)).toEqual({
       error: expect.stringContaining("A delegated child cannot receive reportTo"),
     });
+  }),
+);
+
+it.effect("resolves a linked owner and follows its chain back to the reporter", () =>
+  Effect.gen(function* () {
+    const local = EnvironmentId.make("test");
+    const peer = EnvironmentId.make("peer");
+    const owner = id("worker");
+    const threads = threadsWith({ worker: undefined, intermediary: { threadId: owner } });
+    const readOwner =
+      (reportTo?: ThreadReportTo) => (environmentId: EnvironmentId, threadId: ThreadId) => {
+        expect(environmentId).toBe(peer);
+        expect(threadId).toBe(owner);
+        return Effect.succeed(reportTo === undefined ? {} : { reportTo });
+      };
+    expect(
+      yield* resolve(owner, "worker", threads, "turn", undefined, false, {
+        environmentId: peer,
+        inspect: readOwner(),
+      }),
+    ).toEqual({ ok: { threadId: owner, environmentId: peer, on: "turn" } });
+    expect(
+      yield* resolve(owner, "worker", threads, undefined, undefined, false, {
+        environmentId: peer,
+        inspect: readOwner({ threadId: id("intermediary"), environmentId: local }),
+      }),
+    ).toEqual({ error: expect.stringContaining("loop") });
+    expect(
+      yield* resolve(owner, "worker", threads, undefined, undefined, false, {
+        environmentId: peer,
+        inspect: () =>
+          Effect.fail(
+            new OrchestratorMcpFailure({
+              code: "invalid_request",
+              message: "The reportTo owner is archived.",
+            }),
+          ),
+      }),
+    ).toEqual({ error: "The reportTo owner is archived." });
   }),
 );
