@@ -34,6 +34,7 @@ import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import { isPassiveInboxRun } from "../../orchestration-v2/QueuedRunOrder.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
@@ -737,6 +738,12 @@ const make = Effect.gen(function* () {
         return yield* new ThreadHandoffError({
           reason: "refused",
           message: "This request to move the thread was already answered.",
+        });
+      }
+      if (records.runs.some(isPassiveInboxRun)) {
+        return yield* new ThreadHandoffError({
+          reason: "refused",
+          message: "Send a message to deliver the pending agent inbox before moving this thread.",
         });
       }
       const link = (yield* links.list.pipe(Effect.orElseSucceed(() => []))).find(

@@ -68,18 +68,28 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
     readonly ids: IdAllocatorV2["Service"];
     readonly run: OrchestrationV2Run;
     readonly message: OrchestrationV2ConversationMessage;
+    readonly providerText: string;
+    readonly includeQueuedReports: boolean;
   }) {
     const { store, sink, ids, run, message } = input;
     const { threadId, rootNodeId, providerInstanceId, activeAttemptId } = run;
     if (activeAttemptId === null || rootNodeId === null) return undefined;
     const { runs } = yield* store.getThreadRecords(threadId, ["runs"], {
       runStatuses: ["queued"],
+      ...(input.includeQueuedReports ? {} : { inboxRuns: "pending" as const }),
     });
     if (runs.length === 0) return undefined;
     const { messages } = yield* store.getThreadRecords(threadId, ["messages"], {
       messageIds: runs.map(({ userMessageId }) => userMessageId),
     });
-    let batch = queuedAgentReportBatch({ runs, messages }, run, message);
+    const leadPrefix = input.includeQueuedReports ? batchLeadPrefix(message) : "";
+    let batch = queuedAgentReportBatch(
+      { runs, messages },
+      input.includeQueuedReports ? run : { ...run, batchQueuedReports: undefined },
+      message,
+      undefined,
+      leadPrefix + input.providerText,
+    );
     if (batch.some(({ message }) => message.notification?.source.kind === "reporting_thread")) {
       const recipient = yield* store.getThreadShell(threadId);
       batch = yield* Effect.filter(
@@ -126,13 +136,19 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
     const receivingRun: OrchestrationV2Run = {
       ...run,
       batchQueuedReports: undefined,
-      queuedReportMessageIds: batch.map(({ message }) => message.id),
-      queuedBatchMembers: batch.flatMap(({ run, message }) =>
-        message.delegatedCompletion !== undefined ||
-        message.notification?.source.kind === "reporting_thread"
-          ? []
-          : [{ runId: run.id, queuePosition: run.queuePosition ?? null }],
-      ),
+      queuedReportMessageIds: [
+        ...(run.queuedReportMessageIds ?? []),
+        ...batch.map(({ message }) => message.id),
+      ],
+      queuedBatchMembers: [
+        ...(run.queuedBatchMembers ?? []),
+        ...batch.flatMap(({ run, message }) =>
+          message.delegatedCompletion !== undefined ||
+          message.notification?.source.kind === "reporting_thread"
+            ? []
+            : [{ runId: run.id, queuePosition: run.queuePosition ?? null }],
+        ),
+      ],
     };
     const events = yield* Effect.forEach(batch, ({ run: queued, message: report }, index) =>
       Effect.gen(function* () {
@@ -171,7 +187,7 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
                 providerTurnId: null,
                 nativeItemRef: null,
                 parentItemId: null,
-                ordinal: rootItem.ordinal + index + 1,
+                ordinal: rootItem.ordinal + (run.queuedReportMessageIds?.length ?? 0) + index + 1,
                 status: "completed",
                 title: null,
                 startedAt: now,
@@ -219,7 +235,7 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
     const blocks = batch.map(({ message }) =>
       projectComposerContextForProvider({ text: batchItemText(message), records: [] }),
     );
-    return { run: receivingRun, blocks, leadPrefix: batchLeadPrefix(message) };
+    return { run: receivingRun, blocks, leadPrefix };
   },
 );
 

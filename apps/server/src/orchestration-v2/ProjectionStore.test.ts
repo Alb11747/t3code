@@ -8109,8 +8109,13 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           if (detail.startsWith("SEARCH counts ")) {
             assert.include(detail, "run_key=?", detail);
           }
-          if (detail.includes("orchestration_v2_projection_turn_items")) {
-            // Only held input is read from the sparse index; transcript history stays unread.
+          if (detail.startsWith("SEARCH legacy ")) {
+            assert.include(
+              detail,
+              "SEARCH legacy USING INDEX orchestration_v2_projection_turn_items_message_ordinal_idx (thread_id=? AND <expr>=?)",
+            );
+          } else if (detail.includes("orchestration_v2_projection_turn_items")) {
+            // Held input uses the sparse index. Legacy FYIs are looked up by their original message ID.
             assert.include(
               detail,
               "SEARCH held USING INDEX orchestration_v2_projection_turn_items_queued_input_idx (run_id=?)",

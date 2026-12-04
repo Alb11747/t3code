@@ -343,7 +343,7 @@ export function threadManagementFailure(error: unknown): OrchestratorMcpFailure 
     case "ThreadManagementNoSteerableRunError":
       return failure(
         "thread_not_sendable",
-        `${error.message} Send with mode: "auto" or "queue" to start a new turn there.`,
+        `${error.message} Send with mode: "auto" to start a new turn there.`,
       );
     case "ThreadManagementRunOutputRejectedError":
       return failure("invalid_request", error.message);
@@ -2115,12 +2115,11 @@ const make = Effect.gen(function* () {
       shell.lineage.relationshipToParent === "subagent"
     ) {
       const target = yield* threadManagement
-        .getProjectThreadRecords(input, [
-          "runs",
-          "providerTurns",
-          "runtimeRequests",
-          "contextTransfers",
-        ])
+        .getProjectThreadRecords(
+          input,
+          ["runs", "providerTurns", "runtimeRequests", "contextTransfers"],
+          { inboxRuns: "hide" },
+        )
         .pipe(Effect.mapError(threadManagementFailure));
       return { parent, target, shell, runCount: target.runs.length } as const;
     }
@@ -2130,6 +2129,7 @@ const make = Effect.gen(function* () {
         latestRunLimit: runLimit,
         runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
         runtimeRequestStatuses: ["pending"],
+        inboxRuns: "hide",
       }),
       threadManagement.getRunCount(threadId),
     ]).pipe(Effect.mapError(threadManagementFailure));
@@ -5235,8 +5235,9 @@ const make = Effect.gen(function* () {
           commandId,
         });
       }
+      const inboxOnly = input.priority === "fyi";
       const activeShell =
-        result.delivery === "queued" || result.delivery === "steered"
+        !inboxOnly && (result.delivery === "queued" || result.delivery === "steered")
           ? yield* threadManagement
               .getThreadShell(input.threadId)
               .pipe(
@@ -5256,7 +5257,7 @@ const make = Effect.gen(function* () {
           : undefined;
       const observedStart =
         observed?.startOutcome ??
-        (result.delivery === "queued"
+        (!inboxOnly && result.delivery === "queued"
           ? (queuedStartOutcome(result.run) ??
             (result.run.status !== "queued" || activeShell?.pacedUntil == null
               ? undefined
@@ -5297,17 +5298,16 @@ const make = Effect.gen(function* () {
         ...(result.run.delegatedTaskId === undefined ? {} : { taskId: result.run.delegatedTaskId }),
         status: runReceiptStatus(observed?.status ?? result.run.status, startOutcome),
         delivery: result.delivery,
-        ...(result.run.queueHeld === true ? { queueHeld: true } : {}),
+        ...(!inboxOnly && result.run.queueHeld === true ? { queueHeld: true } : {}),
         ...(result.delivery === "queued"
           ? {
-              deliveryNote:
-                result.run.queueHeld === true
+              deliveryNote: inboxOnly
+                ? "Saved to the thread inbox for the next turn's prompt."
+                : result.run.queueHeld === true
                   ? 'Held: the thread\'s queue is on hold (stopped by the user, or paused after a provider failure or usage limit), and the message runs once it resumes. Resending adds a second copy. Only a new message sent with mode: "restart" starts ahead of the held queue.'
-                  : result.run.inboxOnly === true
-                    ? "In the thread inbox. It will join a batch or be delivered after a turn ends."
-                    : result.message.atToolBoundary === true
-                      ? "Pending delivery. Messages are delivered when the agent can safely receive them. For Claude, this update may arrive during the current turn at a tool boundary; otherwise it waits for a later turn. This receipt does not confirm the agent has read the message."
-                      : "Queued for a later turn. This receipt does not confirm the agent has read the message.",
+                  : result.message.atToolBoundary === true
+                    ? "Pending delivery. Messages are delivered when the agent can safely receive them. For Claude, this update may arrive during the current turn at a tool boundary; otherwise it waits for a later turn. This receipt does not confirm the agent has read the message."
+                    : "Queued for a later turn. This receipt does not confirm the agent has read the message.",
             }
           : {}),
       } satisfies OrchestratorMcpThreadSendResult;

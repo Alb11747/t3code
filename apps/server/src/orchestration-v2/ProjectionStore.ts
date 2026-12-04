@@ -96,7 +96,10 @@ import {
   ProjectId,
   ProviderInstanceId,
 } from "@t3tools/contracts";
-import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
+import {
+  createOrchestrationV2TurnItemVisibility,
+  isUndeliveredInboxRun,
+} from "@t3tools/shared/orchestrationV2Timeline";
 import {
   deriveBlockedOnThreadWait,
   derivePendingBackgroundWork,
@@ -457,6 +460,7 @@ export interface ProjectionRecordFilter {
   readonly runIds?: ReadonlyArray<RunId>;
   /** Without `includeLatestRun`, reads through a status index and sorts the matches, so keep it to statuses few runs hold. */
   readonly runStatuses?: ReadonlyArray<OrchestrationV2Run["status"]>;
+  readonly inboxRuns?: "pending" | "hide";
   /**
    * Keeps the thread's highest-ordinal run even when `runStatuses` excludes it, and its latest
    * started run, which decides whether a one-shot compaction mark still applies.
@@ -2349,7 +2353,7 @@ function isSilentRunForShell(
   run: OrchestrationV2ThreadProjection["runs"][number],
   projection: Pick<OrchestrationV2ThreadProjection, "messages" | "turnItems">,
 ): boolean {
-  if (run.status === "queued" && run.inboxOnly === true) return true;
+  if (isUndeliveredInboxRun(run)) return true;
   return (
     run.status !== "failed" &&
     projection.messages.some(
@@ -3823,7 +3827,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                           )
                         )
                       )
-                      AND json_extract(item.payload_json, '$.inputIntent') = 'queued_turn'
+                      AND (json_extract(item.payload_json, '$.inputIntent') = 'queued_turn'
+                        OR json_extract(run.payload_json, '$.inboxOnly') IS 1)
                       AND (run.status = 'queued' OR json_extract(run.payload_json, '$.startedAt') IS NULL)
                     )
                     AND (
@@ -4550,6 +4555,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ? filter?.runIds
                 : [],
             )} = ${threadId}
+              ${filter?.inboxRuns === "pending" ? sql`AND ${isPendingInboxRun()}` : sql``}
+              ${filter?.inboxRuns === "hide" ? sql`AND NOT ${isInboxStorageRun()}` : sql``}
               ${filter?.runIds === undefined ? sql`` : sql`AND run_id IN (SELECT value FROM json_each(${encodeIdList(filter.runIds)}))`}
               ${
                 filter?.latestRunLimit !== undefined
@@ -4557,6 +4564,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                       SELECT run_id FROM (
                         SELECT run_id FROM orchestration_v2_projection_runs
                         WHERE thread_id = ${threadId}
+                          ${filter.inboxRuns === "hide" ? sql`AND NOT ${isInboxStorageRun()}` : sql``}
                         ORDER BY ordinal DESC
                         LIMIT ${filter.latestRunLimit}
                       )
@@ -7373,6 +7381,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
         .pipe(Effect.mapError(controlReadError(threadId)));
 
+    const isPendingInboxRun = () => sql`(
+      status = 'queued'
+      AND json_extract(payload_json, '$.inboxOnly') IS 1
+      AND json_extract(payload_json, '$.deliveryUncertain') IS NOT 1
+    )`;
+    const isInboxStorageRun = () => sql`(
+      json_extract(payload_json, '$.inboxOnly') IS 1 AND
+      (${isPendingInboxRun()} OR
+        (status = 'cancelled' AND json_extract(payload_json, '$.startedAt') IS NULL))
+    )`;
     const canStartQueuedRun: ProjectionStoreV2Shape["canStartQueuedRun"] = (threadId, options) =>
       sql
         .withTransaction(
@@ -7386,6 +7404,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ${options?.ignorePacing === true ? sql`` : sql`AND COALESCE(json_extract(thread.payload_json, '$.pacedUntil') <= ${now}, 1)`}
             AND EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
               WHERE thread_id = ${threadId} AND status = 'queued'
+                AND NOT ${isPendingInboxRun()}
                 AND json_extract(payload_json, '$.queueHeld') IS NOT 1
                 AND json_extract(payload_json, '$.boundaryOffer') IS NULL)
             AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
@@ -7452,7 +7471,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const getRunCount: ProjectionStoreV2Shape["getRunCount"] = (threadId) =>
       sql<{
         count: number;
-      }>`SELECT COUNT(*) AS count FROM orchestration_v2_projection_runs WHERE thread_id = ${threadId}`.pipe(
+      }>`
+        SELECT COUNT(*) AS count FROM orchestration_v2_projection_runs
+        WHERE thread_id = ${threadId} AND NOT ${isInboxStorageRun()}
+      `.pipe(
         Effect.map((rows) => rows[0]?.count ?? 0),
         Effect.mapError(controlReadError(threadId)),
       );
@@ -8130,8 +8152,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       if (inheritedRunFork(records.thread) !== null) return null;
       // Only these runs and attempts can hide rows, and their columns are all visibility reads.
       const [hidingRuns, superseded] = yield* Effect.all([
-        sql<{ id: RunId; status: OrchestrationV2Run["status"] }>`
-          SELECT run_id AS id, status FROM orchestration_v2_projection_runs
+        sql<{ id: RunId; status: OrchestrationV2Run["status"]; inbox: number }>`
+          SELECT run_id AS id, status, json_extract(payload_json, '$.inboxOnly') IS 1 AS inbox
+          FROM orchestration_v2_projection_runs
           WHERE thread_id = ${threadId}
             AND (status IN ('rolled_back', 'queued')
               OR (status = 'cancelled' AND json_extract(payload_json, '$.startedAt') IS NULL))`,
@@ -8147,7 +8170,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               SELECT DISTINCT run_id FROM orchestration_v2_projection_turn_items
               WHERE thread_id = ${threadId} AND type = 'run_interrupt_request' AND status <> 'cancelled'`;
       const isVisible = createOrchestrationV2TurnItemVisibility({
-        runs: hidingRuns,
+        runs: hidingRuns.map((run) => (run.inbox === 1 ? { ...run, inboxOnly: true } : run)),
         attempts: superseded,
         items: stopRequests.map((row) => ({
           type: "run_interrupt_request" as const,
@@ -9291,7 +9314,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const isSilentShellRun = (alias: string) => {
       const run = sql.literal(alias);
       return sql`(
-        ${run}.status <> 'failed'
+        (${run}.status IN ('queued', 'cancelled')
+          AND json_extract(${run}.payload_json, '$.inboxOnly') IS 1
+          AND json_extract(${run}.payload_json, '$.startedAt') IS NULL)
+        OR (${run}.status <> 'failed'
         AND EXISTS (
           SELECT 1 FROM orchestration_v2_projection_messages prompt
           WHERE prompt.message_id = json_extract(${run}.payload_json, '$.userMessageId')
@@ -9301,7 +9327,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           WHERE compaction.thread_id = ${run}.thread_id AND compaction.run_id = ${run}.run_id
             AND compaction.type = 'compaction'
             AND compaction.status = 'failed'
-        )
+        ))
       )`;
     };
     const showsShellActivity = (alias: string) => {
@@ -9671,6 +9697,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             WHERE thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))
           `;
 
+    // Older servers stored an idle FYI as a visible turn-start item.
+    const legacyInboxInputCount = (threadId: Statement.Fragment, runId: Statement.Fragment) =>
+      sql`(
+        SELECT COUNT(*)
+        FROM orchestration_v2_projection_runs inbox
+        CROSS JOIN orchestration_v2_projection_turn_items AS legacy
+          INDEXED BY orchestration_v2_projection_turn_items_message_ordinal_idx
+          ON legacy.thread_id = inbox.thread_id
+          AND json_extract(legacy.payload_json, '$.messageId') = json_extract(inbox.payload_json, '$.userMessageId')
+        WHERE inbox.run_id = ${runId} AND inbox.thread_id = ${threadId}
+          AND json_extract(inbox.payload_json, '$.inboxOnly') IS 1
+          AND json_extract(inbox.payload_json, '$.startedAt') IS NULL
+          AND legacy.run_id = inbox.run_id
+          AND legacy.type IN ('user_message', 'assistant_message')
+          AND legacy.type = 'user_message'
+          AND json_valid(legacy.payload_json)
+          AND json_extract(legacy.payload_json, '$.inputIntent') IS NOT 'queued_turn'
+      )`;
+
     // Forks do not inherit undelivered queued input, including from cancelled runs
     // rolled back later. Checking the run first limits sparse-index seeks to those few runs.
     const selectShellRunItemCounts = (threadIds: ReadonlyArray<ThreadId>) =>
@@ -9709,7 +9754,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     AND started.status <> 'queued'
                     AND json_extract(started.payload_json, '$.startedAt') IS NOT NULL
                 )
-            )
+            ) + ${legacyInboxInputCount(sql`per_run.thread_id`, sql`per_run.run_key`)}
             ELSE 0
           END AS item_count
         FROM orchestration_v2_projection_turn_item_counts AS per_run
@@ -9736,7 +9781,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     AND started.status <> 'queued'
                     AND json_extract(started.payload_json, '$.startedAt') IS NOT NULL
                 )
-            ) END)
+            ) + ${legacyInboxInputCount(sql`r.thread_id`, sql`r.run_id`)} END)
             FROM orchestration_v2_projection_runs r
               INDEXED BY orchestration_v2_projection_runs_hidden_items_idx
             JOIN orchestration_v2_projection_turn_item_counts counts

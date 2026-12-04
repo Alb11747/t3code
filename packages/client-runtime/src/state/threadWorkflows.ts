@@ -199,7 +199,8 @@ export function getUserQueuedThreadRuns(
   return projection.runs.filter(
     (run) =>
       run.status === "queued" &&
-      (run.deliveryUncertain === true || !automaticCompletionMessageIds.has(run.userMessageId)),
+      (run.deliveryUncertain === true ||
+        (run.inboxOnly !== true && !automaticCompletionMessageIds.has(run.userMessageId))),
   );
 }
 
@@ -271,7 +272,11 @@ export function deriveThreadQueueWorkflowState(
     activeRun,
     queuedRuns,
     isHeld: projection.runs.some(
-      (run) => run.status === "queued" && run.queueHeld === true && run.deliveryUncertain !== true,
+      (run) =>
+        run.status === "queued" &&
+        run.queueHeld === true &&
+        run.inboxOnly !== true &&
+        run.deliveryUncertain !== true,
     ),
     canSendNow:
       activeRun === null &&
