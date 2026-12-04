@@ -4,6 +4,7 @@ import type {
   OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import { isUndeliveredInboxRun } from "./orchestrationV2Timeline.ts";
 
 type ErrorTurnItem = Extract<OrchestrationV2TurnItem, { type: "error" }>;
 /** Only error items are read, so callers may pass items stripped of other fields. */
@@ -129,7 +130,7 @@ export function latestUnheldRun(
 ): OrchestrationV2Run | null {
   let latest: OrchestrationV2Run | null = null;
   for (const run of runs) {
-    if (run.status === "queued" && run.queueHeld === true) continue;
+    if (isUndeliveredInboxRun(run) || (run.status === "queued" && run.queueHeld === true)) continue;
     if (outlivedBeforeStart(run, runs)) continue;
     if (latest === null || run.ordinal > latest.ordinal) latest = run;
   }

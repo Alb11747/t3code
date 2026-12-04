@@ -399,6 +399,13 @@ describe("thread execution presentation", () => {
     expect(threadRuntimeHasInterruptibleRun(runtime)).toBe(true);
   });
 
+  it("leaves a thread idle while its only run is a passive FYI", () => {
+    const fyi = { ...run("fyi", 1, "queued"), inboxOnly: true } as const;
+    const projection = { ...v2Projection, runs: [fyi], updatedAt: now };
+    expect(deriveLatestThreadRun(projection)).toBeNull();
+    expect(deriveThreadRuntime(projection)).toBeNull();
+  });
+
   it("marks an open run whose provider turn already ended", () => {
     const attemptId = RunAttemptId.make("attempt-open");
     const openRun = { ...run("run-open", 1, "running"), activeAttemptId: attemptId };

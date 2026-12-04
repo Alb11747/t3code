@@ -59,7 +59,7 @@ export function queuedRunsInDeliveryOrder(
   );
   const steeringRunIds = queuedSteeringRunIds(projection.runs);
   const queued = projection.runs
-    .filter((run) => run.status === "queued")
+    .filter((run) => run.status === "queued" && !isPassiveInboxRun(run))
     .toSorted(
       (left, right) =>
         (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
@@ -114,36 +114,46 @@ export function queuedAgentReportBatch(
   first: OrchestrationV2Run,
   message: OrchestrationV2ConversationMessage,
   ordered = queuedRunsInDeliveryOrder(projection),
+  providerText?: string,
 ) {
   const firstReport = queuedAgentReportText(
     first.status === "queued" ? first : { ...first, startedAt: null },
     message,
   );
-  if (
-    firstReport === undefined ||
-    !projection.runs.some((run) => run.id !== first.id && run.status === "queued")
-  )
-    return [];
-  if (first.status === "queued" && ordered[0]?.id !== first.id) return [];
-
   const messages = new Map(projection.messages.map((row) => [row.id, row]));
   const members: Array<{ run: OrchestrationV2Run; message: OrchestrationV2ConversationMessage }> =
     [];
-  let prompt = firstReport;
-  for (const run of first.status === "queued" ? ordered.slice(1) : ordered) {
-    const member = messages.get(run.userMessageId);
-    if (!canJoinQueuedBatch(first, run) || member === undefined) break;
-    const report = queuedAgentReportText(run, member);
-    // Members join only while their run's model still matches the lead's (checked above), and
-    // leave the queue when they join, so a later model change cannot split them.
-    if (report === undefined) break;
+  const includeQueuedReports =
+    firstReport !== undefined &&
+    (first.status === "queued" ? ordered[0]?.id === first.id : first.batchQueuedReports === true);
+  let prompt = providerText ?? firstReport ?? batchItemText(message);
+  const append = (run: OrchestrationV2Run, member: OrchestrationV2ConversationMessage) => {
+    const report = projectComposerContextForProvider({ text: batchItemText(member), records: [] });
     const candidate = `${prompt}\n\n${report}`;
-    if (candidate.length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS) break;
-    const expanded = projectComposerContextForProvider({ text: candidate, records: [] });
-    if (expanded.length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS || hasClaudeSkillMention(expanded))
-      break;
+    if (candidate.length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS || hasClaudeSkillMention(report))
+      return false;
     members.push({ run, message: member });
     prompt = candidate;
+    return true;
+  };
+  // Inbox items follow the receiving conversation across model and session changes.
+  for (const run of projection.runs) {
+    if (run.id === first.id || !isPassiveInboxRun(run)) continue;
+    const member = messages.get(run.userMessageId);
+    if (member !== undefined && isBatchableAgentMessage(member) && !append(run, member)) break;
+  }
+  if (includeQueuedReports) {
+    for (const run of first.status === "queued" ? ordered.slice(1) : ordered) {
+      const member = messages.get(run.userMessageId);
+      if (
+        run.id === first.id ||
+        !canJoinQueuedBatch(first, run) ||
+        member === undefined ||
+        !canBatchQueuedMessage(run, member) ||
+        !append(run, member)
+      )
+        break;
+    }
   }
   return members;
 }
@@ -197,7 +207,7 @@ export function canBatchQueuedMessage(
 }
 
 export const isPassiveInboxRun = (run: OrchestrationV2Run) =>
-  run.status === "queued" && run.inboxOnly === true;
+  run.status === "queued" && run.inboxOnly === true && run.deliveryUncertain !== true;
 
 export function withDirectBatch(
   run: OrchestrationV2Run,

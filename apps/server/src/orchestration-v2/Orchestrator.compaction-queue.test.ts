@@ -60,7 +60,7 @@ const layerBatchTest = ProviderReplayHarness.layerWithRegistry(
   { runEffectWorker: false },
 );
 
-it.effect("keeps FYIs in the inbox until the queue is resumed", () =>
+it.effect("keeps FYIs in the inbox even when the queue is resumed", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const threadId = ThreadId.make("thread:agent-inbox");
@@ -96,8 +96,45 @@ it.effect("keeps FYIs in the inbox until the queue is resumed", () =>
     const parked = yield* orchestrator.getThreadRecords(threadId, ["runs", "messages"]);
     expect(parked.runs.map((run) => run.status)).toEqual(["queued", "queued"]);
     expect(parked.messages.every((message) => message.atToolBoundary !== true)).toBe(true);
+    const legacy = parked.runs[0]!;
+    yield* (yield* EventSink.EventSinkV2).write({
+      events: [
+        {
+          id: EventId.make("fyi:legacy-turn-item"),
+          type: "turn-item.updated",
+          threadId,
+          runId: legacy.id,
+          occurredAt: legacy.requestedAt,
+          payload: {
+            id: TurnItemId.make("fyi:legacy-turn-item"),
+            threadId,
+            runId: legacy.id,
+            nodeId: legacy.rootNodeId,
+            providerThreadId: legacy.providerThreadId,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "completed",
+            type: "user_message",
+            messageId: legacy.userMessageId,
+            inputIntent: "turn_start",
+            text: "Build log saved for reference.",
+            attachments: [],
+            createdBy: "agent",
+            creationSource: "mcp",
+            title: null,
+            startedAt: legacy.requestedAt,
+            completedAt: legacy.requestedAt,
+            updatedAt: legacy.requestedAt,
+          },
+        },
+      ],
+    });
     const shell = yield* orchestrator.getThreadShell(threadId);
     expect(shell?.status).toBe("idle");
+    expect(shell?.visibleItemCount).toBe(0);
+    expect((yield* orchestrator.getTimelinePage(threadId, { limit: 5 })).items).toEqual([]);
     expect(shell?.agentInbox).toEqual({
       count: 2,
       oldestAt: DateTime.formatIso(parked.runs[0]!.requestedAt),
@@ -109,10 +146,13 @@ it.effect("keeps FYIs in the inbox until the queue is resumed", () =>
       threadId,
     });
     const released = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
-    expect(released.runs.find((run) => run.status === "starting")).toMatchObject({
-      userMessageId: "fyi:first",
-      batchQueuedReports: true,
+    expect(released.runs.map((run) => run.status)).toEqual(["queued", "queued"]);
+    const visible = yield* orchestrator.getThreadRecords(threadId, ["runs"], {
+      latestRunLimit: 1,
+      inboxRuns: "hide",
     });
+    expect(visible.runs).toEqual([]);
+    expect(yield* orchestrator.getRunCount(threadId)).toBe(0);
   }).pipe(Effect.provide(layerTest)),
 );
 
