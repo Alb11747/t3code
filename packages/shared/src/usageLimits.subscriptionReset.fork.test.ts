@@ -16,11 +16,12 @@ describe("subscription reset displays", () => {
     { end: "2026-09-04T00:00:00.000Z", session: early, weekly: "2026-09-04T00:00:00.000Z" },
     { end: late, session: early, weekly: late },
     { end: undefined, session: early, weekly: late },
-  ])("uses the earlier of end $end and each provider reset", ({ end, session, weekly }) => {
+  ])("caps only reported resets at $end", ({ end, session, weekly }) => {
     const windows = [
       { id: "5h", kind: "session", label: "Session", usedPercent: 12, resetsAt: early },
       { id: "7d", kind: "weekly", label: "Weekly", usedPercent: 34, resetsAt: late },
       { id: "scoped", kind: "weekly", label: "Scoped", usedPercent: 56 },
+      { id: "idle", kind: "session", label: "Idle session", usedPercent: 0 },
       { id: "monthly", kind: "monthly", label: "Monthly", usedPercent: 78, resetsAt: late },
     ] as const;
     const limits = { checkedAt, windows };
@@ -55,8 +56,9 @@ describe("subscription reset displays", () => {
       ["claudeAgent", "codex"].map(() => [
         { ...windows[0], resetsAt: session },
         { ...windows[1], resetsAt: weekly },
-        { ...windows[2], ...(end ? { resetsAt: end } : {}) },
+        windows[2],
         windows[3],
+        windows[4],
       ]),
     );
     expect(limits.windows[1].resetsAt).toBe(late);

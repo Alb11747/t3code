@@ -579,7 +579,8 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
             ...account.limits,
             windows: account.limits.windows.map((window) =>
               (window.kind === "session" || window.kind === "weekly") &&
-              (!window.resetsAt || Date.parse(subscriptionEndsAt) < Date.parse(window.resetsAt))
+              window.resetsAt &&
+              Date.parse(subscriptionEndsAt) < Date.parse(window.resetsAt)
                 ? { ...window, resetsAt: subscriptionEndsAt }
                 : window,
             ),
