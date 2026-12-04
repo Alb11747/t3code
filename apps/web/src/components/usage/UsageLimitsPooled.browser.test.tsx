@@ -9,6 +9,7 @@ import {
 import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { page } from "vite-plus/test/browser";
 
 import "~/index.css";
 
@@ -283,6 +284,47 @@ describe("UsageLimitsPooled pool bars", () => {
     const card = screen.getByRole("dialog");
     await expect.element(card.getByText("Max 5x", { exact: true })).toBeVisible();
     await expect.element(card.getByText("60%", { exact: true })).toBeVisible();
+  });
+
+  it("stripes the part of a slice its next refill restores", async () => {
+    const striped = (slice: Element) =>
+      [...slice.querySelectorAll<HTMLElement>("span")].some((layer) =>
+        layer.style.backgroundImage.startsWith("repeating-linear-gradient"),
+      );
+    await using screen = await render(
+      <UsageLimitsPooled presentations={presentations} now={now} />,
+    );
+    const weekly = screen.getByRole("group", { name: "Weekly", exact: true });
+    const [, laptopSlice] = weekly.element().querySelectorAll("[data-pool-slice]");
+    expect(striped(laptopSlice!)).toBe(true);
+
+    const pro = claude("claude_b", "work@other.example", "Claude Pro", [
+      { id: "seven_day", label: "Weekly", kind: "weekly", used: 100 },
+    ]);
+    const windows = pro.usageLimits!.windows.map(({ resetsAt: _, ...window }) => window);
+    const noRefill = new Map([
+      [
+        EnvironmentId.make("laptop"),
+        {
+          entry: { target: { label: "Laptop" } },
+          serverConfig: { providers: [{ ...pro, usageLimits: { ...pro.usageLimits!, windows } }] },
+        },
+      ],
+    ]);
+    await screen.rerender(<UsageLimitsPooled presentations={noRefill} now={now} />);
+    const slice = screen.container.querySelector("[data-pool-slice]");
+    expect(striped(slice!)).toBe(false);
+  });
+
+  it("opens the account's detail card on hovering the painted slice", async () => {
+    await using screen = await render(
+      <UsageLimitsPooled presentations={presentations} now={now} />,
+    );
+    const weekly = screen.getByRole("group", { name: "Weekly", exact: true });
+    await page.elementLocator(weekly.element().querySelector("[data-pool-slice]")!).hover();
+    await expect
+      .element(screen.getByRole("dialog").getByText("Max 5x", { exact: true }))
+      .toBeVisible();
   });
 
   it("keeps a reset credit's result on the account that spent it", async () => {

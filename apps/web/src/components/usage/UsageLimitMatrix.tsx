@@ -371,7 +371,7 @@ function LimitMeter({
   return (
     <div ref={meterRef} aria-hidden className="relative h-2.5">
       <div className="absolute inset-0" style={paceMark?.gap}>
-        <div className="absolute inset-x-0 inset-y-[3px] rounded-full bg-foreground/10" />
+        <div className="absolute inset-x-0 inset-y-[3px] rounded-full bg-muted" />
         {remaining > 0 ? (
           <div
             className="absolute inset-y-[3px] left-0 rounded-full"
@@ -381,7 +381,7 @@ function LimitMeter({
       </div>
       {paceMark ? (
         <span
-          className="absolute inset-y-0 w-0.5 -translate-x-1/2 rounded-full bg-foreground/55"
+          className="absolute inset-y-0 w-0.5 -translate-x-1/2 rounded-full bg-foreground"
           style={paceMark.tick}
         />
       ) : null}
@@ -594,11 +594,6 @@ function cellLabel(
     .join(", ");
 }
 
-const EXHAUSTED_HATCH: CSSProperties = {
-  backgroundImage:
-    "repeating-linear-gradient(135deg, color-mix(in oklab, var(--foreground) 18%, transparent) 0 3px, transparent 3px 6px)",
-};
-
 /**
  * One account's share of the pool bar, drawn in exact proportion to its plan weight so the bar
  * agrees with the pooled figure; its fill is what the account has left. Pointer users can open
@@ -607,18 +602,20 @@ const EXHAUSTED_HATCH: CSSProperties = {
 function PoolSlice({
   payload,
   weight,
+  refillPercent,
   color,
   now,
 }: {
   readonly payload: CellPayload;
   readonly weight: number;
+  readonly refillPercent: number;
   readonly color: string;
   readonly now: number;
 }) {
   const popover = use(CellPopoverContext) ?? undefined;
   const remaining = remainingPercent(payload.window);
-  const exhausted = remaining <= 0;
   const [barRef, paceMark] = usePaceMark(paceRemainingPercent(payload.window, now));
+  // Upstream's pool segment (SegmentTriggers in UsageLimitsPooled.tsx) drawn as a weighted slice.
   return (
     <PopoverTrigger
       handle={popover}
@@ -631,27 +628,33 @@ function PoolSlice({
           aria-hidden
           tabIndex={-1}
           data-pool-slice=""
-          style={{ flex: `${weight} 1 0%` }}
-          className="relative block h-5 min-w-0 cursor-pointer outline-none"
+          style={{ flex: `${weight} 1 0%`, ...paceMark?.gappedTrack }}
+          className="relative block h-5 min-w-0 cursor-pointer rounded-md bg-muted outline-none"
         />
       }
     >
-      <span className="absolute inset-0" style={paceMark?.gap}>
-        <span
-          className="absolute inset-0 overflow-hidden rounded-sm bg-foreground/10"
-          style={exhausted ? EXHAUSTED_HATCH : undefined}
-        >
-          {exhausted ? null : (
+      <span className="absolute inset-0 overflow-hidden rounded-md">
+        <span className="absolute inset-0" style={paceMark?.gap}>
+          <span
+            className="absolute inset-y-0 left-0 rounded-md opacity-35"
+            style={{ width: `${remaining}%`, backgroundColor: color }}
+          />
+          {remaining < 100 && payload.reset && refillPercent > 0 ? (
             <span
-              className="absolute inset-y-0 left-0"
-              style={{ width: `${remaining}%`, backgroundColor: color }}
+              className="absolute inset-y-0 right-0 opacity-20"
+              style={{
+                width: `${Math.min(100 - remaining, refillPercent)}%`,
+                // A bare 45° gradient repeats every 5√2px, so some stripes rasterize thinner; a whole-pixel tile doesn't.
+                backgroundImage: `repeating-linear-gradient(135deg, transparent 0 1px, ${color} 1px 2px, transparent 2px 50%)`,
+                backgroundSize: "7px 7px",
+              }}
             />
-          )}
+          ) : null}
         </span>
       </span>
       {paceMark ? (
         <span
-          className="absolute -inset-y-0.5 w-0.5 -translate-x-1/2 rounded-full bg-foreground/55"
+          className="absolute inset-y-0.5 w-0.5 -translate-x-1/2 rounded-full bg-foreground"
           style={paceMark.tick}
         />
       ) : null}
@@ -861,18 +864,19 @@ function PoolWindowBlock({
       </div>
       {pooled.length > 0 ? (
         <div className="flex flex-col gap-1">
-          <div className="flex gap-0.5">
+          <div className="flex gap-1">
             {pooled.map(({ account, cell, payload }) => (
               <PoolSlice
                 key={account.key}
                 payload={payload}
                 weight={cell.member.weight}
+                refillPercent={cell.member.refillPercent}
                 color={accentOf(account)}
                 now={now}
               />
             ))}
           </div>
-          <div className="-mx-0.5 flex flex-wrap gap-x-0.5 gap-y-1">
+          <div className="-mx-0.5 flex flex-wrap gap-x-1 gap-y-1">
             {pooled.map(({ account, cell, payload }) => (
               <PoolLegendItem
                 key={account.key}
