@@ -180,6 +180,8 @@ export function immediateThreadRelationships(
   threadId: ThreadId,
 ): ReadonlyArray<ThreadRelationshipWalkRow> {
   const visited = new Set<ThreadId>();
+  // Reporting is independent of fork ancestry, whose row can carry a merge-back action.
+  const visitedReports = new Set<ThreadId>();
   const rows: ThreadRelationshipWalkRow[] = [];
 
   for (const edge of graph.edges) {
@@ -189,8 +191,9 @@ export function immediateThreadRelationships(
         : edge.targetThreadId === threadId
           ? edge.sourceThreadId
           : null;
-    if (relatedId === null || visited.has(relatedId)) continue;
-    visited.add(relatedId);
+    const seen = edge.kind === "report" ? visitedReports : visited;
+    if (relatedId === null || seen.has(relatedId)) continue;
+    seen.add(relatedId);
     rows.push({ threadId: relatedId, fromThreadId: threadId, depth: 1, edge });
   }
 

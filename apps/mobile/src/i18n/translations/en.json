@@ -13003,5 +13003,10 @@
   "f946d79221443f62": "Compact and switch…",
   "193fb33fdadbd4d2": "Compacts on the warm account, so the new one writes only the summary.",
   "3706e27f33ba48f8": ["Agent inbox · ", ["count"]],
-  "ae5c594130a957ab": "Delivery unconfirmed"
+  "ae5c594130a957ab": "Delivery unconfirmed",
+  "293a67c240bdb33b": "Finished",
+  "3bbfb30862ee6508": "Failed",
+  "d4eb1f779523e500": "Stopped",
+  "d7df88d3f5e7494c": "Updated",
+  "d37cfceb8f3bacaa": "Reporting thread"
 }

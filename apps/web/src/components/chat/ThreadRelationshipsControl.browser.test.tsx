@@ -337,6 +337,71 @@ it("keeps focus on the list when Show more pages reveal the last rows", async ()
   await expect.element(screen.getByRole("list", { name: "Related threads" })).toHaveFocus();
 });
 
+it("uses agent icons, timing, and separate status counts for reporting relationships", async () => {
+  setup();
+  const owner = makeThreadFixture({ id: ThreadId.make("owner"), title: "Reporting owner" }).source;
+  const fixture = makeThreadProjectionFixture();
+  const projection = {
+    ...fixture,
+    thread: { ...fixture.thread, reportTo: { threadId: owner.id } },
+  };
+  state.projection = projection;
+  const provider: ServerProvider = {
+    instanceId: projection.thread.providerInstanceId,
+    driver: ProviderDriverKind.make("codex"),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: DateTime.formatIso(projection.thread.updatedAt),
+    models: [],
+    slashCommands: [],
+    skills: [],
+  };
+  state.providers.set(environmentId, [provider]);
+  const reporter = (title: string, status: "running" | "failed") => ({
+    ...makeThreadFixture({ id: ThreadId.make(title), title }).source,
+    providerInstanceId: provider.instanceId,
+    reportTo: { threadId: projection.thread.id },
+    activityRunStatus: status,
+    activityRunStartedAt: status === "running" ? DateTime.makeUnsafe("2026-01-01T00:00:00Z") : null,
+  });
+  state.relatedShells = [
+    { ...owner, activityRunStatus: "running" },
+    reporter("Running reporter", "running"),
+    reporter("Failed reporter", "failed"),
+  ];
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={projection.thread.id}
+      showLineage
+      showSideChats={false}
+    />,
+  );
+
+  const heading = screen.getByRole("button", { name: /Reporting threads.*1 running.*1 failed/ });
+  await expect.element(heading.getByText("Reporting threads", { exact: true })).toBeVisible();
+  await expect.element(heading.getByText("1 running", { exact: true })).toBeVisible();
+  expect(
+    heading.element().querySelector(".text-destructive-foreground + .lucide-chevron-down")
+      ?.previousElementSibling?.textContent,
+  ).toBe("1 failed");
+  const ownerRow = screen.getByRole("button", { name: "Reporting owner Running" });
+  await expect.element(ownerRow).toBeVisible();
+  expect(ownerRow.element().querySelector(".isolate svg")).not.toBeNull();
+  expect(ownerRow.element().querySelector(".bg-info")).not.toBeNull();
+  expect(
+    ownerRow.element().querySelector(".lucide-corner-left-up, .lucide-arrow-right"),
+  ).toBeNull();
+  const running = screen.getByRole("button", { name: /Running reporter/ });
+  await expect.element(running.getByText(/^\d+(?:\.\d+)?[smh]$/)).toBeVisible();
+  expect(
+    running.element().querySelector(".lucide-corner-down-right, .lucide-arrow-right"),
+  ).toBeNull();
+});
+
 it("shows a lineage thread's full title in its tooltip", async () => {
   setup();
   const longTitle = "Compare the lineage tooltip against a title that the row truncates";

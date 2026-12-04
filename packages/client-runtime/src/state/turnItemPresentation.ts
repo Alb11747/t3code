@@ -19,6 +19,11 @@ export function turnItemIsWorkspacePreparation(item: OrchestrationV2TurnItem): b
   );
 }
 
+/** The reporting relationship is shown in thread navigation. */
+export function turnItemIsReportingChange(item: OrchestrationV2TurnItem): boolean {
+  return item.type === "system_notice" && item.id.startsWith("report-to-changed:");
+}
+
 /** A reply the provider withdrew after a retry replaced it; it has nothing to show. */
 export function turnItemIsWithdrawnReply(item: OrchestrationV2TurnItem): boolean {
   return (

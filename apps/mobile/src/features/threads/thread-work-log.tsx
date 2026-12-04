@@ -1,3 +1,5 @@
+import { reportingThreadNoticePresentation } from "@t3tools/client-runtime/work-log/presentation";
+import { SubagentCard, SubagentRowContent } from "./SubagentRow";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
 import { DroppedThinkingRetryAction } from "./DroppedThinkingRetryAction";
@@ -937,6 +939,47 @@ function ThreadReadWorkLogLink(props: {
   );
 }
 
+function ReportingThreadNotificationCard(props: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly notice: Extract<ThreadFeedActivity["projectedItem"]["item"], { type: "notification" }>;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const openLinkedThread = useOpenLinkedThread();
+  const threadRef = scopeThreadRef(props.environmentId, props.threadId);
+  const reporter = useThreadShell(threadRef);
+  const presentation = reportingThreadNoticePresentation(props.notice, reporter?.title, messages);
+  if (presentation === null) return null;
+  return (
+    <SubagentCard>
+      <Pressable
+        accessibilityRole="link"
+        accessibilityLabel={gt`Open thread ${{ title: presentation.title }}`}
+        accessibilityHint={[presentation.statusLabel, presentation.detail]
+          .filter(Boolean)
+          .join(". ")}
+        onPress={() => openLinkedThread(threadRef)}
+        className="rounded-lg px-3 py-3 active:bg-subtle"
+      >
+        <SubagentRowContent
+          presentation={{
+            ...presentation,
+            tone:
+              presentation.status === "failed"
+                ? "failed"
+                : presentation.status === "cancelled" || presentation.status === null
+                  ? "stopped"
+                  : "completed",
+            canOpenThread: true,
+            runsOn: null,
+          }}
+        />
+      </Pressable>
+    </SubagentCard>
+  );
+}
+
 const ThreadWorkLogRow = function ThreadWorkLogRow(
   props: Omit<
     ThreadWorkLogProps,
@@ -1107,6 +1150,15 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           />
         </View>
       </View>
+    );
+  }
+  if (signInNotice.type === "notification" && signInNotice.source.kind === "reporting_thread") {
+    return (
+      <ReportingThreadNotificationCard
+        environmentId={props.environmentId}
+        threadId={signInNotice.source.childThreadId}
+        notice={signInNotice}
+      />
     );
   }
   const notifiedSubagentThreadId =

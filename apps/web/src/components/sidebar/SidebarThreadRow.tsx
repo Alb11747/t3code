@@ -778,6 +778,8 @@ type SidebarThreadRowProps = {
   preview?: boolean | undefined;
   /** Fork: set on a thread drawn inside its owner's reporting-thread folder. */
   reportNested?: boolean | undefined;
+  reportDone?: boolean | undefined;
+  reportProjectChip?: boolean | undefined;
   /** Fork: set on an owner's row; primitives keep the memoized row stable. */
   reportFolderCount?: number | undefined;
   reportFolderExpanded?: boolean | undefined;
@@ -1038,11 +1040,13 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         icon: "woke" as const,
                         className: "text-warning-foreground",
                       }
-                    : isUnread
+                    : isUnread || props.reportDone
                       ? {
                           label: gt({ context: "thread status" })`Done`,
                           icon: "done" as const,
-                          className: "text-success-foreground",
+                          className: props.reportNested
+                            ? "text-muted-foreground"
+                            : "text-success-foreground",
                         }
                       : null;
   const topStatus =
@@ -1852,6 +1856,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           "list-none [content-visibility:auto] [contain-intrinsic-size:auto_--spacing(9)]",
           metaLine !== null && multiline && "[contain-intrinsic-size:auto_--spacing(13.5)]",
           sortable?.isDragging && "relative z-20",
+          props.reportNested && "ms-4 border-s border-border/60",
         )}
       >
         <ThreadHoverCardTrigger
@@ -1874,7 +1879,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                   ? "flex flex-col justify-center px-2.5 py-1.5"
                   : "flex h-9 items-center gap-2.5 px-2.5",
                 // Lines titles up with the folder name, past its chevron and icon.
-                inFolder && (props.reportNested ? "ps-14" : "ps-9"),
+                inFolder && !props.reportNested && "ps-9",
               )}
               onClick={handleClick}
               onPointerEnter={intentPrefetch.onPointerEnter}
@@ -1905,6 +1910,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
             {reportFolderToggle}
             {title}
             {inboxBadge}
+            {props.reportProjectChip && props.projectDisplayName ? (
+              <span className="max-w-20 shrink truncate rounded bg-muted px-1.5 text-2xs text-muted-foreground">
+                {props.projectDisplayName}
+              </span>
+            ) : null}
             {multiline ? titleLineItems : null}
             {pinIndicator}
             {hostPressureIcon}
@@ -1978,8 +1988,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                         topStatus.className,
                       )}
                     >
-                      <TopStatusIcon icon={topStatus.icon} className="size-3" />
-                      {topStatus.label}
+                      {props.reportNested && topStatus.icon === "done" ? (
+                        <CheckIcon role="img" aria-label={topStatus.label} className="size-3" />
+                      ) : (
+                        <>
+                          <TopStatusIcon icon={topStatus.icon} className="size-3" />
+                          {topStatus.label}
+                        </>
+                      )}
                     </span>
                   ) : (
                     <span className="text-xs">
