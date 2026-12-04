@@ -20835,8 +20835,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const dispatch = dispatchCommandWithReceipt(...args);
     if (command.type !== "thread.stop") return dispatch;
     return dispatch.pipe(
-      Effect.tap((result) =>
-        result.replayed ? Effect.void : worktreeSetupTracker.stopWorkspaceRetries(command.threadId),
+      Effect.tap(
+        Effect.fnUntraced(function* (result) {
+          if (result.replayed) return;
+          if (command.expectedAncestorThreadIds !== undefined) {
+            const thread = yield* projectionStore
+              .findThread(command.threadId)
+              .pipe(mapDispatchError(command));
+            if (
+              thread === null ||
+              !(yield* hasExpectedAncestors(thread, command.expectedAncestorThreadIds))
+            ) {
+              return;
+            }
+          }
+          yield* worktreeSetupTracker.stopWorkspaceRetries(command.threadId);
+        }),
       ),
       Effect.uninterruptible,
     );
@@ -21618,7 +21632,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             candidate.childThreadId === command.threadId &&
             (isOrchestrationV2WorkActive(candidate.status) || candidate.status === "idle"),
         );
-        const child = yield* projectionStore.findThread(command.threadId).pipe(mapDispatchError(command));
+        const child = yield* projectionStore
+          .findThread(command.threadId)
+          .pipe(mapDispatchError(command));
         if (child?.lineage.parentThreadId !== input.parentThreadId) {
           return yield* new OrchestratorCommandRejectedError({
             commandId: command.commandId,

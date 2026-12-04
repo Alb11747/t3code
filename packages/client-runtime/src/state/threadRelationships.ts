@@ -180,7 +180,7 @@ export function deriveThreadRelationshipGraph(input: {
 }
 
 /** Fork: an app-owned task's child that its shell shows under another parent than the task's. */
-export function subagentMovedAway(
+function subagentMovedAway(
   subagent: Pick<OrchestrationV2Subagent, "origin">,
   child: { readonly lineage: { readonly parentThreadId: ThreadId | null } } | undefined,
   ownerThreadId: ThreadId,

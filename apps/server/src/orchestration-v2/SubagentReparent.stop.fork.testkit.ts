@@ -8,14 +8,8 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
-/**
- * The old parent's Stop walk has read its tasks and reached the child's subagents when the child
- * moves to a new parent (reparentSubagent). The grandchild, whose own parent did not change, now
- * belongs to the new parent's tree, so the walk leaves it running; a queued-run cancel decided
- * for the old parent leaves the moved child's queue alone. Expects `childThreadId` (delegated by
- * `oldParentThreadId`) to have a queued run, `grandchildThreadId` and its own subagent
- * `greatGrandchildThreadId` running ones, and the root `newParentThreadId` one run.
- */
+// Pause the old parent's Stop walk before it dispatches to a descendant, then move the subtree.
+// The walk must leave even descendants with the same direct parent running after the move.
 export const verifyMovedSubtreeKeepsRunning = Effect.fn("verifyMovedSubtreeKeepsRunning")(
   function* (ids: {
     readonly oldParentThreadId: ThreadId;

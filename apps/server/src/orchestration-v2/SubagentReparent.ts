@@ -98,6 +98,9 @@ export const makeSubagentReparent = (deps: {
     if (parent === null || parent.deletedAt !== null || parent.archivedAt !== null) {
       return yield* invalid("The new parent thread was not found, or is archived.");
     }
+    if (parent.projectId !== child.projectId) {
+      return yield* invalid("The new parent must be in the subagent's project.");
+    }
     if (child.lineage.parentThreadId !== input.previousParentThreadId) {
       return yield* invalid("The subagent moved while this move was starting. Try again.");
     }
@@ -383,9 +386,6 @@ export const makeSubagentReparent = (deps: {
     }
     if (previousParentThreadId === parent.id) {
       return { previousParentThreadId, taskIds: [] };
-    }
-    if (parent.projectId !== child.projectId) {
-      return yield* invalid("The new parent must be in the subagent's project.");
     }
     const previousParent = yield* projections.findThread(previousParentThreadId);
     // Archive locks a parent's side chats in its own order, which ancestor-first cannot match.

@@ -65,16 +65,16 @@ export const verifyNativeChildTakesItsParentsCurrentRoot = <E, R>(
     });
     const locks: Array<ThreadId> = [];
     const withLock = executor.withLock;
-    // Recorded as each lock is acquired.
-    const lockSpy = vi.spyOn(executor, "withLock").mockImplementation((key, effect) =>
+    const recordLock: typeof withLock = (key, effect) =>
       withLock(
         key,
         Effect.andThen(
           Effect.sync(() => locks.push(key)),
           effect,
         ),
-      ),
-    );
+      );
+    // Recorded as each lock is acquired.
+    const lockSpy = vi.spyOn(executor, "withLock").mockImplementation(recordLock);
     yield* ingestor
       .ingestNormalized({
         providerSessionId,
