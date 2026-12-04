@@ -112,6 +112,7 @@ const make = Effect.gen(function* () {
       thread == null ||
       reportTo == null ||
       reportTo.environmentId !== undefined ||
+      reportTo.on === "never" ||
       thread.deletedAt !== null
     )
       return undefined;
@@ -375,6 +376,7 @@ const make = Effect.gen(function* () {
     function* () {
       const threads = yield* projections.getReportingThreads();
       for (const thread of threads) {
+        if (thread.reportTo?.on === "never") continue;
         const keepGoing = <A, E>(effect: Effect.Effect<A, E>) =>
           effect.pipe(
             Effect.catchCause((cause) =>

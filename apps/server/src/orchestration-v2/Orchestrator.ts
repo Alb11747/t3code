@@ -3117,6 +3117,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const source = message?.notification?.source;
     if (source?.kind !== "reporting_thread" || message === undefined) return true;
     const sender = yield* findThread(source.childThreadId);
+    if (sender?.reportTo?.on === "never") return false;
     if (sender !== null && canDeliverReportTo(sender, recipient)) return true;
     yield* recordReportToDeliveryFailure(projectionStore, eventSink, {
       reporterId: source.childThreadId,
@@ -6932,7 +6933,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           message:
             reportTo == null
               ? "This thread no longer has a reporting thread."
-              : `This thread reports to ${link} ${reportTo.on === "turn" ? "after each turn" : "when it settles"}.`,
+              : reportTo.on === "never"
+                ? `This thread is grouped under ${link} for lineage. It sends no notices.`
+                : `This thread reports to ${link} ${reportTo.on === "turn" ? "after each turn" : "when it settles"}.`,
           startedAt: now,
           completedAt: now,
           updatedAt: now,

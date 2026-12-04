@@ -535,7 +535,6 @@ function useSidebarThreads(input: {
       snoozedShelfOpen: snoozedShelfExpanded,
       settledShelfOpen: settledShelfExpanded,
       settledVisibleCount,
-      projectFolders: folderGroups !== null,
       routeThreadKey: routeRowThreadKey,
     },
   );

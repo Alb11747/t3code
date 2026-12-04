@@ -46,7 +46,7 @@ const staysTopLevel = (thread: EnvironmentThreadShell) => {
 /**
  * Fork: folds threads that report to a listed thread into a folder drawn under its row. A thread
  * joins a folder from any section, but only while its owner's row is on screen: an owner in a
- * closed shelf leaves its threads where they are. Project folders keep each project's threads.
+ * closed shelf leaves its threads where they are.
  */
 export function useSidebarReportFolders<Partition extends SidebarSectionLists>(
   partition: Partition,
@@ -55,7 +55,6 @@ export function useSidebarReportFolders<Partition extends SidebarSectionLists>(
     readonly snoozedShelfOpen: boolean;
     readonly settledShelfOpen: boolean;
     readonly settledVisibleCount: number;
-    readonly projectFolders: boolean;
     readonly routeThreadKey: string | null;
   },
 ) {
@@ -84,10 +83,6 @@ export function useSidebarReportFolders<Partition extends SidebarSectionLists>(
         ],
         isOwnerShown: (owner) => shownOwners.has(owner),
         staysTopLevel,
-        canNest: input.projectFolders
-          ? (owner, child) =>
-              owner.environmentId === child.environmentId && owner.projectId === child.projectId
-          : undefined,
         expandedOwnerKeys: new Set(expandedOwnerKeys),
         keepVisibleKey: input.routeThreadKey,
       })

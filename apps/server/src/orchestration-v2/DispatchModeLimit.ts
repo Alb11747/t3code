@@ -44,6 +44,7 @@ export const isSubagentParentMessage = (
     caller.lineage.parentThreadId === targetThreadId) ||
     (caller.reportTo != null &&
       caller.reportTo.environmentId === undefined &&
+      caller.reportTo.on !== "never" &&
       caller.reportTo.threadId === targetThreadId)) &&
   !input.message.trimStart().startsWith("/") &&
   (input.mode === undefined || input.mode === "auto" || input.mode === "queue") &&
@@ -75,6 +76,7 @@ export const canDeliverReportTo = (
   recipient.deletedAt === null &&
   isReportToRecipient(recipient) &&
   sender.reportTo?.environmentId === undefined &&
+  sender.reportTo?.on !== "never" &&
   sender.reportTo?.threadId === recipient.id &&
   (sender.linkOrigin === undefined ||
     !linkOriginIsFenced(sender.linkOrigin) ||

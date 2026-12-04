@@ -29,6 +29,7 @@ import {
   OrchestratorMcpPaced,
   OrchestratorMcpFoldChildren,
   OrchestratorMcpReportOn,
+  OrchestratorMcpReportOnChoice,
   OrchestratorMcpReportToUpdate,
   OrchestratorMcpPacedChoice,
   CodexFunding,
@@ -202,7 +203,7 @@ const threadConfiguration = Schema.Struct({
   autoSettle: OrchestratorMcpAutoSettleChoice,
   // Fork: the thread this one reports to, and when it hears of finished work.
   reportTo: Schema.optional(Schema.NullOr(ThreadId)),
-  reportOn: Schema.optional(Schema.Literals(["settle", "turn"])),
+  reportOn: Schema.optional(OrchestratorMcpReportOnChoice),
   foldChildren: Schema.optional(Schema.Boolean),
   // Fork: CLI Proxy quota-router accounts, present when the provider routes through one.
   account: Schema.optional(
@@ -229,7 +230,7 @@ const CompactBeforeCacheExpires = CompactBeforeCacheExpiresValue.annotate({
 const ThreadConfigureTool = Tool.make("t3_thread_configure", {
   ...commandTool,
   description:
-    "Read a thread's provider, model, and modes, or set options such as `modelSelection`, `compactBeforeCacheExpires`, `autoCompactLimit`, `paced` (wait while usage is ahead of pace), or `autoSettle`. Set `reportTo` to route notices to another thread (null stops). Omit `threadId` for this thread. For Codex, set `codexFunding` and `codexQuotaWait` separately. Legacy `planUsageOnly:true` uses subscription quota and waits at exhaustion on Codex, or protects subscription quota on Claude. Permission modes stay. Behind a CLI Proxy hub, the read lists `accounts`; `account` (email or alias) sends the thread's requests to one (null: automatic), and `waitWhenOut` waits for it instead of falling back; a request already waiting follows a change at once, so don't interrupt it (a large warm stall's held request compacts first; T3 stops it). Moving a large Claude conversation off its warm `owner` account returns `accountMove: 'pending'`: T3 compacts it there (after the running turn) and moves it when the compaction finishes, so don't compact or wait for it yourself; to move your own thread, queue your next instructions with t3_thread_send `mode:'queue'` without a context policy. Other switches apply at once and rewrite the context cache once; moving off an `owner` account then drops the conversation's earlier thinking: pass `dropThinking: true` to move anyway, and say in your reply that its earlier thinking was dropped.",
+    "Read a thread's provider, model, and modes, or set options such as `modelSelection`, `compactBeforeCacheExpires`, `autoCompactLimit`, `paced` (wait while usage is ahead of pace), or `autoSettle`. Set `reportTo` to route notices to another thread (null stops). Set `reportOn: \"never\"` for lineage and sidebar nesting with no notices. Omit `threadId` for this thread. For Codex, set `codexFunding` and `codexQuotaWait` separately. Legacy `planUsageOnly:true` uses subscription quota and waits at exhaustion on Codex, or protects subscription quota on Claude. Permission modes stay. Behind a CLI Proxy hub, the read lists `accounts`; `account` (email or alias) sends the thread's requests to one (null: automatic), and `waitWhenOut` waits for it instead of falling back; a request already waiting follows a change at once, so don't interrupt it (a large warm stall's held request compacts first; T3 stops it). Moving a large Claude conversation off its warm `owner` account returns `accountMove: 'pending'`: T3 compacts it there (after the running turn) and moves it when the compaction finishes, so don't compact or wait for it yourself; to move your own thread, queue your next instructions with t3_thread_send `mode:'queue'` without a context policy. Other switches apply at once and rewrite the context cache once; moving off an `owner` account then drops the conversation's earlier thinking: pass `dropThinking: true` to move anyway, and say in your reply that its earlier thinking was dropped.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
