@@ -1135,6 +1135,33 @@ export function groupSidebarThreadsByProject<
   return folders.filter((folder) => folder.threads.length > 0 || keepEmpty(folder.group));
 }
 
+export function sidebarProjectThreadWindow<
+  T extends Pick<SidebarThreadSummary, "environmentId" | "id">,
+>(input: {
+  readonly threads: readonly T[];
+  readonly collapsed: boolean;
+  readonly showAll: boolean;
+  readonly previewCount: number;
+  readonly routeThreadKey: string | null;
+}) {
+  const { threads, collapsed, routeThreadKey } = input;
+  const previewCount = collapsed ? 0 : input.previewCount;
+  const tail = threads.slice(previewCount);
+  const isRouteThread = (thread: T) =>
+    routeThreadKey === scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+  const hidden = tail.filter((thread) => !isRouteThread(thread));
+  const showAll = !collapsed && input.showAll;
+  if (showAll || hidden.length === 0) {
+    return { threads, hiddenThreads: [], canShowLess: showAll && hidden.length > 0 };
+  }
+  const selected = tail.find(isRouteThread);
+  return {
+    threads: [...threads.slice(0, previewCount), ...(selected === undefined ? [] : [selected])],
+    hiddenThreads: hidden,
+    canShowLess: false,
+  };
+}
+
 export type SidebarV2TopStatusKind =
   | "approval"
   | "done"

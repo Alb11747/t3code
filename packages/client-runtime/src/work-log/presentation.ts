@@ -7,6 +7,7 @@ import {
   type ToolActivitySurface,
   type ToolActivityIcon,
   type OrchestrationV2TurnItem,
+  type OrchestrationV2Notification,
   type ThreadId,
 } from "@t3tools/contracts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
@@ -104,6 +105,50 @@ export function systemNoticeLabel(item: SystemNoticeLabelItem, resolve: M = mFal
   if (!item.accountSwitch) return item.message;
   const { from, to } = item.accountSwitch;
   return resolve(msg`Switched from ${{ from }} to ${{ to }}: ${{ from }} ran out of usage.`);
+}
+
+const REPORT_OUTCOME_LABELS = {
+  completed: msg({ context: "subagent task outcome" })`Finished`,
+  failed: msg({ context: "subagent task outcome" })`Failed`,
+  cancelled: msg({ context: "subagent task outcome" })`Stopped`,
+  updated: msg({ context: "subagent task outcome" })`Updated`,
+  unknown: msg({ context: "subagent task outcome" })`Finished`,
+};
+
+export function reportingThreadNoticePresentation(
+  notice: Pick<OrchestrationV2Notification, "source" | "summary" | "outcome">,
+  threadTitle: string | undefined,
+  resolve: M = mFallback,
+) {
+  if (notice.source.kind !== "reporting_thread") return null;
+  const { childThreadId } = notice.source;
+  // Older servers put the reporter's name and ID before the actual summary.
+  const marker = `" (${childThreadId}) `;
+  const titleEnd = notice.summary.startsWith('Thread "')
+    ? notice.summary.indexOf(marker, 'Thread "'.length)
+    : -1;
+  const untitledPrefix = `Thread ${childThreadId} `;
+  const summary =
+    titleEnd !== -1
+      ? notice.summary.slice(titleEnd + marker.length)
+      : notice.summary.startsWith(untitledPrefix)
+        ? notice.summary.slice(untitledPrefix.length)
+        : notice.summary.replaceAll(childThreadId, "").trim();
+  const repeatedOutcome =
+    (notice.outcome === "completed" && summary === "finished") ||
+    (notice.outcome === "failed" && summary === "failed") ||
+    (notice.outcome === "cancelled" && summary === "was stopped");
+  const status =
+    notice.outcome === "updated" || notice.outcome === "unknown" ? null : notice.outcome;
+  return {
+    title:
+      threadTitle ||
+      (titleEnd !== -1 ? notice.summary.slice('Thread "'.length, titleEnd) : null) ||
+      resolve(msg("Reporting thread")),
+    detail: repeatedOutcome ? null : summary,
+    status,
+    statusLabel: resolve(REPORT_OUTCOME_LABELS[notice.outcome]),
+  };
 }
 
 export interface WorkLogPresentationEntry {

@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { msg, T, useGT, useMessages, plural, part } from "gt-react";
+import { msg, T, Var, useGT, useMessages, plural, part } from "gt-react";
 import { m } from "../i18n/messages";
 import { attachSidebarTree } from "../lib/sidebarTree";
 import { pacedForMenu, type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
@@ -71,6 +71,7 @@ import {
 import {
   CheckIcon,
   ChevronDownIcon,
+  ChevronRightIcon,
   FolderIcon,
   FolderPlusIcon,
   PlusIcon,
@@ -200,6 +201,7 @@ import {
   filterSidebarV2VisibleThreads,
   groupSidebarThreadsByProject,
   sidebarFolderExpansionKeys,
+  sidebarProjectThreadWindow,
   buildBulkTitleRegenerationContextMenuItem,
   buildBulkUnpinContextMenuItem,
   deleteSelectedThreadEntries,
@@ -518,35 +520,64 @@ function useSidebarThreads(input: {
   const settledVisibleCount =
     settledTail.scopeKey === projectScopeKey ? settledTail.count : SETTLED_TAIL_INITIAL_COUNT;
 
-  const partition = useSidebarReportFolders(
-    partitionSidebarThreads({
-      threads,
-      scopedProjectKeys,
-      delegatedUnderParent,
-      serverConfigs,
-      connectedEnvironmentIds,
-      optimisticDrop,
-      workingShelfEnabled,
-      sortActiveBySend: folderGroups !== null,
-      clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,
-    }),
-    {
-      workingShelfOpen: workingShelfExpanded,
-      snoozedShelfOpen: snoozedShelfExpanded,
-      settledShelfOpen: settledShelfExpanded,
-      settledVisibleCount,
-      routeThreadKey: routeRowThreadKey,
-    },
-  );
-
-  const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
-    partition;
+  const threadSections = partitionSidebarThreads({
+    threads,
+    scopedProjectKeys,
+    delegatedUnderParent,
+    serverConfigs,
+    connectedEnvironmentIds,
+    optimisticDrop,
+    workingShelfEnabled,
+    sortActiveBySend: folderGroups !== null,
+    clockKey: `${nowMinute}:${snoozeWakeClock}:${inboxReturnsVersion}`,
+  });
+  const projectFolderWindow = (folder: {
+    group: SidebarProjectSnapshot;
+    threads: EnvironmentThreadShell[];
+  }) => {
+    const collapsed = !resolveProjectExpanded(
+      projectExpandedById,
+      sidebarFolderExpansionKeys(folder.group),
+    );
+    return {
+      group: folder.group,
+      collapsed,
+      ...sidebarProjectThreadWindow({
+        threads: folder.threads,
+        collapsed,
+        showAll: showAllFolderKeys.has(folder.group.projectKey),
+        previewCount: FOLDER_PREVIEW_COUNT,
+        routeThreadKey: routeRowThreadKey,
+      }),
+    };
+  };
+  const shownActiveOwners =
+    folderGroups === null
+      ? threadSections.activeThreads
+      : groupSidebarThreadsByProject(folderGroups, threadSections.activeThreads, keepEmpty).flatMap(
+          (folder) => projectFolderWindow(folder).threads,
+        );
   // Older settled threads load in pages; the shelf lists them only as far as they are loaded.
   const olderSettledShelf = useOlderSettledShelf({
     scopes: olderSettledScopes([...serverConfigs.keys()], scopedProjectKeys),
     expanded: settledShelfExpanded,
     visibleCount: settledVisibleCount,
   });
+  const partition = useSidebarReportFolders(threadSections, {
+    workingShelfOpen: workingShelfExpanded,
+    snoozedShelfOpen: snoozedShelfExpanded,
+    shownSettledOwners: settledShelfExpanded
+      ? threadSections.settledThreads
+          .filter(olderSettledShelf.isListed)
+          .slice(0, settledVisibleCount)
+      : [],
+    reporters: threads,
+    shownActiveOwners,
+    routeThreadKey: routeRowThreadKey,
+  });
+
+  const { pinnedThreads, activeThreads, workingThreads, snoozedThreads, settledThreads } =
+    partition;
   const listedSettledThreads = settledThreads.filter(olderSettledShelf.isListed);
   useOlderSettledShelfGrowth(olderSettledShelf, listedSettledThreads);
   const settledCount =
@@ -576,31 +607,10 @@ function useSidebarThreads(input: {
   const projectFolders =
     folderGroups === null
       ? null
-      : groupSidebarThreadsByProject(folderGroups, activeThreads, keepEmpty).map((folder) => {
-          const collapsed = !resolveProjectExpanded(
-            projectExpandedById,
-            sidebarFolderExpansionKeys(folder.group),
-          );
-          const showAll = !collapsed && showAllFolderKeys.has(folder.group.projectKey);
-          // A closed folder previews nothing; either way the open thread stays listed.
-          const previewCount = collapsed ? 0 : FOLDER_PREVIEW_COUNT;
-          const tail = folder.threads.slice(previewCount);
-          const hidden = tail.filter((thread) => threadShellKey(thread) !== routeRowThreadKey);
-          const listsAll = showAll || hidden.length === 0;
-          return {
-            group: folder.group,
-            collapsed,
-            threads: listsAll
-              ? folder.threads
-              : [
-                  ...folder.threads.slice(0, previewCount),
-                  ...routeThreadOnly(tail, routeRowThreadKey),
-                ],
-            hiddenThreads: listsAll ? EMPTY_THREADS : hidden,
-            canShowLess: showAll && hidden.length > 0,
-          };
-        });
-  const orderedThreads = [
+      : groupSidebarThreadsByProject(folderGroups, activeThreads, keepEmpty).map(
+          projectFolderWindow,
+        );
+  const topLevelThreads = [
     ...pinnedThreads,
     ...(projectFolders === null
       ? activeThreads
@@ -609,26 +619,37 @@ function useSidebarThreads(input: {
     ...visibleSnoozedThreads,
     ...renderedSettledThreads,
   ];
+  const topLevelKeys = new Set(topLevelThreads.map(threadShellKey));
+  const orderedThreads = topLevelThreads.flatMap((thread) => {
+    const children = partition.reportChildrenByOwnerKey.get(threadShellKey(thread));
+    if (children === undefined) return [thread];
+    const visible = children.doneExpanded
+      ? [...children.current, ...children.done]
+      : children.current;
+    return [thread, ...visible.filter((child) => !topLevelKeys.has(threadShellKey(child)))];
+  });
   const sectionByThreadKey = new Map<string, SidebarSection>();
   for (const [list, section] of [
-    [pinnedThreads, "pinned"],
-    [activeThreads, "active"],
-    [workingThreads, "working"],
-    [snoozedThreads, "snoozed"],
-    [settledThreads, "settled"],
+    [threadSections.pinnedThreads, "pinned"],
+    [threadSections.activeThreads, "active"],
+    [threadSections.workingThreads, "working"],
+    [threadSections.snoozedThreads, "snoozed"],
+    [threadSections.settledThreads, "settled"],
   ] as const) {
     for (const thread of list) sectionByThreadKey.set(threadShellKey(thread), section);
   }
   return {
     ...partition,
+    showThreadEnvironment:
+      new Set(partition.visibleThreads.map((thread) => thread.environmentId)).size > 1,
     threads,
     workingShelfEnabled,
     searchableThreads: [
-      ...pinnedThreads,
-      ...activeThreads,
-      ...workingThreads,
-      ...snoozedThreads,
-      ...settledThreads,
+      ...threadSections.pinnedThreads,
+      ...threadSections.activeThreads,
+      ...threadSections.workingThreads,
+      ...threadSections.snoozedThreads,
+      ...threadSections.settledThreads,
     ],
     settledVisibleCount,
     settledCount,
@@ -661,8 +682,8 @@ function useSidebarThreads(input: {
     visibleWorkingThreads,
     orderedThreadKeys: orderedThreads.map(threadShellKey),
     threadByKey: new Map(orderedThreads.map((thread) => [threadShellKey(thread), thread] as const)),
-    settledThreadKeys: new Set(settledThreads.map(threadShellKey)),
-    snoozedThreadKeys: new Set(snoozedThreads.map(threadShellKey)),
+    settledThreadKeys: new Set(threadSections.settledThreads.map(threadShellKey)),
+    snoozedThreadKeys: new Set(threadSections.snoozedThreads.map(threadShellKey)),
     sectionByThreadKey,
     pinnedKeys: pinnedThreads.map(threadShellKey),
     activeKeys: activeThreads.map(threadShellKey),
@@ -1392,6 +1413,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     settledThreads,
     snoozeNow,
     searchableThreads,
+    showThreadEnvironment,
     settledVisibleCount,
     settledCount,
     olderSettledShelf,
@@ -1410,6 +1432,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     reportSectionByKey,
     reportDotByOwnerKey,
     toggleReportFolder,
+    reportChildrenByOwnerKey,
+    toggleDoneReports,
     renderedSettledThreads,
     visibleSnoozedThreads,
     visibleWorkingThreads,
@@ -3664,7 +3688,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             `${thread.environmentId}:${thread.projectId}`,
                           ) ?? null
                         }
-                        environmentLabel={environmentLabelById.get(thread.environmentId) ?? null}
+                        environmentLabel={
+                          showThreadEnvironment
+                            ? (environmentLabelById.get(thread.environmentId) ?? null)
+                            : null
+                        }
                         environmentMachine={
                           environmentMachineById.get(thread.environmentId) ?? "server"
                         }
@@ -3789,11 +3817,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       // The tree row of the project folder this row sits in.
                       folderRow?: string,
                       // Fork: the owner row of the reporting-thread folder this row sits in.
-                      reportOwnerKey?: string,
+                      reportOwner?: EnvironmentThreadShell,
+                      reportDone = false,
                     ) => {
                       const threadKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
                       );
+                      const reportOwnerKey =
+                        reportOwner === undefined ? undefined : threadShellKey(reportOwner);
                       const isCard =
                         section === "active" || section === "pinned" || section === "working";
                       const rowVariant =
@@ -3815,7 +3846,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               ? threadKey
                               : `${reportOwnerKey}>${threadKey}`
                           }
-                          reportNested={reportOwnerKey !== undefined}
+                          reportNested={reportOwner !== undefined}
+                          reportDone={reportDone}
+                          reportProjectChip={
+                            reportOwner !== undefined &&
+                            (reportOwner.environmentId !== thread.environmentId ||
+                              reportOwner.projectId !== thread.projectId)
+                          }
                           reportFolderCount={reportFolder?.children.length}
                           reportFolderExpanded={reportFolder?.expanded}
                           reportFolderDot={
@@ -3837,7 +3874,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           variant={rowVariant}
                           layout={rowLayout}
                           navigationParent={
-                            reportOwnerKey ??
+                            (reportDone ? `${reportOwnerKey}:done` : reportOwnerKey) ??
                             folderRow ??
                             (section === "working" || section === "snoozed" || section === "settled"
                               ? `shelf:${section}`
@@ -3878,7 +3915,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           isRouteThread={routeThreadKey === threadKey}
                           readOpensPullRequestsInRightPanel={readOpensPullRequestsInRightPanel}
                           jumpLabel={showJumpHints ? (jumpLabelByKey.get(threadKey) ?? null) : null}
-                          environmentLabel={environmentLabelById.get(thread.environmentId) ?? null}
+                          environmentLabel={
+                            showThreadEnvironment
+                              ? (environmentLabelById.get(thread.environmentId) ?? null)
+                              : null
+                          }
                           environmentMachine={
                             environmentMachineById.get(thread.environmentId) ?? "server"
                           }
@@ -3924,18 +3965,46 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       const ownerKey = scopedThreadKey(
                         scopeThreadRef(thread.environmentId, thread.id),
                       );
+                      const children = reportChildrenByOwnerKey.get(ownerKey);
+                      const doneCount = children?.done.length ?? 0;
+                      const open = children?.doneExpanded ?? false;
+                      const renderChild = (child: EnvironmentThreadShell, done = false) =>
+                        renderThreadRow(
+                          child,
+                          reportSectionByKey.get(threadShellKey(child)) ?? "active",
+                          undefined,
+                          thread,
+                          done,
+                        );
                       return [
                         renderThreadRow(thread, section, folderRow),
-                        ...(reportFolders.get(ownerKey)?.visibleChildren ?? []).map((child) =>
-                          renderThreadRow(
-                            child,
-                            reportSectionByKey.get(
-                              scopedThreadKey(scopeThreadRef(child.environmentId, child.id)),
-                            ) ?? "active",
-                            undefined,
-                            ownerKey,
-                          ),
-                        ),
+                        ...(children?.current.map((child) => renderChild(child)) ?? []),
+                        doneCount > 0 ? (
+                          <li
+                            key={`${ownerKey}:done`}
+                            className="ms-4 list-none border-s border-border/60"
+                          >
+                            <button
+                              type="button"
+                              aria-expanded={open}
+                              data-sidebar-row={`${ownerKey}:done`}
+                              data-sidebar-parent={ownerKey}
+                              onClick={() => toggleDoneReports(ownerKey)}
+                              className="flex h-7 w-full cursor-pointer items-center gap-1.5 rounded-sm px-2.5 text-left text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                            >
+                              <ChevronRightIcon
+                                aria-hidden
+                                className={cn("size-3", open && "rotate-90")}
+                              />
+                              <T>
+                                <Var>{doneCount}</Var> done
+                              </T>
+                            </button>
+                          </li>
+                        ) : null,
+                        ...(open
+                          ? (children?.done.map((child) => renderChild(child, true)) ?? [])
+                          : []),
                       ];
                     };
                     const from = isContextDrag ? null : (dragState?.activeSection ?? null);

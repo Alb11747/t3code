@@ -47,8 +47,20 @@ export function CollapsibleSectionHeader({
   );
 }
 
-export function SectionHeaderStatus({ children }: { children: ReactNode }) {
+const statusTones = {
+  failed: "text-destructive-foreground",
+  running: "text-info-foreground",
+  stalled: "text-warning-foreground",
+} as const;
+
+export function SectionHeaderStatus({
+  children,
+  tone = "failed",
+}: {
+  children: ReactNode;
+  tone?: keyof typeof statusTones;
+}) {
   return (
-    <span className="shrink-0 text-3xs leading-none text-destructive-foreground">{children}</span>
+    <span className={cn("shrink-0 text-3xs leading-none", statusTones[tone])}>{children}</span>
   );
 }

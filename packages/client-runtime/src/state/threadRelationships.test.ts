@@ -66,6 +66,29 @@ describe("thread relationships", () => {
     expect(threadRelationshipRowStatus(graph, reporterRow!)).toBe("completed");
   });
 
+  it("keeps both relationships when a fork reports to its source thread", () => {
+    const owner = ThreadId.make("owner");
+    const child = ThreadId.make("fork");
+    const graph = deriveThreadRelationshipGraph({
+      threads: [
+        { id: owner, status: "running", lineage: { parentThreadId: null } },
+        {
+          id: child,
+          status: "running",
+          lineage: { parentThreadId: owner, relationshipToParent: "fork" },
+          reportTo: { threadId: owner },
+        },
+      ] as never,
+      projection: null,
+    });
+    for (const root of [owner, child]) {
+      expect(immediateThreadRelationships(graph, root).map(({ edge }) => edge.kind)).toEqual([
+        "fork",
+        "report",
+      ]);
+    }
+  });
+
   it("does not label a missing parent with its child's running status", () => {
     const parent = ThreadId.make("missing-parent");
     const child = ThreadId.make("child");

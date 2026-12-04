@@ -13276,5 +13276,10 @@
   "f946d79221443f62": "Compacter et changer…",
   "193fb33fdadbd4d2": "Compacte sur le compte chaud, donc le nouveau n’écrit que le résumé.",
   "3706e27f33ba48f8": ["Boîte de réception des agents · ", ["count"]],
-  "ae5c594130a957ab": "Livraison non confirmée"
+  "ae5c594130a957ab": "Livraison non confirmée",
+  "293a67c240bdb33b": "Terminé",
+  "3bbfb30862ee6508": "Échec",
+  "d4eb1f779523e500": "Arrêté",
+  "d7df88d3f5e7494c": "Mis à jour",
+  "d37cfceb8f3bacaa": "Fil rapporteur"
 }
