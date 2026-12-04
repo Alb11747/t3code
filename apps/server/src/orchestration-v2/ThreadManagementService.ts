@@ -1081,7 +1081,9 @@ const make = Effect.gen(function* () {
     const restartsAfterStop =
       input.mode === "restart" &&
       steerableRun === undefined &&
-      target.runs.some((run) => run.status === "queued" && run.queueHeld === true);
+      target.runs.some(
+        (run) => run.status === "queued" && run.queueHeld === true && !isPassiveInboxRun(run),
+      );
     // Automatic sends to a router-held turn must stay out of the provider's input queue.
     // A fresh send, or one that asks for a result, never joins a running turn.
     const startsNewTurn = input.freshContext === true || input.outputSchema !== undefined;
@@ -1204,10 +1206,18 @@ const make = Effect.gen(function* () {
       turnItemTypes: ["user_message"],
     });
     const message = projection.messages.find((candidate) => candidate.id === input.messageId);
+    const inboxReceipt = dispatched.storedEvents.find(
+      ({ event }) =>
+        event.type === "run.created" &&
+        event.payload.inboxOnly === true &&
+        event.payload.userMessageId === input.messageId,
+    )?.event;
     const run =
-      message?.runId === null || message?.runId === undefined
-        ? undefined
-        : projection.runs.find((candidate) => candidate.id === message.runId);
+      inboxReceipt?.type === "run.created"
+        ? inboxReceipt.payload
+        : message?.runId === null || message?.runId === undefined
+          ? undefined
+          : projection.runs.find((candidate) => candidate.id === message.runId);
     const turnItem =
       projection.turnItems.find(
         (

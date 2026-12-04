@@ -1000,7 +1000,7 @@ describe("ThreadAccountService.move (held warm stall)", () => {
     return { providerThreadId, pins, commands, turnItems, attempts, runs, layer };
   };
 
-  it.effect.each([false, true])("compacts ahead of a queued message (FYI: %s)", (fyi) => {
+  it.effect.each([false, true])("compacts with a pending message (FYI: %s)", (fyi) => {
     const setup = heldSetup();
     if (fyi) setup.runs[0]!.inboxOnly = true;
     return Effect.gen(function* () {
@@ -1016,7 +1016,9 @@ describe("ThreadAccountService.move (held warm stall)", () => {
       // The stop is conditional on the compaction starting next; the continuation follows it.
       expect(setup.commands).toMatchObject([
         { type: "message.dispatch", text: "/compact" },
-        { type: "queued-run.reorder", runId: "run-compact", beforeRunId: "run-q" },
+        ...(fyi
+          ? []
+          : [{ type: "queued-run.reorder", runId: "run-compact", beforeRunId: "run-q" }]),
         { type: "run.interrupt", runId: "run-7", onlyIfNextMessageId: compactionId },
         {
           type: "message.dispatch",
@@ -1025,6 +1027,8 @@ describe("ThreadAccountService.move (held warm stall)", () => {
         },
       ]);
       expect(setup.pins).toEqual([]);
+
+      expect(setup.runs.find((run) => run.id === "run-q")).toMatchObject({ status: "queued" });
 
       // The compaction completes on the warm account, and the continuation's turn starts.
       const compaction = setup.runs.find((run) => run.id === "run-compact")!;

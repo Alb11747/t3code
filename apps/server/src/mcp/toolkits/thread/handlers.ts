@@ -46,7 +46,10 @@ import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageInt
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import { findScheduledTask } from "../../mcpAddresses.ts";
-import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
+import {
+  isPassiveInboxRun,
+  queuedRunsInDeliveryOrder,
+} from "../../../orchestration-v2/QueuedRunOrder.ts";
 import * as ThreadAccountService from "../../../usage/ThreadAccountService.ts";
 import { PeerForwarding } from "../../../peer/PeerForwarding.ts";
 import { PeerReportToTool } from "../../../peer/reportToProtocol.ts";
@@ -65,7 +68,9 @@ function queueEntry(
   runId: RunId,
   limit: number,
 ) {
-  const run = projection.runs.find((run) => run.id === runId && run.status === "queued");
+  const run = projection.runs.find(
+    (run) => run.id === runId && run.status === "queued" && !isPassiveInboxRun(run),
+  );
   const message = projection.messages.find((message) => message.id === run?.userMessageId);
   if (run === undefined || message === undefined) return undefined;
   const characters = Array.from(message.text);
@@ -707,6 +712,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       Effect.gen(function* () {
         const { threads, projection: queued } = yield* readThread(input.threadId, ["runs"], {
           runStatuses: ["queued"],
+          inboxRuns: "hide",
         });
         const messages = yield* threads
           .getMessagesById(

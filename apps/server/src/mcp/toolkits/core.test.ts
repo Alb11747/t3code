@@ -675,7 +675,11 @@ it.effect("records only failed calls of tools that hand off no work", () => {
 // A thread read whose runs or messages are bounded by nothing but the thread.
 const historyReads = (
   reads: Array<string>,
-  queued?: { readonly attachments: ReadonlyArray<unknown>; readonly dispatched: Array<unknown> },
+  queued?: {
+    readonly attachments: ReadonlyArray<unknown>;
+    readonly dispatched: Array<unknown>;
+    readonly inboxOnly?: true;
+  },
 ) => {
   const record = (
     fields: ReadonlyArray<string>,
@@ -708,11 +712,22 @@ const historyReads = (
           runs:
             queued === undefined
               ? projection.runs
-              : [{ id: "run:queued", status: "queued", userMessageId: "message:queued" }],
+              : [
+                  {
+                    id: "run:queued",
+                    status: "queued",
+                    userMessageId: "message:queued",
+                    inboxOnly: queued.inboxOnly,
+                  },
+                ],
         } as never),
       ),
     getMessagesById: () =>
-      Effect.succeed(new Map(queued === undefined ? [] : [["message:queued", queued]]) as never),
+      Effect.succeed(
+        new Map(
+          queued === undefined ? [] : [["message:queued", { ...queued, text: "A note" }]],
+        ) as never,
+      ),
     hasReceipt: () => Effect.succeed(false),
     dispatch: (command) =>
       Effect.sync(() => queued?.dispatched.push(command)).pipe(Effect.as({ sequence: 1 } as never)),
@@ -730,15 +745,17 @@ it.effect("t3_queue list and read load only the queued runs and their messages",
           Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
           Effect.provideService(McpSchema.McpServerClient, client),
         );
-    yield* call({ action: "list" });
-    yield* call({ action: "read", queuedRunId: "run:queued" });
+    const listed = yield* call({ action: "list" });
+    const read = yield* call({ action: "read", queuedRunId: "run:queued" });
+    expect(listed.structuredContent).toEqual({ items: [], nextCursor: null });
+    expect(read.isError).toBe(true);
     expect(reads).toEqual([]);
   }).pipe(
     Effect.provide(
       layerThreadToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
-        Layer.provide(historyReads(reads)),
+        Layer.provide(historyReads(reads, { attachments: [], dispatched: [], inboxOnly: true })),
       ),
     ),
   );
