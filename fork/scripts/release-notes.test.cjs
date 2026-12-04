@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
-const { mkdtempSync, rmSync, writeFileSync } = require("node:fs");
+const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
@@ -48,7 +48,7 @@ function fixture(t) {
       repository: "example/fork",
       upstreamRef: "upstream",
     });
-  return { git, commit, notes, carried };
+  return { cwd, git, commit, notes, carried };
 }
 
 test("uses the newest earlier published nightly, ignoring drafts, future tags and publication order", () => {
@@ -151,7 +151,7 @@ test("refuses a fork version that installed copies would treat as older", () => 
 });
 
 test("includes new upstream and fork changes without repeating rebased carried patches", (t) => {
-  const { git, commit, notes, carried } = fixture(t);
+  const { cwd, git, commit, notes, carried } = fixture(t);
   git("switch", "upstream");
   commit("upstream.txt", "initial\nnew upstream\n", "fix: upstream change");
   git("switch", "fork");
@@ -163,6 +163,22 @@ test("includes new upstream and fork changes without repeating rebased carried p
   assert.match(body, /Upstream: fix: upstream change/);
   assert.match(body, /Fork: feat: new fork patch/);
   assert.doesNotMatch(body, /carried patch/);
+
+  writeFileSync(path.join(cwd, "releases.json"), JSON.stringify([release(previousTag)]));
+  const version = execFileSync(
+    process.execPath,
+    [
+      path.join(__dirname, "release-version.cjs"),
+      "releases.json",
+      "v0.0.46-nightly.20261010.3000",
+      "example/fork",
+      "upstream",
+      "notes.md",
+    ],
+    { cwd, encoding: "utf8" },
+  );
+  assert.equal(version.trim(), currentTag.slice(1));
+  assert.equal(readFileSync(path.join(cwd, "notes.md"), "utf8"), body);
   assert.match(
     body,
     /github.com\/example\/fork\/releases\/tag\/v0.0.46-nightly.20261010.3000.fork.14/,

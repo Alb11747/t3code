@@ -176,12 +176,16 @@ function releaseChanges({ cwd, previousTag, repository, upstreamRef }) {
 
 function buildReleaseNotes({ cwd, releases, currentTag, repository, upstreamRef }) {
   const previousTag = previousReleaseTag(releases, currentTag);
-  const { head, base, upstreamChanges, forkChanges } = releaseChanges({
+  const changes = releaseChanges({
     cwd,
     previousTag,
     repository,
     upstreamRef,
   });
+  return renderReleaseNotes(changes, previousTag, repository);
+}
+
+function renderReleaseNotes({ head, base, upstreamChanges, forkChanges }, previousTag, repository) {
   const lines = [
     previousTag
       ? `### Since [${previousTag}](https://github.com/${repository}/releases/tag/${previousTag})`
@@ -235,6 +239,7 @@ module.exports = {
   nightlyVersion,
   previousReleaseTag,
   releaseChanges,
+  renderReleaseNotes,
 };
 
 if (require.main === module) {

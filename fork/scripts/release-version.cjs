@@ -1,6 +1,13 @@
-const { readFileSync } = require("node:fs");
+const { readFileSync, writeFileSync } = require("node:fs");
 
-const { compareVersions, nightlyVersion, releaseChanges } = require("./release-notes.cjs");
+const {
+  buildReleaseNotes,
+  compareVersions,
+  nightlyVersion,
+  previousReleaseTag,
+  releaseChanges,
+  renderReleaseNotes,
+} = require("./release-notes.cjs");
 
 // Published fork releases only: a draft is a cancelled publish whose tag the
 // next run reuses.
@@ -50,24 +57,29 @@ function nextForkVersion(releases, upstreamTag, hasForkChanges, hasUpstreamChang
 module.exports = { nextForkVersion };
 
 if (require.main === module) {
-  const [releasesFile, upstreamTag, repository, upstreamRef] = process.argv.slice(2);
+  const [releasesFile, upstreamTag, repository, upstreamRef, notesFile] = process.argv.slice(2);
   if (!releasesFile || !upstreamTag || !repository || !upstreamRef) {
     throw new Error(
-      "Usage: node release-version.cjs <releases.json> <upstream-nightly-tag> <owner/repo> <upstream-ref>",
+      "Usage: node release-version.cjs <releases.json> <upstream-nightly-tag> <owner/repo> <upstream-ref> [notes-file]",
     );
   }
   const releases = JSON.parse(readFileSync(releasesFile, "utf8"));
-  const { forkChanges, upstreamChanges } = releaseChanges({
-    cwd: process.cwd(),
-    previousTag: newestPublishedTag(releases),
-    repository,
-    upstreamRef,
-  });
+  const cwd = process.cwd();
+  const previousTag = newestPublishedTag(releases);
+  const changes = releaseChanges({ cwd, previousTag, repository, upstreamRef });
   const version = nextForkVersion(
     releases,
     upstreamTag,
-    forkChanges.length > 0,
-    upstreamChanges.length > 0,
+    changes.forkChanges.length > 0,
+    changes.upstreamChanges.length > 0,
   );
+  if (notesFile) {
+    const currentTag = `v${version}`;
+    const notes =
+      previousTag === previousReleaseTag(releases, currentTag)
+        ? renderReleaseNotes(changes, previousTag, repository)
+        : buildReleaseNotes({ cwd, releases, currentTag, repository, upstreamRef });
+    writeFileSync(notesFile, notes);
+  }
   process.stdout.write(`${version}\n`);
 }

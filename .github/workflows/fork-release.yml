@@ -179,13 +179,13 @@ jobs:
       # Versions are the upstream nightly the fork is built on plus `.fork` or
       # `.fork.<n>`; fork/scripts/release-version.cjs explains the numbering.
       - id: meta
-        name: Resolve release version
+        name: Resolve release version and write notes
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_REPOSITORY: Alb11747/t3code
         run: |
           set -euo pipefail
-          git fetch --no-tags --quiet https://github.com/pingdotgg/t3code.git main
+          git fetch --no-tags --no-recurse-submodules --quiet https://github.com/pingdotgg/t3code.git main
           base=$(git merge-base HEAD FETCH_HEAD)
           # The newest upstream nightly at or below the fork's upstream base.
           # Annotated tags also list their peeled commit (`^{}`), which is the
@@ -202,7 +202,7 @@ jobs:
           gh api --paginate --slurp "repos/$RELEASE_REPOSITORY/releases?per_page=100" \
             > "$RUNNER_TEMP/fork-releases.json"
           version=$(node fork/scripts/release-version.cjs \
-            "$RUNNER_TEMP/fork-releases.json" "$upstream_tag" "$RELEASE_REPOSITORY" FETCH_HEAD)
+            "$RUNNER_TEMP/fork-releases.json" "$upstream_tag" "$RELEASE_REPOSITORY" FETCH_HEAD release-notes.md)
           sha=$(git rev-parse HEAD)
           {
             echo "version=$version"
@@ -211,17 +211,6 @@ jobs:
             echo "sha=$sha"
           } >> "$GITHUB_OUTPUT"
 
-      - name: Write release notes
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
-          RELEASE_REPOSITORY: Alb11747/t3code
-        run: |
-          set -euo pipefail
-          git fetch --no-tags --quiet https://github.com/pingdotgg/t3code.git main
-          node fork/scripts/release-notes.cjs \
-            "$RUNNER_TEMP/fork-releases.json" "$RELEASE_TAG" "$RELEASE_REPOSITORY" FETCH_HEAD \
-            > release-notes.md
           cat release-notes.md
 
       - uses: actions/upload-artifact@v7
