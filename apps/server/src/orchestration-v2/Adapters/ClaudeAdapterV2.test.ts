@@ -71,6 +71,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
@@ -2024,17 +2025,16 @@ describe("ClaudeAdapterV2 provider installation gate", () => {
       // No CLI runs until a turn launches one, and turn start publishes this record.
       assert.equal(runtime.providerSession.startupPhase, "launch");
 
-      const start = runtime.startTurn(
-        makeClaudeTestTurnInput({
-          threadId,
-          providerThread,
-          now: yield* DateTime.now,
-          attemptId: RunAttemptId.make("attempt-claude-gate"),
-          text: "Hello",
-          attachments: [],
-          runtimePolicy,
-        }),
-      );
+      const turn = makeClaudeTestTurnInput({
+        threadId,
+        providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("attempt-claude-gate"),
+        text: "Hello",
+        attachments: [],
+        runtimePolicy,
+      });
+      const start = runtime.startTurn(turn);
 
       if (mode === "scope-close") {
         const starting = yield* start.pipe(Effect.forkChild);
@@ -2043,9 +2043,25 @@ describe("ClaudeAdapterV2 provider installation gate", () => {
         assert.isTrue(Exit.isFailure(yield* Fiber.await(starting)));
         assert.deepStrictEqual(log, [`enter ${instanceId}`, "open query", "exit", "close query"]);
       } else if (mode === "interrupt") {
-        const starting = yield* start.pipe(Effect.forkChild);
+        const interruptedSteps: Array<unknown> = [];
+        const logger = Logger.make(({ message }) => {
+          if (Array.isArray(message) && message[0] === "Claude turn startup step interrupted") {
+            interruptedSteps.push(message[1]);
+          }
+        });
+        const starting = yield* start.pipe(
+          Effect.provide(Logger.layer([logger])),
+          Effect.forkChild,
+        );
         yield* Deferred.await(opened);
+        yield* TestClock.adjust("2 minutes");
         yield* Fiber.interrupt(starting);
+        assert.deepInclude(interruptedSteps, {
+          threadId,
+          runId: turn.runId,
+          step: "acquireQuery",
+          durationMs: 120_000,
+        });
         assert.deepStrictEqual(log, [`enter ${instanceId}`, "open query", "exit", "close query"]);
       } else {
         yield* start;
@@ -4645,6 +4661,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         const registrationStarted = Promise.withResolvers<void>();
         const retryFrames = Promise.withResolvers<ReadonlyArray<SDKMessage>>();
         const framesProcessed = Promise.withResolvers<void>();
+        const interruptedSteps: Array<unknown> = [];
+        const logger = Logger.make(({ message }) => {
+          if (Array.isArray(message) && message[0] === "Claude turn startup step interrupted") {
+            interruptedSteps.push(message[1]);
+          }
+        });
         const querySpy = vi.spyOn(ClaudeSdk, "query").mockImplementation(() => {
           const firstLaunch = querySpy.mock.calls.length === 1;
           const messages = Promise.withResolvers<IteratorResult<SDKMessage>>();
@@ -4732,25 +4754,29 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           modelSelection,
           runtimePolicy,
         });
+        const turn = makeClaudeTestTurnInput({
+          threadId,
+          providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-claude-reminder-retry"),
+          text: "First prompt after registration.",
+          attachments: [],
+          modelSelection,
+          runtimePolicy,
+        });
         const starting = yield* runtime
-          .startTurn({
-            ...makeClaudeTestTurnInput({
-              threadId,
-              providerThread,
-              now: yield* DateTime.now,
-              attemptId: RunAttemptId.make("attempt-claude-reminder-retry"),
-              text: "First prompt after registration.",
-              attachments: [],
-              modelSelection,
-              runtimePolicy,
-            }),
-            threadIdleBeforeMessageMs: null,
-          })
-          .pipe(Effect.forkChild);
+          .startTurn({ ...turn, threadIdleBeforeMessageMs: null })
+          .pipe(Effect.provide(Logger.layer([logger])), Effect.forkChild);
         yield* Effect.promise(() => registrationStarted.promise);
         yield* TestClock.adjust("90 seconds");
         yield* Fiber.join(starting);
 
+        assert.deepInclude(interruptedSteps, {
+          threadId,
+          runId: turn.runId,
+          step: "registerMcpServers",
+          durationMs: 90_000,
+        });
         assert.lengthOf(querySpy.mock.calls, 2);
         const first = querySpy.mock.calls[0]![0];
         const replacement = querySpy.mock.calls[1]![0];

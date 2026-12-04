@@ -28,6 +28,7 @@ export const telemetryChannel: ReleaseChannel =
   typeof __T3CODE_TELEMETRY_CHANNEL__ === "undefined" ? "dev" : __T3CODE_TELEMETRY_CHANNEL__;
 
 export const DEFAULT_PORT = 3773;
+export const DEFAULT_TRACE_MAX_BYTES = 32 * 1024 * 1024;
 
 export const RuntimeMode = Schema.Literals(["web", "desktop"]);
 export type RuntimeMode = typeof RuntimeMode.Type;
@@ -243,7 +244,7 @@ const makeTest = Effect.fn("ServerConfig.makeTest")(function* (
     traceMinLevel: "Info",
     traceTimingEnabled: true,
     traceBatchWindowMs: 200,
-    traceMaxBytes: 10 * 1024 * 1024,
+    traceMaxBytes: DEFAULT_TRACE_MAX_BYTES,
     traceMaxFiles: 10,
     otlpTracesUrl: undefined,
     otlpMetricsUrl: undefined,

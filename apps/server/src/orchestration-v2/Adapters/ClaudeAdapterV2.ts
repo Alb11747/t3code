@@ -901,10 +901,32 @@ export interface ClaudeAgentSdkQueryOpenInput {
   readonly onAcquire?: (session: ClaudeAgentSdkQuerySession) => void;
   readonly options: ClaudeAgentSdkQueryOptions;
   readonly threadId: ThreadId;
+  readonly runId?: RunId;
   readonly providerSessionId: OrchestrationV2ProviderSession["id"];
   /** Reports the step the CLI is on before the turn can start, such as `mcp`; `undefined` ends it. */
   readonly onStartupPhase?: (phase: string | undefined) => Effect.Effect<void>;
 }
+
+const traceStartStep =
+  (turn: { readonly threadId: ThreadId; readonly runId?: RunId }, step: string) =>
+  <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.gen(function* () {
+      const started = yield* Clock.currentTimeNanos;
+      return yield* effect.pipe(
+        Effect.onInterrupt(() =>
+          Clock.currentTimeNanos.pipe(
+            Effect.flatMap((now) =>
+              Effect.logWarning("Claude turn startup step interrupted", {
+                threadId: turn.threadId,
+                runId: turn.runId,
+                step,
+                durationMs: Number(now - started) / 1_000_000,
+              }),
+            ),
+          ),
+        ),
+      );
+    }).pipe(Effect.withSpan(`ClaudeAdapterV2.startTurn.${step}`));
 
 export interface ClaudeAgentSdkQuerySession {
   readonly messages: Stream.Stream<SDKMessage, ClaudeAgentSdkQueryRunnerError>;
@@ -2507,6 +2529,7 @@ export const layerQueryRunner: Layer.Layer<
                     yield* Effect.promise(() =>
                       queryRuntime.initializationResult().catch(() => undefined),
                     ).pipe(
+                      traceStartStep(input, "initializeSdk"),
                       Effect.timeoutOrElse({
                         duration: CLAUDE_BOOT_TIMEOUT,
                         orElse: timedOut("initialize"),
@@ -2521,6 +2544,7 @@ export const layerQueryRunner: Layer.Layer<
                     }).pipe(
                       Effect.map((result) => Object.keys(result.errors)),
                       Effect.orElseSucceed(() => Object.keys(mcpServers)),
+                      traceStartStep(input, "registerMcpServers"),
                       Effect.timeoutOrElse({
                         duration: CLAUDE_MCP_REGISTRATION_TIMEOUT,
                         orElse: timedOut("setMcpServers"),
@@ -15916,7 +15940,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           nativeThreadId: string,
           queryPolicy: Effect.Success<ReturnType<typeof queryPolicyForTurn>>,
         ) {
-          const mcpSession = yield* mcpSessions.read(turnInput.threadId, adapterOptions.instanceId);
+          const mcpSession = yield* mcpSessions
+            .read(turnInput.threadId, adapterOptions.instanceId)
+            .pipe(traceStartStep(turnInput, "readMcpSession"));
           // Claude Code defers its goal Stop hook only for its own background tasks, so a goal
           // re-prompts in a loop while T3 work that will wake this thread is still running.
           const onStop: HookCallback = () =>
@@ -15978,7 +16004,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               turnInput.modelSelection,
               yield* routedCatalogFor(existing),
             );
-            yield* awaitSelectionApply;
+            yield* awaitSelectionApply.pipe(traceStartStep(turnInput, "waitForSelection"));
             if (
               existing.selection.queryIdentity !== continuationSelection.queryIdentity &&
               canApplyClaudeSelectionLive(existing.selection, continuationSelection) &&
@@ -16008,7 +16034,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 nativeThreadId,
                 (yield* Ref.get(wakeBuffers)).get(nativeThreadId)?.messages ?? [],
               ));
-            if (yield* liveProcessMissedTranscriptMessages(existing)) {
+            if (
+              yield* liveProcessMissedTranscriptMessages(existing).pipe(
+                traceStartStep(turnInput, "checkLiveTranscript"),
+              )
+            ) {
               if (keepsWork) {
                 yield* Effect.logWarning(
                   "orchestration-v2.claude-stale-process-kept-for-background-work",
@@ -16029,7 +16059,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             cwd: turnInput.runtimePolicy.cwd,
             fileSystem,
             path,
-          });
+          }).pipe(traceStartStep(turnInput, "readLaunchSettings"));
           let launchArgSettings = reuseLaunchSettings
             ? existing.launchArgSettings
             : yield* readLaunchSettings;
@@ -16037,8 +16067,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             modelCatalog,
             turnInput.runtimePolicy.cwd,
             launchArgSettings,
-          );
-          yield* awaitSelectionApply;
+          ).pipe(traceStartStep(turnInput, "resolveModelCatalog"));
+          yield* awaitSelectionApply.pipe(traceStartStep(turnInput, "waitForSelection"));
           let compiledSelection = compileClaudeModelSelection(
             turnInput.modelSelection,
             catalog,
@@ -16085,7 +16115,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             (existing.selection.apiModelId === compiledSelection.apiModelId ||
               existing.openedPermissionMode === queryPolicy.permissionMode)
           ) {
-            yield* applySelectionLive(existing, compiledSelection);
+            yield* applySelectionLive(existing, compiledSelection).pipe(
+              traceStartStep(turnInput, "applySelection"),
+            );
           }
           if (
             !startsUpdatedProgram &&
@@ -16134,7 +16166,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               modelCatalog,
               turnInput.runtimePolicy.cwd,
               launchArgSettings,
-            );
+            ).pipe(traceStartStep(turnInput, "resolveModelCatalog"));
             compiledSelection = compileClaudeModelSelection(
               turnInput.modelSelection,
               catalog,
@@ -16159,7 +16191,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           clearedNativeSessions.delete(nativeThreadId);
           if (existing !== null) {
             existing.stopping = true;
-            yield* existing.query.close.pipe(Effect.ignore);
+            yield* existing.query.close.pipe(
+              traceStartStep(turnInput, "closePriorQuery"),
+              Effect.ignore,
+            );
             const replacedTurn = yield* Ref.get(activeTurn);
             if (replacedTurn !== null) yield* abandonSteersOfQuery(replacedTurn, existing);
             if (existing.nativeThreadId !== nativeThreadId) {
@@ -16633,12 +16668,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     pendingQuery = session;
                   },
                   threadId: turnInput.threadId,
+                  runId: turnInput.runId,
                   providerSessionId: input.providerSessionId,
                   options: queryOptions,
                   ...(turnInput.resume ? { resume: true } : {}),
                   onStartupPhase: reportStartupPhase,
                 })
                 .pipe(
+                  traceStartStep(turnInput, "openSdkQuery"),
                   Effect.map((querySession) => ({ program, querySession })),
                   Effect.ensuring(Effect.suspend(() => reportStartupPhase(undefined))),
                 ),
@@ -16900,7 +16937,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 Effect.interruptible,
                 Effect.forkIn(handoffScope),
               );
-              return yield* installQuery(yield* restore(Fiber.join(opening)));
+              const acquired = yield* restore(Fiber.join(opening)).pipe(
+                traceStartStep(turnInput, "acquireQuery"),
+              );
+              return yield* installQuery(acquired).pipe(traceStartStep(turnInput, "installQuery"));
             }),
           ).pipe(
             Effect.ensuring(Scope.close(handoffScope, Exit.void)),
@@ -17135,9 +17175,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
 
         const startTurn = Effect.fn("ClaudeAdapterV2.startTurn")(
           function* (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) {
-            modelCatalog = yield* loadModelCatalog;
+            modelCatalog = yield* loadModelCatalog.pipe(
+              traceStartStep(turnInput, "loadModelCatalog"),
+            );
             const startedAt = yield* DateTime.now;
-            const nativeThreadId = yield* getNativeThreadId(turnInput.providerThread);
+            const nativeThreadId = yield* getNativeThreadId(turnInput.providerThread).pipe(
+              traceStartStep(turnInput, "resolveNativeThread"),
+            );
             const nativeTurnId = `turn:${turnInput.attemptId}`;
             // Use fresh uuids: native sessions can outlive this database, and Claude skips previously recorded prompts.
             const promptUuid = isClaudeProviderContinuationTurn(turnInput)
@@ -17225,7 +17269,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 queryPolicyForTurn(turnInput),
               ],
               { concurrency: "unbounded" },
-            );
+            ).pipe(traceStartStep(turnInput, "resolveSkillsAndPolicy"));
             const pdfReservation = yield* reserveClaudePdfBudget(
               pdfBudgets.get(nativeThreadId)!,
               persistAttachmentBudget(nativeThreadId),
@@ -17289,15 +17333,22 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                         }),
                         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
                         Effect.provideService(Path.Path, path),
+                        traceStartStep(turnInput, "buildUserMessage"),
                       );
-            const querySession = yield* openQuery(turnInput, nativeThreadId, queryPolicy);
-            yield* applySessionTitle(querySession.query, nativeThreadId, turnInput.appThread.title);
+            const querySession = yield* openQuery(turnInput, nativeThreadId, queryPolicy).pipe(
+              traceStartStep(turnInput, "openQuery"),
+            );
+            yield* applySessionTitle(
+              querySession.query,
+              nativeThreadId,
+              turnInput.appThread.title,
+            ).pipe(traceStartStep(turnInput, "applySessionTitle"));
             const autoCompactWindow = yield* resolveAutoCompactWindow(
               querySession.settingsCwd,
               turnInput.modelSelection,
               querySession.launchArgSettings,
               querySession.selection.autoCompactLimit,
-            );
+            ).pipe(traceStartStep(turnInput, "resolveAutoCompactWindow"));
             const context: ActiveClaudeTurnContext = {
               input: turnInput,
               autoCompactWindow,
@@ -17463,7 +17514,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   completedAt: null,
                 }),
               });
-            });
+            }).pipe(traceStartStep(turnInput, "attachTurn"));
             const detachUnsubmittedTurn = Effect.gen(function* () {
               const detached = yield* Ref.modify(activeTurn, (current) =>
                 current === context ? [true, null] : [false, current],
@@ -17494,8 +17545,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               userMessage === null
                 ? Effect.void
                 : Effect.gen(function* () {
-                    const prepared = yield* turnInput.preparePrompt?.() ?? Effect.undefined;
-                    yield* startUserTurnForWakeReports(nativeThreadId);
+                    const prepared = yield* (turnInput.preparePrompt?.() ?? Effect.undefined).pipe(
+                      traceStartStep(turnInput, "claimQueuedReports"),
+                    );
+                    yield* startUserTurnForWakeReports(nativeThreadId).pipe(
+                      traceStartStep(turnInput, "advanceWakeReports"),
+                    );
                     let message = userMessage;
                     if (prepared !== undefined && prepared.blocks.length > 0) {
                       // Fork: each queued item that joins this turn is its own text block.
@@ -17521,7 +17576,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       restore(querySession.query.offer(message, commitOffer)).pipe(
                         Effect.tap(() => Effect.sync(commitOffer)),
                       ),
-                    );
+                    ).pipe(traceStartStep(turnInput, "offerPrompt"));
                   });
             if (userMessage !== null && !turnInput.resume) {
               // A report claim and local enqueue must finish before startup can be abandoned.
