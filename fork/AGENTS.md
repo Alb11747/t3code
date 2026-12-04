@@ -25,6 +25,7 @@ These rules apply throughout the fork, including diagnosis, reviews, upstream wo
 
 ## Implementation and landing
 
+- Run fork agents (implementation, review, tests) in the Lazarus T3 environment (`delegate_task` with Lazarus's `environmentId`, or a Lazarus thread); keep only Windows-specific work on the PC. The PC is shared with games.
 - Keep the shared checkout on `main`. Fetch fork `origin/main` and use a separate worktree. Never rewrite fork `main`. Stable SHAs and fast-forwards keep sync and other checkouts working. See [branches and history](README.md#branches-and-history).
 - Keep changes focused and prefer fork-owned files, narrow hooks and companion tests to reduce sync conflicts. Keep code from auto-retiring `Upstream-PR:` commits in place so Git can revert it cleanly. See [reducing conflict surface](README.md#reducing-conflict-surface).
 - Before changing persistence, get approval for any fork database migration, including tables, columns, indexes and formats needing data migration. Installed data cannot roll back and fork migration IDs can collide with upstream. For unchanged upstream migrations brought in by sync, check the migration diff. See [adding a change](README.md#adding-a-change) and [syncing](README.md#syncing-with-upstream).
