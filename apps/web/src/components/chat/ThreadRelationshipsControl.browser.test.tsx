@@ -1054,3 +1054,61 @@ it("updates the lineage row icon, badge, and hover card when a delegated child s
     expect(popup?.querySelector('svg[viewBox="0 0 128 128"] image')).not.toBeNull();
   });
 });
+
+it("renders running subagents before the Reports to heading", async () => {
+  setup();
+  const projection = makeThreadProjectionFixture();
+  const ownerId = ThreadId.make("report-owner");
+  const subagentId = ThreadId.make("running-subagent");
+  state.projection = {
+    ...projection,
+    thread: {
+      ...projection.thread,
+      reportTo: { threadId: ownerId },
+    },
+  };
+  state.relatedShells = [
+    makeThreadFixture({
+      id: ownerId,
+      title: "Main coordinator",
+    }).source,
+    {
+      ...makeThreadFixture({
+        id: subagentId,
+        title: "Running worker",
+        lineage: {
+          parentThreadId: projection.thread.id,
+          rootThreadId: projection.thread.id,
+          relationshipToParent: "subagent",
+        },
+      }).source,
+      status: "running" as const,
+      activityRunStatus: "running" as const,
+    },
+  ];
+
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={projection.thread.id}
+      showLineage
+      showSideChats={false}
+    />,
+  );
+
+  const runningRow = screen.getByRole("button", { name: /^Running worker/ });
+  const reportsToHeading = screen.getByRole("button", { name: /^Reports to/ });
+  const ownerRow = screen.getByRole("button", { name: /^Main coordinator/ });
+  await expect.element(runningRow).toBeVisible();
+  await expect.element(reportsToHeading).toBeVisible();
+  await expect.element(ownerRow).toBeVisible();
+
+  expect(
+    runningRow.element().compareDocumentPosition(reportsToHeading.element()) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).not.toBe(0);
+  expect(
+    reportsToHeading.element().compareDocumentPosition(ownerRow.element()) &
+      Node.DOCUMENT_POSITION_FOLLOWING,
+  ).not.toBe(0);
+});

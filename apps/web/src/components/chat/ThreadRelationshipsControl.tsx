@@ -837,8 +837,8 @@ export function ThreadRelationshipsPanel(props: {
     showActivityCounts?: boolean;
   }> = [
     { id: "related", label: null, rows: related, expanded: true },
-    { id: "reports-to", label: gt`Reports to`, rows: reportsTo, expanded: true },
     { id: "active", label: null, rows: [...active, ...remoteActive], expanded: true },
+    { id: "reports-to", label: gt`Reports to`, rows: reportsTo, expanded: true },
     {
       id: "previous",
       label: gt`Previous agents`,
