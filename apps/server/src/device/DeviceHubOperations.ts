@@ -10,7 +10,12 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 
-import type { DeviceHostReady, DeviceOperations, HostDevice } from "./DeviceHost.ts";
+import {
+  isEmulatorSerial,
+  type DeviceHostReady,
+  type DeviceOperations,
+  type HostDevice,
+} from "./DeviceHost.ts";
 
 const BOOT_TIMEOUT = Duration.minutes(3);
 const SCREENSHOT_TIMEOUT = Duration.seconds(20);
@@ -134,14 +139,32 @@ export const makeDeviceHubOperations = (options: {
       Effect.flatMap((request) => hubJson(request, HubActionResult, "attach stream", BOOT_TIMEOUT)),
     );
 
+  const readAdbDeviceStates = (long = false) =>
+    run("adb", long ? ["devices", "-l"] : ["devices"], {
+      timeoutMs: Duration.toMillis(ADB_DEVICES_TIMEOUT),
+    }).pipe(
+      Effect.map(({ code, stdout }) =>
+        code === 0
+          ? new Map(
+              stdout.split(/\r?\n/).flatMap((line) => {
+                const [serial, state] = line.trim().split(/\s+/);
+                return serial && state && serial !== "List" && !serial.startsWith("*")
+                  ? [[serial, state] as const]
+                  : [];
+              }),
+            )
+          : undefined,
+      ),
+      Effect.orElseSucceed(() => undefined),
+    );
+
   // Mirrors the hub's own adb discovery for when it skips it.
   const listAdbDevices = Effect.gen(function* () {
-    const listed = yield* run("adb", ["devices", "-l"]);
-    if (listed.code !== 0) return undefined;
-    const serials = listed.stdout
-      .split(/\r?\n/)
-      .map((line) => line.trim().split(/\s+/))
-      .flatMap(([serial, state]) => (serial && state === "device" ? [serial] : []));
+    const states = yield* readAdbDeviceStates(true);
+    if (!states) return undefined;
+    const serials = Array.from(states).flatMap(([serial, state]) =>
+      state === "device" ? [serial] : [],
+    );
     return yield* Effect.forEach(serials, (serial) =>
       Effect.gen(function* () {
         const getprop = yield* run("adb", ["-s", serial, "shell", "getprop"]);
@@ -151,7 +174,10 @@ export const makeDeviceHubOperations = (options: {
             return match ? [[match[1]!, match[2]!] as const] : [];
           }),
         );
-        const emulator = props.get("ro.kernel.qemu") === "1" || props.get("ro.boot.qemu") === "1";
+        const emulator =
+          isEmulatorSerial(serial) ||
+          props.get("ro.kernel.qemu") === "1" ||
+          props.get("ro.boot.qemu") === "1";
         const avdName = emulator
           ? (yield* run("adb", ["-s", serial, "emu", "avd", "name"])).stdout
               .split(/\r?\n/)
@@ -190,17 +216,21 @@ export const makeDeviceHubOperations = (options: {
       Effect.timeoutOption(Duration.seconds(LIST_TIMEOUT_SECONDS)),
     );
     if (Option.isNone(listed)) {
+      const incompletePlatforms = yield* Effect.filter(["ios", "android"] as const, (platform) =>
+        options.platformAvailable(platform),
+      );
       return {
         devices: [],
         detail: `The device hub did not answer within ${LIST_TIMEOUT_SECONDS} seconds.`,
-        incompletePlatforms: yield* Effect.filter(["ios", "android"] as const, (platform) =>
-          options.platformAvailable(platform),
-        ),
+        incompletePlatforms,
+        androidEmulatorStates: incompletePlatforms.includes("android")
+          ? yield* readAdbDeviceStates()
+          : undefined,
       };
     }
     const hubList = listed.value;
-    const devices: Array<HostDevice> = [...hubList.simulators, ...hubList.emulators];
     const androidAvailable = yield* options.platformAvailable("android");
+    let devices: Array<HostDevice> = [...hubList.simulators, ...hubList.emulators];
     const avdsAvailable =
       androidAvailable && (yield* options.avdsAvailable ?? Effect.succeed(true));
     const warnings = hubList.errors?.filter(
@@ -258,6 +288,30 @@ export const makeDeviceHubOperations = (options: {
         }
       }
     }
+    // Recheck after discovery: the emulator can exit while the hub or fallback reads metadata.
+    const androidEmulatorStates = androidAvailable ? yield* readAdbDeviceStates() : undefined;
+    let emulatorCheckFailed = false;
+    devices = devices.flatMap((device) => {
+      if (
+        device.platform !== "android" ||
+        device.physical ||
+        !device.booted ||
+        !isEmulatorSerial(device.id)
+      )
+        return [device];
+      if (!androidEmulatorStates) {
+        emulatorCheckFailed = true;
+        return [{ ...device, booted: false }];
+      }
+      const state = androidEmulatorStates.get(device.id);
+      if (state === "device") return [device];
+      if (state !== undefined) return [{ ...device, booted: false }];
+      return device.name === device.id ? [] : [{ ...device, id: device.name, booted: false }];
+    });
+    if (emulatorCheckFailed) {
+      androidDiscoveryIncomplete = true;
+      details.push("Could not verify running Android emulators (adb devices).");
+    }
     const simulatorsUnlisted =
       hubList.simulators.length === 0 &&
       (hubList.errors ?? []).some((error) => SIMULATOR_LIST_FAILED.test(error.message));
@@ -265,11 +319,31 @@ export const makeDeviceHubOperations = (options: {
       devices,
       detail: details.join("\n") || undefined,
       androidDiscoveryIncomplete,
+      androidEmulatorStates,
       ...(simulatorsUnlisted ? { incompletePlatforms: ["ios"] as const } : {}),
     };
   }).pipe(Effect.withSpan("DeviceHubOperations.list"));
 
+  const isAndroidEmulator = (device: HostDevice) =>
+    device.platform === "android" && !device.physical && isEmulatorSerial(device.id);
+
+  const verifyAndroidEmulator = Effect.fn("DeviceHubOperations.verifyAndroidEmulator")(function* (
+    serial: string,
+  ) {
+    const states = yield* readAdbDeviceStates();
+    if (states?.get(serial) !== "device")
+      return yield* new DeviceOperationError({
+        operation: "open",
+        reason: "request_failed",
+        cause: "The Android emulator is not online in adb.",
+      });
+  });
+
   const boot: DeviceOperations["boot"] = Effect.fn("DeviceHubOperations.boot")(function* (device) {
+    if (isAndroidEmulator(device)) {
+      yield* verifyAndroidEmulator(device.id);
+      return device.id;
+    }
     const result = yield* postJson(
       "/api/devices/boot",
       { platform: device.platform, id: device.id, name: device.name },
@@ -304,21 +378,16 @@ export const makeDeviceHubOperations = (options: {
   const attach: DeviceOperations["attach"] = (device) =>
     device.platform === "ios"
       ? attachIosStream(device.id, "open").pipe(Effect.asVoid)
-      : Effect.void;
+      : isAndroidEmulator(device)
+        ? verifyAndroidEmulator(device.id)
+        : Effect.void;
 
   // The hub rejects a shutdown once `adb emu kill` has no serial left, as on a retry after an
   // exit that outlasted the request. Like the hub, count an emulator as off once adb no longer
   // lists its serial in any state.
   const emulatorExited = (serial: string) =>
-    /^emulator-\d+$/.test(serial)
-      ? run("adb", ["devices"], { timeoutMs: Duration.toMillis(ADB_DEVICES_TIMEOUT) }).pipe(
-          Effect.map(
-            ({ code, stdout }) =>
-              code === 0 &&
-              !stdout.split(/\r?\n/).some((line) => line.trim().split(/\s+/)[0] === serial),
-          ),
-          Effect.orElseSucceed(() => false),
-        )
+    isEmulatorSerial(serial)
+      ? readAdbDeviceStates().pipe(Effect.map((states) => states?.has(serial) === false))
       : Effect.succeed(false);
 
   const shutdown: DeviceOperations["shutdown"] = Effect.fn("DeviceHubOperations.shutdown")(

@@ -594,12 +594,18 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     );
 
   const fetchDevices = Effect.fn("DeviceService.fetchDevices")(function* (ready: DeviceReadiness) {
-    const { devices, detail, androidDiscoveryIncomplete, incompletePlatforms } =
-      yield* ready.devices.list;
+    const {
+      devices,
+      detail,
+      androidDiscoveryIncomplete,
+      androidEmulatorStates,
+      incompletePlatforms,
+    } = yield* ready.devices.list;
     return {
       devices: devices.map((device): DeviceSummary => ({ ...device, hostId: ready.hostId })),
       detail,
       androidDiscoveryIncomplete,
+      androidEmulatorStates,
       incompletePlatforms: incompletePlatforms ?? [],
     };
   });
@@ -611,8 +617,13 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     const sessionKey = (session: DeviceSession) =>
       `${session.hostId}\u0000${session.deviceId}\u0000${session.threadId}\u0000${session.openedAt}`;
     const before = new Set((yield* SynchronizedRef.get(stateRef)).state.sessions.map(sessionKey));
-    const { devices, detail, androidDiscoveryIncomplete, incompletePlatforms } =
-      yield* fetchDevices(ready);
+    const {
+      devices,
+      detail,
+      androidDiscoveryIncomplete,
+      androidEmulatorStates,
+      incompletePlatforms,
+    } = yield* fetchDevices(ready);
     const hostSummaries = yield* Effect.forEach(hosts.values(), (host) => host.summary);
     return yield* lifecycleLock.withPermit(
       Effect.gen(function* () {
@@ -626,23 +637,33 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           hosts: hostSummaries,
           ...(ready.hostId === LOCAL_DEVICE_HOST_ID ? { hostStatusDetail: detail } : {}),
           devices: [
-            ...state.devices.filter(
-              (device) =>
-                device.hostId !== ready.hostId || incompletePlatforms.includes(device.platform),
-            ),
+            ...state.devices
+              .filter(
+                (device) =>
+                  device.hostId !== ready.hostId || incompletePlatforms.includes(device.platform),
+              )
+              .map((device) =>
+                device.hostId === ready.hostId &&
+                device.platform === "android" &&
+                !device.physical &&
+                DeviceHost.isEmulatorSerial(device.id) &&
+                androidEmulatorStates?.get(device.id) !== "device"
+                  ? { ...device, booted: false }
+                  : device,
+              ),
             ...devices.filter((device) => !incompletePlatforms.includes(device.platform)),
           ],
-          // A host that ends devices itself (Expo stops sessions at their limits)
-          // leaves sessions on devices it no longer lists with nothing to stream.
-          // Other hosts can miss a device for one listing, so theirs stay.
-          sessions: ready.devices.endsDevices
-            ? state.sessions.filter(
-                (session) =>
-                  session.hostId !== ready.hostId ||
-                  !before.has(sessionKey(session)) ||
-                  devices.some((device) => device.id === session.deviceId),
-              )
-            : state.sessions,
+          sessions: state.sessions.filter((session) => {
+            if (session.hostId !== ready.hostId || !before.has(sessionKey(session))) return true;
+            if (ready.devices.endsDevices)
+              return devices.some((device) => device.id === session.deviceId);
+            // Only a successful adb scan can confirm that a machine-host emulator exited.
+            return (
+              session.platform !== "android" ||
+              !DeviceHost.isEmulatorSerial(session.deviceId) ||
+              androidEmulatorStates?.has(session.deviceId) !== false
+            );
+          }),
           hostStatuses: {
             ...state.hostStatuses,
             [ready.hostId]: {
@@ -867,9 +888,11 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
         device = state.hostStatuses[host.id]?.incompletePlatforms?.includes(device.platform)
           ? undefined
           : (findDevice(state, host.id, bootedId) ?? findDevice(state, host.id, device.id));
-        if (!device) {
+        if (!device?.booted) {
           return yield* new DeviceNotFoundError({ hostId: host.id, deviceId: bootedId });
         }
+        if (device.platform === "android" && DeviceHost.isEmulatorSerial(device.id))
+          yield* ready.devices.attach(device);
       } else if (device.booted) {
         yield* ready.devices.attach(device);
       }

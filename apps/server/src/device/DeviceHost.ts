@@ -104,6 +104,8 @@ export interface HubUpstream {
   readonly protocols: ReadonlyArray<string>;
 }
 
+export const isEmulatorSerial = (id: string) => /^emulator-\d+$/.test(id);
+
 /** Discovery and lifecycle for the devices a ready host can run. */
 export interface DeviceOperations {
   readonly list: Effect.Effect<
@@ -112,6 +114,8 @@ export interface DeviceOperations {
       readonly detail: string | undefined;
       /** Some Android virtual devices could not be listed; the rest are. */
       readonly androidDiscoveryIncomplete?: boolean;
+      /** A successful adb check, including attached emulators that are still offline. */
+      readonly androidEmulatorStates?: ReadonlyMap<string, string> | undefined;
       /** Platforms that could not be listed; their last known devices stay listed. */
       readonly incompletePlatforms?: ReadonlyArray<DevicePlatform>;
     },

@@ -274,58 +274,87 @@ it.effect("keeps a daemon record its missing agent CLI cannot stop", () =>
   }),
 );
 
-it.effect("starts the hub requiring a session token and reports the one it printed", () =>
-  Effect.gen(function* () {
-    if ((yield* HostProcess.Platform) === "win32") return;
-    yield* Effect.promise(async () => {
-      const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ssh-hub-"));
-      const run = (mode: "start" | "stop") =>
-        NodeChildProcess.spawnSync(process.execPath, [], {
-          input: remoteDeviceScript("owner", mode),
-          env: {
-            HOME: home,
-            PATH: `${NodePath.join(home, "bin")}:/usr/bin:/bin`,
-            ANDROID_HOME: NodePath.join(home, "sdk"),
-          },
-          encoding: "utf8",
-        });
-      try {
-        const state = NodePath.join(home, ".t3/device/hosts/owner");
-        const install = NodePath.join(
-          home,
-          ".t3/device/tools",
-          `expo-device-hub@${DEVICE_HUB_VERSION}`,
-        );
-        const entry = NodePath.join(install, "node_modules/expo-device-hub/dist/server/cli.mjs");
-        await completeSdk(NodePath.join(home, "sdk"));
-        await NodeFSP.mkdir(NodePath.dirname(entry), { recursive: true });
-        await NodeFSP.writeFile(NodePath.join(install, ".install-complete"), DEVICE_HUB_VERSION);
-        // Stands in for the hub: it serves /readyz and prints its startup link.
-        await NodeFSP.writeFile(
-          entry,
-          `import * as http from "node:http";
+it.effect.each(["unavailable", "available", "launch-failed"] as const)(
+  "starts a token-protected hub when the systemd scope is %s",
+  (scope) =>
+    Effect.gen(function* () {
+      const platform = yield* HostProcess.Platform;
+      if (platform === "win32" || (scope !== "unavailable" && platform !== "linux")) return;
+      const scoped = scope === "available";
+      yield* Effect.promise(async () => {
+        const home = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-ssh-hub-"));
+        const run = (mode: "start" | "stop") =>
+          NodeChildProcess.spawnSync(process.execPath, [], {
+            input: remoteDeviceScript("owner", mode),
+            env: {
+              HOME: home,
+              PATH: `${NodePath.join(home, "bin")}:/usr/bin:/bin`,
+              ANDROID_HOME: NodePath.join(home, "sdk"),
+            },
+            encoding: "utf8",
+          });
+        try {
+          const state = NodePath.join(home, ".t3/device/hosts/owner");
+          const install = NodePath.join(
+            home,
+            ".t3/device/tools",
+            `expo-device-hub@${DEVICE_HUB_VERSION}`,
+          );
+          const entry = NodePath.join(install, "node_modules/expo-device-hub/dist/server/cli.mjs");
+          await completeSdk(NodePath.join(home, "sdk"));
+          const systemdRun = NodePath.join(home, "bin/systemd-run");
+          await executable(
+            systemdRun,
+            scope === "unavailable"
+              ? "echo 'No user manager' >&2; exit 1"
+              : `if [ "$1" = --help ]; then echo --expand-environment=BOOL; exit; fi
+[ "$1 $2 $3 $4" = "--user --scope --quiet --collect" ] || exit 2
+shift 4
+case "$1" in --property=MemoryMax=*) shift ;; esac
+[ "$1" = "--expand-environment=no" ] || exit 2
+shift
+if [ "$1 $2" = "-- /bin/true" ]; then exit; fi
+case "$1" in --unit=t3-device-hub-*.scope) ;; *) exit 2 ;; esac
+shift 2
+${scoped ? 'exec "$@"' : "echo 'Scope start was refused' >&2; exit 1"}`,
+          );
+          await NodeFSP.mkdir(NodePath.dirname(entry), { recursive: true });
+          await NodeFSP.writeFile(NodePath.join(install, ".install-complete"), DEVICE_HUB_VERSION);
+          // Stands in for the hub: it serves /readyz and prints its startup link.
+          await NodeFSP.writeFile(
+            entry,
+            `import * as http from "node:http";
 const args = process.argv.slice(2);
 const token = args.includes("--require-token") ? "printed-token" : undefined;
 http.createServer((_request, response) => response.end("ok")).listen(Number(args[args.indexOf("--port") + 1]), "127.0.0.1", () => {
   console.log("  Local:   http://localhost/" + (token ? "?token=" + token : ""));
   console.log("state-dir=" + process.env.EXPO_DEVICE_HUB_STATE_DIR);
 });`,
-        );
+          );
 
-        const started = run("start");
-        expect(started.stderr).toBe("");
-        expect(JSON.parse(started.stdout).hubToken).toBe("printed-token");
-        expect(
-          JSON.parse(await NodeFSP.readFile(NodePath.join(state, "hub.json"), "utf8")).token,
-        ).toBe("printed-token");
-        expect((await NodeFSP.stat(NodePath.join(state, "hub.log"))).mode & 0o077).toBe(0);
-        expect(await NodeFSP.readFile(NodePath.join(state, "hub.log"), "utf8")).toContain(
-          `state-dir=${state}\n`,
-        );
-      } finally {
-        run("stop");
-        await NodeFSP.rm(home, { recursive: true, force: true });
-      }
-    });
-  }),
+          const started = run("start");
+          expect(started.stderr).toBe("");
+          expect(JSON.parse(started.stdout).hubToken).toBe("printed-token");
+          const record = JSON.parse(
+            await NodeFSP.readFile(NodePath.join(state, "hub.json"), "utf8"),
+          );
+          expect(record).toMatchObject({ token: "printed-token", scoped });
+          const reused = run("start");
+          expect(JSON.parse(reused.stdout).hubPort).toBe(record.port);
+          const stopped = run("stop");
+          expect(stopped.stderr).toBe("");
+          expect(stopped.status).toBe(0);
+          expect((await NodeFSP.stat(NodePath.join(state, "hub.log"))).mode & 0o077).toBe(0);
+          const hubLog = await NodeFSP.readFile(NodePath.join(state, "hub.log"), "utf8");
+          expect(hubLog).toContain(`state-dir=${state}\n`);
+          expect(hubLog).toContain(
+            scoped ? "Entered the systemd user scope" : "Starting detached device hub",
+          );
+          if (scope === "launch-failed") expect(hubLog).toContain("Scope start was refused");
+        } finally {
+          run("stop");
+          await NodeFSP.rm(home, { recursive: true, force: true });
+        }
+      });
+    }),
 );
