@@ -21146,7 +21146,6 @@
   "59e6cdf357f52c19": "The line is where even spending would be.",
   "82f94ffdb2c10992": "Use a reset credit?",
   "2ddc8e12899a5f25": "Use credit",
-  "41f3328940bf1211": ["Account ", ["initials"]],
   "21fbd82ecb2862c7": "Plan",
   "542b6cc324265cb6": "Via",
   "b542cf2e60ab1a0a": "Left",
@@ -21157,30 +21156,8 @@
   "978ddc74c8ebe025": ["+", ["percent"], "% of pool"],
   "1d276746d73a51bd": "Using reset credit…",
   "06ec0d8964fa64d8": [["name"], ": ", ["remaining"], "% left"],
-  "a8a79aa2f38c0d46": "Segment",
-  "6bbf019322d4310a": "$0 cap",
   "809a44f7d19a7a67": "Manage usage",
   "a00e74aaa421c524": "left",
-  "79dc57b3b1a40f91": [
-    {
-      "t": "span",
-      "i": 1,
-      "c": [
-        "↻ +",
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "in ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
   "8bd6f07136317c8f": "No provider on the selected environments reports subscription limits.",
   "87f5d0c61b335f38": "View usage in ChatGPT with your connected account.",
   "d57eef71f53204b9": "Cost",
@@ -22552,5 +22529,32 @@
     },
     " done"
   ],
-  "ef739f0494c3851b": ["Open thread ", ["title"]]
+  "ef739f0494c3851b": ["Open thread ", ["title"]],
+  "87ce13ed5cc0dd5b": "This cap applies to this account only.",
+  "8ca3a2179659481b": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "+",
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "in ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "109501b59faf9c25": "Each account has its own cap",
+  "0d6fdf2f95fffe3b": [["name"], ": $0 cap"],
+  "caff9f9f4fdae9a2": "Per-account caps",
+  "b13ab3580544068d": "left across all accounts",
+  "b67d8567781a6a5e": [["share"], "% of the pool"],
+  "b236fb22b92e59b5": "left in pool"
 }

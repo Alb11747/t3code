@@ -17,7 +17,7 @@ function accountShortName(account: AccountNaming): string {
 }
 
 /** "Max 20x" for "Claude Max 20x"; nothing for a plan that names no tier. */
-function accountPlanTier(account: AccountNaming): string | undefined {
+export function accountPlanTier(account: Pick<AccountNaming, "plan">): string | undefined {
   const tier = account.plan?.replace(/^(Claude|ChatGPT)\s+/i, "").trim();
   return tier && !/^subscription$/i.test(tier) ? tier : undefined;
 }

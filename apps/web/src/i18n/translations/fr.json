@@ -21526,7 +21526,6 @@
   "59e6cdf357f52c19": "La ligne indique où en serait une consommation régulière.",
   "82f94ffdb2c10992": "Utiliser un crédit de réinitialisation ?",
   "2ddc8e12899a5f25": "Utiliser le crédit",
-  "41f3328940bf1211": ["Compte ", ["initials"]],
   "21fbd82ecb2862c7": "Forfait",
   "542b6cc324265cb6": "Via",
   "b542cf2e60ab1a0a": "Restant",
@@ -21537,30 +21536,8 @@
   "978ddc74c8ebe025": ["+", ["percent"], " % du quota"],
   "1d276746d73a51bd": "Utilisation du crédit de réinitialisation…",
   "06ec0d8964fa64d8": [["name"], " : ", ["remaining"], " % restant"],
-  "a8a79aa2f38c0d46": "Segment",
-  "6bbf019322d4310a": "Plafond de 0 $",
   "809a44f7d19a7a67": "Gérer l’utilisation",
   "a00e74aaa421c524": "restant",
-  "79dc57b3b1a40f91": [
-    {
-      "t": "span",
-      "i": 1,
-      "c": [
-        "↻ +",
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "dans ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
   "8bd6f07136317c8f": "Aucun fournisseur des environnements sélectionnés ne signale de limites d’abonnement.",
   "87f5d0c61b335f38": "Consultez l’utilisation dans ChatGPT avec votre compte connecté.",
   "d57eef71f53204b9": "Coût",
@@ -22967,5 +22944,32 @@
     },
     " terminé(s)"
   ],
-  "ef739f0494c3851b": ["Ouvrir le fil ", ["title"]]
+  "ef739f0494c3851b": ["Ouvrir le fil ", ["title"]],
+  "87ce13ed5cc0dd5b": "Ce plafond s'applique uniquement à ce compte.",
+  "8ca3a2179659481b": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "+",
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "dans ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "109501b59faf9c25": "Chaque compte a son propre plafond",
+  "0d6fdf2f95fffe3b": [["name"], ": plafond de 0 $"],
+  "caff9f9f4fdae9a2": "Plafonds par compte",
+  "b13ab3580544068d": "restant sur l’ensemble des comptes",
+  "b67d8567781a6a5e": [["share"], " % du quota"],
+  "b236fb22b92e59b5": "restant dans le quota"
 }

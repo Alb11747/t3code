@@ -23023,7 +23023,6 @@
   "59e6cdf357f52c19": "Linia pokazuje, gdzie byłoby zużycie w równym tempie.",
   "82f94ffdb2c10992": "Wykorzystać kredyt resetu?",
   "2ddc8e12899a5f25": "Wykorzystaj kredyt",
-  "41f3328940bf1211": ["Konto ", ["initials"]],
   "21fbd82ecb2862c7": "Plan",
   "542b6cc324265cb6": "Przez",
   "b542cf2e60ab1a0a": "Zostało",
@@ -23034,30 +23033,8 @@
   "978ddc74c8ebe025": ["+", ["percent"], "% puli"],
   "1d276746d73a51bd": "Wykorzystywanie kredytu resetu…",
   "06ec0d8964fa64d8": [["name"], ": zostało ", ["remaining"], "%"],
-  "a8a79aa2f38c0d46": "Segment",
-  "6bbf019322d4310a": "Limit $0",
   "809a44f7d19a7a67": "Zarządzaj użyciem",
   "a00e74aaa421c524": "zostało",
-  "79dc57b3b1a40f91": [
-    {
-      "t": "span",
-      "i": 1,
-      "c": [
-        "↻ +",
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "w ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
   "8bd6f07136317c8f": "Żaden dostawca w wybranych środowiskach nie raportuje limitów subskrypcji.",
   "87f5d0c61b335f38": "Zobacz użycie w ChatGPT na swoim połączonym koncie.",
   "d57eef71f53204b9": "Koszt",
@@ -24489,5 +24466,32 @@
     },
     " ukończone"
   ],
-  "ef739f0494c3851b": ["Otwórz wątek ", ["title"]]
+  "ef739f0494c3851b": ["Otwórz wątek ", ["title"]],
+  "87ce13ed5cc0dd5b": "Ten limit dotyczy tylko tego konta.",
+  "8ca3a2179659481b": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "+",
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "w ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "109501b59faf9c25": "Każde konto ma własny limit",
+  "0d6fdf2f95fffe3b": [["name"], ": limit 0 $"],
+  "caff9f9f4fdae9a2": "Limity poszczególnych kont",
+  "b13ab3580544068d": "pozostało łącznie na wszystkich kontach",
+  "b67d8567781a6a5e": [["share"], "% puli"],
+  "b236fb22b92e59b5": "pozostało w puli"
 }

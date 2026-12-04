@@ -21417,7 +21417,6 @@
   "59e6cdf357f52c19": "La línea marca dónde estaría un gasto uniforme.",
   "82f94ffdb2c10992": "¿Usar un crédito de restablecimiento?",
   "2ddc8e12899a5f25": "Usar crédito",
-  "41f3328940bf1211": ["Cuenta ", ["initials"]],
   "21fbd82ecb2862c7": "Plan",
   "542b6cc324265cb6": "Vía",
   "b542cf2e60ab1a0a": "Restante",
@@ -21428,30 +21427,8 @@
   "978ddc74c8ebe025": ["+", ["percent"], "% del total"],
   "1d276746d73a51bd": "Usando el crédito de restablecimiento…",
   "06ec0d8964fa64d8": [["name"], ": queda un ", ["remaining"], "%"],
-  "a8a79aa2f38c0d46": "Segmento",
-  "6bbf019322d4310a": "Límite de 0 $",
   "809a44f7d19a7a67": "Gestionar uso",
   "a00e74aaa421c524": "restante",
-  "79dc57b3b1a40f91": [
-    {
-      "t": "span",
-      "i": 1,
-      "c": [
-        "↻ +",
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "en ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
   "8bd6f07136317c8f": "Ningún proveedor de los entornos seleccionados informa de límites de suscripción.",
   "87f5d0c61b335f38": "Consulta el uso en ChatGPT con tu cuenta conectada.",
   "d57eef71f53204b9": "Coste",
@@ -22846,5 +22823,32 @@
     },
     " completados"
   ],
-  "ef739f0494c3851b": ["Abrir hilo ", ["title"]]
+  "ef739f0494c3851b": ["Abrir hilo ", ["title"]],
+  "87ce13ed5cc0dd5b": "Este límite se aplica solo a esta cuenta.",
+  "8ca3a2179659481b": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "+",
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "en ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "109501b59faf9c25": "Cada cuenta tiene su propio límite",
+  "0d6fdf2f95fffe3b": [["name"], ": límite de 0 $"],
+  "caff9f9f4fdae9a2": "Límites por cuenta",
+  "b13ab3580544068d": "restante entre todas las cuentas",
+  "b67d8567781a6a5e": [["share"], " % del total"],
+  "b236fb22b92e59b5": "restante en total"
 }

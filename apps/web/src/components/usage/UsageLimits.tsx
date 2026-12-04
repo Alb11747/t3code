@@ -122,7 +122,7 @@ export function usePaceMark(timeLeft: number | null) {
   return [setBar, roomy ? paceMarkStyles(timeLeft) : null] as const;
 }
 
-export function WindowBar({
+function WindowBar({
   color,
   window,
   now,

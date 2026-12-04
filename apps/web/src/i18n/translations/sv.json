@@ -21313,7 +21313,6 @@
   "59e6cdf357f52c19": "Linjen visar var jämn förbrukning skulle ligga.",
   "82f94ffdb2c10992": "Använda en återställningskredit?",
   "2ddc8e12899a5f25": "Använd kredit",
-  "41f3328940bf1211": ["Konto ", ["initials"]],
   "21fbd82ecb2862c7": "Abonnemang",
   "542b6cc324265cb6": "Via",
   "b542cf2e60ab1a0a": "Kvar",
@@ -21324,30 +21323,8 @@
   "978ddc74c8ebe025": ["+", ["percent"], " % av poolen"],
   "1d276746d73a51bd": "Använder återställningskredit…",
   "06ec0d8964fa64d8": [["name"], ": ", ["remaining"], " % kvar"],
-  "a8a79aa2f38c0d46": "Segment",
-  "6bbf019322d4310a": "Tak på 0 $",
   "809a44f7d19a7a67": "Hantera användning",
   "a00e74aaa421c524": "kvar",
-  "79dc57b3b1a40f91": [
-    {
-      "t": "span",
-      "i": 1,
-      "c": [
-        "↻ +",
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "om ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
   "8bd6f07136317c8f": "Ingen leverantör i de valda miljöerna rapporterar abonnemangsgränser.",
   "87f5d0c61b335f38": "Visa användning i ChatGPT med ditt anslutna konto.",
   "d57eef71f53204b9": "Kostnad",
@@ -22698,5 +22675,32 @@
     },
     " klara"
   ],
-  "ef739f0494c3851b": ["Öppna tråden ", ["title"]]
+  "ef739f0494c3851b": ["Öppna tråden ", ["title"]],
+  "87ce13ed5cc0dd5b": "Den här gränsen gäller bara det här kontot.",
+  "8ca3a2179659481b": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "+",
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "om ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "109501b59faf9c25": "Varje konto har en egen gräns",
+  "0d6fdf2f95fffe3b": [["name"], ": gräns på 0 $"],
+  "caff9f9f4fdae9a2": "Gränser per konto",
+  "b13ab3580544068d": "kvar totalt för alla konton",
+  "b67d8567781a6a5e": [["share"], " % av poolen"],
+  "b236fb22b92e59b5": "kvar i poolen"
 }

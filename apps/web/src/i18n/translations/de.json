@@ -21485,7 +21485,6 @@
   "59e6cdf357f52c19": "Die Linie zeigt, wo gleichmäßiger Verbrauch läge.",
   "82f94ffdb2c10992": "Ein Reset-Guthaben verwenden?",
   "2ddc8e12899a5f25": "Guthaben verwenden",
-  "41f3328940bf1211": ["Konto ", ["initials"]],
   "21fbd82ecb2862c7": "Tarif",
   "542b6cc324265cb6": "Über",
   "b542cf2e60ab1a0a": "Übrig",
@@ -21496,30 +21495,8 @@
   "978ddc74c8ebe025": ["+", ["percent"], " % des Kontingents"],
   "1d276746d73a51bd": "Reset-Guthaben wird verwendet…",
   "06ec0d8964fa64d8": [["name"], ": ", ["remaining"], " % übrig"],
-  "a8a79aa2f38c0d46": "Segment",
-  "6bbf019322d4310a": "0-$-Limit",
   "809a44f7d19a7a67": "Nutzung verwalten",
   "a00e74aaa421c524": "übrig",
-  "79dc57b3b1a40f91": [
-    {
-      "t": "span",
-      "i": 1,
-      "c": [
-        "↻ +",
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "in ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
   "8bd6f07136317c8f": "Kein Anbieter in den ausgewählten Umgebungen meldet Abo-Limits.",
   "87f5d0c61b335f38": "Nutzung in ChatGPT mit deinem verbundenen Konto ansehen.",
   "d57eef71f53204b9": "Kosten",
@@ -22896,5 +22873,32 @@
     },
     " abgeschlossen"
   ],
-  "ef739f0494c3851b": ["Thread öffnen: ", ["title"]]
+  "ef739f0494c3851b": ["Thread öffnen: ", ["title"]],
+  "87ce13ed5cc0dd5b": "Diese Grenze gilt nur für dieses Konto.",
+  "8ca3a2179659481b": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "+",
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "in ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
+  "109501b59faf9c25": "Jedes Konto hat sein eigenes Limit",
+  "0d6fdf2f95fffe3b": [["name"], ": 0-$-Limit"],
+  "caff9f9f4fdae9a2": "Limits pro Konto",
+  "b13ab3580544068d": "übrig über alle Konten",
+  "b67d8567781a6a5e": [["share"], " % des Kontingents"],
+  "b236fb22b92e59b5": "übrig im Kontingent"
 }
