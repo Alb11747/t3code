@@ -6362,6 +6362,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     command.reportTo === null
                       ? null
                       : { ...command.reportTo, boundAt: DateTime.formatIso(now) },
+                  reportToClearedAt:
+                    command.reportTo !== null
+                      ? undefined
+                      : thread.reportTo == null
+                        ? thread.reportToClearedAt
+                        : DateTime.formatIso(now),
                 }),
             ...(command.foldChildren === undefined
               ? {}

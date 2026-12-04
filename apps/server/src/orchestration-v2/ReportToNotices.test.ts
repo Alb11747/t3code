@@ -479,6 +479,7 @@ it.effect("stops telling the owner once reportTo is cleared", () =>
     expect(yield* ownerNotices).toEqual([]);
     const { thread, turnItems } = yield* orchestrator.getThreadProjection(childId);
     expect(thread.reportTo).toBeNull();
+    expect(thread.reportToClearedAt).toBeDefined();
     expect(turnItems).toContainEqual(
       expect.objectContaining({
         type: "system_notice",

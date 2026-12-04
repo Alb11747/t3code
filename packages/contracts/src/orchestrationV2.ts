@@ -622,6 +622,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   paced: Schema.optional(Schema.NullOr(ThreadPaced)),
   /** Fork: the thread this one reports to, like a delegated child to its parent, without lineage. */
   reportTo: Schema.optional(Schema.NullOr(ThreadReportTo)),
+  /** Time of an explicit unbind, since a fork can also start with reportTo set to null. */
+  reportToClearedAt: Schema.optional(IsoDateTime),
   /** Fork: false keeps reporting threads out of this thread's sidebar folder. Absent: true. */
   foldChildren: Schema.optional(Schema.Boolean),
   planUsageOnly: Schema.optional(Schema.Boolean),

@@ -942,7 +942,7 @@ it.effect("rechecks run ownership immediately before calling the provider", () =
   }).pipe(Effect.provide(layerRunExecutionTest)),
 );
 
-it.effect("passes MCP app context and the reporting thread link to the provider", () =>
+it.effect.each(["bound", "cleared", "fork"] as const)("passes reporting context for %s", (state) =>
   Effect.gen(function* () {
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const started = yield* Deferred.make<ProviderAdapter.ProviderAdapterV2TurnInput>();
@@ -959,11 +959,15 @@ it.effect("passes MCP app context and the reporting thread link to the provider"
       commandId: CommandId.make("command:run-execution-app-context"),
       appThread: {
         ...rootAppThread(threadId),
-        reportTo: {
-          threadId: ThreadId.make("report-owner"),
-          environmentId: EnvironmentId.make("linked-env"),
-          boundAt: "2026-11-23T14:02:17.000Z",
-        },
+        reportTo:
+          state === "bound"
+            ? {
+                threadId: ThreadId.make("report-owner"),
+                environmentId: EnvironmentId.make("linked-env"),
+                boundAt: "2026-11-23T14:02:17.000Z",
+              }
+            : null,
+        ...(state === "cleared" ? { reportToClearedAt: "2026-11-23T14:02:17.000Z" } : {}),
       },
       providerSessionId: ProviderSessionId.make("session:run-execution-app-context"),
       session,
@@ -1004,11 +1008,18 @@ it.effect("passes MCP app context and the reporting thread link to the provider"
         text: "2 overdue",
         updatedAt: "2026-11-23T14:02:17.000Z",
       },
-      {
-        key: "t3_report_to",
-        text: "This thread reports to <t3-thread://v2/linked-env/report-owner>.",
-        updatedAt: "2026-11-23T14:02:17.000Z",
-      },
+      ...(state === "fork"
+        ? []
+        : [
+            {
+              key: "t3_report_to",
+              text:
+                state === "bound"
+                  ? "This thread reports to <t3-thread://v2/linked-env/report-owner>."
+                  : "This thread no longer has a reporting thread.",
+              updatedAt: "2026-11-23T14:02:17.000Z",
+            },
+          ]),
     ]);
   }).pipe(
     Effect.provide(

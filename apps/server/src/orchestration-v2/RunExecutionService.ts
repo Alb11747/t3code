@@ -2351,24 +2351,24 @@ export const layer: Layer.Layer<
           mcpAppModelContext,
           input.run.threadId,
         );
-        const reportTo = input.appThread.reportTo;
-        if (reportTo !== undefined) {
-          const link =
-            reportTo === null
-              ? null
-              : formatThreadLink({
-                  threadId: reportTo.threadId,
-                  environmentId:
-                    reportTo.environmentId ??
-                    (Option.isSome(environment) ? yield* environment.value.getEnvironmentId : null),
-                });
+        const { reportTo, reportToClearedAt } = input.appThread;
+        if (reportTo != null) {
+          const link = formatThreadLink({
+            threadId: reportTo.threadId,
+            environmentId:
+              reportTo.environmentId ??
+              (Option.isSome(environment) ? yield* environment.value.getEnvironmentId : null),
+          });
           appContext.push({
             key: "t3_report_to",
-            text:
-              link === null
-                ? "This thread no longer has a reporting thread."
-                : `This thread reports to ${link}.`,
-            updatedAt: reportTo?.boundAt ?? DateTime.formatIso(input.appThread.updatedAt),
+            text: `This thread reports to ${link}.`,
+            updatedAt: reportTo.boundAt ?? DateTime.formatIso(input.appThread.updatedAt),
+          });
+        } else if (reportToClearedAt !== undefined) {
+          appContext.push({
+            key: "t3_report_to",
+            text: "This thread no longer has a reporting thread.",
+            updatedAt: reportToClearedAt,
           });
         }
         const prepareProviderInput = input.prepareProviderInput;

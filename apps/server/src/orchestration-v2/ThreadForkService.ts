@@ -164,6 +164,7 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         pacedUntil: null,
         // A fork is the user's own branch of the work; the owner asked for reports from the source.
         reportTo: null,
+        reportToClearedAt: undefined,
         foldChildren: true,
         createdBy: input.createdBy,
         creationSource: input.creationSource,
