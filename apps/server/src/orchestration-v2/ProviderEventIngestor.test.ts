@@ -48,6 +48,7 @@ import * as EventStore from "./EventStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
+import { verifyNativeChildTakesItsParentsCurrentRoot } from "./ProviderEventIngestor.fork.testkit.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
@@ -2271,6 +2272,13 @@ layer("ProviderEventIngestorV2", (it) => {
         assert.equal(stored.length, 1);
         assert.equal(gitReads, 1);
       }),
+  );
+
+  it.effect("a native child joins the current root of a parent that moved", () =>
+    verifyNativeChildTakesItsParentsCurrentRoot(
+      Effect.flatMap(DateTime.now, threadCreatedEvent),
+      CODEX_DRIVER,
+    ),
   );
 
   it.effect("updates provider child metadata without recreating its saved thread", () =>

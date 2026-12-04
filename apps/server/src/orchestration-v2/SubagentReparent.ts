@@ -407,25 +407,17 @@ export const makeSubagentReparent = (deps: {
       locks
         .toSorted((left, right) => left.depth - right.depth || left.id.localeCompare(right.id))
         .reduceRight((inner, { id }) => threadDispatch.withLock(id, inner), effect);
-    // Creating a subagent takes its parent's lock, so each level of the child's subtree is listed
-    // under the locks of the level above it and then locked: none can gain a subagent unseen.
-    // Archived threads keep their root; ownership checks that compare roots then skip them.
+    // Creating a subagent or a native child takes its parent's lock, so each level of the child's
+    // subtree is listed under the locks of the level above it and then locked: none can gain a
+    // descendant unseen. Archived threads are part of it, so none hides an active one below it,
+    // and each keeps a root that matches its parent's when unarchived.
     const lockSubtree = <A, E, R>(
       level: ReadonlyArray<ThreadId>,
       below: ReadonlyArray<ThreadId>,
       use: (descendants: ReadonlyArray<ThreadId>) => Effect.Effect<A, E, R>,
     ): Effect.Effect<A, E | SubagentReparentError | ProjectionStoreV2Error, R> =>
-      Effect.flatMap(projections.listActiveShellIndex(), (index) => {
-        const next = index
-          .filter(
-            (entry) =>
-              entry.lineage.parentThreadId !== null &&
-              level.includes(entry.lineage.parentThreadId) &&
-              entry.id !== child.id &&
-              !below.includes(entry.id),
-          )
-          .map((entry) => entry.id)
-          .toSorted((left, right) => left.localeCompare(right));
+      Effect.flatMap(projections.listChildThreadIds(level), (children) => {
+        const next = children.filter((id) => id !== child.id && !below.includes(id));
         if (next.length === 0) return use(below);
         if (below.length + next.length > MAX_SUBTREE_SIZE) {
           return Effect.fail(invalid("The subagent has too many subagents of its own to move."));

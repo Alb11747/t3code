@@ -480,13 +480,28 @@ export const layer: Layer.Layer<
               )
                 return [];
               const now = yield* DateTime.now;
+              // Fork: the adapter built this lineage from its parent as the turn started, and the
+              // parent may have moved since (reparentSubagent). The parent's lock is held here.
+              const parent =
+                existing === null &&
+                offered.lineage.parentThreadId !== null &&
+                offered.lineage.parentThreadId !== offered.id
+                  ? yield* projections.findThread(offered.lineage.parentThreadId)
+                  : null;
+              const created =
+                parent === null
+                  ? offered
+                  : {
+                      ...offered,
+                      lineage: { ...offered.lineage, rootThreadId: parent.lineage.rootThreadId },
+                    };
               return [
                 yield* makeDomainEvent(input, {
                   type: existing === null ? "thread.created" : "thread.metadata-updated",
                   threadId: offered.id,
                   payload:
                     existing === null
-                      ? offered
+                      ? created
                       : {
                           ...existing,
                           title: offered.title,
@@ -953,8 +968,15 @@ export const layer: Layer.Layer<
               ),
               (effect) => {
                 const event = input.event;
-                if (event.type === "app_thread.created")
-                  return threadCommands.withLock(event.appThread.id, effect);
+                // Fork: a new thread reads its root from its parent, and a move of that parent
+                // holds the parent's lock, so the parent locks first, as everywhere, ancestor first.
+                if (event.type === "app_thread.created") {
+                  const parentThreadId = event.appThread.lineage.parentThreadId;
+                  const locked = threadCommands.withLock(event.appThread.id, effect);
+                  return parentThreadId === null || parentThreadId === event.appThread.id
+                    ? locked
+                    : threadCommands.withLock(parentThreadId, locked);
+                }
                 if (event.type === "thread_model_selection.updated")
                   return threadCommands.withLock(event.threadId, effect);
                 // A response command plans delivery using the capability it reads under this lock.
