@@ -1000,66 +1000,72 @@ describe("ThreadAccountService.move (held warm stall)", () => {
     return { providerThreadId, pins, commands, turnItems, attempts, runs, layer };
   };
 
-  it.effect.each([false, true])("compacts ahead of a queued message (FYI: %s)", (fyi) => {
-    const setup = heldSetup();
-    if (fyi) setup.runs[0]!.inboxOnly = true;
-    return Effect.gen(function* () {
-      yield* TestClock.setTime(NOW);
-      const routing = yield* ThreadAccountRouting.make;
-      const service = yield* ThreadAccountService.make.pipe(
-        Effect.provideService(ThreadAccountRouting.ThreadAccountRouting, routing),
-      );
-      expect(yield* service.move({ threadId, account: OTHER, requireCompaction: true })).toBe(
-        "pending",
-      );
-      const compactionId = (setup.commands[0] as { messageId?: unknown }).messageId;
-      // The stop is conditional on the compaction starting next; the continuation follows it.
-      expect(setup.commands).toMatchObject([
-        { type: "message.dispatch", text: "/compact" },
-        { type: "queued-run.reorder", runId: "run-compact", beforeRunId: "run-q" },
-        { type: "run.interrupt", runId: "run-7", onlyIfNextMessageId: compactionId },
-        {
-          type: "message.dispatch",
-          text: "Continue where you left off.",
-          afterCompactionMessageId: compactionId,
-        },
-      ]);
-      expect(setup.pins).toEqual([]);
+  it.effect.each([false, true])(
+    "compacts before moving with a pending message (FYI: %s)",
+    (fyi) => {
+      const setup = heldSetup();
+      if (fyi) setup.runs[0]!.inboxOnly = true;
+      return Effect.gen(function* () {
+        yield* TestClock.setTime(NOW);
+        const routing = yield* ThreadAccountRouting.make;
+        const service = yield* ThreadAccountService.make.pipe(
+          Effect.provideService(ThreadAccountRouting.ThreadAccountRouting, routing),
+        );
+        expect(yield* service.move({ threadId, account: OTHER, requireCompaction: true })).toBe(
+          "pending",
+        );
+        const compactionId = (setup.commands[0] as { messageId?: unknown }).messageId;
+        // The stop is conditional on the compaction starting next; the continuation follows it.
+        expect(setup.commands).toMatchObject([
+          { type: "message.dispatch", text: "/compact" },
+          ...(fyi
+            ? []
+            : [{ type: "queued-run.reorder", runId: "run-compact", beforeRunId: "run-q" }]),
+          { type: "run.interrupt", runId: "run-7", onlyIfNextMessageId: compactionId },
+          {
+            type: "message.dispatch",
+            text: "Continue where you left off.",
+            afterCompactionMessageId: compactionId,
+          },
+        ]);
+        expect(setup.runs.find((run) => run.id === "run-q")).toMatchObject({ status: "queued" });
+        expect(setup.pins).toEqual([]);
 
-      // The compaction completes on the warm account, and the continuation's turn starts.
-      const compaction = setup.runs.find((run) => run.id === "run-compact")!;
-      compaction.status = "completed";
-      setup.turnItems.push({
-        type: "compaction",
-        status: "completed",
-        runId: "run-compact",
-        providerThreadId: setup.providerThreadId,
-        completedAt: DateTime.makeUnsafe(NOW + 1_000),
-      });
-      setup.attempts.push({
-        runId: "run-compact",
-        providerThreadId: setup.providerThreadId,
-        nativeThreadId: "native-session",
-      });
-      yield* routing.prepareTurn({
-        appThread: { id: threadId, accountChoice: null } as never,
-        providerThread: {
-          id: setup.providerThreadId,
-          driver: "claudeAgent",
-          providerInstanceId: "claude",
-          nativeThreadRef: { nativeId: "native-session" },
-        } as never,
-        loadCompactions: Effect.succeed([]),
-      });
-      // The continuation starts pinned to the chosen account.
-      expect(setup.pins).toMatchObject([{ sessions: ["native-session"], account: OTHER }]);
-      expect(setup.commands.at(-1)).toMatchObject({
-        type: "thread.account-choice.set",
-        accountChoice: { account: OTHER },
-      });
-      expect(yield* service.pendingMove(threadId)).toBeNull();
-    }).pipe(Effect.scoped, Effect.provide(setup.layer(false)));
-  });
+        // The compaction completes on the warm account, and the continuation's turn starts.
+        const compaction = setup.runs.find((run) => run.id === "run-compact")!;
+        compaction.status = "completed";
+        setup.turnItems.push({
+          type: "compaction",
+          status: "completed",
+          runId: "run-compact",
+          providerThreadId: setup.providerThreadId,
+          completedAt: DateTime.makeUnsafe(NOW + 1_000),
+        });
+        setup.attempts.push({
+          runId: "run-compact",
+          providerThreadId: setup.providerThreadId,
+          nativeThreadId: "native-session",
+        });
+        yield* routing.prepareTurn({
+          appThread: { id: threadId, accountChoice: null } as never,
+          providerThread: {
+            id: setup.providerThreadId,
+            driver: "claudeAgent",
+            providerInstanceId: "claude",
+            nativeThreadRef: { nativeId: "native-session" },
+          } as never,
+          loadCompactions: Effect.succeed([]),
+        });
+        // The continuation starts pinned to the chosen account.
+        expect(setup.pins).toMatchObject([{ sessions: ["native-session"], account: OTHER }]);
+        expect(setup.commands.at(-1)).toMatchObject({
+          type: "thread.account-choice.set",
+          accountChoice: { account: OTHER },
+        });
+        expect(yield* service.pendingMove(threadId)).toBeNull();
+      }).pipe(Effect.scoped, Effect.provide(setup.layer(false)));
+    },
+  );
 
   it.effect("withdraws the move when another message got ahead of its compaction", () => {
     const setup = heldSetup();
