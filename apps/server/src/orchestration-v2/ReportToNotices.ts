@@ -239,6 +239,7 @@ const make = Effect.gen(function* () {
     if (!failed) {
       const { runs } = yield* projections.getThreadRecords(thread.id, ["runs"], {
         runStatuses: [...ACTIVE_RUN_STATUSES],
+        inboxRuns: "hide",
       });
       const pending = runs.filter((candidate) => candidate.id !== run.id);
       const moving = pending.filter((candidate) => candidate.queueHeld !== true);

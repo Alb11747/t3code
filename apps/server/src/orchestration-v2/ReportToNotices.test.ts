@@ -126,7 +126,7 @@ const setup = (reportTo: ThreadReportTo) =>
     }
   });
 
-const send = (threadId: ThreadId, id: string) =>
+const send = (threadId: ThreadId, id: string, inboxOnly?: true) =>
   Effect.flatMap(Orchestrator.OrchestratorV2, (orchestrator) =>
     orchestrator.dispatch({
       type: "message.dispatch",
@@ -136,8 +136,9 @@ const send = (threadId: ThreadId, id: string) =>
       text: `Work ${id}`,
       attachments: [],
       dispatchMode: { type: "queue_after_active" },
-      createdBy: "user",
-      creationSource: "web",
+      createdBy: inboxOnly ? "agent" : "user",
+      creationSource: inboxOnly ? "server" : "web",
+      inboxOnly,
     }),
   );
 
@@ -474,7 +475,9 @@ it.effect.each(["live", "recovery"] as const)(
       yield* setup({ threadId: ownerId, on: "settle" });
       yield* send(childId, "completed-before-cancellation");
       yield* send(childId, "cancel-before-start");
-      const [first, second] = yield* childRuns;
+      yield* send(childId, "passive-fyi", true);
+      const [first, second, pendingFyi] = yield* childRuns;
+      expect(pendingFyi).toMatchObject({ status: "queued", inboxOnly: true });
       yield* notices.handle(yield* endRun(first!, "completed"));
       expect(yield* ownerNotices).toHaveLength(0);
       const now = yield* DateTime.now;

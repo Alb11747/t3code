@@ -2834,6 +2834,7 @@ const queueReportingNotice = Effect.fn("queueReportingNotice")(function* (
   threadId: ThreadId,
   messageId: MessageId,
   text: string,
+  inboxOnly?: true,
 ) {
   const engine = yield* Orchestrator.OrchestratorV2;
   const owner = (yield* engine.getThreadProjection(threadId)).thread;
@@ -2863,6 +2864,7 @@ const queueReportingNotice = Effect.fn("queueReportingNotice")(function* (
     dispatchMode: { type: "queue_after_active" },
     createdBy: "agent",
     creationSource: "server",
+    inboxOnly,
     notification: {
       source: { kind: "reporting_thread", childThreadId: reporterId },
       outcome: "completed",
@@ -3066,6 +3068,38 @@ it.effect.each([
         }).pipe(Effect.provide(harness.layer));
       }),
     ),
+);
+
+it.effect("clears a withdrawn reporting FYI when its owner sends the next prompt", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const harness = yield* nextTurnSelectionHarness("withdrawn-inbox-fyi");
+      yield* Effect.gen(function* () {
+        const engine = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = yield* harness.createThread;
+        const messageId = MessageId.make("message:report-to:withdrawn-fyi");
+        const reporterId = yield* queueReportingNotice(threadId, messageId, "Withdrawn FYI", true);
+        assert.equal((yield* engine.getThreadShell(threadId))?.agentInbox?.count, 1);
+        yield* engine.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make("clear:withdrawn-inbox-fyi"),
+          threadId: reporterId,
+          reportTo: null,
+        });
+        yield* sendBatchFixture(threadId, "Next prompt", "user", true);
+        yield* worker.drain();
+        assert.lengthOf(harness.started, 1);
+        assert.notInclude(harness.started[0]!.message.text, "Withdrawn FYI");
+        assert.isUndefined((yield* engine.getThreadShell(threadId))?.agentInbox);
+        const projection = yield* engine.getThreadProjection(threadId);
+        assert.equal(
+          projection.runs.find((run) => run.userMessageId === messageId)?.status,
+          "cancelled",
+        );
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  ),
 );
 
 it.effect.each([false, true])(

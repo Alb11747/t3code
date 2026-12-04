@@ -16,7 +16,7 @@ import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 import { batchItemText, batchLeadPrefix } from "./AgentMessageBatch.ts";
 import { canDeliverReportTo, isLiveReportToRecipient } from "./DispatchModeLimit.ts";
 import { recordReportToDeliveryFailure } from "./ReportToDeliveryFailure.ts";
-import { queuedAgentReportBatch } from "./QueuedRunOrder.ts";
+import { isPassiveInboxRun, queuedAgentReportBatch } from "./QueuedRunOrder.ts";
 
 export function queuedRunCancellationEvents(
   projection: Pick<OrchestrationV2ThreadProjection, "nodes" | "attempts">,
@@ -92,26 +92,56 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
     );
     if (batch.some(({ message }) => message.notification?.source.kind === "reporting_thread")) {
       const recipient = yield* store.getThreadShell(threadId);
+      const rejected: OrchestrationV2Run[] = [];
+      const canIncludeReport = Effect.fnUntraced(function* (
+        message: OrchestrationV2ConversationMessage,
+      ) {
+        const source = message.notification?.source;
+        if (source?.kind !== "reporting_thread") return true;
+        if (source.environmentId !== undefined)
+          return recipient !== null && isLiveReportToRecipient(recipient);
+        const sender = yield* store.getThreadShell(source.childThreadId);
+        if (sender?.reportTo?.on === "never") return false;
+        if (sender !== null && recipient !== null && canDeliverReportTo(sender, recipient))
+          return true;
+        yield* recordReportToDeliveryFailure(store, sink, {
+          reporterId: source.childThreadId,
+          ownerId: threadId,
+          messageId: message.id,
+          reason: "The reporting relationship changed or the owner is unavailable.",
+        });
+        return false;
+      });
       batch = yield* Effect.filter(
         batch,
-        Effect.fnUntraced(function* ({ message }) {
-          const source = message.notification?.source;
-          if (source?.kind !== "reporting_thread") return true;
-          if (source.environmentId !== undefined)
-            return recipient !== null && isLiveReportToRecipient(recipient);
-          const sender = yield* store.getThreadShell(source.childThreadId);
-          if (sender?.reportTo?.on === "never") return false;
-          if (sender !== null && recipient !== null && canDeliverReportTo(sender, recipient))
-            return true;
-          yield* recordReportToDeliveryFailure(store, sink, {
-            reporterId: source.childThreadId,
-            ownerId: threadId,
-            messageId: message.id,
-            reason: "The reporting relationship changed or the owner is unavailable.",
-          });
-          return false;
+        Effect.fnUntraced(function* ({ run, message }) {
+          const allowed = yield* canIncludeReport(message);
+          if (!allowed && isPassiveInboxRun(run)) rejected.push(run);
+          return allowed;
         }),
       );
+      if (rejected.length > 0) {
+        const records = yield* store.getThreadRecords(threadId, ["nodes", "attempts"], {
+          nodeIds: rejected.flatMap((run) => run.rootNodeId ?? []),
+          attemptIds: rejected.flatMap((run) => run.activeAttemptId ?? []),
+        });
+        const now = yield* DateTime.now;
+        const events = yield* Effect.forEach(
+          rejected.flatMap((run) => queuedRunCancellationEvents(records, run, now)),
+          (event) =>
+            ids.allocate
+              .event({ threadId })
+              .pipe(Effect.map((id) => ({ ...event, id }) as OrchestrationV2DomainEvent)),
+        );
+        const result = yield* sink.writeIfRunCurrent({
+          threadId,
+          runId: run.id,
+          activeAttemptId,
+          expectedStatus: "running",
+          events,
+        });
+        if (!result.committed) return null;
+      }
     }
     if (batch.length === 0) return undefined;
 
