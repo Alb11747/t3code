@@ -296,7 +296,7 @@ describe("scoped settings writes", () => {
     expect(scopedIdleCompactionTier([target()], "settled")).toEqual({
       enabled: false,
       minTokens: undefined,
-      computed: { opus: 589_000, fable: 506_000 },
+      computed: { opus: 587_000, fable: 585_000 },
     });
     const refitted = {
       settings: { ...target().settings, idleCompactionCosts: { returnRates: { settled: 0.2 } } },

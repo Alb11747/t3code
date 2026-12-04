@@ -940,9 +940,10 @@ export type IdleCompactionCosts = typeof IdleCompactionCosts.Type;
 const DEFAULT_IDLE_COMPACTION_COSTS = {
   // Weekly usage does not follow API prices, even between models. These rates come from
   // usage_cost.py's 2026-12-04 per-model fit (Agents repo, Notes/usage-comparison.md).
+  // In CLIProxyQuotaRouter, run `python scripts/usage_cost.py --fit --json` and round within the CIs.
   models: {
-    opus: { cacheWrite: 2.266, cacheRead: 0.05083, output: 8.797 },
-    fable: { cacheWrite: 10.538, cacheRead: 0.18296, output: 36.852 },
+    opus: { cacheWrite: 2.3, cacheRead: 0.05, output: 9 },
+    fable: { cacheWrite: 10, cacheRead: 0.2, output: 40 },
   },
   summaryTokens: 10_000,
   compactedContextTokens: 68_000,

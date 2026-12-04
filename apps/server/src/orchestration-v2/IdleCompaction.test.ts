@@ -509,17 +509,17 @@ describe("IdleCompactionService", () => {
     {
       mode: "beforeCacheExpires",
       model: "claude-opus-5-5",
-      usedTokens: 148_000,
+      usedTokens: 154_000,
       reads: 1,
-      dispatches: 0,
-      waitReads: 1,
+      waitReads: 0,
     },
     {
       mode: "beforeCacheExpires",
       model: "claude-fable-5-2",
-      usedTokens: 148_000,
+      usedTokens: 154_000,
       reads: 1,
-      waitReads: 0,
+      dispatches: 0,
+      waitReads: 1,
     },
     {
       mode: "beforeCacheExpires",

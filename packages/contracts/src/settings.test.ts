@@ -310,10 +310,10 @@ describe("resolveIdleCompaction", () => {
   });
 
   it.each([
-    ["claude-opus-5-5", 120_000, 153_000, 589_000],
-    ["claude-fable-5-2", 115_000, 143_000, 506_000],
-    ["fable[1m]", 115_000, 143_000, 506_000],
-    ["claude-sonnet-5-5", 120_000, 153_000, 589_000],
+    ["claude-opus-5-5", 121_000, 153_000, 587_000],
+    ["claude-fable-5-2", 122_000, 155_000, 585_000],
+    ["fable[1m]", 122_000, 155_000, 585_000],
+    ["claude-sonnet-5-5", 121_000, 153_000, 587_000],
   ])("computes the reuse tier minimums for %s", (model, waiting, open, settled) => {
     expect(idleCompactionTiersOf(DEFAULT_SERVER_SETTINGS, model)).toEqual({
       waiting: { enabled: true, minTokens: waiting },
