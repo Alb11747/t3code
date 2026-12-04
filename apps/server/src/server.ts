@@ -1013,7 +1013,12 @@ const layerMakeRoutes = Layer.mergeAll(
     Layer.provide(ReportToNotices.layer),
     Layer.provide(RemoteReportToDelivery.layer),
     Layer.provide(
-      Layer.mergeAll(ProjectionStoreV2.layer, RuntimeLayer.layerEventSink, EffectOutbox.layer),
+      Layer.mergeAll(
+        ProjectionStoreV2.layer,
+        RuntimeLayer.layerEventSink,
+        RuntimeLayer.layerEventStoreProvided,
+        EffectOutbox.layer,
+      ),
     ),
   ),
   // Follows delegated tasks running in linked environments, including after a restart.

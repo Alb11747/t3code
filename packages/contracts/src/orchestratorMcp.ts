@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { DEFAULT_THREAD_REPORT_ON } from "./threadReportTo.ts";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import { AuthMcpClientAccess } from "./auth.ts";
@@ -207,19 +208,23 @@ export const OrchestratorMcpResetWindow = Schema.optional(
 /** Fork: who a thread reports to. "caller" names the calling thread. */
 const ReportToTarget = TrimmedNonEmptyString.annotate({
   description:
-    'Thread to report to, like a subagent without lineage: "caller" (you, the calling thread; no id needed) or a thread id here. It hears when this thread settles (with its final message), fails, needs a person or is held, and may be messaged by it. For long work; delegate_task for short.',
+    'Thread to report to, like a subagent without lineage: "caller" (you, the calling thread; no id needed) or a thread id here. It gets turn results as FYIs by default and wakes when this thread is marked settled, interrupted, fails, needs a person or is held. For long work; delegate_task for short.',
 });
 export const OrchestratorMcpReportTo = Schema.optional(ReportToTarget);
 /** Fork: `t3_thread_configure` also takes null, which stops reporting. */
 export const OrchestratorMcpReportToUpdate = Schema.optional(
   Schema.Union([ReportToTarget, Schema.Null.annotate({ description: "Stop reporting." })]),
 );
-export const OrchestratorMcpReportOnChoice = Schema.Literals(["settle", "turn", "never"]);
+export const OrchestratorMcpReportOnChoice = Schema.Literals([
+  "never",
+  DEFAULT_THREAD_REPORT_ON,
+  "settle",
+  "turn",
+]);
 export type OrchestratorMcpReportOnChoice = typeof OrchestratorMcpReportOnChoice.Type;
 export const OrchestratorMcpReportOn = Schema.optional(
   OrchestratorMcpReportOnChoice.annotate({
-    description:
-      '"settle" (default): report once nothing is queued. "turn": report after each turn. "never": lineage and sidebar nesting only, with no notices.',
+    description: `"never": lineage and sidebar nesting, with no notices. "${DEFAULT_THREAD_REPORT_ON}" (default): ordinary turn results go to the owner’s inbox as FYIs. Marking the reporter settled or interrupting it wakes the owner. "settle": wake when a turn ends with no more work moving in the queue. "turn": wake after every turn. Every notifying mode wakes for failures, requests and holds.`,
   }),
 );
 export const OrchestratorMcpFoldChildren = Schema.optional(

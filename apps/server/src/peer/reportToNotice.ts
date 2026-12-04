@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 
 export const ReportToNotice = Schema.Struct({
   messageId: MessageId,
+  inboxOnly: Schema.optional(Schema.Literal(true)),
   text: Schema.String.check(Schema.isMaxLength(32 * 1024)),
   outcome: OrchestrationV2Notification.fields.outcome,
   summary: TrimmedNonEmptyString,
