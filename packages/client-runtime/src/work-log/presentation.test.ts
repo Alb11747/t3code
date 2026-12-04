@@ -6,6 +6,7 @@ import { compactT3McpToolOutput } from "@t3tools/shared/toolOutput";
 
 import {
   contextCompactionLabel,
+  reportingThreadNoticePresentation,
   systemNoticeLabel,
   resolveViewedImageAsset,
   resolveWorkEntryToolPresentation,
@@ -63,6 +64,38 @@ it("words a router account switch from its accounts, not the server's text", () 
     }),
   ).toBe("Switched from work to spare (Pro): work ran out of usage.");
   expect(systemNoticeLabel({ message: "Other notice" })).toBe("Other notice");
+});
+
+it("recovers the reporter title and summary from an older notification without exposing its ID", () => {
+  const childThreadId = ThreadId.make("reporter:from:another:project");
+  const notice = {
+    source: { kind: "reporting_thread" as const, childThreadId },
+    outcome: "updated" as const,
+    summary: `Thread "Quota watch" (${childThreadId}) needs input`,
+  };
+  expect(reportingThreadNoticePresentation(notice, undefined)).toEqual({
+    title: "Quota watch",
+    detail: "needs input",
+    status: null,
+    statusLabel: "Updated",
+  });
+  expect(reportingThreadNoticePresentation(notice, "Current title")?.title).toBe("Current title");
+  expect(
+    reportingThreadNoticePresentation(
+      {
+        ...notice,
+        outcome: "completed",
+        summary: `Thread "Quota watch" (${childThreadId}) finished`,
+      },
+      undefined,
+    ),
+  ).toMatchObject({ title: "Quota watch", detail: null, statusLabel: "Finished" });
+  expect(
+    reportingThreadNoticePresentation(
+      { ...notice, summary: `Thread ${childThreadId} is held` },
+      undefined,
+    ),
+  ).toMatchObject({ title: "Reporting thread", detail: "is held" });
 });
 
 describe("workEntryIndicatesToolFailure", () => {

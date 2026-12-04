@@ -65,7 +65,7 @@ import { cn } from "~/lib/utils";
 import type { MessageResolver } from "~/i18n/messages";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { FetchedToolOutput, V2ItemInspector } from "./V2ItemInspector";
-import { SubagentNotificationLink } from "./V2LifecycleRow";
+import { ReportingThreadNotificationLink, SubagentNotificationLink } from "./V2LifecycleRow";
 import {
   TimelineRowCtx,
   TimelineRowActivityCtx,
@@ -308,6 +308,18 @@ export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEn
     item?.type === "notification" ? notificationChildThreadId(item.source) : undefined;
   if (item?.type !== "notification" || childThreadId === undefined) {
     return <WorkEntryLogRow {...props} />;
+  }
+  if (item.source.kind === "reporting_thread") {
+    return (
+      <ReportingThreadNotificationLink
+        notice={item}
+        parentRef={scopeThreadRef(ctx.activeThreadEnvironmentId, item.threadId)}
+        threadId={childThreadId}
+        createdAt={props.workEntry.createdAt}
+        timestampFormat={ctx.timestampFormat}
+        onOpenThread={ctx.onOpenThread}
+      />
+    );
   }
   return (
     <SubagentNotificationLink

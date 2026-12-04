@@ -13213,5 +13213,10 @@
   "f946d79221443f62": "Compactar e trocar…",
   "193fb33fdadbd4d2": "Compacta na conta aquecida, então a nova grava só o resumo.",
   "3706e27f33ba48f8": ["Caixa de entrada dos agentes · ", ["count"]],
-  "ae5c594130a957ab": "Entrega não confirmada"
+  "ae5c594130a957ab": "Entrega não confirmada",
+  "293a67c240bdb33b": "Concluída",
+  "3bbfb30862ee6508": "Falhou",
+  "d4eb1f779523e500": "Interrompida",
+  "d7df88d3f5e7494c": "Atualizada",
+  "d37cfceb8f3bacaa": "Conversa que enviou o relatório"
 }
