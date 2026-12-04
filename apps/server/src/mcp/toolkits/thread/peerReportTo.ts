@@ -126,6 +126,7 @@ export const peerReportTo = McpToolAccess.writesThreads(
         messageId,
         threadId: owner.id,
         text: notice.text,
+        ...(notice.inboxOnly === true ? { inboxOnly: true as const } : {}),
         linkedSender: sender,
         notification: {
           source: {

@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import {
   OrchestratorMcpFailure,
+  DEFAULT_THREAD_REPORT_ON,
   EnvironmentId,
   ThreadId,
   type RuntimeMode,
@@ -9,7 +10,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
-import { resolveReportTo } from "./reportTo.ts";
+import { reportOnChoiceOf, resolveReportTo } from "./reportTo.ts";
 
 const id = ThreadId.make;
 const threadsWith = (
@@ -40,7 +41,7 @@ const resolve = (
   reportTo: string,
   threadId: string | undefined,
   threads: ReturnType<typeof threadsWith>,
-  reportOn?: "settle" | "turn",
+  reportOn?: "never" | typeof DEFAULT_THREAD_REPORT_ON | "settle" | "turn",
   runtimeMode: RuntimeMode = "full-access",
   linked = false,
   remote?: {
@@ -186,4 +187,20 @@ it.effect("resolves a linked owner and follows its chain back to the reporter", 
       }),
     ).toEqual({ error: "The reportTo owner is archived." });
   }),
+);
+
+it.effect.each(["never", DEFAULT_THREAD_REPORT_ON, "settle", "turn"] as const)(
+  "reads back %s and stores the default implicitly",
+  (mode) =>
+    Effect.gen(function* () {
+      const owner = id("owner");
+      const result = yield* resolve(owner, "worker", threadsWith({ owner: undefined }), mode);
+      expect(result).toEqual({
+        ok: {
+          threadId: owner,
+          ...(mode === DEFAULT_THREAD_REPORT_ON ? {} : { on: mode }),
+        },
+      });
+      if ("ok" in result) expect(reportOnChoiceOf(result.ok)).toBe(mode);
+    }),
 );

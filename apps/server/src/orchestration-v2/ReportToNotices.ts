@@ -1,5 +1,6 @@
 import {
   type ClaudeKeepWarmHold,
+  DEFAULT_THREAD_REPORT_ON,
   CommandId,
   MessageId,
   type OrchestrationV2AppThread,
@@ -15,6 +16,7 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
@@ -29,6 +31,7 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { forkParked } from "../serverActivation.ts";
 import { canDeliverReportTo } from "./DispatchModeLimit.ts";
 import { peerReportEffectPrefix } from "./EffectOutbox.ts";
+import { EventStoreV2 } from "./EventStore.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import {
@@ -46,7 +49,8 @@ const ACTIVE_RUN_STATUSES = ["queued", "preparing", "starting", "running", "wait
 function isReportableRun(run: OrchestrationV2Run) {
   return (
     run.status === "failed" ||
-    ((run.status === "completed" || run.status === "interrupted") && run.startedAt !== null)
+    run.status === "interrupted" ||
+    (run.status === "completed" && run.startedAt !== null)
   );
 }
 const ANSWERABLE_KINDS = new Set(["user_input"]);
@@ -88,12 +92,7 @@ function threadName(thread: Pick<OrchestrationV2AppThread, "id" | "title">) {
   return label === undefined ? `Thread ${thread.id}` : `Thread "${label}" (${thread.id})`;
 }
 
-/**
- * Fork: notices to a thread's `reportTo` owner, like a delegated child's to its parent. Finished
- * work goes once the thread settles (or every turn with `on: "turn"`); failures, requests for a
- * person and holds go at once, one each. The thread never settles with its owner, which it may
- * outlive.
- */
+/** Fork: automatic reports to a thread's reportTo owner. Ordinary turn results default to FYI. */
 export class ReportToNotices extends Context.Service<
   ReportToNotices,
   {
@@ -108,6 +107,7 @@ const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const sink = yield* EventSinkV2;
+  const eventStore = yield* EventStoreV2;
   const remote = yield* RemoteReportToDelivery;
 
   const reportingThread = Effect.fnUntraced(function* (threadId: ThreadId) {
@@ -122,6 +122,7 @@ const make = Effect.gen(function* () {
     readonly thread: OrchestrationV2AppThread;
     readonly owner: ThreadReportTo;
     readonly key: string;
+    readonly inboxOnly?: true;
     readonly active?:
       | { readonly requestId: OrchestrationV2RuntimeRequest["id"] }
       | { readonly holdId: TurnItemId };
@@ -135,13 +136,14 @@ const make = Effect.gen(function* () {
       itemId: reportToDeliveryFailureItemId(ids.messageId),
     });
     if (failureItem != null) return;
-    const { owner: destination, thread, text, outcome, summary, active } = input;
+    const { owner: destination, thread, text, outcome, summary, active, inboxOnly } = input;
+    const delivery = inboxOnly === true ? { inboxOnly } : {};
     if (destination.environmentId !== undefined) {
       yield* remote.enqueue(
         thread,
         { ...destination, environmentId: destination.environmentId },
         {
-          send: { messageId: ids.messageId, text, outcome, summary },
+          send: { messageId: ids.messageId, text, outcome, summary, ...delivery },
           ...(active === undefined ? {} : { active }),
         },
       );
@@ -179,6 +181,7 @@ const make = Effect.gen(function* () {
       .dispatch({
         type: "message.dispatch",
         ...ids,
+        ...delivery,
         threadId: ownerThreadId,
         text: input.text,
         notification: {
@@ -215,6 +218,13 @@ const make = Effect.gen(function* () {
     const context = yield* reportingThread(run.threadId);
     if (context === undefined) return;
     const { thread, reportTo } = context;
+    const reportOn = reportTo.on ?? DEFAULT_THREAD_REPORT_ON;
+    if (
+      run.status === "interrupted" &&
+      run.startedAt === null &&
+      reportOn !== DEFAULT_THREAD_REPORT_ON
+    )
+      return;
     if (
       reportTo.boundAt !== undefined &&
       run.completedAt !== null &&
@@ -232,15 +242,17 @@ const make = Effect.gen(function* () {
       });
       const pending = runs.filter((candidate) => candidate.id !== run.id);
       const moving = pending.filter((candidate) => candidate.queueHeld !== true);
-      if (reportTo.on !== "turn" && moving.length > 0) return;
+      if (reportTo.on === "settle" && moving.length > 0) return;
       const result = yield* resultText(thread.id, run);
       const held = pending.length - moving.length;
       const state =
         run.status === "interrupted"
           ? "was stopped"
-          : reportTo.on === "turn" && moving.length > 0
-            ? "finished a turn and has more queued"
-            : "settled";
+          : reportTo.on === "settle"
+            ? "settled"
+            : moving.length > 0
+              ? "finished a turn and has more queued"
+              : "finished a turn";
       const heldNote =
         held === 0
           ? ""
@@ -255,6 +267,9 @@ const make = Effect.gen(function* () {
         thread,
         owner: reportTo,
         key: `${run.id}:finished`,
+        ...(run.status === "completed" && reportOn === DEFAULT_THREAD_REPORT_ON
+          ? { inboxOnly: true as const }
+          : {}),
         text: `[T3 Code: ${threadName(thread)}, which reports to you, ${state}.${heldNote}]\n\n${body}`,
         outcome: run.status === "interrupted" ? "cancelled" : "completed",
         summary: `${threadName(thread)} ${run.status === "interrupted" ? "was stopped" : "finished"}`,
@@ -279,13 +294,37 @@ const make = Effect.gen(function* () {
   const onQueueCancelled = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
     if (run.startedAt !== null) return;
     const context = yield* reportingThread(run.threadId);
-    if (context === undefined || context.reportTo.on === "turn") return;
+    if (context?.reportTo.on !== "settle") return;
     const { runs } = yield* projections.getThreadRecords(run.threadId, ["runs"], {
       includeLatestExecutedRun: true,
       runStatuses: [],
     });
     const last = runs.at(-1);
     if (last !== undefined) yield* onRunEnded(last);
+  });
+
+  const onSettled = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    settledAt: DateTime.Utc | null,
+    occurredAt: DateTime.Utc,
+  ) {
+    if (settledAt === null) return;
+    const context = yield* reportingThread(threadId);
+    if (context === undefined || context.reportTo.on !== undefined) return;
+    const { thread, reportTo } = context;
+    if (
+      reportTo.boundAt !== undefined &&
+      DateTime.toEpochMillis(occurredAt) < Date.parse(reportTo.boundAt)
+    )
+      return;
+    yield* send({
+      thread,
+      owner: reportTo,
+      key: `settled:${DateTime.formatIso(settledAt)}`,
+      text: `[T3 Code: ${threadName(thread)}, which reports to you, settled.]`,
+      outcome: "completed",
+      summary: `${threadName(thread)} settled`,
+    });
   });
 
   const onRequest = Effect.fnUntraced(function* (
@@ -379,6 +418,8 @@ const make = Effect.gen(function* () {
           return yield* event.payload.status === "cancelled"
             ? onQueueCancelled(event.payload)
             : onRunEnded(event.payload);
+        case "thread.settled":
+          return yield* onSettled(event.threadId, event.payload.settledAt, event.occurredAt);
         case "runtime-request.updated":
           return yield* onRequest(event.threadId, event.payload);
         case "turn-item.updated": {
@@ -424,7 +465,7 @@ const make = Effect.gen(function* () {
         yield* keepGoing(
           Effect.gen(function* () {
             const reportTo = thread.reportTo;
-            if (reportTo?.on === "turn" && reportTo.boundAt !== undefined) {
+            if (reportTo?.boundAt !== undefined && reportTo.on !== "settle") {
               let afterOrdinal = 0;
               for (;;) {
                 const runs = yield* projections.getPendingReportToRuns({
@@ -448,6 +489,18 @@ const make = Effect.gen(function* () {
                 runStatuses: [],
               });
               for (const run of runs) yield* keepGoing(onRunEnded(run));
+            }
+            if (reportTo?.on === undefined && thread.settledAt !== null) {
+              const lastSettlement = yield* eventStore
+                .read({
+                  threadId: thread.id,
+                  eventType: "thread.settled",
+                })
+                .pipe(Stream.runLast);
+              if (Option.isSome(lastSettlement))
+                yield* keepGoing(
+                  onSettled(thread.id, thread.settledAt, lastSettlement.value.event.occurredAt),
+                );
             }
           }),
         );
@@ -479,6 +532,7 @@ const make = Effect.gen(function* () {
               event.payload.status === "failed" ||
               event.payload.status === "interrupted" ||
               (event.payload.status === "cancelled" && event.payload.startedAt === null))) ||
+          event.type === "thread.settled" ||
           event.type === "runtime-request.updated" ||
           (event.type === "turn-item.updated" && event.payload.type === "system_notice")
             ? reactions.run(event.threadId, handle(event))

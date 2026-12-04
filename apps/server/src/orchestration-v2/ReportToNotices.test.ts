@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import {
   CommandId,
+  DEFAULT_THREAD_REPORT_ON,
   EventId,
   EnvironmentId,
   MessageId,
@@ -15,6 +16,7 @@ import {
   ProviderTurnId,
   RuntimeRequestId,
   ThreadId,
+  TurnItemId,
   type ThreadReportTo,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -39,6 +41,8 @@ import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import { ThreadManagementService } from "./ThreadManagementService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
+import * as EventStore from "./EventStore.ts";
+import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -69,6 +73,10 @@ const layerTest = ReportToNotices.layer.pipe(
   Layer.provideMerge(
     Layer.mergeAll(
       Layer.mock(RemoteReport.RemoteReportToDelivery)({}),
+      EventStore.layerFromOrchestrationEventStore.pipe(
+        Layer.provide(OrchestrationEventStore.layer),
+        Layer.provide(layerDatabase),
+      ),
       ProjectionStore.layer.pipe(
         Layer.provide(NodeCrypto.layerDigest),
         Layer.provide(layerDatabase),
@@ -164,30 +172,78 @@ const childRuns = Effect.flatMap(Orchestrator.OrchestratorV2, (orchestrator) =>
   orchestrator.getThreadProjection(childId).pipe(Effect.map((projection) => projection.runs)),
 );
 
-it.effect("tells the owner once when the thread settles, not while work is queued", () =>
-  Effect.gen(function* () {
-    const notices = yield* ReportToNotices.ReportToNotices;
-    yield* setup({ threadId: ownerId });
-    yield* send(childId, "first");
-    yield* send(childId, "second");
-    const [first] = yield* childRuns;
-    yield* notices.handle(yield* endRun(first!, "completed"));
-    // The second message still waits, so the thread has not settled.
-    expect(yield* ownerNotices).toEqual([]);
+it.effect.each(["thread.settle", "thread.auto-settle"] as const)(
+  "keeps a default turn report in the owner's FYI inbox and wakes at %s",
+  (type) =>
+    Effect.gen(function* () {
+      const notices = yield* ReportToNotices.ReportToNotices;
+      const engine = yield* Orchestrator.OrchestratorV2;
+      yield* setup({ threadId: ownerId });
+      yield* engine.dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make("settle:owner"),
+        threadId: ownerId,
+      });
+      yield* send(childId, "reported-work");
+      const [run] = yield* childRuns;
+      const ended = yield* endRun(run!, "completed");
+      yield* notices.handle(ended);
+      yield* notices.handle(ended);
+      yield* engine.dispatch({
+        type: "thread.settle",
+        commandId: CommandId.make("settle:owner-with-inbox"),
+        threadId: ownerId,
+      });
+      const before = yield* engine.getThreadProjection(ownerId);
+      expect(before.thread.settledAt).not.toBeNull();
+      expect(before.runs).toHaveLength(1);
+      expect(before.runs[0]).toMatchObject({ inboxOnly: true, status: "queued", startedAt: null });
+      expect((yield* ownerNotices)[0]?.text).toContain("finished a turn");
 
-    const second = (yield* childRuns).find((run) => run.id !== first!.id)!;
-    const ended = yield* endRun(second, "completed");
-    yield* notices.handle(ended);
-    yield* notices.handle(ended);
-    yield* notices.recover();
-    const sent = yield* ownerNotices;
-    expect(sent).toHaveLength(1);
-    expect(sent[0]!.text).toContain("which reports to you, settled");
-    expect(sent[0]!.notification).toMatchObject({
-      source: { kind: "reporting_thread", childThreadId: childId },
-      outcome: "completed",
-    });
-  }).pipe(Effect.provide(layerTest)),
+      yield* TestClock.adjust(1);
+      const oldActivity = DateTime.makeUnsafe(-1000);
+      const receipt = yield* engine.dispatch({
+        commandId: CommandId.make("settle:reporter"),
+        threadId: childId,
+        ...(type === "thread.auto-settle"
+          ? { type, snapshotAt: yield* DateTime.now, settledAt: oldActivity }
+          : { type }),
+      });
+      const event = receipt.storedEvents.find(
+        ({ event }) => event.type === "thread.settled",
+      )?.event;
+      expect(event).toBeDefined();
+      if (type === "thread.settle") yield* notices.handle(event!);
+      yield* notices.recover();
+      yield* notices.handle(event!);
+      const reports = yield* ownerNotices;
+      expect(reports).toHaveLength(2);
+      expect(reports[1]?.text).toContain("settled.");
+      const after = yield* engine.getThreadProjection(ownerId);
+      expect(after.thread.settledAt).toBeNull();
+      expect(
+        after.runs.find((candidate) => candidate.userMessageId === reports[1]?.id),
+      ).toMatchObject({
+        status: "starting",
+      });
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each(["failed", "interrupted"] as const)(
+  "wakes an idle owner immediately when a default reporter's turn is %s",
+  (status) =>
+    Effect.gen(function* () {
+      const notices = yield* ReportToNotices.ReportToNotices;
+      const engine = yield* Orchestrator.OrchestratorV2;
+      yield* setup({ threadId: ownerId });
+      yield* send(childId, "urgent-report");
+      const [run] = yield* childRuns;
+      yield* notices.handle(yield* endRun(run!, status, status !== "interrupted"));
+      const owner = yield* engine.getThreadProjection(ownerId);
+      expect(owner.runs).toHaveLength(1);
+      expect(owner.runs[0]).toMatchObject({ status: "starting" });
+      expect(owner.runs[0]?.inboxOnly).toBeUndefined();
+    }).pipe(Effect.provide(layerTest)),
 );
 
 const PeerReportToolkit = Toolkit.make(PeerReportToTool, PeerReportersTool);
@@ -202,7 +258,7 @@ const layerPeerReportMcp = McpHttpServer.toolkitRegistration(
 const decodePeerResult = <S extends Schema.Decoder<unknown>>(schema: S, result: unknown) =>
   Schema.decodeUnknownEffect(schema)(result).pipe(Effect.orDie);
 
-it.effect.each(["turn", "settle"] as const)(
+it.effect.each(["turn", DEFAULT_THREAD_REPORT_ON] as const)(
   "delivers a linked %s report once after an outage and a lost reply",
   (mode) =>
     Effect.gen(function* () {
@@ -336,6 +392,10 @@ it.effect.each(["turn", "settle"] as const)(
       expect(calls).toBe(3);
       const delivered = yield* ownerNotices;
       expect(delivered).toHaveLength(1);
+      const { runs: receivingRuns } = yield* engine.getThreadProjection(ownerId);
+      const receiving = receivingRuns.find((run) => run.userMessageId === delivered[0]?.id);
+      expect(receiving?.status).toBe(mode === DEFAULT_THREAD_REPORT_ON ? "queued" : "starting");
+      expect(receiving?.inboxOnly).toBe(mode === DEFAULT_THREAD_REPORT_ON ? true : undefined);
       expect(delivered[0]?.linkedSender).toMatchObject({
         environmentId: sourceId,
         threadId: childId,
@@ -360,12 +420,41 @@ it.effect("keeps a lineage-only relationship without reporting live or on recove
 );
 
 it.effect.each(["live", "recovery"] as const)(
-  "reports the last completed turn after a queued follow-up is cancelled (%s)",
+  "keeps one FYI when a queued follow-up is cancelled (%s)",
   (path) =>
     Effect.gen(function* () {
       const notices = yield* ReportToNotices.ReportToNotices;
       const sink = yield* EventSink.EventSinkV2;
       yield* setup({ threadId: ownerId });
+      yield* send(childId, "completed-before-cancellation");
+      yield* send(childId, "cancel-before-start");
+      const [first, second] = yield* childRuns;
+      yield* notices.handle(yield* endRun(first!, "completed"));
+      expect(yield* ownerNotices).toHaveLength(1);
+      const now = yield* DateTime.now;
+      const cancelled = {
+        id: EventId.make("cancelled:report-follow-up"),
+        type: "run.updated",
+        threadId: childId,
+        runId: second!.id,
+        occurredAt: now,
+        payload: { ...second!, status: "cancelled", queuePosition: null, completedAt: now },
+      } satisfies OrchestrationV2DomainEvent;
+      expect(second!.status).toBe("queued");
+      yield* sink.write({ events: [cancelled] });
+      if (path === "live") yield* notices.handle(cancelled);
+      else yield* notices.recover();
+      expect(yield* ownerNotices).toHaveLength(1);
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each(["live", "recovery"] as const)(
+  "wakes on queue drain in settle mode after a queued follow-up is cancelled (%s)",
+  (path) =>
+    Effect.gen(function* () {
+      const notices = yield* ReportToNotices.ReportToNotices;
+      const sink = yield* EventSink.EventSinkV2;
+      yield* setup({ threadId: ownerId, on: "settle" });
       yield* send(childId, "completed-before-cancellation");
       yield* send(childId, "cancel-before-start");
       const [first, second] = yield* childRuns;
@@ -385,45 +474,51 @@ it.effect.each(["live", "recovery"] as const)(
       if (path === "live") yield* notices.handle(cancelled);
       else yield* notices.recover();
       expect(yield* ownerNotices).toHaveLength(1);
+      const engine = yield* Orchestrator.OrchestratorV2;
+      const owner = yield* engine.getThreadProjection(ownerId);
+      expect(owner.runs[0]?.inboxOnly).toBeUndefined();
+      expect(owner.runs[0]?.status).toBe("starting");
     }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("recovers all missed per-turn notices since the current binding", () =>
-  Effect.gen(function* () {
-    const notices = yield* ReportToNotices.ReportToNotices;
-    const engine = yield* Orchestrator.OrchestratorV2;
-    yield* setup({ threadId: ownerId });
-    yield* send(childId, "previous-binding");
-    const [previous] = yield* childRuns;
-    yield* endRun(previous!, "completed");
-    yield* TestClock.adjust("1 second");
-    yield* engine.dispatch({
-      type: "thread.metadata.update",
-      commandId: CommandId.make("bind:per-turn"),
-      threadId: childId,
-      reportTo: { threadId: ownerId, on: "turn" },
-    });
-    for (const id of ["already-delivered", "first-missed", "second-missed"]) {
-      yield* send(childId, id);
-      const run = (yield* childRuns).find((candidate) => candidate.userMessageId === id)!;
-      const ended = yield* endRun(run, "completed");
-      if (id === "already-delivered") yield* notices.handle(ended);
-    }
-    const store = yield* ProjectionStore.ProjectionStoreV2;
-    const reporter = yield* engine.getThreadShell(childId);
-    const pending = yield* store.getPendingReportToRuns({
-      reporterId: childId,
-      ownerId,
-      boundAt: reporter!.reportTo!.boundAt!,
-      messagePrefix: `message:report-to:${encodeURIComponent(childId)}:`,
-      issuePrefix: REPORT_TO_DELIVERY_FAILURE_ITEM_PREFIX,
-      afterOrdinal: 0,
-    });
-    expect(pending.map((run) => run.userMessageId)).toEqual(["first-missed", "second-missed"]);
-    yield* notices.recover();
-    yield* notices.recover();
-    expect(yield* ownerNotices).toHaveLength(3);
-  }).pipe(Effect.provide(layerTest)),
+it.effect.each(["turn", DEFAULT_THREAD_REPORT_ON] as const)(
+  "recovers all missed %s reports since the current binding",
+  (mode) =>
+    Effect.gen(function* () {
+      const notices = yield* ReportToNotices.ReportToNotices;
+      const engine = yield* Orchestrator.OrchestratorV2;
+      yield* setup({ threadId: ownerId });
+      yield* send(childId, "previous-binding");
+      const [previous] = yield* childRuns;
+      yield* endRun(previous!, "completed");
+      yield* TestClock.adjust("1 second");
+      yield* engine.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("bind:per-turn"),
+        threadId: childId,
+        reportTo: { threadId: ownerId, ...(mode === "turn" ? { on: mode } : {}) },
+      });
+      for (const id of ["already-delivered", "first-missed", "second-missed"]) {
+        yield* send(childId, id);
+        const run = (yield* childRuns).find((candidate) => candidate.userMessageId === id)!;
+        const ended = yield* endRun(run, "completed");
+        if (id === "already-delivered") yield* notices.handle(ended);
+      }
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const reporter = yield* engine.getThreadShell(childId);
+      const pending = yield* store.getPendingReportToRuns({
+        reporterId: childId,
+        ownerId,
+        boundAt: reporter!.reportTo!.boundAt!,
+        messagePrefix: `message:report-to:${encodeURIComponent(childId)}:`,
+        issuePrefix: REPORT_TO_DELIVERY_FAILURE_ITEM_PREFIX,
+        afterOrdinal: 0,
+      });
+      expect(pending.map((run) => run.userMessageId)).toEqual(["first-missed", "second-missed"]);
+      yield* notices.recover();
+      yield* notices.recover();
+      expect(yield* ownerNotices).toHaveLength(3);
+    }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("continues recovering later notices after one dispatch fails", () =>
@@ -722,6 +817,11 @@ it.effect(
       yield* notices.handle(event(request));
       const [notice] = yield* ownerNotices;
       expect(notice!.text).toContain("t3_pending_request");
+      expect(
+        (yield* orchestrator.getThreadProjection(ownerId)).runs.find(
+          (run) => run.userMessageId === notice!.id,
+        )?.inboxOnly,
+      ).toBeUndefined();
       const queued = () =>
         orchestrator
           .getThreadProjection(ownerId)
@@ -733,6 +833,45 @@ it.effect(
       yield* notices.handle(event({ ...request, status: "resolved", resolvedAt: now }));
       expect(yield* queued()).toBe("cancelled");
     }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("wakes an idle owner for a reporter's usage hold", () =>
+  Effect.gen(function* () {
+    const notices = yield* ReportToNotices.ReportToNotices;
+    const engine = yield* Orchestrator.OrchestratorV2;
+    yield* setup({ threadId: ownerId });
+    const now = yield* DateTime.now;
+    const until = DateTime.formatIso(DateTime.add(now, { minutes: 10 }));
+    yield* notices.handle({
+      type: "turn-item.updated",
+      id: EventId.make("event:hold"),
+      threadId: childId,
+      occurredAt: now,
+      payload: {
+        type: "system_notice",
+        id: TurnItemId.make("item:hold"),
+        threadId: childId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "running",
+        title: "Usage hold",
+        message: "Waiting for the usage window to reset.",
+        startedAt: now,
+        completedAt: null,
+        updatedAt: now,
+        keepWarm: { kind: "pin", resetAt: until, releaseAt: until },
+      },
+    });
+    expect((yield* ownerNotices)[0]?.text).toContain("is held");
+    const { runs } = yield* engine.getThreadProjection(ownerId);
+    expect(runs[0]?.inboxOnly).toBeUndefined();
+    expect(runs[0]?.status).toBe("starting");
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("rejects the second reciprocal reportTo edge under concurrent updates", () =>
@@ -813,8 +952,11 @@ it.effect("delivers a lower-mode reporter's notices and sends to its higher-mode
         })
         .pipe(Effect.provideService(DispatchModeLimit, reporterLimit));
     yield* explicit("explicit-report", "Status update");
-    const { messages } = yield* engine.getThreadProjection(ownerId);
+    const { messages, runs } = yield* engine.getThreadProjection(ownerId);
     expect(messages.some((message) => message.id === MessageId.make("explicit-report"))).toBe(true);
+    expect(
+      runs.find((run) => run.userMessageId === MessageId.make("explicit-report"))?.inboxOnly,
+    ).toBeUndefined();
     // The saved owner grants reporting only: a slash command stays above the reporter's limit.
     const refused = yield* Effect.flip(explicit("explicit-slash", "/compact"));
     expect(refused._tag).toBe("OrchestratorThreadAboveModeLimitError");

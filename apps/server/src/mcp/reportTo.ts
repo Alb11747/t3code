@@ -1,5 +1,6 @@
 // Fork: resolving and showing a thread's `reportTo` owner for MCP tools.
 import {
+  DEFAULT_THREAD_REPORT_ON,
   OrchestratorMcpFailure,
   type EnvironmentId,
   type OrchestrationV2ThreadShell,
@@ -126,9 +127,11 @@ export const resolveReportTo = Effect.fn("mcp.resolveReportTo")(function* (input
   return {
     threadId: ownerId,
     ...(ownerEnvironment === localEnvironment ? {} : { environmentId: ownerEnvironment }),
-    ...(input.reportOn === undefined || input.reportOn === "settle" ? {} : { on: input.reportOn }),
+    ...(input.reportOn === undefined || input.reportOn === DEFAULT_THREAD_REPORT_ON
+      ? {}
+      : { on: input.reportOn }),
   } satisfies ThreadReportTo;
 });
 
 export const reportOnChoiceOf = (reportTo: ThreadReportTo): OrchestratorMcpReportOnChoice =>
-  reportTo.on ?? "settle";
+  reportTo.on ?? DEFAULT_THREAD_REPORT_ON;

@@ -390,10 +390,7 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
     ...(task.planUsageOnly ? { planUsageOnly: true } : {}),
     ...(task.reportTo === undefined
       ? {}
-      : {
-          reportTo: task.reportTo.threadId,
-          ...(task.reportTo.on === undefined ? {} : { reportOn: task.reportTo.on }),
-        }),
+      : { reportTo: task.reportTo.threadId, reportOn: reportOnChoiceOf(task.reportTo) }),
     delivery: task.delivery ?? "queue",
     modelSelection: task.modelSelection,
     ...(task.script === undefined

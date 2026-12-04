@@ -5754,6 +5754,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
       }
       for (const run of automaticQueuedRuns) {
+        if (run.inboxOnly === true) continue;
         yield* dispatchQueuedRunCancel(
           {
             type: "queued-run.cancel",
@@ -6936,7 +6937,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ? "This thread no longer has a reporting thread."
               : reportTo.on === "never"
                 ? `This thread is grouped under ${link} for lineage. It sends no notices.`
-                : `This thread reports to ${link} ${reportTo.on === "turn" ? "after each turn" : "when it settles"}.`,
+                : reportTo.on === "turn"
+                  ? `This thread reports to ${link} after each turn.`
+                  : reportTo.on === "settle"
+                    ? `This thread reports to ${link} when its turn ends with no more work moving in the queue.`
+                    : `This thread files turn results as FYIs for ${link}. It alerts the owner on settlement, interruption, failure, input requests, and holds.`,
           startedAt: now,
           completedAt: now,
           updatedAt: now,
@@ -9052,7 +9057,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // Fork: idle compaction of a settled thread keeps it settled.
     const serverIdleCompaction =
       command.creationSource === "server" && command.idleCompaction === "beforeCacheExpires";
-    if (projection.thread.settledOverride !== null && !serverIdleCompaction) {
+    if (
+      projection.thread.settledOverride !== null &&
+      !serverIdleCompaction &&
+      command.inboxOnly !== true
+    ) {
       const now = yield* DateTime.now;
       const thread: OrchestrationV2AppThread = {
         ...projection.thread,
@@ -9916,6 +9925,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (thread) => thread.id === activeRun?.providerThreadId,
       );
       const deliverAtToolBoundary =
+        command.inboxOnly !== true &&
         !freshContext &&
         outputSchema === undefined &&
         !waitsForFreshContext &&
