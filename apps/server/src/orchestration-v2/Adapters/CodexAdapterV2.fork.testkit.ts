@@ -2,9 +2,10 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  type OrchestrationV2AppThread,
   type OrchestrationV2ProviderThread,
   RunAttemptId,
-  type ThreadId,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -102,6 +103,76 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
     makeCodexTestTurnInput,
     withReplayRequestId,
   } = input;
+
+  it.effect(
+    "keeps a registered native Codex subagent in its parent's lineage without reportTo",
+    () =>
+      Effect.gen(function* () {
+        const nativeThreadId = "reporting-parent";
+        const nativeTurnId = "reporting-parent-turn";
+        const prompt = "Start a native subagent.";
+        const registered = yield* Deferred.make<OrchestrationV2AppThread>();
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: "native-subagent-with-reporting-parent",
+            entries: [
+              ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt }),
+              {
+                type: "emit_inbound",
+                frame: {
+                  method: "item/completed",
+                  params: {
+                    threadId: nativeThreadId,
+                    turnId: nativeTurnId,
+                    completedAtMs: 1782622441000,
+                    item: {
+                      type: "subAgentActivity",
+                      id: "activity",
+                      kind: "started",
+                      agentThreadId: "native-child",
+                      agentPath: "/root/review",
+                    },
+                  },
+                },
+              },
+            ],
+          }),
+          (event) =>
+            event.type === "app_thread.created"
+              ? Deferred.succeed(registered, event.appThread)
+              : Effect.void,
+        );
+        const turn = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("native-subagent-reporting-parent"),
+          text: prompt,
+        });
+        yield* harness.runtime.startTurn({
+          ...turn,
+          appThread: {
+            ...turn.appThread,
+            reportTo: { threadId: ThreadId.make("report-owner"), on: "turn" },
+          },
+        });
+        const child = yield* Deferred.await(registered);
+        assert.equal(child.creationSource, "provider");
+        assert.equal(child.lineage.parentThreadId, harness.threadId);
+        assert.equal(child.lineage.relationshipToParent, "subagent");
+        assert.isUndefined(child.reportTo);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
 
   it.effect("skips two cancelled queued starts and waits for an abandoned turn to complete", () =>
     Effect.gen(function* () {
