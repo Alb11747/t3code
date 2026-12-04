@@ -11,22 +11,14 @@ Installed desktop copies update through the in-app **Install update** button.
 To set up another computer, follow [Install the fork](INSTALL.md) for downloads,
 installation, remote connections and updates.
 
-It's best to read this before changing anything here, from freshly fetched
-`origin/main` rather than a local checkout, which may hold an older copy.
-Upstream's `AGENTS.md` still covers code style, testing and conventions.
-
-Diagnosis that turns into a fix in the same thread usually still starts at
-_Adding a change_, step 1. Upstream often fixes a bug within days of the
-fork's base, so it pays to check fetched `upstream/main` before writing code.
-If a fetch fails, it's best to stop and report it rather than work from stale refs.
+[Fork rules](AGENTS.md) apply to every task in this checkout. This guide gives
+the procedures and background for those rules.
 
 ## Prompt-cache hit rate
 
-This rule applies only to changes that alter how live or warm sessions reuse their prompt cache: routing or account moves of warm sessions, changing a running session's prompt prefix or tool list mid-session, session teardown, resume or compaction behaviour, wait and keep-warm timing near the cache TTL, and hot reloads or restarts that drop routing. Adding a tool, op, or feature, deploying a new build that new or restarted sessions pick up, and one-time cold starts after a planned restart are fine—never drop, reshape, or avoid a feature over a hypothetical cache miss.
-
-Cache misses on live traffic spend real subscription quota: rewriting a large context cold costs many times what a cached turn uses. When a change plausibly lowers the hit rate of real traffic, measure before and after, like any other regression.
-
-When a change touches one of those cache-reuse paths, check the relevant surfaces below and verify each affected case is safe:
+Use this checklist when a change affects [live or warm prompt-cache reuse](AGENTS.md#implementation-and-landing).
+New tools and instructions picked up by new or restarted sessions and
+one-time cold starts after a planned restart are fine.
 
 - **Mid-session prefix, runtime instructions, and MCP tool lists:** do not mutate or reorder `systemPrompt.append`, `buildRuntimeInstructions`, `T3_CODE_*_INSTRUCTIONS`, `mcpServers`, `claudeToolSearchOverride`, or Codex developer instructions and MCP servers mid-session for a live session, and keep `MCP_CONNECTION_NONBLOCKING: "0"` on resume (`apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts`, `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts`) so an early resumed request does not fire before MCP servers connect; adding a tool or updating instructions for new or restarted sessions is fine.
 - **Process restarts and live option updates:** check `canApplyClaudeSelectionLive` (`alwaysThinkingEnabled`, clearing `effort`, `pinnedAlias`, `autoCompactLimit`), `CLAUDE_CODE_PROMPT_CACHE_TTL` / `subagentPromptCacheTtl`, and Codex `thread/resume`, `effort`, and `serviceTier` transitions; unnecessary restarts or option changes can force a cold fill.
@@ -36,56 +28,40 @@ When a change touches one of those cache-reuse paths, check the relevant surface
 
 ## User-requested issues and pull requests
 
-File requested bug reports and open requested PRs in
-[`pingdotgg/t3code`](https://github.com/pingdotgg/t3code). Set the destination
-explicitly with `-R pingdotgg/t3code` when using `gh`. Never create a fork issue
-or fork PR in response to a user request, even when the report comes from a
-fork build or the source branch for an upstream PR lives on the fork.
+Follow the [upstream posting rules](AGENTS.md#upstream-issues-and-pull-requests).
+With `gh`, pass `-R pingdotgg/t3code`. Recheck issue state with
+`gh issue view <n> -R pingdotgg/t3code --json state` and PR state and labels with
+`gh pr view <n> -R pingdotgg/t3code --json state,labels`.
 
-Check for an existing upstream report or fix before filing. If upstream
-already covers it, link the existing report or fix in your reply.
-
-Don't comment on a closed upstream issue or PR, whatever the close reason
-(no repro, stale, not planned, PR limit). Maintainers treat it as finished,
-so a comment there is ignored, and asking them to reopen it is just noise. If
-the problem still happens, open a new issue with fresh reproduction steps and
-a link to the closed one. For a closed PR, open a new PR that links it. Check
-the state (`gh issue view <n> -R pingdotgg/t3code --json state`) right before
-you post anything, because issues close while you work.
-
-Upstream maintainers take over PRs with an automated pipeline and mark it
-with `takeover:*` labels. On any upstream PR you work on, check its labels
-(`gh pr view <n> -R pingdotgg/t3code --json labels`) before starting work, at
-each milestone, and right before every push or comment. While
-`takeover:in-progress` is set, stop: push and post nothing and keep local
-commits unpushed. Resume once the takeover is idle (that label is gone). A
-push during a takeover stops the pipeline for good; if it does, close the PR
-and open a new one on the pipeline's commits instead of pushing again.
+A push during `takeover:in-progress` stops the maintainer pipeline for good.
+If that happens, close the PR and open a new one on the pipeline's commits.
 
 Install the takeover guard once per clone with `sh fork/scripts/takeover-pre-push.sh --install` from the fork checkout. It uses Git 2.54 or later and shares its configuration with linked worktrees, including checkouts based on upstream. Git runs it alongside Vite+ hooks. Keep `gh` signed in on each machine. If GitHub is unavailable, a human can set `T3_ALLOW_TAKEOVER_PUSH=1` for one push after verifying that the takeover is idle.
 
-If the user asks you to file an issue and you confirm the bug only affects
-the fork, that request also authorizes a fork fix. Fix it yourself, delegate
-the fix to a subagent, or start a new top-level T3 thread to fix it. Give
-the agent or thread the reproduction and the evidence that the bug is fork-only.
+For a requested report that turns out to be fork-only, fix it in the current
+thread or hand the repro and fork-only evidence to a subagent or top-level
+thread that reports back.
 
 ## Upstream bugs are reported by default
 
-Report every real upstream bug upstream, not only the ones that block you: a bug a fork change fixes, or one you find while working, once it reproduces on fetched `upstream/main` (_Whose is it?_ below). Follow steps 1 and 3 of _Upstream's: unblock the fork, then report it_: search first, then open the issue, plus a PR when the fix applies to upstream without fork-only code. This needs no request. A cost-efficient model such as Sol (`gpt-6.2-sol`) is good enough to build the repro and write the report; the agent that found the bug reviews it before filing. A fork-only bug gets no upstream report; say so in its `CHANGES.md` entry. Public text names no local paths, accounts, thread ids or private projects.
-
-Every T3 Code issue, upstream or fork, comes with a runnable script that shows the failure, and the filer has run it and seen it fail. A bug that appears only under load gets a script that runs it in a resource-limited container (for example `docker run --cpus=1 --memory=2g`) with a synthetic load, tuned until it reproduces reliably. A recipe nobody has run is not a repro: maintainers can't act on it, and an unverified recipe may not show the bug at all.
+For a verified upstream bug, follow steps 1 and 3 of the blocker workflow below.
+The agent that found the bug reviews the repro and report before filing, even
+if a helper prepared them. See the [upstream posting rules](AGENTS.md#upstream-issues-and-pull-requests)
+and the reproduction checklist in _Fixing bugs_, step 4. For a load-only
+failure, a resource-limited container such as `docker run --cpus=1 --memory=2g`
+is a starting point. Tune the synthetic load until the repro is reliable.
 
 ## When something blocks your work
 
-A failing check, a stuck sync or a bug you hit along the way is part of your task. Decide whose it is, act, and report what you did. "Cause unknown" is not a stopping point.
+Use the [bug and blocker rules](AGENTS.md#bugs-and-blockers) to decide who owns
+the failure. A sync repro can use the upstream commit pinned by the request.
+The fork owns its patches, workflows, runners, sharding and test order.
 
-**Whose is it?** Upstream's only if you can show it there: it reproduces on fetched `upstream/main` (or the commit a sync pinned), or upstream's CI shows the same failure. Everything else is the fork's, including an unknown cause and a test identical to upstream's that fails only in the fork's runs (the fork owns its patches, workflows, runners, sharding and test order).
+For an upstream bug, use the following procedure. The standing permission to
+file the bug issue and bug-fix PR satisfies the request required by the root
+AGENTS.md.
 
-**The fork's: fix it**, in this thread, a subagent or a top-level T3 thread that reports back. Workflows, CI and tooling count. Then resume the blocked task.
-
-**Upstream's: unblock the fork, then report it.** This is standing permission to file bug issues and bug-fix PRs in `pingdotgg/t3code`, and the explicit request `AGENTS.md` requires for a PR. Features and discussions still need a request (_Planning a fork feature_, step 7).
-
-1. Search for an existing report or fix (_Fixing bugs_, step 1, and the closed-issue rule above). If one exists, link it and file nothing.
+1. Search for an existing report or fix (_Fixing bugs_, step 1, and the [upstream posting rules](AGENTS.md#upstream-issues-and-pull-requests)). If one exists, link it and file nothing.
 2. Unblock the fork without waiting on upstream: carry the fix as a fork change, or in the candidate during a sync. With no fix yet, skip only the one failing test, with `// quarantine: <upstream issue URL> <why>` above it; file the issue first to get its URL.
 3. Report it. With a fix upstream could take, open the issue and PR together (_Fixing bugs_ from step 2) and carry the fix once the PR is open, with its `Upstream-PR:` trailer, instead of waiting for its review (_Release lineage_); that completes step 6 there. Otherwise open the issue alone, using the reproduction checklist in _Fixing bugs_, step 4. Link any upstream CI run that shows the failure. If you need to build a failing test, Sol (`gpt-6.2-sol` at `high`) can prepare it. Link the issue in the fork change's `CHANGES.md` entry.
 
@@ -97,7 +73,8 @@ These need no question either:
 - **Not enough evidence.** Add diagnostics to a fork workflow, or run the checks on Labs (_Labs checks_).
 - **A workflow fix is needed on `main` while a sync is open.** Follow _A stuck sync_.
 
-Ask first only for a decision that is the user's: paying for runners, raising the job budget, promoting a candidate with failed checks or review findings, weakening or removing a test because of a fork bug, rewriting `main`, or filing something upstream that isn't a bug. Ask with a recommendation and keep doing what doesn't depend on the answer.
+Follow the [approval rules](AGENTS.md#bugs-and-blockers) when a decision needs
+the user. Include a recommendation when you ask.
 
 ## Layout
 
@@ -122,12 +99,10 @@ exception is `release-desktop.yml`, which `fork-release.yml` calls.
 
 ## Branches and history
 
-- `main` is the fork's commits with upstream nightlies merged in. Its history
-  is never rewritten: never force-push it, and never rebase, amend, or drop
-  commits that are already on it, because sync promotion and every checkout's
-  `--ff-only` refresh rely on fast-forwards and stable SHAs. Change or remove a
-  fork change with a new commit or `git revert`. (Before 2026-10-20 sync rebased `main`; history
-  before then is linear.)
+- `main` is the fork's commits with upstream nightlies merged in. Change or
+  remove a fork patch with a new commit or `git revert`, following the
+  [history rule](AGENTS.md#implementation-and-landing). Sync switched from
+  rebasing to merging on 2026-10-20.
 - Rewriting fork commits gives them new SHAs, and GitHub adds a "referenced this
   pull request" entry to the upstream PR for every new SHA whose message links
   it. Merging keeps each fork commit's SHA, so an upstream PR is referenced once.
@@ -196,34 +171,21 @@ Give it the request, the diff range, and the checks you ran. Fix real
 findings, give a reason for each dismissed one, and send substantial rework
 back for another round before pushing.
 
-Don't switch the branch of the repository's main checkout (the original
-clone, not a worktree), even temporarily: the developer and other agents use
-it concurrently and assume it stays on `main`. Branch work belongs in a separate worktree.
-If you find it on another branch or holding changes you didn't make, leave it
-and say so in your report.
+If the shared checkout is on another branch or has someone else's changes,
+report it and do your work in the task worktree. See [worktree rules](AGENTS.md#implementation-and-landing).
 
 ## Release lineage
 
-App changes on the fork's `main` ship in the next release, which installed
-copies update to. Pushes don't start releases: a coordinator or the user
-starts one by hand (_Adding a change_, step 6), and Fork sync promotions start
-one automatically. Each release should ship a finished feat or fix, not
-another attempt at the previous one.
+App changes on the fork's `main` ship in the next release. Apply the
+[release rules](AGENTS.md#syncs-and-releases) before landing a change or starting
+a build. One install restarts every running thread. Ask the coordinator or
+user before releasing a finished change ahead of the batch if it cannot wait.
 
-- **Push when it's finished, not when it first works.** Aim to finish
-  local validation and every Sol review round before pushing to `main`, and record
-  the exact commit's validation (_Adding a change_, step 5). If the change is still moving, it's
-  usually better to wait: a late release beats two releases.
-- **One release per batch of in-flight work.** Push finished changes to `main` as they land, but start a release only once every change planned for it is reviewed and on `main`. Each release interrupts the user with an install and restarts every running thread, so two releases cost twice that. If something already finished can't wait, ask the coordinator or user first and say why.
-- **With an upstream PR, finish its review rounds first.** It works best to
-  open the PR and let its review rounds finish, including your fixes and the
-  follow-up reviews they trigger, then carry the final commit to `main` once
-  (_Fixing bugs_, step 6).
-- **After the push, usually only a person reopens it.** Change a released
-  commit again when a maintainer or another person asks for changes on its PR
-  or issue, or the user reports a problem. Then fix it, let review settle
-  again, and push once. Your own polish and bot nits can wait for that round;
-  a bug that users would hit still gets fixed right away.
+The coordinator or user starts a desktop release by hand (_Adding a change_,
+step 6). Fork sync promotions start one automatically. For changes with an
+upstream PR, carry the reviewed commit once the round settles (_Fixing bugs_,
+step 6), or use the upstream-blocker procedure above if the fork needs it now.
+
 - **CI and fork tooling need no app release.** Pushes confined to
   `.github/workflows/**`, `.github/actions/**` and `fork/**` start no release.
   The release comparison and final publisher ignore the same paths, so a
@@ -232,11 +194,12 @@ another attempt at the previous one.
 
 ## No silent agent drops
 
-A restart or crash must leave each affected agent visible. Resume its turn when the provider can safely continue. Otherwise alert its parent or show the failed thread with an error in the sidebar. If delivery is uncertain, keep that state visible so an agent can check what ran before retrying.
+See the [interrupted-agent rule](AGENTS.md#implementation-and-landing).
 
 ## Adding a change
 
-Authorized fork work (features, bug fixes, and workflow fixes) includes pushing the finished, validated commits to `main`; pushes don't start a release (_Adding a change_, step 6); do not ask for separate confirmation just to push unless asked to stop at a local commit or the scope or release target is unclear.
+Follow the [implementation and landing rules](AGENTS.md#implementation-and-landing).
+The steps below cover review, validation, push and release.
 
 1. Before an app or workflow feat or fix, it's best to fetch `origin` and
    resolve any pending sync review or failed sync first, following _Syncing
@@ -255,7 +218,8 @@ Authorized fork work (features, bug fixes, and workflow fixes) includes pushing 
    conflict on each sync. Prefer new files and narrow hooks over edits spread
    across upstream files (_Reducing conflict surface_).
 
-   **A fork change that needs a database migration needs the user's approval first.** That covers new or changed tables, columns and indexes, and changes to persisted events, projections or checkpoint formats that old data must be migrated for. The installed fork's database can't be rolled back, and a fork migration id can collide with the ids upstream assigns later. Ask with the reason and a design that avoids the migration, if there is one.
+   For a fork migration, follow the [approval rule](AGENTS.md#implementation-and-landing)
+   and include a design that avoids the migration if one is available.
 
 3. Unless the PR was taken over (see _Maintaining your upstream PRs_),
    if the change has an upstream PR (yours or someone else's), end the commit
@@ -580,17 +544,11 @@ budget-blocked fork; this fallback deliberately spends no fork jobs.
 
 ## Fixing bugs
 
-Bug fixes usually go into the fork **and** upstream. Features and
-product-behaviour changes stay fork-only: upstream's
-[CONTRIBUTING.md](../CONTRIBUTING.md) doesn't accept unsolicited features.
-It's worth reading CONTRIBUTING.md and `.github/pull_request_template.md`
-before opening a PR.
-
-It helps to judge upstream PRs, existing ones and your own draft, with the repository's
-`contribution-triage` skill (`.agents/skills/contribution-triage/SKILL.md`)
-as an explicit **dry run**: it checks eligibility, scope, and evidence against
-CONTRIBUTING.md. We are not maintainers, so never let it close, comment on,
-label, or request review for an upstream PR.
+Follow the [upstream posting rules](AGENTS.md#upstream-issues-and-pull-requests).
+Read [CONTRIBUTING.md](../CONTRIBUTING.md) and
+[the PR template](../.github/pull_request_template.md) before opening a PR.
+Use the [contribution-triage skill](../.agents/skills/contribution-triage/SKILL.md)
+in dry-run mode to check scope and evidence.
 
 1. Complete the sync-first check in _Adding a change_, then inspect fetched
    `upstream/main`, upstream's open issues and PRs, and `fork/CHANGES.md` for an
@@ -918,8 +876,8 @@ fallback (resolver claims and `check-sync-request.sh` rely on the open issue) un
 
 ## Releases and updates
 
-- Start no release build or local install while other fork work is still in progress or queued (open fixes, reviews, pending merges). Wait and make one combined build that carries all of it, so installs restart T3 once instead of once per change. Why: each build costs CPU and job budget, and each install restarts T3 and interrupts running agents.
-- Account for every interrupted agent after a restart or crash. Restart its turn, alert its parent, or show its thread in the sidebar with an error so someone can recover the work.
+Follow the [release and install rules](AGENTS.md#syncs-and-releases).
+
 - A version is the upstream nightly the fork is built on plus a fork suffix.
   `0.0.46-nightly.20261014.3132.fork` is upstream
   `v0.0.46-nightly.20261014.3132` merged into the fork with nothing new; `.fork.1`,

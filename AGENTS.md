@@ -1,11 +1,11 @@
-> **Fork:** this checkout is a personal fork that carries patches on top of upstream.
-> Before changing anything, read `fork/README.md` (how to add, sync and release
-> changes) and `fork/CHANGES.md` (what the fork changes and why).
+> **Fork:** Read [fork/AGENTS.md](fork/AGENTS.md) before any task in this checkout.
 >
-> **Before posting anything upstream** (issue, PR, comment), read `fork/README.md`
-> "User-requested issues and pull requests". Never comment on a closed upstream
-> issue or PR (open a new one that links it); every issue needs a repro script
-> you ran and saw fail; check `takeover:*` labels before any push or comment.
+> File requested issues and PRs in `pingdotgg/t3code`. Never comment on a closed
+> upstream issue or PR. Attach a runnable repro you personally saw fail to every
+> issue. Check `takeover:*` labels before pushing or commenting on an upstream PR
+> and hold both during `takeover:in-progress`.
+
+@fork/AGENTS.md
 
 # T3 Code
 
