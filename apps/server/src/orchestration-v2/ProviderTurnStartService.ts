@@ -9,6 +9,7 @@ import {
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   latestProviderTurnForAttempt,
   withMessageSenderNote,
+  type ChatAttachment,
   type CheckpointId,
   type MessageId,
   type OrchestrationV2DomainEvent,
@@ -39,6 +40,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as EffectAcpErrors from "effect-acp/errors";
 
+import { CLAUDE_AUTO_COMPACT_RESERVE_TOKENS } from "../claudeModelOptions.ts";
 import * as ServerConfig from "../config.ts";
 import { refusedBeforePrompt } from "./ProviderPromptRefusal.ts";
 import { withTurnStartReservation, withWorkspaceLease } from "../workspace/workspaceLease.ts";
@@ -1821,6 +1823,33 @@ export const layer: Layer.Layer<
             !deliveredAttemptIds.has(source.activeAttemptId),
         );
         const missedRunIds = new Set(missedRuns.map((source) => source.id));
+        const budgetFor = Effect.fn("ProviderTurnStartService.handoffBudget")(function* (
+          retryAttachments?: ReadonlyArray<ChatAttachment>,
+        ) {
+          const attachments = providerMessage.attachments;
+          return handoffBudget({
+            tokenCap,
+            modelContextWindow,
+            userText: restartNote === "" ? userText : `${restartNote}\n\n${userText}`,
+            attachments:
+              retryAttachments === undefined
+                ? attachments
+                : [
+                    ...attachments,
+                    ...retryAttachments.filter(
+                      (missed) => !attachments.some((current) => current.id === missed.id),
+                    ),
+                  ],
+            providerThread: budgetProviderThread,
+            nativeContextEstimate:
+              budgetProviderThread.contextUsage?.usedTokens === undefined
+                ? yield* nativeContextEstimate
+                : 0,
+            ...(retryAttachments === undefined
+              ? {}
+              : { retryPromptReserve: CLAUDE_AUTO_COMPACT_RESERVE_TOKENS }),
+          });
+        });
         return {
           sameNativeThread,
           handoffUsage,
@@ -1831,19 +1860,8 @@ export const layer: Layer.Layer<
           legacyInputRunIds,
           missedRuns,
           missedRunIds,
-          budget: Effect.gen(function* () {
-            return handoffBudget({
-              tokenCap,
-              modelContextWindow,
-              userText: restartNote === "" ? userText : `${restartNote}\n\n${userText}`,
-              attachments: providerMessage.attachments,
-              providerThread: budgetProviderThread,
-              nativeContextEstimate:
-                budgetProviderThread.contextUsage?.usedTokens === undefined
-                  ? yield* nativeContextEstimate
-                  : 0,
-            });
-          }),
+          budget: budgetFor(),
+          budgetFor,
         };
       };
       const prepareRetryHandoff = Effect.fn("ProviderTurnStartService.prepareRetryHandoff")(
@@ -2406,9 +2424,17 @@ export const layer: Layer.Layer<
         );
         if (resumed._tag === "Success") {
           const context = handoffContextForThread(resumed.success);
-          context.budget = yield* Effect.cached(context.budget);
-          resumedHandoffContext = context;
           resumedRetryHandoff = yield* prepareRetryHandoff(context);
+          const claudeRetryOnly =
+            session.driver === "claudeAgent" &&
+            context.sameNativeThread &&
+            handoffs.length === 0 &&
+            sideChatHandoff === undefined &&
+            resumedRetryHandoff.handoffs.length > 0;
+          context.budget = yield* Effect.cached(
+            claudeRetryOnly ? context.budgetFor(resumedRetryHandoff.attachments) : context.budget,
+          );
+          resumedHandoffContext = context;
           const fits = yield* deliverContextHandoffs({
             handoffs: [...handoffs, ...resumedRetryHandoff.handoffs],
             providerThread: { ...resumed.success, id: providerThread.id },

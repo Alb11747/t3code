@@ -113,21 +113,30 @@ export function handoffBudget(input: {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly nativeContextEstimate: number;
   readonly modelContextWindow?: number | undefined;
+  readonly retryPromptReserve?: number | undefined;
 }): number {
   const usage = input.providerThread.contextUsage;
-  const window = Math.min(
+  const modelWindow = Math.min(
     input.modelContextWindow ?? usage?.maxTokens ?? 128_000,
     usage?.maxTokens ?? Infinity,
-    usage?.autoCompactThreshold ?? Infinity,
   );
-  const native = usage?.usedTokens ?? input.nativeContextEstimate;
+  const window = Math.min(modelWindow, usage?.autoCompactThreshold ?? Infinity);
   const current =
     Buffer.byteLength(JSON.stringify(input.userText)) + attachmentTokenAllowance(input.attachments);
-  // Small windows would otherwise reserve all of themselves for work.
-  const workReserve = Math.min(Math.max(16_000, Math.ceil(window / 4)), Math.ceil(window / 2));
+  // Missed input in a resumed conversation can use the room before native compaction.
+  const limit =
+    input.retryPromptReserve === undefined
+      ? window - Math.min(Math.max(16_000, Math.ceil(window / 4)), Math.ceil(window / 2))
+      : Math.min(
+          window,
+          modelWindow - Math.min(input.retryPromptReserve, Math.ceil(modelWindow / 2)),
+        );
   return Math.max(
     0,
-    Math.min(handoffByteCap(input.tokenCap), window - native - current - workReserve),
+    Math.min(
+      handoffByteCap(input.tokenCap),
+      limit - (usage?.usedTokens ?? input.nativeContextEstimate) - current,
+    ),
   );
 }
 

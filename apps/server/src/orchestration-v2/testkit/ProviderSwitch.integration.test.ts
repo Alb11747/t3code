@@ -1223,6 +1223,7 @@ describe("orchestration v2 provider switching", () => {
     "injection",
     "large-missed-request",
     "exhausted-target-retry",
+    "large-native-retry",
   ] as const)(
     "recovers %s failure without duplicating history in the same native thread",
     (failure) =>
@@ -1230,7 +1231,9 @@ describe("orchestration v2 provider switching", () => {
         const cwd = yield* checkpointWorkspace(`handoff-retry-${failure}`);
         const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
         const injectedHistory = yield* Ref.make<ReadonlyArray<unknown>>([]);
-        const failOnce = yield* Ref.make(true);
+        const largeNativeRetry = failure === "large-native-retry";
+        const initialSelection = largeNativeRetry ? CLAUDE_MODEL_SELECTION : CODEX_MODEL_SELECTION;
+        const failOnce = yield* Ref.make(!largeNativeRetry);
         const generation = yield* Ref.make(0);
         const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
           makeTestAdapter({
@@ -1248,9 +1251,9 @@ describe("orchestration v2 provider switching", () => {
             modelSelection: CLAUDE_MODEL_SELECTION,
             responseByRunOrdinal: {},
             capturedTurns,
-            injectedHistory,
+            ...(largeNativeRetry ? {} : { injectedHistory }),
             nativeThreadGeneration: generation,
-            getModelContextWindow: () => 32_000,
+            getModelContextWindow: () => (largeNativeRetry ? 1_000_000 : 32_000),
             ...(failure !== "injection"
               ? { failStartOnce: failOnce }
               : { failInjectionOnce: failOnce }),
@@ -1299,14 +1302,15 @@ describe("orchestration v2 provider switching", () => {
             createdBy: "user",
             creationSource: "web",
             title: "Handoff retry",
-            modelSelection: CODEX_MODEL_SELECTION,
+            modelSelection: initialSelection,
             runtimeMode: "full-access",
             interactionMode: "default",
             branch: null,
             worktreePath: null,
           });
-          yield* dispatch(1, "Original request with constraints", CODEX_MODEL_SELECTION);
+          yield* dispatch(1, "Original request with constraints", initialSelection);
           yield* wait(1, "completed");
+          if (largeNativeRetry) yield* Ref.set(failOnce, true);
           yield* dispatch(
             2,
             failure === "large-missed-request" ? "x".repeat(7_000) : "First target request",
@@ -1316,11 +1320,11 @@ describe("orchestration v2 provider switching", () => {
           const failed = yield* orchestrator.getThreadProjection(threadId);
           const failedHandoff = failed.contextHandoffs.at(-1)!;
           assert.equal(
-            failedHandoff.delivery?.status,
-            failure !== "injection" ? "injected" : "pending",
+            failedHandoff?.delivery?.status,
+            largeNativeRetry ? undefined : failure !== "injection" ? "injected" : "pending",
           );
           const historyBeforeRetry = (yield* Ref.get(injectedHistory)).length;
-          if (failure === "exhausted-target-retry") {
+          if (failure === "exhausted-target-retry" || largeNativeRetry) {
             const target = failed.providerThreads.find(
               (thread) => thread.providerInstanceId === CLAUDE_MODEL_SELECTION.instanceId,
             )!;
@@ -1331,7 +1335,12 @@ describe("orchestration v2 provider switching", () => {
                   type: "provider-thread.updated",
                   threadId,
                   occurredAt: yield* DateTime.now,
-                  payload: { ...target, contextUsage: { usedTokens: 30_000, maxTokens: 32_000 } },
+                  payload: {
+                    ...target,
+                    contextUsage: largeNativeRetry
+                      ? { usedTokens: 789_161, maxTokens: 1_000_000 }
+                      : { usedTokens: 30_000, maxTokens: 32_000 },
+                  },
                 },
               ],
             });
@@ -1342,6 +1351,19 @@ describe("orchestration v2 provider switching", () => {
           yield* wait(3, "completed");
           const retried = yield* orchestrator.getThreadProjection(threadId);
           const lastTurn = (yield* Ref.get(capturedTurns)).at(-1)!;
+          if (largeNativeRetry) {
+            assert.equal(
+              lastTurn.nativeThreadId,
+              (yield* Ref.get(capturedTurns))[0]?.nativeThreadId,
+            );
+            assert.include(lastTurn.text, "First target request");
+            assert.include(lastTurn.text, `User message:\n${retryText}`);
+            assert.notInclude(lastTurn.text, "Original request with constraints");
+            assert.isFalse(
+              retried.contextHandoffs.some((handoff) => handoff.strategy === "full_thread_summary"),
+            );
+            return;
+          }
           assert.equal(lastTurn.text, retryText);
           if (failure !== "injection" && failure !== "exhausted-target-retry") {
             const delta = yield* encodeJson(

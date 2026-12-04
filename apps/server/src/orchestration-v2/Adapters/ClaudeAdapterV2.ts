@@ -221,6 +221,7 @@ import {
   readClaudeSettingsEnv,
 } from "../../provider/Drivers/ClaudeSkills.ts";
 import {
+  CLAUDE_AUTO_COMPACT_RESERVE_TOKENS,
   compileClaudeModelSelection,
   type CompiledClaudeModelSelection,
 } from "../../claudeModelOptions.ts";
@@ -316,11 +317,6 @@ function claudePromptCacheTtlMs(
   if (cacheCreation.ephemeral_1h_input_tokens > 0) return 60 * 60_000;
   return undefined;
 }
-
-// Claude caps the window at the model's context, so a setting at or above it never applies.
-// Below that, Claude compacts 33,000 tokens short of the window: Claude Code 2.1.305's
-// getContextUsage reports a 150,000 window as a 117,000 threshold, for every catalog model.
-const CLAUDE_AUTO_COMPACT_RESERVE_TOKENS = 33_000;
 
 // Claude Code accepts auto-compact windows from 100,000 tokens and caps one at the model's context.
 const CLAUDE_MIN_AUTO_COMPACT_WINDOW = 100_000;

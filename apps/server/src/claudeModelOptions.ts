@@ -19,6 +19,9 @@ import {
 
 const CLAUDE_CODE_MODEL_ALIASES = new Set(["opus", "sonnet", "haiku", "fable"]);
 
+// Claude Code compacts 33,000 tokens before the effective window ends.
+export const CLAUDE_AUTO_COMPACT_RESERVE_TOKENS = 33_000;
+
 export interface CompiledClaudeModelSelection {
   readonly apiModelId: string;
   readonly effort: string | undefined;
