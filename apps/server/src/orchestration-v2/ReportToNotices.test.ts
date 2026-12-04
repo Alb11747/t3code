@@ -258,7 +258,7 @@ const layerPeerReportMcp = McpHttpServer.toolkitRegistration(
 const decodePeerResult = <S extends Schema.Decoder<unknown>>(schema: S, result: unknown) =>
   Schema.decodeUnknownEffect(schema)(result).pipe(Effect.orDie);
 
-it.effect.each(["turn", DEFAULT_THREAD_REPORT_ON] as const)(
+it.live.each(["turn", DEFAULT_THREAD_REPORT_ON] as const)(
   "delivers a linked %s report once after an outage and a lost reply",
   (mode) =>
     Effect.gen(function* () {
@@ -385,9 +385,22 @@ it.effect.each(["turn", DEFAULT_THREAD_REPORT_ON] as const)(
       const effectId = EffectOutbox.peerReportEffectPrefix(reporter!.reportTo!, "send") + messageId;
       expect(Option.getOrThrow(yield* outbox.get(effectId)).status).toBe("pending");
       yield* remote.start();
-      yield* TestClock.adjust("1 second");
-      yield* Deferred.await(sendReceipt);
-      yield* outbox.awaitSettled(effectId);
+      yield* Deferred.await(sendReceipt).pipe(
+        Effect.timeout("5 seconds"),
+        Effect.catch(() =>
+          outbox.get(effectId).pipe(
+            Effect.flatMap((job) => {
+              const lastError = Option.getOrUndefined(job)?.lastError;
+              return Effect.die(
+                new Error(
+                  `After ${calls} peer calls the report has no receipt. ${lastError ?? "No recorded dispatch error."}`,
+                ),
+              );
+            }),
+          ),
+        ),
+      );
+      yield* outbox.awaitSettled(effectId).pipe(Effect.timeout("5 seconds"));
       expect(Option.getOrThrow(yield* outbox.get(effectId)).status).toBe("succeeded");
       expect(calls).toBe(3);
       const delivered = yield* ownerNotices;
@@ -519,6 +532,43 @@ it.effect.each(["turn", DEFAULT_THREAD_REPORT_ON] as const)(
       yield* notices.recover();
       expect(yield* ownerNotices).toHaveLength(3);
     }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("does not replay the history of a legacy implicit reporting relationship", () =>
+  Effect.gen(function* () {
+    const notices = yield* ReportToNotices.ReportToNotices;
+    const engine = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    yield* setup({ threadId: ownerId });
+    for (const key of ["old-first", "old-last"]) {
+      yield* send(childId, key);
+      const run = (yield* childRuns).at(-1)!;
+      yield* endRun(run, "completed");
+    }
+    yield* engine.dispatch({
+      type: "thread.settle",
+      commandId: CommandId.make("settle:old-reporter"),
+      threadId: childId,
+    });
+    const { thread } = yield* engine.getThreadProjection(childId);
+    const { on, ...legacyReportTo } = thread.reportTo!;
+    expect(on).toBe(DEFAULT_THREAD_REPORT_ON);
+    yield* sink.write({
+      events: [
+        {
+          type: "thread.metadata-updated",
+          id: EventId.make("event:legacy-report-to"),
+          threadId: childId,
+          occurredAt: yield* DateTime.now,
+          payload: { ...thread, reportTo: legacyReportTo },
+        },
+      ],
+    });
+    yield* notices.recover();
+    const { runs } = yield* engine.getThreadProjection(ownerId);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({ inboxOnly: true, status: "queued" });
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("continues recovering later notices after one dispatch fails", () =>

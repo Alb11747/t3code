@@ -14,7 +14,11 @@ import {
   runRanAfter,
   usageLimitBlockedRun,
 } from "@t3tools/shared/orchestrationV2ThreadError";
-import { resolveIdleCompaction, threadIssueKeysEqual } from "@t3tools/contracts";
+import {
+  DEFAULT_THREAD_REPORT_ON,
+  resolveIdleCompaction,
+  threadIssueKeysEqual,
+} from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { COMPACTION_SUGGESTION_MIN_TOKENS } from "@t3tools/shared/claudeCompaction";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
@@ -5054,7 +5058,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(command.paced == null ? {} : { paced: command.paced }),
       ...(command.reportTo == null
         ? {}
-        : { reportTo: { ...command.reportTo, boundAt: DateTime.formatIso(now) } }),
+        : {
+            reportTo: {
+              ...command.reportTo,
+              on: command.reportTo.on ?? DEFAULT_THREAD_REPORT_ON,
+              boundAt: DateTime.formatIso(now),
+            },
+          }),
       ...(command.foldChildren === false ? { foldChildren: false } : {}),
       ...(command.compactAfterIdle === undefined
         ? {}
@@ -6364,7 +6374,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   reportTo:
                     command.reportTo === null
                       ? null
-                      : { ...command.reportTo, boundAt: DateTime.formatIso(now) },
+                      : {
+                          ...command.reportTo,
+                          on: command.reportTo.on ?? DEFAULT_THREAD_REPORT_ON,
+                          boundAt: DateTime.formatIso(now),
+                        },
                   reportToClearedAt:
                     command.reportTo !== null
                       ? undefined
@@ -6900,7 +6914,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.type === "thread.metadata.update" &&
       (thread.reportTo?.threadId !== updatedThread.reportTo?.threadId ||
         thread.reportTo?.environmentId !== updatedThread.reportTo?.environmentId ||
-        thread.reportTo?.on !== updatedThread.reportTo?.on)
+        (thread.reportTo?.on ?? DEFAULT_THREAD_REPORT_ON) !==
+          (updatedThread.reportTo?.on ?? DEFAULT_THREAD_REPORT_ON))
     ) {
       const reportTo = updatedThread.reportTo;
       const link =
