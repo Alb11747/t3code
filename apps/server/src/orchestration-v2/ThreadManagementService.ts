@@ -571,6 +571,8 @@ export interface ThreadManagementServiceShape {
     readonly threadId: ThreadId;
     readonly commandId: CommandId;
     readonly reason?: string | undefined;
+    /** Fork: `threadId`'s ancestors when the walk reached it, nearest first; see `thread.stop`. */
+    readonly expectedAncestorThreadIds?: ReadonlyArray<ThreadId>;
   }) => Effect.Effect<
     void,
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
@@ -2023,8 +2025,8 @@ const make = Effect.gen(function* () {
             commandId: CommandId.make(`${input.commandId}:stop:${threadId}`),
             threadId,
             stopDelegatedTasks: false,
-            // Checked under the child's lock, which a move also holds.
-            expectedParentThreadId: input.threadId,
+            // Checked under the child's lock, which a move of it or any ancestor also holds.
+            expectedAncestorThreadIds: [input.threadId, ...(input.expectedAncestorThreadIds ?? [])],
             ...(input.reason === undefined ? {} : { reason: input.reason }),
           });
         }
@@ -2032,7 +2034,12 @@ const make = Effect.gen(function* () {
         const { thread: after } = yield* orchestrator.getThreadRecords(threadId, []);
         if (after.lineage.parentThreadId !== input.threadId) return;
         if (hasAppOwnedChildren) {
-          yield* stopDelegatedTasks({ threadId, commandId: input.commandId, reason: input.reason });
+          yield* stopDelegatedTasks({
+            threadId,
+            commandId: input.commandId,
+            reason: input.reason,
+            expectedAncestorThreadIds: [input.threadId, ...(input.expectedAncestorThreadIds ?? [])],
+          });
         }
       }).pipe(
         Effect.catch((error) =>

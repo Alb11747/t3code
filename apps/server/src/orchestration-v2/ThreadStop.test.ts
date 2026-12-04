@@ -44,6 +44,7 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import { verifyMovedSubtreeKeepsRunning } from "./SubagentReparent.stop.fork.testkit.ts";
 import { verifyKeepWarmCompaction } from "./ThreadStop.keepWarm.fork.testkit.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -734,6 +735,28 @@ it.effect(
       assert.deepEqual((yield* threadState(activeGrandchildId)).runs, ["interrupted"]);
       assert.deepEqual((yield* threadState(followupChildId)).runs, ["completed", "interrupted"]);
     }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a Stop walk and a queued-run cancel leave a subtree that moved meanwhile", () =>
+  Effect.gen(function* () {
+    const oldParentThreadId = ThreadId.make("thread:stop-moved-old-parent");
+    const newParentThreadId = ThreadId.make("thread:stop-moved-new-parent");
+    yield* createWatchingThread(oldParentThreadId, 41);
+    yield* createWatchingThread(newParentThreadId, 42);
+    yield* send(oldParentThreadId, "old parent", "start_immediately");
+    yield* send(newParentThreadId, "new parent", "start_immediately");
+    const childThreadId = yield* delegate(oldParentThreadId, "moving child");
+    const grandchildThreadId = yield* delegate(childThreadId, "moving grandchild");
+    const greatGrandchildThreadId = yield* delegate(grandchildThreadId, "moving great-grandchild");
+    yield* send(childThreadId, "queued before the move", "queue_after_active");
+    yield* verifyMovedSubtreeKeepsRunning({
+      oldParentThreadId,
+      newParentThreadId,
+      childThreadId,
+      grandchildThreadId,
+      greatGrandchildThreadId,
+    });
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("a repeated Stop that changes nothing still stops the delegated tasks", () =>

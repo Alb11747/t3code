@@ -3782,6 +3782,7 @@ const make = Effect.gen(function* () {
               }),
               threadId: childThreadId,
               runId: run.id,
+              expectedAncestorThreadIds: [scope.thread.threadId],
             })
             .pipe(Effect.mapError(threadManagementFailure));
         }

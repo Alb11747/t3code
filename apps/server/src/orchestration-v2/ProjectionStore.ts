@@ -593,6 +593,13 @@ export interface ProjectionStoreV2Shape {
   ) => Effect.Effect<number, ProjectionStoreV2Error>;
   readonly getSubagentCount: (threadId: ThreadId) => Effect.Effect<number, ProjectionStoreV2Error>;
   readonly getRunCount: (threadId: ThreadId) => Effect.Effect<number, ProjectionStoreV2Error>;
+  /**
+   * Fork: threads whose lineage parent is one of these, archived ones included, deleted ones not.
+   * Reads every thread's lineage, so only rare whole-subtree work (reparentSubagent) uses it.
+   */
+  readonly listChildThreadIds: (
+    parentThreadIds: ReadonlyArray<ThreadId>,
+  ) => Effect.Effect<ReadonlyArray<ThreadId>, ProjectionStoreV2Error>;
   /** Child threads of the thread's app-owned tasks, in task order, without decoding the tasks. */
   readonly listAppOwnedChildThreadIds: (
     threadId: ThreadId,
@@ -6956,6 +6963,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         Effect.map((rows) => [...new Set(rows.map((row) => ThreadId.make(row.child_thread_id)))]),
         Effect.mapError(controlReadError(threadId)),
       );
+    const listChildThreadIds: ProjectionStoreV2Shape["listChildThreadIds"] = (parentThreadIds) =>
+      parentThreadIds.length === 0
+        ? Effect.succeed([])
+        : sql<{ readonly thread_id: string }>`SELECT thread_id
+            FROM orchestration_v2_projection_threads
+            WHERE deleted_at IS NULL
+              AND CASE WHEN json_valid(payload_json)
+                THEN json_extract(payload_json, '$.lineage.parentThreadId') IN ${sql.in(parentThreadIds)}
+                ELSE 0 END
+            ORDER BY thread_id`.pipe(
+            Effect.map((rows) => rows.map((row) => ThreadId.make(row.thread_id))),
+            Effect.mapError(controlReadError(parentThreadIds[0]!)),
+          );
     const hasPendingDelegatedCompletion: ProjectionStoreV2Shape["hasPendingDelegatedCompletion"] =
       Effect.fn("ProjectionStore.hasPendingDelegatedCompletion")((childThreadId) =>
         sql`SELECT 1 FROM orchestration_v2_projection_subagents AS task
@@ -10237,6 +10257,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getTranscriptByteFloor: readOnReader(getTranscriptByteFloor),
       getSubagentCount: readOnReader(getSubagentCount),
       getRunCount: readOnReader(getRunCount),
+      listChildThreadIds: readOnReader(listChildThreadIds),
       listAppOwnedChildThreadIds: readOnReader(listAppOwnedChildThreadIds),
       hasPendingDelegatedCompletion: readOnReader(hasPendingDelegatedCompletion),
       getNextTurnItemOrdinal: readOnReader(getNextTurnItemOrdinal),

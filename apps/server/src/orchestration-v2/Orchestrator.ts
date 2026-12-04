@@ -14120,6 +14120,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         omitSettledLeafNodes: true,
       },
     );
+    // Fork: a cancel decided before the thread moved leaves its new parent's queue alone.
+    if (!(yield* hasExpectedAncestors(projection.thread, command.expectedAncestorThreadIds))) {
+      return;
+    }
     const queuedRun = projection.runs.find((candidate) => candidate.id === command.runId);
     if (queuedRun === undefined || queuedRun.status !== "queued") {
       return yield* new OrchestratorDispatchError({
@@ -16362,11 +16366,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
     if (projection.thread.deletedAt !== null) return undefined;
-    // Fork: a parent's Stop walk read its tasks before taking this lock; a moved child is not its.
-    if (
-      command.expectedParentThreadId !== undefined &&
-      projection.thread.lineage.parentThreadId !== command.expectedParentThreadId
-    ) {
+    // Fork: a parent's Stop walk read its tasks before taking this lock; a moved subtree is not its.
+    if (!(yield* hasExpectedAncestors(projection.thread, command.expectedAncestorThreadIds))) {
       return undefined;
     }
     // Queued after the interrupt, since a thread's effects run in order.
@@ -16761,6 +16762,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : undefined;
     },
   );
+
+  /**
+   * Fork: whether a thread's ancestors, nearest first, are still those a command expected. Read
+   * under the thread's lock: reparentSubagent holds the locks of every thread below the one it
+   * moves, so no ancestor can move during this read.
+   */
+  const hasExpectedAncestors = Effect.fn("Orchestrator.hasExpectedAncestors")(function* (
+    thread: Pick<OrchestrationV2AppThread, "id" | "lineage">,
+    expected: ReadonlyArray<ThreadId> | undefined,
+  ) {
+    if (expected === undefined) return true;
+    let parentThreadId = thread.lineage.parentThreadId;
+    for (const [index, ancestor] of expected.entries()) {
+      if (parentThreadId !== ancestor) return false;
+      if (index === expected.length - 1) break;
+      const shell = yield* projectionStore
+        .getThreadShell(ancestor)
+        .pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: thread.id, cause }),
+          ),
+        );
+      parentThreadId = shell?.lineage.parentThreadId ?? null;
+    }
+    return true;
+  });
 
   const withAppOwnedParentLock = <A, E, R>(
     childThreadId: ThreadId,
@@ -18700,6 +18727,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.type === "thread.pull-request-watch.checks-reopen" ||
           command.type === "thread.interrupt.unresponsive" ||
           command.type === "thread.stop" ||
+          // Fork: a cancel for a thread that moved to another parent since leaves its queue.
+          (command.type === "queued-run.cancel" &&
+            command.expectedAncestorThreadIds !== undefined) ||
           command.type === "subagent.stop" ||
           // Closing a share again, or after it ended, is not an error.
           command.type === "thread.guest-share.close" ||

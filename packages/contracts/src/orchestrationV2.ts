@@ -3416,10 +3416,10 @@ export const OrchestrationV2Command = Schema.Union([
      */
     stopDelegatedTasks: Schema.optional(Schema.Boolean),
     /**
-     * Fork: set by a parent's Stop walk. The thread is left running when, under its lock, its
-     * parent is another thread, as after the subagent moved to a new parent.
+     * Fork: set by a parent's Stop walk, nearest ancestor first. The thread is left running when,
+     * under its lock, its ancestors differ, as after it or an ancestor moved to a new parent.
      */
-    expectedParentThreadId: Schema.optional(ThreadId),
+    expectedAncestorThreadIds: Schema.optional(Schema.Array(ThreadId)),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.create"),
@@ -3877,6 +3877,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     runId: RunId,
+    /** Fork: as on `thread.stop`; the run stays queued when the thread moved to another parent. */
+    expectedAncestorThreadIds: Schema.optional(Schema.Array(ThreadId)),
   }),
   Schema.Struct({
     type: Schema.Literal("queued-run.edit"),

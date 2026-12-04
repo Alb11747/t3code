@@ -1,5 +1,6 @@
 import {
   isOrchestrationV2WorkActive,
+  type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -105,6 +106,9 @@ export function deriveThreadRelationshipGraph(input: {
     for (const subagent of input.projection.subagents) {
       if (subagent.childThreadId === null) continue;
       const child = threadsById.get(subagent.childThreadId);
+      // Fork: a delegated child the shell shows under another parent has moved there
+      // (reparentSubagent); this thread's task list is a snapshot until it reloads.
+      if (subagentMovedAway(subagent, child, ownerThreadId)) continue;
       addEdge({
         sourceThreadId: ownerThreadId,
         targetThreadId: subagent.childThreadId,
@@ -128,6 +132,19 @@ export function deriveThreadRelationshipGraph(input: {
   }
 
   return { nodes, edges: [...edgesByKey.values()] };
+}
+
+/** Fork: an app-owned task's child that its shell shows under another parent than the task's. */
+export function subagentMovedAway(
+  subagent: Pick<OrchestrationV2Subagent, "origin">,
+  child: { readonly lineage: { readonly parentThreadId: ThreadId | null } } | undefined,
+  ownerThreadId: ThreadId,
+): boolean {
+  return (
+    subagent.origin === "app_owned" &&
+    child !== undefined &&
+    child.lineage.parentThreadId !== ownerThreadId
+  );
 }
 
 export function immediateThreadRelationships(
