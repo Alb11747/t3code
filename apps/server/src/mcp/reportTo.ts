@@ -91,9 +91,9 @@ export const resolveReportTo = Effect.fn("mcp.resolveReportTo")(function* (input
   }
   return {
     threadId: ownerId,
-    ...(input.reportOn === "turn" ? { on: "turn" as const } : {}),
+    ...(input.reportOn === undefined || input.reportOn === "settle" ? {} : { on: input.reportOn }),
   } satisfies ThreadReportTo;
 });
 
 export const reportOnChoiceOf = (reportTo: ThreadReportTo): OrchestratorMcpReportOnChoice =>
-  reportTo.on === "turn" ? "turn" : "settle";
+  reportTo.on ?? "settle";

@@ -141,6 +141,7 @@ const callerOwnsReportingThread = Effect.fn("mcp.callerOwnsReportingThread")(fun
     caller !== undefined &&
     limits.runtimeMode === "full-access" &&
     shell.reportTo?.environmentId === undefined &&
+    shell.reportTo?.on !== "never" &&
     shell.reportTo?.threadId === caller.id
   );
 });
@@ -464,20 +465,24 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             ? null
             : input.reportTo === undefined && input.reportOn === undefined
               ? undefined
-              : yield* resolveReportTo({
-                  reportTo:
-                    input.reportTo ??
-                    thread.reportTo?.threadId ??
-                    (yield* new OrchestratorMcpFailure({
-                      code: "invalid_request",
-                      message: "reportOn needs reportTo; this thread reports to no thread.",
-                    })),
-                  reportOn: input.reportOn ?? (thread.reportTo?.on === "turn" ? "turn" : undefined),
-                  callerThreadId: (yield* readCaller()).caller?.id,
-                  caller: yield* readCaller(),
-                  threadId: thread.id,
-                  threads,
-                });
+              : input.reportTo === undefined &&
+                  input.reportOn === "never" &&
+                  thread.reportTo != null
+                ? { ...thread.reportTo, on: "never" as const }
+                : yield* resolveReportTo({
+                    reportTo:
+                      input.reportTo ??
+                      thread.reportTo?.threadId ??
+                      (yield* new OrchestratorMcpFailure({
+                        code: "invalid_request",
+                        message: "reportOn needs reportTo; this thread reports to no thread.",
+                      })),
+                    reportOn: input.reportOn ?? thread.reportTo?.on,
+                    callerThreadId: (yield* readCaller()).caller?.id,
+                    caller: yield* readCaller(),
+                    threadId: thread.id,
+                    threads,
+                  });
         if (
           input.compactBeforeCacheExpires !== undefined ||
           input.compactAfterIdle !== undefined ||

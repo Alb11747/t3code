@@ -175,6 +175,21 @@ it.effect("tells the owner once when the thread settles, not while work is queue
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("keeps a lineage-only relationship without reporting live or on recovery", () =>
+  Effect.gen(function* () {
+    const notices = yield* ReportToNotices.ReportToNotices;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    yield* setup({ threadId: ownerId, on: "never" });
+    yield* send(childId, "lineage-only");
+    const [run] = yield* childRuns;
+    yield* notices.handle(yield* endRun(run!, "completed"));
+    yield* notices.recover();
+    expect(yield* ownerNotices).toEqual([]);
+    const [reporter] = yield* projections.getReportingThreads(ownerId);
+    expect(reporter?.reportTo).toMatchObject({ threadId: ownerId, on: "never" });
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect.each(["live", "recovery"] as const)(
   "reports the last completed turn after a queued follow-up is cancelled (%s)",
   (path) =>

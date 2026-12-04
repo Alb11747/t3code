@@ -30,11 +30,13 @@ export interface ReportFolderGrouping<T> {
 const threadKeyOf = (thread: ReportFolderThread) =>
   scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
 
-/** The listed owner's key, or null when there is none or it lives on another environment. */
+/** The scoped key matches an owner only when its environment is represented in the list. */
 function reportOwnerKey(thread: ReportFolderThread): string | null {
   const reportTo = thread.reportTo;
-  if (reportTo == null || reportTo.environmentId !== undefined) return null;
-  return scopedThreadKey(scopeThreadRef(thread.environmentId, reportTo.threadId));
+  if (reportTo == null) return null;
+  return scopedThreadKey(
+    scopeThreadRef(reportTo.environmentId ?? thread.environmentId, reportTo.threadId),
+  );
 }
 
 const EMPTY_GROUPING: ReportFolderGrouping<never> = {

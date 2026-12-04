@@ -81,13 +81,18 @@ describe("groupThreadsByReportTo", () => {
     expect(hidden.nestedKeys.size).toBe(0);
   });
 
-  it("does not group an owner on another environment", () => {
-    const remote: TestThread = {
-      environmentId,
-      id: ThreadId.make("child"),
-      reportTo: { threadId: ThreadId.make("owner"), environmentId: EnvironmentId.make("other") },
-    };
-    expect(group([thread("owner"), remote]).folderByOwnerKey.size).toBe(0);
+  it("nests a lineage-only worker under the matching environment's owner", () => {
+    const other = EnvironmentId.make("other");
+    const child = thread("child", undefined, {
+      reportTo: { threadId: ThreadId.make("owner"), environmentId: other, on: "never" },
+    });
+    const localOwner = thread("owner");
+    const peerOwner = thread("owner", undefined, { environmentId: other });
+    expect(group([localOwner, child]).nestedKeys.size).toBe(0);
+    const grouping = group([localOwner, peerOwner, child]);
+    expect(grouping.folderByOwnerKey.has(key("owner"))).toBe(false);
+    expect(childIds(grouping.folderByOwnerKey.get(`${other}:owner`))).toEqual(["child"]);
+    expect(grouping.nestedKeys.has(key("child"))).toBe(true);
   });
 
   it("flattens chains into the top owner's folder", () => {

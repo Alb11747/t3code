@@ -88,6 +88,7 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
           const source = message.notification?.source;
           if (source?.kind !== "reporting_thread") return true;
           const sender = yield* store.getThreadShell(source.childThreadId);
+          if (sender?.reportTo?.on === "never") return false;
           if (sender !== null && recipient !== null && canDeliverReportTo(sender, recipient))
             return true;
           yield* recordReportToDeliveryFailure(store, sink, {

@@ -388,7 +388,12 @@ function scheduledTaskSummary(task: ScheduledTask, mayRun: boolean): Orchestrato
     ...(task.blockedByPolicy === undefined ? {} : { blockedByPolicy: task.blockedByPolicy }),
     ...(task.followLatestModel ? { followLatestModel: true } : {}),
     ...(task.planUsageOnly ? { planUsageOnly: true } : {}),
-    ...(task.reportTo === undefined ? {} : { reportTo: task.reportTo.threadId }),
+    ...(task.reportTo === undefined
+      ? {}
+      : {
+          reportTo: task.reportTo.threadId,
+          ...(task.reportTo.on === undefined ? {} : { reportOn: task.reportTo.on }),
+        }),
     delivery: task.delivery ?? "queue",
     modelSelection: task.modelSelection,
     ...(task.script === undefined
@@ -1754,7 +1759,8 @@ const make = Effect.gen(function* () {
     shell: OrchestrationV2ThreadShell,
   ): Effect.Effect<{ readonly reportToInactive?: string }> => {
     const reportTo = shell.reportTo;
-    if (!reportTo || reportTo.environmentId !== undefined) return Effect.succeed({});
+    if (!reportTo || reportTo.on === "never" || reportTo.environmentId !== undefined)
+      return Effect.succeed({});
     return threadManagement.getThreadShell(reportTo.threadId).pipe(
       Effect.map((owner) =>
         owner == null || owner.deletedAt !== null
@@ -3806,8 +3812,7 @@ const make = Effect.gen(function* () {
                 : {
                     reportTo: yield* resolveReportTo({
                       reportTo: input.reportTo ?? existing.reportTo!.threadId,
-                      reportOn:
-                        input.reportOn ?? (existing.reportTo?.on === "turn" ? "turn" : undefined),
+                      reportOn: input.reportOn ?? existing.reportTo?.on,
                       callerThreadId: parent?.thread.id,
                       caller: { scope, caller: parent?.thread, limits },
                       threadId: undefined,
