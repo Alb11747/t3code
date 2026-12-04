@@ -49,7 +49,10 @@ const resolve = (
     readonly inspect: (
       environmentId: EnvironmentId,
       threadId: ThreadId,
-    ) => Effect.Effect<{ readonly reportTo?: ThreadReportTo }, OrchestratorMcpFailure>;
+    ) => Effect.Effect<
+      { readonly threadId?: ThreadId; readonly reportTo?: ThreadReportTo },
+      OrchestratorMcpFailure
+    >;
   },
 ) =>
   resolveReportTo({
@@ -186,6 +189,31 @@ it.effect("resolves a linked owner and follows its chain back to the reporter", 
           ),
       }),
     ).toEqual({ error: "The reportTo owner is archived." });
+  }),
+);
+
+it.effect("stores the linked owner's canonical ID", () =>
+  Effect.gen(function* () {
+    const peer = EnvironmentId.make("peer");
+    const owner = id("thread:long-form-owner");
+    const shortOwner = id("long-form");
+    const result = yield* resolve(
+      shortOwner,
+      "worker",
+      threadsWith({}),
+      "never",
+      undefined,
+      false,
+      {
+        environmentId: peer,
+        inspect: (environmentId, threadId) => {
+          expect(environmentId).toBe(peer);
+          expect(threadId).toBe(shortOwner);
+          return Effect.succeed({ threadId: owner });
+        },
+      },
+    );
+    expect(result).toEqual({ ok: { threadId: owner, environmentId: peer, on: "never" } });
   }),
 );
 
