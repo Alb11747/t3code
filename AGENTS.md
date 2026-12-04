@@ -1,6 +1,11 @@
 > **Fork:** this checkout is a personal fork that carries patches on top of upstream.
 > Before changing anything, read `fork/README.md` (how to add, sync and release
 > changes) and `fork/CHANGES.md` (what the fork changes and why).
+>
+> **Before posting anything upstream** (issue, PR, comment), read `fork/README.md`
+> "User-requested issues and pull requests". Never comment on a closed upstream
+> issue or PR (open a new one that links it); every issue needs a repro script
+> you ran and saw fail; check `takeover:*` labels before any push or comment.
 
 # T3 Code
 
