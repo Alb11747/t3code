@@ -78,6 +78,7 @@ import {
 } from "../../state/entities";
 import { useEnvironment, useEnvironmentProviders } from "../../state/environments";
 import { descendantRunStatus, useNestedSubagentTree } from "../../state/nestedSubagents.fork";
+import { sortLineageSectionRows } from "./lineageRowOrder.fork";
 import { serverEnvironment } from "../../state/server";
 import {
   applyProviderInstanceSettings,
@@ -829,6 +830,16 @@ export function ThreadRelationshipsPanel(props: {
         ? "remoteActive"
         : "remotePrevious",
   );
+  const sortRows = <Row extends LineageRow>(
+    rows: ReadonlyArray<Row>,
+    options?: { readonly pinAncestry?: boolean },
+  ) =>
+    sortLineageSectionRows({
+      rows,
+      graph,
+      subagentsByThreadId,
+      ...(options?.pinAncestry ? { currentThreadId: props.threadId, mergeTargetThreadId } : {}),
+    });
   const groups: ReadonlyArray<{
     id: string;
     label: string | null;
@@ -836,19 +847,19 @@ export function ThreadRelationshipsPanel(props: {
     expanded: boolean;
     showActivityCounts?: boolean;
   }> = [
-    { id: "related", label: null, rows: related, expanded: true },
-    { id: "active", label: null, rows: [...active, ...remoteActive], expanded: true },
+    { id: "related", label: null, rows: sortRows(related, { pinAncestry: true }), expanded: true },
+    { id: "active", label: null, rows: sortRows([...active, ...remoteActive]), expanded: true },
     {
       id: "previous",
       label: gt`Previous agents`,
-      rows: [...previous, ...remotePrevious],
+      rows: sortRows([...previous, ...remotePrevious]),
       expanded: previousExpanded,
     },
-    { id: "reports-to", label: gt`Reports to`, rows: reportsTo, expanded: true },
+    { id: "reports-to", label: gt`Reports to`, rows: sortRows(reportsTo), expanded: true },
     {
       id: "reporting",
       label: gt`Reporting threads`,
-      rows: reporting,
+      rows: sortRows(reporting),
       expanded: true,
       showActivityCounts: true,
     },
@@ -1400,7 +1411,7 @@ export function ThreadRelationshipsPanel(props: {
           <ThreadLineageGroup
             key={`${scopedThreadKey(ref)}:side-chats`}
             label={null}
-            rows={sideChats}
+            rows={sortRows(sideChats)}
             expanded
           >
             {(visibleRows) => visibleRows.map(renderRelationshipRow)}

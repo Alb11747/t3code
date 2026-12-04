@@ -1135,3 +1135,75 @@ it("orders subagents before Reports to and Reporting threads in Lineage", async 
     expect(current.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
   }
 });
+
+it("sorts running rows to the top then newest-first inside a Lineage section", async () => {
+  setup();
+  const projection = makeThreadProjectionFixture();
+  state.projection = projection;
+  state.relatedShells = [
+    {
+      ...makeThreadFixture({
+        id: ThreadId.make("idle-newer"),
+        title: "Idle newer",
+      }).source,
+      status: "completed" as const,
+      activityRunStatus: null,
+      latestRunCompletedAt: DateTime.makeUnsafe("2026-12-04T10:30:00.000Z"),
+      reportTo: { threadId: projection.thread.id },
+    },
+    {
+      ...makeThreadFixture({
+        id: ThreadId.make("running-older"),
+        title: "Running older",
+      }).source,
+      status: "running" as const,
+      activityRunStatus: "running" as const,
+      activityRunStartedAt: DateTime.makeUnsafe("2026-12-04T10:10:00.000Z"),
+      reportTo: { threadId: projection.thread.id },
+    },
+    {
+      ...makeThreadFixture({
+        id: ThreadId.make("idle-older"),
+        title: "Idle older",
+      }).source,
+      status: "completed" as const,
+      activityRunStatus: null,
+      latestRunCompletedAt: DateTime.makeUnsafe("2026-12-04T10:05:00.000Z"),
+      reportTo: { threadId: projection.thread.id },
+    },
+    {
+      ...makeThreadFixture({
+        id: ThreadId.make("running-newer"),
+        title: "Running newer",
+      }).source,
+      status: "running" as const,
+      activityRunStatus: "running" as const,
+      activityRunStartedAt: DateTime.makeUnsafe("2026-12-04T10:20:00.000Z"),
+      reportTo: { threadId: projection.thread.id },
+    },
+  ];
+
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={projection.thread.id}
+      showLineage
+      showSideChats={false}
+    />,
+  );
+
+  const ordered = [
+    screen.getByRole("button", { name: /^Running newer/ }),
+    screen.getByRole("button", { name: /^Running older/ }),
+    screen.getByRole("button", { name: /^Idle newer/ }),
+    screen.getByRole("button", { name: /^Idle older/ }),
+  ];
+  for (const locator of ordered) {
+    await expect.element(locator).toBeVisible();
+  }
+  for (let index = 0; index < ordered.length - 1; index += 1) {
+    const current = ordered[index]!.element();
+    const next = ordered[index + 1]!.element();
+    expect(current.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+  }
+});

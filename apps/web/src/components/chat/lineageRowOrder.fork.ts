@@ -1,0 +1,116 @@
+import {
+  isParentThreadRelationship,
+  type ThreadRelationshipGraph,
+  type ThreadRelationshipWalkRow,
+} from "@t3tools/client-runtime/state/thread-relationships";
+import type { OrchestrationV2Subagent, ThreadId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+
+export interface LineageSortableRemoteRow {
+  readonly remote: Pick<
+    OrchestrationV2Subagent,
+    "status" | "startedAt" | "completedAt" | "updatedAt"
+  >;
+}
+
+export type LineageSortableRow = ThreadRelationshipWalkRow | LineageSortableRemoteRow;
+
+export interface LineageSubagentTiming {
+  readonly startedAt?: DateTime.Utc | string | null | undefined;
+  readonly completedAt?: DateTime.Utc | string | null | undefined;
+  readonly updatedAt?: DateTime.Utc | string | null | undefined;
+}
+
+function toEpochMillis(value: DateTime.Utc | string | null | undefined): number | null {
+  if (value == null) return null;
+  if (typeof value === "string") {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  if (DateTime.isDateTime(value)) {
+    const millis = DateTime.toEpochMillis(value);
+    return Number.isFinite(millis) ? millis : null;
+  }
+  return null;
+}
+
+function statusRank(status: string | null | undefined): number {
+  if (status === "running") return 0;
+  if (status === "stalled" || status === "waiting" || status === "pending") return 1;
+  return 2;
+}
+
+function rowTimestampMillis(
+  row: LineageSortableRow,
+  graph: ThreadRelationshipGraph,
+  subagentsByThreadId: ReadonlyMap<ThreadId, LineageSubagentTiming>,
+): number | null {
+  if ("remote" in row) {
+    const { remote } = row;
+    return remote.status === "running"
+      ? (toEpochMillis(remote.startedAt) ?? toEpochMillis(remote.updatedAt))
+      : (toEpochMillis(remote.completedAt) ??
+          toEpochMillis(remote.startedAt) ??
+          toEpochMillis(remote.updatedAt));
+  }
+  const thread = graph.nodes.get(row.threadId)?.thread;
+  const subagent = subagentsByThreadId.get(row.threadId);
+  if (row.edge.status === "running") {
+    return (
+      toEpochMillis(thread?.activityRunStartedAt) ??
+      toEpochMillis(thread?.latestRunStartedAt) ??
+      toEpochMillis(subagent?.startedAt) ??
+      toEpochMillis(thread?.updatedAt) ??
+      toEpochMillis(thread?.createdAt) ??
+      toEpochMillis(subagent?.updatedAt)
+    );
+  }
+  return (
+    toEpochMillis(thread?.latestRunCompletedAt) ??
+    toEpochMillis(thread?.latestRunStartedAt) ??
+    toEpochMillis(subagent?.completedAt) ??
+    toEpochMillis(subagent?.startedAt) ??
+    toEpochMillis(thread?.updatedAt) ??
+    toEpochMillis(thread?.createdAt) ??
+    toEpochMillis(subagent?.updatedAt)
+  );
+}
+
+/**
+ * Fork: inside each Lineage section, keep pinned parent/merge rows first,
+ * then float running rows (followed by other active rows) above finished rows,
+ * sorted newest-first by activity time within each tier.
+ */
+export function sortLineageSectionRows<Row extends LineageSortableRow>(input: {
+  readonly rows: ReadonlyArray<Row>;
+  readonly graph: ThreadRelationshipGraph;
+  readonly subagentsByThreadId: ReadonlyMap<ThreadId, LineageSubagentTiming>;
+  readonly currentThreadId?: ThreadId;
+  readonly mergeTargetThreadId?: ThreadId | null;
+}): ReadonlyArray<Row> {
+  const pinRank = (row: Row): number => {
+    if ("remote" in row || input.currentThreadId === undefined) return 2;
+    if (isParentThreadRelationship(row.edge, input.currentThreadId)) return 0;
+    if (row.edge.kind !== "report" && row.threadId === input.mergeTargetThreadId) return 1;
+    return 2;
+  };
+
+  return [...input.rows].sort((left, right) => {
+    const pinDelta = pinRank(left) - pinRank(right);
+    if (pinDelta !== 0) return pinDelta;
+
+    const leftStatus = "remote" in left ? left.remote.status : left.edge.status;
+    const rightStatus = "remote" in right ? right.remote.status : right.edge.status;
+    const statusDelta = statusRank(leftStatus) - statusRank(rightStatus);
+    if (statusDelta !== 0) return statusDelta;
+
+    const leftTime = rowTimestampMillis(left, input.graph, input.subagentsByThreadId);
+    const rightTime = rowTimestampMillis(right, input.graph, input.subagentsByThreadId);
+    if (leftTime !== rightTime) {
+      if (leftTime === null) return 1;
+      if (rightTime === null) return -1;
+      return rightTime - leftTime;
+    }
+    return 0;
+  });
+}
