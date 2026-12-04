@@ -8,6 +8,8 @@ import {
   type OrchestrationV2Run,
   type OrchestrationV2RuntimeRequest,
   type ThreadId,
+  type ThreadReportTo,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -21,10 +23,12 @@ import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,
   subagentResultForRun,
 } from "@t3tools/provider-core/server/subagentProjection";
+import { RemoteReportToDelivery } from "../peer/RemoteReportToDelivery.ts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 import { forkParked } from "../serverActivation.ts";
 import { canDeliverReportTo } from "./DispatchModeLimit.ts";
+import { peerReportEffectPrefix } from "./EffectOutbox.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import {
@@ -104,25 +108,23 @@ const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const sink = yield* EventSinkV2;
+  const remote = yield* RemoteReportToDelivery;
 
   const reportingThread = Effect.fnUntraced(function* (threadId: ThreadId) {
     const thread = yield* projections.findThread(threadId);
     const reportTo = thread?.reportTo;
-    if (
-      thread == null ||
-      reportTo == null ||
-      reportTo.environmentId !== undefined ||
-      reportTo.on === "never" ||
-      thread.deletedAt !== null
-    )
+    if (thread == null || reportTo == null || reportTo.on === "never" || thread.deletedAt !== null)
       return undefined;
     return { thread, reportTo };
   });
 
   const send = Effect.fnUntraced(function* (input: {
     readonly thread: OrchestrationV2AppThread;
-    readonly ownerThreadId: ThreadId;
+    readonly owner: ThreadReportTo;
     readonly key: string;
+    readonly active?:
+      | { readonly requestId: OrchestrationV2RuntimeRequest["id"] }
+      | { readonly holdId: TurnItemId };
     readonly text: string;
     readonly outcome: OrchestrationV2Notification["outcome"];
     readonly summary: string;
@@ -133,17 +135,30 @@ const make = Effect.gen(function* () {
       itemId: reportToDeliveryFailureItemId(ids.messageId),
     });
     if (failureItem != null) return;
+    const { owner: destination, thread, text, outcome, summary, active } = input;
+    if (destination.environmentId !== undefined) {
+      yield* remote.enqueue(
+        thread,
+        { ...destination, environmentId: destination.environmentId },
+        {
+          send: { messageId: ids.messageId, text, outcome, summary },
+          ...(active === undefined ? {} : { active }),
+        },
+      );
+      return;
+    }
+    const ownerThreadId = destination.threadId;
     const failed = (reason: string) =>
       recordReportToDeliveryFailure(projections, sink, {
         reporterId: input.thread.id,
-        ownerId: input.ownerThreadId,
+        ownerId: ownerThreadId,
         messageId: ids.messageId,
         reason,
       });
-    const owner = yield* projections.findThread(input.ownerThreadId);
+    const owner = yield* projections.findThread(ownerThreadId);
     if (owner != null) {
       // A report already received or queued by the owner is not a new attempt.
-      const { messages } = yield* projections.getThreadRecords(input.ownerThreadId, ["messages"], {
+      const { messages } = yield* projections.getThreadRecords(ownerThreadId, ["messages"], {
         messageIds: [ids.messageId],
       });
       if (messages.length > 0) return;
@@ -164,7 +179,7 @@ const make = Effect.gen(function* () {
       .dispatch({
         type: "message.dispatch",
         ...ids,
-        threadId: input.ownerThreadId,
+        threadId: ownerThreadId,
         text: input.text,
         notification: {
           source: { kind: "reporting_thread", childThreadId: input.thread.id },
@@ -206,6 +221,10 @@ const make = Effect.gen(function* () {
       DateTime.toEpochMillis(run.completedAt) < Date.parse(reportTo.boundAt)
     )
       return;
+    const reporterAddress =
+      reportTo.environmentId === undefined
+        ? `threadId ${thread.id}`
+        : `threadId ${thread.id} and the environmentId from the sender link`;
     const failed = run.status === "failed";
     if (!failed) {
       const { runs } = yield* projections.getThreadRecords(thread.id, ["runs"], {
@@ -231,10 +250,10 @@ const make = Effect.gen(function* () {
           ? "It sent no final message."
           : Buffer.byteLength(result) <= RESULT_INLINE_BYTES
             ? `Its final message:\n${result}`
-            : `Its final message is long; read it with t3_thread_read, threadId ${thread.id}.`;
+            : `Its final message is long; read it with t3_thread_read, ${reporterAddress}.`;
       yield* send({
         thread,
-        ownerThreadId: reportTo.threadId,
+        owner: reportTo,
         key: `${run.id}:finished`,
         text: `[T3 Code: ${threadName(thread)}, which reports to you, ${state}.${heldNote}]\n\n${body}`,
         outcome: run.status === "interrupted" ? "cancelled" : "completed",
@@ -245,13 +264,13 @@ const make = Effect.gen(function* () {
     const error = yield* resultText(thread.id, run);
     yield* send({
       thread,
-      ownerThreadId: reportTo.threadId,
+      owner: reportTo,
       key: `${run.id}:failed`,
       text: `[T3 Code: ${threadName(thread)}, which reports to you, failed its turn.]\n\n${
         error === null || error === undefined || error.trim() === ""
           ? "No error detail was recorded."
           : error.slice(0, RESULT_INLINE_BYTES)
-      }\n\nRead it with t3_thread_read, threadId ${thread.id}. Retry with t3_thread_send, or tell the user if it needs a person.`,
+      }\n\nRead it with t3_thread_read, ${reporterAddress}. Retry with t3_thread_send, or tell the user if it needs a person.`,
       outcome: "failed",
       summary: `${threadName(thread)} failed`,
     });
@@ -278,18 +297,22 @@ const make = Effect.gen(function* () {
     const { thread, reportTo } = context;
     const key = `request:${request.id}`;
     if (request.status !== "pending") {
-      yield* cancelQueued(reportTo.threadId, thread.id, key);
+      yield* cancelQueued(reportTo, thread.id, key);
       return;
     }
-    const how = ANSWERABLE_KINDS.has(request.kind)
-      ? `Read it with t3_pending_request action read, threadId ${thread.id}, requestId ${request.id}, and answer it with action respond when the answer follows from your instructions or the work; otherwise leave it for the user.`
-      : USER_ONLY_KINDS.has(request.kind)
-        ? "Only the user can complete it; tell the user if it blocks work."
-        : `It asks for approval (${request.kind}). Read it with t3_pending_request action read, threadId ${thread.id}, requestId ${request.id}; decide it with action respond and \`decision\` when your instructions cover it, otherwise leave it for the user.`;
+    const how =
+      reportTo.environmentId !== undefined
+        ? "Tell the user if it needs their input. The sender link opens the reporting thread."
+        : ANSWERABLE_KINDS.has(request.kind)
+          ? `Read it with t3_pending_request action read, threadId ${thread.id}, requestId ${request.id}, and answer it with action respond when the answer follows from your instructions or the work; otherwise leave it for the user.`
+          : USER_ONLY_KINDS.has(request.kind)
+            ? "Only the user can complete it; tell the user if it blocks work."
+            : `It asks for approval (${request.kind}). Read it with t3_pending_request action read, threadId ${thread.id}, requestId ${request.id}; decide it with action respond and \`decision\` when your instructions cover it, otherwise leave it for the user.`;
     yield* send({
       thread,
-      ownerThreadId: reportTo.threadId,
+      owner: reportTo,
       key,
+      active: { requestId: request.id },
       text: `[T3 Code: ${threadName(thread)}, which reports to you, is waiting for a person.]\n\n${how} Once answered, it leaves the user's attention.`,
       outcome: "updated",
       summary: `${threadName(thread)} needs input`,
@@ -307,8 +330,9 @@ const make = Effect.gen(function* () {
     const { thread, reportTo } = context;
     yield* send({
       thread,
-      ownerThreadId: reportTo.threadId,
+      owner: reportTo,
       key: `hold:${itemId}`,
+      active: { holdId: TurnItemId.make(itemId) },
       text: `[T3 Code: ${threadName(thread)}, which reports to you, is held.]\n\n${describeKeepWarmHold(hold)} It continues on its own when the hold ends; you need not act unless the work cannot wait (then move it to another account with t3_thread_configure).`,
       outcome: "updated",
       summary: `${threadName(thread)} is held`,
@@ -316,11 +340,22 @@ const make = Effect.gen(function* () {
   });
 
   const cancelQueued = Effect.fnUntraced(function* (
-    ownerThreadId: ThreadId,
+    owner: ThreadReportTo,
     childThreadId: ThreadId,
     key: string,
   ) {
     const { messageId } = reportToNoticeIds(childThreadId, key);
+    if (owner.environmentId !== undefined) {
+      yield* remote.enqueue(
+        { id: childThreadId },
+        { ...owner, environmentId: owner.environmentId },
+        {
+          cancel: messageId,
+        },
+      );
+      return;
+    }
+    const ownerThreadId = owner.threadId;
     const { runs } = yield* projections.getThreadRecords(ownerThreadId, ["runs"], {
       runStatuses: ["queued"],
     });
@@ -354,7 +389,7 @@ const make = Effect.gen(function* () {
           // A hold that ended before the owner read its notice no longer needs it.
           const context = yield* reportingThread(event.threadId);
           if (context !== undefined)
-            yield* cancelQueued(context.reportTo.threadId, event.threadId, `hold:${item.id}`);
+            yield* cancelQueued(context.reportTo, event.threadId, `hold:${item.id}`);
           return;
         }
         default:
@@ -394,7 +429,9 @@ const make = Effect.gen(function* () {
               for (;;) {
                 const runs = yield* projections.getPendingReportToRuns({
                   reporterId: thread.id,
-                  ownerId: reportTo.threadId,
+                  ...(reportTo.environmentId === undefined
+                    ? { ownerId: reportTo.threadId }
+                    : { peerEffectPrefix: peerReportEffectPrefix(reportTo, "send") }),
                   boundAt: reportTo.boundAt,
                   messagePrefix: `${REPORT_TO_NOTICE_MESSAGE_PREFIX}${encodeURIComponent(thread.id)}:`,
                   issuePrefix: REPORT_TO_DELIVERY_FAILURE_ITEM_PREFIX,
@@ -452,6 +489,7 @@ const make = Effect.gen(function* () {
           ),
         ),
       );
+      yield* remote.start();
       yield* forkParked(recover());
     },
   );

@@ -1,6 +1,8 @@
 import {
   CheckpointId,
   CheckpointScopeId,
+  EnvironmentId,
+  IsoDateTime,
   CommandId,
   MessageId,
   ModelSelection,
@@ -17,6 +19,8 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
+  type ThreadReportTo,
+  TurnItemId,
 } from "@t3tools/contracts";
 import { REPORT_TO_NOTICE_MESSAGE_PREFIX } from "./ReportToDeliveryFailure.ts";
 import * as Context from "effect/Context";
@@ -33,9 +37,31 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { ReportToNotice } from "../peer/reportToNotice.ts";
 import { forkParked } from "../serverActivation.ts";
 
+export const peerReportEffectPrefix = (owner: ThreadReportTo, action: "send" | "cancel") =>
+  `peer-report-to:${encodeURIComponent(owner.environmentId ?? "")}:${encodeURIComponent(owner.threadId)}:${owner.boundAt ?? ""}:${action}:`;
+
 export const OrchestrationEffectRequestV2 = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("peer-report-to.deliver"),
+    environmentId: EnvironmentId,
+    ownerId: ThreadId,
+    boundAt: Schema.optional(IsoDateTime),
+    notice: Schema.Union([
+      Schema.Struct({
+        send: ReportToNotice,
+        active: Schema.optional(
+          Schema.Union([
+            Schema.Struct({ requestId: RuntimeRequestId }),
+            Schema.Struct({ holdId: TurnItemId }),
+          ]),
+        ),
+      }),
+      Schema.Struct({ cancel: MessageId }),
+    ]),
+  }),
   Schema.Struct({
     type: Schema.Literal("provider-runtime.continue"),
     sourceRunId: RunId,
@@ -168,6 +194,7 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
 export type OrchestrationEffectRequestV2 = typeof OrchestrationEffectRequestV2.Type;
 
 export const REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS = [
+  "peer-report-to.deliver",
   "provider-turn.admit",
   "provider-runtime.continue",
   "provider-session.detach",
@@ -327,9 +354,11 @@ export interface EffectOutboxV2Shape {
     readonly workerId: string;
     readonly excludeRestartContinuations?: boolean;
     readonly maxRunningTitleGenerations?: number;
+    readonly peerReportOnly?: boolean;
   }) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
   readonly nextClaimableAt: (input?: {
     readonly maxRunningTitleGenerations?: number;
+    readonly peerReportOnly?: boolean;
   }) => Effect.Effect<Option.Option<DateTime.Utc>, EffectOutboxError>;
   readonly succeed: (input: {
     readonly effectId: string;
@@ -421,6 +450,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       availableBefore?: string,
       excludeRestartContinuations = false,
       maxRunningTitleGenerations?: number,
+      peerReportOnly = false,
     ) =>
       sql`
         ${
@@ -429,10 +459,13 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             : sql`candidate.available_at <= ${availableBefore}`
         }
         AND candidate.status = 'pending'
+        -- A slow peer must not block provider effects on the reporting thread.
+        AND ${peerReportOnly ? sql`candidate.effect_type = 'peer-report-to.deliver'` : sql`candidate.effect_type <> 'peer-report-to.deliver'`}
         AND NOT EXISTS (
           SELECT 1
           FROM orchestration_v2_effect_outbox AS active
           WHERE active.thread_id = candidate.thread_id
+            AND ${peerReportOnly ? sql`active.effect_type = 'peer-report-to.deliver'` : sql`active.effect_type <> 'peer-report-to.deliver'`}
             AND (
               active.status = 'running'
               OR (
@@ -733,7 +766,12 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       ),
       // The worker polls for the next effect even when there is no work to claim.
       claimNext: Effect.fnUntraced(
-        function* ({ workerId, excludeRestartContinuations = false, maxRunningTitleGenerations }) {
+        function* ({
+          workerId,
+          excludeRestartContinuations = false,
+          maxRunningTitleGenerations,
+          peerReportOnly,
+        }) {
           const now = yield* DateTime.now;
           const nowIso = DateTime.formatIso(now);
           // Idle claims return empty; tracing their full SQL on every poll overwhelms useful traces.
@@ -752,6 +790,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                 nowIso,
                 excludeRestartContinuations,
                 maxRunningTitleGenerations,
+                peerReportOnly,
               )}
                 AND ${excludeRestartContinuations ? sql`candidate.effect_type != 'provider-runtime.continue'` : sql`1 = 1`}
               ORDER BY candidate.available_at ASC, candidate.created_at ASC, candidate.effect_id ASC
@@ -788,11 +827,12 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       nextClaimableAt: Effect.fnUntraced(
         function* ({
           maxRunningTitleGenerations,
-        }: { readonly maxRunningTitleGenerations?: number } = {}) {
+          peerReportOnly,
+        }: Parameters<EffectOutboxV2Shape["nextClaimableAt"]>[0] = {}) {
           const rows = yield* sql<{ readonly available_at: string | null }>`
             SELECT MIN(candidate.available_at) AS available_at
             FROM orchestration_v2_effect_outbox AS candidate
-            WHERE ${claimableCandidatePredicate(undefined, false, maxRunningTitleGenerations)}
+            WHERE ${claimableCandidatePredicate(undefined, false, maxRunningTitleGenerations, peerReportOnly)}
           `.pipe(NodeSqliteClient.readOnly, Effect.withTracerEnabled(false));
           const availableAt = rows[0]?.available_at;
           if (availableAt === undefined || availableAt === null) return Option.none();
@@ -818,6 +858,11 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             UPDATE orchestration_v2_effect_outbox
             SET
               status = 'succeeded',
+              payload_json = CASE
+                WHEN effect_type = 'peer-report-to.deliver' AND json_type(payload_json, '$.notice.send.text') = 'text'
+                THEN json_set(payload_json, '$.notice.send.text', '')
+                ELSE payload_json
+              END,
               lease_owner = NULL,
               completed_at = ${now},
               updated_at = ${now},
@@ -913,7 +958,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         const cutoff = DateTime.formatIso(
           DateTime.subtractDuration(yield* DateTime.now, SETTLED_EFFECT_RETENTION),
         );
-        // Live continuations retain their preceding intent's cumulative crash budget.
+        // Keep live continuation crash budgets and peer-report receipts for the current binding.
         // Separate batch statements release the write lock between batches.
         const deleteBatch = sql<{ readonly effect_id: string }>`
           DELETE FROM orchestration_v2_effect_outbox
@@ -930,6 +975,22 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                     AND recovery_run.status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
                     AND json_extract(recovery_run.payload_json, '$.restartContinuationOfRunId') =
                       json_extract(orchestration_v2_effect_outbox.payload_json, '$.sourceRunId')
+                )
+              )
+              AND NOT (
+                effect_type = 'peer-report-to.deliver'
+                AND status = 'succeeded'
+                AND json_type(payload_json, '$.notice.send') = 'object'
+                AND EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_threads AS reporter
+                  WHERE reporter.thread_id = orchestration_v2_effect_outbox.thread_id
+                    AND reporter.deleted_at IS NULL
+                    AND json_extract(reporter.payload_json, '$.reportTo.threadId') =
+                      json_extract(orchestration_v2_effect_outbox.payload_json, '$.ownerId')
+                    AND json_extract(reporter.payload_json, '$.reportTo.environmentId') =
+                      json_extract(orchestration_v2_effect_outbox.payload_json, '$.environmentId')
+                    AND json_extract(reporter.payload_json, '$.reportTo.boundAt') IS
+                      json_extract(orchestration_v2_effect_outbox.payload_json, '$.boundAt')
                 )
               )
             LIMIT ${PRUNE_BATCH_SIZE}

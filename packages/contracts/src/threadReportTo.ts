@@ -2,7 +2,11 @@ import * as Schema from "effect/Schema";
 
 import { EnvironmentId, IsoDateTime, ThreadId } from "./baseSchemas.ts";
 
-/** Fork: a reporting relationship without task lineage. `on: "never"` keeps only the relationship. */
+/**
+ * Fork: the thread a long-lived thread reports to, as a delegated child reports to its parent,
+ * without lineage. `environmentId` names a linked owner and is absent for local owners.
+ * `on: "turn"` reports every finished turn. `on: "never"` keeps the relationship for lineage with no notices.
+ */
 export const ThreadReportTo = Schema.Struct({
   threadId: ThreadId,
   environmentId: Schema.optional(EnvironmentId),

@@ -1,6 +1,7 @@
 // Fork: resolving and showing a thread's `reportTo` owner for MCP tools.
 import {
   OrchestratorMcpFailure,
+  type EnvironmentId,
   type OrchestrationV2ThreadShell,
   type OrchestratorMcpReportOnChoice,
   type ThreadId,
@@ -9,6 +10,7 @@ import {
 import * as Effect from "effect/Effect";
 
 import { isReportToRecipient } from "../orchestration-v2/DispatchModeLimit.ts";
+import { readThreadAddressLink } from "./mcpAddresses.ts";
 import { assertSameLink } from "./linkOrigin.ts";
 import { assertTargetWithinLimits, type Caller } from "./threadAccess.ts";
 
@@ -44,36 +46,74 @@ const invalid = (message: string) =>
 
 /**
  * The stored reportTo for an agent's `reportTo` and `reportOn`. "caller" names the calling thread.
- * The owner must be a live thread in this environment, and the chain from it must never come back
- * to `threadId`, or two threads would wake each other forever.
+ * The owner must be a live thread, and the chain from it must never come back to the reporter,
+ * or two threads would wake each other forever.
  */
 export const resolveReportTo = Effect.fn("mcp.resolveReportTo")(function* (input: {
   readonly reportTo: string;
   readonly reportOn: OrchestratorMcpReportOnChoice | undefined;
+  readonly ownerEnvironmentId?: EnvironmentId | undefined;
+  readonly inspectPeerOwner?: (
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+  ) => Effect.Effect<{ readonly reportTo?: ThreadReportTo | undefined }, OrchestratorMcpFailure>;
   readonly callerThreadId: ThreadId | undefined;
   readonly caller: ReportToCaller;
   /** The thread that will report; absent for one not created yet. */
   readonly threadId: ThreadId | undefined;
   readonly threads: ThreadReader;
 }) {
-  const ownerId =
-    // Agents also say "current" or "self" for the calling thread.
-    CALLER_ALIASES.has(input.reportTo) ? input.callerThreadId : (input.reportTo as ThreadId);
+  const localEnvironment = input.caller.scope.environmentId;
+  const address = readThreadAddressLink(input.reportTo);
+  const ownerId = CALLER_ALIASES.has(input.reportTo)
+    ? input.callerThreadId
+    : (address?.threadId ?? (input.reportTo as ThreadId));
   if (ownerId === undefined)
     return yield* invalid('reportTo "caller" needs a calling thread; pass a thread id instead.');
-  if (ownerId === input.threadId) return yield* invalid("A thread cannot report to itself.");
-  let current: ThreadId | undefined = ownerId;
+  const ownerEnvironment = input.ownerEnvironmentId ?? address?.environmentId ?? localEnvironment;
+  if (CALLER_ALIASES.has(input.reportTo) && ownerEnvironment !== localEnvironment)
+    return yield* invalid(
+      "Use the owner thread id or link to name a thread on another environment.",
+    );
+  if (address?.environmentId != null && ownerEnvironment !== address.environmentId)
+    return yield* invalid(
+      "The reportTo link and reportToEnvironmentId name different environments.",
+    );
+  const seen = new Set<string>();
+  let current: ThreadReportTo | undefined = { threadId: ownerId, environmentId: ownerEnvironment };
   for (let depth = 0; current !== undefined; depth += 1) {
     if (depth >= MAX_CHAIN) return yield* invalid("The reportTo chain is too long.");
+    const currentId: ThreadId = current.threadId;
+    const environmentId: EnvironmentId = current.environmentId ?? localEnvironment;
+    const key = `${encodeURIComponent(environmentId)}:${currentId}`;
+    if (seen.has(key) || (environmentId === localEnvironment && currentId === input.threadId))
+      return yield* invalid(
+        depth === 0 ? "A thread cannot report to itself." : "reportTo would form a loop.",
+      );
+    seen.add(key);
+    if (environmentId !== localEnvironment) {
+      if (input.inspectPeerOwner === undefined) {
+        if (depth > 0) break;
+        return yield* invalid("Set a linked reportTo owner with t3_thread_configure.");
+      }
+      const inspected: { readonly reportTo?: ThreadReportTo | undefined } =
+        yield* input.inspectPeerOwner(environmentId, currentId);
+      const next = inspected.reportTo;
+      current =
+        next === undefined
+          ? undefined
+          : { ...next, environmentId: next.environmentId ?? environmentId };
+      continue;
+    }
     const thread: OwnerShell | null | undefined = yield* input.threads
-      .getThreadShell(current)
+      .getThreadShell(currentId)
       .pipe(Effect.mapError(() => invalid("The reportTo thread could not be read.")));
     if (depth === 0 && (thread == null || thread.deletedAt !== null))
-      return yield* invalid(`reportTo thread ${current} was not found in this environment.`);
+      return yield* invalid(`reportTo thread ${currentId} was not found in this environment.`);
     // A deleted thread further up ends the chain; it can no longer lead back here.
     if (thread == null || thread.deletedAt !== null) break;
     if (depth === 0 && thread.archivedAt !== null)
-      return yield* invalid(`reportTo thread ${current} is archived.`);
+      return yield* invalid(`reportTo thread ${currentId} is archived.`);
     if (depth === 0) {
       yield* assertSameLink(input.caller, thread);
       yield* assertTargetWithinLimits(input.caller.limits, thread);
@@ -81,16 +121,11 @@ export const resolveReportTo = Effect.fn("mcp.resolveReportTo")(function* (input
         return yield* invalid("A delegated child cannot receive reportTo notices.");
       }
     }
-    const next: ThreadId | undefined =
-      thread.reportTo?.environmentId === undefined ? thread.reportTo?.threadId : undefined;
-    if (next !== undefined && next === input.threadId)
-      return yield* invalid(
-        `reportTo would form a loop: thread ${ownerId} already reports, directly or through others, to this thread.`,
-      );
-    current = next;
+    current = thread.reportTo ?? undefined;
   }
   return {
     threadId: ownerId,
+    ...(ownerEnvironment === localEnvironment ? {} : { environmentId: ownerEnvironment }),
     ...(input.reportOn === undefined || input.reportOn === "settle" ? {} : { on: input.reportOn }),
   } satisfies ThreadReportTo;
 });

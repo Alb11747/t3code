@@ -231,6 +231,7 @@ export const OrchestratorMcpFoldChildren = Schema.optional(
 /** Fork: a thread's reportTo owner as thread reads show it. */
 export const OrchestratorMcpThreadReportTo = Schema.Struct({
   threadId: ThreadId,
+  environmentId: Schema.optional(EnvironmentId),
   title: Schema.optional(Schema.String),
   link: Schema.optional(Schema.String),
   reportOn: OrchestratorMcpReportOnChoice,
@@ -240,6 +241,7 @@ export const OrchestratorMcpThreadReportTo = Schema.Struct({
 });
 export const OrchestratorMcpReportingThread = Schema.Struct({
   threadId: ThreadId,
+  environmentId: Schema.optional(EnvironmentId),
   title: Schema.String,
   link: Schema.optional(Schema.String),
 });

@@ -14,7 +14,7 @@ import * as Effect from "effect/Effect";
 import type { EventSinkV2Shape } from "./EventSink.ts";
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 import { batchItemText, batchLeadPrefix } from "./AgentMessageBatch.ts";
-import { canDeliverReportTo } from "./DispatchModeLimit.ts";
+import { canDeliverReportTo, isLiveReportToRecipient } from "./DispatchModeLimit.ts";
 import { recordReportToDeliveryFailure } from "./ReportToDeliveryFailure.ts";
 import { queuedAgentReportBatch } from "./QueuedRunOrder.ts";
 
@@ -87,6 +87,8 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
         Effect.fnUntraced(function* ({ message }) {
           const source = message.notification?.source;
           if (source?.kind !== "reporting_thread") return true;
+          if (source.environmentId !== undefined)
+            return recipient !== null && isLiveReportToRecipient(recipient);
           const sender = yield* store.getThreadShell(source.childThreadId);
           if (sender?.reportTo?.on === "never") return false;
           if (sender !== null && recipient !== null && canDeliverReportTo(sender, recipient))
