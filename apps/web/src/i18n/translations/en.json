@@ -22352,7 +22352,6 @@
   "4dc44a0814e0ad41": "Reset close to tray to default",
   "8bbbe2e0200a7e2c": "Include snoozed threads. A snooze that ends after the cache expires counts as a wake.",
   "71be26188a9e829d": "Compact snoozed threads",
-  "b6d4ce41e7b6b026": ["Auto: ", ["pro"], " (Max ", ["max"], ")"],
   "15c42b1cd21c4089": "When to compact an idle Claude thread. Before the cache expires, the minimum context size depends on whether the thread is waiting, open, or settled. Threads and providers can override this.",
   "27c87059058b2ac8": "Agents can use a banked rate-limit reset when you ask them to or their instructions allow it. A redeemed reset cannot be taken back.",
   "426220b44f32c365": "Let agents redeem reset credits",
@@ -22543,5 +22542,6 @@
   "f7447032a1d49888": "Compact and switch",
   "4eda5d9d5a7c8c19": "Compacts on the warm account, so the new one writes only the summary.",
   "3706e27f33ba48f8": ["Agent inbox · ", ["count"]],
-  "ae5c594130a957ab": "Delivery unconfirmed"
+  "ae5c594130a957ab": "Delivery unconfirmed",
+  "18a7616fd86b2615": ["Opus ", ["opus"], " · Fable ", ["fable"]]
 }

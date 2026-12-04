@@ -277,8 +277,8 @@ export function scopedIdleCompactionTier(
   const computedOf = (settings: ScopedSettingsTarget["settings"]) => {
     const unset = { ...settings, [tierKey(tier)]: undefined };
     return {
-      pro: idleCompactionTiersOf(unset, "pro")[tier].minTokens,
-      max: idleCompactionTiersOf(unset, "max")[tier].minTokens,
+      opus: idleCompactionTiersOf(unset, "opus")[tier].minTokens,
+      fable: idleCompactionTiersOf(unset, "fable")[tier].minTokens,
     };
   };
   const computed = targets.map(({ settings }) => computedOf(settings));
@@ -292,7 +292,7 @@ export function scopedIdleCompactionTier(
       firstComputed === undefined
         ? null
         : computed.every(
-              (value) => value.pro === firstComputed.pro && value.max === firstComputed.max,
+              (value) => value.opus === firstComputed.opus && value.fable === firstComputed.fable,
             )
           ? firstComputed
           : ("mixed" as const),

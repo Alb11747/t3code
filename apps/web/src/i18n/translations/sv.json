@@ -22491,7 +22491,6 @@
   "4dc44a0814e0ad41": "Återställ standard för minimering till meddelandefältet",
   "8bbbe2e0200a7e2c": "Inkludera uppskjutna trådar. Om uppskjutningen löper ut efter cachen räknas det som en återaktivering.",
   "71be26188a9e829d": "Komprimera uppskjutna trådar",
-  "b6d4ce41e7b6b026": ["Auto: ", ["pro"], " (Max ", ["max"], ")"],
   "15c42b1cd21c4089": "När en inaktiv Claude-tråd ska komprimeras. Vid komprimering innan cachen går ut beror den minsta kontextstorleken på om tråden är väntande, öppen eller klar. Inställningen kan åsidosättas för enskilda trådar och leverantörer.",
   "27c87059058b2ac8": "Agenter kan använda en sparad återställning av användningsgränsen när du ber dem eller deras instruktioner tillåter det. En inlöst återställning går inte att ångra.",
   "426220b44f32c365": "Låt agenter lösa in återställningskrediter",
@@ -22689,5 +22688,6 @@
   "f7447032a1d49888": "Komprimera och byt",
   "4eda5d9d5a7c8c19": "Komprimerar på det varma kontot, så det nya skriver bara sammanfattningen.",
   "3706e27f33ba48f8": ["Agentinkorg · ", ["count"]],
-  "ae5c594130a957ab": "Leverans ej bekräftad"
+  "ae5c594130a957ab": "Leverans ej bekräftad",
+  "18a7616fd86b2615": ["Opus ", ["opus"], " · Fable ", ["fable"]]
 }

@@ -292,11 +292,11 @@ describe("scoped settings writes", () => {
     });
     const on = target({ enabled: true, minTokens: 500_000 });
     const off = target({ enabled: false, minTokens: 500_000 });
-    // Unset, the minimum is computed per plan; a set one differs from it.
+    // Unset, the minimum is computed per model.
     expect(scopedIdleCompactionTier([target()], "settled")).toEqual({
       enabled: false,
       minTokens: undefined,
-      computed: { pro: 667_000, max: 1_535_000 },
+      computed: { opus: 589_000, fable: 506_000 },
     });
     const refitted = {
       settings: { ...target().settings, idleCompactionCosts: { returnRates: { settled: 0.2 } } },

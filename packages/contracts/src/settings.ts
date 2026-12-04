@@ -883,7 +883,7 @@ export interface StoredIdleCompactionTier {
   readonly enabled: boolean;
   readonly minTokens?: number;
 }
-/** A tier with its minimum resolved for one plan. */
+/** A tier with its minimum resolved for one model. */
 export interface IdleCompactionTier {
   readonly enabled: boolean;
   readonly minTokens: number;
@@ -896,14 +896,12 @@ const IdleCompactionTierPatch = Schema.Struct({
 });
 
 const IdleCompactionCostRate = Schema.Number.check(Schema.isFinite(), Schema.isGreaterThan(0));
-/** Weekly usage percent per million tokens of each kind, on one subscription plan. */
-const IdleCompactionPlanCosts = Schema.Struct({
+/** Pro weekly usage percent per million tokens of each kind. */
+const IdleCompactionModelCosts = Schema.Struct({
   cacheWrite: IdleCompactionCostRate,
   cacheRead: IdleCompactionCostRate,
   output: IdleCompactionCostRate,
 });
-export type IdleCompactionPlanCosts = typeof IdleCompactionPlanCosts.Type;
-export type IdleCompactionCostPlan = "pro" | "max";
 const IdleCompactionReturnRate = Schema.Number.check(
   Schema.isFinite(),
   Schema.isGreaterThan(0),
@@ -911,15 +909,13 @@ const IdleCompactionReturnRate = Schema.Number.check(
 );
 /**
  * Fork: what idle compaction weighs, edited in settings.json. Every field is optional and falls
- * back to DEFAULT_IDLE_COMPACTION_COSTS. Refresh the plan rates from CLIProxyQuotaRouter's fit of
- * weekly readings against routed tokens: `python scripts/usage_cost.py --fit --json` in that repo,
- * taking each plan's per-account median of `write_1h`, `cache_read` and `output` `pct_per_mtok`.
+ * back to DEFAULT_IDLE_COMPACTION_COSTS.
  */
 export const IdleCompactionCosts = Schema.Struct({
-  plans: Schema.optionalKey(
+  models: Schema.optionalKey(
     Schema.Struct({
-      pro: Schema.optionalKey(IdleCompactionPlanCosts),
-      max: Schema.optionalKey(IdleCompactionPlanCosts),
+      opus: Schema.optionalKey(IdleCompactionModelCosts),
+      fable: Schema.optionalKey(IdleCompactionModelCosts),
     }),
   ),
   /** Tokens a compaction writes as its summary. */
@@ -938,14 +934,15 @@ export const IdleCompactionCosts = Schema.Struct({
 export type IdleCompactionCosts = typeof IdleCompactionCosts.Type;
 
 /**
- * The 2026-11-29 fit's per-account medians (3 Pro, 1 Max 5x). Return rates: open ~50% measured,
- * settled ~10%, waiting threads have a wake. Compacted size: the 62K median context after a
- * Claude compaction plus ~6.5K read back (compaction-threshold study, 2026-11-26).
+ * Return rates: open ~50% measured, settled ~10%, waiting threads have a wake.
+ * Compacted size: the 62K median after Claude compaction plus ~6.5K read back (2026-11-26 study).
  */
 const DEFAULT_IDLE_COMPACTION_COSTS = {
-  plans: {
-    pro: { cacheWrite: 2.275, cacheRead: 0.0458, output: 10.56 },
-    max: { cacheWrite: 0.348, cacheRead: 0.00765, output: 3.93 },
+  // Weekly usage does not follow API prices, even between models. These rates come from
+  // usage_cost.py's 2026-12-04 per-model fit (Agents repo, Notes/usage-comparison.md).
+  models: {
+    opus: { cacheWrite: 2.266, cacheRead: 0.05083, output: 8.797 },
+    fable: { cacheWrite: 10.538, cacheRead: 0.18296, output: 36.852 },
   },
   summaryTokens: 10_000,
   compactedContextTokens: 68_000,
@@ -953,18 +950,16 @@ const DEFAULT_IDLE_COMPACTION_COSTS = {
 } as const;
 
 /**
- * The context size from which compacting an idle thread before its cache expires saves weekly
- * usage on `plan`. Compacting now reads the context from cache and writes the summary; a return
- * after expiry, with probability p, then writes the compacted context instead of the whole one.
- * So it pays when p * (N - compacted) * write > N * read + summary * output.
+ * Plan multiples scale each rate equally and cancel from the break-even inequality.
+ * With return probability p, compact when p * (N - compacted) * write > N * read + summary * output.
  */
 function idleCompactionBreakEvenTokens(
   costs: IdleCompactionCosts | undefined,
   tier: IdleCompactionTierName,
-  plan: IdleCompactionCostPlan,
+  family: keyof typeof DEFAULT_IDLE_COMPACTION_COSTS.models,
 ): number {
   const defaults = DEFAULT_IDLE_COMPACTION_COSTS;
-  const rates = costs?.plans?.[plan] ?? defaults.plans[plan];
+  const rates = costs?.models?.[family] ?? defaults.models[family];
   const p = costs?.returnRates?.[tier] ?? defaults.returnRates[tier];
   const summary = costs?.summaryTokens ?? defaults.summaryTokens;
   const compacted = costs?.compactedContextTokens ?? defaults.compactedContextTokens;
@@ -974,13 +969,6 @@ function idleCompactionBreakEvenTokens(
   const tokens = (summary * rates.output + p * compacted * rates.cacheWrite) / perToken;
   return Math.ceil(tokens / 1_000) * 1_000;
 }
-
-/**
- * The plan whose rates apply to an account plan name, such as "Claude Max 5x" or the native
- * "Ultra" (Max 20x); unknown counts as Pro.
- */
-export const idleCompactionCostPlanOf = (plan: string | null | undefined): IdleCompactionCostPlan =>
-  plan !== null && plan !== undefined && /\b(max|ultra)\b/i.test(plan) ? "max" : "pro";
 
 const InstanceIdleCompaction = Schema.Literals(
   INSTANCE_IDLE_COMPACTION_MODES.map((mode) => mode.value),
@@ -2031,17 +2019,19 @@ export const storedIdleCompactionTiersOf = (
   settled: settings.idleCompactionSettled ?? DEFAULT_IDLE_COMPACTION_TIERS.settled,
 });
 
-/** The tiers with each minimum resolved for `plan`: the user's, else the computed break-even. */
+/** The tiers with each minimum resolved for the model: the user's, else the computed break-even. */
 export const idleCompactionTiersOf = (
   settings: IdleCompactionTierSettings,
-  plan: IdleCompactionCostPlan = "pro",
+  model: string,
 ): Record<IdleCompactionTierName, IdleCompactionTier> => {
   const stored = storedIdleCompactionTiersOf(settings);
+  // Unfitted models use Opus as a placeholder because the fitted rate ratios give similar minimums.
+  const family = /^(?:claude-)?fable(?:$|-|\[)/i.test(model) ? "fable" : "opus";
   const resolve = (tier: IdleCompactionTierName): IdleCompactionTier => ({
     enabled: stored[tier].enabled,
     minTokens:
       stored[tier].minTokens ??
-      idleCompactionBreakEvenTokens(settings.idleCompactionCosts, tier, plan),
+      idleCompactionBreakEvenTokens(settings.idleCompactionCosts, tier, family),
   });
   return { waiting: resolve("waiting"), open: resolve("open"), settled: resolve("settled") };
 };

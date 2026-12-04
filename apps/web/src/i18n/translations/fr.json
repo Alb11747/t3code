@@ -22743,7 +22743,6 @@
   "4dc44a0814e0ad41": "Rétablir le comportement par défaut à la fermeture",
   "8bbbe2e0200a7e2c": "Inclure les fils mis en veille. Une mise en veille qui se termine après l’expiration du cache compte comme une réactivation.",
   "71be26188a9e829d": "Condenser les fils mis en veille",
-  "b6d4ce41e7b6b026": ["Auto : ", ["pro"], " (Max ", ["max"], ")"],
   "15c42b1cd21c4089": "Quand compacter un fil Claude inactif. Avant l’expiration du cache, la taille minimale du contexte dépend de l’état du fil (en attente, ouvert ou clos). Ce paramètre peut être remplacé pour chaque fil ou fournisseur.",
   "27c87059058b2ac8": "Les agents peuvent utiliser une réinitialisation de quota en réserve si vous le demandez ou si leurs instructions l’autorisent. Une réinitialisation utilisée ne peut pas être annulée.",
   "426220b44f32c365": "Autoriser les agents à utiliser les crédits de réinitialisation",
@@ -22958,5 +22957,6 @@
   "f7447032a1d49888": "Compacter et changer",
   "4eda5d9d5a7c8c19": "Compacte sur le compte chaud, donc le nouveau n’écrit que le résumé.",
   "3706e27f33ba48f8": ["Boîte de réception des agents · ", ["count"]],
-  "ae5c594130a957ab": "Livraison non confirmée"
+  "ae5c594130a957ab": "Livraison non confirmée",
+  "18a7616fd86b2615": ["Opus ", ["opus"], " · Fable ", ["fable"]]
 }

@@ -116,7 +116,6 @@ function testLayer(input: {
   readonly separateCodexHub?: boolean;
   readonly unpinError?: UsageLimitSourceError;
   readonly previousHubUnavailable?: boolean;
-  readonly cacheHubUrl?: string;
   readonly providerTurns?: ReadonlyArray<unknown>;
   readonly runs?: Array<unknown>;
   readonly messages?: Array<unknown>;
@@ -142,15 +141,7 @@ function testLayer(input: {
     : input.codex
       ? withCodex
       : snapshots;
-  const sources = input.quotaSource
-    ? [...current, input.quotaSource]
-    : input.cacheHubUrl === undefined
-      ? current
-      : current.map((source) => ({ ...source, origin: "http://hub.test" }));
-  const claude =
-    input.cacheHubUrl === undefined
-      ? provider
-      : { ...provider, auth: { ...provider.auth, endpoint: "http://hub.test" } };
+  const sources = input.quotaSource ? [...current, input.quotaSource] : current;
   return Layer.mergeAll(
     Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
       getInstance: () =>
@@ -164,7 +155,7 @@ function testLayer(input: {
         } as never),
     }),
     Layer.mock(ProviderRegistry.ProviderRegistry)({
-      getProviders: Effect.succeed(runsCodex ? [claude, codexProvider] : [claude]),
+      getProviders: Effect.succeed(runsCodex ? [provider, codexProvider] : [provider]),
     }),
     Layer.mock(UsageLimitSources.UsageLimitSources)({
       current: Effect.succeed(sources),
@@ -175,7 +166,7 @@ function testLayer(input: {
         Effect.succeed(
           input.previousHubUnavailable && id === "hub"
             ? null
-            : { url: input.cacheHubUrl ?? `http://${id}.test`, managementKey: "key" },
+            : { url: `http://${id}.test`, managementKey: "key" },
         ),
       nextPick: (_hub, request) =>
         Effect.sync(() => {
@@ -1739,26 +1730,6 @@ describe("ThreadAccountService.preview", () => {
       expect(JSON.stringify(usage)).not.toMatch(/account-[0-9a-f]{16}/);
     }).pipe(Effect.provide(testLayer({ picks })));
   });
-
-  it.effect.each([false, true])(
-    "matches the cache snapshot to the current hub (repointed=%s)",
-    (repointed) => {
-      const picks: Array<unknown> = [];
-      return Effect.gen(function* () {
-        const service = yield* ThreadAccountService.make;
-        const account = yield* service.cacheAccount({ threadId, modelSelection: selection });
-        expect(account?.routerAlias ?? null).toBe(repointed ? null : OWNER);
-        expect(picks).toHaveLength(repointed ? 0 : 1);
-      }).pipe(
-        Effect.provide(
-          testLayer({
-            cacheHubUrl: repointed ? "http://other.test" : "http://hub.test/path",
-            picks,
-          }),
-        ),
-      );
-    },
-  );
 
   it.effect("marks a compaction preview approximate when the router ignores the kind", () =>
     Effect.gen(function* () {

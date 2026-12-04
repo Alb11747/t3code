@@ -2,14 +2,12 @@ import {
   CommandId,
   compactSnoozedThreadsOf,
   IDLE_COMPACTION_TEXT,
-  idleCompactionCostPlanOf,
   idleCompactionTiersOf,
-  type IdleCompactionCostPlan,
-  type ModelSelection,
   MessageId,
   pendingGuestMessageCount,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
+  storedIdleCompactionTiersOf,
   type OrchestrationV2DomainEvent,
   type PrepareRestartInput,
   type PrepareRestartResult,
@@ -25,7 +23,6 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
@@ -34,11 +31,10 @@ import * as Stream from "effect/Stream";
 import { forkParked } from "../serverActivation.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
-import * as ThreadAccountService from "../usage/ThreadAccountService.ts";
 import {
   compactOnceApplies,
   hasBlockingIdleCompactionWork,
-  idleCompactionCompactsByPlan,
+  idleCompactionCompacts,
   idleCompactionScope,
   idleCompactionWindow,
   isPendingMessageUserInput,
@@ -85,8 +81,6 @@ export const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const settings = yield* ServerSettingsService.ServerSettingsService;
-  // Fork: provided by server.ts beside the other ThreadAccounts users; tests get its default (Pro).
-  const accounts = yield* ThreadAccountService.ThreadAccounts;
   const scheduledTasks = yield* ScheduledTaskService;
   const isClaudeInstance = (current: ServerSettings, providerInstanceId: ProviderInstanceId) =>
     Object.hasOwn(current.providerInstances, providerInstanceId)
@@ -106,19 +100,6 @@ export const make = Effect.gen(function* () {
       selected.compactBeforeCacheExpires,
       compactOnce,
     );
-
-  // Fork: compaction pays differently per plan, so the account the thread's cache is on decides.
-  // An account the router does not report, a native one, or a router slower than 3 s counts as
-  // Pro, so the read cannot use up the cache window it decides for. The read runs detached: the
-  // timeout ends only this wait, not a router pick that account previews share.
-  const costPlanOf = Effect.fn("IdleCompactionService.costPlanOf")(
-    function* (threadId: ThreadId, modelSelection: ModelSelection) {
-      const read = yield* Effect.forkDetach(accounts.cacheAccount({ threadId, modelSelection }));
-      const account = yield* Fiber.join(read).pipe(Effect.timeout("3 seconds"));
-      return idleCompactionCostPlanOf(account?.plan);
-    },
-    Effect.orElseSucceed((): IdleCompactionCostPlan => "pro"),
-  );
 
   const loadRecords = Effect.fn("IdleCompactionService.loadRecords")(function* (
     threadId: ThreadId,
@@ -177,7 +158,7 @@ export const make = Effect.gen(function* () {
         !claudeInstance ||
         likelyScope === null ||
         (likelyScope === "tiers" &&
-          !Object.values(idleCompactionTiersOf(current)).some((tier) => tier.enabled)) ||
+          !Object.values(storedIdleCompactionTiersOf(current)).some((tier) => tier.enabled)) ||
         !resolveProjectProviderInstanceEnabled(current, thread.projectId, thread.providerInstanceId)
       ) {
         return skip("not_eligible");
@@ -250,19 +231,17 @@ export const make = Effect.gen(function* () {
       });
       if (window === null || window.runId !== runId) return skip("not_eligible");
 
-      const compacts = yield* idleCompactionCompactsByPlan(
+      const compacts = yield* idleCompactionCompacts(
         scope,
-        current,
+        idleCompactionTiersOf(current, records.thread.modelSelection.model),
         {
           ...window,
           hasWakeSignal:
             window.hasWakeSignal || wakes.some((task) => task.schedule.type === "webhook"),
         },
         projections.hasIdleCompactionWait(threadId),
-        costPlanOf(threadId, records.thread.modelSelection),
       );
       if (!compacts) return skip("not_eligible");
-      // The plan read above can take seconds; a window that closed meanwhile has no cache to use.
       const decidedMs = DateTime.toEpochMillis(yield* DateTime.now);
       if (decidedMs >= window.endMs) return skip("outside_window");
 

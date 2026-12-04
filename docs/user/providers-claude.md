@@ -33,31 +33,31 @@ to compact. Each Claude provider's settings can override the timing.
 
 Before the cache expires, how large a thread must be depends on how likely you are
 to come back to it. Each group has its own switch and minimum context size. Left
-empty, the minimum is the size from which compacting saves weekly usage on the
-plan of the account the thread's cache is on (Pro when T3 Code cannot tell); the
-field shows it, such as "Auto: 168k (Max 308k)". Type a number to fix it, or clear
-the field to go back to the computed one.
+empty, the field shows where compacting starts to save weekly usage for each
+model, such as "Opus 153k · Fable 143k". Other models use the Opus minimum as a
+placeholder. Enter a number to set one minimum for all models, or clear the
+field to restore the computed values.
 
-- **Compact waiting threads** (about 130,000 tokens on Pro) covers threads something will wake:
+- **Compact waiting threads** (120,000 tokens on Opus and 115,000 on Fable) covers
+  threads with a wake signal, including
   a watched pull request or issue, awaited subagents or background work, or a
   scheduled task targeting the thread, including enabled webhooks. It also covers
   threads waiting on a machine link, a question you can answer in a new message, a
   guest message, or approval to implement a proposed plan. This holds even when
   the thread is settled.
-- **Compact open threads** (about 168,000 tokens on Pro) covers other unsettled threads.
-- **Compact settled threads** (about 667,000 tokens on Pro) covers settled threads. It is off
-  by default; turn it on if you often reopen settled threads. Compacting one keeps
-  it settled.
+- **Compact open threads** (153,000 tokens on Opus and 143,000 on Fable) covers other
+  unsettled threads.
+- **Compact settled threads** (589,000 tokens on Opus and 506,000 on Fable) is off by
+  default. Turn it on if you often reopen settled threads. Compacting one keeps it settled.
 
 The computed minimums come from `idleCompactionCosts` in `settings.json`: weekly
-usage percent per million tokens of 1-hour cache writes, cache reads and output for
-each plan (`plans.pro`, `plans.max`), the summary size (`summaryTokens`), the size a
+usage percent on Pro per million tokens of 1-hour cache writes, cache reads and output for
+each model (`models.opus`, `models.fable`), the summary size (`summaryTokens`), the size a
 thread resumes with after compacting (`compactedContextTokens`), and how likely each
-group's threads are used again (`returnRates`). Every field is optional, but a plan you
-override needs all three of its rates (`cacheWrite`, `cacheRead`, `output`). The
-defaults are a 2026-11-29 fit by CLIProxyQuotaRouter; refresh them with
-`python scripts/usage_cost.py --fit --json` in that repository, taking each plan's
-median of the accounts' `write_1h`, `cache_read` and `output` `pct_per_mtok`.
+group's threads are used again (`returnRates`). To override a model, provide all
+three rates (`cacheWrite`, `cacheRead`, `output`). The defaults come from CLIProxyQuotaRouter's
+2026-12-04 pooled usage fit. Plan multiples scale all three rates equally, so the
+computed minimum is the same across plans.
 A thread compacts when the chance it is used again, times the cache write that
 compacting saves, outweighs reading the context and writing the summary now.
 

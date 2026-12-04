@@ -24265,7 +24265,6 @@
   "4dc44a0814e0ad41": "Przywróć domyślne zamykanie do zasobnika",
   "8bbbe2e0200a7e2c": "Uwzględnia odroczone wątki. Koniec odroczenia po wygaśnięciu pamięci podręcznej liczy się jako wybudzenie.",
   "71be26188a9e829d": "Kompaktuj odroczone wątki",
-  "b6d4ce41e7b6b026": ["Automatycznie: ", ["pro"], " (Max ", ["max"], ")"],
   "15c42b1cd21c4089": "Określa, kiedy kompaktować bezczynny wątek Claude. Przed wygaśnięciem pamięci podręcznej minimalny rozmiar kontekstu zależy od tego, czy wątek jest oczekujący, otwarty, czy zakończony. Można to zmienić dla wybranego wątku lub dostawcy.",
   "27c87059058b2ac8": "Agenci mogą wykorzystać zapisany reset limitu użycia, jeśli ich o to poprosisz lub jeśli pozwalają im na to instrukcje. Wykorzystanego resetu nie można cofnąć.",
   "426220b44f32c365": "Pozwól agentom wykorzystać kredyty resetowania limitu",
@@ -24480,5 +24479,6 @@
   "f7447032a1d49888": "Skompaktuj i przełącz",
   "4eda5d9d5a7c8c19": "Kompaktuje na ciepłym koncie, więc nowe zapisuje tylko podsumowanie.",
   "3706e27f33ba48f8": ["Skrzynka odbiorcza agentów · ", ["count"]],
-  "ae5c594130a957ab": "Dostarczenie niepotwierdzone"
+  "ae5c594130a957ab": "Dostarczenie niepotwierdzone",
+  "18a7616fd86b2615": ["Opus ", ["opus"], " · Fable ", ["fable"]]
 }

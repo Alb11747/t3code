@@ -22654,7 +22654,6 @@
   "4dc44a0814e0ad41": "Restaurar o padrão de fechar para a bandeja",
   "8bbbe2e0200a7e2c": "Incluir conversas adiadas. Um adiamento que termina após o cache expirar conta como uma reativação.",
   "71be26188a9e829d": "Compactar conversas adiadas",
-  "b6d4ce41e7b6b026": ["Automático: ", ["pro"], " (Max ", ["max"], ")"],
   "15c42b1cd21c4089": "Quando compactar uma conversa ociosa do Claude. Ao compactar antes de o cache expirar, o tamanho mínimo do contexto depende de a conversa estar em espera, aberta ou concluída. Essa configuração pode ser alterada por conversa ou por provedor.",
   "27c87059058b2ac8": "Os agentes podem usar uma redefinição de limite guardada se você pedir ou se as instruções permitirem. Não é possível desfazer uma redefinição resgatada.",
   "426220b44f32c365": "Permitir que os agentes resgatem créditos de redefinição",
@@ -22852,5 +22851,6 @@
   "f7447032a1d49888": "Compactar e trocar",
   "4eda5d9d5a7c8c19": "Compacta na conta aquecida, então a nova grava só o resumo.",
   "3706e27f33ba48f8": ["Caixa de entrada dos agentes · ", ["count"]],
-  "ae5c594130a957ab": "Entrega não confirmada"
+  "ae5c594130a957ab": "Entrega não confirmada",
+  "18a7616fd86b2615": ["Opus ", ["opus"], " · Fable ", ["fable"]]
 }

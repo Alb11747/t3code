@@ -22692,7 +22692,6 @@
   "4dc44a0814e0ad41": "Schließen in den Infobereich auf Standard zurücksetzen",
   "8bbbe2e0200a7e2c": "Pausierte Threads einbeziehen. Eine Pause, die nach Ablauf des Caches endet, zählt als Reaktivierung.",
   "71be26188a9e829d": "Pausierte Threads kompaktieren",
-  "b6d4ce41e7b6b026": ["Auto: ", ["pro"], " (Max ", ["max"], ")"],
   "15c42b1cd21c4089": "Wann ein inaktiver Claude-Thread komprimiert wird. Vor Ablauf des Caches hängt die Mindestgröße des Kontexts davon ab, ob der Thread wartet, offen oder erledigt ist. Diese Einstellung kann pro Thread oder Anbieter überschrieben werden.",
   "27c87059058b2ac8": "Agenten können eine gespeicherte Limit-Zurücksetzung einlösen, wenn du sie darum bittest oder ihre Anweisungen es erlauben. Das Einlösen lässt sich nicht rückgängig machen.",
   "426220b44f32c365": "Agenten dürfen Reset-Guthaben einlösen",
@@ -22887,5 +22886,6 @@
   "f7447032a1d49888": "Komprimieren und wechseln",
   "4eda5d9d5a7c8c19": "Komprimiert auf dem warmen Konto, sodass das neue nur die Zusammenfassung schreibt.",
   "3706e27f33ba48f8": ["Agenten-Posteingang · ", ["count"]],
-  "ae5c594130a957ab": "Zustellung unbestätigt"
+  "ae5c594130a957ab": "Zustellung unbestätigt",
+  "18a7616fd86b2615": ["Opus ", ["opus"], " · Fable ", ["fable"]]
 }

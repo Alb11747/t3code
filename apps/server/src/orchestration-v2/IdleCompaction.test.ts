@@ -40,7 +40,6 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 
 import {
   compactOnceApplies,
-  idleCompactionCompactsByPlan,
   idleCompactionScope,
   idleCompactionWindow,
   type IdleCompactionPolicy,
@@ -285,30 +284,6 @@ describe("idleCompactionWindow", () => {
     expect(idleCompactionScope("off", null, true)).toBeNull();
   });
 
-  it.effect("asks for the account's plan only where Pro and Max break-evens disagree", () =>
-    Effect.gen(function* () {
-      let planReads = 0;
-      const compacts = (usedTokens: number, plan: "pro" | "max") =>
-        idleCompactionCompactsByPlan(
-          "tiers",
-          DEFAULT_SERVER_SETTINGS,
-          { usedTokens, settled: false, hasWakeSignal: false },
-          Effect.succeed(false),
-          Effect.sync(() => {
-            planReads++;
-            return plan;
-          }),
-        );
-      // Open threads break even from 168K on Pro and 308K on Max.
-      expect(yield* compacts(200_000, "pro")).toBe(true);
-      expect(yield* compacts(200_000, "max")).toBe(false);
-      expect(planReads).toBe(2);
-      expect(yield* compacts(320_000, "max")).toBe(true);
-      expect(yield* compacts(100_000, "pro")).toBe(false);
-      expect(planReads).toBe(2);
-    }),
-  );
-
   it("keeps a one-shot mark until a run starts after it", () => {
     const { runs } = records();
     const iso = (offset: number) => DateTime.formatIso(at(offset));
@@ -533,6 +508,21 @@ describe("IdleCompactionService", () => {
     { mode: "beforeCacheExpires", usedTokens: 50_000, reads: 1, dispatches: 0, waitReads: 0 },
     {
       mode: "beforeCacheExpires",
+      model: "claude-opus-5-5",
+      usedTokens: 148_000,
+      reads: 1,
+      dispatches: 0,
+      waitReads: 1,
+    },
+    {
+      mode: "beforeCacheExpires",
+      model: "claude-fable-5-2",
+      usedTokens: 148_000,
+      reads: 1,
+      waitReads: 0,
+    },
+    {
+      mode: "beforeCacheExpires",
       projectedWait: true,
       usedTokens: 126_067,
       reads: 1,
@@ -584,7 +574,7 @@ describe("IdleCompactionService", () => {
     { mode: "beforeCacheExpires", threadOverride: false, compactOnce: "set", reads: 0 },
     { mode: "off", compactOnce: "set", reads: 0 },
   ] as const)(
-    "loads history only for eligible idle compaction: $mode/$override/$enabled/$projectDisabled/$instance/$unconfigured/$threadOverride/$compactOnce/$usedTokens/$settled/$waiting/$open/$settledTier/$openMinTokens",
+    "loads history only for eligible idle compaction: $mode/$override/$enabled/$projectDisabled/$instance/$unconfigured/$threadOverride/$compactOnce/$usedTokens/$settled/$waiting/$open/$settledTier/$openMinTokens/$model",
     (scenario) => {
       const test = {
         override: "default",
@@ -613,7 +603,11 @@ describe("IdleCompactionService", () => {
             thread: {
               ...base.thread,
               providerInstanceId: selectedInstance,
-              modelSelection: { ...base.thread.modelSelection, instanceId: selectedInstance },
+              modelSelection: {
+                ...base.thread.modelSelection,
+                instanceId: selectedInstance,
+                ...("model" in test ? { model: test.model } : {}),
+              },
               compactBeforeCacheExpires: test.threadOverride,
               ...("legacyCodexIdleOverride" in test ? { compactAfterIdle: true as const } : {}),
               ...(test.settled ? { settledOverride: "settled" as const, settledAt: at() } : {}),
@@ -702,7 +696,9 @@ describe("IdleCompactionService", () => {
                 idleCompactionWaiting: { enabled: test.waiting, minTokens: 60_000 },
                 idleCompactionOpen: {
                   enabled: test.open,
-                  minTokens: "openMinTokens" in test ? test.openMinTokens : 150_000,
+                  ...("model" in test
+                    ? {}
+                    : { minTokens: "openMinTokens" in test ? test.openMinTokens : 150_000 }),
                 },
                 idleCompactionSettled: { enabled: test.settledTier, minTokens: 300_000 },
                 providerInstances:
@@ -1169,7 +1165,6 @@ describe("IdleCompactionService", () => {
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
             getRecoveryThreadIds: () => Effect.succeed([]),
             getThread: () => Effect.succeed(data.thread),
-            // The plans' tiers disagree at this size, so the Max decision asks.
             hasIdleCompactionWait: () => Effect.succeed(false),
             getThreadRecords: (_threadId, _keys, options) =>
               Effect.succeed({

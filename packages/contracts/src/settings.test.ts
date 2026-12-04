@@ -12,8 +12,6 @@ import {
   ClientSettingsPatch,
   ClientServerSettingsPatch,
   ClaudeSettings,
-  DEFAULT_IDLE_COMPACTION_TIERS,
-  idleCompactionCostPlanOf,
   DEFAULT_SERVER_SETTINGS,
   globalIdleCompaction,
   idleCompactionPatch,
@@ -311,29 +309,44 @@ describe("resolveIdleCompaction", () => {
     );
   });
 
-  it("computes each reuse tier's minimum from the plan's measured costs unless the user set one", () => {
+  it.each([
+    ["claude-opus-5-5", 120_000, 153_000, 589_000],
+    ["claude-fable-5-2", 115_000, 143_000, 506_000],
+    ["fable[1m]", 115_000, 143_000, 506_000],
+    ["claude-sonnet-5-5", 120_000, 153_000, 589_000],
+  ])("computes the reuse tier minimums for %s", (model, waiting, open, settled) => {
+    expect(idleCompactionTiersOf(DEFAULT_SERVER_SETTINGS, model)).toEqual({
+      waiting: { enabled: true, minTokens: waiting },
+      open: { enabled: true, minTokens: open },
+      settled: { enabled: false, minTokens: settled },
+    });
+  });
+
+  it("uses custom model rates and preserves tier overrides", () => {
     const settings = decodeServerSettings({
       idleCompactionOpen: { enabled: false },
       idleCompactionSettled: { minTokens: 700_000 },
+      idleCompactionCosts: { models: { fable: { cacheWrite: 4, cacheRead: 0.04, output: 10 } } },
     });
-    // Break-even sizes from the 2026-11-29 fit: output costs Max relatively more, so it waits longer.
-    expect(idleCompactionTiersOf(settings)).toEqual({
-      waiting: { enabled: true, minTokens: 130_000 },
-      open: { enabled: false, minTokens: 168_000 },
+    expect(idleCompactionTiersOf(settings, "claude-fable-5-2")).toEqual({
+      waiting: { enabled: true, minTokens: 101_000 },
+      open: { enabled: false, minTokens: 121_000 },
       settled: { enabled: false, minTokens: 700_000 },
     });
-    expect(idleCompactionTiersOf(settings, "max").open.minTokens).toBe(308_000);
-    // Refitted rates in settings.json replace the defaults.
-    const refitted = decodeServerSettings({
-      idleCompactionCosts: { plans: { pro: { cacheWrite: 4, cacheRead: 0.04, output: 10 } } },
+    expect(idleCompactionTiersOf(settings, "opus").open.minTokens).toBe(153_000);
+  });
+
+  it("decodes old per-plan costs and retains the other settings", () => {
+    const settings = decodeServerSettings({
+      idleCompactionCosts: {
+        plans: { pro: { cacheWrite: 4, cacheRead: 0.04, output: 10 } },
+        summaryTokens: 10_000,
+      },
+      idleCompactionWaiting: { minTokens: 90_000 },
     });
-    expect(idleCompactionTiersOf(refitted).open.minTokens).toBe(121_000);
-    expect(idleCompactionCostPlanOf("Claude Max 5x")).toBe("max");
-    expect(idleCompactionCostPlanOf("Claude Subscription")).toBe("pro");
-    expect(idleCompactionCostPlanOf(undefined)).toBe("pro");
-    expect(DEFAULT_SERVER_SETTINGS.idleCompactionWaiting).toEqual(
-      DEFAULT_IDLE_COMPACTION_TIERS.waiting,
-    );
+    expect(settings.idleCompactionCosts).toEqual({ summaryTokens: 10_000 });
+    expect(idleCompactionTiersOf(settings, "opus").waiting.minTokens).toBe(90_000);
+    expect(idleCompactionTiersOf(settings, "opus").open.minTokens).toBe(153_000);
   });
 
   it("keeps the legacy switch a boolean, as shipped clients decode it", () => {

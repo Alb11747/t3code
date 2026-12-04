@@ -708,13 +708,10 @@ const layerThreadSettlementWorker = Layer.effectDiscard(
   ThreadSettlementService.make.pipe(Effect.flatMap((service) => service.start())),
 ).pipe(Layer.provide(layerPullRequestService), Layer.provide(ProjectionStoreV2.layer));
 
-// One reference, so the idle worker and the runtime's other users share one ThreadAccounts.
 const layerThreadAccounts = ThreadAccountService.layer.pipe(Layer.provide(ProjectionStoreV2.layer));
 
-// Fork: ThreadAccounts names the plan of the account a thread's cache is on.
 const layerIdleCompactionService = IdleCompactionService.layer.pipe(
   Layer.provide(ProjectionStoreV2.layer),
-  Layer.provide(layerThreadAccounts),
 );
 
 const layerIdleCompactionWorker = Layer.effectDiscard(

@@ -22638,7 +22638,6 @@
   "4dc44a0814e0ad41": "Restablecer el cierre en la bandeja del sistema",
   "8bbbe2e0200a7e2c": "Incluir los hilos pospuestos. Si un aplazamiento termina tras caducar la caché, cuenta como una reactivación.",
   "71be26188a9e829d": "Compactar los hilos pospuestos",
-  "b6d4ce41e7b6b026": ["Auto: ", ["pro"], " (Max ", ["max"], ")"],
   "15c42b1cd21c4089": "Cuándo compactar un hilo inactivo de Claude. Antes de que caduque la caché, el tamaño mínimo del contexto depende de si el hilo está en espera, abierto o resuelto. Esta opción se puede cambiar por hilo o por proveedor.",
   "27c87059058b2ac8": "Los agentes pueden usar un restablecimiento de límite guardado si se lo pides o si sus instrucciones lo permiten. No se puede deshacer un restablecimiento canjeado.",
   "426220b44f32c365": "Permitir que los agentes canjeen créditos de restablecimiento",
@@ -22837,5 +22836,6 @@
   "f7447032a1d49888": "Compactar y cambiar",
   "4eda5d9d5a7c8c19": "Compacta en la cuenta caliente, así que la nueva solo escribe el resumen.",
   "3706e27f33ba48f8": ["Bandeja de agentes · ", ["count"]],
-  "ae5c594130a957ab": "Entrega sin confirmar"
+  "ae5c594130a957ab": "Entrega sin confirmar",
+  "18a7616fd86b2615": ["Opus ", ["opus"], " · Fable ", ["fable"]]
 }

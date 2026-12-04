@@ -1989,7 +1989,7 @@ function IdleCompactionTierRow({ tier }: { readonly tier: IdleCompactionTierName
       }
       control={
         <div className="flex w-full items-center gap-3 sm:w-auto">
-          <div className="w-full sm:w-32">
+          <div className="w-full sm:w-48">
             <DraftInput
               size="sm"
               type="number"
@@ -2000,13 +2000,12 @@ function IdleCompactionTierRow({ tier }: { readonly tier: IdleCompactionTierName
               // Always and This time only still use the waiting minimum with its tier off.
               disabled={enabled === false && tier !== "waiting"}
               value={minTokens == null ? "" : String(minTokens)}
-              // Unset, the minimum is where compacting saves weekly usage on the account's plan.
               placeholder={
                 minTokens === null || computed === "mixed"
                   ? gt`Mixed`
                   : computed === null
                     ? undefined
-                    : gt`Auto: ${{ pro: formatContextWindowTokens(computed.pro) }} (Max ${{ max: formatContextWindowTokens(computed.max) }})`
+                    : gt`Opus ${{ opus: formatContextWindowTokens(computed.opus) }} · Fable ${{ fable: formatContextWindowTokens(computed.fable) }}`
               }
               onCommit={(next) => {
                 if (next.trim() === "") {
