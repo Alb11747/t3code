@@ -1,5 +1,6 @@
 import { presentThreadShell } from "@t3tools/client-runtime/state/models";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
+import { groupThreadsByReportTo } from "@t3tools/client-runtime/state/report-folders";
 import { isThreadWorking as isSidebarThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
 import * as DateTime from "effect/DateTime";
 import { deriveActiveWorkStartedAt } from "../session-logic.ts";
@@ -40,6 +41,7 @@ import {
   groupSidebarThreadsByProject,
   resolveSidebarFolderDot,
   sidebarFolderExpansionKeys,
+  sidebarProjectThreadWindow,
   withoutRemovedCheckout,
 } from "./Sidebar.logic";
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -1829,6 +1831,37 @@ describe("groupSidebarThreadsByProject", () => {
       { projectKey: "fleet", threads: [] },
     ]);
   });
+});
+
+it.each([
+  { name: "in a collapsed project", collapsed: true },
+  { name: "beyond the project preview", collapsed: false },
+])("keeps a reporter top-level when its owner is $name", ({ collapsed }) => {
+  const filler = { id: ThreadId.make("other"), environmentId: localEnvironmentId };
+  const owner = { id: ThreadId.make("coordinator"), environmentId: localEnvironmentId };
+  const reporter = {
+    id: ThreadId.make("reporter"),
+    environmentId: localEnvironmentId,
+    reportTo: { threadId: owner.id },
+  };
+  const window = (showAll: boolean, collapsed: boolean) =>
+    sidebarProjectThreadWindow({
+      threads: [filler, owner],
+      previewCount: 1,
+      routeThreadKey: null,
+      showAll,
+      collapsed,
+    });
+  const groupWithVisibleOwners = (visible: readonly (typeof owner)[]) =>
+    groupThreadsByReportTo({
+      threads: [filler, owner, reporter],
+      isOwnerShown: (thread) => visible.includes(thread),
+      staysTopLevel: () => false,
+      expandedOwnerKeys: new Set(),
+    });
+  const key = scopedThreadKey(scopeThreadRef(reporter.environmentId, reporter.id));
+  expect(groupWithVisibleOwners(window(false, collapsed).threads).nestedKeys.has(key)).toBe(false);
+  expect(groupWithVisibleOwners(window(true, false).threads).nestedKeys.has(key)).toBe(true);
 });
 
 describe("resolveSidebarFolderDot", () => {

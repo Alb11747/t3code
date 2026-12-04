@@ -13253,5 +13253,10 @@
   "f946d79221443f62": "Komprimieren und wechseln…",
   "193fb33fdadbd4d2": "Komprimiert auf dem warmen Konto, sodass das neue nur die Zusammenfassung schreibt.",
   "3706e27f33ba48f8": ["Agenten-Posteingang · ", ["count"]],
-  "ae5c594130a957ab": "Zustellung unbestätigt"
+  "ae5c594130a957ab": "Zustellung unbestätigt",
+  "293a67c240bdb33b": "Abgeschlossen",
+  "3bbfb30862ee6508": "Fehlgeschlagen",
+  "d4eb1f779523e500": "Gestoppt",
+  "d7df88d3f5e7494c": "Aktualisiert",
+  "d37cfceb8f3bacaa": "Meldender Thread"
 }

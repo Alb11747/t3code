@@ -22958,5 +22958,14 @@
   "4eda5d9d5a7c8c19": "Compacte sur le compte chaud, donc le nouveau n’écrit que le résumé.",
   "3706e27f33ba48f8": ["Boîte de réception des agents · ", ["count"]],
   "ae5c594130a957ab": "Livraison non confirmée",
-  "18a7616fd86b2615": ["Opus ", ["opus"], " · Fable ", ["fable"]]
+  "18a7616fd86b2615": ["Opus ", ["opus"], " · Fable ", ["fable"]],
+  "d37cfceb8f3bacaa": "Fil rapporteur",
+  "05577a4c32ba0980": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " terminé(s)"
+  ],
+  "ef739f0494c3851b": ["Ouvrir le fil ", ["title"]]
 }

@@ -25,7 +25,7 @@ import { serverEnvironment } from "../../state/server";
 import { environmentThreadDetails } from "../../state/threads";
 import { subagentCardElapsed } from "./subagent-card-presentation";
 import { useServerConfigs } from "../../state/entities";
-import { SubagentRow } from "./SubagentRow";
+import { SubagentCard, SubagentRow } from "./SubagentRow";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
 import { subagentThreadTarget } from "./threadAgentsPresentation";
 import { useLinkedThreadReach } from "../../state/linkedThread";
@@ -202,7 +202,7 @@ export function ThreadSubagentGroup(props: {
         </Pressable>
       ) : null}
       {!grouped || expanded ? (
-        <View className="mb-1 gap-px rounded-xl border border-border bg-card/30 p-1">
+        <SubagentCard>
           {agents.map((agent) => {
             // A task in a linked environment opens there, if this app is connected to it.
             const target = subagentThreadTarget(
@@ -264,7 +264,7 @@ export function ThreadSubagentGroup(props: {
               </Pressable>
             );
           })}
-        </View>
+        </SubagentCard>
       ) : null}
     </WorkLogBlock>
   );

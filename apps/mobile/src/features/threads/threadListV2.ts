@@ -1031,6 +1031,7 @@ export function buildThreadListV2Items(input: {
             ...orderedSnoozed,
             ...orderedSettled,
           ],
+          reporters: input.threads.filter((thread) => thread.archivedAt === null),
           isOwnerShown: (owner) => shownOwners.has(owner),
           staysTopLevel: (thread) =>
             threadListV2ReportStaysTopLevel(thread, resolveThreadListV2Status(thread)),

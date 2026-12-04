@@ -51,7 +51,6 @@ import {
   ArrowRightIcon,
   BotIcon,
   ChevronDownIcon,
-  CornerDownRightIcon,
   CornerLeftUpIcon,
   GitForkIcon,
   MessagesSquareIcon,
@@ -169,8 +168,24 @@ type RemoteSubagent = OrchestrationV2Subagent & {
 /** A task delegated to a linked environment has no thread here, so it gets its own row kind. */
 type LineageRow = ThreadRelationshipWalkRow | { readonly remote: RemoteSubagent };
 
-const lineageHeading = (title: string, ...counts: ReadonlyArray<string | null>) =>
-  [title, ...counts].filter((part) => part !== null).join(" · ");
+function lineageHeading(
+  title: string,
+  gt: ReturnType<typeof useGT>,
+  { running, nested = 0, stalled }: { running: number; nested?: number; stalled: number },
+): string {
+  return [
+    title,
+    running > 0 ? gt`${{ count: running }} running` : null,
+    nested > 0
+      ? gt({
+          context: "running agents started by this thread's subagents, or deeper",
+        })`${plural({ count: nested }, { one: part`${{ count: nested }} nested`, other: part`${{ count: nested }} nested` })}`
+      : null,
+    stalled > 0 ? gt`${{ count: stalled }} stalling` : null,
+  ]
+    .filter((part) => part !== null)
+    .join(" · ");
+}
 
 const lineageRowStatus = (row: LineageRow) =>
   "remote" in row ? row.remote.status : row.edge.status;
@@ -669,16 +684,16 @@ export function ThreadRelationshipsPanel(props: {
     // The graph rebuilds missing parents from lineage, so filter the rows it returns.
     .filter((row) => !isHiddenRelation(row.threadId) && !isHiddenUnloadedRelation(row))
     .map((row) => {
-      // Fork: the edge carries the reporting thread's status, not its owner's.
-      if (row.edge.kind === "report" && row.edge.targetThreadId === props.threadId) {
-        return { ...row, edge: { ...row.edge, status: threadRelationshipRowStatus(graph, row) } };
-      }
       const agent =
         row.edge.kind === "subagent" && !isParentThreadRelationship(row.edge, props.threadId)
           ? subagentsByThreadId.get(row.threadId)
           : undefined;
       const workflowGroup = agent === undefined ? undefined : workflowGroupsById.get(agent.id);
-      const ownStatus = workflowGroup?.workflow.status ?? row.edge.status;
+      // A report edge carries the reporter's status. The owner's row reads its own shell.
+      const ownStatus =
+        row.edge.kind === "report"
+          ? threadRelationshipRowStatus(graph, row)
+          : (workflowGroup?.workflow.status ?? row.edge.status);
       const descendantStatus =
         row.edge.kind === "subagent" &&
         !isParentThreadRelationship(row.edge, props.threadId) &&
@@ -815,7 +830,15 @@ export function ThreadRelationshipsPanel(props: {
       rows: [...previous, ...remotePrevious],
       expanded: previousExpanded,
     },
-    { id: "reporting", label: gt`Reporting threads`, rows: reporting, expanded: true },
+    {
+      id: "reporting",
+      label: lineageHeading(gt`Reporting threads`, gt, {
+        running: reporting.filter(({ edge }) => edge.status === "running").length,
+        stalled: reporting.filter(({ edge }) => edge.status === "stalled").length,
+      }),
+      rows: reporting,
+      expanded: true,
+    },
   ];
   const runningCount =
     (projection?.subagents.filter(
@@ -971,6 +994,7 @@ export function ThreadRelationshipsPanel(props: {
       node?.thread ??
       null;
     const isSubagent = edge.kind === "subagent";
+    const isReporter = edge.kind === "report" && edge.sourceThreadId === props.threadId;
     const isMergeTarget = threadId === mergeTargetThreadId;
     const isParent = isParentThreadRelationship(edge, props.threadId);
     const relationStatus =
@@ -988,13 +1012,10 @@ export function ThreadRelationshipsPanel(props: {
       nestedTree.rowsByChild
         .get(threadId)
         ?.filter((row) => row.depth === 1 && row.status === "stalled").length ?? 0;
-    const RelationshipIcon = isParent
-      ? CornerLeftUpIcon
-      : edge.kind === "report"
-        ? edge.targetThreadId === props.threadId
-          ? CornerLeftUpIcon
-          : CornerDownRightIcon
-        : isSubagent
+    const RelationshipIcon =
+      isParent || (edge.kind === "report" && !isReporter)
+        ? CornerLeftUpIcon
+        : isSubagent || isReporter
           ? BotIcon
           : node?.thread?.lineage.sideChat === true
             ? MessagesSquareIcon
@@ -1005,6 +1026,22 @@ export function ThreadRelationshipsPanel(props: {
       projectedAgent === undefined ? undefined : workflowGroupsById.get(projectedAgent.id);
     const agent = workflowGroup ? projectedAgent : currentSubagent(projectedAgent, childThread);
     const failed = rowStatus === "failed" || rowStatus === "error";
+    const reporterStartedAt =
+      (rowStatus === "running" ? childThread?.activityRunStartedAt : null) ??
+      childThread?.latestRunStartedAt;
+    const reporterCompletedAt = childThread?.latestRunCompletedAt;
+    const elapsedAgent =
+      agent ??
+      (isReporter && (rowStatus === "running" || rowStatus === "completed")
+        ? {
+            status: rowStatus,
+            startedAt: reporterStartedAt == null ? null : DateTime.formatIso(reporterStartedAt),
+            completedAt:
+              rowStatus === "completed" && reporterCompletedAt != null
+                ? DateTime.formatIso(reporterCompletedAt)
+                : null,
+          }
+        : undefined);
     const canStop =
       agent &&
       (agent.origin === "app_owned" ||
@@ -1028,7 +1065,8 @@ export function ThreadRelationshipsPanel(props: {
         threadId,
       isSubagent,
     });
-    const childSelection = agent?.origin === "app_owned" ? childThread?.modelSelection : undefined;
+    const childSelection =
+      agent?.origin === "app_owned" || isReporter ? childThread?.modelSelection : undefined;
     const providerInstanceId =
       childSelection?.instanceId ?? agent?.providerInstanceId ?? childThread?.providerInstanceId;
     const provider = providers?.find((entry) => entry.instanceId === providerInstanceId);
@@ -1075,7 +1113,7 @@ export function ThreadRelationshipsPanel(props: {
     const relationshipContent = (
       <>
         <ThreadRelationshipIcon
-          driver={isSubagent && !isParent ? providerDriver : undefined}
+          driver={(isSubagent && !isParent) || isReporter ? providerDriver : undefined}
           provider={provider}
           providerEntries={providerEntries}
           fallbackIcon={RelationshipIcon}
@@ -1091,17 +1129,17 @@ export function ThreadRelationshipsPanel(props: {
             {gt`${{ count: stalledChildren }} stalling`}
           </span>
         ) : null}
-        {agent ? null : (
+        {agent || isReporter ? null : (
           <ArrowRightIcon className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
         )}
-        {agent &&
+        {elapsedAgent &&
         !failed &&
         !stalled &&
-        (deriveSubagentElapsedMs(agent, 0) !== null || canStopWorkflow) ? (
+        (deriveSubagentElapsedMs(elapsedAgent, 0) !== null || canStopWorkflow) ? (
           <span
             className={`shrink-0 text-2xs font-normal tabular-nums text-muted-foreground ${canStopWorkflow ? "min-w-6 text-end" : ""} ${trailingVisibilityClass}`}
           >
-            <AgentElapsed agent={agent} compact />
+            <AgentElapsed agent={elapsedAgent} compact />
           </span>
         ) : !isMergeTarget ? (
           <span
@@ -1253,13 +1291,8 @@ export function ThreadRelationshipsPanel(props: {
           headingId="thread-details-lineage-heading"
           title={lineageHeading(
             gt({ context: "thread details section: parent and child agents" })`Lineage`,
-            runningCount > 0 ? gt`${{ count: runningCount }} running` : null,
-            nestedTree.runningCount > 0
-              ? gt({
-                  context: "running agents started by this thread's subagents, or deeper",
-                })`${plural({ count: nestedTree.runningCount }, { one: part`${{ count: nestedTree.runningCount }} nested`, other: part`${{ count: nestedTree.runningCount }} nested` })}`
-              : null,
-            stalledCount > 0 ? gt`${{ count: stalledCount }} stalling` : null,
+            gt,
+            { running: runningCount, nested: nestedTree.runningCount, stalled: stalledCount },
           )}
           // A lone "Previous agents" row names itself; the heading returns for status or actions.
           showHeading={
@@ -1353,11 +1386,10 @@ export function ThreadRelationshipsPanel(props: {
       {sideChatsVisible ? (
         <ThreadDetailsSection
           headingId="thread-details-side-chats-heading"
-          title={lineageHeading(
-            gt`Side chats`,
-            runningSideChats > 0 ? gt`${{ count: runningSideChats }} running` : null,
-            stalledSideChats > 0 ? gt`${{ count: stalledSideChats }} stalling` : null,
-          )}
+          title={lineageHeading(gt`Side chats`, gt, {
+            running: runningSideChats,
+            stalled: stalledSideChats,
+          })}
           data-thread-side-chats-panel
         >
           <ThreadLineageGroup

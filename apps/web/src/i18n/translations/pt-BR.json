@@ -22852,5 +22852,14 @@
   "4eda5d9d5a7c8c19": "Compacta na conta aquecida, então a nova grava só o resumo.",
   "3706e27f33ba48f8": ["Caixa de entrada dos agentes · ", ["count"]],
   "ae5c594130a957ab": "Entrega não confirmada",
-  "18a7616fd86b2615": ["Opus ", ["opus"], " · Fable ", ["fable"]]
+  "18a7616fd86b2615": ["Opus ", ["opus"], " · Fable ", ["fable"]],
+  "d37cfceb8f3bacaa": "Conversa que enviou o relatório",
+  "05577a4c32ba0980": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " concluídas"
+  ],
+  "ef739f0494c3851b": ["Abrir conversa ", ["title"]]
 }

@@ -337,6 +337,54 @@ it("keeps focus on the list when Show more pages reveal the last rows", async ()
   await expect.element(screen.getByRole("list", { name: "Related threads" })).toHaveFocus();
 });
 
+it("uses agent timing and status counts for reporting threads in Lineage", async () => {
+  setup();
+  const projection = makeThreadProjectionFixture();
+  state.projection = projection;
+  const provider: ServerProvider = {
+    instanceId: projection.thread.providerInstanceId,
+    driver: ProviderDriverKind.make("codex"),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: DateTime.formatIso(projection.thread.updatedAt),
+    models: [],
+    slashCommands: [],
+    skills: [],
+  };
+  state.providers.set(environmentId, [provider]);
+  const reporter = (title: string, status: "running" | "failed") => ({
+    ...makeThreadFixture({ id: ThreadId.make(title), title }).source,
+    providerInstanceId: provider.instanceId,
+    reportTo: { threadId: projection.thread.id },
+    activityRunStatus: status,
+    activityRunStartedAt: status === "running" ? DateTime.makeUnsafe("2026-01-01T00:00:00Z") : null,
+  });
+  state.relatedShells = [
+    reporter("Running reporter", "running"),
+    reporter("Failed reporter", "failed"),
+  ];
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={projection.thread.id}
+      showLineage
+      showSideChats={false}
+    />,
+  );
+
+  await expect
+    .element(screen.getByRole("button", { name: /Reporting threads.*1 running.*1 failed/ }))
+    .toBeVisible();
+  const running = screen.getByRole("button", { name: /Running reporter/ });
+  await expect.element(running.getByText(/^\d+(?:\.\d+)?[smh]$/)).toBeVisible();
+  expect(
+    running.element().querySelector(".lucide-corner-down-right, .lucide-arrow-right"),
+  ).toBeNull();
+});
+
 it("shows a lineage thread's full title in its tooltip", async () => {
   setup();
   const longTitle = "Compare the lineage tooltip against a title that the row truncates";
