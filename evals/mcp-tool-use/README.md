@@ -377,7 +377,7 @@ Limits: the shell is simulated, so a CLI's output is the simulator's reading of 
 - `packages/provider-core/src/server/orchestrationInstructions.ts`
 - `apps/server/src/provider/CodexDeveloperInstructions.ts`
 - `apps/server/src/mcp/toolkits/*/tools.ts` and `apps/server/src/mcp/toolkits/*/tools.fork.ts` (tool descriptions)
-- `packages/contracts/src/*Mcp.ts` (parameter descriptions and result text)
+- `packages/contracts/src/*Mcp.ts` and `packages/contracts/src/*Mcp.fork.ts` (parameter descriptions and result text)
 
 ## Templates
 
