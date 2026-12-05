@@ -637,6 +637,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     runContinuationWorker = true,
     settingsLayer = ServerSettings.layerTest({ responseStreamingMode: "turn" }).pipe(Layer.orDie),
     onSteer = () => Effect.void,
+    flushAgentMessagesAtBoundary,
     extraAdapters = [],
     beforeFirstTurnStarts = () => Effect.void,
     beforePrompt = () => Effect.void,
@@ -659,6 +660,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     onSteer?: (
       turn: ProviderAdapter.ProviderAdapterV2SteerInput,
     ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error>;
+    flushAgentMessagesAtBoundary?: ProviderAdapter.ProviderAdapterV2SessionRuntime["flushAgentMessagesAtBoundary"];
     extraAdapters?: ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]>;
     /** Runs while the first run is still starting, before its provider turn opens. */
     beforeFirstTurnStarts?: (
@@ -807,6 +809,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
             lastError: null,
           },
           events: Stream.fromQueue(events),
+          ...(flushAgentMessagesAtBoundary === undefined ? {} : { flushAgentMessagesAtBoundary }),
           ensureThread: ({ threadId, forceNewNativeThread }) =>
             Effect.succeed({
               id: ProviderThreadId.make(`provider-thread:${threadId}`),
@@ -9492,9 +9495,10 @@ it.effect.each(queueDrainRaceCases)(
     Effect.scoped(
       Effect.gen(function* () {
         const name = "mcp-now-before-drain";
-        const steerObserved = yield* Deferred.make<void>();
+        const startupBoundary = yield* Deferred.make<ProviderTurnId>();
         const harness = yield* nextTurnSelectionHarness(name, {
-          onSteer: () => Deferred.succeed(steerObserved, undefined).pipe(Effect.asVoid),
+          flushAgentMessagesAtBoundary: (id) =>
+            Deferred.succeed(startupBoundary, id).pipe(Effect.asVoid),
         });
         yield* Effect.gen(function* () {
           const engine = yield* Orchestrator.OrchestratorV2;
@@ -9614,35 +9618,24 @@ it.effect.each(queueDrainRaceCases)(
             projectId: ProjectId.make(`project:${name}`),
             mode: "auto",
           });
-          const boundaryReady =
-            mode === "starting-with-inbox" || mode === "starting-with-structured"
-              ? yield* engine.streamDomainEvents.pipe(
-                  Stream.filter(
-                    (event) =>
-                      event.type === "provider-turn.updated" &&
-                      event.runId === older.id &&
-                      event.payload.status === "running",
-                  ),
-                  Stream.take(1),
-                  Stream.runDrain,
-                  Effect.forkScoped({ startImmediately: true }),
-                )
-              : undefined;
+          const boundaryReady = startsQueuedTurn
+            ? yield* engine.streamDomainEvents.pipe(
+                Stream.filter(
+                  (event) =>
+                    event.type === "provider-turn.updated" &&
+                    event.runId === older.id &&
+                    event.payload.status === "running",
+                ),
+                Stream.take(1),
+                Stream.runDrain,
+                Effect.forkScoped({ startImmediately: true }),
+              )
+            : undefined;
           yield* worker.drain();
           assert.equal(harness.started[1]?.runId, mode === "queue" ? newer.run.id : older.id);
           assert.equal(newer.delivery, mode === "queue" ? "started" : "queued");
           assert.isTrue(newer.run.nowDelivery);
-          if (mode === "starting") {
-            yield* Deferred.await(steerObserved).pipe(
-              Effect.raceFirst(
-                Effect.forever(worker.awaitWork.pipe(Effect.andThen(worker.drain()))),
-              ),
-            );
-            assert.deepEqual(
-              harness.steered.map((text) => text.split("\n").at(-1)),
-              [send.text],
-            );
-          } else if (boundaryReady !== undefined) {
+          if (boundaryReady !== undefined) {
             const projection = yield* engine.getThreadProjection(threadId);
             const attempt = projection.runs.find((run) => run.id === older.id)?.activeAttemptId;
             if (
@@ -9651,10 +9644,20 @@ it.effect.each(queueDrainRaceCases)(
               )
             )
               yield* Fiber.join(boundaryReady);
+            if (mode !== "starting-with-structured") {
+              assert.equal(
+                yield* Deferred.await(startupBoundary),
+                ProviderTurnId.make(`provider-turn:${attempt}`),
+              );
+            }
             const offers = yield* offerAtToolBoundary(threadId, older.id);
             assert.deepEqual(
               offers.map(({ messageId }) => messageId),
-              mode === "starting-with-inbox" ? ["fyi-before-startup-steer", send.messageId] : [],
+              mode === "starting-with-inbox"
+                ? ["fyi-before-startup-steer", send.messageId]
+                : mode === "starting"
+                  ? [send.messageId]
+                  : [],
             );
             yield* receiveAtToolBoundary(threadId, older.id, offers);
             assert.deepEqual(harness.steered, []);
