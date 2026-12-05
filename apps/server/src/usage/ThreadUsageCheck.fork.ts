@@ -26,16 +26,17 @@ type UsageVerdict =
       readonly expectation?: { readonly at: string; readonly expiresAt: string };
     };
 
-const CREDIT_READING_MAX_GAP_MS = 120_000; // CodexResets uses the same interval for paired readings.
+// CodexResets uses the same sample gap and allowance for reset timestamp drift.
+const CREDIT_READING_MAX_GAP_MS = 120_000;
+const WEEKLY_RESET_TOLERANCE_MS = 60_000;
 const MAX_CREDIT_ACCOUNTS = 1000;
 
 type CreditReading = {
   readonly checkedAt: number;
   readonly planType: string;
-  readonly resetsAt: string;
+  readonly resetsAt: number;
   readonly balance: number | undefined;
   readonly credits: ServerProviderUsageLimits["usageCredits"];
-  readonly full: boolean;
   readonly draining: boolean;
 };
 
@@ -47,7 +48,8 @@ function codexCreditsDraining(
 ): boolean {
   if (account === undefined || limits.planType === undefined) return false;
   const weekly = limits.windows.find((window) => window.kind === "weekly");
-  if (!weekly?.resetsAt || Date.parse(weekly.resetsAt) <= now) {
+  const resetsAt = Date.parse(weekly?.resetsAt ?? "");
+  if (weekly === undefined || !Number.isFinite(resetsAt) || resetsAt <= now) {
     readings.delete(account);
     return false;
   }
@@ -55,7 +57,10 @@ function codexCreditsDraining(
   const previous = readings.get(account);
   const full = weekly.usedPercent >= 100;
   const sameWindow =
-    previous?.resetsAt === weekly.resetsAt && previous.planType === limits.planType;
+    previous !== undefined &&
+    previous.planType === limits.planType &&
+    previous.resetsAt > now &&
+    Math.abs(previous.resetsAt - resetsAt) <= WEEKLY_RESET_TOLERANCE_MS;
   if (previous && checkedAt <= previous.checkedAt) {
     return sameWindow && full && previous.draining;
   }
@@ -67,20 +72,17 @@ function codexCreditsDraining(
     previous !== undefined &&
     full &&
     sameWindow &&
-    (previous.draining ||
-      (previous.full &&
-        checkedAt - previous.checkedAt <= CREDIT_READING_MAX_GAP_MS &&
-        previous.balance !== undefined &&
-        balance !== undefined &&
-        balance < previous.balance));
+    checkedAt - previous.checkedAt <= CREDIT_READING_MAX_GAP_MS &&
+    previous.balance !== undefined &&
+    balance !== undefined &&
+    balance < previous.balance;
   readings.delete(account);
   readings.set(account, {
     checkedAt,
     planType: limits.planType,
-    resetsAt: weekly.resetsAt,
+    resetsAt,
     balance,
     credits: limits.usageCredits,
-    full,
     draining,
   });
   if (readings.size > MAX_CREDIT_ACCOUNTS) {
@@ -136,14 +138,19 @@ function verdict(
       (window.modelIds === undefined || window.modelIds.includes(model))
     );
   });
+  const scopedLimits = { ...limits, windows };
+  const block = exhaustedUsageWindow({ ...provider, usageLimits: scopedLimits }, now, model);
   if (provider.driver === "codex" && planOnly) {
-    const reset = accountResetAtMs(provider.driver, { ...limits, windows }, model, now);
+    const weeklyReset = windows.some(
+      (window) =>
+        window.kind === "weekly" &&
+        window.usedPercent >= 100 &&
+        window.resetsAt !== undefined &&
+        Date.parse(window.resetsAt) <= now,
+    );
     const draining = codexDraining(limits);
-    if (
-      draining ||
-      (limits.rateLimitReached === true &&
-        (reset !== null || Date.parse(limits.checkedAt) >= after))
-    ) {
+    if (draining || (limits.rateLimitReached === true && block !== undefined && !weeklyReset)) {
+      const reset = accountResetAtMs(provider.driver, scopedLimits, model, now);
       return {
         status: "limited",
         resetAt: reset === null ? null : DateTime.formatIso(DateTime.makeUnsafe(reset)),
@@ -155,11 +162,6 @@ function verdict(
   }
   if (windows.length === 0) return { status: "unknown" };
   // Stale full bars may have reset, but only a new reading proves quota is available.
-  const block = exhaustedUsageWindow(
-    { ...provider, usageLimits: { ...limits, windows } },
-    now,
-    model,
-  );
   const hasFullWindow = windows.some((w) => w.usedPercent >= 100);
   if (block === undefined && !(retainCodexExhaustion && hasFullWindow)) {
     return windows.some((w) => w.usedPercent >= 100)
