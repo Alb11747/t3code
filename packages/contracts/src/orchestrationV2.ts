@@ -1745,9 +1745,39 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
 );
 export type OrchestrationV2NotificationSource = typeof OrchestrationV2NotificationSource.Type;
 
+export const OrchestrationV2InboxEntry = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("turn"),
+    messageId: MessageId,
+    sentAt: Schema.optional(Schema.DateTimeUtc),
+    prompt: Schema.optional(Schema.String),
+    text: Schema.String,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("fyi"),
+    messageId: MessageId,
+    sentAt: Schema.optional(Schema.DateTimeUtc),
+    text: Schema.String,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("omitted"),
+    messageId: MessageId,
+    text: Schema.String,
+  }),
+]);
+export type OrchestrationV2InboxEntry = typeof OrchestrationV2InboxEntry.Type;
+
+const InboxDeliveryFields = {
+  inboxSentAt: Schema.optional(Schema.DateTimeUtc),
+  inboxDeliveredAt: Schema.optional(Schema.DateTimeUtc),
+  inboxEntries: Schema.optional(Schema.Array(OrchestrationV2InboxEntry)),
+} as const;
+
 export const OrchestrationV2ReportBatchReceipt = Schema.Union([
   Schema.Literal("omit"),
   Schema.Struct({
+    summary: Schema.optional(Schema.String),
+    ...InboxDeliveryFields,
     completedTurns: Schema.optional(PositiveInt),
     fyiCount: Schema.optional(PositiveInt),
     detail: Schema.String,
@@ -1756,6 +1786,7 @@ export const OrchestrationV2ReportBatchReceipt = Schema.Union([
 export type OrchestrationV2ReportBatchReceipt = typeof OrchestrationV2ReportBatchReceipt.Type;
 
 export const OrchestrationV2Notification = Schema.Struct({
+  ...InboxDeliveryFields,
   source: OrchestrationV2NotificationSource,
   outcome: OrchestrationV2NotificationOutcome,
   requiresAnswer: Schema.optional(Schema.Literal(true)),
@@ -2205,6 +2236,12 @@ export const OrchestrationV2TurnItem = Schema.Union([
     ...OrchestrationV2TurnItemBaseFields,
     ...OrchestrationV2CreationFields,
     type: Schema.Literal("user_message"),
+    messageDelivery: Schema.optional(
+      Schema.Struct({
+        sentAt: Schema.DateTimeUtc,
+        deliveredAt: Schema.DateTimeUtc,
+      }),
+    ),
     messageId: MessageId,
     scheduledTaskId: Schema.optional(ScheduledTaskId),
     senderThreadId: Schema.optional(ThreadId),

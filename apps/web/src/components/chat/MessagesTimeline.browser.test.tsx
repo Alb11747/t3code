@@ -424,10 +424,10 @@ describe("MessagesTimeline work rows", () => {
     await using screen = await renderTimeline([message("Next prompt"), ...notices]);
     expect(screen.text()).not.toContain(first.preview);
     expect(screen.text()).toContain(urgent.preview);
-    await click(screen.button("2 inbox messages"));
-    expect(screen.text()).toContain("Finished 12 turns · 1 message");
+    await click(screen.button(/Updates from 2 threads/));
+    expect(screen.text()).toContain("Finished 12 turns · 1 FYI");
     expect(screen.text()).toContain(first.preview);
-    expect(screen.text()).toContain("Colleague · 2 messages · A short note");
+    expect(screen.text()).toContain("Colleague · 2 FYI messages · A short note");
     await click(screen.button(/Finished 12 turns/));
     await expect.element(screen.getByText(/Check the tests/)).toBeVisible();
     await expect.element(screen.getByText("The retry case passed.")).toBeVisible();
@@ -439,10 +439,48 @@ describe("MessagesTimeline work rows", () => {
       },
     };
     expect(screen.text()).not.toContain("Full message was fetched on demand.");
-    await click(screen.button(/Colleague · 2 messages · A short note/));
+    await click(screen.button(/Colleague · 2 FYI messages · A short note/));
     await expect
       .element(screen.getByText("Full message was fetched on demand.", { exact: true }))
       .toBeVisible();
+  });
+
+  it("shows one delivered FYI in full beside its sender and both clocks", async () => {
+    const deliveredAt = DateTime.makeUnsafe(CREATED_AT);
+    const sentAt = DateTime.makeUnsafe(deliveredAt.epochMilliseconds - 180_000);
+    const notice = v2Item("notification", {
+      source: { kind: "agent_fyi", threadId: "sender-1" },
+      outcome: "updated",
+      summary: "Colleague",
+      preview: "The build is ready.",
+      fyiCount: 1,
+      inboxSentAt: sentAt,
+      inboxDeliveredAt: deliveredAt,
+      inboxEntries: [
+        {
+          kind: "fyi",
+          messageId: "fyi:build",
+          sentAt,
+          text: "The build is ready.\n\n**Check the receipt.**",
+        },
+      ],
+      updatedAt: deliveredAt,
+    });
+    setup();
+    await using screen = await renderTimeline([
+      work("only-fyi", {
+        tone: "info",
+        itemType: "notification",
+        label: "Colleague",
+        projectedItem: notice,
+        structuredPayload: (notice as { item: object }).item,
+      }),
+      message("Next prompt"),
+    ]);
+    expect(screen.text()).toContain("Colleague");
+    expect(screen.text()).toMatch(/sent \d\d:\d\d · delivered \d\d:\d\d \(3 min later\)/u);
+    expect(screen.text()).not.toContain("Updates from");
+    await expect.element(screen.getByText("Check the receipt.", { exact: true })).toBeVisible();
   });
 
   it.each([{}, { detail: "printf …", detailTruncated: true }])(

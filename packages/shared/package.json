@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./messagingTime": {
+      "types": "./src/messagingTime.fork.ts",
+      "import": "./src/messagingTime.fork.ts"
+    },
     "./png": {
       "types": "./src/png.ts",
       "import": "./src/png.ts"

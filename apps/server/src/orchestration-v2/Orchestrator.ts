@@ -257,9 +257,11 @@ import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
 import { receivingTurnAccepted } from "./ProviderTurnAcceptance.fork.ts";
 import { isBatchableAgentText } from "./AgentMessageBatch.fork.ts";
+import { messagingAge } from "@t3tools/shared/messagingTime";
 import {
   isAutomaticCompletionRun,
   canBatchQueuedMessage,
+  isExplicitQueue,
   isPassiveInboxRun,
   isNowDelivery,
   inboxOverflowLead,
@@ -3309,8 +3311,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (trigger !== undefined && !isNativeMaintenanceCommand(trigger)) {
         const overflow = inboxOverflowLead(
           projection,
-          isSlashCommand(trigger) ? PROVIDER_SEND_TURN_MAX_INPUT_CHARS : trigger.text.length,
+          isSlashCommand(trigger)
+            ? PROVIDER_SEND_TURN_MAX_INPUT_CHARS
+            : expandAssistantCitationsForProvider(trigger.text).length,
           { run: storedQueuedRun, message: trigger },
+          yield* DateTime.now,
         );
         if (overflow !== undefined) {
           storedQueuedRun = { ...overflow, inboxTriggerMessageId: trigger.id };
@@ -3975,6 +3980,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(freshContext ? { freshContext: true } : {}),
         providerThreadId: queuedProviderThread.id,
         inputIntent: "queued_turn",
+        ...(queuedRun.nowDelivery === true &&
+        messagingAge(queuedMessage.createdAt.epochMilliseconds, now.epochMilliseconds).unit !== "s"
+          ? { messageDelivery: { sentAt: queuedMessage.createdAt, deliveredAt: now } }
+          : {}),
         status: "completed",
         startedAt: now,
         completedAt: now,
@@ -7844,6 +7853,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly delegatedCompletion?: OrchestrationV2ConversationMessage["delegatedCompletion"];
     readonly notification?: OrchestrationV2ConversationMessage["notification"];
     readonly forceRestart: boolean;
+    readonly originalNowSentAt?: DateTime.Utc;
     readonly deliveredInProviderTurnId?: OrchestrationV2ProviderTurn["id"];
     readonly reportBatch?:
       | import("@t3tools/contracts").OrchestrationV2ReportBatchReceipt
@@ -7923,6 +7933,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             input.command.type === "queued-message.promote-to-steer"
               ? "promoted_queued_to_steer"
               : "steer",
+          ...(input.originalNowSentAt !== undefined &&
+          messagingAge(input.originalNowSentAt.epochMilliseconds, now.epochMilliseconds).unit !==
+            "s"
+            ? { messageDelivery: { sentAt: input.originalNowSentAt, deliveredAt: now } }
+            : {}),
           text: input.text,
           attachments: input.attachments,
           ...(input.context ? { context: input.context } : {}),
@@ -9347,8 +9362,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         dispatchMode = { type: "start_immediately" };
       } else if (
-        // After Stop the steer must still fail below; queueing it instead would
-        // start the update on its own once the provider stops.
+        nowIntent &&
+        dispatchMode.type === "steer_active" &&
+        (yield* stopReachedRun(command, command.threadId, targetRunId))
+      ) {
+        dispatchMode = { type: "queue_after_active" };
+      } else if (
         dispatchMode.type === "steer_active" &&
         goalCommand === null &&
         !(yield* stopReachedRun(command, command.threadId, targetRunId))
@@ -9846,14 +9865,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.steerFollowUpOfRunId === undefined
         ? undefined
         : projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
-    // Stop holds the queue: an agent's ordinary send waits behind the user's held messages
-    // instead of starting first. An explicit restart still starts now.
+    // Stop keeps explicit Queue items held. New Now input can start its own turn.
     const stoppedQueueRun =
       activeRun === undefined &&
       worktreeMissingRun === undefined &&
       (dispatchMode.type === "queue_after_active" || dispatchMode.type === "start_immediately") &&
       command.createdBy === "agent" &&
       command.creationSource === "mcp" &&
+      !nowIntent &&
       command.deliveryIntent !== "restart" &&
       // A follow-up held for its failed compaction holds only itself.
       projection.runs.some(
@@ -9962,7 +9981,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       !isNativeMaintenanceCommand(command)
         ? inboxOverflowLead(
             projection,
-            isSlashCommand(command) ? PROVIDER_SEND_TURN_MAX_INPUT_CHARS : dispatchText.length,
+            isSlashCommand(command)
+              ? PROVIDER_SEND_TURN_MAX_INPUT_CHARS
+              : expandAssistantCitationsForProvider(dispatchText).length,
+            undefined,
+            yield* DateTime.now,
           )
         : undefined;
     const queueBehindRun =
@@ -10033,7 +10056,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const waitsForFreshContext =
       command.deliveryIntent !== "steer" &&
       command.dispatchMode.type !== "steer_active" &&
-      projection.runs.some((run) => run.status === "queued" && run.freshContext === true);
+      projection.runs.some(
+        (run) =>
+          run.status === "queued" &&
+          run.freshContext === true &&
+          (command.nowDelivery !== true || !isExplicitQueue(run)),
+      );
     // The normal startup watcher can deliver these once the post-compaction turn is running.
     const requestedSteeringIntent =
       command.deliveryIntent ??
@@ -10071,8 +10099,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       blockingCompactionId !== undefined
         ? requestedSteeringIntent
         : undefined;
-    const startupDeliveryIntent =
-      steerWhenReadyRunId !== undefined
+    const nowWaitsForStop =
+      nowIntent &&
+      activeRun !== undefined &&
+      (yield* stopReachedRun(command, command.threadId, activeRun.id));
+    const startupDeliveryIntent = nowWaitsForStop
+      ? undefined
+      : steerWhenReadyRunId !== undefined
         ? command.deliveryIntent === "auto"
           ? "auto"
           : "steer"
@@ -10126,6 +10159,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const deliverAtToolBoundary =
         compactionDeliveryIntent === undefined &&
         command.inboxOnly !== true &&
+        !nowWaitsForStop &&
         !freshContext &&
         (!nowIntent || !hasOwnTurnInput) &&
         outputSchema === undefined &&
@@ -10346,7 +10380,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
         ...(worktreeMissingRun !== undefined ||
         steerFollowUpSource?.status === "cancelled" ||
-        (heldRunsToRelease.length === 0 &&
+        (!nowIntent &&
+          heldRunsToRelease.length === 0 &&
           queueIsHeld &&
           !wakeSkipsHold &&
           queuedRunStop?.skipsHeldQueue !== true)
@@ -10384,7 +10419,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : { deliveryIntent: compactionDeliveryIntent ?? startupDeliveryIntent }),
         ...(compactionDeliveryIntent === undefined
           ? {}
-          : { steerAfterCompactionMessageId: blockingCompactionId }),
+          : { nowDelivery: true as const, steerAfterCompactionMessageId: blockingCompactionId }),
         ...(freshContext ? { freshContext: true } : {}),
         ...output,
       };
@@ -15652,6 +15687,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }),
       targetRunId,
       messageId: queuedMessage.id,
+      ...(queuedRun.nowDelivery === true ? { originalNowSentAt: queuedMessage.createdAt } : {}),
       text: queuedMessage.text,
       attachments: queuedMessage.attachments,
       ...(queuedMessage.context ? { context: queuedMessage.context } : {}),
@@ -15847,6 +15883,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         commandType: command.type,
         cause: `Run ${command.runId} is not queued.`,
+      });
+    }
+    if (queuedRun?.boundaryOffer !== undefined) {
+      return yield* new OrchestratorCommandRejectedError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause:
+          "This message is awaiting provider confirmation. Wait for its delivery outcome before cancelling it.",
       });
     }
     const queuedMessage = projection.messages.find(

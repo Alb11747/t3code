@@ -161,10 +161,11 @@ export function projectTurnItemForWire(item: OrchestrationV2TurnItem): Orchestra
     case "notification": {
       if (
         item.source.kind === "agent_fyi" ||
-        (item.source.kind === "reporting_thread" && item.completedTurns !== undefined)
+        (item.source.kind === "reporting_thread" &&
+          (item.completedTurns !== undefined || item.inboxEntries !== undefined))
       ) {
-        if (item.detail === undefined) return item;
-        const { detail: _detail, ...preview } = item;
+        if (item.detail === undefined && item.inboxEntries === undefined) return item;
+        const { detail: _detail, inboxEntries: _inboxEntries, ...preview } = item;
         return { ...preview, detailTruncated: true };
       }
       if (item.source.kind !== "command") return item;

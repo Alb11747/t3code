@@ -16439,7 +16439,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     )
                       return {};
                     const prepared = [];
-                    for (const group of groupAgentReportOffers(offers)) {
+                    for (const group of groupAgentReportOffers(offers, yield* DateTime.now)) {
                       const offer = group.lead;
                       const reservation = yield* reserveClaudePdfBudget(
                         pdfBudgets.get(nativeThreadId) ??
@@ -16450,7 +16450,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                         persistAttachmentBudget(nativeThreadId),
                       );
                       const shared =
-                        group.offers.length > 1 && group.blocks !== undefined
+                        (group.offers.length > 1 ||
+                          group.offers.some((item) => item.passive === true)) &&
+                        group.blocks !== undefined
                           ? group.blocks
                           : undefined;
                       const message = yield* makeClaudeUserMessageWithAttachments({

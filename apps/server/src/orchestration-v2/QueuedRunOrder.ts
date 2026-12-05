@@ -6,11 +6,17 @@ import {
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
 } from "@t3tools/contracts";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 import { hasClaudeSkillMention } from "../provider/Drivers/ClaudeSkillDispatch.ts";
-import { coalesceInboxReports, compareInboxArrival } from "./ReportInboxBatch.fork.ts";
+import {
+  coalesceInboxReports,
+  compareInboxArrival,
+  inboxDeliveryHeader,
+  INBOX_SENDER_TITLE_CHARS,
+} from "./ReportInboxBatch.fork.ts";
 import {
   batchItemText,
   hasBatchableText,
@@ -233,10 +239,42 @@ function pendingInbox(projection: Pick<OrchestrationV2ThreadProjection, "runs" |
     .sort(compareQueuedInputs);
 }
 
+function renderedInboxSize(
+  messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
+  passiveIds: ReadonlySet<OrchestrationV2ConversationMessage["id"]>,
+  lead?: { message: OrchestrationV2ConversationMessage; text: string },
+  deliveredAt?: DateTime.Utc,
+) {
+  const options =
+    deliveredAt === undefined || passiveIds.size === 0
+      ? undefined
+      : {
+          deliveredAt,
+          // Sender titles are loaded at binding, after the scheduler decides whether to split.
+          senderTitles: new Map(
+            messages.flatMap(({ id, senderThreadId, linkedSender }) =>
+              passiveIds.has(id) && senderThreadId !== undefined && linkedSender === undefined
+                ? [[senderThreadId, "x".repeat(INBOX_SENDER_TITLE_CHARS)] as const]
+                : [],
+            ),
+          ),
+        };
+  const text = coalesceInboxReports(messages, lead?.message.id, passiveIds, options)
+    .map((entry) =>
+      entry === lead?.message
+        ? lead.text
+        : projectComposerContextForProvider({ text: batchItemText(entry), records: [] }),
+    )
+    .join("\n\n");
+  const header = options === undefined ? "" : inboxDeliveryHeader(options.deliveredAt) + "\n\n";
+  return expandAssistantCitationsForProvider(header + text).length;
+}
+
 export function inboxOverflowLead(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
   triggerSize: number,
   trigger?: QueuedInput,
+  deliveredAt?: DateTime.Utc,
 ) {
   const inbox = pendingInbox(projection).filter(
     (item) => trigger === undefined || compareQueuedInputs(item, trigger) < 0,
@@ -244,9 +282,10 @@ export function inboxOverflowLead(
   if (inbox.length === 0) return undefined;
   const messages = inbox.map(({ message }) => message);
   const passiveIds = new Set(messages.map(({ id }) => id));
-  const context = coalesceInboxReports(messages, undefined, passiveIds);
-  const size = context.reduce((length, item) => length + batchItemText(item).length + 2, 0);
-  return size + triggerSize > PROVIDER_SEND_TURN_MAX_INPUT_CHARS ? inbox[0]?.run : undefined;
+  return renderedInboxSize(messages, passiveIds, undefined, deliveredAt) + 2 + triggerSize >
+    PROVIDER_SEND_TURN_MAX_INPUT_CHARS
+    ? inbox[0]?.run
+    : undefined;
 }
 
 export function queuedAgentReportBatch(
@@ -255,6 +294,7 @@ export function queuedAgentReportBatch(
   message: OrchestrationV2ConversationMessage,
   ordered = queuedRunsInDeliveryOrder(projection),
   providerText?: string,
+  deliveredAt?: DateTime.Utc,
 ) {
   const firstReport = queuedAgentReportText(
     first.status === "queued" ? first : { ...first, startedAt: null },
@@ -307,8 +347,38 @@ export function queuedAgentReportBatch(
       addCandidate(item.run, item.message);
   }
   candidates.sort(compareQueuedInputs);
-  // A collapsed report can add framing to a set of very short notices.
-  const lead = providerText ?? firstReport ?? batchItemText(message);
+  const lead =
+    providerText ??
+    projectComposerContextForProvider({
+      text: firstReport ?? batchItemText(message),
+      records: message.context?.records ?? [],
+    });
+  const fits = (members: ReadonlyArray<QueuedInput>) => {
+    const inputs = [{ message, run: first }, ...members];
+    const passiveIds = new Set(
+      inputs.flatMap(({ run, message }) => (run.inboxOnly === true ? [message.id] : [])),
+    );
+    return (
+      renderedInboxSize(
+        orderQueuedBatchMessages(inputs),
+        passiveIds,
+        { message, text: lead },
+        deliveredAt,
+      ) <= PROVIDER_SEND_TURN_MAX_INPUT_CHARS
+    );
+  };
+  // The overflow planner measures rendered input. Check that same input
+  // before falling back to a prefix for a batch that really is too large.
+  if (fits(candidates)) return candidates;
+  const requiredContext =
+    trigger === undefined
+      ? candidates.filter(
+          (item) =>
+            isPassiveInboxRun(item.run) && compareQueuedInputs(item, { run: first, message }) < 0,
+        )
+      : candidates;
+  if (requiredContext.length < candidates.length && fits(requiredContext)) return requiredContext;
+
   const members: Array<{ run: OrchestrationV2Run; message: OrchestrationV2ConversationMessage }> =
     [];
   let size = lead.length;
@@ -331,19 +401,7 @@ export function queuedAgentReportBatch(
         members.pop();
       if (members.length === 0) break;
     }
-    const delivery = coalesceInboxReports(
-      orderQueuedBatchMessages([{ message, run: first }, ...members]),
-      message.id,
-      new Set(
-        [{ run: first, message }, ...members].flatMap(({ run, message }) =>
-          run.inboxOnly === true ? [message.id] : [],
-        ),
-      ),
-    );
-    const text = delivery
-      .map((entry) => (entry === message ? lead : batchItemText(entry)))
-      .join("\n\n");
-    if (text.length <= PROVIDER_SEND_TURN_MAX_INPUT_CHARS) break;
+    if (fits(members)) break;
     members.pop();
   }
   return members;

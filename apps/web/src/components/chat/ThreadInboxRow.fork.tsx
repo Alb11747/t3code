@@ -1,25 +1,50 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
 import {
+  inboxFyiHint,
   inboxMessageCount,
+  inboxTimeLabel,
   isThreadInboxNotice,
   reportingThreadNoticePresentation,
 } from "@t3tools/client-runtime/work-log/presentation";
 import { T, useMessages } from "gt-react";
-import { BotIcon, ChevronDownIcon, ExternalLinkIcon } from "lucide-react";
+import { BotIcon, ChevronDownIcon, ExternalLinkIcon, InfoIcon } from "lucide-react";
 import { use, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { useThreadShell } from "../../state/entities";
 import { useTurnItemDetail } from "../../state/queries";
 import ChatMarkdown from "../ChatMarkdown";
+import { Badge } from "../ui/badge";
 import { InlineButton } from "../ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { EnvironmentSubagentAvatar } from "./V2LifecycleRow";
 import { TimelineRowTimestamp } from "./TimelineRowParts";
 import { TimelineRowCtx, type TimelineWorkEntry } from "./timelineRowContext";
 
-export function ThreadInboxRow({ entry }: { readonly entry: TimelineWorkEntry }) {
+const fyiRowClass = "rounded-md border-l-3 border-info bg-info/8 dark:bg-info/12";
+
+function FyiBadge() {
+  const resolve = useMessages();
+  return (
+    <SharedTooltipTrigger
+      label={resolve(inboxFyiHint)}
+      render={<Badge size="sm" variant="info-solid" tabIndex={0} />}
+    >
+      <InfoIcon aria-hidden />
+      <T>FYI</T>
+    </SharedTooltipTrigger>
+  );
+}
+
+export function ThreadInboxRow({
+  entry,
+  inGroup = false,
+}: {
+  readonly entry: TimelineWorkEntry;
+  readonly inGroup?: boolean;
+}) {
   const ctx = use(TimelineRowCtx);
   const resolve = useMessages();
   const [expanded, setExpanded] = useState(false);
@@ -27,13 +52,14 @@ export function ThreadInboxRow({ entry }: { readonly entry: TimelineWorkEntry })
   const item = row?.item;
   const notice = isThreadInboxNotice(item) ? item : undefined;
   const source = notice?.source;
+  const standaloneFyi = source?.kind === "agent_fyi" && !inGroup && (notice?.fyiCount ?? 1) === 1;
   const threadId = source?.kind === "agent_fyi" ? source.threadId : source?.childThreadId;
   const environmentId = source?.environmentId ?? ctx.activeThreadEnvironmentId;
   const sender = useThreadShell(
     threadId === undefined ? null : scopeThreadRef(environmentId, threadId),
   );
   const detail = useTurnItemDetail(
-    row && notice?.detailTruncated === true && expanded
+    row && notice?.detailTruncated === true && (expanded || standaloneFyi)
       ? {
           environmentId: ctx.activeThreadEnvironmentId,
           threadId: row.sourceThreadId,
@@ -53,8 +79,14 @@ export function ThreadInboxRow({ entry }: { readonly entry: TimelineWorkEntry })
   const canExpand =
     notice.detailTruncated === true ||
     ((fyi || notice.completedTurns !== undefined) && Boolean(notice.detail));
-  const content =
-    detail.data?.item?.type === "notification" ? detail.data.item.detail : notice.detail;
+  const displayNotice = detail.data?.item?.type === "notification" ? detail.data.item : notice;
+  const content = displayNotice.detail;
+  const sentTime = inboxTimeLabel(
+    notice.inboxSentAt,
+    notice.inboxDeliveredAt,
+    resolve,
+    standaloneFyi,
+  );
   const open = () => {
     if (threadId !== undefined) ctx.onOpenThread(threadId, source?.environmentId);
   };
@@ -67,6 +99,29 @@ export function ThreadInboxRow({ entry }: { readonly entry: TimelineWorkEntry })
   ) : (
     <BotIcon aria-hidden className="size-4 shrink-0 text-icon-muted" />
   );
+  if (standaloneFyi) {
+    const body =
+      displayNotice.inboxEntries?.find(({ kind }) => kind === "fyi")?.text ?? content ?? preview;
+    return (
+      <div className={cn(fyiRowClass, "px-3 py-2")}>
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+          <FyiBadge />
+          {title ? <span className="font-medium">{title}</span> : null}
+          {sentTime ? <span className="text-muted-foreground tabular-nums">{sentTime}</span> : null}
+          {threadId === undefined ? null : (
+            <InlineButton onClick={open}>
+              <ExternalLinkIcon aria-hidden className="size-3.5" />
+              <span className="sr-only">
+                <T>Open chat</T>
+              </span>
+            </InlineButton>
+          )}
+        </div>
+        {body ? <ChatMarkdown text={body} cwd={ctx.markdownCwd} parseRawHtml={false} /> : null}
+        {detail.error || detail.data?.item === null ? <T>Message unavailable.</T> : null}
+      </div>
+    );
+  }
   const label = (
     <>
       {avatar}
@@ -78,11 +133,7 @@ export function ThreadInboxRow({ entry }: { readonly entry: TimelineWorkEntry })
                 <span className="font-medium">{title}</span> ·{" "}
               </>
             ) : null}
-            {notice.fyiCount === undefined ? (
-              <T>FYI</T>
-            ) : (
-              inboxMessageCount(notice.fyiCount, resolve)
-            )}
+            {inboxMessageCount(notice.fyiCount ?? 1, resolve)}
             {preview ? <> · {preview}</> : null}
           </span>
         ) : (
@@ -104,11 +155,15 @@ export function ThreadInboxRow({ entry }: { readonly entry: TimelineWorkEntry })
           {outcome}
         </span>
       ) : null}
-      <TimelineRowTimestamp
-        createdAt={entry.createdAt}
-        timestampFormat={ctx.timestampFormat}
-        alwaysVisible
-      />
+      {sentTime !== undefined ? (
+        <span className="shrink-0 text-xs text-muted-foreground tabular-nums">{sentTime}</span>
+      ) : (
+        <TimelineRowTimestamp
+          createdAt={entry.createdAt}
+          timestampFormat={ctx.timestampFormat}
+          alwaysVisible
+        />
+      )}
     </>
   );
   const rowClass =
@@ -150,7 +205,41 @@ export function ThreadInboxRow({ entry }: { readonly entry: TimelineWorkEntry })
       <CollapsiblePanel animate={false}>
         {expanded ? (
           <div className="px-3 pt-1 pb-3 text-sm">
-            {content !== undefined ? (
+            {displayNotice.inboxEntries !== undefined ? (
+              <div className="grid gap-2">
+                {displayNotice.inboxEntries.map((item) => {
+                  if (item.kind === "omitted") {
+                    return (
+                      <p key={item.messageId} className="text-xs text-muted-foreground">
+                        {item.text}
+                      </p>
+                    );
+                  }
+                  const time = inboxTimeLabel(item.sentAt, notice.inboxDeliveredAt, resolve);
+                  return (
+                    <div
+                      key={item.messageId}
+                      className={cn("px-2 py-1.5", item.kind === "fyi" && fyiRowClass)}
+                    >
+                      <div className="mb-1 flex flex-wrap items-center gap-x-2 text-xs">
+                        {item.kind === "fyi" ? (
+                          <FyiBadge />
+                        ) : (
+                          <span>
+                            <T>Turn finished</T>
+                            {item.prompt ? <> · ← {item.prompt}</> : null}
+                          </span>
+                        )}
+                        {time ? (
+                          <span className="text-muted-foreground tabular-nums">{time}</span>
+                        ) : null}
+                      </div>
+                      <ChatMarkdown text={item.text} cwd={ctx.markdownCwd} parseRawHtml={false} />
+                    </div>
+                  );
+                })}
+              </div>
+            ) : content !== undefined ? (
               <ChatMarkdown text={content} cwd={ctx.markdownCwd} parseRawHtml={false} />
             ) : detail.error || detail.data?.item === null ? (
               <T>Message unavailable.</T>

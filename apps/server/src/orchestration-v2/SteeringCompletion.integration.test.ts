@@ -2965,6 +2965,60 @@ const finishBatchFixtureTurn = Effect.fnUntraced(function* (
   yield* worker.drain();
 });
 
+it.effect.each([
+  { provider: "codex", author: "user" },
+  { provider: "codex", author: "agent" },
+  { provider: "claudeAgent", author: "user" },
+  { provider: "claudeAgent", author: "agent" },
+] as const)(
+  "a $author Now message sent during $provider compaction runs ahead of Queue",
+  ({ provider, author }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const name = `compact-before-queue-${provider}-${author}`;
+        const harness = yield* nextTurnSelectionHarness(name, {
+          providerDriver: ProviderDriverKind.make(provider),
+          canSteer: false,
+          canRestart: false,
+        });
+        yield* Effect.gen(function* () {
+          const engine = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const threadId = yield* harness.startFirstTurn;
+          const send = (id: string, text: string, now: boolean) =>
+            engine.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(id),
+              messageId: MessageId.make(id),
+              threadId,
+              text,
+              attachments: [],
+              dispatchMode: { type: "queue_after_active" },
+              createdBy: now ? author : "user",
+              creationSource: now && author === "agent" ? "mcp" : "web",
+              ...(now ? { deliveryIntent: "auto" } : { explicitQueue: true }),
+            });
+          yield* send("compact", "/compact", false);
+          yield* send("queued-before-compact", "Do the later task.", false);
+          yield* worker.drain();
+          yield* finishBatchFixtureTurn(harness, threadId, 0);
+          assert.equal(harness.started[1]?.message.messageId, "compact");
+          yield* send("now-during-compact", "Keep the earlier context.", true);
+          const queued = (yield* engine.getThreadProjection(threadId)).runs.find(
+            (run) => run.userMessageId === "now-during-compact",
+          );
+          assert.include(queued, { nowDelivery: true, steerAfterCompactionMessageId: "compact" });
+          yield* finishBatchFixtureTurn(harness, threadId, 1);
+          assert.equal(harness.started[2]?.message.messageId, "now-during-compact");
+          assert.notInclude(harness.started[2]!.message.text, "Do the later task.");
+          yield* finishBatchFixtureTurn(harness, threadId, 2);
+          assert.equal(harness.started[3]?.message.messageId, "queued-before-compact");
+          yield* finishBatchFixtureTurn(harness, threadId, 3);
+        }).pipe(Effect.provide(harness.layer));
+      }),
+    ),
+);
+
 it.effect.each([false, true])("steers after compaction (Cursor: %s)", (cursor) =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -3254,6 +3308,7 @@ it.effect.each([
           }
 
           assert.include(receiving.message.text, "FYI details");
+          assert.match(receiving.message.text, /\[T3 Code: delivered \d\d:\d\dZ\]/u);
           assert.isTrue(receiving.message.text.endsWith("Next prompt"));
           const projection = yield* orchestrator.getThreadProjection(threadId);
           assert.equal(
@@ -3284,6 +3339,20 @@ it.effect.each([
               runId: receiving.runId,
             },
           );
+          const receipt = projection.turnItems.find(
+            (item) =>
+              item.type === "notification" &&
+              item.source.kind === "agent_fyi" &&
+              item.runId === receiving.runId,
+          );
+          if (receipt?.type !== "notification") assert.fail("Missing delivered FYI receipt");
+          assert.exists(receipt.inboxDeliveredAt);
+          assert.deepInclude(receipt.inboxEntries, {
+            kind: "fyi",
+            messageId: inboxSend.messageId,
+            text: inboxSend.text,
+            sentAt: receipt.inboxSentAt,
+          });
           assert.isUndefined((yield* orchestrator.getThreadShell(threadId))?.agentInbox);
           const replay = yield* threads.sendToThread(inboxSend);
           assert.equal(replay.run.id, sent.run.id);
@@ -3393,7 +3462,7 @@ it.effect.each(["steer", "auto"] as const)(
               mode,
               createdBy: "agent",
               creationSource: "mcp",
-              inboxOnly,
+              ...(inboxOnly === undefined ? {} : { inboxOnly }),
             });
           yield* send("Background checks passed.", true);
           yield* worker.drain();
@@ -5515,11 +5584,12 @@ it.effect("Claude claims a shared passive entry ahead of its Now prompt at a too
             mode: "auto",
             createdBy: "agent",
             creationSource: "mcp",
-            inboxOnly,
+            ...(inboxOnly === undefined ? {} : { inboxOnly }),
           });
         yield* send("First passive detail.", true);
         yield* send("Another passive detail.", true);
         yield* send("Now use those details.");
+        yield* send("This later update arrives after Now.", true);
         const first = harness.started[0]!;
         const offers = yield* offerAtToolBoundary(threadId, first.runId);
         const groups = groupAgentReportOffers(offers);
@@ -5532,7 +5602,7 @@ it.effect("Claude claims a shared passive entry ahead of its Now prompt at a too
         yield* receiveAtToolBoundary(threadId, first.runId, groups[0]!.offers);
         const received = (yield* engine.getThreadProjection(threadId)).turnItems
           .filter((item) => item.runId === first.runId)
-          .flatMap((item) =>
+          .flatMap<number | MessageId | undefined>((item) =>
             item.type === "notification" && item.source.kind === "agent_fyi"
               ? [item.fyiCount]
               : item.type === "user_message" && item.messageId === "message:Now use those details."
@@ -5540,6 +5610,12 @@ it.effect("Claude claims a shared passive entry ahead of its Now prompt at a too
                 : [],
           );
         assert.deepEqual(received, [2, "message:Now use those details."]);
+        const later = yield* offerAtToolBoundary(threadId, first.runId);
+        assert.deepEqual(
+          later.map(({ text }) => text),
+          ["This later update arrives after Now."],
+        );
+        yield* receiveAtToolBoundary(threadId, first.runId, later);
         assert.deepEqual(yield* offerAtToolBoundary(threadId, first.runId), []);
       }).pipe(Effect.provide(harness.layer));
     }),
@@ -7539,7 +7615,7 @@ it.effect(
               createdBy: "agent",
               creationSource: "mcp",
               mode,
-              inboxOnly,
+              ...(inboxOnly === undefined ? {} : { inboxOnly }),
             });
           yield* send("Earlier FYI.", "auto", true);
           const now = yield* send("A waiting Now message.", "auto");
@@ -8277,7 +8353,7 @@ it.effect.each([
   { mode: "auto", turnStatus: "completed" },
   { mode: "steer", turnStatus: "completed" },
 ] as const)(
-  "rejects an agent $mode update after Stop with a $turnStatus provider turn",
+  "starts an agent $mode update after Stop with a $turnStatus provider turn and keeps Queue held",
   ({ mode, turnStatus }) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -8289,6 +8365,18 @@ it.effect.each([
           const orchestrator = yield* Orchestrator.OrchestratorV2;
           const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
           const threadId = yield* startFirstTurn;
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("queue-before-stop"),
+            threadId,
+            messageId: MessageId.make("message:queue-before-stop"),
+            text: "Explicit Queue stays held.",
+            attachments: [],
+            explicitQueue: true,
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: "user",
+            creationSource: "web",
+          });
           yield* orchestrator.dispatch({
             type: "run.interrupt",
             commandId: CommandId.make("stop"),
@@ -8312,17 +8400,17 @@ it.effect.each([
               ],
             });
           }
-          // Nothing was queued before Stop, so a queued update would have no hold
-          // and would start on its own once the provider stops.
-          const error = yield* sendUpdate(threadId, "agent", mode).pipe(Effect.flip);
+          const sent = yield* sendUpdate(threadId, "agent", mode);
           yield* worker.drain();
 
           const projection = yield* orchestrator.getThreadProjection(threadId);
-          assert.equal(error._tag, "OrchestratorDispatchError");
-          assert.include(String(error.cause), "stopping");
           assert.deepEqual(steered, []);
-          assert.equal(started.length, 1);
-          assert.isFalse(projection.runs.some((run) => run.status === "queued"));
+          assert.isTrue(sent.run.nowDelivery);
+          assert.equal(started[1]?.message.messageId, sent.message.id);
+          assert.include(
+            projection.runs.find((run) => run.userMessageId === "message:queue-before-stop"),
+            { status: "queued", queueHeld: true },
+          );
         }).pipe(Effect.provide(layer));
       }),
     ),
@@ -8466,12 +8554,18 @@ it.effect.each(["receipt", "withdraw", "cancel", "retry", "resume"] as const)(
           if (settlement === "withdraw") {
             yield* requests.withdrawAgentMessages!({ threadId, runId: first.runId, offers });
           } else if (settlement === "cancel") {
-            yield* orchestrator.dispatch({
-              type: "queued-run.cancel",
-              commandId: CommandId.make("cancel"),
-              threadId,
-              runId: sent.run.id,
-            });
+            const cancellation = yield* orchestrator
+              .dispatch({
+                type: "queued-run.cancel",
+                commandId: CommandId.make("cancel"),
+                threadId,
+                runId: sent.run.id,
+              })
+              .pipe(Effect.flip);
+            assert.include(
+              userFacingDispatchErrorMessage(cancellation),
+              "awaiting provider confirmation",
+            );
           } else if (settlement === "retry") {
             for (const requestedBy of ["agent", undefined] as const) {
               const refused = yield* orchestrator
@@ -8502,7 +8596,7 @@ it.effect.each(["receipt", "withdraw", "cancel", "retry", "resume"] as const)(
           const settled = yield* orchestrator.getThreadProjection(threadId);
           const run = settled.runs.find((run) => run.id === sent.run.id)!;
           const message = settled.messages.find((message) => message.id === "message:update")!;
-          if (settlement === "receipt" || settlement === "retry") {
+          if (settlement === "receipt" || settlement === "retry" || settlement === "cancel") {
             assert.equal(message.runId, first.runId);
             const item = settled.turnItems.find(
               (item) => item.type === "user_message" && item.messageId === message.id,

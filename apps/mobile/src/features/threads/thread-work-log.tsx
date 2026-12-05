@@ -1,6 +1,11 @@
 import {
+  inboxDeliveryCountLabel,
+  inboxDeliveryCounts,
+  inboxFyiHint,
   inboxMessageCount,
+  inboxTimeLabel,
   reportingThreadNoticePresentation,
+  isFoldableThreadInboxNotice,
   isThreadInboxNotice,
   threadInboxFoldLabel,
 } from "@t3tools/client-runtime/work-log/presentation";
@@ -28,6 +33,7 @@ import {
   userInputRequestQuestions,
 } from "@t3tools/client-runtime/work-log/user-input";
 import * as Haptics from "expo-haptics";
+import { useResolveClassNames } from "uniwind";
 import { T, useGT, useMessages, plural, part } from "gt-react-native";
 import { Image } from "expo-image";
 import { type AppSymbolName, SymbolView } from "../../components/ui/AppSymbol";
@@ -516,6 +522,13 @@ interface ThreadWorkLogProps {
 
 export function ThreadWorkLog(props: ThreadWorkLogProps) {
   const messages = useMessages();
+  const inboxNotices = props.activities
+    .map(({ projectedItem }) => projectedItem.item)
+    .filter(isThreadInboxNotice)
+    .filter(isFoldableThreadInboxNotice);
+  const counts = inboxDeliveryCounts(inboxNotices);
+  const inInboxGroup =
+    inboxNotices.length === props.activities.length && counts.turns + counts.fyi > 1;
   const renderRow = (row: ThreadFeedActivity) => (
     <ThreadWorkLogRow
       key={row.id}
@@ -531,6 +544,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
       renderReasoning={props.renderReasoning}
       onPressPreview={props.onPressPreview}
       themeAppearance={props.themeAppearance}
+      inInboxGroup={inInboxGroup}
     />
   );
 
@@ -550,10 +564,8 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
     );
   }
 
-  const inboxNotices = props.activities
-    .map(({ projectedItem }) => projectedItem.item)
-    .filter(isThreadInboxNotice);
-  if (inboxNotices.length > 1) {
+  if (inInboxGroup) {
+    const countLabel = inboxDeliveryCountLabel(counts, messages);
     const expanded = props.expandedRows[props.anchorKey] ?? false;
     return (
       <WorkLogBlock continues={props.continuesWorkLog}>
@@ -566,6 +578,12 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
           <SymbolView name="robot" size={13} tintColor={props.iconSubtleColor} />
           <Text className="min-w-0 flex-1 font-t3-medium text-sm text-foreground">
             {threadInboxFoldLabel(inboxNotices, messages)}
+            {countLabel ? (
+              <Text className="text-xs text-foreground-muted">
+                {"\n"}
+                {countLabel}
+              </Text>
+            ) : null}
           </Text>
           <ThreadDisclosureChevron
             expanded={expanded}
@@ -978,12 +996,36 @@ function ThreadReadWorkLogLink(props: {
   );
 }
 
+const fyiRowClass =
+  "rounded-lg border-l-3 border-adaptive-blue-600-400 bg-adaptive-blue-500-a20-blue-400-a15";
+
+function FyiBadge() {
+  const messages = useMessages();
+  const { color } = useResolveClassNames("text-screen");
+  return (
+    <View
+      accessible
+      accessibilityHint={messages(inboxFyiHint)}
+      className="flex-row items-center gap-1 rounded-full bg-adaptive-blue-600-400 px-1.5 py-0.5"
+    >
+      <SymbolView name="info.circle" size={12} tintColor={color} />
+      <Text className="font-t3-medium text-2xs text-screen">
+        <T>FYI</T>
+      </Text>
+    </View>
+  );
+}
+
 function ThreadInboxNoticeCard(props: {
   readonly environmentId: EnvironmentId;
   readonly iconSubtleColor: ColorValue;
   readonly notice: Extract<ThreadFeedActivity["projectedItem"]["item"], { type: "notification" }>;
   readonly expanded: boolean;
-  readonly detail: string | undefined;
+  readonly detailNotice: Extract<
+    ThreadFeedActivity["projectedItem"]["item"],
+    { type: "notification" }
+  >;
+  readonly inInboxGroup: boolean;
   readonly detailUnavailable: boolean;
   readonly onToggle: () => void;
   readonly renderMarkdown: (text: string) => ReactNode;
@@ -1012,6 +1054,14 @@ function ThreadInboxNoticeCard(props: {
     presentation?.title ??
     (threadId === undefined ? undefined : (sender?.title ?? props.notice.summary));
   const preview = presentation?.detail ?? props.notice.preview;
+  const standaloneFyi =
+    !props.inInboxGroup && source.kind === "agent_fyi" && (props.notice.fyiCount ?? 1) === 1;
+  const sentTime = inboxTimeLabel(
+    props.notice.inboxSentAt,
+    props.notice.inboxDeliveredAt,
+    messages,
+    standaloneFyi,
+  );
   const canExpand =
     props.notice.detailTruncated === true ||
     ((source.kind === "agent_fyi" || props.notice.completedTurns !== undefined) &&
@@ -1019,6 +1069,37 @@ function ThreadInboxNoticeCard(props: {
   const open = () => {
     if (threadRef !== null) openLinkedThread(threadRef);
   };
+  if (standaloneFyi) {
+    const body =
+      props.detailNotice.inboxEntries?.find(({ kind }) => kind === "fyi")?.text ??
+      props.detailNotice.detail ??
+      preview;
+    return (
+      <View className={fyiRowClass + " gap-1 px-3 py-2"}>
+        <View className="flex-row flex-wrap items-center gap-2">
+          <FyiBadge />
+          {title ? <Text className="font-t3-medium text-xs text-foreground">{title}</Text> : null}
+          {sentTime ? <Text className="text-2xs text-foreground-muted">{sentTime}</Text> : null}
+          {threadRef === null ? null : (
+            <Pressable
+              accessibilityRole="link"
+              accessibilityLabel={gt`Open chat`}
+              onPress={open}
+              className="p-2"
+            >
+              <SymbolView name="arrow.up.right" size={12} tintColor={props.iconSubtleColor} />
+            </Pressable>
+          )}
+        </View>
+        {body ? props.renderMarkdown(body) : null}
+        {props.detailUnavailable ? (
+          <Text className="text-xs text-foreground-muted">
+            <T>Message unavailable.</T>
+          </Text>
+        ) : null}
+      </View>
+    );
+  }
   return (
     <SubagentCard>
       <View className="flex-row items-center">
@@ -1037,11 +1118,7 @@ function ThreadInboxNoticeCard(props: {
             {presentation === null ? (
               <Text numberOfLines={1} className="text-xs text-foreground">
                 {title ? <Text className="font-t3-medium">{title} · </Text> : null}
-                {props.notice.fyiCount === undefined ? (
-                  <T>FYI</T>
-                ) : (
-                  inboxMessageCount(props.notice.fyiCount, messages)
-                )}
+                {inboxMessageCount(props.notice.fyiCount ?? 1, messages)}
                 {preview ? " · " + preview : ""}
               </Text>
             ) : (
@@ -1060,6 +1137,7 @@ function ThreadInboxNoticeCard(props: {
           {presentation ? (
             <Text className="text-2xs text-foreground-muted">{presentation.statusLabel}</Text>
           ) : null}
+          {sentTime ? <Text className="text-2xs text-foreground-muted">{sentTime}</Text> : null}
           {canExpand ? (
             <ThreadDisclosureChevron
               expanded={props.expanded}
@@ -1082,12 +1160,46 @@ function ThreadInboxNoticeCard(props: {
       </View>
       {canExpand && props.expanded ? (
         <View className="px-3 pb-3">
-          {props.detail === undefined ? (
+          {props.detailNotice.inboxEntries !== undefined ? (
+            <View className="gap-2">
+              {props.detailNotice.inboxEntries.map((entry) => {
+                if (entry.kind === "omitted") {
+                  return (
+                    <Text key={entry.messageId} className="text-xs text-foreground-muted">
+                      {entry.text}
+                    </Text>
+                  );
+                }
+                const time = inboxTimeLabel(entry.sentAt, props.notice.inboxDeliveredAt, messages);
+                return (
+                  <View
+                    key={entry.messageId}
+                    className={
+                      (entry.kind === "fyi" ? fyiRowClass + " " : "") + "gap-1 px-2 py-1.5"
+                    }
+                  >
+                    <View className="flex-row flex-wrap items-center gap-2">
+                      {entry.kind === "fyi" ? (
+                        <FyiBadge />
+                      ) : (
+                        <Text className="text-xs text-foreground">
+                          <T>Turn finished</T>
+                          {entry.prompt ? " · ← " + entry.prompt : ""}
+                        </Text>
+                      )}
+                      {time ? <Text className="text-2xs text-foreground-muted">{time}</Text> : null}
+                    </View>
+                    {props.renderMarkdown(entry.text)}
+                  </View>
+                );
+              })}
+            </View>
+          ) : props.detailNotice.detail === undefined ? (
             <Text className="text-xs text-foreground-muted">
               {props.detailUnavailable ? <T>Message unavailable.</T> : <T>Loading…</T>}
             </Text>
           ) : (
-            props.renderMarkdown(props.detail)
+            props.renderMarkdown(props.detailNotice.detail)
           )}
         </View>
       ) : null}
@@ -1109,6 +1221,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     readonly row: ThreadFeedActivity;
     readonly copied: boolean;
     readonly expanded: boolean;
+    readonly inInboxGroup: boolean;
   },
 ) {
   const { row, expanded } = props;
@@ -1157,8 +1270,13 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const streamsOutput =
     useCommandOutputStreaming(props.environmentId) &&
     row.projectedItem.item.type === "command_execution";
+  const showStandaloneFyi =
+    !props.inInboxGroup &&
+    signInNotice.type === "notification" &&
+    signInNotice.source.kind === "agent_fyi" &&
+    (signInNotice.fyiCount ?? 1) === 1;
   const fetchedDetail = useTurnItemDetail(
-    expanded && row.fetchesDetail && !streamsOutput
+    (expanded || showStandaloneFyi) && row.fetchesDetail && !streamsOutput
       ? { environmentId: props.environmentId, row: row.projectedItem }
       : null,
   );
@@ -1275,7 +1393,8 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         iconSubtleColor={props.iconSubtleColor}
         notice={signInNotice}
         expanded={expanded}
-        detail={fetched?.type === "notification" ? fetched.detail : signInNotice.detail}
+        detailNotice={fetched?.type === "notification" ? fetched : signInNotice}
+        inInboxGroup={props.inInboxGroup}
         detailUnavailable={Boolean(fetchedDetail.error) || fetched === null}
         onToggle={() => props.onToggleRow(row.id, props.anchorKey)}
         renderMarkdown={(text) => props.renderReasoning(text, MessageId.make(row.id))}

@@ -37,7 +37,7 @@ import {
   type ViewedImage,
   liveThoughtLine,
   workEntryHiddenByToolCallVisibility,
-  isFoldableThreadInboxNotice,
+  sameInboxDelivery,
 } from "@t3tools/client-runtime/work-log/presentation";
 import {
   deriveRevertTurnCountByUserMessageId,
@@ -2540,9 +2540,11 @@ export function deriveMessagesTimelineRows(
     if (
       row.kind === "work" &&
       row.groupedEntries.length === 1 &&
-      isFoldableThreadInboxNotice(row.groupedEntries[0]?.projectedItem?.item) &&
       previous?.kind === "work" &&
-      isFoldableThreadInboxNotice(previous.groupedEntries[0]?.projectedItem?.item)
+      sameInboxDelivery(
+        row.groupedEntries[0]?.projectedItem?.item,
+        previous.groupedEntries[0]?.projectedItem?.item,
+      )
     ) {
       previous.groupedEntries.push(row.groupedEntries[0]!);
     } else {
