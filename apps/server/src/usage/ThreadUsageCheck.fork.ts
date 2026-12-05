@@ -64,6 +64,7 @@ function codexCreditsDraining(
   }
   const balance = limits.usageCredits?.balance;
   const draining =
+    previous !== undefined &&
     full &&
     sameWindow &&
     (previous.draining ||
@@ -329,9 +330,14 @@ export const layer = Layer.effect(
             : read(current.usageLimits, nativeAccount(current));
         }
         if (provider.driver === "codex" && planOnly && !input.allowCodexCredits) {
-          const possible = hubs.filter((hub) => !choice || hub.id === choice.sourceId);
+          const possible = hubs.filter(
+            (hub) => hub.codexCreditPolicy !== undefined && (!choice || hub.id === choice.sourceId),
+          );
           const source = possible.length === 1 ? possible[0] : undefined;
-          if (source !== undefined) {
+          if (
+            source !== undefined &&
+            (input.refresh || (source.codexCreditPolicy?.expected_resets.length ?? 0) > 0)
+          ) {
             const config = yield* sources.hub(source.id);
             if (config !== null) {
               const rename = yield* sources.routerAlias(source.id);
@@ -356,7 +362,8 @@ export const layer = Layer.effect(
                     : {}),
                 } as const;
               }
-              if (quota !== undefined) return { status: quota.state } as const;
+              if (quota?.state === "available") return { status: "available" } as const;
+              if (quota?.state === "unknown") return { status: "unknown" } as const;
             }
           }
         }

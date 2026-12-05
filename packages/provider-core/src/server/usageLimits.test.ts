@@ -21,6 +21,28 @@ const weekly = {
 const published = { checkedAt, windows: [session, weekly] };
 
 describe("applyUsageLimitsUpdate", () => {
+  it.each([
+    { next: { usedPercent: 99 }, expected: undefined },
+    { next: { resetsAt: "2026-09-17T12:00:00.000Z" }, expected: undefined },
+    { next: {}, expected: true },
+  ])(
+    "only retains a Codex rate limit in the same full weekly window ($next)",
+    ({ next, expected }) => {
+      const fullWeek = { ...weekly, usedPercent: 100, resetsAt: "2026-09-10T12:00:00.000Z" };
+      const updated = applyUsageLimitsUpdate({
+        previous: { checkedAt, windows: [session, fullWeek], rateLimitReached: true },
+        checkedAt: "2026-09-03T12:00:05.000Z",
+        update: {
+          windows: [
+            { ...session, usedPercent: 55 },
+            { ...fullWeek, ...next },
+          ],
+        },
+      });
+      expect(updated?.rateLimitReached).toBe(expected);
+    },
+  );
+
   it("returns the published object itself when no window moved", () => {
     const next = applyUsageLimitsUpdate({
       previous: published,
