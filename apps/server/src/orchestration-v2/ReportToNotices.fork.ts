@@ -163,7 +163,17 @@ const make = Effect.gen(function* () {
         thread,
         { ...destination, environmentId: destination.environmentId },
         {
-          send: { messageId: ids.messageId, text, outcome, summary, preview, ...delivery },
+          send: {
+            messageId: ids.messageId,
+            text,
+            outcome,
+            summary,
+            preview,
+            ...delivery,
+            ...(active !== undefined && "requestId" in active
+              ? { requiresAnswer: true as const }
+              : {}),
+          },
           ...(active === undefined ? {} : { active }),
         },
       );
@@ -209,6 +219,9 @@ const make = Effect.gen(function* () {
           outcome: input.outcome,
           summary,
           preview,
+          ...(active !== undefined && "requestId" in active
+            ? { requiresAnswer: true as const }
+            : {}),
         },
         attachments: [],
         // Like a delegated task's notice, it joins a busy owner at its next tool boundary.

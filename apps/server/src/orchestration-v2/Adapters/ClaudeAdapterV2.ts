@@ -6896,6 +6896,7 @@ export interface ClaudeAdapterV2Options {
     readonly claimAgentMessages?: ProviderContinuationRequests.ClaimAgentMessages;
     readonly acknowledgeAgentMessages?: ProviderContinuationRequests.AcknowledgeAgentMessages;
     readonly withdrawAgentMessages?: ProviderContinuationRequests.AcknowledgeAgentMessages;
+    readonly abandonAgentMessages?: ProviderContinuationRequests.AcknowledgeAgentMessages;
   };
   readonly installationGate?: ProviderInstallationGate.ProviderInstallationGate["Service"];
 }
@@ -15040,9 +15041,21 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           for (const offer of offers) batch.withdrawn.add(offer.id);
         });
 
-        // While the process lives, Claude reports every written input as started or removed.
-        // Input it never reported when the process ends is unknowable; it counts as delivered
-        // so nothing is sent twice. Input never written provably did not reach the agent.
+        const holdUnconfirmedBoundaryOffers = Effect.fnUntraced(function* (
+          batch: ClaudeBoundaryBatch,
+          offers: ReadonlyArray<ProviderContinuationRequests.AgentMessageOffer>,
+        ) {
+          const abandon = continuationRequests.abandonAgentMessages;
+          if (offers.length === 0 || abandon === undefined) return;
+          yield* abandon({
+            threadId: batch.context.input.threadId,
+            runId: batch.context.input.runId,
+            offers,
+          });
+          for (const offer of offers) batch.withdrawn.add(offer.id);
+        });
+
+        // A consumed offer without a start acknowledgement has an unknown delivery outcome.
         const settleBoundaryOffersOfEndedProcess = Effect.fnUntraced(function* (
           live: ClaudeLiveQueryContext,
         ) {
@@ -15057,9 +15070,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   batch,
                   open.filter((offer) => !batch.consumed.has(offer.id)),
                 );
-                yield* acceptBoundaryOffers(
+                yield* holdUnconfirmedBoundaryOffers(
                   batch,
-                  open.filter((offer) => batch.consumed.has(offer.id)).map((offer) => offer.id),
+                  open.filter(
+                    (offer) => batch.consumed.has(offer.id) && !batch.started.has(offer.id),
+                  ),
                 );
               }
               pruneBoundaryBatches(live.boundaryBatches);
@@ -15067,9 +15082,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           );
         });
 
-        // Claude takes input in order, so once a later turn's prompt starts it has reported every
-        // earlier input it dropped. One it took but never reported counts as delivered, as when
-        // its process ends; a drop reported after that start is unverified and stays delivered.
+        // An earlier native turn can end without an acknowledgement for every consumed offer.
         const settleBoundaryOffersOfEarlierTurns = Effect.fnUntraced(function* (
           live: ClaudeLiveQueryContext,
           current: ActiveClaudeTurnContext,
@@ -15078,16 +15091,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             Effect.gen(function* () {
               for (const batch of live.boundaryBatches) {
                 if (batch.context === current) continue;
-                yield* acceptBoundaryOffers(
+                yield* holdUnconfirmedBoundaryOffers(
                   batch,
-                  batch.offers
-                    .filter(
-                      (offer) =>
-                        batch.consumed.has(offer.id) &&
-                        !batch.started.has(offer.id) &&
-                        !batch.withdrawn.has(offer.id),
-                    )
-                    .map((offer) => offer.id),
+                  batch.offers.filter(
+                    (offer) =>
+                      batch.consumed.has(offer.id) &&
+                      !batch.started.has(offer.id) &&
+                      !batch.withdrawn.has(offer.id),
+                  ),
                 );
               }
               pruneBoundaryBatches(live.boundaryBatches);
@@ -16362,6 +16373,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       !live.capabilities.has("interrupt_cancel_queued_v1") ||
                       (yield* Ref.get(queryContext)) !== live ||
                       context === null ||
+                      context.steersClosed ||
                       context.promptEcho !== "confirmed" ||
                       (yield* Ref.get(interruptedTurns)).has(context.providerTurnId)
                     )
@@ -16422,6 +16434,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       live.stopping ||
                       (yield* Ref.get(queryContext)) !== live ||
                       (yield* Ref.get(activeTurn)) !== context ||
+                      context.steersClosed ||
                       (yield* Ref.get(interruptedTurns)).has(context.providerTurnId)
                     )
                       return {};
@@ -16493,6 +16506,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     const isCurrent = () =>
                       !signal.aborted &&
                       !live.stopping &&
+                      !context.steersClosed &&
                       live.lastTurn === context &&
                       batch.accepting;
                     for (const preparedOffer of prepared) {

@@ -6,6 +6,7 @@ export const ReportToNotice = Schema.Struct({
   inboxOnly: Schema.optional(Schema.Literal(true)),
   text: Schema.String.check(Schema.isMaxLength(32 * 1024)),
   outcome: OrchestrationV2Notification.fields.outcome,
+  requiresAnswer: OrchestrationV2Notification.fields.requiresAnswer,
   summary: TrimmedNonEmptyString,
   preview: OrchestrationV2Notification.fields.preview,
 });
