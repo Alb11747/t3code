@@ -23,6 +23,8 @@ import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { formatTokens } from "@t3tools/shared/usageFormat";
+import { messagingAge } from "@t3tools/shared/messagingTime";
+import type * as DateTime from "effect/DateTime";
 import {
   classifyToolActivity,
   collectToolFilePaths,
@@ -151,50 +153,127 @@ export function isFoldableThreadInboxNotice(item: OrchestrationV2TurnItem | unde
   return isThreadInboxNotice(item) && !isUrgentThreadNotice(item);
 }
 
+export function sameInboxDelivery(
+  a: OrchestrationV2TurnItem | undefined,
+  b: OrchestrationV2TurnItem | undefined,
+) {
+  return (
+    isThreadInboxNotice(a) &&
+    isThreadInboxNotice(b) &&
+    isFoldableThreadInboxNotice(a) &&
+    isFoldableThreadInboxNotice(b) &&
+    a.inboxDeliveredAt?.epochMilliseconds === b.inboxDeliveredAt?.epochMilliseconds
+  );
+}
+
+export const inboxFyiHint = msg`Sent as FYI: did not wake this thread, delivered with the next turn`;
+
 export function inboxMessageCount(count: number, resolve: M) {
   return resolve(
     msg`${plural(
       { count },
       {
-        one: part`${{ count }} message`,
-        other: part`${{ count }} messages`,
+        one: part`${{ count }} FYI`,
+        other: part`${{ count }} FYI messages`,
       },
     )}`,
   );
+}
+
+export function inboxDeliveryCounts(
+  items: ReadonlyArray<Extract<OrchestrationV2TurnItem, { type: "notification" }>>,
+) {
+  return items.reduce(
+    ({ turns, fyi }, item) => ({
+      turns: turns + (item.completedTurns ?? (item.source.kind === "reporting_thread" ? 1 : 0)),
+      fyi: fyi + (item.fyiCount ?? (item.source.kind === "agent_fyi" ? 1 : 0)),
+    }),
+    { turns: 0, fyi: 0 },
+  );
+}
+
+export function inboxDeliveryCountLabel(
+  counts: ReturnType<typeof inboxDeliveryCounts>,
+  resolve: M,
+) {
+  const { turns, fyi } = counts;
+  if (fyi === 0) return undefined;
+  const messages = inboxMessageCount(fyi, resolve);
+  if (turns === 0) return messages;
+  return resolve(
+    msg`${plural(
+      { turns },
+      {
+        one: part`${{ turns }} turn, ${{ messages }}`,
+        other: part`${{ turns }} turns, ${{ messages }}`,
+      },
+    )}`,
+  );
+}
+
+const deliveryClock = new Intl.DateTimeFormat(undefined, {
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+function inboxDeliveryClock(time: DateTime.Utc) {
+  return deliveryClock.format(time.epochMilliseconds);
+}
+
+export function inboxTimeLabel(
+  sentAt: DateTime.Utc | undefined,
+  deliveredAt: DateTime.Utc | undefined,
+  resolve: M,
+  standalone = false,
+) {
+  if (sentAt === undefined) return undefined;
+  const sent = inboxDeliveryClock(sentAt);
+  if (deliveredAt === undefined) return sent;
+  const age = messagingAge(sentAt.epochMilliseconds, deliveredAt.epochMilliseconds);
+  const value = age.value;
+  const ageLabel = resolve(
+    age.unit === "s"
+      ? msg`${{ value }} s`
+      : age.unit === "min"
+        ? msg`${{ value }} min`
+        : age.unit === "h"
+          ? msg`${{ value }} h`
+          : msg`${{ value }} d`,
+  );
+  if (!standalone) return resolve(msg`${{ sent }} · ${{ age: ageLabel }} earlier`);
+  const delivered = inboxDeliveryClock(deliveredAt);
+  return age.unit === "s"
+    ? resolve(msg`sent ${{ sent }} · delivered ${{ delivered }} (just now)`)
+    : resolve(msg`sent ${{ sent }} · delivered ${{ delivered }} (${{ age: ageLabel }} later)`);
 }
 
 export function threadInboxFoldLabel(
   items: ReadonlyArray<Extract<OrchestrationV2TurnItem, { type: "notification" }>>,
   resolve: M,
 ) {
-  if (items.some(({ source }) => source.kind === "agent_fyi")) {
-    const count = items.length;
-    return resolve(
-      msg`${plural(
-        { count },
-        {
-          one: part`${{ count }} inbox message`,
-          other: part`${{ count }} inbox messages`,
-        },
-      )}`,
-    );
-  }
   const count = new Set(
-    items.flatMap(({ source }) =>
+    items.map(({ id, source }) =>
       source.kind === "reporting_thread"
-        ? [JSON.stringify([source.environmentId, source.childThreadId])]
-        : [],
+        ? JSON.stringify([source.environmentId, source.childThreadId])
+        : source.kind === "agent_fyi" && source.threadId !== undefined
+          ? JSON.stringify([source.environmentId, source.threadId])
+          : id,
     ),
   ).size;
-  return resolve(
+  const title = resolve(
     msg`${plural(
       { count },
       {
-        one: part`${{ count }} thread reported`,
-        other: part`${{ count }} threads reported`,
+        one: part`Updates from ${{ count }} thread`,
+        other: part`Updates from ${{ count }} threads`,
       },
     )}`,
   );
+  const stamp = items[0]?.inboxDeliveredAt;
+  if (stamp === undefined) return title;
+  const delivered = inboxDeliveryClock(stamp);
+  return resolve(msg`${{ title }} · delivered ${{ delivered }}`);
 }
 
 export function reportingThreadNoticePresentation(

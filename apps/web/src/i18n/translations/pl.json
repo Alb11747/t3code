@@ -24523,45 +24523,57 @@
   "4d285a4b718844e4": "Czas wygaśnięcia pamięci podręcznej promptu był nieznany.",
   "b57daf028ac5c6f7": "Pamięć podręczna promptu już wygasła.",
   "6d9ca146c84063bf": "Pamięć podręczna promptu miała wkrótce wygasnąć.",
-  "f325e9c1a779421f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " wiadomość w skrzynce odbiorczej"],
-        "other": [["count"], " wiadomości w skrzynce odbiorczej"]
-      }
-    ]
-  ],
-  "acac25e850bc2064": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " wątek przesłał raport"],
-        "other": [["count"], " wątków przesłało raport"],
-        "few": [["count"], " wątki przesłały raport"]
-      }
-    ]
-  ],
   "bcacec71512b2cf6": ["Ukończone tury: ", ["count"]],
   "629388ee9db5b3d9": "Do wiadomości",
   "a4ca8b45c2ea3abe": "Wiadomość jest niedostępna.",
   "adce986904f56c06": "Ukończono 1 turę",
-  "555b6cd70adc9a09": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " wiadomość"],
-        "other": [["count"], " wiadomości"]
-      }
-    ]
-  ],
   "bbede2549a0c133d": "Zatrzymaj przy 100%",
   "c66a06d133a94895": ["Reset przygotowany do ", ["date"], ", 1 wykorzystanie"],
   "a8c0188a2427b22f": ["Reset przygotowany do ", ["date"], ", ", ["count"], " wykorzystań"],
   "b29de1868d592224": "Tryb zatrzymania",
   "0630ce81f65a1dc2": "Zatrzymaj, gdy zacznie ubywać kredytów",
-  "9ed8825302b57337": "Konta obsługiwane przez router działają w jego trybie. Przygotowany reset korzysta z trybu zużycia kredytów."
+  "9ed8825302b57337": "Konta obsługiwane przez router działają w jego trybie. Przygotowany reset korzysta z trybu zużycia kredytów.",
+  "35b1d37e418c7be6": "Wysyłanie po kompresji",
+  "7d7c22e7e6272e5d": "Wysłano jako FYI: ta wiadomość nie wznowiła wątku. Dostarczono ją wraz z następną turą.",
+  "59e8053c137128d0": [
+    ["count", "plural", { "one": [["count"], " FYI"], "other": [["count"], " wiadomości FYI"] }]
+  ],
+  "2cdddb48ebdfe8c0": [
+    [
+      "turns",
+      "plural",
+      {
+        "one": [["turns"], " tura, ", ["messages"]],
+        "other": [["turns"], " tur, ", ["messages"]],
+        "few": [["turns"], " tury, ", ["messages"]]
+      }
+    ]
+  ],
+  "f877dc487ff53809": [["value"], " s"],
+  "6564f3577ca305fa": [["value"], " min"],
+  "a6def073a82758b1": [["value"], " godz."],
+  "0ab987bf554c31eb": [["value"], " dni"],
+  "fdfb1f2970a5ba04": [["sent"], " · ", ["age"], " wcześniej"],
+  "8b132ba74e871479": ["wysłano ", ["sent"], " · dostarczono ", ["delivered"], " (przed chwilą)"],
+  "5e302dddeef8e56d": [
+    "wysłano ",
+    ["sent"],
+    " · dostarczono ",
+    ["delivered"],
+    " (",
+    ["age"],
+    " później)"
+  ],
+  "51c6733c67a6559e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Aktualizacje z ", ["count"], " wątku"],
+        "other": ["Aktualizacje z ", ["count"], " wątków"]
+      }
+    ]
+  ],
+  "eb145efae3721880": [["title"], " · dostarczono ", ["delivered"]],
+  "53e1dc11aedad3d5": "Tura zakończona"
 }

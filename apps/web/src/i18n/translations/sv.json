@@ -22732,44 +22732,53 @@
   "4d285a4b718844e4": "Det var okänt när promptcachen skulle upphöra att gälla.",
   "b57daf028ac5c6f7": "Promptcachen hade redan gått ut.",
   "6d9ca146c84063bf": "Promptcachen skulle snart upphöra att gälla.",
-  "f325e9c1a779421f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " inkorgsmeddelande"],
-        "other": [["count"], " inkorgsmeddelanden"]
-      }
-    ]
-  ],
-  "acac25e850bc2064": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " tråd rapporterade"],
-        "other": [["count"], " trådar rapporterade"]
-      }
-    ]
-  ],
   "bcacec71512b2cf6": [["count"], " turer slutförda"],
   "629388ee9db5b3d9": "För kännedom",
   "a4ca8b45c2ea3abe": "Meddelandet är inte tillgängligt.",
   "adce986904f56c06": "1 tur slutförd",
-  "555b6cd70adc9a09": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " meddelande"],
-        "other": [["count"], " meddelanden"]
-      }
-    ]
-  ],
   "bbede2549a0c133d": "Stoppa vid 100 %",
   "c66a06d133a94895": ["Återställning förberedd till ", ["date"], ", 1 inlösen"],
   "a8c0188a2427b22f": ["Återställning förberedd till ", ["date"], ", ", ["count"], " inlösen"],
   "b29de1868d592224": "Stoppläge",
   "0630ce81f65a1dc2": "Stoppa när krediter börjar förbrukas",
-  "9ed8825302b57337": "Konton som går via en router följer dess läge. En förberedd återställning använder läget för kreditförbrukning."
+  "9ed8825302b57337": "Konton som går via en router följer dess läge. En förberedd återställning använder läget för kreditförbrukning.",
+  "35b1d37e418c7be6": "Skickas efter komprimeringen",
+  "7d7c22e7e6272e5d": "Skickat som FYI: tråden väcktes inte. Meddelandet levererades med nästa tur.",
+  "59e8053c137128d0": [
+    ["count", "plural", { "one": [["count"], " FYI"], "other": [["count"], " FYI-meddelanden"] }]
+  ],
+  "2cdddb48ebdfe8c0": [
+    [
+      "turns",
+      "plural",
+      { "one": [["turns"], " tur, ", ["messages"]], "other": [["turns"], " turer, ", ["messages"]] }
+    ]
+  ],
+  "f877dc487ff53809": [["value"], " s"],
+  "6564f3577ca305fa": [["value"], " min"],
+  "a6def073a82758b1": [["value"], " tim"],
+  "0ab987bf554c31eb": [["value"], " d"],
+  "fdfb1f2970a5ba04": [["sent"], " · ", ["age"], " tidigare"],
+  "8b132ba74e871479": ["skickat ", ["sent"], " · levererat ", ["delivered"], " (just nu)"],
+  "5e302dddeef8e56d": [
+    "skickat ",
+    ["sent"],
+    " · levererat ",
+    ["delivered"],
+    " (",
+    ["age"],
+    " senare)"
+  ],
+  "51c6733c67a6559e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Uppdateringar från ", ["count"], " tråd"],
+        "other": ["Uppdateringar från ", ["count"], " trådar"]
+      }
+    ]
+  ],
+  "eb145efae3721880": [["title"], " · levererat ", ["delivered"]],
+  "53e1dc11aedad3d5": "Turen avslutades"
 }

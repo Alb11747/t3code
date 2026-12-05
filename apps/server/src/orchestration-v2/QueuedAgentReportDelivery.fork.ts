@@ -15,7 +15,11 @@ import type { EventSinkV2Shape } from "./EventSink.ts";
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 import { batchItemText, batchLeadPrefix } from "./AgentMessageBatch.fork.ts";
 import { canDeliverReportTo, isLiveReportToRecipient } from "./DispatchModeLimit.ts";
-import { coalesceInboxReports, fyiNotification } from "./ReportInboxBatch.fork.ts";
+import {
+  coalesceInboxReports,
+  fyiNotification,
+  inboxDeliveryHeader,
+} from "./ReportInboxBatch.fork.ts";
 import { recordReportToDeliveryFailure } from "./ReportToDeliveryFailure.fork.ts";
 import {
   isPassiveInboxRun,
@@ -89,6 +93,7 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
     const { messages } = yield* store.getThreadRecords(threadId, ["messages"], {
       messageIds: runs.map(({ userMessageId }) => userMessageId),
     });
+    const now = yield* DateTime.now;
     const leadPrefix = input.includeQueuedReports ? batchLeadPrefix(message) : "";
     let batch = queuedAgentReportBatch(
       { runs, messages },
@@ -96,6 +101,7 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
       message,
       undefined,
       leadPrefix + input.providerText,
+      now,
     );
     if (batch.some(({ message }) => message.notification?.source.kind === "reporting_thread")) {
       const recipient = yield* store.getThreadShell(threadId);
@@ -150,7 +156,7 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
         if (!result.committed) return null;
       }
     }
-    if (batch.length === 0) return undefined;
+    if (batch.length === 0 && run.inboxOnly !== true) return undefined;
 
     const rootItem = yield* store.getTurnItem({
       threadId,
@@ -172,7 +178,6 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
         ),
       },
     );
-    const now = yield* DateTime.now;
     const receivingRun: OrchestrationV2Run = {
       ...run,
       batchQueuedReports: undefined,
@@ -190,27 +195,15 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
         ),
       ],
     };
-    const ordered = coalesceInboxReports(
-      orderQueuedBatchMessages([{ message, run }, ...batch]),
-      message.id,
-      new Set(
-        [{ run, message }, ...batch].flatMap(({ run, message }) =>
-          run.inboxOnly === true ? [message.id] : [],
-        ),
-      ),
+    const inputs = [{ message, run }, ...batch];
+    const passiveIds = new Set(
+      inputs.flatMap(({ run, message }) => (run.inboxOnly === true ? [message.id] : [])),
     );
-    const leadPosition = ordered.findIndex((entry) => entry.id === message.id);
-    const lead = ordered[leadPosition]!;
-    const delivery = ordered.filter((entry) => entry.id !== message.id);
-    const mergedLead = lead !== message ? lead : undefined;
-    const deliveredById = new Map(delivery.map((report) => [report.id, report]));
     const senderTitles = new Map(
       yield* Effect.forEach(
         new Set(
-          batch.flatMap(({ run, message }) =>
-            isPassiveInboxRun(run) &&
-            message.notification === undefined &&
-            message.senderThreadId !== undefined
+          inputs.flatMap(({ run, message }) =>
+            run.inboxOnly === true && message.senderThreadId !== undefined
               ? [message.senderThreadId]
               : [],
           ),
@@ -218,6 +211,15 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
         (id) => store.getThreadShell(id).pipe(Effect.map((thread) => [id, thread?.title] as const)),
       ),
     );
+    const ordered = coalesceInboxReports(orderQueuedBatchMessages(inputs), message.id, passiveIds, {
+      deliveredAt: now,
+      senderTitles,
+    });
+    const leadPosition = ordered.findIndex((entry) => entry.id === message.id);
+    const lead = ordered[leadPosition]!;
+    const delivery = ordered.filter((entry) => entry.id !== message.id);
+    const mergedLead = lead !== message ? lead : undefined;
+    const deliveredById = new Map(delivery.map((report) => [report.id, report]));
     const positions = new Map(ordered.map((report, index) => [report.id, index]));
     const eventsByMessage = new Map(
       yield* Effect.forEach(batch, ({ run: queued, message: report }) =>
@@ -357,6 +359,10 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
     const blocks = delivery.map((message) =>
       projectComposerContextForProvider({ text: batchItemText(message), records: [] }),
     );
+    const deliveryHeader = passiveIds.size === 0 ? undefined : inboxDeliveryHeader(now);
+    if (deliveryHeader !== undefined && leadPosition > 0) {
+      blocks[0] = deliveryHeader + "\n\n" + blocks[0]!;
+    }
     return {
       run: receivingRun,
       blocks,
@@ -366,7 +372,10 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
         ? {}
         : {
             leadText: projectComposerContextForProvider({
-              text: batchItemText(mergedLead),
+              text:
+                (deliveryHeader !== undefined && leadPosition === 0
+                  ? deliveryHeader + "\n\n"
+                  : "") + batchItemText(mergedLead),
               records: [],
             }),
           }),
@@ -460,7 +469,11 @@ export const restoreBatchInbox = Effect.fnUntraced(function* (
           ...(item.type === "notification" &&
           item.source.kind === "agent_fyi" &&
           item.fyiCount !== undefined
-            ? { ...fyiNotification(message, item.title ?? undefined), fyiCount: undefined }
+            ? {
+                ...fyiNotification(message, item.title ?? undefined),
+                fyiCount: undefined,
+                inboxEntries: undefined,
+              }
             : {}),
           runId,
           nodeId: run.rootNodeId,
@@ -498,6 +511,7 @@ export const restoreBatchInbox = Effect.fnUntraced(function* (
         fyiCount: _fyiCount,
         detail: _detail,
         completedTurns: _completedTurns,
+        inboxEntries: _inboxEntries,
         ...original
       } = item;
       events.push({

@@ -2,8 +2,11 @@ import {
   isUrgentThreadNotice,
   type MessageId,
   type OrchestrationV2ConversationMessage,
+  type OrchestrationV2InboxEntry,
   type OrchestrationV2Notification,
+  type ThreadId,
 } from "@t3tools/contracts";
+import { messagingAge } from "@t3tools/shared/messagingTime";
 import * as DateTime from "effect/DateTime";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { markdownFlowNodes } from "@t3tools/shared/markdownChunks";
@@ -478,24 +481,47 @@ function promptFromReport(message: ReportMessage, earlier = false) {
   return head.slice(0, headEnd).trimEnd() + marker[0] + tail.slice(tailStart).trimStart();
 }
 
-function reportClock(message: ReportMessage) {
-  return message.createdAt === undefined ? "??:??Z" : reportTime(message).slice(11, 16) + "Z";
+function reportClock(message: ReportMessage, deliveredAt?: DateTime.Utc) {
+  if (message.createdAt === undefined) return "??:??Z";
+  const clock = inboxDeliveryClock(message.createdAt);
+  if (deliveredAt === undefined) return clock;
+  const age = messagingAge(message.createdAt.epochMilliseconds, deliveredAt.epochMilliseconds);
+  return `${clock} (${age.value} ${age.unit} earlier)`;
 }
 
-function reportTurnPrefix(message: ReportMessage, prompt?: string) {
-  return reportClock(message) + (prompt ? "  ← " + prompt + "  \n" : "  ");
+function inboxDeliveryClock(deliveredAt: DateTime.Utc) {
+  return DateTime.formatIso(deliveredAt).slice(11, 16) + "Z";
 }
 
-function reportEntryPrefix(message: ReportMessage, fyi: boolean, prompt?: string) {
-  return fyi ? reportClock(message) + "  FYI: " : reportTurnPrefix(message, prompt);
+export function inboxDeliveryHeader(deliveredAt: DateTime.Utc) {
+  return `[T3 Code: delivered ${inboxDeliveryClock(deliveredAt)}]`;
+}
+
+// Bound the provider header for sender titles loaded after queue sizing.
+export const INBOX_SENDER_TITLE_CHARS = 120;
+
+function reportTurnPrefix(message: ReportMessage, prompt?: string, deliveredAt?: DateTime.Utc) {
+  return reportClock(message, deliveredAt) + (prompt ? "  ← " + prompt + "  \n" : "  ");
+}
+
+function reportEntryPrefix(
+  message: ReportMessage,
+  fyi: boolean,
+  prompt?: string,
+  deliveredAt?: DateTime.Utc,
+) {
+  return fyi
+    ? reportClock(message, deliveredAt) + "  FYI: "
+    : reportTurnPrefix(message, prompt, deliveredAt);
 }
 
 function earlierTurnLines(
   reports: ReadonlyArray<ReportMessage>,
   reserved: number,
+  deliveredAt?: DateTime.Utc,
 ): ReadonlyArray<string | undefined> {
   const lines = reports.map((message) => {
-    const prefix = reportTurnPrefix(message, promptFromReport(message, true)) + "→ ";
+    const prefix = reportTurnPrefix(message, promptFromReport(message, true), deliveredAt) + "→ ";
     const result = previewMarkdown(
       finalMessage(message)?.text || message.notification?.preview || "No final message preview.",
     );
@@ -577,6 +603,7 @@ function renderReportEntries(
   excerpts: ReadonlyArray<string | undefined>,
   fyiIds: ReadonlySet<MessageId>,
   forDisplay = false,
+  deliveredAt?: DateTime.Utc,
 ) {
   const output: string[] = [];
   let omittedAt: number | undefined;
@@ -590,7 +617,9 @@ function renderReportEntries(
   };
   for (const [index, message] of messages.entries()) {
     const entry = fyiIds.has(message.id)
-      ? reportClock(message) + (forDisplay ? "  **message:** " : "  FYI: ") + message.text
+      ? reportClock(message, deliveredAt) +
+        (forDisplay ? "  **message:** " : "  FYI: ") +
+        message.text
       : excerpts[index];
     if (entry === undefined) {
       omittedAt ??= index;
@@ -673,7 +702,12 @@ export function coalesceInboxReports<T extends ReportMessage>(
   messages: ReadonlyArray<T>,
   leadId?: MessageId,
   passiveIds?: ReadonlySet<MessageId>,
+  options?: {
+    readonly deliveredAt: DateTime.Utc;
+    readonly senderTitles?: ReadonlyMap<ThreadId, string | undefined>;
+  },
 ) {
+  const deliveredAt = options?.deliveredAt;
   const byReporter = new Map<string, { messages: T[]; reports: T[] }>();
   const fyiIds = new Set<MessageId>();
   const byArrival = messages.toSorted(compareInboxArrival);
@@ -708,13 +742,17 @@ export function coalesceInboxReports<T extends ReportMessage>(
           ? source.threadId
           : (message.linkedSender?.threadId ?? message.senderThreadId)
         : undefined;
-    if (threadId === undefined) continue;
+    if (threadId === undefined && (!fyi || deliveredAt === undefined)) continue;
     const environmentId =
       report || source?.kind === "agent_fyi"
         ? source.environmentId
         : message.linkedSender?.environmentId;
     if (fyi) fyiIds.add(message.id);
-    const key = JSON.stringify([environmentId, threadId]);
+    const key = JSON.stringify([
+      environmentId,
+      threadId,
+      threadId === undefined ? message.id : null,
+    ]);
     const group = byReporter.get(key) ?? { messages: [], reports: [] };
     group.messages.push(message);
     if (report) group.reports.push(message);
@@ -724,27 +762,72 @@ export function coalesceInboxReports<T extends ReportMessage>(
   const omitted = new Set<MessageId>();
   const merged = new Map<MessageId, T>();
   for (const group of byReporter.values()) {
-    if (group.messages.length < 2) continue;
+    if (group.messages.length < 2 && deliveredAt === undefined) continue;
     const ordered = group.messages;
     const position = ordered.at(-1)!;
     if (group.reports.length === 0) {
       for (const earlier of ordered.slice(0, -1)) omitted.add(earlier.id);
       const anchor = ordered.find(({ id }) => id === leadId) ?? position;
-      const text = ordered.map((message) => `${reportClock(message)}  FYI: ${message.text}`);
-      const detail = ordered.map(
-        (message) => `${reportClock(message)}  **message:** ${message.text}`,
+      const text = ordered.map(
+        (message) => `${reportClock(message, deliveredAt)}  FYI: ${message.text}`,
       );
+      const detail = ordered.map(
+        (message) => `${reportClock(message, deliveredAt)}  **message:** ${message.text}`,
+      );
+      const title =
+        position.linkedSender?.title ||
+        (position.senderThreadId === undefined
+          ? undefined
+          : options?.senderTitles?.get(position.senderThreadId));
+      const agentTitle = title?.slice(0, INBOX_SENDER_TITLE_CHARS) || "This thread";
       merged.set(position.id, {
         ...anchor,
         notification: {
-          ...fyiNotification(position),
+          ...fyiNotification(position, title),
           fyiCount: ordered.length,
+          ...(deliveredAt === undefined
+            ? {}
+            : {
+                inboxDeliveredAt: deliveredAt,
+                inboxSentAt: position.createdAt,
+                inboxEntries: ordered.map((entry) => ({
+                  kind: "fyi" as const,
+                  messageId: entry.id,
+                  sentAt: entry.createdAt,
+                  text: entry.text,
+                })),
+              }),
           detail: quoteEntries(detail),
         },
         text: [
-          `[T3 Code: This thread sent ${ordered.length} FYIs from ${reportTime(ordered[0]!)} to ${reportTime(position)}.]`,
+          `[T3 Code: ${agentTitle} sent ${ordered.length} ${ordered.length === 1 ? "FYI" : "FYIs"}.]`,
           ...text,
         ].join("\n\n"),
+      });
+      continue;
+    }
+    if (ordered.length === 1 && deliveredAt !== undefined) {
+      const notice = position.notification;
+      if (notice === undefined) continue;
+      const answer = finalMessage(position)?.text ?? notice.preview ?? position.text;
+      const prompt = promptFromReport(position);
+      merged.set(position.id, {
+        ...position,
+        notification: {
+          ...notice,
+          inboxSentAt: position.createdAt,
+          inboxDeliveredAt: deliveredAt,
+          inboxEntries: [
+            {
+              kind: "turn",
+              messageId: position.id,
+              sentAt: position.createdAt,
+              prompt,
+              text: answer,
+            },
+          ],
+        },
+        text: reportClock(position, deliveredAt) + "  " + position.text,
       });
       continue;
     }
@@ -759,6 +842,7 @@ export function coalesceInboxReports<T extends ReportMessage>(
     const source = notice.source;
     const result = finalMessage(latest)?.text;
     const fullTurns: string[] = [];
+    const fullEntries = new Map<MessageId, OrchestrationV2InboxEntry>();
     let remaining = FULL_TEXT_BUDGET;
     let firstFull = ordered.length;
     for (let i = ordered.length - 1; i >= 0; i--) {
@@ -772,10 +856,19 @@ export function coalesceInboxReports<T extends ReportMessage>(
         ? fitLatestReportResult(body, remaining - (prompt?.length ?? 0) - TURN_FRAME_BUDGET)
         : body;
       const arrow = /^(?:#{1,6} |[-*+] |\d+[.)] |```|~~~|[|>])/u.test(answer) ? "→\n\n" : "→ ";
-      const entry = reportEntryPrefix(report, fyi, prompt) + (fyi ? "" : arrow) + answer;
+      const entry =
+        reportEntryPrefix(report, fyi, prompt, deliveredAt) + (fyi ? "" : arrow) + answer;
       const cost = entry.length + 2;
       if (!fyi && !isLatest && (cost > remaining || final?.truncated === true)) break;
       fullTurns.push(entry);
+      if (!fyi)
+        fullEntries.set(report.id, {
+          kind: "turn",
+          messageId: report.id,
+          sentAt: report.createdAt,
+          prompt,
+          text: answer,
+        });
       remaining -= cost;
       firstFull = i;
     }
@@ -788,19 +881,69 @@ export function coalesceInboxReports<T extends ReportMessage>(
     const earlierTurns = earlierTurnLines(
       earlier.filter(({ id }) => !fyiIds.has(id)),
       reserved,
+      deliveredAt,
     );
     let turnIndex = 0;
     const earlierEntries = earlier.map(({ id }) =>
       fyiIds.has(id) ? undefined : earlierTurns[turnIndex++],
     );
-    const earlierText = renderReportEntries(earlier, earlierEntries, fyiIds).join("\n\n");
+    const earlierText = renderReportEntries(
+      earlier,
+      earlierEntries,
+      fyiIds,
+      false,
+      deliveredAt,
+    ).join("\n\n");
     fullTurns.reverse();
     const fullText = fullTurns.join("\n\n");
     const earlierLabel = fyiCount ? "Earlier entries" : "Earlier turns";
     const fullLabel = fyiCount ? "Full entries" : "Full turns";
     const detail = quoteEntries(
-      renderReportEntries(ordered, [...earlierEntries, ...fullTurns], fyiIds, true),
+      renderReportEntries(ordered, [...earlierEntries, ...fullTurns], fyiIds, true, deliveredAt),
     );
+    const inboxEntries: OrchestrationV2InboxEntry[] = [];
+    let omittedAt: number | undefined;
+    const flushOmission = (end: number) => {
+      if (omittedAt === undefined) return;
+      inboxEntries.push({
+        kind: "omitted",
+        messageId: ordered[omittedAt]!.id,
+        text: `+${end - omittedAt} turns (${reportClock(ordered[omittedAt]!)}–${reportClock(ordered[end - 1]!)})`,
+      });
+      omittedAt = undefined;
+    };
+    if (deliveredAt !== undefined) {
+      for (const [index, item] of ordered.entries()) {
+        const fullEntry = fullEntries.get(item.id);
+        const earlierEntry = earlierEntries[index];
+        if (fyiIds.has(item.id)) {
+          flushOmission(index);
+          inboxEntries.push({
+            kind: "fyi",
+            messageId: item.id,
+            sentAt: item.createdAt,
+            text: item.text,
+          });
+        } else if (fullEntry !== undefined) {
+          flushOmission(index);
+          inboxEntries.push(fullEntry);
+        } else if (earlierEntry !== undefined) {
+          flushOmission(index);
+          const prompt = promptFromReport(item, true);
+          const prefix = reportTurnPrefix(item, prompt, deliveredAt) + "→ ";
+          inboxEntries.push({
+            kind: "turn",
+            messageId: item.id,
+            sentAt: item.createdAt,
+            prompt,
+            text: earlierEntry.slice(prefix.length),
+          });
+        } else {
+          omittedAt ??= index;
+        }
+      }
+      flushOmission(ordered.length);
+    }
     merged.set(position.id, {
       ...anchor,
       notification: {
@@ -808,6 +951,13 @@ export function coalesceInboxReports<T extends ReportMessage>(
         preview: notice.preview ?? inboxTextPreview(result),
         completedTurns: group.reports.length,
         ...(fyiCount ? { fyiCount } : {}),
+        ...(deliveredAt === undefined
+          ? {}
+          : {
+              inboxDeliveredAt: deliveredAt,
+              inboxSentAt: position.createdAt,
+              inboxEntries,
+            }),
         detail,
       },
       text: [

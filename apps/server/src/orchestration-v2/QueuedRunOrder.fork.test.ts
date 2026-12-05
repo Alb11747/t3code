@@ -345,3 +345,43 @@ it("selects only older passive overflow with a pending trigger", () => {
   expect(inboxOverflowLead(projection, messages[1]!.text.length, trigger)?.id).toBe("early");
   expect(inboxOverflowLead(projection, 100, trigger)).toBeUndefined();
 });
+
+it("admits every earlier report when their coalesced input fits the waiting prompt", () => {
+  const reports = Array.from({ length: 45 }, (_, index) => ({
+    id: `completion:${index}`,
+    text:
+      "[T3 Code: Reporter finished.]\n\nIts final message:\n" + "Validation complete. ".repeat(155),
+    notification: { ...reportNotification, summary: "Reporter finished" },
+    createdBy: "agent",
+    creationSource: "server",
+    createdAt: DateTime.makeUnsafe(index),
+    attachments: [],
+  }));
+  const prompt = {
+    id: "prompt",
+    text: "Review these results.",
+    createdBy: "user",
+    creationSource: "web",
+    createdAt: DateTime.makeUnsafe(reports.length),
+    attachments: [],
+  };
+  const messages = [...reports, prompt];
+  const runs = messages.map((message, index) => ({
+    id: message.id,
+    userMessageId: message.id,
+    threadId: "receiver",
+    status: "queued",
+    ordinal: index + 1,
+    inboxOnly: message !== prompt,
+  }));
+  const lead = runs.at(-1)!;
+  const projection = { runs, messages } as never;
+  expect(
+    inboxOverflowLead(projection, prompt.text.length, { run: lead, message: prompt } as never),
+  ).toBeUndefined();
+  expect(
+    queuedAgentReportBatch(projection, lead as never, prompt as never).map(
+      ({ message }) => message.id,
+    ),
+  ).toEqual(reports.map(({ id }) => id));
+});

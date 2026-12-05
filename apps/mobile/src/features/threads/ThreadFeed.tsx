@@ -120,6 +120,7 @@ import {
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
 import {
   contextCompactionTokenCounts,
+  inboxTimeLabel,
   resolveViewedImageAsset,
   viewedImageMarkdownSource,
 } from "@t3tools/client-runtime/work-log/presentation";
@@ -2382,6 +2383,9 @@ function renderFeedEntry(
   if (entry.type === "message") {
     const { message } = entry;
     const isUser = message.role === "user";
+    const item = message.projectedItem?.item;
+    const timing = item?.type === "user_message" ? item.messageDelivery : undefined;
+    const deliveryLabel = inboxTimeLabel(timing?.sentAt, timing?.deliveredAt, m, true);
     const presentation = resolveUserMessagePresentation(message);
     const renderedText = presentation.text;
     const styles = isUser ? markdownStyles.user : markdownStyles.assistant;
@@ -2743,7 +2747,7 @@ function renderFeedEntry(
                 !entry.acknowledged &&
                 entry.id !== props.pendingFoldMessageId
                   ? m(msg({ context: "message not yet sent" })`Pending`)
-                  : props.formatMessageTime(message.createdAt)}
+                  : (deliveryLabel ?? props.formatMessageTime(message.createdAt))}
               </Text>
               {props.onEditPendingMessage !== null &&
               entry.pendingMessage &&

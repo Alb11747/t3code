@@ -55,6 +55,7 @@ export interface AgentMessageOffer {
   };
   readonly reportBatch?: OrchestrationV2ReportBatchReceipt | undefined;
   readonly passive?: boolean;
+  readonly senderTitle?: string;
   readonly batchable?: true;
 }
 

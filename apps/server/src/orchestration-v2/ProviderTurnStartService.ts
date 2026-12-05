@@ -86,7 +86,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { idleCompactionUsageFilter } from "./IdleCompaction.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { TurnNotices } from "./turnNotices.fork.ts";
-import { coalesceInboxReports } from "./ReportInboxBatch.fork.ts";
+import { coalesceInboxReports, inboxDeliveryHeader } from "./ReportInboxBatch.fork.ts";
 import { prepareQueuedAgentReportDelivery } from "./QueuedAgentReportDelivery.fork.ts";
 import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -980,8 +980,34 @@ export const layer: Layer.Layer<
           const after = requestedOrdinals.get(b.id);
           return before === undefined || after === undefined ? 0 : before - after;
         });
-        const delivery = coalesceInboxReports(ordered, providerMessage.id, passiveIds);
+        const inputItems = new Set(
+          ordered.map(({ id }) => idAllocator.derive.userTurnItem({ messageId: id })),
+        );
+        const senderTitles = new Map<ThreadId, string>();
+        let deliveredAt: DateTime.Utc | undefined;
+        for (const item of projection.turnItems) {
+          if (
+            item.runId !== batchRun.id ||
+            !inputItems.has(item.id) ||
+            item.type !== "notification" ||
+            item.inboxDeliveredAt === undefined
+          )
+            continue;
+          deliveredAt ??= item.inboxDeliveredAt;
+          if (item.source.kind === "agent_fyi" && item.source.threadId !== undefined) {
+            senderTitles.set(item.source.threadId, item.summary);
+          }
+        }
+        const delivery = coalesceInboxReports(
+          ordered,
+          providerMessage.id,
+          passiveIds,
+          deliveredAt === undefined ? undefined : { deliveredAt, senderTitles },
+        );
         const parts = delivery.map((report) => withMessageSenderNote(report, report.text));
+        if (deliveredAt !== undefined && parts[0] !== undefined) {
+          parts[0] = inboxDeliveryHeader(deliveredAt) + "\n\n" + parts[0];
+        }
         const leadIndex = delivery.findIndex(({ id }) => id === providerMessage.id);
         if (
           providerMessage.notification === undefined &&
