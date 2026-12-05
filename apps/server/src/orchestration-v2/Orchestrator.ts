@@ -148,7 +148,13 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as ProjectStore from "./ProjectStore.ts";
-import { hasBlockingIdleCompactionWork } from "./IdleCompaction.ts";
+import {
+  hasBlockingIdleCompactionWork,
+  idleCompactionRefusal,
+  idleCompactionUsageFilter,
+  idleCompactionWarning,
+  IDLE_COMPACTION_SEND_MARGIN_MS,
+} from "./IdleCompaction.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import {
   isCheckpointRestoreIsolated,
@@ -9028,13 +9034,70 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return false;
         const modelSelection = command.modelSelection ?? projection.thread.modelSelection;
         const adapter = yield* providerAdapters.get(modelSelection.instanceId);
-        if (adapter.canStartIdleCompaction === undefined) return true;
+        if (adapter.idleCompactionRouting === undefined)
+          return idleCompactionRefusal.routerUnavailable;
         const policy = yield* runtimePolicy.resolve({ thread: projection.thread, modelSelection });
-        return yield* adapter.canStartIdleCompaction({
+        const route = yield* adapter.idleCompactionRouting({
           cwd: policy.cwd,
           messageId: command.messageId,
         });
+        if (route === "unavailable") return idleCompactionRefusal.routerUnavailable;
+        // The router probe can outlast the evidence the scheduler read.
+        const expiry = yield* projectionStore
+          .getThreadRecords(
+            command.threadId,
+            ["providerTurns"],
+            idleCompactionUsageFilter(projection.thread.activeProviderThreadId),
+          )
+          .pipe(
+            Effect.map(({ providerTurns }) => providerTurns[0]?.tokenUsage?.promptCacheExpiresAt),
+            Effect.catch((cause) =>
+              Effect.logWarning("Could not reread idle compaction cache evidence", { cause }).pipe(
+                Effect.as(undefined),
+              ),
+            ),
+          );
+        const deadline = expiry === undefined ? Number.NaN : Date.parse(expiry);
+        if (!Number.isFinite(deadline))
+          return route === "warmOnlyRouterWithoutDeadline"
+            ? true
+            : idleCompactionRefusal.expiryUnknown;
+        const remainingMs = deadline - DateTime.toEpochMillis(yield* DateTime.now);
+        if (remainingMs <= 0) return idleCompactionRefusal.expired;
+        if (remainingMs < IDLE_COMPACTION_SEND_MARGIN_MS) return idleCompactionRefusal.nearExpiry;
+        return true;
       }).pipe(mapDispatchError(command));
+      if (typeof eligible === "string") {
+        const now = yield* DateTime.now;
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "turn-item.updated",
+          threadId: command.threadId,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make(`idle-compaction-skipped:${command.messageId}`),
+            threadId: command.threadId,
+            runId: null,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: yield* nextTurnItemOrdinal({ thread: projection.thread }),
+            type: "system_notice",
+            status: "completed",
+            title: "Idle compaction skipped",
+            message: idleCompactionWarning(eligible),
+            level: "warning",
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+          },
+        });
+        return;
+      }
       if (!eligible) {
         yield* emit(
           events,

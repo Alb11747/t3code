@@ -22996,5 +22996,10 @@
     "Cliquez pour mettre en file d’attente, ",
     ["modifier"],
     " + clic pour envoyer après la compaction"
-  ]
+  ],
+  "376d1dc2039b371b": "La compaction automatique a été ignorée.",
+  "0803e51e181c0cea": "Aucun routeur utilisant uniquement un cache encore valide n’a pu être vérifié.",
+  "4d285a4b718844e4": "La date d’expiration du cache des invites était inconnue.",
+  "b57daf028ac5c6f7": "Le cache des invites avait déjà expiré.",
+  "6d9ca146c84063bf": "Le cache des invites allait expirer trop tôt."
 }

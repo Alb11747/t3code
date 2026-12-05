@@ -103,6 +103,7 @@ const orchestrationAdapter = {
   instanceId: modelSelection.instanceId,
   driver,
   getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  idleCompactionRouting: () => Effect.succeed("direct" as const),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
   openSession: () => Effect.die("sessions are not used by delegated completion tests"),
 } as ProviderAdapter.ProviderAdapterV2["Service"];
@@ -915,6 +916,35 @@ it.layer(layerTest)("delegated completion delivery repairs", (it) => {
         });
       }
 
+      const sink = yield* EventSink.EventSinkV2;
+      const beforeCompaction = yield* orchestrator.getThreadProjection(threadId);
+      const providerThreadId = beforeCompaction.thread.activeProviderThreadId!;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make(`event:cache-usage:${threadId}`),
+            type: "provider-turn.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: ProviderTurnId.make(`provider-turn:cache-usage:${threadId}`),
+              providerThreadId,
+              nodeId: beforeCompaction.runs[0]!.rootNodeId!,
+              runAttemptId: null,
+              nativeTurnRef: null,
+              ordinal: 1,
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+              tokenUsage: {
+                usedTokens: 250_000,
+                updatedAt: DateTime.formatIso(now),
+                promptCacheExpiresAt: DateTime.formatIso(DateTime.add(now, { minutes: 2 })),
+              },
+            },
+          },
+        ],
+      });
       const compactionId = MessageId.make(`idle-compact:${threadId}:${runId}`);
       yield* orchestrator.dispatch({
         type: "message.dispatch",

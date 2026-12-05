@@ -22573,5 +22573,10 @@
     ["shortcut"],
     " to send after compaction"
   ],
-  "6934e14c5a568cef": ["Click to queue, ", ["modifier"], "-click to send after compaction"]
+  "6934e14c5a568cef": ["Click to queue, ", ["modifier"], "-click to send after compaction"],
+  "376d1dc2039b371b": "Automatic compaction was skipped.",
+  "0803e51e181c0cea": "A warm-only router could not be verified.",
+  "4d285a4b718844e4": "The prompt cache expiry was unknown.",
+  "b57daf028ac5c6f7": "The prompt cache had already expired.",
+  "6d9ca146c84063bf": "The prompt cache was too close to expiring."
 }

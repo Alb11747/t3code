@@ -22925,5 +22925,10 @@
     "Zum Einreihen klicken, ",
     ["modifier"],
     "-Klick zum Senden nach der Komprimierung"
-  ]
+  ],
+  "376d1dc2039b371b": "Die automatische Komprimierung wurde übersprungen.",
+  "0803e51e181c0cea": "Ein Router, der nur gültige Cache-Einträge verwendet, konnte nicht verifiziert werden.",
+  "4d285a4b718844e4": "Die Ablaufzeit des Prompt-Caches war unbekannt.",
+  "b57daf028ac5c6f7": "Der Prompt-Cache war bereits abgelaufen.",
+  "6d9ca146c84063bf": "Der Prompt-Cache lief zu bald ab."
 }

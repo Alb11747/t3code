@@ -1965,6 +1965,48 @@ const enqueueStart = (
     return { storedEffect: outbox.get("effect:failed-start").pipe(Effect.map(Option.getOrThrow)) };
   });
 
+it("does not inherit a cache TTL across native sessions that reuse the provider thread ID", () => {
+  const projection = makeLocalCommandHarness({ text: "Continue" }).projection();
+  const providerThread = projection.providerThreads[0]!;
+  const attempt = { ...projection.attempts[0]!, nativeThreadId: "previous-native" };
+  const history = {
+    attempts: [attempt],
+    providerTurns: [
+      {
+        id: ProviderTurnId.make("previous-native-turn"),
+        providerThreadId: providerThread.id,
+        nodeId: attempt.rootNodeId,
+        runAttemptId: attempt.id,
+        nativeTurnRef: null,
+        ordinal: 1,
+        status: "completed" as const,
+        startedAt: projection.updatedAt,
+        completedAt: projection.updatedAt,
+        tokenUsage: {
+          usedTokens: 100,
+          updatedAt: DateTime.formatIso(projection.updatedAt),
+          promptCacheTtlMs: 300_000,
+        },
+      },
+    ],
+  };
+  const previous = {
+    ...providerThread,
+    nativeThreadRef: {
+      driver: providerThread.driver,
+      nativeId: "previous-native",
+      strength: "strong" as const,
+    },
+  };
+  const replacement = {
+    ...previous,
+    nativeThreadRef: { ...previous.nativeThreadRef, nativeId: "replacement-native" },
+  };
+
+  expect(ProviderTurnStart.previousNativePromptCacheTtl(history, previous)).toBe(300_000);
+  expect(ProviderTurnStart.previousNativePromptCacheTtl(history, replacement)).toBeUndefined();
+});
+
 effectIt.effect(
   "settles an exhausted start effect without claiming an external turn stopped",
   () => {

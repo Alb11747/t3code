@@ -137,7 +137,7 @@ export class ClaudeKeepWarm extends Context.Reference<{
     expiresAt: string | null,
   ) => Effect.Effect<void, UsageLimitSourceError>;
   /** Whether the actual inference endpoint advertises warm-only idle compaction. */
-  readonly supportsIdleCompaction?: (baseUrl: string) => Effect.Effect<boolean>;
+  readonly idleCompactionSupport?: (baseUrl: string) => Effect.Effect<"deadline" | "marker" | null>;
   /**
    * Whether the inference endpoint's API route answers: a GET of its model list (no model call,
    * so outage recovery can poll it for free) that returns a status below 500 within 10 seconds.
@@ -458,15 +458,25 @@ export const make = Effect.gen(function* () {
     return matching.length === 1 ? (matching[0] ?? null) : null;
   });
 
-  const supportsIdleCompaction = (baseUrl: string) =>
+  const idleCompactionSupport = (baseUrl: string) =>
     hubForEndpoint(baseUrl).pipe(
       Effect.flatMap((config) =>
         config === null
-          ? Effect.succeed(false)
-          : api.control(config).pipe(Effect.map((control) => control.idle_compaction === true)),
+          ? Effect.succeed(null)
+          : api
+              .control(config)
+              .pipe(
+                Effect.map((control) =>
+                  control.idle_compaction !== true
+                    ? null
+                    : control.idle_compaction_without_deadline === true
+                      ? ("marker" as const)
+                      : ("deadline" as const),
+                ),
+              ),
       ),
       Effect.timeout("3 seconds"),
-      Effect.orElseSucceed(() => false),
+      Effect.orElseSucceed(() => null),
     );
 
   const endpointReachable = (baseUrl: string) => {
@@ -501,7 +511,7 @@ export const make = Effect.gen(function* () {
     forget,
     release,
     overrideUsageHold,
-    supportsIdleCompaction,
+    idleCompactionSupport,
     endpointReachable,
     readCacheExpiry,
   } satisfies (typeof ClaudeKeepWarm)["Service"];

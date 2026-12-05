@@ -943,12 +943,18 @@ it.effect.each(["snooze", "settle"] as const)(
     }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("an unverified endpoint skips idle compaction before creating a message or run", () =>
+it.effect.each([
+  "no verifier",
+  "unverified router",
+  "direct",
+  "warmOnlyRouter",
+  "warmOnlyRouterWithoutDeadline",
+] as const)("admission with no recorded cache expiry: %s", (refusal) =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const { threadId } = yield* completeAndSnoozeThread("unverified-idle-router", 120);
-    const read = projections.getThreadRecords(threadId, ["messages", "runs"]);
+    const read = projections.getThreadRecords(threadId, ["messages", "runs", "turnItems"]);
     const before = yield* read;
     yield* orchestrator.dispatch({
       type: "message.dispatch",
@@ -963,11 +969,28 @@ it.effect("an unverified endpoint skips idle compaction before creating a messag
       idleCompaction: "beforeCacheExpires",
     });
     const after = yield* read;
-    assert.deepEqual(after.messages, before.messages);
-    assert.deepEqual(after.runs, before.runs);
+    if (refusal === "warmOnlyRouterWithoutDeadline") {
+      assert.lengthOf(after.messages, before.messages.length + 1);
+      assert.lengthOf(after.runs, before.runs.length + 1);
+    } else {
+      assert.deepEqual(after.messages, before.messages);
+      assert.deepEqual(after.runs, before.runs);
+      const warning = after.turnItems.find((item) => item.type === "system_notice");
+      assert.include(warning, { level: "warning", runId: null });
+    }
   }).pipe(
     Effect.provide(
-      makeTestLayer(undefined, { ...adapter, canStartIdleCompaction: () => Effect.succeed(false) }),
+      makeTestLayer(undefined, {
+        ...adapter,
+        ...(refusal === "no verifier"
+          ? {}
+          : {
+              idleCompactionRouting: () =>
+                Effect.succeed(
+                  refusal === "unverified router" ? ("unavailable" as const) : refusal,
+                ),
+            }),
+      }),
     ),
   ),
 );

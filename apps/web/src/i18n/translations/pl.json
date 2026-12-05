@@ -24518,5 +24518,10 @@
     "Kliknij, aby dodać do kolejki, ",
     ["modifier"],
     " + kliknięcie aby wysłać po kompresji"
-  ]
+  ],
+  "376d1dc2039b371b": "Pominięto automatyczną kompakcję.",
+  "0803e51e181c0cea": "Nie udało się zweryfikować routera używającego wyłącznie ważnej pamięci podręcznej.",
+  "4d285a4b718844e4": "Czas wygaśnięcia pamięci podręcznej promptu był nieznany.",
+  "b57daf028ac5c6f7": "Pamięć podręczna promptu już wygasła.",
+  "6d9ca146c84063bf": "Pamięć podręczna promptu miała wkrótce wygasnąć."
 }

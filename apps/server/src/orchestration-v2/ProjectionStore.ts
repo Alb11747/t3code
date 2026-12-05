@@ -473,6 +473,8 @@ export interface ProjectionRecordFilter {
   readonly providerTurnThreadIds?: ReadonlyArray<ProviderThreadId>;
   /** Only the provider turn whose token usage was updated last. */
   readonly latestProviderTurnUsageOnly?: true;
+  /** For cache expiry lookups, skip turns proven to have made no model request. */
+  readonly excludeUnchangedCacheUsage?: true;
   readonly runtimeRequestStatuses?: ReadonlyArray<OrchestrationV2RuntimeRequest["status"]>;
   readonly contextTransferStatuses?: ReadonlyArray<OrchestrationV2ContextTransfer["status"]>;
   readonly subagentIds?: ReadonlyArray<NodeId>;
@@ -4902,6 +4904,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ${
                 filter?.latestProviderTurnUsageOnly === true
                   ? sql`AND json_extract(payload_json, '$.tokenUsage') IS NOT NULL
+            ${
+              filter.excludeUnchangedCacheUsage !== true
+                ? sql``
+                : sql`-- A local command can have zero main-agent usage and a billed native request.
+            AND NOT (
+              json_extract(payload_json, '$.tokenUsage.promptCacheExpiresAt') IS NULL
+              AND json_extract(payload_json, '$.turnTokenUsage.usageStatus') IS 'complete'
+              AND json_extract(payload_json, '$.turnTokenUsage.inputTokens') IS 0
+              AND json_extract(payload_json, '$.turnTokenUsage.outputTokens') IS 0
+              AND json_extract(payload_json, '$.turnTokenUsage.otherUsage.inputTokens') IS 0
+              AND json_extract(payload_json, '$.turnTokenUsage.otherUsage.outputTokens') IS 0
+            )`
+            }
             ORDER BY julianday(json_extract(payload_json, '$.tokenUsage.updatedAt')) DESC,
               provider_thread_id ASC, ordinal ASC
             LIMIT 1`

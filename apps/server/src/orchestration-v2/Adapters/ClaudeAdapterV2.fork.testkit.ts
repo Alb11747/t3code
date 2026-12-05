@@ -193,6 +193,8 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
     "failed compaction",
     "skipped idle compaction",
     "idle compaction skipped after limit cleared",
+    "idle compaction skipped with assistant reset",
+    "router skip error on account-move compaction",
     "failed idle compaction",
     "router skip error on manual compaction",
     "successful compaction",
@@ -216,10 +218,17 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
     "different native thread",
   ] as const)("retains usage reset metadata correctly across %s", (scenario) =>
     Effect.gen(function* () {
+      const keepWarm = yield* ClaudeKeepWarm.ClaudeKeepWarm;
       const harness = yield* makeWakeHarnessWithOptions({
         close: Queue.shutdown,
         freshQueueOnReopen: true,
-      });
+        environment: { ANTHROPIC_BASE_URL: "https://gateway.example" },
+      }).pipe(
+        Effect.provideService(ClaudeKeepWarm.ClaudeKeepWarm, {
+          ...keepWarm,
+          idleCompactionSupport: () => Effect.succeed("deadline" as const),
+        }),
+      );
       const now = yield* DateTime.now;
       const resetsAt = Math.floor(DateTime.toEpochMillis(now) / 1000) + 7_200;
       const resetAt = DateTime.formatIso(DateTime.makeUnsafe(resetsAt * 1000));
@@ -244,10 +253,18 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
           text: compaction ? "/compact" : "Continue.",
           attachments: [],
         });
+        const message =
+          scenario === "router skip error on account-move compaction" && compaction === "idle"
+            ? {
+                ...turn.message,
+                messageId: MessageId.make(`account-move-compact:${turn.threadId}:1`),
+              }
+            : turn.message;
         return compaction === undefined
           ? harness.runtime.startTurn(turn)
           : harness.runtime.compactThread!({
               ...turn,
+              message,
               ...(compaction === "idle"
                 ? {
                     idleCompaction: true,
@@ -314,7 +331,10 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
 
       if (scenario === "expired reset") yield* TestClock.adjust("3 hours");
       const limitCleared = scenario === "idle compaction skipped after limit cleared";
-      const skipped = scenario === "skipped idle compaction" || limitCleared;
+      const accountMove = scenario === "router skip error on account-move compaction";
+      const assistantReset = scenario === "idle compaction skipped with assistant reset";
+      const skipped =
+        scenario === "skipped idle compaction" || limitCleared || accountMove || assistantReset;
       const failedIdleCompaction = scenario === "failed idle compaction";
       const manualSkipError = scenario === "router skip error on manual compaction";
       yield* start(
@@ -347,7 +367,24 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
           scenario === "partly expired compaction" ||
           failedIdleCompaction ||
           manualSkipError;
-        const expectedReset = scenario === "partly expired compaction" ? laterResetAt : resetAt;
+        const expectedReset =
+          scenario === "partly expired compaction" || assistantReset ? laterResetAt : resetAt;
+        if (assistantReset) {
+          yield* Queue.offer(
+            messages(),
+            makeAssistantErrorFrame({
+              uuid: uuid(),
+              error: "rate_limit",
+              apiErrorParams: {
+                rate_limit_info: {
+                  status: "rejected",
+                  rateLimitType: "five_hour",
+                  resetsAt: resetsAt + 7200,
+                },
+              },
+            }),
+          );
+        }
         if (limitCleared) yield* limit({ status: "allowed", rateLimitType: "five_hour" });
         if (scenario === "expired compaction" || scenario === "partly expired compaction")
           yield* TestClock.adjust("3 hours");
@@ -401,7 +438,25 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
           assert.equal(lastCompaction.turnItem.skipped, skipped ? true : undefined);
           if (skipped) assert.equal(lastCompaction.turnItem.title, "Idle compaction skipped");
         }
-        assert.equal(terminal.status, blocked ? "failed" : "completed");
+        const automaticSkip = skipped && !accountMove;
+        assert.equal(
+          terminal.status,
+          automaticSkip ? "cancelled" : blocked ? "failed" : "completed",
+        );
+        const warning = harness.events.findLast(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "system_notice" &&
+            event.turnItem.title === "Idle compaction skipped",
+        );
+        assert.equal(warning !== undefined, automaticSkip);
+        if (warning?.type === "turn_item.updated") {
+          assert.include(warning.turnItem, {
+            level: "warning",
+            message:
+              "Automatic compaction was skipped. the warm account cannot serve before cache expiry.",
+          });
+        }
         if (terminal.status === "failed") {
           assert.equal(terminal.failure.class, "usage_limit");
           assert.equal(terminal.failure.resetAt, expectedReset);
@@ -2142,11 +2197,42 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       ),
     );
 
+    it.effect("rechecks cache life just before offering a direct idle compaction", () =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarnessWithOptions({ environment: {} });
+        const now = yield* DateTime.now;
+        const result = yield* harness.runtime.compactThread!({
+          ...compactInput(harness, now, DateTime.add(now, { seconds: 11 })),
+          idleCompaction: true,
+          preparePrompt: () => TestClock.adjust("2 seconds").pipe(Effect.as(undefined)),
+        }).pipe(Effect.result);
+
+        assert.equal(result._tag, "Failure");
+        if (result._tag === "Failure") {
+          assert.match(String(result.failure.cause), /too close to expiring/);
+        }
+        assert.lengthOf(harness.offeredMessages, 0);
+
+        yield* harness.runtime.compactThread!(compactInput(harness, now));
+        assert.lengthOf(harness.offeredMessages, 1);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+          ),
+        ),
+      ),
+    );
+
     it.effect("scopes a router idle-compaction deadline to the compaction process", () =>
       Effect.gen(function* () {
         const keepWarm = yield* ClaudeKeepWarm.ClaudeKeepWarm;
         const observedEndpoints: string[] = [];
-        let supportsIdleCompaction = false;
+        let support: "deadline" | "marker" | null = null;
         const harness = yield* makeWakeHarnessWithOptions({
           settings: {
             ...DEFAULT_CLAUDE_SETTINGS,
@@ -2157,25 +2243,26 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         }).pipe(
           Effect.provideService(ClaudeKeepWarm.ClaudeKeepWarm, {
             ...keepWarm,
-            supportsIdleCompaction: (baseUrl) =>
+            idleCompactionSupport: (baseUrl) =>
               Effect.sync(() => {
                 observedEndpoints.push(baseUrl);
-                return supportsIdleCompaction;
+                return support;
               }),
           }),
         );
         const now = yield* DateTime.now;
-        const expiresAt = DateTime.addDuration(now, Duration.minutes(2));
+        const expiresAt = DateTime.add(now, { seconds: 10 });
         const input = compactInput(harness, now, expiresAt);
         const expired = yield* harness.runtime.compactThread!({
           ...input,
-          promptCacheExpiresAt: now,
+          promptCacheExpiresAt: DateTime.subtract(expiresAt, { milliseconds: 1 }),
           idleCompaction: true,
         }).pipe(Effect.result);
         assert.equal(expired._tag, "Failure");
         assert.lengthOf(harness.offeredMessages, 0);
         // Without a reported expiry there is no deadline to send, so it skips the same way.
         const { promptCacheExpiresAt: _expiry, ...withoutExpiry } = input;
+        support = "deadline";
         const unknown = yield* harness.runtime.compactThread!({
           ...withoutExpiry,
           idleCompaction: true,
@@ -2183,15 +2270,19 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         assert.equal(unknown._tag, "Failure");
         assert.lengthOf(harness.offeredMessages, 0);
 
+        support = null;
         const unverifiedGateway = yield* harness.runtime.compactThread!({
           ...input,
           idleCompaction: true,
         }).pipe(Effect.result);
-        assert.deepEqual(observedEndpoints, ["https://gateway.example/api"]);
+        assert.deepEqual(observedEndpoints, [
+          "https://gateway.example/api",
+          "https://gateway.example/api",
+        ]);
         assert.equal(unverifiedGateway._tag, "Failure");
         assert.lengthOf(harness.offeredMessages, 0);
 
-        supportsIdleCompaction = true;
+        support = "deadline";
         yield* harness.runtime.compactThread!({
           ...input,
           idleCompaction: true,
@@ -2202,6 +2293,15 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
           `X-Team: blue\nX-T3-Idle-Compaction: ${DateTime.formatIso(expiresAt)}`,
         );
         yield* Queue.offer(harness.sdkMessages, turnOneResult);
+        yield* Queue.take(harness.terminalReceipts);
+
+        support = "marker";
+        yield* harness.runtime.compactThread!({ ...withoutExpiry, idleCompaction: true });
+        assert.equal(
+          harness.getOpenedOptions()?.env?.ANTHROPIC_CUSTOM_HEADERS,
+          "X-Team: blue\nX-T3-Idle-Compaction: 1",
+        );
+        yield* Queue.offer(harness.processQueues.at(-1)!, turnOneResult);
         yield* Queue.take(harness.terminalReceipts);
 
         yield* harness.runtime.startTurn(
@@ -2217,7 +2317,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
           }),
         );
         assert.equal(harness.getOpenedOptions()?.env?.ANTHROPIC_CUSTOM_HEADERS, "X-Team: blue");
-        assert.lengthOf(harness.processQueues, 2);
+        assert.lengthOf(harness.processQueues, 3);
       }).pipe(
         Effect.scoped,
         Effect.provide(

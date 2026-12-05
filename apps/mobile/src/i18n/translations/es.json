@@ -13222,5 +13222,10 @@
   "d4eb1f779523e500": "Detenido",
   "d7df88d3f5e7494c": "Actualizado",
   "d37cfceb8f3bacaa": "Hilo informante",
-  "e901c4123735aae6": "Enviar después de compactar"
+  "e901c4123735aae6": "Enviar después de compactar",
+  "376d1dc2039b371b": "Se omitió la compactación automática.",
+  "0803e51e181c0cea": "No se pudo verificar un enrutador que use solo una caché vigente.",
+  "4d285a4b718844e4": "Se desconocía cuándo caducaba la caché de indicaciones.",
+  "b57daf028ac5c6f7": "La caché de indicaciones ya había caducado.",
+  "6d9ca146c84063bf": "La caché de indicaciones estaba a punto de caducar."
 }

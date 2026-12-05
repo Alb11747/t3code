@@ -206,6 +206,28 @@ export const findBaselineSourceOrdinal = Effect.fn("findBaselineSourceOrdinal")(
   return undefined;
 });
 
+export function previousNativePromptCacheTtl(
+  projection: Pick<OrchestrationV2ThreadProjection, "attempts" | "providerTurns">,
+  providerThread: Pick<OrchestrationV2ProviderThread, "id" | "nativeThreadRef">,
+) {
+  const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
+  if (nativeThreadId == null) return undefined;
+  const nativeAttempts = new Set(
+    projection.attempts
+      .filter((attempt) => attempt.nativeThreadId === nativeThreadId)
+      .map((attempt) => attempt.id),
+  );
+  return ThreadAccountRouting.latestTokenUsage(
+    projection.providerTurns.filter(
+      (turn) =>
+        turn.tokenUsage?.promptCacheTtlMs !== undefined &&
+        turn.runAttemptId !== null &&
+        nativeAttempts.has(turn.runAttemptId),
+    ),
+    providerThread.id,
+  )?.promptCacheTtlMs;
+}
+
 const CUT_TURN_SETTLED = "cut-turn-settled";
 
 /**
@@ -2768,11 +2790,20 @@ export const layer: Layer.Layer<
         // the scheduler's usage query just before starting, including late cache evidence.
         const usage = accountMoveCompaction
           ? ThreadAccountRouting.latestTokenUsage(projection.providerTurns, providerThread.id)
-          : (yield* projectionStore.getThreadRecords(
-              projection.thread.id,
-              ["providerTurns"],
-              idleCompactionUsageFilter(providerThread.id),
-            )).providerTurns[0]?.tokenUsage;
+          : yield* projectionStore
+              .getThreadRecords(
+                projection.thread.id,
+                ["providerTurns"],
+                idleCompactionUsageFilter(providerThread.id),
+              )
+              .pipe(
+                Effect.map(({ providerTurns }) => providerTurns[0]?.tokenUsage),
+                Effect.catch((cause) =>
+                  Effect.logWarning("Could not reread idle compaction cache evidence", {
+                    cause,
+                  }).pipe(Effect.as(undefined)),
+                ),
+              );
         if (usage?.promptCacheExpiresAt !== undefined) {
           promptCacheExpiresAt = Option.getOrUndefined(DateTime.make(usage.promptCacheExpiresAt));
         }
@@ -3073,7 +3104,8 @@ export const layer: Layer.Layer<
             retryHandoff: yield* prepareRetryHandoff(freshContext),
           };
           yield* claudePacing.beforeTurn(projection.thread, recoveredThread);
-          yield* startWithHandoffs({ ...turnInput, providerThread: recoveredThread });
+          const { previousPromptCacheTtlMs: _lostTtl, ...freshTurnInput } = turnInput;
+          yield* startWithHandoffs({ ...freshTurnInput, providerThread: recoveredThread });
           return recoveredThread;
         },
         Effect.mapError((cause) =>
@@ -3264,6 +3296,10 @@ export const layer: Layer.Layer<
         !isBufferedProviderNotification(message) &&
         attempt.recovery === undefined &&
         unsentResumeMessage === undefined;
+      const previousPromptCacheTtlMs =
+        deliverySession.driver === "claudeAgent" && sameNativeThread
+          ? previousNativePromptCacheTtl(projection, loadedProviderThread)
+          : undefined;
       const launching = runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
@@ -3297,6 +3333,7 @@ export const layer: Layer.Layer<
           (legacyInputRunIds.size > 0 &&
             sameNativeThread &&
             !acceptedAttempts.some((source) => source.nativeThreadId !== undefined)),
+        ...(previousPromptCacheTtlMs === undefined ? {} : { previousPromptCacheTtlMs }),
         ...(promptCacheExpiresAt === undefined ? {} : { promptCacheExpiresAt }),
         ...(threadIdleBeforeMessageMs === undefined ? {} : { threadIdleBeforeMessageMs }),
         ...(warmOnlyCompaction ? { idleCompaction: true } : {}),

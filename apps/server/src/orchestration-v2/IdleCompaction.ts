@@ -20,6 +20,19 @@ import { isActiveRun } from "./CommandPolicy.ts";
 // and send the compaction while the cache is still warm.
 const LEAD_MS = 2 * 60_000;
 
+// Leave room for the compaction request to reach the API while the cache is warm.
+export const IDLE_COMPACTION_SEND_MARGIN_MS = 10_000;
+
+export const idleCompactionRefusal = {
+  routerUnavailable: "A warm-only router could not be verified.",
+  expiryUnknown: "The prompt cache expiry was unknown.",
+  expired: "The prompt cache had already expired.",
+  nearExpiry: "The prompt cache was too close to expiring.",
+} as const;
+
+export const idleCompactionWarning = (reason: string) =>
+  reason ? `Automatic compaction was skipped. ${reason}` : "Automatic compaction was skipped.";
+
 export type IdleCompactionRecords = Pick<
   OrchestrationV2ThreadProjection,
   | "thread"
@@ -35,6 +48,7 @@ export type IdleCompactionRecords = Pick<
 export const idleCompactionUsageFilter = (providerThreadId: ProviderThreadId | null) => ({
   providerTurnThreadIds: providerThreadId === null ? [] : [providerThreadId],
   latestProviderTurnUsageOnly: true as const,
+  excludeUnchangedCacheUsage: true as const,
 });
 
 /**
@@ -193,8 +207,8 @@ export function idleCompactionWindow(
     .map((turn) => turn.tokenUsage!)
     .toSorted((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
   const usedTokens = usages[0]?.usedTokens ?? 0;
-  // A request served fully from cache creates no cache entry and reports no
-  // TTL, but it still refreshes the cache. Treat it as unknown and skip.
+  // A full cache hit inherits the previous TTL for that session when known.
+  // Without an expiry, there is no deadline to use for arming the timer.
   const expiresAt = usages[0]?.promptCacheExpiresAt;
   const endMs = expiresAt === undefined ? Number.NaN : Date.parse(expiresAt);
   if (!Number.isFinite(endMs) || nowMs >= endMs) return null;

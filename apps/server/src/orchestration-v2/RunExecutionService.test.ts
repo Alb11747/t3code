@@ -1323,7 +1323,16 @@ it.effect(
         const finalEvents = writes.slice(eventsBefore);
         const settled = finalEvents.find((event) => event.type === "run.updated")?.payload;
         assert.equal(settled?.status, testCase.terminal);
-        if (testCase.terminal === "cancelled") assert.equal(settled?.startedAt, now);
+        const warning = finalEvents.find(
+          (event) => event.type === "turn-item.updated" && event.payload.type === "system_notice",
+        );
+        if (testCase.terminal === "cancelled") {
+          assert.equal(settled?.startedAt, now);
+          assert.include(warning?.payload, {
+            level: "warning",
+            message: "Automatic compaction was skipped. test startup refusal",
+          });
+        } else assert.isUndefined(warning);
         assert.equal(
           finalEvents.some(
             (event) => event.type === "turn-item.updated" && event.payload.type === "error",

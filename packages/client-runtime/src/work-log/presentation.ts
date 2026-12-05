@@ -102,6 +102,22 @@ type SystemNoticeLabelItem = Pick<
 
 /** Fork: a system notice's text; a quota router's account switch is worded here to translate it. */
 export function systemNoticeLabel(item: SystemNoticeLabelItem, resolve: M = mFallback): string {
+  if (item.message.startsWith("Automatic compaction was skipped.")) {
+    const reason = item.message.slice("Automatic compaction was skipped.".length).trim();
+    const label = resolve(msg("Automatic compaction was skipped."));
+    if (reason === "") return label;
+    const translatedReason =
+      reason === "A warm-only router could not be verified."
+        ? resolve(msg("A warm-only router could not be verified."))
+        : reason === "The prompt cache expiry was unknown."
+          ? resolve(msg("The prompt cache expiry was unknown."))
+          : reason === "The prompt cache had already expired."
+            ? resolve(msg("The prompt cache had already expired."))
+            : reason === "The prompt cache was too close to expiring."
+              ? resolve(msg("The prompt cache was too close to expiring."))
+              : reason;
+    return `${label} ${translatedReason}`;
+  }
   if (!item.accountSwitch) return item.message;
   const { from, to } = item.accountSwitch;
   return resolve(msg`Switched from ${{ from }} to ${{ to }}: ${{ from }} ran out of usage.`);

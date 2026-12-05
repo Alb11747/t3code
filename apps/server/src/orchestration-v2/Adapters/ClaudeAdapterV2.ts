@@ -1,3 +1,9 @@
+import {
+  IDLE_COMPACTION_SEND_MARGIN_MS,
+  idleCompactionRefusal,
+  idleCompactionWarning,
+} from "../IdleCompaction.ts";
+import { isAccountMoveCompaction } from "../../provider/ThreadAccountRouting.fork.ts";
 import { CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL } from "../ProviderPromptRefusal.fork.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
@@ -385,13 +391,18 @@ export function claudeProviderTurnTokenUsage(
   updatedAt: string,
   autoCompactWindow = "",
   requestedAt?: DateTime.Utc,
+  previousPromptCacheTtlMs?: number,
 ) {
   // After an advisor call, the response totals can count the same context twice.
   const sample = usage.iterations?.findLast((iteration) => iteration.type === "message") ?? usage;
   const inputTokens = claudeMessageInputTokens(sample);
   const outputTokens = optionalClaudeUsageTokenCount(sample.output_tokens) ?? 0;
   const cachedInputTokens = optionalClaudeUsageTokenCount(sample.cache_read_input_tokens) ?? 0;
-  const promptCacheTtlMs = claudePromptCacheTtlMs(usage.cache_creation);
+  const promptCacheTtlMs =
+    claudePromptCacheTtlMs(usage.cache_creation) ??
+    (cachedInputTokens > 0 && usage.cache_creation_input_tokens === 0
+      ? previousPromptCacheTtlMs
+      : undefined);
   // The cache lifetime starts with the request, not when its response ends.
   const promptCacheExpiresAt =
     promptCacheTtlMs === undefined || requestedAt === undefined
@@ -6978,7 +6989,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   );
   // The dispatch probe belongs to one maintenance message, on one endpoint.
   // Its scheduler begins this close to the deadline, so discard unused proof after this window.
-  const idleCompactionProofs = new Map<MessageId, { origin: string; untilMs: number }>();
+  const idleCompactionProofs = new Map<
+    MessageId,
+    { origin: string; untilMs: number; support: "deadline" | "marker" }
+  >();
   // Fork: a released keep-warm hold lasts until its reset, so later turns of the same native
   // conversation show it again for "Stall again", also after an idle session close (adapter-wide;
   // a server restart forgets it). Keyed by native conversation: holds belong to one.
@@ -6995,8 +7009,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
     }
     releasedKeepWarmByConversation.set(nativeThreadId, hold);
   };
-  const supportsIdleCompaction = (baseUrl: string) =>
-    keepWarm.supportsIdleCompaction?.(baseUrl) ?? Effect.succeed(false);
+  const idleCompactionSupport = (baseUrl: string) =>
+    keepWarm.idleCompactionSupport?.(baseUrl) ?? Effect.succeed(null);
 
   const routeModelCatalog = adapterOptions.routeModelCatalog ?? Effect.succeed;
 
@@ -7198,20 +7212,22 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
     driver: CLAUDE_PROVIDER,
-    canStartIdleCompaction: Effect.fn("ClaudeAdapterV2.canStartIdleCompaction")(
+    idleCompactionRouting: Effect.fn("ClaudeAdapterV2.idleCompactionRouting")(
       function* ({ cwd, messageId }) {
         const baseUrl = yield* configuredBaseUrl(cwd);
         if (baseUrl === undefined || customClaudeApiEndpointHost(baseUrl) === undefined)
-          return true;
-        if (!(yield* supportsIdleCompaction(baseUrl))) return false;
+          return "direct" as const;
+        const support = yield* idleCompactionSupport(baseUrl);
         const origin = URL.parse(baseUrl.trim())?.origin;
-        if (origin === undefined) return false;
+        if (support === null || origin === undefined) return "unavailable" as const;
         const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
         for (const [id, proof] of idleCompactionProofs) {
           if (proof.untilMs <= nowMs) idleCompactionProofs.delete(id);
         }
-        idleCompactionProofs.set(messageId, { origin, untilMs: nowMs + 2 * 60_000 });
-        return true;
+        idleCompactionProofs.set(messageId, { origin, untilMs: nowMs + 2 * 60_000, support });
+        return support === "marker"
+          ? ("warmOnlyRouterWithoutDeadline" as const)
+          : ("warmOnlyRouter" as const);
       },
       Effect.mapError(
         (cause) =>
@@ -7425,7 +7441,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           new Map<string, PendingClaudeRuntimeRequest>(),
         );
         // Fork: a fully cached request reports no TTL but keeps the one the session last reported.
-        let lastPromptCacheTtlMs: number | undefined;
+        const lastPromptCacheTtlMs = new Map<string, number>();
         const interruptPendingQuestions = Effect.fnUntraced(function* (
           interrupter: ClaudeQuestionInterrupter,
         ) {
@@ -7919,12 +7935,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   DateTime.formatIso(now),
                   context.autoCompactWindow,
                   context.streamUsage?.requestedAt,
+                  lastPromptCacheTtlMs.get(context.nativeThreadId) ??
+                    context.input.previousPromptCacheTtlMs,
                 );
           if ("inputTokens" in tokenUsage) {
             if (tokenUsage.inputTokens <= 0) return;
             context.compactionTokens = undefined;
             if ("promptCacheTtlMs" in tokenUsage && tokenUsage.promptCacheTtlMs !== undefined)
-              lastPromptCacheTtlMs = tokenUsage.promptCacheTtlMs;
+              lastPromptCacheTtlMs.set(context.nativeThreadId, tokenUsage.promptCacheTtlMs);
           }
           yield* emitProviderEvent({
             type: "provider_turn.updated",
@@ -11507,7 +11525,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const model = input.context.input.modelSelection.model;
           // A router skip is no evidence of recovery. Preserve the windows Claude has yet to clear.
           const skippedWithRetainedLimits =
-            input.status === "completed" &&
+            (input.status === "completed" || input.status === "cancelled") &&
             input.context.compactionRejection?.skipped === true &&
             input.context.rateLimitResetTimes.size > 0;
           if (
@@ -11754,7 +11772,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             (usage.cache_read_input_tokens ?? 0) > 0 &&
             readCacheExpiry !== undefined
           ) {
-            const lastTtlMs = lastPromptCacheTtlMs;
+            const lastTtlMs =
+              lastPromptCacheTtlMs.get(nativeThreadId) ??
+              input.context.input.previousPromptCacheTtlMs;
             const requestedAt = stream.requestedAt;
             const evidence = yield* resolveClaudeEnv(
               currentQuery.settingsCwd,
@@ -11794,7 +11814,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 ),
                 ...evidence,
               };
-              lastPromptCacheTtlMs = evidence.promptCacheTtlMs;
+              lastPromptCacheTtlMs.set(nativeThreadId, evidence.promptCacheTtlMs);
             }
           }
           yield* Effect.all(
@@ -14579,8 +14599,65 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             if (!isClaudeProviderContinuationTurn(context.input)) {
               yield* markAbsorbedWake(liveQuery.nativeThreadId);
             }
-            const compactionFailure =
-              context.compactionRejection?.skipped === false ? context.compactionRejection : null;
+            const assistantLimit = context.latestAssistantRateLimit;
+            if (
+              assistantLimit?.type != null &&
+              !context.rejectedRateLimitTypes.has(assistantLimit.type)
+            ) {
+              // Current-turn events take precedence; inherited windows must accept fresh evidence.
+              context.rateLimitResetTimes.set(
+                assistantLimit.type,
+                assistantLimit.resetAt ??
+                  context.rateLimitResetTimes.get(assistantLimit.type) ??
+                  null,
+              );
+            }
+            const rejection = context.compactionRejection;
+            if (
+              !interrupted &&
+              rejection?.skipped === true &&
+              !isAccountMoveCompaction(context.input.message.messageId)
+            ) {
+              const nativeItemId = `idle-compaction-skipped:${context.providerTurnId}`;
+              const reason = rejection.message
+                ?.split("idle_compaction_skipped:")[1]
+                ?.trim()
+                .replace(/^Idle compaction skipped:\s*/iu, "");
+              yield* emitProviderEvent({
+                type: "turn_item.updated",
+                driver: CLAUDE_PROVIDER,
+                turnItem: {
+                  id: idAllocator.derive.turnItemFromProviderItem({
+                    driver: CLAUDE_PROVIDER,
+                    nativeItemId,
+                  }),
+                  threadId: context.input.threadId,
+                  runId: context.input.runId,
+                  nodeId: context.input.rootNodeId,
+                  providerThreadId: context.input.providerThread.id,
+                  providerTurnId: context.providerTurnId,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: yield* resolveItemOrdinal(context, nativeItemId),
+                  type: "system_notice",
+                  status: "completed",
+                  level: "warning",
+                  title: "Idle compaction skipped",
+                  message: idleCompactionWarning(reason ?? ""),
+                  startedAt: completedAt,
+                  completedAt,
+                  updatedAt: completedAt,
+                },
+              });
+              yield* finalizeActiveTurn({
+                context,
+                status: "cancelled",
+                completedAt,
+                result: message,
+              });
+              return;
+            }
+            const compactionFailure = rejection?.skipped === false ? rejection : null;
             const usageLimited =
               context.authenticationFailureMessage === undefined &&
               (context.rejectedRateLimitTypes.size > 0 ||
@@ -14628,19 +14705,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               usageLimited && message.subtype === "success" && message.local_command === "compact"
                 ? compactionFailure
                 : null;
-            const assistantLimit = context.latestAssistantRateLimit;
-            if (
-              assistantLimit?.type != null &&
-              !context.rejectedRateLimitTypes.has(assistantLimit.type)
-            ) {
-              // Current-turn events take precedence; inherited windows must accept fresh evidence.
-              context.rateLimitResetTimes.set(
-                assistantLimit.type,
-                assistantLimit.resetAt ??
-                  context.rateLimitResetTimes.get(assistantLimit.type) ??
-                  null,
-              );
-            }
             const resultFailure = interrupted
               ? null
               : limitedCompaction !== null
@@ -15291,7 +15355,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       askedAtMs,
                       requestedAtMs:
                         requestedAt === undefined ? undefined : DateTime.toEpochMillis(requestedAt),
-                      promptCacheTtlMs: lastPromptCacheTtlMs,
+                      promptCacheTtlMs:
+                        lastPromptCacheTtlMs.get(context.nativeThreadId) ??
+                        context.input.previousPromptCacheTtlMs,
                       minWaitMinutes: adapterOptions.settings.questionMinWaitMinutes,
                       maxWaitMinutes: adapterOptions.settings.questionMaxWaitMinutes,
                     }),
@@ -15984,7 +16050,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             (turnInput.recovery === "drop_thinking"
               ? `:drop-thinking:${turnInput.attemptId}`
               : "") +
-            (idleDeadline === undefined ? "" : `:idle-compaction:${idleDeadline}`) +
+            (idleCompaction === undefined
+              ? ""
+              : `:idle-compaction:${idleDeadline ?? turnInput.message.messageId}`) +
             (turnInput.dropMismatchedThinking ? DROP_MISMATCHED_THINKING_KEY : "");
           const resumeSessionAt =
             turnInput.recovery === "drop_thinking"
@@ -16569,25 +16637,32 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const baseUrl =
               typeof configuredUrl === "string" ? configuredUrl : environment.ANTHROPIC_BASE_URL;
             const routerIdleCompaction =
-              idleDeadline !== undefined &&
+              idleCompaction !== undefined &&
               baseUrl !== undefined &&
               customClaudeApiEndpointHost(baseUrl) !== undefined;
+            let idleRefusal: string | undefined;
             if (routerIdleCompaction) {
               const proof = idleCompactionProofs.get(turnInput.message.messageId);
               idleCompactionProofs.delete(turnInput.message.messageId);
               const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-              const verified =
+              const support =
                 proof !== undefined &&
                 proof.origin === URL.parse(baseUrl.trim())?.origin &&
-                proof.untilMs > nowMs;
-              if (!verified && !(yield* supportsIdleCompaction(baseUrl))) {
-                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                  driver: CLAUDE_PROVIDER,
-                  detail:
-                    "Idle compaction skipped because this Claude endpoint has no verified warm-only router.",
-                  reason: "idle_compaction_skipped",
-                });
-              }
+                proof.untilMs > nowMs
+                  ? proof.support
+                  : yield* idleCompactionSupport(baseUrl);
+              if (support === null) idleRefusal = idleCompactionRefusal.routerUnavailable;
+              else if (idleDeadline === undefined && support !== "marker")
+                idleRefusal = idleCompactionRefusal.expiryUnknown;
+            } else if (idleCompaction !== undefined && idleDeadline === undefined) {
+              idleRefusal = idleCompactionRefusal.expiryUnknown;
+            }
+            if (idleRefusal !== undefined) {
+              return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                driver: CLAUDE_PROVIDER,
+                detail: idleRefusal,
+                reason: "idle_compaction_skipped",
+              });
             }
             const routerPlanOnly =
               turnInput.runtimePolicy.planUsageOnly === true &&
@@ -16614,7 +16689,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 );
               scopedEnv.ANTHROPIC_CUSTOM_HEADERS = [
                 ...headers,
-                ...(routerIdleCompaction ? [`X-T3-Idle-Compaction: ${idleDeadline}`] : []),
+                ...(routerIdleCompaction ? [`X-T3-Idle-Compaction: ${idleDeadline ?? "1"}`] : []),
                 ...(routerPlanOnly ? ["X-T3-Plan-Only: 1"] : []),
                 ...(routerWaitWhenOut ? ["X-T3-Wait-When-Out: 1"] : []),
               ].join("\n");
@@ -17178,6 +17253,37 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           );
         });
 
+        const checkIdleCompactionCache = Effect.fnUntraced(function* (
+          turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
+        ) {
+          if (turnInput.idleCompaction !== undefined) {
+            const now = yield* DateTime.now;
+            const cacheLifeMs =
+              turnInput.promptCacheExpiresAt === undefined
+                ? undefined
+                : DateTime.toEpochMillis(turnInput.promptCacheExpiresAt) -
+                  DateTime.toEpochMillis(now);
+            const accountMove = isAccountMoveCompaction(turnInput.message.messageId);
+            const refusal =
+              cacheLifeMs === undefined
+                ? accountMove
+                  ? idleCompactionRefusal.expiryUnknown
+                  : undefined
+                : cacheLifeMs <= 0
+                  ? idleCompactionRefusal.expired
+                  : !accountMove && cacheLifeMs < IDLE_COMPACTION_SEND_MARGIN_MS
+                    ? idleCompactionRefusal.nearExpiry
+                    : undefined;
+            if (refusal !== undefined) {
+              return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                driver: CLAUDE_PROVIDER,
+                detail: refusal,
+                reason: "idle_compaction_skipped",
+              });
+            }
+          }
+        });
+
         const startTurn = Effect.fn("ClaudeAdapterV2.startTurn")(
           function* (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) {
             modelCatalog = yield* loadModelCatalog.pipe(
@@ -17520,7 +17626,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 }),
               });
             }).pipe(traceStartStep(turnInput, "attachTurn"));
-            const detachUnsubmittedTurn = Effect.gen(function* () {
+            const detachUnsubmittedTurn = Effect.fnUntraced(function* (
+              status: "failed" | "cancelled",
+            ) {
               const detached = yield* Ref.modify(activeTurn, (current) =>
                 current === context ? [true, null] : [false, current],
               );
@@ -17531,7 +17639,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 driver: CLAUDE_PROVIDER,
                 providerTurn: providerTurnPayload({
                   context,
-                  status: "failed",
+                  status,
                   completedAt: yield* DateTime.now,
                 }),
               });
@@ -17577,6 +17685,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       pdfReservation.bytes += bytes;
                       message = { ...userMessage, message: { ...userMessage.message, content } };
                     }
+                    if (
+                      turnInput.idleCompaction !== undefined &&
+                      !isAccountMoveCompaction(turnInput.message.messageId)
+                    ) {
+                      yield* checkIdleCompactionCache(turnInput).pipe(
+                        Effect.onError(() => detachUnsubmittedTurn("cancelled")),
+                      );
+                    }
                     yield* Effect.uninterruptibleMask((restore) =>
                       restore(querySession.query.offer(message, commitOffer)).pipe(
                         Effect.tap(() => Effect.sync(commitOffer)),
@@ -17594,7 +17710,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 Effect.onError(() =>
                   turnInput.preparePrompt === undefined || offerCommitted
                     ? Effect.void
-                    : detachUnsubmittedTurn,
+                    : detachUnsubmittedTurn("failed"),
                 ),
               );
               return;
@@ -18411,19 +18527,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           resumeTurn: (input) => startTurn(ProviderAdapter.resumeTurnInput(input)),
           startTurn,
           compactThread: Effect.fn("ClaudeAdapterV2.compactThread")(function* (turnInput) {
-            const now = yield* DateTime.now;
-            if (
-              turnInput.idleCompaction !== undefined &&
-              (turnInput.promptCacheExpiresAt === undefined ||
-                DateTime.toEpochMillis(turnInput.promptCacheExpiresAt) <=
-                  DateTime.toEpochMillis(now))
-            ) {
-              return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                driver: CLAUDE_PROVIDER,
-                detail: "Idle compaction skipped because the prompt cache expired.",
-                reason: "idle_compaction_skipped",
-              });
-            }
+            yield* checkIdleCompactionCache(turnInput);
             return yield* startTurn({
               ...turnInput,
               message: { ...turnInput.message, text: "/compact" },

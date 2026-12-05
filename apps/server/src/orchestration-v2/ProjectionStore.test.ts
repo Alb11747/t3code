@@ -1,3 +1,4 @@
+import { idleCompactionUsageFilter } from "./IdleCompaction.ts";
 import * as NodeSqlite from "node:sqlite";
 
 import { assert, it, vi } from "@effect/vitest";
@@ -766,6 +767,7 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
       ["turn:idle-newest", selected, 2, minutes(3)],
       ["turn:idle-later-ordinal", selected, 3, minutes(2)],
       ["turn:idle-no-usage", selected, 4, null],
+      ["turn:idle-cache-untouched", selected, 5, minutes(4)],
       [
         "turn:idle-other-thread",
         ProviderThreadId.make("provider-thread:idle-other"),
@@ -790,6 +792,19 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
           status: "completed",
           startedAt: now,
           completedAt: now,
+          ...(id === "turn:idle-cache-untouched"
+            ? {
+                turnTokenUsage: {
+                  usageScope: "main_agent" as const,
+                  usageStatus: "complete" as const,
+                  hasSubagents: false,
+                  localCommand: true,
+                  inputTokens: 0,
+                  outputTokens: 0,
+                  otherUsage: { inputTokens: 0, outputTokens: 0 },
+                },
+              }
+            : {}),
           ...(usageAt === null
             ? {}
             : { tokenUsage: { usedTokens: 150_000, updatedAt: DateTime.formatIso(usageAt) } }),
@@ -849,8 +864,7 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
       {
         runStatuses: ["preparing", "starting", "running", "rolled_back"],
         includeLatestRun: true,
-        providerTurnThreadIds: [selected],
-        latestProviderTurnUsageOnly: true,
+        ...idleCompactionUsageFilter(selected),
         runtimeRequestStatuses: ["pending"],
         contextTransferStatuses: ["pending"],
       },
@@ -1077,6 +1091,36 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
       records.providerTurns.map((turn) => turn.id),
       ["turn:idle-newest"],
     );
+    const [untouched] = (yield* store.getThreadRecords(threadId, ["providerTurns"], {
+      providerTurnIds: [ProviderTurnId.make("turn:idle-cache-untouched")],
+    })).providerTurns;
+    assert.isDefined(untouched);
+    assert.equal(untouched!.turnTokenUsage?.usageStatus, "complete");
+    yield* store.apply({
+      id: EventId.make("event:idle-native-usage"),
+      type: "provider-turn.updated",
+      threadId,
+      nodeId,
+      driver,
+      occurredAt: now,
+      payload: {
+        ...untouched!,
+        turnTokenUsage: {
+          ...untouched!.turnTokenUsage!,
+          otherUsage: { inputTokens: 100, outputTokens: 0 },
+        },
+      },
+    });
+    const withNativeUsage = yield* store.getThreadRecords(
+      threadId,
+      ["providerTurns"],
+      idleCompactionUsageFilter(selected),
+    );
+    assert.deepEqual(
+      withNativeUsage.providerTurns.map((turn) => turn.id),
+      ["turn:idle-cache-untouched"],
+    );
+
     assert.deepEqual(
       records.runtimeRequests.map((request) => request.id),
       ["request:idle-compaction:pending"],

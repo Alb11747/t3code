@@ -22727,5 +22727,10 @@
     "Klicka för att köa, ",
     ["modifier"],
     "-klick för att skicka efter komprimering"
-  ]
+  ],
+  "376d1dc2039b371b": "Automatisk komprimering hoppades över.",
+  "0803e51e181c0cea": "Det gick inte att verifiera en router som bara använder en giltig cache.",
+  "4d285a4b718844e4": "Det var okänt när promptcachen skulle upphöra att gälla.",
+  "b57daf028ac5c6f7": "Promptcachen hade redan gått ut.",
+  "6d9ca146c84063bf": "Promptcachen skulle snart upphöra att gälla."
 }

@@ -630,6 +630,7 @@ export interface ProviderAdapterV2TurnInput {
   readonly runId: RunId;
   readonly runOrdinal: number;
   readonly nativeThreadHasTurns?: boolean;
+  readonly previousPromptCacheTtlMs?: number;
   /** Idle time before the incoming message. Null denotes no earlier turn. */
   readonly threadIdleBeforeMessageMs?: number | null;
   /**
@@ -1000,11 +1001,14 @@ export class ProviderAdapterV2 extends Context.Service<
       OrchestrationV2ProviderCapabilities,
       ProviderAdapterV2Error
     >;
-    /** Check whether maintenance can start before dispatch creates a visible run. */
-    readonly canStartIdleCompaction?: (input: {
+    /** Resolve the safe route before dispatch creates a visible maintenance run. */
+    readonly idleCompactionRouting?: (input: {
       readonly cwd: string | null;
       readonly messageId: MessageId;
-    }) => Effect.Effect<boolean, ProviderAdapterV2Error>;
+    }) => Effect.Effect<
+      "warmOnlyRouter" | "warmOnlyRouterWithoutDeadline" | "direct" | "unavailable",
+      ProviderAdapterV2Error
+    >;
     /**
      * Fork: whether the provider's endpoint answers, without a model call; null when it cannot
      * tell. Outage recovery waits for it before resuming a thread that failed to reach it.

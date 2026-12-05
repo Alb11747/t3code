@@ -163,6 +163,7 @@ const movesHeldOnPinChange = (version: string | undefined) => {
 const Control = Schema.Struct({
   codex_credits: Schema.optional(CodexCreditPolicy),
   idle_compaction: Schema.optional(Schema.Boolean),
+  idle_compaction_without_deadline: Schema.optional(Schema.Boolean),
   usage_override: Schema.optional(Schema.Boolean),
   keep_warm_releases: Schema.optional(
     Schema.NullOr(

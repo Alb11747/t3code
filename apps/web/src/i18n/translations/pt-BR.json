@@ -22890,5 +22890,10 @@
     "Clique para colocar na fila, ",
     ["modifier"],
     " + clique para enviar após a compactação"
-  ]
+  ],
+  "376d1dc2039b371b": "A compactação automática foi ignorada.",
+  "0803e51e181c0cea": "Não foi possível verificar um roteador que use apenas um cache ainda válido.",
+  "4d285a4b718844e4": "Não se sabia quando o cache do prompt expiraria.",
+  "b57daf028ac5c6f7": "O cache do prompt já havia expirado.",
+  "6d9ca146c84063bf": "O cache do prompt estava prestes a expirar."
 }

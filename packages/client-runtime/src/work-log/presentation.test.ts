@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { mFallback } from "gt-i18n";
 
 import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -64,6 +65,18 @@ it("words a router account switch from its accounts, not the server's text", () 
     }),
   ).toBe("Switched from work to spare (Pro): work ran out of usage.");
   expect(systemNoticeLabel({ message: "Other notice" })).toBe("Other notice");
+});
+
+it("localizes the compaction warning and retains the router's reason", () => {
+  const i18n = { resolve: mFallback };
+  const resolve = vi.spyOn(i18n, "resolve");
+  expect(
+    systemNoticeLabel(
+      { message: "Automatic compaction was skipped. The warm cache expired." },
+      i18n.resolve,
+    ),
+  ).toBe("Automatic compaction was skipped. The warm cache expired.");
+  expect(resolve).toHaveBeenCalledExactlyOnceWith("Automatic compaction was skipped.");
 });
 
 it("recovers the reporter title and summary from an older notification without exposing its ID", () => {

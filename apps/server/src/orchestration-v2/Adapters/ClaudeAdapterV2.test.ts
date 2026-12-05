@@ -1178,6 +1178,33 @@ describe("ClaudeAdapterV2 T3 tool instructions", () => {
 const decodeProviderTurnTokenUsage = Schema.decodeSync(OrchestrationV2ProviderTurnTokenUsage);
 
 describe("ClaudeAdapterV2 context usage", () => {
+  it("refreshes a fully cached request using the native session's earlier TTL", () => {
+    const start = DateTime.makeUnsafe("2026-12-05T12:00:00Z");
+    const cacheHit = {
+      input_tokens: 20,
+      cache_read_input_tokens: 5_000,
+      cache_creation_input_tokens: 0,
+      cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 0 },
+    };
+    const updatedAt = "2026-12-05T12:01:00.000Z";
+    const previousTtl = 5 * 60_000;
+    assert.include(
+      ClaudeAdapterV2.claudeProviderTurnTokenUsage(
+        cacheHit,
+        null,
+        updatedAt,
+        "",
+        start,
+        previousTtl,
+      ),
+      { promptCacheTtlMs: previousTtl, promptCacheExpiresAt: "2026-12-05T12:05:00.000Z" },
+    );
+    assert.notProperty(
+      ClaudeAdapterV2.claudeProviderTurnTokenUsage(cacheHit, null, updatedAt, "", start),
+      "promptCacheExpiresAt",
+    );
+  });
+
   it("dates the shortest cache expiry from the request start", () => {
     const usage = ClaudeAdapterV2.claudeProviderTurnTokenUsage(
       {

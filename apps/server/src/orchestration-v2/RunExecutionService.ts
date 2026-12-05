@@ -1,3 +1,4 @@
+import { idleCompactionWarning } from "./IdleCompaction.ts";
 import { isAccountMoveCompaction } from "../provider/ThreadAccountRouting.fork.ts";
 import { refusedBeforePrompt } from "./ProviderPromptRefusal.fork.ts";
 import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
@@ -666,6 +667,7 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly baseline?: Effect.Effect<void>;
   readonly providerTurnOrdinal: number;
   readonly nativeThreadHasTurns?: boolean;
+  readonly previousPromptCacheTtlMs?: number;
   readonly threadIdleBeforeMessageMs?: number | null;
   readonly promptCacheExpiresAt?: DateTime.Utc;
   readonly idleCompaction?: Exclude<
@@ -795,6 +797,7 @@ export const layer: Layer.Layer<
         readonly lostToolCalls?: ReadonlyArray<OrchestrationV2TurnItem>;
         readonly restoredHandoffs?: ReadonlyArray<OrchestrationV2ContextHandoff>;
         readonly terminal: ProviderTerminalEvent;
+        readonly startupWarning?: string;
         readonly completedAt?: DateTime.Utc;
         readonly failureItemPersisted: boolean;
         readonly refreshAfterTurn: Effect.Effect<void>;
@@ -926,6 +929,9 @@ export const layer: Layer.Layer<
         const checkpointCaptureCommandId = CommandId.make(
           `command:effect:checkpoint.capture:${input.run.id}`,
         );
+        const warning =
+          input.startupWarning ??
+          (input.terminal.status === "completed" ? input.terminal.reason : undefined);
         // Stopped runs capture rollback points for the next message; enqueue before later starts on this effect lane.
         const finalization = {
           effects:
@@ -998,8 +1004,7 @@ export const layer: Layer.Layer<
                   },
                 ]
               : []),
-            // Codex reports a hook that stops the turn as completed; keep its reason visible.
-            ...(input.terminal.status === "completed" && input.terminal.reason !== undefined
+            ...(warning !== undefined
               ? [
                   {
                     id: yield* allocateEventId(),
@@ -1012,7 +1017,10 @@ export const layer: Layer.Layer<
                     payload: {
                       id: idAllocator.derive.runSignalTurnItem({
                         runId: input.run.id,
-                        signal: PROVIDER_STOP_REASON_SIGNAL,
+                        signal:
+                          input.startupWarning === undefined
+                            ? PROVIDER_STOP_REASON_SIGNAL
+                            : "idle-compaction-skipped",
                       }),
                       threadId: input.run.threadId,
                       runId: input.run.id,
@@ -1023,13 +1031,16 @@ export const layer: Layer.Layer<
                       parentItemId: null,
                       ordinal: input.run.ordinal * 100 + 98,
                       status: "completed" as const,
-                      title: "Stopped by the provider",
+                      title:
+                        input.startupWarning === undefined
+                          ? "Stopped by the provider"
+                          : "Idle compaction skipped",
                       startedAt: completedAt,
                       completedAt,
                       updatedAt: completedAt,
                       type: "system_notice" as const,
                       level: "warning" as const,
-                      message: input.terminal.reason,
+                      message: warning,
                     },
                   },
                 ]
@@ -2425,6 +2436,9 @@ export const layer: Layer.Layer<
           ...(input.nativeThreadHasTurns === undefined
             ? {}
             : { nativeThreadHasTurns: input.nativeThreadHasTurns }),
+          ...(input.previousPromptCacheTtlMs === undefined
+            ? {}
+            : { previousPromptCacheTtlMs: input.previousPromptCacheTtlMs }),
           ...(input.threadIdleBeforeMessageMs === undefined
             ? {}
             : { threadIdleBeforeMessageMs: input.threadIdleBeforeMessageMs }),
@@ -2578,6 +2592,9 @@ export const layer: Layer.Layer<
                               : { unlessInterruptRequested: true }),
                           },
                           openRunOwnedSubagents: openSubagents,
+                          ...(skippedIdleCompaction
+                            ? { startupWarning: idleCompactionWarning(refusal.detail) }
+                            : {}),
                           terminal: skippedIdleCompaction
                             ? {
                                 type: "turn.terminal",
