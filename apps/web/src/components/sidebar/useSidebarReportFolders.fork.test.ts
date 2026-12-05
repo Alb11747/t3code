@@ -1,6 +1,6 @@
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "vite-plus/test";
 
 import type { SidebarSection } from "../Sidebar.logic";
 import { splitReportFolder } from "./useSidebarReportFolders.fork";
