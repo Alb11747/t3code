@@ -266,13 +266,14 @@ import {
   isNowDelivery,
   inboxOverflowLead,
   inboxTriggerSize,
+  fyiInputSize,
   isQueuePrerequisite,
   withDirectBatch,
   queuedRunsInDeliveryOrder,
   queuedSteeringRunIds,
   queuedRunPriorities,
 } from "./QueuedRunOrder.ts";
-import { compareInboxArrival, fyiNotification } from "./ReportInboxBatch.fork.ts";
+import { compareInboxArrival, fyiNotification, isInboxFyi } from "./ReportInboxBatch.fork.ts";
 import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
 import {
   endOrphanedNativeSubagent,
@@ -7785,13 +7786,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         { readonly type: "message.dispatch" | "queued-message.promote-to-steer" }
       >,
       text: string,
+      fyiSize?: number,
     ) {
-      const length = expandAssistantCitationsForProvider(text).length;
+      const length = fyiSize ?? expandAssistantCitationsForProvider(text).length;
       if (length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS) {
         return yield* new OrchestratorCommandRejectedError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: `Message exceeds ${PROVIDER_SEND_TURN_MAX_INPUT_CHARS.toLocaleString("en-US")} characters after expanding quotes (it has ${length.toLocaleString("en-US")}). Shorten it and try again.`,
+          cause: `Message exceeds ${PROVIDER_SEND_TURN_MAX_INPUT_CHARS.toLocaleString("en-US")} characters after ${fyiSize === undefined ? "expanding quotes" : "adding FYI delivery details"} (it has ${length.toLocaleString("en-US")}). Shorten it and try again.`,
         });
       }
     },
@@ -7975,7 +7977,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ? message
               : {
                   ...message,
-                  notification: { ...message.notification, ...input.reportBatch },
+                  notification: {
+                    ...message.notification,
+                    ...input.reportBatch,
+                    summary: input.reportBatch.summary ?? message.notification.summary,
+                  },
                 },
             yield* notificationTasks(input.command.threadId, message, input.projection.subagents),
           ),
@@ -8806,7 +8812,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     workspaceBasePinned = false,
   ) {
-    yield* ensureWithinTurnInputLimit(command, command.text);
+    const fyiSize =
+      command.inboxOnly === true && isInboxFyi(command)
+        ? fyiInputSize(
+            { ...command, id: command.messageId, delegatedCompletion: undefined },
+            yield* DateTime.now,
+          )
+        : undefined;
+    yield* ensureWithinTurnInputLimit(command, command.text, fyiSize);
     if (command.idleSinceMs !== undefined) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
@@ -21594,16 +21607,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             const messages = new Map(projection.messages.map((message) => [message.id, message]));
             const passive = runs.filter(isPassiveInboxRun);
             const steeringRunIds = queuedSteeringRunIds(projection.runs);
-            const next = queuedRunsInDeliveryOrder(projection)
+            const waiting = queuedRunsInDeliveryOrder(projection).filter(
+              (queued) =>
+                queued.queueHeld !== true &&
+                queued.deliveryUncertain !== true &&
+                !attempted.has(queued.id),
+            );
+            const firstNow = waiting.findIndex((queued) =>
+              isNowDelivery(queued, messages.get(queued.userMessageId)),
+            );
+            // A whole-turn Now request must not be skipped by startup steering.
+            const next = (firstNow < 0 ? waiting : waiting.slice(0, firstNow + 1))
               .filter((queued) => {
                 if (
                   !steeringRunIds.has(queued.id) ||
-                  queued.queueHeld === true ||
                   queued.boundaryOffer !== undefined ||
                   queued.delegatedTaskId !== undefined
                 )
                   return false;
-                if (attempted.has(queued.id)) return false;
                 // The message may have been edited into a command that must run as its own turn.
                 const message = messages.get(queued.userMessageId);
                 return message !== undefined && !isSlashCommand(message);
@@ -21652,8 +21673,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   : modelSelectionsEqual(queued.modelSelection, target.modelSelection);
               });
             if (next?.mode.type !== "steer_active") return;
-            attempted.add(next.queued.id);
-            yield* dispatchWithReceiptEffect({
+            const promoted = yield* dispatchWithReceiptEffect({
               type: "queued-message.promote-to-steer",
               commandId: CommandId.make(
                 `command:system:startup-steer:${next.queued.id}:${providerTurnId}`,
@@ -21665,14 +21685,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ? {}
                 : { nativeOnly: true }),
             }).pipe(
+              Effect.as(true),
               Effect.catch((cause) =>
                 Effect.logWarning("Failed to steer a message queued before the turn started", {
                   threadId,
                   queuedRunId: next.queued.id,
                   cause,
-                }),
+                }).pipe(Effect.as(false)),
               ),
             );
+            if (!promoted) return;
+            attempted.add(next.queued.id);
           }
         }),
       );

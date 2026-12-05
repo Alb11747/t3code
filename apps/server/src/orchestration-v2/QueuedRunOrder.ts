@@ -241,8 +241,10 @@ function pendingInbox(projection: Pick<OrchestrationV2ThreadProjection, "runs" |
     .sort(compareQueuedInputs);
 }
 
+type InboxSizeMessage = Parameters<typeof coalesceInboxReports>[0][number];
+
 function renderedInboxSize(
-  messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
+  messages: ReadonlyArray<InboxSizeMessage>,
   passiveIds: ReadonlySet<OrchestrationV2ConversationMessage["id"]>,
   lead?: { message: OrchestrationV2ConversationMessage; text: string },
   deliveredAt?: DateTime.Utc,
@@ -270,6 +272,19 @@ function renderedInboxSize(
     .join("\n\n");
   const header = options === undefined ? "" : inboxDeliveryHeader(options.deliveredAt) + "\n\n";
   return expandAssistantCitationsForProvider(header + text).length;
+}
+
+// The relative age can gain digits as the item waits for delivery.
+const FYI_WAIT_AGE_HEADROOM_CHARS = 10;
+
+export function fyiInputSize(
+  message: Omit<InboxSizeMessage, "createdAt">,
+  now: DateTime.Utc,
+): number {
+  return (
+    renderedInboxSize([{ ...message, createdAt: now }], new Set([message.id]), undefined, now) +
+    FYI_WAIT_AGE_HEADROOM_CHARS
+  );
 }
 
 export function inboxTriggerSize(
