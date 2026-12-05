@@ -6309,7 +6309,7 @@ interface ActiveClaudeTurnContext {
   nativeWakeStarted: boolean;
   gatedFramesBeforeEcho: number;
   readonly heldRootFrames: Array<SDKMessage>;
-  // Fork: the quota router's keep-warm stall, if any; see ClaudeKeepWarm.ts.
+  // Fork: the quota router's keep-warm stall, if any; see ClaudeKeepWarm.fork.ts.
   keepWarm?: {
     notice: {
       readonly nativeItemId: string;
@@ -11051,7 +11051,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           subagentToolCalls.clear();
         });
 
-        // Fork: quota-router keep-warm stall notices and the pause outcome; see ClaudeKeepWarm.ts.
+        // Fork: quota-router keep-warm stall notices and the pause outcome; see ClaudeKeepWarm.fork.ts.
         const emitKeepWarmNotice = Effect.fnUntraced(function* (
           context: ActiveClaudeTurnContext,
           notice: NonNullable<NonNullable<ActiveClaudeTurnContext["keepWarm"]>["notice"]>,
