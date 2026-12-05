@@ -2979,9 +2979,11 @@ it.effect.each([false, true])("steers after compaction (Cursor: %s)", (cursor) =
         const send = (
           messageId: MessageId,
           text: string,
-          options: Pick<
-            Extract<OrchestrationV2Command, { type: "message.dispatch" }>,
-            "afterCompactionMessageId" | "deliveryIntent" | "inboxOnly" | "attachments"
+          options: Partial<
+            Pick<
+              Extract<OrchestrationV2Command, { type: "message.dispatch" }>,
+              "afterCompactionMessageId" | "deliveryIntent" | "inboxOnly" | "attachments"
+            >
           > = {},
         ) =>
           orchestrator.dispatch({
