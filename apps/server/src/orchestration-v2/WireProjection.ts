@@ -159,6 +159,14 @@ function capCheckpointItemFiles(item: OrchestrationV2TurnItem): OrchestrationV2T
 export function projectTurnItemForWire(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   switch (item.type) {
     case "notification": {
+      if (
+        item.source.kind === "agent_fyi" ||
+        (item.source.kind === "reporting_thread" && item.completedTurns !== undefined)
+      ) {
+        if (item.detail === undefined) return item;
+        const { detail: _detail, ...preview } = item;
+        return { ...preview, detailTruncated: true };
+      }
       if (item.source.kind !== "command") return item;
       const detail = truncateDetail(item.detail);
       return detail === item.detail ? item : { ...item, detail, detailTruncated: true };

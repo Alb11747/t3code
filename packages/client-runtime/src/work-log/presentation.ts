@@ -131,8 +131,60 @@ const REPORT_OUTCOME_LABELS = {
   unknown: msg({ context: "subagent task outcome" })`Finished`,
 };
 
+export function isThreadInboxNotice(item: OrchestrationV2TurnItem | undefined): item is Extract<
+  OrchestrationV2TurnItem,
+  { type: "notification" }
+> & {
+  source: Extract<
+    OrchestrationV2Notification["source"],
+    { kind: "reporting_thread" | "agent_fyi" }
+  >;
+} {
+  return (
+    item?.type === "notification" &&
+    (item.source.kind === "reporting_thread" || item.source.kind === "agent_fyi")
+  );
+}
+
+export function threadInboxFoldLabel(
+  items: ReadonlyArray<Extract<OrchestrationV2TurnItem, { type: "notification" }>>,
+  resolve: M,
+) {
+  if (items.some(({ source }) => source.kind === "agent_fyi")) {
+    const count = items.length;
+    return resolve(
+      msg`${plural(
+        { count },
+        {
+          one: part`${{ count }} inbox message`,
+          other: part`${{ count }} inbox messages`,
+        },
+      )}`,
+    );
+  }
+  const count = new Set(
+    items.flatMap(({ source }) =>
+      source.kind === "reporting_thread"
+        ? [JSON.stringify([source.environmentId, source.childThreadId])]
+        : [],
+    ),
+  ).size;
+  return resolve(
+    msg`${plural(
+      { count },
+      {
+        one: part`${{ count }} thread reported`,
+        other: part`${{ count }} threads reported`,
+      },
+    )}`,
+  );
+}
+
 export function reportingThreadNoticePresentation(
-  notice: Pick<OrchestrationV2Notification, "source" | "summary" | "outcome">,
+  notice: Pick<
+    OrchestrationV2Notification,
+    "source" | "summary" | "outcome" | "preview" | "completedTurns" | "fyiCount"
+  >,
   threadTitle: string | undefined,
   resolve: M = mFallback,
 ) {
@@ -156,14 +208,32 @@ export function reportingThreadNoticePresentation(
     (notice.outcome === "cancelled" && summary === "was stopped");
   const status =
     notice.outcome === "updated" || notice.outcome === "unknown" ? null : notice.outcome;
+  const turnsLabel =
+    notice.completedTurns === undefined
+      ? resolve(REPORT_OUTCOME_LABELS[notice.outcome])
+      : notice.completedTurns === 1
+        ? resolve(msg`Finished 1 turn`)
+        : resolve(msg`Finished ${{ count: notice.completedTurns }} turns`);
+  const fyiLabel =
+    notice.fyiCount === undefined
+      ? undefined
+      : resolve(
+          msg`${plural(
+            { count: notice.fyiCount },
+            {
+              one: part`${{ count: notice.fyiCount }} message`,
+              other: part`${{ count: notice.fyiCount }} messages`,
+            },
+          )}`,
+        );
   return {
     title:
       threadTitle ||
       (titleEnd !== -1 ? notice.summary.slice('Thread "'.length, titleEnd) : null) ||
       resolve(msg("Reporting thread")),
-    detail: repeatedOutcome ? null : summary,
+    detail: notice.preview ?? (repeatedOutcome ? null : summary),
     status,
-    statusLabel: resolve(REPORT_OUTCOME_LABELS[notice.outcome]),
+    statusLabel: fyiLabel === undefined ? turnsLabel : turnsLabel + " · " + fyiLabel,
   };
 }
 

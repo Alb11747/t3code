@@ -22,6 +22,11 @@ it.each([
   },
   { label: "stops before inline skills", text: "Please $review the diff", expected: [] },
   {
+    label: "keeps inline skill-like text literal in generated reports",
+    text: "[T3 Code: Reporter finished.]\n\nIts final message:\nPlease $review the diff",
+    expected: ["earlier"],
+  },
+  {
     label: "stops before quotes make the batch too long",
     text:
       "x".repeat(15_000) +
@@ -279,4 +284,29 @@ it("lifts a missed-boundary steer past older messages without moving a completio
     "queued",
     "completion",
   ]);
+});
+
+it("admits passive messages on either side of a Claude skill lead", () => {
+  const messages = ["early", "lead", "late"].map((id, index) => ({
+    id,
+    text: id === "lead" ? "Please $review the change." : "FYI " + id,
+    createdBy: "agent",
+    creationSource: "mcp",
+    createdAt: DateTime.makeUnsafe(index),
+    attachments: [],
+  }));
+  const runs = messages.map((message, index) => ({
+    id: message.id,
+    userMessageId: message.id,
+    threadId: "receiver",
+    status: "queued",
+    ordinal: index + 1,
+    inboxOnly: message.id !== "lead",
+  }));
+  const batch = queuedAgentReportBatch(
+    { runs, messages } as never,
+    runs[1] as never,
+    messages[1] as never,
+  );
+  expect(batch.map(({ message }) => message.id)).toEqual(["early", "late"]);
 });

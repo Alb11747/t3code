@@ -15,8 +15,13 @@ import type { EventSinkV2Shape } from "./EventSink.ts";
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 import { batchItemText, batchLeadPrefix } from "./AgentMessageBatch.fork.ts";
 import { canDeliverReportTo, isLiveReportToRecipient } from "./DispatchModeLimit.ts";
+import { coalesceInboxReports, inboxTextPreview } from "./ReportInboxBatch.fork.ts";
 import { recordReportToDeliveryFailure } from "./ReportToDeliveryFailure.fork.ts";
-import { isPassiveInboxRun, queuedAgentReportBatch } from "./QueuedRunOrder.ts";
+import {
+  isPassiveInboxRun,
+  orderQueuedBatchMessages,
+  queuedAgentReportBatch,
+} from "./QueuedRunOrder.ts";
 
 export function queuedRunCancellationEvents(
   projection: Pick<OrchestrationV2ThreadProjection, "nodes" | "attempts">,
@@ -183,74 +188,161 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
         ),
       ],
     };
-    const events = yield* Effect.forEach(batch, ({ run: queued, message: report }, index) =>
-      Effect.gen(function* () {
-        const received = {
-          threadId,
-          runId: run.id,
-          nodeId: rootNodeId,
-          providerInstanceId,
-          occurredAt: now,
-        };
-        return [
-          ...(yield* Effect.forEach(
-            queuedRunCancellationEvents({ nodes, attempts }, queued, now),
-            (event) =>
-              ids.allocate
-                .event({ threadId })
-                .pipe(Effect.map((id) => ({ ...event, id }) as OrchestrationV2DomainEvent)),
-          )),
-          {
-            ...received,
-            id: yield* ids.allocate.event({ threadId }),
-            type: "message.updated",
-            payload: { ...report, runId: run.id, nodeId: rootNodeId, updatedAt: now },
-          },
-          {
-            ...received,
-            id: yield* ids.allocate.event({ threadId }),
-            type: "turn-item.updated",
-            payload: notificationTurnItem(
+    const ordered = coalesceInboxReports(
+      orderQueuedBatchMessages([{ message, run }, ...batch]),
+      message.id,
+      new Set(batch.flatMap(({ run, message }) => (isPassiveInboxRun(run) ? [message.id] : []))),
+    );
+    const leadPosition = ordered.findIndex((entry) => entry.id === message.id);
+    const lead = ordered[leadPosition]!;
+    const delivery = ordered.filter((entry) => entry.id !== message.id);
+    const mergedLead = lead !== message ? lead : undefined;
+    const deliveredById = new Map(delivery.map((report) => [report.id, report]));
+    const senderTitles = new Map(
+      yield* Effect.forEach(
+        new Set(
+          batch.flatMap(({ run, message }) =>
+            isPassiveInboxRun(run) &&
+            message.notification === undefined &&
+            message.senderThreadId !== undefined
+              ? [message.senderThreadId]
+              : [],
+          ),
+        ),
+        (id) => store.getThreadShell(id).pipe(Effect.map((thread) => [id, thread?.title] as const)),
+      ),
+    );
+    const positions = new Map(ordered.map((report, index) => [report.id, index]));
+    const eventsByMessage = new Map(
+      yield* Effect.forEach(batch, ({ run: queued, message: report }) =>
+        Effect.gen(function* () {
+          const received = {
+            threadId,
+            runId: run.id,
+            nodeId: rootNodeId,
+            providerInstanceId,
+            occurredAt: now,
+          };
+          const delivered = deliveredById.get(report.id);
+          const notification =
+            delivered !== undefined &&
+            isPassiveInboxRun(queued) &&
+            delivered.notification === undefined &&
+            delivered.delegatedCompletion === undefined &&
+            delivered.creationSource === "mcp"
+              ? {
+                  source: {
+                    kind: "agent_fyi" as const,
+                    threadId: report.linkedSender?.threadId ?? report.senderThreadId,
+                    environmentId: report.linkedSender?.environmentId,
+                  },
+                  outcome: "updated" as const,
+                  summary:
+                    report.linkedSender?.title.trim() ||
+                    (report.senderThreadId === undefined
+                      ? undefined
+                      : senderTitles.get(report.senderThreadId)) ||
+                    report.senderThreadId ||
+                    "FYI",
+                  detail: report.text,
+                  preview: inboxTextPreview(report.text),
+                }
+              : delivered?.notification;
+          return [
+            report.id,
+            [
+              ...(yield* Effect.forEach(
+                queuedRunCancellationEvents({ nodes, attempts }, queued, now),
+                (event) =>
+                  ids.allocate
+                    .event({ threadId })
+                    .pipe(Effect.map((id) => ({ ...event, id }) as OrchestrationV2DomainEvent)),
+              )),
               {
-                id: ids.derive.userTurnItem({ messageId: report.id }),
-                threadId,
-                runId: run.id,
-                nodeId: rootNodeId,
-                providerThreadId: run.providerThreadId,
-                providerTurnId: null,
-                nativeItemRef: null,
-                parentItemId: null,
-                ordinal: rootItem.ordinal + (run.queuedReportMessageIds?.length ?? 0) + index + 1,
-                status: "completed",
-                title: null,
-                startedAt: now,
-                completedAt: now,
-                updatedAt: now,
-                type: "user_message",
-                messageId: report.id,
-                text: report.text,
-                attachments: report.attachments,
-                createdBy: report.createdBy,
-                creationSource: report.creationSource,
-                scheduledTaskId: report.scheduledTaskId,
-                senderThreadId: report.senderThreadId,
-                linkedSender: report.linkedSender,
-                inputIntent: "queued_turn",
+                ...received,
+                id: yield* ids.allocate.event({ threadId }),
+                type: "message.updated",
+                payload: { ...report, runId: run.id, nodeId: rootNodeId, updatedAt: now },
               },
-              report,
-              subagents,
-            ),
-          },
-        ] satisfies ReadonlyArray<OrchestrationV2DomainEvent>;
-      }),
+              ...(delivered === undefined
+                ? []
+                : [
+                    {
+                      ...received,
+                      id: yield* ids.allocate.event({ threadId }),
+                      type: "turn-item.updated" as const,
+                      payload: notificationTurnItem(
+                        {
+                          id: ids.derive.userTurnItem({ messageId: report.id }),
+                          threadId,
+                          runId: run.id,
+                          nodeId: rootNodeId,
+                          providerThreadId: run.providerThreadId,
+                          providerTurnId: null,
+                          nativeItemRef: null,
+                          parentItemId: null,
+                          ordinal:
+                            rootItem.ordinal +
+                            (run.queuedReportMessageIds?.length ?? 0) +
+                            (positions.get(report.id) ?? 0) +
+                            1,
+                          status: "completed",
+                          title: null,
+                          startedAt: now,
+                          completedAt: now,
+                          updatedAt: now,
+                          type: "user_message",
+                          messageId: report.id,
+                          text: report.text,
+                          attachments: report.attachments,
+                          createdBy: report.createdBy,
+                          creationSource: report.creationSource,
+                          scheduledTaskId: report.scheduledTaskId,
+                          senderThreadId: report.senderThreadId,
+                          linkedSender: report.linkedSender,
+                          inputIntent: "queued_turn",
+                        },
+                        { ...delivered, notification },
+                        subagents,
+                      ),
+                    },
+                  ]),
+            ] satisfies ReadonlyArray<OrchestrationV2DomainEvent>,
+          ] as const;
+        }),
+      ),
     );
     const result = yield* sink.writeIfRunCurrent({
       threadId,
       runId: run.id,
       activeAttemptId,
       expectedStatus: "running",
+      ...(leadPosition > 0 ? { moveTurnItemToEnd: rootItem.id } : {}),
       events: [
-        ...events.flat(),
+        ...[...eventsByMessage]
+          .filter(([id]) => !positions.has(id))
+          .flatMap(([, events]) => events),
+        ...(yield* Effect.forEach(ordered, (entry) =>
+          Effect.gen(function* () {
+            if (entry.id !== message.id) return eventsByMessage.get(entry.id) ?? [];
+            if (leadPosition === 0 && mergedLead?.notification === undefined) return [];
+            return [
+              {
+                id: yield* ids.allocate.event({ threadId }),
+                type: "turn-item.updated" as const,
+                threadId,
+                runId: run.id,
+                nodeId: rootNodeId,
+                providerInstanceId,
+                occurredAt: now,
+                payload:
+                  rootItem.type === "notification" && mergedLead?.notification !== undefined
+                    ? { ...rootItem, ...mergedLead.notification, updatedAt: now }
+                    : { ...rootItem, updatedAt: now },
+              },
+            ];
+          }),
+        )).flat(),
         {
           id: yield* ids.allocate.event({ threadId }),
           type: "run.updated",
@@ -265,10 +357,23 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
     });
     if (!result.committed) return null;
     // The provider already has the lead text and any known sender note.
-    const blocks = batch.map(({ message }) =>
+    const blocks = delivery.map((message) =>
       projectComposerContextForProvider({ text: batchItemText(message), records: [] }),
     );
-    return { run: receivingRun, blocks, leadPrefix };
+    return {
+      run: receivingRun,
+      blocks,
+      leadPrefix,
+      ...(leadPosition > 0 ? { blocksBeforeLead: leadPosition } : {}),
+      ...(mergedLead === undefined
+        ? {}
+        : {
+            leadText: projectComposerContextForProvider({
+              text: batchItemText(mergedLead),
+              records: [],
+            }),
+          }),
+    };
   },
 );
 
@@ -294,6 +399,7 @@ export const restoreBatchInbox = Effect.fnUntraced(function* (
   );
   const uncertain = terminal.payload.queuedBatchPromptRejected !== true;
   const events: OrchestrationV2DomainEvent[] = [];
+  let restoredFoldedFyi = false;
   for (const { runId, queuePosition } of members) {
     const run = runs.find((candidate) => candidate.id === runId);
     if (run?.status !== "cancelled") continue;
@@ -303,6 +409,7 @@ export const restoreBatchInbox = Effect.fnUntraced(function* (
       threadId,
       itemId: derive.userTurnItem({ messageId: message.id }),
     });
+    restoredFoldedFyi ||= run.inboxOnly === true && item === null;
     const node = nodes.find((candidate) => candidate.id === run.rootNodeId);
     const attempt = attempts.find((candidate) => candidate.id === run.activeAttemptId);
     const { occurredAt } = terminal;
@@ -362,6 +469,42 @@ export const restoreBatchInbox = Effect.fnUntraced(function* (
           updatedAt: occurredAt,
         },
       });
+  }
+  if (restoredFoldedFyi) {
+    const restored = new Set(
+      events.flatMap((event) => (event.type === "message.updated" ? [event.payload.id] : [])),
+    );
+    const messageIds = [
+      receiving.userMessageId,
+      ...(receiving.queuedReportMessageIds ?? []),
+    ].filter((id) => !restored.has(id));
+    const byId = yield* store.getMessagesById(threadId, messageIds);
+    const messages = messageIds.flatMap((id) => byId.get(id) ?? []);
+    for (const message of coalesceInboxReports(messages, receiving.userMessageId)) {
+      if (message.notification?.source.kind !== "reporting_thread") continue;
+      const id = derive.userTurnItem({ messageId: message.id });
+      const item = yield* store.getTurnItem({ threadId, itemId: id });
+      if (
+        item?.type !== "notification" ||
+        item.runId !== receiving.id ||
+        item.fyiCount === undefined
+      )
+        continue;
+      const {
+        fyiCount: _fyiCount,
+        detail: _detail,
+        completedTurns: _completedTurns,
+        ...original
+      } = item;
+      events.push({
+        id: EventId.make(`${terminal.id}:restore-batch-report:${id}`),
+        type: "turn-item.updated",
+        threadId,
+        runId: receiving.id,
+        occurredAt: terminal.occurredAt,
+        payload: { ...original, ...message.notification, updatedAt: terminal.occurredAt },
+      });
+    }
   }
   if (uncertain && events.length > 0) {
     const { occurredAt } = terminal;

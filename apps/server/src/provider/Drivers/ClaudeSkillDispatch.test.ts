@@ -30,6 +30,15 @@ describe("planClaudeSkillDispatch", () => {
     });
   });
 
+  it("leaves a literal report suffix verbatim and still dispatches the user's skill", () => {
+    const main = "$review the diff";
+    const report = "\n\nThe reporter mentioned €implement in its result.";
+    expect(planClaudeSkillDispatch(main + report, SKILLS, 0, main.length)).toMatchObject({
+      commandText: "/review the diff" + report,
+    });
+    expect(planClaudeSkillDispatch(report, SKILLS, 0, 0)).toBeUndefined();
+  });
+
   it("dispatches the last mention and rewrites earlier ones inline", () => {
     expect(planClaudeSkillDispatch("$review the diff, then $implement the fixes", SKILLS)).toEqual({
       leadingText: "/review the diff, then /implement the fixes",

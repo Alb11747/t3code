@@ -1000,6 +1000,7 @@ export function notificationChildThreadId(
     case "delegated_task":
     case "reporting_thread":
       return source.childThreadId;
+    case "agent_fyi":
     case "command":
     case "monitor":
     case "background_task":

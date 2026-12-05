@@ -17,6 +17,7 @@ import {
   OrchestrationV2ProviderRetry,
   OrchestrationV2ProviderThread,
   OrchestrationV2ProviderTurn,
+  OrchestrationV2ReportBatchReceipt,
   OrchestrationV2RuntimeRequest,
   OrchestrationV2Subagent,
   OrchestrationV2TurnItem,
@@ -90,6 +91,10 @@ export type ProviderAdapterV2RuntimePolicy = typeof ProviderAdapterV2RuntimePoli
 export const ProviderAdapterV2TurnMessage = Schema.Struct({
   messageId: MessageId,
   text: Schema.String,
+  /** This suffix contains generated inbox reports. Render skill-like text verbatim. */
+  literalTextFrom: Schema.optional(Schema.Number),
+  /** Keep recovered inbox context before this offset literal. */
+  literalTextBefore: Schema.optional(Schema.Number),
   attachments: Schema.Array(ChatAttachment),
   createdBy: OrchestrationV2ConversationMessage.fields.createdBy,
   creationSource: OrchestrationV2ConversationMessage.fields.creationSource,
@@ -179,7 +184,12 @@ export const ProviderAdapterV2Event = Schema.Union([
     providerTurnId: ProviderTurnId,
     step: Schema.Literals(["reserve", "receipt"]),
     offers: Schema.Array(
-      Schema.Struct({ id: Schema.String, queuedRunId: RunId, messageId: MessageId }),
+      Schema.Struct({
+        id: Schema.String,
+        queuedRunId: RunId,
+        messageId: MessageId,
+        reportBatch: Schema.optional(OrchestrationV2ReportBatchReceipt),
+      }),
     ),
   }),
   /** A steer the provider queued stays `pending` until the agent reads it; `cancelled` if dropped unread. */
@@ -664,10 +674,16 @@ export interface ProviderAdapterV2TurnInput {
   readonly message: ProviderAdapterV2TurnMessage;
   /**
    * Codex and Claude resolve the queued items that share this turn immediately before submission:
-   * each is a text block to send after `message`, with its sender header. Undefined: none joined.
+   * each is a text block with its sender header. Undefined: none joined.
    */
   readonly preparePrompt?: () => Effect.Effect<
-    { readonly blocks: ReadonlyArray<string>; readonly leadPrefix: string } | undefined,
+    | {
+        readonly blocks: ReadonlyArray<string>;
+        readonly leadPrefix: string;
+        readonly leadText?: string;
+        readonly blocksBeforeLead?: number;
+      }
+    | undefined,
     ProviderAdapterProtocolError
   >;
   /** Leading characters of `message.text` that are inline handoff context, not the user's words. */

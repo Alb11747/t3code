@@ -13,6 +13,7 @@ import {
   type CheckpointId,
   type MessageId,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderThread,
@@ -85,6 +86,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { idleCompactionUsageFilter } from "./IdleCompaction.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { TurnNotices } from "./turnNotices.fork.ts";
+import { coalesceInboxReports } from "./ReportInboxBatch.fork.ts";
 import { prepareQueuedAgentReportDelivery } from "./QueuedAgentReportDelivery.fork.ts";
 import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -950,8 +952,11 @@ export const layer: Layer.Layer<
       const providerMessage = unsentResumeMessage ?? message;
       const batchRun = unsentResumeMessage === undefined ? run : resumeSource;
       let batchText: string | undefined;
+      let batchTextBeforeReports: string | undefined;
+      let batchTextBeforePrompt: string | undefined;
+      let batchTextThroughPrompt: string | undefined;
       if (batchRun?.queuedReportMessageIds !== undefined && attempt.recovery === undefined) {
-        const texts = [withMessageSenderNote(providerMessage, providerMessage.text)];
+        const reports: OrchestrationV2ConversationMessage[] = [];
         for (const id of batchRun.queuedReportMessageIds) {
           const report = projection.messages.find((message) => message.id === id);
           if (report === undefined)
@@ -960,9 +965,38 @@ export const layer: Layer.Layer<
               cause: `Queued report ${id} was not found.`,
             });
           // Older terminal records could still name a member returned to its original run.
-          if (report.runId === batchRun.id) texts.push(withMessageSenderNote(report, report.text));
+          if (report.runId === batchRun.id) reports.push(report);
         }
-        batchText = texts.join("\n\n");
+        const passiveIds = new Set(
+          projection.runs.flatMap((original) =>
+            original.inboxOnly === true ? [original.userMessageId] : [],
+          ),
+        );
+        const requestedOrdinals = new Map(
+          projection.runs.map((original) => [original.userMessageId, original.ordinal]),
+        );
+        const ordered = [providerMessage, ...reports].toSorted((a, b) => {
+          const before = requestedOrdinals.get(a.id);
+          const after = requestedOrdinals.get(b.id);
+          return before === undefined || after === undefined ? 0 : before - after;
+        });
+        const delivery = coalesceInboxReports(ordered, providerMessage.id, passiveIds);
+        const parts = delivery.map((report) => withMessageSenderNote(report, report.text));
+        const leadIndex = delivery.findIndex(({ id }) => id === providerMessage.id);
+        if (
+          providerMessage.notification === undefined &&
+          providerMessage.delegatedCompletion === undefined
+        ) {
+          if (leadIndex > 0) batchTextBeforePrompt = parts.slice(0, leadIndex).join("\n\n");
+          if (leadIndex < parts.length - 1)
+            batchTextThroughPrompt = parts.slice(0, leadIndex + 1).join("\n\n");
+        } else {
+          const firstReport = delivery.findIndex(
+            (report) => report.notification?.source.kind === "reporting_thread",
+          );
+          if (firstReport !== -1) batchTextBeforeReports = parts.slice(0, firstReport).join("\n\n");
+        }
+        batchText = parts.join("\n\n");
       }
       const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
         function* (failed: {
@@ -2926,6 +2960,9 @@ export const layer: Layer.Layer<
           const requestText =
             turnInput.resume && prompted && promptText === "" ? RESUME_PROMPT : promptText;
           const text = slashCommand ? promptText : withInlineContext(context, requestText);
+          const inlineContextLength = text.length - promptText.length;
+          const { literalTextFrom, literalTextBefore } = turnInput.message;
+          const preparePrompt = turnInput.preparePrompt;
           const operation =
             turnInput.resume && !prompted
               ? (session.resumeTurn?.({ ...resumeInput, messageId: resumeMessage.messageId }) ??
@@ -2937,16 +2974,35 @@ export const layer: Layer.Layer<
                 ))
               : start({
                   ...(prompted ? contextInput : startInput),
+                  ...(preparePrompt === undefined || context === "" || slashCommand
+                    ? {}
+                    : {
+                        preparePrompt: () =>
+                          preparePrompt().pipe(
+                            Effect.map((prepared) =>
+                              prepared?.leadText === undefined
+                                ? prepared
+                                : {
+                                    ...prepared,
+                                    leadText: withInlineContext(context, prepared.leadText),
+                                  },
+                            ),
+                          ),
+                      }),
                   message: {
                     ...turnInput.message,
                     text,
+                    ...(literalTextFrom === undefined || literalTextFrom === 0
+                      ? {}
+                      : { literalTextFrom: literalTextFrom + inlineContextLength }),
+                    ...(literalTextBefore === undefined
+                      ? {}
+                      : { literalTextBefore: literalTextBefore + inlineContextLength }),
                     ...(missedAttachments.length === 0
                       ? {}
                       : { attachments: [...missedAttachments, ...turnInput.message.attachments] }),
                   },
-                  ...(text === promptText
-                    ? {}
-                    : { inlineContextLength: text.length - promptText.length }),
+                  ...(inlineContextLength === 0 ? {} : { inlineContextLength }),
                 });
           yield* operation.pipe(
             // Clear pending handoff markers for refused prompts so the next turn retains the native session.
@@ -3447,6 +3503,25 @@ export const layer: Layer.Layer<
         message: {
           messageId: message.id,
           text: userText,
+          ...(batchTextBeforePrompt === undefined
+            ? {}
+            : {
+                literalTextBefore:
+                  projectComposerContextForProvider({
+                    text: batchTextBeforePrompt,
+                    records: [],
+                  }).length + 2,
+              }),
+          ...(providerMessage.notification?.source.kind === "reporting_thread"
+            ? { literalTextFrom: 0 }
+            : (batchTextThroughPrompt ?? batchTextBeforeReports) === undefined
+              ? {}
+              : {
+                  literalTextFrom: projectComposerContextForProvider({
+                    text: batchTextThroughPrompt ?? batchTextBeforeReports ?? "",
+                    records: providerMessage.context?.records ?? [],
+                  }).length,
+                }),
           attachments: attempt.recovery === undefined ? providerMessage.attachments : [],
           createdBy: message.createdBy,
           creationSource: message.creationSource,

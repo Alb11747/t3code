@@ -178,6 +178,7 @@ export interface EventSinkV2Shape {
       readonly resultId: OrchestrationV2TurnItem["id"];
     };
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
+    readonly moveTurnItemToEnd?: OrchestrationV2TurnItem["id"];
     readonly effects?: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
   }) => Effect.Effect<
     {
@@ -780,6 +781,7 @@ const layerBase: Layer.Layer<
               input.runtimeRequestWrite !== undefined
                 ? yield* guardRuntimeRequestWrite(input.events, input.runtimeRequestWrite)
                 : input.events,
+              input.moveTurnItemToEnd,
             );
             const storedEvents = yield* eventStore.append({
               ...(input.commandId === undefined ? {} : { commandId: input.commandId }),

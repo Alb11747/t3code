@@ -5,6 +5,7 @@ import {
 } from "@t3tools/contracts";
 import type { AgentMessageOffer } from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { hasClaudeSkillMention } from "../provider/Drivers/ClaudeSkillDispatch.ts";
+import { coalesceInboxReports, compareInboxArrival } from "./ReportInboxBatch.fork.ts";
 import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
 
 // Commands and skills need their own prompt. Attachments and composer context belong only to
@@ -20,13 +21,22 @@ export function isBatchableAgentText(text: string): boolean {
   return text.trim() !== "" && !LEADING_COMMAND.test(text) && !hasClaudeSkillMention(text);
 }
 
+export function isGeneratedReportText(
+  message: Pick<OrchestrationV2ConversationMessage, "text" | "notification">,
+) {
+  return (
+    message.notification?.source.kind === "reporting_thread" &&
+    message.text.startsWith("[T3 Code: ")
+  );
+}
+
 function hasBatchableText(message: OrchestrationV2ConversationMessage): boolean {
   return (
     !isBufferedProviderNotification(message) &&
     message.attachments.length === 0 &&
     message.context === undefined &&
     message.idleCompaction === undefined &&
-    isBatchableAgentText(message.text)
+    (isGeneratedReportText(message) || isBatchableAgentText(message.text))
   );
 }
 
@@ -73,7 +83,25 @@ export function groupAgentReportOffers(offers: ReadonlyArray<AgentMessageOffer>)
     readonly blocks: Array<string> | undefined;
     size: number;
   }> = [];
-  for (const offer of offers) {
+  const arrivals: AgentMessageOffer[] = [];
+  let batchStart = 0;
+  for (let index = 0; index <= offers.length; index++) {
+    const barrier = offers[index];
+    if (barrier?.batchable === true) continue;
+    arrivals.push(
+      ...offers
+        .slice(batchStart, index)
+        .sort((a, b) =>
+          compareInboxArrival(
+            { id: a.messageId, createdAt: a.createdAt ?? a.report?.createdAt },
+            { id: b.messageId, createdAt: b.createdAt ?? b.report?.createdAt },
+          ),
+        ),
+    );
+    if (barrier !== undefined) arrivals.push(barrier);
+    batchStart = index + 1;
+  }
+  for (const offer of arrivals) {
     const block = offer.batchable === true ? batchItemText(offer) : undefined;
     const prior = groups.at(-1);
     if (
@@ -93,5 +121,62 @@ export function groupAgentReportOffers(offers: ReadonlyArray<AgentMessageOffer>)
       });
     }
   }
-  return groups;
+  const renderGroup = (group: (typeof groups)[number]): Array<(typeof groups)[number]> => {
+    if (group.offers.length < 2 || group.blocks === undefined) return [group];
+    const receipts = coalesceInboxReports(
+      group.offers.map((offer) => ({
+        ...offer,
+        id: offer.messageId,
+        createdAt: offer.createdAt ?? offer.report?.createdAt,
+        notification: offer.report?.notification,
+      })),
+    );
+    const blocks = receipts.map(batchItemText);
+    const size = blocks.join("\n\n").length;
+    if (size > PROVIDER_SEND_TURN_MAX_INPUT_CHARS) {
+      const tail = group.offers.at(-1)!;
+      return [
+        ...renderGroup({
+          ...group,
+          offers: group.offers.slice(0, -1),
+          blocks: group.blocks.slice(0, -1),
+        }),
+        {
+          lead: tail,
+          offers: [tail],
+          blocks: [batchItemText(tail)],
+          size: group.blocks.at(-1)!.length,
+        },
+      ];
+    }
+    const positions = new Map(receipts.map((offer, index) => [offer.messageId, index]));
+    const offers = group.offers.toSorted(
+      (a, b) => (positions.get(a.messageId) ?? -1) - (positions.get(b.messageId) ?? -1),
+    );
+    return [
+      {
+        ...group,
+        size,
+        blocks,
+        // The adapter reserves timeline ordinals in receipt order.
+        offers: offers.map((offer) => {
+          const position = positions.get(offer.messageId);
+          const receipt = position === undefined ? undefined : receipts[position];
+          const reportBatch =
+            receipt === undefined
+              ? ("omit" as const)
+              : receipt.notification?.completedTurns === undefined ||
+                  receipt.notification.detail === undefined
+                ? undefined
+                : {
+                    completedTurns: receipt.notification.completedTurns,
+                    fyiCount: receipt.notification.fyiCount,
+                    detail: receipt.notification.detail,
+                  };
+          return reportBatch === undefined ? offer : { ...offer, reportBatch };
+        }),
+      },
+    ];
+  };
+  return groups.flatMap(renderGroup);
 }

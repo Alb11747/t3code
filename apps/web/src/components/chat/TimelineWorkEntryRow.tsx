@@ -23,6 +23,7 @@ import {
   resolveWorkEntryToolPresentation,
   toolGroupAction,
   workEntryViewedImagePath,
+  isThreadInboxNotice,
 } from "@t3tools/client-runtime/work-log/presentation";
 import { t3ToolResultIndicatesFailure } from "@t3tools/client-runtime/t3ToolSummary";
 import {
@@ -65,7 +66,8 @@ import { cn } from "~/lib/utils";
 import type { MessageResolver } from "~/i18n/messages";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { FetchedToolOutput, V2ItemInspector } from "./V2ItemInspector";
-import { ReportingThreadNotificationLink, SubagentNotificationLink } from "./V2LifecycleRow";
+import { SubagentNotificationLink } from "./V2LifecycleRow";
+import { ThreadInboxRow } from "./ThreadInboxRow.fork";
 import {
   TimelineRowCtx,
   TimelineRowActivityCtx,
@@ -304,26 +306,11 @@ type WorkEntryRowProps = {
 export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEntryRowProps) {
   const ctx = use(TimelineRowCtx);
   const item = props.workEntry.projectedItem?.item;
+  if (isThreadInboxNotice(item)) return <ThreadInboxRow entry={props.workEntry} />;
   const childThreadId =
     item?.type === "notification" ? notificationChildThreadId(item.source) : undefined;
-  if (
-    item?.type !== "notification" ||
-    childThreadId === undefined ||
-    (item.source.kind === "reporting_thread" && item.source.environmentId !== undefined)
-  ) {
+  if (item?.type !== "notification" || childThreadId === undefined) {
     return <WorkEntryLogRow {...props} />;
-  }
-  if (item.source.kind === "reporting_thread") {
-    return (
-      <ReportingThreadNotificationLink
-        notice={item}
-        parentRef={scopeThreadRef(ctx.activeThreadEnvironmentId, item.threadId)}
-        threadId={childThreadId}
-        createdAt={props.workEntry.createdAt}
-        timestampFormat={ctx.timestampFormat}
-        onOpenThread={ctx.onOpenThread}
-      />
-    );
   }
   return (
     <SubagentNotificationLink

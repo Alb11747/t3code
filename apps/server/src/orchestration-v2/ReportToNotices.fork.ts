@@ -17,6 +17,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import { SqlClient } from "effect/sql/SqlClient";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
@@ -28,7 +29,15 @@ import {
 import { RemoteReportToDelivery } from "../peer/RemoteReportToDelivery.fork.ts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
+import { readScheduledTaskTitle } from "../scheduledTasks/ScheduledTaskService.ts";
 import { forkParked } from "../serverActivation.ts";
+import {
+  capLatestReportResult,
+  inboxTextPreview,
+  reportFullTurnPointer,
+  reportPromptLine,
+  reportPromptPreview,
+} from "./ReportInboxBatch.fork.ts";
 import { canDeliverReportTo } from "./DispatchModeLimit.ts";
 import { peerReportEffectPrefix } from "./EffectOutbox.ts";
 import { EventStoreV2 } from "./EventStore.ts";
@@ -109,6 +118,7 @@ const make = Effect.gen(function* () {
   const sink = yield* EventSinkV2;
   const eventStore = yield* EventStoreV2;
   const remote = yield* RemoteReportToDelivery;
+  const sql = yield* SqlClient;
 
   const reportingThread = Effect.fnUntraced(function* (threadId: ThreadId) {
     const thread = yield* projections.findThread(threadId);
@@ -129,6 +139,7 @@ const make = Effect.gen(function* () {
     readonly text: string;
     readonly outcome: OrchestrationV2Notification["outcome"];
     readonly summary: string;
+    readonly preview?: string | undefined;
   }) {
     const ids = reportToNoticeIds(input.thread.id, input.key);
     const failureItem = yield* projections.getTurnItem({
@@ -136,14 +147,23 @@ const make = Effect.gen(function* () {
       itemId: reportToDeliveryFailureItemId(ids.messageId),
     });
     if (failureItem != null) return;
-    const { owner: destination, thread, text, outcome, summary, active, inboxOnly } = input;
+    const {
+      owner: destination,
+      thread,
+      text,
+      outcome,
+      summary,
+      preview,
+      active,
+      inboxOnly,
+    } = input;
     const delivery = inboxOnly === true ? { inboxOnly } : {};
     if (destination.environmentId !== undefined) {
       yield* remote.enqueue(
         thread,
         { ...destination, environmentId: destination.environmentId },
         {
-          send: { messageId: ids.messageId, text, outcome, summary, ...delivery },
+          send: { messageId: ids.messageId, text, outcome, summary, preview, ...delivery },
           ...(active === undefined ? {} : { active }),
         },
       );
@@ -187,7 +207,8 @@ const make = Effect.gen(function* () {
         notification: {
           source: { kind: "reporting_thread", childThreadId: input.thread.id },
           outcome: input.outcome,
-          summary: input.summary,
+          summary,
+          preview,
         },
         attachments: [],
         // Like a delegated task's notice, it joins a busy owner at its next tool boundary.
@@ -211,6 +232,30 @@ const make = Effect.gen(function* () {
       },
     );
     return subagentResultForRun(records, run).text;
+  });
+
+  const initiatingPrompt = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
+    const { messages } = yield* projections.getThreadRecords(run.threadId, ["messages"], {
+      messageIds: [run.userMessageId],
+    });
+    const message = messages[0];
+    if (message === undefined) return undefined;
+    const schedule =
+      message.scheduledTaskId === undefined
+        ? undefined
+        : yield* readScheduledTaskTitle(message.scheduledTaskId).pipe(
+            Effect.provideService(SqlClient, sql),
+          );
+    const sender =
+      message.linkedSender?.title ??
+      (message.senderThreadId === undefined
+        ? undefined
+        : ((yield* projections.findThread(message.senderThreadId))?.title ??
+          message.senderThreadId));
+    return {
+      agent: message.createdBy === "agent",
+      preview: reportPromptPreview(message, { sender, schedule }),
+    };
   });
 
   const onRunEnded = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
@@ -258,12 +303,18 @@ const make = Effect.gen(function* () {
         held === 0
           ? ""
           : ` ${held} queued message${held === 1 ? " is" : "s are"} held there until a person or a restart send releases ${held === 1 ? "it" : "them"}.`;
-      const body =
-        result === null || result === undefined || result.trim() === ""
-          ? "It sent no final message."
-          : Buffer.byteLength(result) <= RESULT_INLINE_BYTES
-            ? `Its final message:\n${result}`
-            : `Its final message is long; read it with t3_thread_read, ${reporterAddress}.`;
+      const finalMessage = result?.trim();
+      const prompt = run.status === "completed" ? yield* initiatingPrompt(run) : undefined;
+      const excerpt =
+        run.status === "completed" && finalMessage
+          ? capLatestReportResult(finalMessage, prompt?.preview.length)
+          : finalMessage;
+      const body = !excerpt
+        ? "It sent no final message."
+        : Buffer.byteLength(excerpt) <= RESULT_INLINE_BYTES
+          ? `Its final message:\n${excerpt}`
+          : `Its final message is long; read it with t3_thread_read, ${reporterAddress}.`;
+      const pointer = excerpt !== finalMessage ? reportFullTurnPointer(reporterAddress) : "";
       yield* send({
         thread,
         owner: reportTo,
@@ -271,7 +322,8 @@ const make = Effect.gen(function* () {
         ...(run.status === "completed" && reportOn === DEFAULT_THREAD_REPORT_ON
           ? { inboxOnly: true as const }
           : {}),
-        text: `[T3 Code: ${threadName(thread)}, which reports to you, ${state}.${heldNote}]\n\n${body}`,
+        text: `[T3 Code: ${threadName(thread)}, which reports to you, ${state}.${heldNote}]${reportPromptLine(prompt)}\n\n${body}${pointer}`,
+        preview: inboxTextPreview(finalMessage),
         outcome: run.status === "interrupted" ? "cancelled" : "completed",
         summary: `${threadName(thread)} ${run.status === "interrupted" ? "was stopped" : "finished"}`,
       });
@@ -287,6 +339,7 @@ const make = Effect.gen(function* () {
           ? "No error detail was recorded."
           : error.slice(0, RESULT_INLINE_BYTES)
       }\n\nRead it with t3_thread_read, ${reporterAddress}. Retry with t3_thread_send, or tell the user if it needs a person.`,
+      preview: inboxTextPreview(error),
       outcome: "failed",
       summary: `${threadName(thread)} failed`,
     });

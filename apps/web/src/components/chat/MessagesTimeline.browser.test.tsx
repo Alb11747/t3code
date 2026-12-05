@@ -372,6 +372,70 @@ describe("MessagesTimeline work rows", () => {
     },
   );
 
+  it("folds adjacent reports and FYIs, shows result previews, and expands full FYI text", async () => {
+    const first = {
+      id: "reported",
+      source: { kind: "reporting_thread", childThreadId: "reporter-1" },
+      outcome: "completed",
+      summary: 'Thread "Worker" (reporter-1) finished',
+      preview: "Latest turn preview",
+      completedTurns: 12,
+      fyiCount: 1,
+      detailTruncated: true,
+    };
+    const second = {
+      id: "fyi",
+      source: { kind: "agent_fyi", threadId: "sender-1" },
+      outcome: "updated",
+      summary: "Colleague",
+      preview: "A short note",
+      detailTruncated: true,
+    };
+    const notices = [first, second].map((notice) => {
+      const projectedItem = v2Item("notification", {
+        ...notice,
+        updatedAt: DateTime.makeUnsafe(CREATED_AT),
+      });
+      return work(notice.id, {
+        tone: "info",
+        itemType: "notification",
+        label: notice.summary,
+        projectedItem,
+        structuredPayload: (projectedItem as { item: object }).item,
+      });
+    });
+    setup();
+    environmentQuery.error = null;
+    environmentQuery.data = {
+      item: {
+        ...(v2Item("notification", first) as { item: object }).item,
+        detail:
+          "> 03:52Z  ← Check the tests  \n> → An earlier result is available.\n>\n> The retry case passed.",
+      },
+    };
+    await using screen = await renderTimeline([message("Next prompt"), ...notices]);
+    expect(screen.text()).not.toContain(first.preview);
+    await click(screen.button("2 inbox messages"));
+    expect(screen.text()).toContain("Finished 12 turns · 1 message");
+    expect(screen.text()).toContain(first.preview);
+    expect(screen.text()).toContain("Colleague · FYI · A short note");
+    await click(screen.button(/Finished 12 turns/));
+    await expect.element(screen.getByText(/Check the tests/)).toBeVisible();
+    await expect.element(screen.getByText("The retry case passed.")).toBeVisible();
+    await click(screen.button(/Finished 12 turns/));
+    environmentQuery.data = {
+      item: {
+        ...(v2Item("notification", second) as { item: object }).item,
+        detail: "A short note\n\n**Full message was fetched on demand.**",
+      },
+    };
+    expect(screen.text()).not.toContain("Full message was fetched on demand.");
+    await click(screen.button(/Colleague · FYI · A short note/));
+    await expect
+      .element(screen.getByText("Full message was fetched on demand.", { exact: true }))
+      .toBeVisible();
+  });
+
   it.each([{}, { detail: "printf …", detailTruncated: true }])(
     "opens a background command notice and shows the recovered command (%j)",
     async (wireDetail) => {

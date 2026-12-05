@@ -474,6 +474,16 @@ const decodeRow = Effect.fnUntraced(
     ),
 );
 
+export const readScheduledTaskTitle = Effect.fn("ScheduledTaskService.readTitle")(function* (
+  taskId: ScheduledTaskId,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const [task] = yield* sql<Pick<ScheduledTaskRow, "title">>`
+    SELECT title FROM scheduled_tasks WHERE task_id = ${taskId}
+  `.pipe(NodeSqliteClient.readOnly);
+  return task?.title;
+});
+
 export const listDueTasks = Effect.fn("ScheduledTaskService.listDueTasks")(function* (
   now: DateTime.DateTime,
 ) {

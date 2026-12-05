@@ -139,6 +139,7 @@ export const peerReportTo = McpToolAccess.writesThreads(
           },
           outcome: notice.outcome,
           summary: notice.summary,
+          preview: notice.preview,
           detail: formatThreadLink(sender, sender.title),
         },
         attachments: [],

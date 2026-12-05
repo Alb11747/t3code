@@ -7812,6 +7812,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly notification?: OrchestrationV2ConversationMessage["notification"];
     readonly forceRestart: boolean;
     readonly deliveredInProviderTurnId?: OrchestrationV2ProviderTurn["id"];
+    readonly reportBatch?:
+      | import("@t3tools/contracts").OrchestrationV2ReportBatchReceipt
+      | undefined;
   }) {
     const targetRun = input.projection.runs.find((candidate) => candidate.id === input.targetRunId);
     if (targetRun === undefined) {
@@ -7903,6 +7906,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           occurredAt: now,
           payload: message,
         });
+        if (input.reportBatch === "omit") return;
         yield* emitEvent({
           type: "turn-item.updated",
           threadId: input.command.threadId,
@@ -7912,7 +7916,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           occurredAt: now,
           payload: notificationTurnItem(
             turnItem,
-            message,
+            input.reportBatch === undefined || message.notification === undefined
+              ? message
+              : {
+                  ...message,
+                  notification: { ...message.notification, ...input.reportBatch },
+                },
             yield* notificationTasks(input.command.threadId, message, input.projection.subagents),
           ),
         });
@@ -15554,7 +15563,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(queuedMessage.notification === undefined
         ? {}
         : { notification: queuedMessage.notification }),
-      ...(receipt === undefined ? {} : { deliveredInProviderTurnId: receipt.providerTurnId }),
+      ...(receipt === undefined
+        ? {}
+        : {
+            deliveredInProviderTurnId: receipt.providerTurnId,
+            reportBatch:
+              command.boundaryOffer?.step === "receipt"
+                ? command.boundaryOffer.reportBatch
+                : undefined,
+          }),
       targetRunId,
       messageId: queuedMessage.id,
       text: queuedMessage.text,

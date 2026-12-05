@@ -7,4 +7,5 @@ export const ReportToNotice = Schema.Struct({
   text: Schema.String.check(Schema.isMaxLength(32 * 1024)),
   outcome: OrchestrationV2Notification.fields.outcome,
   summary: TrimmedNonEmptyString,
+  preview: OrchestrationV2Notification.fields.preview,
 });

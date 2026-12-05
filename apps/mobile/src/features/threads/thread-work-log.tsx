@@ -1,5 +1,10 @@
-import { reportingThreadNoticePresentation } from "@t3tools/client-runtime/work-log/presentation";
-import { SubagentCard, SubagentRowContent } from "./SubagentRow";
+import {
+  reportingThreadNoticePresentation,
+  isThreadInboxNotice,
+  threadInboxFoldLabel,
+} from "@t3tools/client-runtime/work-log/presentation";
+import { SubagentCard } from "./SubagentRow";
+import { serverEnvironment } from "../../state/server";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
 import { DroppedThinkingRetryAction } from "./DroppedThinkingRetryAction.fork";
@@ -474,7 +479,10 @@ export function collapsedWorkLogHeight(
   if (activities.length === 0) {
     return 0;
   }
-  if (activities[0]?.projectedItem.item.type === "subagent") {
+  if (
+    activities[0]?.projectedItem.item.type === "subagent" ||
+    (activities.length > 1 && isThreadInboxNotice(activities[0]?.projectedItem.item))
+  ) {
     return bottomMargin + WORK_ROW_HEIGHT;
   }
   const height = workLogRowsHeight(activities);
@@ -506,6 +514,7 @@ interface ThreadWorkLogProps {
 }
 
 export function ThreadWorkLog(props: ThreadWorkLogProps) {
+  const messages = useMessages();
   const renderRow = (row: ThreadFeedActivity) => (
     <ThreadWorkLogRow
       key={row.id}
@@ -537,6 +546,35 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
         markdown={plan.markdown}
         renderMarkdown={(text) => props.renderReasoning(text, MessageId.make(plan.id))}
       />
+    );
+  }
+
+  const inboxNotices = props.activities
+    .map(({ projectedItem }) => projectedItem.item)
+    .filter(isThreadInboxNotice);
+  if (inboxNotices.length > 1) {
+    const expanded = props.expandedRows[props.anchorKey] ?? false;
+    return (
+      <WorkLogBlock continues={props.continuesWorkLog}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityState={{ expanded }}
+          onPress={() => props.onToggleRow(props.anchorKey, props.anchorKey)}
+          className="min-h-14 flex-row items-center gap-3 rounded-lg py-2 active:bg-subtle"
+        >
+          <SymbolView name="robot" size={13} tintColor={props.iconSubtleColor} />
+          <Text className="min-w-0 flex-1 font-t3-medium text-sm text-foreground">
+            {threadInboxFoldLabel(inboxNotices, messages)}
+          </Text>
+          <ThreadDisclosureChevron
+            expanded={expanded}
+            collapsedDirection="down"
+            size={11}
+            tintColor={props.iconSubtleColor}
+          />
+        </Pressable>
+        {expanded ? <WorkLogRows>{props.activities.map(renderRow)}</WorkLogRows> : null}
+      </WorkLogBlock>
     );
   }
 
@@ -939,43 +977,115 @@ function ThreadReadWorkLogLink(props: {
   );
 }
 
-function ReportingThreadNotificationCard(props: {
+function ThreadInboxNoticeCard(props: {
   readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId;
+  readonly iconSubtleColor: ColorValue;
   readonly notice: Extract<ThreadFeedActivity["projectedItem"]["item"], { type: "notification" }>;
+  readonly expanded: boolean;
+  readonly detail: string | undefined;
+  readonly detailUnavailable: boolean;
+  readonly onToggle: () => void;
+  readonly renderMarkdown: (text: string) => ReactNode;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const openLinkedThread = useOpenLinkedThread();
-  const threadRef = scopeThreadRef(props.environmentId, props.threadId);
-  const reporter = useThreadShell(threadRef);
-  const presentation = reportingThreadNoticePresentation(props.notice, reporter?.title, messages);
-  if (presentation === null) return null;
+  const source = props.notice.source;
+  const threadId =
+    source.kind === "agent_fyi"
+      ? source.threadId
+      : source.kind === "reporting_thread"
+        ? source.childThreadId
+        : undefined;
+  const environmentId =
+    source.kind === "agent_fyi" || source.kind === "reporting_thread"
+      ? (source.environmentId ?? props.environmentId)
+      : props.environmentId;
+  const threadRef = threadId === undefined ? null : scopeThreadRef(environmentId, threadId);
+  const sender = useThreadShell(threadRef);
+  const provider = useAtomValue(serverEnvironment.providersValueAtom(environmentId), (entries) =>
+    entries?.find((entry) => entry.instanceId === sender?.providerInstanceId),
+  );
+  const presentation = reportingThreadNoticePresentation(props.notice, sender?.title, messages);
+  const title =
+    presentation?.title ??
+    (threadId === undefined ? undefined : (sender?.title ?? props.notice.summary));
+  const preview = presentation?.detail ?? props.notice.preview;
+  const canExpand =
+    props.notice.detailTruncated === true ||
+    ((source.kind === "agent_fyi" || props.notice.completedTurns !== undefined) &&
+      Boolean(props.notice.detail));
+  const open = () => {
+    if (threadRef !== null) openLinkedThread(threadRef);
+  };
   return (
     <SubagentCard>
-      <Pressable
-        accessibilityRole="link"
-        accessibilityLabel={gt`Open thread ${{ title: presentation.title }}`}
-        accessibilityHint={[presentation.statusLabel, presentation.detail]
-          .filter(Boolean)
-          .join(". ")}
-        onPress={() => openLinkedThread(threadRef)}
-        className="rounded-lg px-3 py-3 active:bg-subtle"
-      >
-        <SubagentRowContent
-          presentation={{
-            ...presentation,
-            tone:
-              presentation.status === "failed"
-                ? "failed"
-                : presentation.status === "cancelled" || presentation.status === null
-                  ? "stopped"
-                  : "completed",
-            canOpenThread: true,
-            runsOn: null,
-          }}
-        />
-      </Pressable>
+      <View className="flex-row items-center">
+        <Pressable
+          accessibilityRole={canExpand ? "button" : threadRef === null ? undefined : "link"}
+          accessibilityState={canExpand ? { expanded: props.expanded } : undefined}
+          onPress={canExpand ? props.onToggle : threadRef === null ? undefined : open}
+          className="min-w-0 flex-1 flex-row items-center gap-2 rounded-lg px-3 py-3 active:bg-subtle"
+        >
+          {provider === undefined ? (
+            <SymbolView name="robot" size={13} tintColor={props.iconSubtleColor} />
+          ) : (
+            <ProviderIcon provider={provider.driver} iconUrl={provider.iconUrl} size={15} />
+          )}
+          <View className="min-w-0 flex-1">
+            {presentation === null ? (
+              <Text numberOfLines={1} className="text-xs text-foreground">
+                {title ? <Text className="font-t3-medium">{title} · </Text> : null}
+                <T>FYI</T>
+                {preview ? " · " + preview : ""}
+              </Text>
+            ) : (
+              <>
+                <Text numberOfLines={1} className="font-t3-medium text-xs text-foreground">
+                  {title}
+                </Text>
+                {preview ? (
+                  <Text numberOfLines={1} className="text-2xs text-foreground-muted">
+                    {preview}
+                  </Text>
+                ) : null}
+              </>
+            )}
+          </View>
+          {presentation ? (
+            <Text className="text-2xs text-foreground-muted">{presentation.statusLabel}</Text>
+          ) : null}
+          {canExpand ? (
+            <ThreadDisclosureChevron
+              expanded={props.expanded}
+              collapsedDirection="down"
+              size={11}
+              tintColor={props.iconSubtleColor}
+            />
+          ) : null}
+        </Pressable>
+        {canExpand && threadRef !== null ? (
+          <Pressable
+            accessibilityRole="link"
+            accessibilityLabel={gt`Open chat`}
+            onPress={open}
+            className="px-2 py-2"
+          >
+            <SymbolView name="arrow.up.right" size={12} tintColor={props.iconSubtleColor} />
+          </Pressable>
+        ) : null}
+      </View>
+      {canExpand && props.expanded ? (
+        <View className="px-3 pb-3">
+          {props.detail === undefined ? (
+            <Text className="text-xs text-foreground-muted">
+              {props.detailUnavailable ? <T>Message unavailable.</T> : <T>Loading…</T>}
+            </Text>
+          ) : (
+            props.renderMarkdown(props.detail)
+          )}
+        </View>
+      ) : null}
     </SubagentCard>
   );
 }
@@ -1152,12 +1262,18 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       </View>
     );
   }
-  if (signInNotice.type === "notification" && signInNotice.source.kind === "reporting_thread") {
+  if (isThreadInboxNotice(signInNotice)) {
+    const fetched = fetchedDetail.data?.item;
     return (
-      <ReportingThreadNotificationCard
+      <ThreadInboxNoticeCard
         environmentId={props.environmentId}
-        threadId={signInNotice.source.childThreadId}
+        iconSubtleColor={props.iconSubtleColor}
         notice={signInNotice}
+        expanded={expanded}
+        detail={fetched?.type === "notification" ? fetched.detail : signInNotice.detail}
+        detailUnavailable={Boolean(fetchedDetail.error) || fetched === null}
+        onToggle={() => props.onToggleRow(row.id, props.anchorKey)}
+        renderMarkdown={(text) => props.renderReasoning(text, MessageId.make(row.id))}
       />
     );
   }

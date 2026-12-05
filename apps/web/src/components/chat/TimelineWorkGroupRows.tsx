@@ -1,8 +1,10 @@
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import { WorkLogButton, WorkLogList, WorkLogRow } from "./WorkLog";
-import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
+import type { OrchestrationV2TurnItem, WorktreeSetupSnapshot } from "@t3tools/contracts";
 import { type ToolActivityIcon } from "@t3tools/contracts";
 import {
+  isThreadInboxNotice,
+  threadInboxFoldLabel,
   liveThoughtLine,
   resolveViewedImageAsset,
   workEntriesViewedImagePaths,
@@ -18,8 +20,9 @@ import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
 import ChatMarkdown from "../ChatMarkdown";
 import { assetMediaActionsSource } from "./ChatMarkdownMedia";
-import { Minimize2Icon, XIcon } from "lucide-react";
+import { BotIcon, ChevronDownIcon, Minimize2Icon, XIcon } from "lucide-react";
 import { Button } from "../ui/button";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
 import {
   liveWorkEntryLabel,
@@ -78,6 +81,14 @@ export const WorkGroupSection = memo(function WorkGroupSection({
   const { workspaceRoot, routeThreadKey, onToggleWorkEntry, pendingApprovals } =
     use(TimelineRowCtx);
   const gt = useGT();
+  const inboxNotices = groupedEntries
+    .map((entry) => entry.projectedItem?.item)
+    .filter(isThreadInboxNotice);
+  if (inboxNotices.length > 1 && inboxNotices.length === groupedEntries.length) {
+    return (
+      <ThreadInboxFold anchorKey={anchorKey} entries={groupedEntries} notices={inboxNotices} />
+    );
+  }
   const nonEmptyEntries = groupedEntries.filter((entry) => {
     const item = entry.projectedItem?.item;
     return (
@@ -116,6 +127,62 @@ export const WorkGroupSection = memo(function WorkGroupSection({
     </section>
   );
 });
+
+function ThreadInboxFold({
+  anchorKey,
+  entries,
+  notices,
+}: {
+  anchorKey: string;
+  entries: ReadonlyArray<TimelineWorkEntry>;
+  notices: ReadonlyArray<Extract<OrchestrationV2TurnItem, { type: "notification" }>>;
+}) {
+  const ctx = use(TimelineRowCtx);
+  const resolve = useMessages();
+  const groupId = `thread-inbox:${anchorKey}`;
+  const [expanded, setExpanded] = useState(() =>
+    ctx.workGroupViewState.expandedEntries.has(groupId),
+  );
+  const urgent = notices.some(
+    ({ source, outcome }) => source.kind === "reporting_thread" && outcome !== "completed",
+  );
+  return (
+    <Collapsible
+      data-thread-inbox
+      open={expanded}
+      onOpenChange={(open) => {
+        ctx.onToggleWorkEntry(anchorKey);
+        if (open) ctx.workGroupViewState.expandedEntries.add(groupId);
+        else ctx.workGroupViewState.expandedEntries.delete(groupId);
+        setExpanded(open);
+      }}
+    >
+      <CollapsibleTrigger className="flex w-full min-w-0 items-center gap-2.5 py-2 pr-3.25 text-left text-muted-foreground hover:text-foreground">
+        <BotIcon aria-hidden className={cn("size-4 shrink-0", urgent && "text-warning")} />
+        <span className="min-w-0 flex-1 text-xs font-semibold">
+          {threadInboxFoldLabel(notices, resolve)}
+        </span>
+        <ChevronDownIcon
+          aria-hidden
+          className={cn("size-3.5 shrink-0", expanded && "rotate-180")}
+        />
+      </CollapsibleTrigger>
+      <CollapsiblePanel animate={false}>
+        {expanded ? (
+          <div className="my-1 rounded-lg border border-border/60 bg-card/30 p-1">
+            {entries.map((workEntry) => (
+              <SimpleWorkEntryRow
+                key={workEntry.id}
+                workEntry={workEntry}
+                workspaceRoot={ctx.workspaceRoot}
+              />
+            ))}
+          </div>
+        ) : null}
+      </CollapsiblePanel>
+    </Collapsible>
+  );
+}
 
 function WorkingTimer({ createdAt }: { createdAt: string }) {
   const { activeThreadEnvironmentId } = use(TimelineRowCtx);

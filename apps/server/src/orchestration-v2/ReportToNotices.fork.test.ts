@@ -70,6 +70,7 @@ const layerRecovery = ProviderRuntimeRecovery.layer.pipe(
 const modelSelection = { instanceId, model: "test" };
 const layerDatabase = SqlitePersistence.layerMemory;
 const layerTest = ReportToNotices.layer.pipe(
+  Layer.provide(layerDatabase),
   Layer.provideMerge(
     Layer.mergeAll(
       Layer.mock(RemoteReport.RemoteReportToDelivery)({}),
@@ -199,7 +200,9 @@ it.effect.each(["thread.settle", "thread.auto-settle"] as const)(
       expect(before.thread.settledAt).not.toBeNull();
       expect(before.runs).toHaveLength(1);
       expect(before.runs[0]).toMatchObject({ inboxOnly: true, status: "queued", startedAt: null });
-      expect((yield* ownerNotices)[0]?.text).toContain("finished a turn");
+      const passiveReport = (yield* ownerNotices)[0];
+      expect(passiveReport?.text).toContain("finished a turn");
+      expect(passiveReport?.text).toContain("Prompt: Work reported-work");
 
       yield* TestClock.adjust(1);
       const oldActivity = DateTime.makeUnsafe(-1000);
@@ -364,6 +367,7 @@ it.live.each(["turn", DEFAULT_THREAD_REPORT_ON] as const)(
       const notices = Context.get(
         yield* Layer.build(
           Layer.fresh(ReportToNotices.layer).pipe(
+            Layer.provide(layerDatabase),
             Layer.provide(Layer.succeed(RemoteReport.RemoteReportToDelivery, remote)),
           ),
         ),
@@ -599,7 +603,9 @@ it.effect("continues recovering later notices after one dispatch fails", () =>
   Effect.gen(function* () {
     const engine = yield* Orchestrator.OrchestratorV2;
     let firstReport = true;
-    const context = yield* Layer.build(Layer.fresh(ReportToNotices.layer)).pipe(
+    const context = yield* Layer.build(
+      Layer.fresh(ReportToNotices.layer).pipe(Layer.provide(layerDatabase)),
+    ).pipe(
       Effect.provideService(Orchestrator.OrchestratorV2, {
         ...engine,
         dispatch: (command) => {

@@ -353,6 +353,7 @@ export const layer = Layer.effectDiscard(
                 id: offerId,
                 queuedRunId: run.id,
                 messageId: committed.id,
+                createdAt: committed.createdAt,
                 text,
                 attachments: committed.attachments,
                 createdBy: committed.createdBy,
@@ -363,6 +364,14 @@ export const layer = Layer.effectDiscard(
                 ...(committed.linkedSender === undefined
                   ? {}
                   : { linkedSender: committed.linkedSender }),
+                ...(committed.notification?.source.kind === "reporting_thread"
+                  ? {
+                      report: {
+                        createdAt: committed.createdAt,
+                        notification: committed.notification,
+                      },
+                    }
+                  : {}),
                 ...(run.keepFullHistory !== true &&
                 run.afterCompactionMessageId === undefined &&
                 isBatchableAgentMessage(committed) &&
@@ -482,7 +491,7 @@ export const layer = Layer.effectDiscard(
               threadId: input.threadId,
               queuedRunId: offer.queuedRunId,
               targetRunId: input.runId,
-              boundaryOffer: { id: offer.id, step },
+              boundaryOffer: { id: offer.id, step, reportBatch: offer.reportBatch },
             })
             .pipe(
               Effect.tapError((cause) =>

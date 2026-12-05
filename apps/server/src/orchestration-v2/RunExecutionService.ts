@@ -693,6 +693,8 @@ export interface RunExecutionServiceV2StartRootRunInput {
         readonly run: OrchestrationV2Run;
         readonly blocks: ReadonlyArray<string>;
         readonly leadPrefix: string;
+        readonly blocksBeforeLead?: number;
+        readonly leadText?: string;
       },
     unknown
   >;
@@ -2412,16 +2414,26 @@ export const layer: Layer.Layer<
                         }),
                       );
                     if (prepared === true) return Effect.undefined;
-                    const { run, blocks, leadPrefix } = prepared;
+                    const { run, blocks, leadPrefix, leadText, blocksBeforeLead = 0 } = prepared;
+                    const lead = leadText ?? leadPrefix + input.message.text;
                     input = {
                       ...input,
                       run,
                       message: {
                         ...input.message,
-                        text: [leadPrefix + input.message.text, ...blocks].join("\n\n"),
+                        text: [
+                          ...blocks.slice(0, blocksBeforeLead),
+                          lead,
+                          ...blocks.slice(blocksBeforeLead),
+                        ].join("\n\n"),
                       },
                     };
-                    return Effect.succeed({ blocks, leadPrefix });
+                    return Effect.succeed({
+                      blocks,
+                      leadPrefix,
+                      blocksBeforeLead,
+                      ...(leadText === undefined ? {} : { leadText }),
+                    });
                   }),
                 ),
               );

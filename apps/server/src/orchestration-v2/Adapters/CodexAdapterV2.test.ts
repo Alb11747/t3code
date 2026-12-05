@@ -750,6 +750,8 @@ function codexReplayPreamble(input: {
   readonly sentPrompt?: string;
   /** Fork: queued items that joined the turn, each its own input item. */
   readonly joinedPrompts?: ReadonlyArray<string>;
+  readonly inboxBeforePrompt?: boolean;
+  readonly turnNotices?: string;
   readonly effort?: string;
   readonly interactionMode?: "plan" | "default";
   readonly turnPolicy?: Pick<
@@ -848,9 +850,17 @@ function codexReplayPreamble(input: {
         params: {
           threadId: input.nativeThreadId,
           input: [
-            { type: "text", text: input.sentPrompt ?? input.prompt },
-            ...(input.joinedPrompts ?? []).map((text) => ({ type: "text", text })),
-          ],
+            ...(input.inboxBeforePrompt
+              ? [...(input.joinedPrompts ?? []), input.sentPrompt ?? input.prompt]
+              : [input.sentPrompt ?? input.prompt, ...(input.joinedPrompts ?? [])]),
+            ...(input.turnNotices === undefined
+              ? []
+              : [
+                  `<t3_code_turn_notices>
+${input.turnNotices}
+</t3_code_turn_notices>`,
+                ]),
+          ].map((text) => ({ type: "text", text })),
           cwd: "/workspace",
           model: "gpt-5.4",
           approvalPolicy: "never",
@@ -4332,86 +4342,94 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
   );
 
-  it.effect("accepts a native turn/started before its withheld turn/start response", () =>
-    Effect.gen(function* () {
-      const nativeThreadId = "abandoned-registered-thread";
-      const nativeTurnId = "abandoned-registered-turn";
-      const prompt = "First report.";
-      const joined = ["[T3 Code: the user sent this message.]\n\nSecond report."];
-      const notices =
-        "Last reported context: 35000 tokens used. Advisory compaction threshold: 120000 tokens. Idle before this message: 42 seconds.\nUsage: Codex (as of 2026-12-05T09:00Z) Pro 5h 31%";
-      const preamble = codexReplayPreamble({
-        nativeThreadId,
-        nativeTurnId,
-        prompt,
-        joinedPrompts: [...joined, `<t3_code_turn_notices>\n${notices}\n</t3_code_turn_notices>`],
-      });
-      const transcript = makeCodexReplayTranscript({
-        scenario: "abandoned-registered-turn-start",
-        entries: [
-          // Codex reports the turn started but never answers turn/start.
-          ...preamble.slice(0, -2),
-          preamble.at(-1)!,
-        ],
-      });
-      const interruptSent = yield* Deferred.make<void>();
-      const turnRegistered = yield* Deferred.make<void>();
-      let lastRequest: string | undefined;
-      let noticesSubmitted = false;
-      const harness = yield* makeCodexReplayHarness(
-        transcript,
-        (event) =>
-          event.type === "provider_turn.updated" &&
-          event.providerTurn.nativeTurnRef?.nativeId === nativeTurnId
-            ? Deferred.succeed(turnRegistered, undefined)
-            : Effect.void,
-        (method) => {
-          lastRequest = method;
-          return method === "turn/interrupt"
-            ? Deferred.succeed(interruptSent, undefined).pipe(Effect.asVoid)
-            : Effect.void;
-        },
-      );
-      const starting = yield* harness.runtime
-        .startTurn({
-          ...makeCodexTestTurnInput({
-            threadId: harness.threadId,
-            providerThread: harness.providerThread,
-            now: yield* DateTime.now,
-            attemptId: RunAttemptId.make("abandoned-registered-attempt"),
-            text: "First report.",
-          }),
-          threadIdleBeforeMessageMs: 42_000,
-          prepareTurnNotices: () =>
-            Effect.succeed({
-              text: notices,
-              markSubmitted: Effect.sync(() => {
-                noticesSubmitted = true;
+  it.effect.each([false, true])(
+    "accepts an early native turn/started (inbox before prompt: %s)",
+    (before) =>
+      Effect.gen(function* () {
+        const nativeThreadId = "abandoned-registered-thread";
+        const nativeTurnId = "abandoned-registered-turn";
+        const prompt = "First report.";
+        const joined = ["[T3 Code: the user sent this message.]\n\nSecond report."];
+        const notices =
+          "Last reported context: 35000 tokens used. Advisory compaction threshold: 120000 tokens. Idle before this message: 42 seconds.\nUsage: Codex (as of 2026-12-05T09:00Z) Pro 5h 31%";
+        const preamble = codexReplayPreamble({
+          nativeThreadId,
+          nativeTurnId,
+          prompt,
+          joinedPrompts: joined,
+          inboxBeforePrompt: before,
+          turnNotices: notices,
+        });
+        const transcript = makeCodexReplayTranscript({
+          scenario: "abandoned-registered-turn-start",
+          entries: [
+            // Codex reports the turn started but never answers turn/start.
+            ...preamble.slice(0, -2),
+            preamble.at(-1)!,
+          ],
+        });
+        const interruptSent = yield* Deferred.make<void>();
+        const turnRegistered = yield* Deferred.make<void>();
+        let lastRequest: string | undefined;
+        let noticesSubmitted = false;
+        const harness = yield* makeCodexReplayHarness(
+          transcript,
+          (event) =>
+            event.type === "provider_turn.updated" &&
+            event.providerTurn.nativeTurnRef?.nativeId === nativeTurnId
+              ? Deferred.succeed(turnRegistered, undefined)
+              : Effect.void,
+          (method) => {
+            lastRequest = method;
+            return method === "turn/interrupt"
+              ? Deferred.succeed(interruptSent, undefined).pipe(Effect.asVoid)
+              : Effect.void;
+          },
+        );
+        const starting = yield* harness.runtime
+          .startTurn({
+            ...makeCodexTestTurnInput({
+              threadId: harness.threadId,
+              providerThread: harness.providerThread,
+              now: yield* DateTime.now,
+              attemptId: RunAttemptId.make("abandoned-registered-attempt"),
+              text: "First report.",
+            }),
+            threadIdleBeforeMessageMs: 42_000,
+            prepareTurnNotices: () =>
+              Effect.succeed({
+                text: notices,
+                markSubmitted: Effect.sync(() => {
+                  noticesSubmitted = true;
+                }),
               }),
-            }),
-          preparePrompt: () =>
-            Effect.sync(() => {
-              assert.equal(lastRequest, "config/read");
-              return { blocks: joined, leadPrefix: "" };
-            }),
-        })
-        .pipe(Effect.forkScoped);
-      yield* Deferred.await(turnRegistered);
-      assert.isFalse(yield* Deferred.isDone(interruptSent));
-      yield* Fiber.join(starting);
-      assert.isTrue(noticesSubmitted, "Codex’s notification acknowledged the prompt notice");
-      assert.isFalse(yield* Deferred.isDone(interruptSent));
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
+            preparePrompt: () =>
+              Effect.sync(() => {
+                assert.equal(lastRequest, "config/read");
+                return {
+                  blocks: joined,
+                  leadPrefix: "",
+                  ...(before ? { blocksBeforeLead: 1 } : {}),
+                };
+              }),
+          })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(turnRegistered);
+        assert.isFalse(yield* Deferred.isDone(interruptSent));
+        yield* Fiber.join(starting);
+        assert.isTrue(noticesSubmitted, "Codex’s notification acknowledged the prompt notice");
+        assert.isFalse(yield* Deferred.isDone(interruptSent));
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
         ),
       ),
-    ),
   );
 
   it.effect("keeps a newer start from adopting the turn of an abandoned start", () =>

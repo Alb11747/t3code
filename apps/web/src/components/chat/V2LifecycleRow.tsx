@@ -1,4 +1,3 @@
-import { reportingThreadNoticePresentation } from "@t3tools/client-runtime/work-log/presentation";
 import { T, Var, msg, useGT, useMessages, type Msg } from "gt-react";
 import { runStopReasonLabel } from "@t3tools/client-runtime/contract-labels";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
@@ -459,47 +458,12 @@ export function SubagentNotificationLink(props: {
   );
 }
 
-export function ReportingThreadNotificationLink(props: {
-  readonly notice: Extract<OrchestrationV2TurnItem, { type: "notification" }>;
-  readonly parentRef: ScopedThreadRef;
-  readonly threadId: ThreadId;
-  readonly createdAt: string;
-  readonly timestampFormat: TimestampFormat;
-  readonly onOpenThread: Parameters<typeof SubagentTimelineLink>[0]["onOpenThread"];
-}) {
-  const resolve = useMessages();
-  const reporter = useThreadShell(scopeThreadRef(props.parentRef.environmentId, props.threadId));
-  const presentation = reportingThreadNoticePresentation(props.notice, reporter?.title, resolve);
-  if (presentation === null) return null;
-  return (
-    <SubagentTimelineLink
-      parentRef={props.parentRef}
-      providerInstanceId={reporter?.providerInstanceId}
-      title={presentation.title}
-      result={presentation.detail}
-      progress={undefined}
-      status={presentation.status ?? "idle"}
-      startedAt={null}
-      completedAt={null}
-      threadId={props.threadId}
-      onOpenThread={props.onOpenThread}
-      reportingThread
-      event={{
-        status: presentation.status,
-        label: presentation.statusLabel,
-        timestamp: formatShortTimestamp(props.createdAt, props.timestampFormat),
-      }}
-    />
-  );
-}
-
 function SubagentTimelineLink(props: {
   readonly parentRef: ScopedThreadRef;
   readonly subagentId?: NodeId;
   readonly providerInstanceId: ProviderInstanceId | undefined;
   readonly origin?: OrchestrationV2Subagent["origin"];
   readonly driver?: ProviderDriverKind;
-  readonly reportingThread?: boolean;
   readonly title: string;
   readonly result: string | null;
   readonly progress: string | undefined;
@@ -636,11 +600,7 @@ function SubagentTimelineLink(props: {
             <button
               type="button"
               data-v2-item-type="subagent"
-              aria-label={
-                props.reportingThread
-                  ? gt`Open thread ${{ title: props.title }}`
-                  : gt`Open ${{ title: props.title }}`
-              }
+              aria-label={gt`Open ${{ title: props.title }}`}
               aria-description={statusLabel}
               {...trigger(open, { panel })}
               className={cn(

@@ -13014,5 +13014,30 @@
   "0803e51e181c0cea": "A warm-only router could not be verified.",
   "4d285a4b718844e4": "The prompt cache expiry was unknown.",
   "b57daf028ac5c6f7": "The prompt cache had already expired.",
-  "6d9ca146c84063bf": "The prompt cache was too close to expiring."
+  "6d9ca146c84063bf": "The prompt cache was too close to expiring.",
+  "f325e9c1a779421f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " inbox message"],
+        "other": [["count"], " inbox messages"]
+      }
+    ]
+  ],
+  "acac25e850bc2064": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread reported"],
+        "other": [["count"], " threads reported"]
+      }
+    ]
+  ],
+  "bcacec71512b2cf6": ["Finished ", ["count"], " turns"],
+  "629388ee9db5b3d9": "FYI",
+  "a4ca8b45c2ea3abe": "Message unavailable.",
+  "adce986904f56c06": "Finished 1 turn",
+  "ffcfc3d5389fdadb": "Open chat"
 }

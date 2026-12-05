@@ -747,9 +747,11 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
                     ...turn,
                     message: {
                       ...turn.message,
-                      text: [prepared.leadPrefix + turn.message.text, ...prepared.blocks].join(
-                        "\n\n",
-                      ),
+                      text: [
+                        ...prepared.blocks.slice(0, prepared.blocksBeforeLead ?? 0),
+                        prepared.leadText ?? prepared.leadPrefix + turn.message.text,
+                        ...prepared.blocks.slice(prepared.blocksBeforeLead ?? 0),
+                      ].join("\n\n"),
                     },
                   },
             );
@@ -3166,6 +3168,7 @@ it.effect.each(["user", "scheduled"] as const)(
 it.effect.each([
   { lead: "user", alreadyRunning: false, late: false },
   { lead: "agent", alreadyRunning: false, late: false },
+  { lead: "agent", alreadyRunning: false, late: true },
   { lead: "command", alreadyRunning: false, late: false },
   { lead: "user", alreadyRunning: true, late: false },
   { lead: "user", alreadyRunning: false, late: true },
@@ -3235,10 +3238,35 @@ it.effect.each([
           const receiving = harness.started[previousTurns]!;
           assert.equal(receiving.message.messageId, "message:Next prompt");
           assert.include(receiving.message.text, "FYI details");
+          assert.isTrue(receiving.message.text.endsWith("Next prompt"));
           const projection = yield* orchestrator.getThreadProjection(threadId);
           assert.equal(
             projection.messages.find((message) => message.id === "message:FYI details")?.runId,
             receiving.runId,
+          );
+          assert.deepEqual(
+            projection.turnItems
+              .filter(
+                (item) =>
+                  item.runId === receiving.runId &&
+                  (item.type === "notification" || item.type === "user_message"),
+              )
+              .map((item) => (item.type === "notification" ? item.source.kind : item.type)),
+            ["agent_fyi", lead === "command" ? "command" : "user_message"],
+          );
+          assert.deepInclude(
+            projection.turnItems
+              .filter((item) => item.type === "notification")
+              .map((item) => ({
+                source: item.source,
+                preview: item.preview,
+                runId: item.runId,
+              })),
+            {
+              source: { kind: "agent_fyi", threadId: inboxSend.senderThreadId },
+              preview: "FYI details",
+              runId: receiving.runId,
+            },
           );
           assert.isUndefined((yield* orchestrator.getThreadShell(threadId))?.agentInbox);
           const replay = yield* threads.sendToThread(inboxSend);
@@ -3249,6 +3277,142 @@ it.effect.each([
         }).pipe(Effect.provide(harness.layer));
       }),
     ),
+);
+
+it.effect("delivers two completions from one reporter as one inbox item and one prompt block", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const harness = yield* nextTurnSelectionHarness("report-completion-inbox");
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = yield* harness.createThread;
+        const earlier = MessageId.make("message:report:old");
+        const latest = MessageId.make("message:report:new");
+        const reporterId = yield* queueReportingNotice(
+          threadId,
+          earlier,
+          "Reporter finished",
+          true,
+        );
+        yield* TestClock.adjust("1 millis");
+        const other = MessageId.make("message:other-fyi");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("send:other-fyi"),
+          threadId,
+          messageId: other,
+          text: "Message from another sender.",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "mcp",
+          inboxOnly: true,
+          senderThreadId: ThreadId.make("thread:another-sender"),
+        });
+        yield* TestClock.adjust("1 millis");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("send:report:new"),
+          threadId,
+          messageId: latest,
+          text: "[T3 Code: Reporter finished.]\n\nIts final message:\nLatest completion details with $HOME in the body",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+          inboxOnly: true,
+          notification: {
+            source: { kind: "reporting_thread", childThreadId: reporterId },
+            outcome: "completed",
+            summary: "Reporter finished",
+            preview: "Latest completion details",
+          },
+        });
+        yield* sendBatchFixture(threadId, "Next prompt", "user", true);
+        yield* worker.drain();
+        const receiving = harness.started[0]!;
+        assert.include(receiving.message.text, "finished 2 turns");
+        assert.include(receiving.message.text, "Latest completion details");
+        assert.include(receiving.message.text, "Full turns:");
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        const notices = projection.turnItems.filter(
+          (item) => item.type === "notification" && item.runId === receiving.runId,
+        );
+        assert.lengthOf(notices, 2);
+        assert.include(notices[0], { preview: "Message from another sender." });
+        assert.include(notices[1], { completedTurns: 2, preview: "Latest completion details" });
+        assert.isTrue(receiving.message.text.endsWith("Next prompt"));
+        assert.isBelow(
+          receiving.message.text.indexOf("Message from another sender."),
+          receiving.message.text.indexOf("finished 2 turns"),
+        );
+        assert.deepEqual(
+          projection.turnItems
+            .filter(
+              (item) =>
+                item.runId === receiving.runId &&
+                (item.type === "notification" || item.type === "user_message"),
+            )
+            .map((item) => item.type),
+          ["notification", "notification", "user_message"],
+        );
+        assert.sameMembers(
+          [
+            ...(projection.runs.find((run) => run.id === receiving.runId)?.queuedReportMessageIds ??
+              []),
+          ],
+          [earlier, other, latest],
+        );
+        assert.isUndefined((yield* orchestrator.getThreadShell(threadId))?.agentInbox);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  ),
+);
+
+it.effect("removes a restored FYI from its rejected reporting receipt", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const harness = yield* nextTurnSelectionHarness("rejected-folded-fyi", {
+        rejectPrompt: () => true,
+        rejectWithCodexBusy: true,
+      });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = yield* harness.createThread;
+        const reportId = MessageId.make("message:folded-report");
+        const fyiId = MessageId.make("message:folded-fyi");
+        const reporter = yield* queueReportingNotice(threadId, reportId, "Reporter finished", true);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("send:folded-fyi"),
+          threadId,
+          messageId: fyiId,
+          text: "This FYI must return to the inbox.",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "mcp",
+          inboxOnly: true,
+          senderThreadId: reporter,
+        });
+        yield* sendBatchFixture(threadId, "Next prompt", "user", true);
+        yield* worker.drain();
+        const receiving = harness.started[0]!;
+        assert.include(receiving.message.text, "finished 1 turn and sent 1 FYI");
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        const fyiRun = projection.runs.find((run) => run.userMessageId === fyiId);
+        assert.equal(fyiRun?.status, "queued");
+        const report = projection.turnItems.find(
+          (item) => item.type === "notification" && item.runId === receiving.runId,
+        );
+        assert.isDefined(report);
+        assert.notProperty(report, "fyiCount");
+        assert.notInclude(JSON.stringify(report), "This FYI must return to the inbox.");
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  ),
 );
 
 it.effect("clears a withdrawn reporting FYI when its owner sends the next prompt", () =>

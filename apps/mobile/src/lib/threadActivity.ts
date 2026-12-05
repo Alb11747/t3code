@@ -41,6 +41,7 @@ import {
   type WorkLogPresentationEntry,
   type WorkLogToolLifecycleStatus,
   workEntryHiddenByToolCallVisibility,
+  isThreadInboxNotice,
 } from "@t3tools/client-runtime/work-log/presentation";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import {
@@ -584,6 +585,7 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
     switch (source.kind) {
       case "subagent":
       case "delegated_task":
+      case "agent_fyi":
       case "reporting_thread":
         return "hammer";
       case "command":
@@ -1083,6 +1085,13 @@ function groupAdjacentActivities(
       continue;
     }
 
+    const item = entry.activity.projectedItem.item;
+    if (isThreadInboxNotice(item)) {
+      if (!isThreadInboxNotice(firstActivityEntry?.activity.projectedItem.item)) flushGroup();
+      firstActivityEntry ??= entry;
+      openGroupActivities.push(entry.activity);
+      continue;
+    }
     const isStandaloneActivity =
       entry.activity.workEntry.questionAnswer !== undefined ||
       entry.activity.projectedItem.item.type === "compaction" ||
@@ -1090,6 +1099,7 @@ function groupAdjacentActivities(
       entry.activity.projectedItem.item.type === "notification";
     if (
       isStandaloneActivity ||
+      isThreadInboxNotice(firstActivityEntry?.activity.projectedItem.item) ||
       entry.activity.prominent ||
       (entry.activity.projectedItem.item.type === "subagent") !==
         (firstActivityEntry?.activity.projectedItem.item.type === "subagent") ||
@@ -1999,7 +2009,8 @@ export function deriveThreadFeedPresentation(
       if (
         entry.type === "activity-group" &&
         entry.runId !== null &&
-        failedRunIds.has(entry.runId)
+        failedRunIds.has(entry.runId) &&
+        !isThreadInboxNotice(entry.activities[0]?.projectedItem.item)
       ) {
         let rows = failedActivityGroupsCache.get(entry);
         if (!rows) {
@@ -2232,7 +2243,8 @@ function appendPresentedFeedEntry(
     isContextCompactionActivityGroup(entry) ||
     isContextHandoffActivityGroup(entry) ||
     isUserInputActivityGroup(entry) ||
-    entry.activities[0]?.projectedItem.item.type === "subagent"
+    entry.activities[0]?.projectedItem.item.type === "subagent" ||
+    isThreadInboxNotice(entry.activities[0]?.projectedItem.item)
   ) {
     result.push(entry);
     return;

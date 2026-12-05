@@ -44,6 +44,7 @@ const BLANK_LINE = /^[ \t]*\r?$/;
 const closesAtBlankLine = (next: string) => BLANK_LINE.test(next);
 const neverCloses = () => false;
 const flowParser = unified().use(remarkParse).use(remarkGfm).freeze();
+export const markdownFlowNodes = (source: string) => flowParser.parse(source).children;
 const HTML_FLOW_MAX_CHARS = 8 * 1024;
 // Parsing is far slower than the line scan, so a whole document shares one budget.
 const HTML_PARSE_BUDGET_CHARS = 16 * 1024;
@@ -88,7 +89,7 @@ export function markdownFlowLineLookup(source: string) {
 
 function classifyFlowLines(source: string) {
   const kinds = new Map<number, FlowLineKind>();
-  const nodes = [...flowParser.parse(source).children];
+  const nodes = [...markdownFlowNodes(source)];
   const topLevelCount = nodes.length;
   const bomOffset = source.startsWith("\uFEFF") ? 1 : 0;
   for (let i = 0; i < nodes.length; i++) {

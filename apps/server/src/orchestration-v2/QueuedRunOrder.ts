@@ -9,7 +9,12 @@ import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 import { hasClaudeSkillMention } from "../provider/Drivers/ClaudeSkillDispatch.ts";
-import { batchItemText, isBatchableAgentMessage } from "./AgentMessageBatch.fork.ts";
+import { coalesceInboxReports, compareInboxArrival } from "./ReportInboxBatch.fork.ts";
+import {
+  batchItemText,
+  isBatchableAgentMessage,
+  isGeneratedReportText,
+} from "./AgentMessageBatch.fork.ts";
 
 export function isAutomaticCompletionRun(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
@@ -114,6 +119,17 @@ export function queuedRunsInDeliveryOrder(
   }
 }
 
+export function orderQueuedBatchMessages(
+  members: ReadonlyArray<{
+    run: Pick<OrchestrationV2Run, "ordinal">;
+    message: OrchestrationV2ConversationMessage;
+  }>,
+) {
+  return members
+    .toSorted((a, b) => compareInboxArrival(a.message, b.message) || a.run.ordinal - b.run.ordinal)
+    .map(({ message }) => message);
+}
+
 export function queuedAgentReportBatch(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
   first: OrchestrationV2Run,
@@ -126,26 +142,26 @@ export function queuedAgentReportBatch(
     message,
   );
   const messages = new Map(projection.messages.map((row) => [row.id, row]));
-  const members: Array<{ run: OrchestrationV2Run; message: OrchestrationV2ConversationMessage }> =
-    [];
+  const candidates: Array<{
+    run: OrchestrationV2Run;
+    message: OrchestrationV2ConversationMessage;
+    size: number;
+  }> = [];
   const includeQueuedReports =
     firstReport !== undefined &&
     (first.status === "queued" ? ordered[0]?.id === first.id : first.batchQueuedReports === true);
-  let prompt = providerText ?? firstReport ?? batchItemText(message);
-  const append = (run: OrchestrationV2Run, member: OrchestrationV2ConversationMessage) => {
-    const report = projectComposerContextForProvider({ text: batchItemText(member), records: [] });
-    const candidate = `${prompt}\n\n${report}`;
-    if (candidate.length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS || hasClaudeSkillMention(report))
-      return false;
-    members.push({ run, message: member });
-    prompt = candidate;
+  const addCandidate = (run: OrchestrationV2Run, member: OrchestrationV2ConversationMessage) => {
+    const text = projectComposerContextForProvider({ text: batchItemText(member), records: [] });
+    if (!isGeneratedReportText(member) && hasClaudeSkillMention(text)) return false;
+    candidates.push({ run, message: member, size: text.length + 2 });
     return true;
   };
   // Inbox items follow the receiving conversation across model and session changes.
   for (const run of projection.runs) {
     if (run.id === first.id || !isPassiveInboxRun(run)) continue;
     const member = messages.get(run.userMessageId);
-    if (member !== undefined && isBatchableAgentMessage(member) && !append(run, member)) break;
+    if (member !== undefined && isBatchableAgentMessage(member) && !addCandidate(run, member))
+      break;
   }
   if (includeQueuedReports) {
     for (const run of first.status === "queued" ? ordered.slice(1) : ordered) {
@@ -155,10 +171,39 @@ export function queuedAgentReportBatch(
         !canJoinQueuedBatch(first, run) ||
         member === undefined ||
         !canBatchQueuedMessage(run, member) ||
-        !append(run, member)
+        !addCandidate(run, member)
       )
         break;
     }
+  }
+  candidates.sort(
+    (a, b) =>
+      compareInboxArrival(a.message, b.message) ||
+      (a.message.createdAt === undefined || b.message.createdAt === undefined
+        ? 0
+        : a.run.ordinal - b.run.ordinal),
+  );
+  // A collapsed report can add framing to a set of very short notices.
+  const lead = providerText ?? firstReport ?? batchItemText(message);
+  const members: Array<{ run: OrchestrationV2Run; message: OrchestrationV2ConversationMessage }> =
+    [];
+  let size = lead.length;
+  for (const { run, message, size: addition } of candidates) {
+    if (size + addition > PROVIDER_SEND_TURN_MAX_INPUT_CHARS) break;
+    members.push({ run, message });
+    size += addition;
+  }
+  while (members.length > 0) {
+    const delivery = coalesceInboxReports(
+      orderQueuedBatchMessages([{ message, run: first }, ...members]),
+      message.id,
+      new Set(members.flatMap(({ run, message }) => (isPassiveInboxRun(run) ? [message.id] : []))),
+    );
+    const text = delivery
+      .map((entry) => (entry === message ? lead : batchItemText(entry)))
+      .join("\n\n");
+    if (text.length <= PROVIDER_SEND_TURN_MAX_INPUT_CHARS) break;
+    members.pop();
   }
   return members;
 }

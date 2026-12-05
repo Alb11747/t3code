@@ -56,7 +56,7 @@ Ask an agent to set a thread’s `reportTo` to the coordinator’s thread link. 
 Choose how automatic reports reach the coordinator with `reportOn`.
 
 - **never** keeps the sidebar relationship without sending notices.
-- **fyi** is the default. Ordinary turn results wait in the coordinator’s agent inbox for its next turn. Marking the reporting thread **Settled**, manually or automatically, or interrupting it wakes the coordinator.
+- **fyi** is the default. Ordinary turn results wait in the coordinator’s agent inbox for its next turn. When results and FYIs from the same thread arrive together, the coordinator sees one report with the counts and the latest result preview. Delivered reports and FYI messages appear before the prompt that receives them. Adjacent reports and FYI messages share a collapsible group in the chat. Expand a combined report to read each prompt alongside its result or earlier preview, or open its source thread to see every turn. Expand an FYI to read the full message. Marking the reporting thread **Settled**, manually or automatically, or interrupting it wakes the coordinator.
 - **settle** wakes the coordinator with a turn report when the reporting thread has no more work ready to run.
 - **turn** wakes the coordinator after each turn.
 

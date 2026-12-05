@@ -1726,6 +1726,11 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
       childThreadId: ThreadId,
       environmentId: Schema.optional(EnvironmentId),
     }),
+    Schema.Struct({
+      kind: Schema.Literal("agent_fyi"),
+      threadId: Schema.optional(ThreadId),
+      environmentId: Schema.optional(EnvironmentId),
+    }),
     Schema.Struct({ kind: Schema.Literal("background_task") }),
     Schema.Struct({ kind: Schema.Literal("system") }),
   ],
@@ -1734,11 +1739,24 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
 );
 export type OrchestrationV2NotificationSource = typeof OrchestrationV2NotificationSource.Type;
 
+export const OrchestrationV2ReportBatchReceipt = Schema.Union([
+  Schema.Literal("omit"),
+  Schema.Struct({
+    completedTurns: PositiveInt,
+    fyiCount: Schema.optional(PositiveInt),
+    detail: Schema.String,
+  }),
+]);
+export type OrchestrationV2ReportBatchReceipt = typeof OrchestrationV2ReportBatchReceipt.Type;
+
 export const OrchestrationV2Notification = Schema.Struct({
   source: OrchestrationV2NotificationSource,
   outcome: OrchestrationV2NotificationOutcome,
   summary: TrimmedNonEmptyString,
   detail: Schema.optional(Schema.String),
+  preview: Schema.optional(Schema.String),
+  completedTurns: Schema.optional(PositiveInt),
+  fyiCount: Schema.optional(PositiveInt),
 });
 export type OrchestrationV2Notification = typeof OrchestrationV2Notification.Type;
 
@@ -4099,6 +4117,7 @@ export const OrchestrationV2Command = Schema.Union([
         Schema.Struct({
           id: TrimmedNonEmptyString,
           step: Schema.Literals(["receipt", "withdraw", "abandon"]),
+          reportBatch: Schema.optional(OrchestrationV2ReportBatchReceipt),
         }),
       ]),
     ),

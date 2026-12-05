@@ -22675,7 +22675,6 @@
     },
     " klara"
   ],
-  "ef739f0494c3851b": ["Öppna tråden ", ["title"]],
   "87ce13ed5cc0dd5b": "Den här gränsen gäller bara det här kontot.",
   "8ca3a2179659481b": [
     {
@@ -22732,5 +22731,39 @@
   "0803e51e181c0cea": "Det gick inte att verifiera en router som bara använder en giltig cache.",
   "4d285a4b718844e4": "Det var okänt när promptcachen skulle upphöra att gälla.",
   "b57daf028ac5c6f7": "Promptcachen hade redan gått ut.",
-  "6d9ca146c84063bf": "Promptcachen skulle snart upphöra att gälla."
+  "6d9ca146c84063bf": "Promptcachen skulle snart upphöra att gälla.",
+  "f325e9c1a779421f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " inkorgsmeddelande"],
+        "other": [["count"], " inkorgsmeddelanden"]
+      }
+    ]
+  ],
+  "acac25e850bc2064": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tråd rapporterade"],
+        "other": [["count"], " trådar rapporterade"]
+      }
+    ]
+  ],
+  "bcacec71512b2cf6": [["count"], " turer slutförda"],
+  "629388ee9db5b3d9": "För kännedom",
+  "a4ca8b45c2ea3abe": "Meddelandet är inte tillgängligt.",
+  "adce986904f56c06": "1 tur slutförd",
+  "555b6cd70adc9a09": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " meddelande"],
+        "other": [["count"], " meddelanden"]
+      }
+    ]
+  ]
 }

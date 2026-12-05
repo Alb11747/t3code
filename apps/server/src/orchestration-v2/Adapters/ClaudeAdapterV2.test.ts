@@ -4908,54 +4908,59 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
   );
 
-  it.effect("enqueues a claimed Claude report batch before startup interruption settles", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeWakeHarness;
-      const claimed = yield* Deferred.make<void>();
-      const returnPrompt = yield* Deferred.make<void>();
-      const batch = ["[T3 Code: the user sent this message.]\n\nSecond report."];
-      const starting = yield* harness.runtime
-        .startTurn({
-          ...makeClaudeTestTurnInput({
-            threadId: harness.threadId,
-            providerThread: harness.providerThread,
-            now: yield* DateTime.now,
-            attemptId: RunAttemptId.make("interrupt-report-claim"),
-            text: "First report.",
-            attachments: [],
-          }),
-          preparePrompt: () =>
-            Deferred.succeed(claimed, undefined).pipe(
-              Effect.andThen(Deferred.await(returnPrompt)),
-              Effect.as({ blocks: batch, leadPrefix: "" }),
-            ),
-        })
-        .pipe(Effect.forkScoped);
-      yield* Deferred.await(claimed);
-      const interrupting = yield* Fiber.interrupt(starting).pipe(Effect.forkScoped);
-      yield* TestClock.adjust("0 millis");
-      yield* Deferred.succeed(returnPrompt, undefined);
-      yield* Fiber.join(interrupting);
-      assert.lengthOf(harness.offeredMessages, 1);
-      // Each item that joins the turn is its own text block after the lead's.
-      const content = harness.offeredMessages[0]?.message.content;
-      assert.isArray(content);
-      const texts = (content as ReadonlyArray<{ type: string; text?: string }>).flatMap((block) =>
-        block.type === "text" ? [block.text] : [],
-      );
-      assert.include(texts.at(-2), "First report.");
-      assert.strictEqual(texts.at(-1), batch[0]);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
+  it.effect.each([false, true])(
+    "enqueues claimed Claude reports (inbox before prompt: %s)",
+    (before) =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarness;
+        const claimed = yield* Deferred.make<void>();
+        const returnPrompt = yield* Deferred.make<void>();
+        const batch = ["[T3 Code: the user sent this message.]\n\nSecond report."];
+        const starting = yield* harness.runtime
+          .startTurn({
+            ...makeClaudeTestTurnInput({
+              threadId: harness.threadId,
+              providerThread: harness.providerThread,
+              now: yield* DateTime.now,
+              attemptId: RunAttemptId.make("interrupt-report-claim"),
+              text: "First report.",
+              attachments: [],
+            }),
+            preparePrompt: () =>
+              Deferred.succeed(claimed, undefined).pipe(
+                Effect.andThen(Deferred.await(returnPrompt)),
+                Effect.as({
+                  blocks: batch,
+                  leadPrefix: "",
+                  ...(before ? { blocksBeforeLead: 1 } : {}),
+                }),
+              ),
+          })
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(claimed);
+        const interrupting = yield* Fiber.interrupt(starting).pipe(Effect.forkScoped);
+        yield* TestClock.adjust("0 millis");
+        yield* Deferred.succeed(returnPrompt, undefined);
+        yield* Fiber.join(interrupting);
+        assert.lengthOf(harness.offeredMessages, 1);
+        const content = harness.offeredMessages[0]?.message.content;
+        assert.isArray(content);
+        const texts = (content as ReadonlyArray<{ type: string; text?: string }>).flatMap((block) =>
+          block.type === "text" ? [block.text] : [],
+        );
+        assert.include(texts.at(before ? -1 : -2), "First report.");
+        assert.strictEqual(texts.at(before ? -2 : -1), batch[0]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
         ),
       ),
-    ),
   );
 
   it.effect("reuses a Claude query after an unread queued report claim fails", () =>

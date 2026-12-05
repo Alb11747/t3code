@@ -37,6 +37,7 @@ import {
   type ViewedImage,
   liveThoughtLine,
   workEntryHiddenByToolCallVisibility,
+  isThreadInboxNotice,
 } from "@t3tools/client-runtime/work-log/presentation";
 import {
   deriveRevertTurnCountByUserMessageId,
@@ -2533,8 +2534,23 @@ export function deriveMessagesTimelineRows(
     }
   }
 
+  const groupedRows: MessagesTimelineRow[] = [];
+  for (const row of nextRows) {
+    const previous = groupedRows.at(-1);
+    if (
+      row.kind === "work" &&
+      row.groupedEntries.length === 1 &&
+      isThreadInboxNotice(row.groupedEntries[0]?.projectedItem?.item) &&
+      previous?.kind === "work" &&
+      isThreadInboxNotice(previous.groupedEntries[0]?.projectedItem?.item)
+    ) {
+      previous.groupedEntries.push(row.groupedEntries[0]!);
+    } else {
+      groupedRows.push(row);
+    }
+  }
   const result = attachTrailingToolGroupsToAssistant(
-    attachCreatedThreadSummaries(nextRows, timelineEntries, collapsedFoldMemberIds),
+    attachCreatedThreadSummaries(groupedRows, timelineEntries, collapsedFoldMemberIds),
   );
   return result.map((row, index) => {
     if (timelineRowIsWorkLog(row) && timelineRowIsWorkLog(result[index + 1])) {

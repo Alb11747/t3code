@@ -1,5 +1,6 @@
 import {
   type OrchestrationV2Notification,
+  type OrchestrationV2ReportBatchReceipt,
   type OrchestrationV2ConversationMessage,
   MessageId,
   ProviderDriverKind,
@@ -47,12 +48,19 @@ export interface AgentMessageOffer {
   readonly creationSource: OrchestrationV2ConversationMessage["creationSource"];
   readonly senderThreadId?: OrchestrationV2ConversationMessage["senderThreadId"];
   readonly linkedSender?: OrchestrationV2ConversationMessage["linkedSender"];
+  readonly createdAt?: OrchestrationV2ConversationMessage["createdAt"];
+  readonly report?: {
+    readonly createdAt: OrchestrationV2ConversationMessage["createdAt"];
+    readonly notification: OrchestrationV2Notification;
+  };
+  readonly reportBatch?: OrchestrationV2ReportBatchReceipt | undefined;
   readonly batchable?: true;
 }
 
 export interface AgentMessageOfferRef {
   readonly id: string;
   readonly queuedRunId: RunId;
+  readonly reportBatch?: OrchestrationV2ReportBatchReceipt | undefined;
 }
 
 export type ClaimAgentMessages = (input: {

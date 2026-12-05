@@ -4857,8 +4857,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           >,
         ) {
           const inputItems: Array<CodexSchema.V2TurnStartParams__UserInput> = [];
+          const { text: prompt, literalTextFrom, literalTextBefore = 0 } = turnInput.message;
           const text = yield* providerMessageTextWithAttachmentPaths({
-            text: codexSkillMentionText(turnInput.message.text),
+            text:
+              prompt.slice(0, literalTextBefore) +
+              codexSkillMentionText(prompt.slice(literalTextBefore, literalTextFrom)) +
+              (literalTextFrom === undefined ? "" : prompt.slice(literalTextFrom)),
             attachments: turnInput.message.attachments,
             resolveExtractedTextPath: (path) =>
               DocumentText.resolveExtractedTextPath(path).pipe(
@@ -9402,15 +9406,28 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                         hasT3Mcp: (yield* readMcpSession(turnInput.threadId)) !== undefined,
                       });
                 const preparedInput =
-                  prepared === undefined || prepared.blocks.length === 0
+                  prepared === undefined ||
+                  (prepared.blocks.length === 0 && prepared.leadText === undefined)
                     ? turnStartParams.input
                     : [
+                        ...prepared.blocks
+                          .slice(0, prepared.blocksBeforeLead ?? 0)
+                          .map((text) => ({ type: "text" as const, text })),
                         ...turnStartParams.input.map((item, index) =>
                           index === 0 && item.type === "text"
-                            ? { ...item, text: prepared.leadPrefix + item.text }
+                            ? {
+                                ...item,
+                                text:
+                                  prepared.leadText === undefined
+                                    ? prepared.leadPrefix + item.text
+                                    : prepared.leadText +
+                                      item.text.slice(turnInput.message.text.length),
+                              }
                             : item,
                         ),
-                        ...prepared.blocks.map((text) => ({ type: "text" as const, text })),
+                        ...prepared.blocks
+                          .slice(prepared.blocksBeforeLead ?? 0)
+                          .map((text) => ({ type: "text" as const, text })),
                       ];
                 if (acceptance !== undefined) {
                   if (notices !== undefined)

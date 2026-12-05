@@ -22838,7 +22838,6 @@
     },
     " concluídas"
   ],
-  "ef739f0494c3851b": ["Abrir conversa ", ["title"]],
   "87ce13ed5cc0dd5b": "Este limite se aplica somente a esta conta.",
   "8ca3a2179659481b": [
     {
@@ -22895,5 +22894,39 @@
   "0803e51e181c0cea": "Não foi possível verificar um roteador que use apenas um cache ainda válido.",
   "4d285a4b718844e4": "Não se sabia quando o cache do prompt expiraria.",
   "b57daf028ac5c6f7": "O cache do prompt já havia expirado.",
-  "6d9ca146c84063bf": "O cache do prompt estava prestes a expirar."
+  "6d9ca146c84063bf": "O cache do prompt estava prestes a expirar.",
+  "f325e9c1a779421f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " mensagem na caixa de entrada"],
+        "other": [["count"], " mensagens na caixa de entrada"]
+      }
+    ]
+  ],
+  "acac25e850bc2064": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " conversa enviou um relatório"],
+        "other": [["count"], " conversas enviaram relatórios"]
+      }
+    ]
+  ],
+  "bcacec71512b2cf6": [["count"], " turnos concluídos"],
+  "629388ee9db5b3d9": "Para sua informação",
+  "a4ca8b45c2ea3abe": "Mensagem indisponível.",
+  "adce986904f56c06": "1 turno concluído",
+  "555b6cd70adc9a09": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " mensagem"],
+        "other": [["count"], " mensagens"]
+      }
+    ]
+  ]
 }

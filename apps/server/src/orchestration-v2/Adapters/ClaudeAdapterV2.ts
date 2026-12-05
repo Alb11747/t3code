@@ -3764,6 +3764,7 @@ export function makeClaudeUserMessage(input: {
   readonly priority?: SDKUserMessage["priority"];
   readonly skills?: ReadonlyMap<string, ClaudeSkillTarget>;
   readonly skillMentionsFrom?: number;
+  readonly skillMentionsUntil?: number;
   readonly uuid?: SDKUserMessage["uuid"];
 }): SDKUserMessage {
   // Claude expands a skill only when `/name` starts the last text block.
@@ -3771,7 +3772,12 @@ export function makeClaudeUserMessage(input: {
   const dispatch =
     input.skills === undefined
       ? undefined
-      : planClaudeSkillDispatch(input.text, input.skills, input.skillMentionsFrom);
+      : planClaudeSkillDispatch(
+          input.text,
+          input.skills,
+          input.skillMentionsFrom,
+          input.skillMentionsUntil,
+        );
   // Claude runs `/goal` only when it opens the prompt, so a goal stays one block.
   const isGoalCommand = parseGoalCommand({ text: input.text }) !== null;
   return {
@@ -4030,6 +4036,7 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
   readonly pdfReservation: Effect.Success<ReturnType<typeof reserveClaudePdfBudget>>;
   readonly skills?: ReadonlyMap<string, ClaudeSkillTarget>;
   readonly skillMentionsFrom?: number;
+  readonly skillMentionsUntil?: number;
   /** Fork: items sharing this input, each its own text block after `text`. Attachment-free only. */
   readonly extraTextBlocks?: ReadonlyArray<string>;
 }) {
@@ -4041,6 +4048,9 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
         ...(input.skillMentionsFrom === undefined
           ? {}
           : { skillMentionsFrom: input.skillMentionsFrom }),
+        ...(input.skillMentionsUntil === undefined
+          ? {}
+          : { skillMentionsUntil: input.skillMentionsUntil }),
         ...(input.priority === undefined ? {} : { priority: input.priority }),
         ...(input.uuid === undefined ? {} : { uuid: input.uuid }),
       }),
@@ -4066,7 +4076,12 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
   const dispatch =
     input.skills === undefined
       ? undefined
-      : planClaudeSkillDispatch(textWithAttachmentPaths, input.skills, input.skillMentionsFrom);
+      : planClaudeSkillDispatch(
+          textWithAttachmentPaths,
+          input.skills,
+          input.skillMentionsFrom,
+          input.skillMentionsUntil,
+        );
   const content: Array<ClaudeUserContentBlock> = [];
   // Base64 adds a third to the payload. Leave room below Anthropic's 32 MB
   // request limit for text, instructions, and SDK framing. The SDK does not
@@ -14931,10 +14946,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             runId: batch.context.input.runId,
             providerTurnId: batch.context.providerTurnId,
             step: "receipt",
-            offers: offers.map(({ id, queuedRunId, messageId }) => ({
+            offers: offers.map(({ id, queuedRunId, messageId, reportBatch }) => ({
               id,
               queuedRunId,
               messageId,
+              reportBatch,
             })),
           });
           for (const offer of offers) batch.emitted.add(offer.id);
@@ -16438,7 +16454,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                         attachmentsDir,
                         fileSystem,
                         pdfReservation: reservation,
-                        skills: yield* userInvocableSkills(context.input.runtimePolicy.cwd),
+                        ...(offer.report === undefined && shared === undefined
+                          ? { skills: yield* userInvocableSkills(context.input.runtimePolicy.cwd) }
+                          : {}),
                       }).pipe(
                         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
                         Effect.provideService(Path.Path, path),
@@ -16452,7 +16470,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     }
                     const batch: ClaudeBoundaryBatch = {
                       context,
-                      offers,
+                      offers: prepared.flatMap(({ group }) => group.offers),
                       offersByPromptId: new Map(
                         prepared.map(({ group }) => [group.lead.id, group.offers]),
                       ),
@@ -17377,7 +17395,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             const [skills, queryPolicy] = yield* Effect.all(
               [
-                promptUuid === null
+                promptUuid === null || turnInput.message.literalTextFrom === 0
                   ? Effect.undefined
                   : userInvocableSkills(turnInput.runtimePolicy.cwd),
                 queryPolicyForTurn(turnInput),
@@ -17388,9 +17406,14 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               pdfBudgets.get(nativeThreadId)!,
               persistAttachmentBudget(nativeThreadId),
             );
-            const promptText = applyClaudePromptEffortPrefix(
-              turnInput.message.text,
-              compileClaudeModelSelection(turnInput.modelSelection, modelCatalog).promptEffort,
+            const promptEffort = compileClaudeModelSelection(
+              turnInput.modelSelection,
+              modelCatalog,
+            ).promptEffort;
+            const promptText = applyClaudePromptEffortPrefix(turnInput.message.text, promptEffort);
+            const literalPrefix = Math.max(
+              turnInput.inlineContextLength ?? 0,
+              turnInput.message.literalTextBefore ?? 0,
             );
             const appContext = turnInput.appContext ?? [];
             const delivered = deliveredAppContext.get(nativeThreadId);
@@ -17420,14 +17443,20 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     : yield* makeClaudeUserMessageWithAttachments({
                         text: promptText,
                         // Mentions in inline handoff history are history, not this turn's skill.
-                        ...(turnInput.inlineContextLength === undefined
+                        ...(literalPrefix === 0
                           ? {}
                           : {
                               skillMentionsFrom:
                                 promptText.length -
-                                turnInput.message.text
-                                  .slice(turnInput.inlineContextLength)
-                                  .trimEnd().length,
+                                turnInput.message.text.slice(literalPrefix).trimEnd().length,
+                            }),
+                        ...(turnInput.message.literalTextFrom === undefined
+                          ? {}
+                          : {
+                              skillMentionsUntil: applyClaudePromptEffortPrefix(
+                                turnInput.message.text.slice(0, turnInput.message.literalTextFrom),
+                                promptEffort,
+                              ).length,
                             }),
                         attachments: turnInput.message.attachments,
                         attachmentsDir,
@@ -17668,18 +17697,41 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       traceStartStep(turnInput, "advanceWakeReports"),
                     );
                     let message = userMessage;
-                    if (prepared !== undefined && prepared.blocks.length > 0) {
+                    if (
+                      prepared !== undefined &&
+                      (prepared.blocks.length > 0 || prepared.leadText !== undefined)
+                    ) {
                       // Fork: each queued item that joins this turn is its own text block.
                       const original = userMessage.message.content;
+                      const leadText =
+                        prepared.leadText === undefined
+                          ? undefined
+                          : applyClaudePromptEffortPrefix(prepared.leadText, promptEffort);
+                      const queuedBlocks = prepared.blocks.map((text) => ({
+                        type: "text" as const,
+                        text,
+                      }));
                       const content = [
+                        ...queuedBlocks.slice(0, prepared.blocksBeforeLead ?? 0),
                         ...(typeof original === "string"
-                          ? [{ type: "text" as const, text: prepared.leadPrefix + original }]
+                          ? [
+                              {
+                                type: "text" as const,
+                                text: leadText ?? prepared.leadPrefix + original,
+                              },
+                            ]
                           : original.map((block, index) =>
                               index === original.length - 1 && block.type === "text"
-                                ? { ...block, text: prepared.leadPrefix + block.text }
+                                ? {
+                                    ...block,
+                                    text:
+                                      leadText === undefined
+                                        ? prepared.leadPrefix + block.text
+                                        : leadText + block.text.slice(promptText.length),
+                                  }
                                 : block,
                             )),
-                        ...prepared.blocks.map((text) => ({ type: "text" as const, text })),
+                        ...queuedBlocks.slice(prepared.blocksBeforeLead ?? 0),
                       ];
                       const bytes =
                         Buffer.byteLength(encodeClaudeJson(content)) -

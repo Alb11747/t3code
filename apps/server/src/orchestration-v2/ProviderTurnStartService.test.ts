@@ -4280,6 +4280,64 @@ effectIt.effect("starts one provider turn with the queued reports in delivery or
   }),
 );
 
+effectIt.effect(
+  "rebuilds a combined report with its passive FYI when starting a recorded batch",
+  () =>
+    Effect.gen(function* () {
+      const harness = makeLocalCommandHarness({ text: "Read pending messages.", nativeTurn: true });
+      const projection = harness.projection();
+      const run = projection.runs[0]!;
+      const lead = {
+        ...projection.messages[0]!,
+        createdBy: "agent" as const,
+        creationSource: "mcp" as const,
+        senderThreadId: ThreadId.make("sender:lead"),
+      };
+      const reporter = ThreadId.make("sender:reporter");
+      const fyi = {
+        ...lead,
+        id: MessageId.make("message:fyi"),
+        senderThreadId: reporter,
+        text: "Build finished.",
+        createdBy: "agent" as const,
+        creationSource: "mcp" as const,
+      };
+      const report = {
+        ...lead,
+        id: MessageId.make("message:report"),
+        notification: {
+          source: { kind: "reporting_thread" as const, childThreadId: reporter },
+          summary: "Reporter finished",
+          outcome: "completed" as const,
+        },
+        text: "[T3 Code: Reporter finished.]\n\nIts final message:\nLatest answer.",
+      };
+      harness.setProjection({
+        ...projection,
+        runs: [
+          { ...run, queuedReportMessageIds: [fyi.id, report.id] },
+          {
+            ...run,
+            id: RunId.make("run:fyi"),
+            userMessageId: fyi.id,
+            status: "cancelled",
+            inboxOnly: true,
+          },
+        ],
+        messages: [lead, fyi, report],
+      });
+
+      yield* harness.start;
+
+      const prompt = harness.startRootRun.mock.calls[0]?.[0].message.text;
+      expect(prompt).toContain("finished 1 turn and sent 1 FYI");
+      expect(prompt).toContain("FYI: Build finished.");
+      expect(prompt).toContain("Latest answer.");
+      expect(prompt?.endsWith("Read pending messages.")).toBe(true);
+      expect(prompt?.match(/Build finished\./gu)).toHaveLength(1);
+    }),
+);
+
 effectIt.effect("rejects citation expansion before opening a provider session", () =>
   Effect.gen(function* () {
     const marker = serializeAssistantCitation({
