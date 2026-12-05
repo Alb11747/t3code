@@ -81,6 +81,7 @@ the user. Include a recommendation when you ask.
 | Path                                   | Purpose                                                      |
 | -------------------------------------- | ------------------------------------------------------------ |
 | `fork/CHANGES.md`                      | One line per feature: what, why, upstream issues and PRs.    |
+| [fork/MESSAGING.md](MESSAGING.md)      | Spec for inter-thread messaging, batching, and turn notices. |
 | `fork/scripts/sync-upstream.sh`        | Merges upstream; first reverts patches whose PR merged.      |
 | `fork/scripts/check-sync-request.sh`   | Blocks a fork push while a sync request is open.             |
 | `fork/scripts/t3-resolver/`            | Claims, prepares, publishes, or reports failed T3 requests.  |
