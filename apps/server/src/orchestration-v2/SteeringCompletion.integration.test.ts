@@ -6614,12 +6614,15 @@ it.effect.each([
             assert.isFalse(after.runs.find((run) => run.id === sent.run.id)?.queueHeld === true);
             assert.equal(after.runs.find((run) => run.id === sent.run.id)?.status, "queued");
           } else if (after === "cancel") {
-            yield* orchestrator.dispatch({
-              type: "queued-run.cancel",
-              commandId: CommandId.make("cancel-offered"),
-              threadId,
-              runId: sent.run.id,
-            });
+            const refused = yield* orchestrator
+              .dispatch({
+                type: "queued-run.cancel",
+                commandId: CommandId.make("cancel-offered"),
+                threadId,
+                runId: sent.run.id,
+              })
+              .pipe(Effect.flip);
+            assert.equal(refused._tag, "OrchestratorCommandRejectedError");
           } else if (after === "send again") {
             // The adapter settles an offer from Claude's report; nobody can send it twice.
             const refused = yield* orchestrator
@@ -6634,8 +6637,7 @@ it.effect.each([
           }
           if (!offered) return;
 
-          // Claude started the offer before stopping, so its late receipt joins the stopped turn,
-          // unless the user already cancelled it.
+          // Claude started the offer before stopping, so its late receipt joins the stopped turn.
           yield* receiveAtToolBoundary(threadId, first.runId, offers);
           const settled = yield* orchestrator.getThreadProjection(threadId);
           const message = settled.messages.find(
@@ -6646,15 +6648,6 @@ it.effect.each([
               candidate.type === "user_message" &&
               candidate.messageId === MessageId.make("message:update"),
           );
-          if (after === "cancel") {
-            assert.notInclude(
-              ["queued"],
-              settled.runs.find((run) => run.id === sent.run.id)?.status,
-            );
-            assert.equal(message?.runId, sent.run.id);
-            assert.notEqual(item?.providerTurnId, turn.id);
-            return;
-          }
           assert.equal(settled.runs.find((run) => run.id === sent.run.id)?.status, "cancelled");
           assert.equal(message?.runId, first.runId);
           assert.equal(message?.createdBy, "agent");
@@ -8400,7 +8393,20 @@ it.effect.each([
               ],
             });
           }
+          const ended = yield* orchestrator.streamDomainEvents.pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "run.updated" &&
+                event.payload.id === started[0]!.runId &&
+                event.payload.status === "interrupted",
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped,
+          );
           const sent = yield* sendUpdate(threadId, "agent", mode);
+          yield* Fiber.join(ended);
+          yield* orchestrator.resumeQueuedRuns;
           yield* worker.drain();
 
           const projection = yield* orchestrator.getThreadProjection(threadId);
