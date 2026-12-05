@@ -104,12 +104,87 @@ export function exhaustedUsageWindow(
   }
 }
 
+/** @public */
+export function hasFreshCodexRateLimit(limits: ServerProviderUsageLimits, now: number): boolean {
+  const checkedAt = Date.parse(limits.checkedAt);
+  if (!limits.rateLimitReached || !Number.isFinite(checkedAt) || now - checkedAt > 2 * MINUTE)
+    return false;
+
+  const windows = limits.windows.filter(
+    (window) => window.kind === "session" || window.kind === "weekly",
+  );
+  // The backend flag does not identify a window. Prefer full windows that were still
+  // active when it was reported, and otherwise let the observation's freshness bound it.
+  const full = windows.filter(
+    (window) =>
+      window.usedPercent >= 100 && !(window.resetsAt && Date.parse(window.resetsAt) <= checkedAt),
+  );
+  return (
+    full.length === 0 ||
+    full.some((window) => !window.resetsAt || !(Date.parse(window.resetsAt) <= now))
+  );
+}
+
+function newThreadUsageBlock(
+  provider: ServerProvider | undefined,
+  model: string,
+  now: number,
+  settings: ServerSettings | undefined,
+  sources: UsageLimitSourceSnapshots,
+): { resetsAt: string | null } | undefined {
+  if (provider?.driver !== "codex") {
+    const window = exhaustedUsageWindow(provider, now, model);
+    return window && { resetsAt: window.resetsAt ?? null };
+  }
+  const block = (limits: ServerProviderUsageLimits | undefined, mode: CodexExhaustionMode) => {
+    if (!limits || limits.unavailable || limits.needsUsageAccess) return undefined;
+    const windows = limits.windows.filter(
+      (window) => window.kind === "session" || window.kind === "weekly",
+    );
+    const window = exhaustedUsageWindow(
+      { ...provider, usageLimits: { ...limits, windows } },
+      now,
+      model,
+    );
+    if (hasFreshCodexRateLimit({ ...limits, windows }, now) || (mode === "full" && window)) {
+      return { resetsAt: window?.resetsAt ?? null };
+    }
+    return undefined;
+  };
+
+  const hubs = instanceHubs(provider, sources).filter((hub) => hub.kind === "cliproxy");
+  if (hubs.length === 0) {
+    return block(
+      provider.usageLimits,
+      settings?.codexExhaustionMode ?? DEFAULT_CODEX_EXHAUSTION_MODE,
+    );
+  }
+  if (hubs.some((hub) => unreadableHub(hub) || hub.unreadProviders?.includes("codex")))
+    return undefined;
+  const routes = hubRoutes(hubs, provider.driver, model);
+  const blocks = hubs.flatMap((hub) =>
+    hub.accounts
+      .filter((account) => account.driver === "codex" && routes(account))
+      .map((account) =>
+        block(
+          account.usageLimits,
+          (account.routerAlias && hub.codexCreditPolicy?.effective_modes?.[account.routerAlias]) ||
+            LEGACY_CODEX_ROUTER_EXHAUSTION_MODE,
+        ),
+      ),
+  );
+  if (blocks.length === 0 || blocks.some((entry) => !entry)) return undefined;
+  const resets = blocks.flatMap((entry) => (entry?.resetsAt ? [entry.resetsAt] : []));
+  return { resetsAt: resets.sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null };
+}
+
 export function resolveNewThreadModelSelection(input: {
   readonly defaultSelection: ModelSelection | null;
   readonly explicitSelection?: ModelSelection | null;
   readonly fallbackSelection: ModelSelection | null;
   readonly providers: readonly ServerProvider[];
   readonly now: number;
+  readonly usageLimitSources?: UsageLimitSourceSnapshots | undefined;
   readonly settings?: ServerSettings;
   readonly projectId?: ProjectId | null;
 }) {
@@ -117,7 +192,9 @@ export function resolveNewThreadModelSelection(input: {
   const unchanged = { selection, fallback: null };
   if (input.explicitSelection || !selection || !input.fallbackSelection) return unchanged;
   const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
-  const window = exhaustedUsageWindow(provider, input.now, selection.model);
+  const block = (candidate: ServerProvider | undefined, model: string) =>
+    newThreadUsageBlock(candidate, model, input.now, input.settings, input.usageLimitSources ?? []);
+  const window = block(provider, selection.model);
   const fallback = input.providers.find(
     (entry) => entry.instanceId === input.fallbackSelection?.instanceId,
   );
@@ -128,7 +205,7 @@ export function resolveNewThreadModelSelection(input: {
     !fallback.installed ||
     fallback.auth.status === "unauthenticated" ||
     !isProviderAvailable(fallback) ||
-    exhaustedUsageWindow(fallback, input.now, input.fallbackSelection.model) ||
+    block(fallback, input.fallbackSelection.model) ||
     (input.settings &&
       !resolveProjectProviderInstanceEnabled(
         input.settings,

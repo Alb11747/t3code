@@ -9,7 +9,11 @@ import {
   type ServerProviderUsageWindow,
   type ThreadAccountChoice,
 } from "@t3tools/contracts";
-import { exhaustedUsageWindow, hubRoutes } from "@t3tools/shared/usageLimits";
+import {
+  exhaustedUsageWindow,
+  hasFreshCodexRateLimit,
+  hubRoutes,
+} from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -171,19 +175,9 @@ function verdict(
   const scopedLimits = { ...limits, windows };
   const block = exhaustedUsageWindow({ ...provider, usageLimits: scopedLimits }, now, model);
   if (provider.driver === "codex" && planOnly) {
-    const weeklyReset = windows.some(
-      (window) =>
-        window.kind === "weekly" &&
-        window.usedPercent >= 100 &&
-        window.resetsAt !== undefined &&
-        Date.parse(window.resetsAt) <= now,
-    );
     const draining = codexDraining(scopedLimits);
     const flagged =
-      codexMode === "drain" &&
-      limits.rateLimitReached === true &&
-      block !== undefined &&
-      !weeklyReset;
+      Date.parse(limits.checkedAt) >= after && hasFreshCodexRateLimit(scopedLimits, now);
     const fullWindows =
       codexMode === "full"
         ? windows.filter((window) => window.kind === "session" || window.kind === "weekly")

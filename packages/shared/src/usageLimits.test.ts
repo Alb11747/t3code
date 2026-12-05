@@ -33,7 +33,8 @@ import {
 } from "./usageLimits.ts";
 import { collectLimitNotices, formatCodexExpectedReset } from "./usageLimitsCopy.ts";
 
-const now = Date.parse("2026-09-03T12:00:00.000Z");
+const checkedNow = "2026-09-03T12:00:00.000Z";
+const now = Date.parse(checkedNow);
 
 it("shows funding settings only for a Codex thread with a funding policy", () => {
   expect(canConfigureCodexFunding(ProviderDriverKind.make("codex"), "inherit")).toBe(true);
@@ -150,6 +151,87 @@ describe("new thread model fallback", () => {
       expected,
     );
   });
+  const settings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    providerInstances: {
+      [fallback.instanceId]: { driver: available.driver, enabled: true, config: {} },
+    },
+  };
+  it("switches at 100% in full mode when the fallback is enabled", () => {
+    expect(resolveNewThreadModelSelection({ ...defaults, settings }).selection).toEqual(fallback);
+  });
+
+  it("keeps the default Codex model at 100% in drain mode", () => {
+    expect(
+      resolveNewThreadModelSelection({
+        ...defaults,
+        settings: { ...settings, codexExhaustionMode: "drain" },
+      }).selection,
+    ).toEqual(selection);
+  });
+
+  it.each(["full", "drain"] as const)("switches on a fresh Codex flag in %s mode", (mode) => {
+    expect(
+      resolveNewThreadModelSelection({
+        ...defaults,
+        providers: [
+          provider({
+            usageLimits: {
+              checkedAt: checkedNow,
+              windows: [{ ...window, usedPercent: 99 }],
+              rateLimitReached: true,
+            },
+          }),
+          available,
+        ],
+        settings: { ...settings, codexExhaustionMode: mode },
+      }).selection,
+    ).toEqual(fallback);
+  });
+
+  it.each([
+    [undefined, selection],
+    ["drain", selection],
+    ["full", fallback],
+  ] as const)(
+    "uses the hub's effective mode (%s) instead of the native setting",
+    (mode, expected) => {
+      const endpoint = "https://example.test";
+      expect(
+        resolveNewThreadModelSelection({
+          ...defaults,
+          providers: [{ ...limited, auth: { ...limited.auth, endpoint } }, available],
+          usageLimitSources: [
+            {
+              id: UsageLimitSourceId.make("hub"),
+              kind: "cliproxy",
+              label: "Hub",
+              origin: endpoint,
+              checkedAt: checkedNow,
+              accounts: [
+                {
+                  id: "account",
+                  routerAlias: "alias",
+                  driver: limited.driver,
+                  usageLimits: {
+                    checkedAt: checkedNow,
+                    windows: [{ ...window, usedPercent: 100 }],
+                  },
+                },
+              ],
+              codexCreditPolicy: {
+                enabled: true,
+                revision: "test",
+                expected_resets: [],
+                ...(mode ? { effective_modes: { alias: mode } } : {}),
+              },
+            },
+          ],
+        }).selection,
+      ).toEqual(expected);
+    },
+  );
+
   it.each([
     { enabled: false },
     { installed: false },

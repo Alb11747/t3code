@@ -85,14 +85,32 @@ describe("thread usage checks", () => {
       balance: 20,
       flag: true,
       expire: true,
+      reset: "2026-11-30T03:00:30.000Z",
       limited: true,
     },
     {
-      name: "ignores a rate-limit flag without a full window",
+      name: "honors a rate-limit flag at 99% in drain mode",
       balance: 20,
       flag: true,
       percent: 99,
-      limited: false,
+      limited: true,
+    },
+    {
+      name: "honors a rate-limit flag at 99% in full mode",
+      useDefault: true,
+      initialPercent: 99,
+      balance: 20,
+      flag: true,
+      percent: 99,
+      limited: true,
+    },
+    {
+      name: "honors a five-hour flag alongside an expired full weekly reading",
+      session: true,
+      expiredWeekly: true,
+      balance: 20,
+      flag: true,
+      limited: true,
     },
     { name: "does not compare across plans", balance: 19, plan: "pro", limited: false },
     { name: "does not compare across accounts", balance: 19, switched: true, limited: false },
@@ -108,6 +126,7 @@ describe("thread usage checks", () => {
     ({
       balance,
       expire,
+      expiredWeekly,
       flag,
       gap = 1_000,
       initialPercent = 100,
@@ -135,7 +154,9 @@ describe("thread usage checks", () => {
                   kind: "session",
                   windowDurationMins: 300,
                 },
-                window("secondary", 50, "2026-12-07T05:00:00.000Z"),
+                expiredWeekly
+                  ? window("secondary", 100, CHECKED)
+                  : window("secondary", 50, "2026-12-07T05:00:00.000Z"),
               ]
             : [window("secondary", usedPercent, resetsAt)];
         const initial = {
@@ -202,7 +223,7 @@ describe("thread usage checks", () => {
             });
           }
           if (expire) {
-            yield* TestClock.setTime(Date.parse(RESET));
+            yield* TestClock.setTime(Date.parse(reset));
             expect(yield* usage.check({ modelSelection, planUsageOnly: true })).toEqual({
               status: "available",
             });
@@ -395,6 +416,7 @@ it.effect("uses scoped router quota for an expected reset and its early release"
     let exhausted = true;
     let previewCalls = 0;
     let expectationActive = false;
+    let flag = false;
     let effectiveMode: "full" | "drain" | undefined;
     const policy = {
       enabled: true,
@@ -433,6 +455,18 @@ it.effect("uses scoped router quota for an expected reset and its early release"
             current: Effect.sync(() => [
               {
                 ...hub,
+                accounts: hub.accounts.map((entry) =>
+                  flag
+                    ? {
+                        ...entry,
+                        usageLimits: {
+                          ...entry.usageLimits,
+                          rateLimitReached: true as const,
+                          windows: [window("secondary", 99)],
+                        },
+                      }
+                    : entry,
+                ),
                 codexCreditPolicy: {
                   ...policy,
                   mode: "full",
@@ -482,6 +516,9 @@ it.effect("uses scoped router quota for an expected reset and its early release"
       expect(yield* usage.check({ modelSelection })).toEqual({ status: "limited", resetAt: RESET });
       effectiveMode = "drain";
       expect(yield* usage.check({ modelSelection })).toEqual({ status: "available" });
+      flag = true;
+      expect(yield* usage.check({ modelSelection })).toEqual({ status: "limited", resetAt: RESET });
+      flag = false;
       expect(previewCalls).toBe(0);
       expectationActive = true;
       expect(yield* usage.check({ modelSelection })).toEqual({
