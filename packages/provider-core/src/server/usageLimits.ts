@@ -78,7 +78,18 @@ export function applyUsageLimitsUpdate(input: {
       changed = true;
     }
   }
-  if (!changed && previous !== undefined) {
+  const previousWeekly = previous?.windows.find((window) => window.kind === "weekly");
+  const weekly = previousWeekly === undefined ? undefined : merged.get(previousWeekly.id);
+  const retainRateLimit =
+    previous?.rateLimitReached === true &&
+    weekly?.kind === "weekly" &&
+    weekly.usedPercent >= 100 &&
+    weekly.resetsAt === previousWeekly?.resetsAt;
+  if (
+    !changed &&
+    previous !== undefined &&
+    (previous.rateLimitReached !== true || retainRateLimit)
+  ) {
     return previous;
   }
   const unavailable =
@@ -88,7 +99,7 @@ export function applyUsageLimitsUpdate(input: {
     ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
     ...(previous?.usageCredits !== undefined ? { usageCredits: previous.usageCredits } : {}),
     ...(previous?.planType !== undefined ? { planType: previous.planType } : {}),
-    ...(previous?.rateLimitReached === true ? { rateLimitReached: true } : {}),
+    ...(retainRateLimit ? { rateLimitReached: true } : {}),
     ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
     ...(unavailable !== undefined ? { unavailable } : {}),
   };

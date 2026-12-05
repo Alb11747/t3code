@@ -275,17 +275,20 @@ it.effect("uses scoped router quota for an expected reset and its early release"
     } as unknown as ServerProvider;
     const account = "account-0000000000000001";
     let exhausted = true;
+    let previewCalls = 0;
+    let expectationActive = false;
+    const policy = {
+      enabled: true,
+      revision: "fixture",
+      expected_resets: [{ window: "7d" as const, expected_at: RESET, source: "fixture" }],
+    };
     const hub = {
       id: "hub",
       label: "Fixture",
       kind: "cliproxy",
       origin: endpoint,
       checkedAt: CHECKED,
-      codexCreditPolicy: {
-        enabled: true,
-        revision: "fixture",
-        expected_resets: [{ window: "7d", expected_at: RESET, source: "fixture" }],
-      },
+      codexCreditPolicy: policy,
       accounts: [
         {
           id: "C",
@@ -307,31 +310,39 @@ it.effect("uses scoped router quota for an expected reset and its early release"
             streamChanges: Stream.never,
           }),
           Layer.mock(UsageLimitSources.UsageLimitSources)({
-            current: Effect.succeed([hub]),
+            current: Effect.sync(() => [
+              {
+                ...hub,
+                codexCreditPolicy: expectationActive ? policy : { ...policy, expected_resets: [] },
+              },
+            ]),
             refresh: Effect.void,
             streamChanges: Stream.never,
             hub: () => Effect.succeed({ url: endpoint, managementKey: "fixture" }),
             routerAlias: () => Effect.succeed((value) => value),
             nextPick: () =>
-              Effect.sync(() => ({
-                account,
-                owner: null,
-                current: null,
-                kind: null,
-                basis: null,
-                resetsAt: RESET,
-                switchBelowContextTokens: null,
-                codexQuota: {
+              Effect.sync(() => {
+                previewCalls += 1;
+                return {
                   account,
-                  protected: true,
-                  state: exhausted ? "limited" : "available",
-                  reset_at: RESET,
-                  expected_at: RESET,
-                  expires_at: "2026-12-04T12:00:00Z",
-                  hold_for_expectation: exhausted,
-                  revision: exhausted ? "exhausted" : "refilled",
-                },
-              })),
+                  owner: null,
+                  current: null,
+                  kind: null,
+                  basis: null,
+                  resetsAt: RESET,
+                  switchBelowContextTokens: null,
+                  codexQuota: {
+                    account,
+                    protected: true,
+                    state: exhausted ? "limited" : "available",
+                    reset_at: RESET,
+                    expected_at: RESET,
+                    expires_at: "2026-12-04T12:00:00Z",
+                    hold_for_expectation: exhausted,
+                    revision: exhausted ? "exhausted" : "refilled",
+                  },
+                };
+              }),
           }),
         ),
       ),
@@ -339,6 +350,9 @@ it.effect("uses scoped router quota for an expected reset and its early release"
     yield* Effect.gen(function* () {
       const usage = yield* ThreadUsage.ThreadUsageCheck;
       const modelSelection = { instanceId, model: "gpt-5" };
+      expect(yield* usage.check({ modelSelection })).toEqual({ status: "available" });
+      expect(previewCalls).toBe(0);
+      expectationActive = true;
       expect(yield* usage.check({ modelSelection })).toEqual({
         status: "limited",
         resetAt: RESET,
