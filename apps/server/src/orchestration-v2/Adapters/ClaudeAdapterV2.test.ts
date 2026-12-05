@@ -4260,6 +4260,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     readonly offerFailure?: Effect.Effect<void, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>;
     readonly withdrawAgentMessages?: ProviderContinuationRequests.AcknowledgeAgentMessages;
     readonly acknowledgeAgentMessages?: ProviderContinuationRequests.AcknowledgeAgentMessages;
+    readonly abandonAgentMessages?: ProviderContinuationRequests.AcknowledgeAgentMessages;
     readonly onHandoff?: (
       handoff: NonNullable<Parameters<ClaudeAdapterV2.ClaudeAgentSdkQuerySession["offer"]>[2]>,
     ) => void;
@@ -4365,6 +4366,9 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ...(options?.acknowledgeAgentMessages === undefined
             ? {}
             : { acknowledgeAgentMessages: options.acknowledgeAgentMessages }),
+          ...(options?.abandonAgentMessages === undefined
+            ? {}
+            : { abandonAgentMessages: options.abandonAgentMessages }),
           offer: (request) =>
             Effect.sync(() => {
               continuationRequests.push(request);
@@ -5176,6 +5180,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           [];
         const lateReceipts: Parameters<ProviderContinuationRequests.AcknowledgeAgentMessages>[0][] =
           [];
+        const held: Parameters<ProviderContinuationRequests.AcknowledgeAgentMessages>[0][] = [];
         const harness = yield* makeWakeHarnessWithOptions({
           claimAgentMessages: (claim) =>
             Effect.sync(() => {
@@ -5189,6 +5194,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           acknowledgeAgentMessages: (receipt) =>
             Effect.sync(() => {
               lateReceipts.push(receipt);
+            }),
+          abandonAgentMessages: (result) =>
+            Effect.sync(() => {
+              held.push(result);
             }),
           onHandoff: (handoff) => {
             handoffs.push(handoff);
@@ -5352,11 +5361,15 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           withdrawals.flatMap((withdrawal) => withdrawal.offers.map((offer) => offer.id)),
           [offers[1]!.id, offers[2]!.id, offers[39]!.id],
         );
-        // Once the next prompt starts, input it never reported counts as delivered, never resent.
+        // Once the next prompt starts, hold any earlier input with an unknown delivery outcome.
         yield* lifecycle(harness.promptUuid(41), "started");
         assert.deepEqual(
           lateReceipts.flatMap((receipt) => receipt.offers.map((offer) => offer.id)),
-          offers.slice(3, -1).map((offer) => offer.id),
+          offers.slice(3, -2).map((offer) => offer.id),
+        );
+        assert.deepEqual(
+          held.flatMap((result) => result.offers.map((offer) => offer.id)),
+          [offers[38]!.id],
         );
         assert.lengthOf(deliveryEvents(), 2);
       }).pipe(

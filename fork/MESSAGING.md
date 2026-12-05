@@ -40,7 +40,7 @@ Each combined entry renders agent-readable text in this order, bounded by the bu
 3. **Newest entries in full:** Included verbatim up to the budget so the latest state needs no extra read.
 4. **Read pointer:** Instructions to read the full turns with `t3_thread_read` when earlier content was trimmed.
 
-FYIs are always included in full and never trimmed; turns shrink around them because explicit agent-authored updates carry intent that truncation would lose. If even the FYIs exceed the per-delivery hard maximum, the batch splits oldest first, filling each delivery up to that maximum rather than dropping content: mid-turn chunks enter at successive steer boundaries, a triggering Now or Queue message rides in the last chunk after all earlier passive items (its waiting work justifies the extra turns), and overflow with no triggering message stays passive until the next delivery.
+FYIs are always included in full and never trimmed; turns shrink around them because explicit agent-authored updates carry intent that truncation would lose. T3 refuses an individual FYI if its text and delivery framing exceed the input limit. If even the FYIs exceed the per-delivery hard maximum, the batch splits oldest first, filling each delivery up to that maximum rather than dropping content: mid-turn chunks enter at successive steer boundaries, a triggering Now or Queue message rides in the last chunk after all earlier passive items (its waiting work justifies the extra turns), and overflow with no triggering message stays passive until the next delivery.
 
 ## Turn notices
 

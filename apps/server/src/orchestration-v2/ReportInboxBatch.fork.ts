@@ -500,6 +500,19 @@ export function inboxDeliveryHeader(deliveredAt: DateTime.Utc) {
 // Bound the provider header for sender titles loaded after queue sizing.
 export const INBOX_SENDER_TITLE_CHARS = 120;
 
+export function isInboxFyi(message: {
+  readonly notification?: OrchestrationV2Notification | undefined;
+  readonly creationSource: ReportMessage["creationSource"];
+  readonly delegatedCompletion?: unknown;
+}): boolean {
+  return (
+    message.notification?.source.kind === "agent_fyi" ||
+    (message.notification === undefined &&
+      message.creationSource === "mcp" &&
+      message.delegatedCompletion === undefined)
+  );
+}
+
 function reportTurnPrefix(message: ReportMessage, prompt?: string, deliveredAt?: DateTime.Utc) {
   return reportClock(message, deliveredAt) + (prompt ? "  ← " + prompt + "  \n" : "  ");
 }
@@ -729,12 +742,7 @@ export function coalesceInboxReports<T extends ReportMessage>(
       source?.kind === "reporting_thread" &&
       notice?.outcome === "completed" &&
       notice.summary.endsWith(" finished");
-    const fyi =
-      source?.kind === "agent_fyi" ||
-      (source === undefined &&
-        message.creationSource === "mcp" &&
-        message.delegatedCompletion === undefined &&
-        passiveIds?.has(message.id) === true);
+    const fyi = isInboxFyi(message);
     const threadId = report
       ? source.childThreadId
       : fyi

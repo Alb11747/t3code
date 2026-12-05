@@ -86,7 +86,8 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { idleCompactionUsageFilter } from "./IdleCompaction.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { TurnNotices } from "./turnNotices.fork.ts";
-import { coalesceInboxReports, inboxDeliveryHeader } from "./ReportInboxBatch.fork.ts";
+import { coalesceInboxReports, inboxDeliveryHeader, isInboxFyi } from "./ReportInboxBatch.fork.ts";
+import { fyiInputSize } from "./QueuedRunOrder.ts";
 import { prepareQueuedAgentReportDelivery } from "./QueuedAgentReportDelivery.fork.ts";
 import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -1055,9 +1056,12 @@ export const layer: Layer.Layer<
           });
         },
       );
+      const passiveFyi = run.inboxOnly === true && isInboxFyi(providerMessage);
       if (
         attempt.recovery === undefined &&
-        expandAssistantCitationsForProvider(batchText ?? providerMessage.text).length >
+        (passiveFyi
+          ? fyiInputSize(providerMessage, yield* DateTime.now)
+          : expandAssistantCitationsForProvider(batchText ?? providerMessage.text).length) >
           PROVIDER_SEND_TURN_MAX_INPUT_CHARS
       ) {
         yield* settleRunBeforeStart({
@@ -1075,7 +1079,7 @@ export const layer: Layer.Layer<
             title: "Message is too long",
             failure: makeProviderFailure({
               class: "validation_error",
-              message: `Message exceeds ${PROVIDER_SEND_TURN_MAX_INPUT_CHARS.toLocaleString("en-US")} characters after expanding quotes. Shorten it and try again.`,
+              message: `Message exceeds ${PROVIDER_SEND_TURN_MAX_INPUT_CHARS.toLocaleString("en-US")} characters after ${passiveFyi ? "adding FYI delivery details" : "expanding quotes"}. Shorten it and try again.`,
             }),
           },
         });
