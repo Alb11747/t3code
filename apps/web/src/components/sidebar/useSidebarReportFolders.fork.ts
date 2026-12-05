@@ -76,10 +76,11 @@ export function splitReportFolder(
   // Rows read the effective visit, which falls back to local visits on older servers.
   const seen = (thread: EnvironmentThreadShell) => ({
     ...thread,
-    lastVisitedAt: resolveThreadLastVisitedAt(
-      thread.lastVisitedAt,
-      input.localLastVisitedAtById[keyOf(thread)],
-    ),
+    lastVisitedAt:
+      resolveThreadLastVisitedAt(
+        thread.lastVisitedAt,
+        input.localLastVisitedAtById[keyOf(thread)],
+      ) ?? null,
   });
   const hidden: Array<ReturnType<typeof seen>> = [];
   const visible = new Set(folder.visibleChildren);
