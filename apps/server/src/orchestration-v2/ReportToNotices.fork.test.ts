@@ -50,6 +50,7 @@ import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import {
   REPORT_TO_DELIVERY_FAILURE_ITEM_PREFIX,
   reportToDeliveryFailureEvent,
+  quotaWaitNoticeCommandId,
 } from "./ReportToDeliveryFailure.fork.ts";
 import * as RemoteReport from "../peer/RemoteReportToDelivery.fork.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
@@ -423,7 +424,7 @@ it.live.each(["turn", DEFAULT_THREAD_REPORT_ON] as const)(
           expect(delivered[0]?.text).toContain("Reporting thread [Long-lived worker]");
         }),
       );
-    }).pipe(Effect.provide(Layer.merge(layerTest, NodeCrypto.layerDigest))),
+    }).pipe(Effect.provide(Layer.mergeAll(layerTest, NodeCrypto.layerDigest, layerDatabase))),
 );
 
 it.effect("keeps a lineage-only relationship without reporting live or on recovery", () =>
@@ -922,6 +923,8 @@ it.effect.each(["fyi", "settle", "turn", "never"] as const)(
       const notices = yield* ReportToNotices.ReportToNotices;
       const engine = yield* Orchestrator.OrchestratorV2;
       yield* setup({ threadId: ownerId, on });
+      if (on === "never") yield* send(childId, "interrupted-quota-wait");
+      const [run] = yield* childRuns;
       const now = yield* DateTime.now;
       const until = DateTime.formatIso(DateTime.add(now, { minutes: 10 }));
       const event = {
@@ -933,7 +936,7 @@ it.effect.each(["fyi", "settle", "turn", "never"] as const)(
           type: "system_notice",
           id: TurnItemId.make("item:hold"),
           threadId: childId,
-          runId: null,
+          runId: run?.id ?? null,
           nodeId: null,
           providerThreadId: null,
           providerTurnId: null,
@@ -951,6 +954,16 @@ it.effect.each(["fyi", "settle", "turn", "never"] as const)(
       } satisfies OrchestrationV2DomainEvent;
       const sink = yield* EventSink.EventSinkV2;
       yield* sink.write({ events: [event] });
+      if (on === "never") {
+        yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService.use((service) =>
+          service.reconcile("startup"),
+        ).pipe(Effect.provide(layerRecovery));
+        const child = yield* engine.getThreadProjection(childId);
+        expect(child.turnItems.find((item) => item.id === event.payload.id)).toMatchObject({
+          status: "cancelled",
+          keepWarm: { interruptedByRestart: true },
+        });
+      }
       yield* notices.recover();
       yield* notices.handle({
         ...event,
@@ -958,7 +971,9 @@ it.effect.each(["fyi", "settle", "turn", "never"] as const)(
       });
       const messages = yield* ownerNotices;
       expect(messages).toHaveLength(1);
-      expect(messages[0]?.text).toContain("is stalled");
+      expect(messages[0]?.text).toContain(
+        on === "never" ? "was stalled before a server restart" : "is stalled",
+      );
       expect(messages[0]?.text).toContain("usage reserve");
       const { runs, thread: owner } = yield* engine.getThreadProjection(ownerId);
       expect(runs[0]?.inboxOnly).toBeUndefined();
@@ -989,6 +1004,112 @@ it.effect.each(["fyi", "settle", "turn", "never"] as const)(
       expect(second.messages).toHaveLength(0);
       expect(yield* ownerNotices).toHaveLength(1);
     }).pipe(Effect.provide(layerTest)),
+);
+
+it.live.each(["unsent", "retry-unsent", "uncertain"] as const)(
+  "handles a linked hold whose owner changes while delivery is %s",
+  (delivery) =>
+    Effect.gen(function* () {
+      const env = EnvironmentId.make("old-owner-environment");
+      yield* setup({ threadId: ownerId, environmentId: env, on: "never" });
+      const engine = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const requested = yield* Deferred.make<void>();
+      const loseReply = yield* Deferred.make<void>();
+      const remote = Context.get(
+        yield* Layer.build(
+          RemoteReport.layer.pipe(
+            Layer.provide(Layer.mock(PeerLinks)({ get: () => Effect.succeedSome({} as never) })),
+            Layer.provide(
+              Layer.succeed(ServerEnvironmentIdentity, {
+                getEnvironmentId: Effect.succeed(EnvironmentId.make("reporter-environment")),
+              }),
+            ),
+            Layer.provide(
+              Layer.mock(PeerMcpClient)({
+                call: () =>
+                  Deferred.succeed(requested, undefined).pipe(
+                    Effect.andThen(Deferred.await(loseReply)),
+                    Effect.andThen(
+                      delivery === "retry-unsent"
+                        ? transportFailure.unreachable("The test peer is asleep.")
+                        : transportFailure.replyLost,
+                    ),
+                  ),
+              }),
+            ),
+          ),
+        ),
+        RemoteReport.RemoteReportToDelivery,
+      );
+      const notices = Context.get(
+        yield* Layer.build(
+          Layer.fresh(ReportToNotices.layer).pipe(
+            Layer.provide(Layer.succeed(RemoteReport.RemoteReportToDelivery, remote)),
+          ),
+        ),
+        ReportToNotices.ReportToNotices,
+      );
+      const now = yield* DateTime.now;
+      const until = DateTime.formatIso(DateTime.add(now, { minutes: 10 }));
+      const itemId = TurnItemId.make("item:owner-changed-hold");
+      const event = {
+        id: EventId.make("event:owner-changed-hold"),
+        type: "turn-item.updated",
+        threadId: childId,
+        occurredAt: now,
+        payload: {
+          type: "system_notice",
+          id: itemId,
+          threadId: childId,
+          status: "running",
+          title: "Usage hold",
+          message: "Waiting for the router.",
+          ordinal: 0,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          startedAt: now,
+          completedAt: null,
+          updatedAt: now,
+          keepWarm: { cache: "cold", resetAt: until, releaseAt: until },
+        },
+      } satisfies OrchestrationV2DomainEvent;
+      yield* sink.write({ events: [event] });
+      yield* notices.handle(event);
+      const jobs = yield* outbox.listByCommandId(quotaWaitNoticeCommandId(itemId));
+      expect(jobs).toHaveLength(1);
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          if (delivery !== "unsent") {
+            yield* remote.start();
+            yield* Deferred.await(requested).pipe(Effect.timeout("5 seconds"));
+          }
+          yield* engine.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("rebind-quota-wait"),
+            threadId: childId,
+            reportTo: { threadId: ownerId, on: "never" },
+          });
+          if (delivery === "unsent") yield* remote.start();
+          else yield* Deferred.succeed(loseReply, undefined);
+          yield* outbox.awaitSettled(jobs[0]!.id).pipe(Effect.timeout("5 seconds"));
+        }),
+      );
+      yield* notices.recover();
+      yield* notices.recover();
+      expect(yield* ownerNotices).toHaveLength(delivery === "uncertain" ? 0 : 1);
+      expect(yield* Deferred.isDone(requested)).toBe(delivery !== "unsent");
+      const issues = (yield* projections.getThreadRecords(childId, ["turnItems"])).turnItems.filter(
+        (item) => item.title === "Report delivery issue",
+      );
+      expect(issues).toHaveLength(delivery === "uncertain" ? 1 : 0);
+    }).pipe(Effect.provide(Layer.merge(layerTest, layerDatabase))),
 );
 
 it.effect("rejects the second reciprocal reportTo edge under concurrent updates", () =>

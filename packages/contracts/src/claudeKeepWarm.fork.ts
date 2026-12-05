@@ -10,6 +10,7 @@ export const RouterHoldCache = Schema.Struct({
   refresh: Schema.optionalKey(Schema.Literals(["scheduled", "none"])),
   cacheExpiresAt: Schema.optionalKey(IsoDateTime),
   accountSpent: Schema.optionalKey(Schema.Literal(true)),
+  releaseBlocked: Schema.optionalKey(Schema.Literal(true)),
 });
 
 /** A router usage wait. The kind determines which controls can change it. */
@@ -56,6 +57,8 @@ export const ClaudeKeepWarmHold = Schema.Struct({
   released: Schema.optionalKey(Schema.Boolean),
   /** Explicit expiration of a usage-policy override. Legacy warm releases expire at resetAt. */
   overrideUntil: Schema.optionalKey(IsoDateTime),
+  /** A pending wait was interrupted by server runtime recovery. */
+  interruptedByRestart: Schema.optionalKey(Schema.Literal(true)),
 });
 export type ClaudeKeepWarmHold = typeof ClaudeKeepWarmHold.Type;
 
@@ -70,7 +73,8 @@ export function isWarmClaudeHold(hold: HoldCacheEvidence): boolean {
 export function isStalledClaudeHold(hold: HoldCacheEvidence): boolean {
   return (
     isWarmClaudeHold(hold) &&
-    (hold.refresh === undefined ? hold.accountSpent !== true : hold.refresh === "scheduled")
+    hold.accountSpent !== true &&
+    (hold.refresh === undefined ? hold.releaseBlocked !== true : hold.refresh === "scheduled")
   );
 }
 

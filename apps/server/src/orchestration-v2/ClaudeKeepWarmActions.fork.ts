@@ -72,11 +72,19 @@ export const make = Effect.gen(function* () {
     // Older clients use release as an alias for allowing fallback on a waiting pin.
     if (
       input.action === "release" &&
-      hold?.accountSpent &&
+      (hold?.accountSpent ||
+        hold?.releaseBlocked ||
+        (hold?.kind === "pin" &&
+          hold.waitingForAccount &&
+          !hold.paced &&
+          !hold.protectedReserve &&
+          hold.reason === undefined)) &&
       (hold.kind !== "pin" || hold.usageHoldOverride || !hold.waitingForAccount)
     ) {
       return yield* failWith({
-        message: "The held account is out of quota. Wait or switch to another account with quota.",
+        message: hold.accountSpent
+          ? "The held account is out of quota. Wait or switch to another account with quota."
+          : "The router cannot run this request now. Wait or switch to another account with quota.",
       });
     }
     if (
@@ -164,7 +172,7 @@ export const make = Effect.gen(function* () {
         yield* session.pause(turn, turn.hold).pipe(Effect.mapError(failWith));
         return;
       case "compact": {
-        if (turn.hold.accountSpent || !isStalledClaudeHold(turn.hold)) {
+        if (turn.hold.accountSpent || turn.hold.releaseBlocked || !isStalledClaudeHold(turn.hold)) {
           return yield* failWith({
             message:
               "The router cannot run a compaction on the held account. Switch accounts or pause instead.",

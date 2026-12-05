@@ -7711,7 +7711,16 @@ describe("OrchestratorMcpService thread list", () => {
         listed.threads.map((thread) => [thread.stalled, thread.accountHold]),
         [
           [undefined, { account: "spare@example.com", resetAt: null, releaseAt: stall.releaseAt }],
-          [{ kind: "keep_warm", pinHold: true, cache: "warm", ...stall }, undefined],
+          [
+            {
+              kind: "keep_warm",
+              pinHold: true,
+              cache: "warm",
+              account: "warm@example.com",
+              ...stall,
+            },
+            undefined,
+          ],
         ],
       );
       assert.deepStrictEqual(
@@ -7742,10 +7751,10 @@ describe("OrchestratorMcpService thread list", () => {
   it.effect("filters both kinds of quota hold before paging", () =>
     Effect.gen(function* () {
       const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
-      const input = { allProjects: true, stalled: true, held: true, limit: 1 } as const;
+      const input = { allProjects: true, stalled: true, limit: 1 } as const;
       const stalled = yield* mcp.listThreads(client, {
         allProjects: true,
-        stalled: true,
+        usageWait: "stalled",
         limit: 1,
       });
       assert.deepStrictEqual(

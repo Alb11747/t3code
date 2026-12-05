@@ -559,11 +559,14 @@ export function describeKeepWarmHold(hold: ClaudeKeepWarmHold): string {
     ? `The router checks again at ${hold.releaseAt}.`
     : `The usage window resets at ${hold.resetAt}.`;
   const status = isStalledClaudeHold(hold) ? "Stalled" : "Held";
-  if (hold.accountSpent) {
+  if (hold.accountSpent || hold.releaseBlocked) {
     const expires =
       hold.cacheExpiresAt === undefined ? "is still warm" : `expires at ${hold.cacheExpiresAt}`;
     const cache = isWarmClaudeHold(hold) ? ` The prompt cache ${expires}.` : "";
-    return `${status} because ${account} is out of quota.${cache} ${timing}`;
+    const reason = hold.accountSpent
+      ? `${account} is out of quota`
+      : `the router cannot admit this request on ${account} yet`;
+    return `${status} because ${reason}.${cache} ${timing}`;
   }
   if (hold.protectedReserve) {
     return `${status} on ${account} to protect its usage reserve. ${timing}`;
@@ -585,7 +588,7 @@ export function describeKeepWarmHold(hold: ClaudeKeepWarmHold): string {
 export function routerHoldOutcome(
   threadId: ThreadId,
   hold: ClaudeKeepWarmHold,
-): Required<Extract<OrchestratorMcpRunStartOutcome, { state: "held" | "stalled" }>> {
+): Required<Extract<OrchestratorMcpRunStartOutcome, { state: "held" }>> {
   const warm = isStalledClaudeHold(hold);
   const [kind, reason] = hold.protectedReserve
     ? (["reserve", "Usage reserve"] as const)
@@ -599,8 +602,9 @@ export function routerHoldOutcome(
               hold.waitingForAccount ? "Waiting for chosen account" : "Router account wait",
             ] as const)
           : (["keep_warm", "Keeping prompt cache warm"] as const);
-  const action = hold.accountSpent
-    ? undefined
+  const releaseBlocked = hold.accountSpent || hold.releaseBlocked;
+  const action = releaseBlocked
+    ? "switch"
     : hold.usageHoldOverride || hold.kind !== "pin"
       ? "release"
       : kind === "account_hold" && hold.waitingForAccount && hold.account !== undefined
@@ -611,7 +615,8 @@ export function routerHoldOutcome(
   const fallback =
     action === "stop_waiting" ? " Fallback requires another account with quota." : "";
   return {
-    state: status,
+    state: "held",
+    waitStatus: status,
     reason: describeKeepWarmHold(hold),
     until: hold.releaseAt,
     hold: {
@@ -624,12 +629,12 @@ export function routerHoldOutcome(
       ...(hold.refresh === undefined ? {} : { refresh: hold.refresh }),
       ...(hold.cacheExpiresAt === undefined ? {} : { cacheExpiresAt: hold.cacheExpiresAt }),
       ...(hold.accountSpent === undefined ? {} : { accountSpent: hold.accountSpent }),
-      ...(action === undefined ? {} : { action }),
+      action,
+      ...(hold.releaseBlocked === undefined ? {} : { releaseBlocked: hold.releaseBlocked }),
     },
-    next:
-      action === undefined
-        ? "Wait for quota to return. To resume sooner, switch to another account if it has quota."
-        : `The run is ${status}. To unblock it early, use t3_thread_stall_action { threadId: ${JSON.stringify(threadId)}, action: ${JSON.stringify(action)}${requirement} }.${fallback}`,
+    next: releaseBlocked
+      ? "Wait for the router to check again, or switch to another account if it has quota."
+      : `The run is ${status}. To unblock it early, use t3_thread_stall_action { threadId: ${JSON.stringify(threadId)}, action: ${JSON.stringify(action)}${requirement} }.${fallback}`,
   };
 }
 

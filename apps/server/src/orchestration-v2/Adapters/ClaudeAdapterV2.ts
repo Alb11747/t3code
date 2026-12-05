@@ -11249,6 +11249,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             shown.refresh === hold.refresh &&
             shown.cacheExpiresAt === hold.cacheExpiresAt &&
             shown.accountSpent === hold.accountSpent &&
+            shown.releaseBlocked === hold.releaseBlocked &&
             shown.reason === hold.reason &&
             shown.protectedReserve === hold.protectedReserve &&
             shown.waitingForAccount === hold.waitingForAccount &&

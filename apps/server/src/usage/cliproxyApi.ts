@@ -4,6 +4,7 @@ import {
   ProviderDriverKind,
   UsageLimitSourceError,
   type ClaudeKeepWarmHold,
+  type RouterHoldCache,
   type PacedWindow,
   type ProviderConsumeResetCreditResult,
   type ServerProviderUsageWindow,
@@ -217,7 +218,19 @@ const Control = Schema.Struct({
           refresh: Schema.optional(Schema.String),
           cache_expires_at: Schema.optional(Schema.NullOr(Schema.String)),
           hold: Schema.optional(
-            Schema.NullOr(Schema.Struct({ kind: Schema.optional(Schema.String) })),
+            Schema.NullOr(
+              Schema.Struct({
+                kind: Schema.optional(Schema.String),
+                rule: Schema.optional(Schema.String),
+                used: Schema.optional(Schema.Number),
+                cache: Schema.optional(
+                  Schema.Struct({
+                    state: Schema.optional(Schema.String),
+                    expires_at: Schema.optional(Schema.String),
+                  }),
+                ),
+              }),
+            ),
           ),
           release_at: Schema.String,
           reset_at: Schema.optional(Schema.NullOr(Schema.String)),
@@ -287,23 +300,33 @@ export type RouterListing = (typeof Control.Type)["accounts"];
 
 export function routerHoldCacheEvidence(
   held: NonNullable<(typeof Control.Type)["held"]>[number],
-  waitingForPin: boolean,
-): Pick<ClaudeKeepWarmHold, "cache" | "refresh" | "cacheExpiresAt" | "accountSpent"> {
-  const cache = held.cache === "warm" || held.cache === "cold" ? held.cache : undefined;
+): typeof RouterHoldCache.Type {
+  const cacheState = held.cache ?? held.hold?.cache?.state;
+  const cache = cacheState === "warm" || cacheState === "cold" ? cacheState : undefined;
+  const excluded = held.reason === "excluded" || held.reason === "proxy_excluded";
+  const admission = held.reason === "no_room" || held.hold?.rule?.startsWith("admission.") === true;
   const refresh =
-    held.refresh === "scheduled" || held.refresh === "none" ? held.refresh : undefined;
-  const expiry = held.cache_expires_at
-    ? Option.getOrNull(DateTime.make(held.cache_expires_at))
-    : null;
+    held.refresh === "scheduled" || held.refresh === "none"
+      ? held.refresh
+      : excluded
+        ? "none"
+        : undefined;
+  const expiryText = held.cache_expires_at ?? held.hold?.cache?.expires_at;
+  const expiry = expiryText ? Option.getOrNull(DateTime.make(expiryText)) : null;
+  // Admission refusals also cover missing readings, reserved headroom and failed booking.
   const accountSpent =
-    held.reason === "no_room" ||
-    held.hold?.kind === "physical_exhaustion" ||
-    (held.kind === "pin" && waitingForPin && held.reset_at != null && held.reason === undefined);
+    held.reason === "quota_spent" ||
+    (held.hold?.kind === "physical_exhaustion" &&
+      held.hold.rule?.startsWith("keep_warm.") === true) ||
+    (!admission && (held.hold?.used ?? 0) >= 1 && held.reason === "quota_margin");
   return {
     ...(cache === undefined ? {} : { cache }),
     ...(refresh === undefined ? {} : { refresh }),
     ...(expiry === null ? {} : { cacheExpiresAt: DateTime.formatIso(expiry) }),
     ...(accountSpent ? { accountSpent: true } : {}),
+    ...(excluded || admission || held.reason === "quota_unknown" || held.reason === "account_bound"
+      ? { releaseBlocked: true }
+      : {}),
   };
 }
 
@@ -1124,7 +1147,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
       const policy =
         held.reason === "short_cap"
           ? { reason: "short_cap" as const }
-          : held.reason === "protected_reserve"
+          : held.reason === "protected_reserve" || held.reason === "reserve"
             ? { protectedReserve: true as const }
             : {};
       if (releaseAt === null) return [];
@@ -1132,16 +1155,14 @@ export const makeCliproxyApi = Effect.gen(function* () {
       const waitsOnAccount =
         waitingAccount !== undefined &&
         (held.account === undefined || waitingAccount === held.account);
-      const cacheEvidence = routerHoldCacheEvidence(held, waitsOnAccount);
+      const cacheEvidence = routerHoldCacheEvidence(held);
       const waitingForAccount = waitsOnAccount ? { waitingForAccount: true as const } : {};
       // Router 0.47.1 labeled a warm paced stall as a pin. Later versions distinguish cold
       // waits, which the legacy keep-warm release cannot bypass.
+      if (held.control === "steer") return [];
       if (
-        held.kind === "keep_warm" ||
-        (legacyPacedStall &&
-          held.reason === "paced_session" &&
-          held.control !== "steer" &&
-          resetAt !== null)
+        (held.kind === "keep_warm" && held.hold?.kind !== "pin_wait") ||
+        (legacyPacedStall && held.reason === "paced_session" && resetAt !== null)
       ) {
         const since = iso(held.since);
         return [
@@ -1162,7 +1183,8 @@ export const makeCliproxyApi = Effect.gen(function* () {
           },
         ];
       }
-      if (held.control === "steer" || (held.kind !== undefined && held.kind !== "pin")) return [];
+      if (held.kind !== undefined && held.kind !== "pin" && held.hold?.kind !== "pin_wait")
+        return [];
       // Routers before 0.27.0 do not mark stall-steer holds, so only a listed stall pin counts.
       if (!movesHeld && waitingAccount === undefined) return [];
       const quotaWaitSince =

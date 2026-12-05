@@ -13255,7 +13255,6 @@
   "bf243711e6c60eef": "Em espera ativa",
   "df639baa325751af": "O cache do contexto ainda está ativo.",
   "31cbdfae50b8f725": ["O cache do contexto expira ", ["time"], "."],
-  "5cb17ddf92c8a8b0": ["Em pausa enquanto ", ["account"], " estiver sem cota"],
   "c5c1864e89fd5c3f": ["Em espera porque ", ["account"], " está sem cota"],
   "cb53541bdd69d0c5": ["O roteador verifica novamente ", ["releaseAt"], "."],
   "5a06944b3cd8eb05": "Travado",

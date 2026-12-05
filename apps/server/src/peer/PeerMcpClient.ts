@@ -82,6 +82,16 @@ const unconfirmedReplyDetails = new WeakMap<OrchestratorMcpFailure, string>();
 export const unconfirmedReplyDetail = (error: OrchestratorMcpFailure) =>
   unconfirmedReplyDetails.get(error);
 
+const confirmedUnsentFailures = new WeakSet<OrchestratorMcpFailure>();
+export const isConfirmedUnsentPeerFailure = (error: OrchestratorMcpFailure) =>
+  confirmedUnsentFailures.has(error);
+
+function confirmedUnsent(message: string) {
+  const error = new OrchestratorMcpFailure({ code: "orchestration_error", message });
+  confirmedUnsentFailures.add(error);
+  return error;
+}
+
 function unconfirmedReply(detail: string) {
   const error = new OrchestratorMcpFailure({
     code: "orchestration_error",
@@ -99,15 +109,13 @@ function unconfirmedReply(detail: string) {
 export const transportFailure = {
   /** No address answered as this peer, so the token never left. */
   unreachable: (didNotAnswer: string) =>
-    new OrchestratorMcpFailure({
-      code: "orchestration_error",
-      message: `${didNotAnswer} It may be offline or asleep, or its address may have changed, and the call did not run there. Retrying right away rarely helps: go on with other work and try again later, or tell the user it is unreachable.`,
-    }),
+    confirmedUnsent(
+      `${didNotAnswer} It may be offline or asleep, or its address may have changed, and the call did not run there. Retrying right away rarely helps: go on with other work and try again later, or tell the user it is unreachable.`,
+    ),
   /** The peer answered the reachability check, then no session started. */
-  sessionNotStarted: new OrchestratorMcpFailure({
-    code: "orchestration_error",
-    message: `The linked environment answered a reachability check, then did not start a session. It may be waking up or restarting. ${NOTHING_SENT}`,
-  }),
+  sessionNotStarted: confirmedUnsent(
+    `The linked environment answered a reachability check, then did not start a session. It may be waking up or restarting. ${NOTHING_SENT}`,
+  ),
   /** The tool request left and no reply came back. */
   replyLost: unconfirmedReply(
     "The connection to the linked environment dropped before its reply arrived.",
@@ -117,10 +125,7 @@ export const transportFailure = {
     const detail = `The linked environment's address answered HTTP ${status} instead of T3 Code. That is usually a tunnel or proxy in front of it reporting that T3 Code there is down, restarting, or took too long.`;
     return toolRequestSent
       ? unconfirmedReply(detail)
-      : new OrchestratorMcpFailure({
-          code: "orchestration_error",
-          message: `${detail} ${NOTHING_SENT}`,
-        });
+      : confirmedUnsent(`${detail} ${NOTHING_SENT}`);
   },
 };
 

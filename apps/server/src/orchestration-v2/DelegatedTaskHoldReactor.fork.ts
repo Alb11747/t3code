@@ -98,8 +98,8 @@ const make = Effect.gen(function* () {
   const wakeOwnerForUsageHold = Effect.fnUntraced(function* (item: OrchestrationV2TurnItem) {
     if (
       item.type !== "system_notice" ||
-      item.status !== "running" ||
       item.keepWarm === undefined ||
+      (item.status !== "running" && !item.keepWarm.interruptedByRestart) ||
       item.keepWarm.released ||
       item.runId === null ||
       item.providerTurnId === null
@@ -109,8 +109,10 @@ const make = Effect.gen(function* () {
       runIds: [item.runId],
     });
     const run = runs[0];
+    const recovered = item.keepWarm.interruptedByRestart === true;
     // ReportToNotices owns delivery for configured owners, including remote ones.
-    if (run?.activeAttemptId == null || child.reportTo != null) return;
+    if (run === undefined || child.reportTo != null || (!recovered && run.activeAttemptId === null))
+      return;
     const {
       providerTurns: [turn],
     } = yield* projections.getThreadRecords(item.threadId, ["providerTurns"], {
@@ -118,8 +120,7 @@ const make = Effect.gen(function* () {
     });
     if (
       turn?.startedAt == null ||
-      turn.status !== "running" ||
-      turn.runAttemptId !== run.activeAttemptId ||
+      (!recovered && (turn.status !== "running" || turn.runAttemptId !== run.activeAttemptId)) ||
       (item.keepWarm.quotaWaitSince !== undefined &&
         !routerHoldFollowsTurn(item.keepWarm, DateTime.toEpochMillis(turn.startedAt)))
     )
@@ -147,7 +148,8 @@ const make = Effect.gen(function* () {
       owner.archivedAt !== null ||
       owner.deletedAt !== null ||
       task?.origin !== "app_owned" ||
-      task.result !== null ||
+      task.childThreadId !== child.id ||
+      (!recovered && task.result !== null) ||
       task.completionDelivery?.state === "disposed"
     )
       return;
@@ -158,12 +160,20 @@ const make = Effect.gen(function* () {
         type: "message.dispatch",
         commandId: quotaWaitNoticeCommandId(item.id),
         threadId: ownerId,
-        messageId: MessageId.make(`message:delegated-task-held:usage:${item.id}`),
-        text: `Delegated task ${task.id} in thread ${child.id} is ${status}. ${outcome.reason} The next router release or check is at ${item.keepWarm.releaseAt}. ${outcome.next}`,
+        messageId: MessageId.make(
+          recovered
+            ? `message:delegated-task-quota-recovery:${item.id}`
+            : `message:delegated-task-held:usage:${item.id}`,
+        ),
+        text: recovered
+          ? `Delegated task ${task.id} in thread ${child.id} was ${status} before a server restart. ${outcome.reason} Check the thread for its current state.`
+          : `Delegated task ${task.id} in thread ${child.id} is ${status}. ${outcome.reason} The next router release or check is at ${item.keepWarm.releaseAt}. ${outcome.next}`,
         notification: {
           source: { kind: "delegated_task", taskIds: [task.id], childThreadId: child.id },
           outcome: "updated",
-          summary: `Delegated task is ${status}`,
+          summary: recovered
+            ? `Delegated task was ${status} before restart`
+            : `Delegated task is ${status}`,
         },
         attachments: [],
         dispatchMode: { type: "queue_after_active" },

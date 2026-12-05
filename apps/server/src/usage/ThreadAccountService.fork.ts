@@ -1003,6 +1003,7 @@ export const make = Effect.gen(function* () {
       held !== null &&
       held.turn.hold.released !== true &&
       !held.turn.hold.accountSpent &&
+      !held.turn.hold.releaseBlocked &&
       isStalledClaudeHold(held.turn.hold) &&
       held.turn.hold.kind !== "pin" &&
       held.turn.hold.protectedReserve !== true &&
@@ -1393,24 +1394,15 @@ export const make = Effect.gen(function* () {
       }));
     // A conversation's subagents share its session, so one row per session, account and kind.
     const held = new Map<string, NonNullable<NonNullable<ThreadAccountRouting>["held"]>[number]>();
-    const stallPins = new Map(
-      (control.pins ?? [])
-        .filter((pin) => pin.stall === true)
-        .map((pin) => [bareSession(pin.session), pin.account]),
-    );
     for (const hold of control.held ?? []) {
       const releaseAt = isoOf(hold.release_at);
       const kind = hold.kind ?? "pin";
       const key = `${bareSession(hold.session)}\n${hold.account}\n${kind}`;
       if (releaseAt === undefined || held.has(key)) continue;
-      const pin = stallPins.get(bareSession(hold.session));
       held.set(key, {
         account: alias(hold.account),
         kind,
-        ...routerHoldCacheEvidence(
-          hold,
-          pin !== undefined && (hold.account === undefined || pin === hold.account),
-        ),
+        ...routerHoldCacheEvidence(hold),
         releaseAt,
         resetAt: isoOf(hold.reset_at) ?? null,
         ...routed(hold.session),

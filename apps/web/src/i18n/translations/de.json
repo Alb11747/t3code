@@ -22960,7 +22960,6 @@
   "069b195c7b74cd96": "Zurückgestellt",
   "df639baa325751af": "Der Prompt-Cache ist noch warm.",
   "31cbdfae50b8f725": ["Der Prompt-Cache läuft ", ["time"], " ab."],
-  "5cb17ddf92c8a8b0": ["Angehalten, während ", ["account"], " kein Kontingent hat"],
   "c5c1864e89fd5c3f": ["Wartet, weil ", ["account"], " kein Kontingent hat"],
   "cb53541bdd69d0c5": ["Der Router prüft erneut ", ["releaseAt"], "."],
   "696d283cb161db8c": "Wartezeiten am Router"

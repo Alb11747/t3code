@@ -116,7 +116,8 @@ const make = Effect.gen(function* () {
       thread == null ||
       reportTo == null ||
       (!holdNotice && reportTo.on === "never") ||
-      thread.deletedAt !== null
+      thread.deletedAt !== null ||
+      thread.archivedAt !== null
     )
       return undefined;
     return { thread, reportTo };
@@ -431,14 +432,20 @@ const make = Effect.gen(function* () {
     if (context === undefined) return;
     const { thread, reportTo } = context;
     const status = isStalledClaudeHold(hold) ? "stalled" : "held";
+    const state = hold.interruptedByRestart
+      ? `was ${status} before a server restart`
+      : `is ${status}`;
+    const next = hold.interruptedByRestart
+      ? "The server interrupted that wait. Check the thread for its current state."
+      : "It continues on its own when the router releases it; you need not act unless the work cannot wait (then move it to another account with t3_thread_configure).";
     yield* send({
       thread,
       owner: reportTo,
       key: `hold:${itemId}`,
       active: { holdId: TurnItemId.make(itemId) },
-      text: `[T3 Code: ${threadName(thread)}, which reports to you, is ${status}.]\n\n${describeKeepWarmHold(hold)} It continues on its own when the router releases it; you need not act unless the work cannot wait (then move it to another account with t3_thread_configure).`,
+      text: `[T3 Code: ${threadName(thread)}, which reports to you, ${state}.]\n\n${describeKeepWarmHold(hold)} ${next}`,
       outcome: "updated",
-      summary: `${threadName(thread)} is ${status}`,
+      summary: `${threadName(thread)} ${state}`,
     });
   });
 
@@ -489,7 +496,7 @@ const make = Effect.gen(function* () {
         case "turn-item.updated": {
           const item = event.payload;
           if (item.type !== "system_notice" || item.keepWarm === undefined) return;
-          if (item.status === "running")
+          if (item.status === "running" || item.keepWarm.interruptedByRestart)
             return yield* onHold(event.threadId, item.id, item.keepWarm);
           // A hold that ended before the owner read its notice no longer needs it.
           const context = yield* reportingThread(event.threadId, true);

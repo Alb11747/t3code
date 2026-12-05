@@ -424,7 +424,7 @@ const OrchestratorMcpRouterHold = Schema.Struct({
   reason: Schema.String,
   resetAt: Schema.NullOr(IsoDateTime),
   releaseAt: IsoDateTime,
-  action: Schema.optional(ClaudeKeepWarmAction),
+  action: ClaudeKeepWarmAction,
 });
 
 export const OrchestratorMcpRunStartOutcome = Schema.Union([
@@ -433,7 +433,9 @@ export const OrchestratorMcpRunStartOutcome = Schema.Union([
     reason: Schema.String,
   }),
   Schema.Struct({
-    state: Schema.Literals(["held", "stalled"]),
+    // Older peers require state "held" and a complete action when a hold is present.
+    state: Schema.Literal("held"),
+    waitStatus: Schema.optional(Schema.Literals(["held", "stalled"])),
     reason: Schema.String,
     until: Schema.NullOr(IsoDateTime),
     hold: Schema.optional(OrchestratorMcpRouterHold),
@@ -647,6 +649,7 @@ export const OrchestratorMcpThreadListInput = Schema.Struct({
   snoozed: Schema.optional(Schema.Boolean),
   stalled: Schema.optional(Schema.Literal(true)),
   held: Schema.optional(Schema.Literal(true)),
+  usageWait: Schema.optional(Schema.Literals(["held", "stalled", "all"])),
   includeSubagents: Schema.optional(Schema.Boolean),
   path: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(4096))),
   includeArchived: Schema.optional(Schema.Boolean),

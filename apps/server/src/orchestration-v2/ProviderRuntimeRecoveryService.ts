@@ -359,6 +359,32 @@ export const make = Effect.gen(function* () {
           ),
         );
       const events: Array<OrchestrationV2DomainEvent> = [];
+      // A lost provider process ends its router wait even if the prompt can be replayed.
+      const interruptedQuotaWaits = new Set<string>();
+      for (const item of projection.turnItems ?? []) {
+        if (
+          item.type !== "system_notice" ||
+          item.status !== "running" ||
+          !item.keepWarm ||
+          item.keepWarm.released
+        )
+          continue;
+        interruptedQuotaWaits.add(item.id);
+        events.push({
+          id: yield* allocateEventId(),
+          type: "turn-item.updated",
+          threadId: item.threadId,
+          occurredAt: now,
+          payload: {
+            ...item,
+            status: "cancelled",
+            completedAt: now,
+            updatedAt: now,
+            keepWarm: { ...item.keepWarm, interruptedByRestart: true },
+          },
+        });
+      }
+
       const cancelledBackgroundWork = new Map<
         ProviderThreadId,
         Array<OrchestrationV2RestartCancelledBackgroundWork>
@@ -856,6 +882,7 @@ export const make = Effect.gen(function* () {
           (candidate) =>
             candidate.runId === run.id &&
             !unsentResumePromptIds.has(candidate.id) &&
+            !interruptedQuotaWaits.has(candidate.id) &&
             (candidate.nodeId === null || !messageRequestNodeIds.has(candidate.nodeId)) &&
             !isAppOwnedDelegationItem(candidate) &&
             // A link card waits on the user, not the run, and answers by message.

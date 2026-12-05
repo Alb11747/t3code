@@ -22770,7 +22770,6 @@
   "069b195c7b74cd96": "Pausad",
   "df639baa325751af": "Promptcachen är fortfarande aktiv.",
   "31cbdfae50b8f725": ["Promptcachen upphör att gälla ", ["time"], "."],
-  "5cb17ddf92c8a8b0": ["Pausad medan ", ["account"], " saknar kvot"],
   "c5c1864e89fd5c3f": ["Väntar eftersom ", ["account"], " saknar kvot"],
   "cb53541bdd69d0c5": ["Routern kontrollerar igen ", ["releaseAt"], "."],
   "696d283cb161db8c": "Väntan hos routern"

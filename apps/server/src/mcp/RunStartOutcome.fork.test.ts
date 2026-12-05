@@ -1,10 +1,11 @@
-import { type ClaudeKeepWarmHold, RunId, ThreadId } from "@t3tools/contracts";
+import { type ClaudeKeepWarmHold, ClaudeKeepWarmAction, RunId, ThreadId } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { ClaudeKeepWarm } from "../provider/ClaudeKeepWarm.fork.ts";
@@ -163,6 +164,12 @@ it.effect.each([
   }),
 );
 
+// The pre-stall peer decoder requires both the old discriminator and a hold action.
+const legacyWaitReceipt = Schema.Struct({
+  state: Schema.Literal("held"),
+  hold: Schema.Struct({ action: ClaudeKeepWarmAction }),
+});
+
 it.effect("reports a router hold that arrives while the first turn is starting", () =>
   Effect.gen(function* () {
     const harness = yield* setup("claudeAgent");
@@ -170,8 +177,13 @@ it.effect("reports a router hold that arrives while the first turn is starting",
     yield* Deferred.await(harness.listening);
     yield* harness.move("held");
     const outcome = yield* Fiber.join(waiting);
-    assert.equal(outcome.state, "stalled");
-    if (outcome.state !== "stalled" && outcome.state !== "held") return;
+    assert.equal(outcome.state, "held");
+    if (outcome.state !== "held") return;
+    assert.equal(outcome.waitStatus, "stalled");
+    assert.deepEqual(yield* Schema.decodeUnknownEffect(legacyWaitReceipt)(outcome), {
+      state: "held",
+      hold: { action: "release" },
+    });
     assert.equal(outcome.hold?.kind, "keep_warm");
     assert.equal(outcome.hold?.account, "claude-test");
     assert.equal(outcome.hold?.releaseAt, resetAt);
@@ -228,7 +240,10 @@ it.effect("reports a warm spent account without recommending release", () =>
     assert.equal(outcome.state, "held");
     assert.include(outcome.reason, `cache expires at ${resetAt}`);
     if (outcome.state === "held") {
-      assert.isUndefined(outcome.hold?.action);
+      assert.deepEqual(yield* Schema.decodeUnknownEffect(legacyWaitReceipt)(outcome), {
+        state: "held",
+        hold: { action: "switch" },
+      });
       assert.include(outcome.next, "switch to another account if it has quota");
     }
   }),
@@ -304,7 +319,8 @@ it.effect("checks a pending run before the background router poll would report i
     );
     yield* Deferred.await(harness.listening);
     yield* TestClock.adjust("10 seconds");
-    assert.equal((yield* Fiber.join(waiting)).state, "stalled");
+    const outcome = yield* Fiber.join(waiting);
+    assert.equal(outcome.state === "held" ? outcome.waitStatus : outcome.state, "stalled");
   }),
 );
 

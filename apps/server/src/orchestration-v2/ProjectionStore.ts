@@ -10303,7 +10303,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
         WHERE thread.deleted_at IS NULL AND thread.archived_at IS NULL
           AND item.thread_id = thread.thread_id AND item.type = 'system_notice'
-          AND item.status = 'running' AND json_type(item.payload_json, '$.keepWarm') = 'object'
+          AND json_type(item.payload_json, '$.keepWarm') = 'object'
+          AND item.status IN ('running', 'cancelled')
+          AND (item.status = 'running' OR (
+            json_extract(item.payload_json, '$.keepWarm.interruptedByRestart') = 1
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_command_receipts AS receipt
+              WHERE receipt.command_id = 'server:quota-wait-notice:' || item.turn_item_id
+            )
+          ))
         ORDER BY item.ordinal
       `;
         return yield* Effect.forEach(rows, (row) => decodeTurnItemPayload(row.payload_json));

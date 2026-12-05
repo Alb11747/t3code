@@ -341,7 +341,7 @@ it.effect("decodes the router's refresh and cache expiry independently", () => {
       cacheExpiresAt: hold.releaseAt,
       releaseAt: hold.releaseAt,
       resetUnknown: true,
-      accountSpent: true,
+      releaseBlocked: true,
     });
     const actions = yield* ClaudeKeepWarmActions.make.pipe(
       Effect.provide([
@@ -353,7 +353,8 @@ it.effect("decodes the router's refresh and cache expiry independently", () => {
       actions.run({ threadId: turn.threadId, action: "release" }),
     );
     assert.isTrue(Result.isFailure(blocked));
-    if (Result.isFailure(blocked)) assert.include(blocked.failure.message, "out of quota");
+    if (Result.isFailure(blocked))
+      assert.include(blocked.failure.message, "cannot run this request now");
   }).pipe(Effect.scoped, Effect.provide(layer));
 });
 
@@ -467,6 +468,8 @@ it.effect("shows a stall pin's hold as a pin hold, ahead of the session's keep-w
         releaseAt: "2026-11-03T13:40:00.000Z",
         resetAt: "2026-11-03T13:40:00.000Z",
         resetUnknown: true,
+        refresh: "none",
+        releaseBlocked: true,
       },
     ]);
   }).pipe(Effect.provide(layer), Effect.scoped);

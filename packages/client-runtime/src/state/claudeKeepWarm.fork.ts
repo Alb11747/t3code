@@ -209,6 +209,7 @@ export function keepWarmHoldActions(input: {
   // out (not merely ahead of pace) gets fallback instead of a Run now that hits its limit.
   const runNow: KeepWarmRunNow | null =
     hold.accountSpent ||
+    hold.releaseBlocked ||
     (waitsForPin && hold.paced !== true) ||
     (hold.kind === "pin" && !hold.usageHoldOverride)
       ? null
@@ -243,11 +244,12 @@ export function keepWarmHoldActions(input: {
     allowFallback,
     pause,
     snooze: hold.resetUnknown !== true,
-    compact: !pinLike && !hold.accountSpent && isStalledClaudeHold(hold),
+    compact: !pinLike && !hold.accountSpent && !hold.releaseBlocked && isStalledClaudeHold(hold),
     // A smaller context gains little from compacting, and older hosts would switch at once.
     compactAndSwitch:
       !pinLike &&
       !hold.accountSpent &&
+      !hold.releaseBlocked &&
       isStalledClaudeHold(hold) &&
       input.heldCompaction !== true &&
       accounts?.compactsHeld === true &&
@@ -329,21 +331,24 @@ export function keepWarmHoldCopy(
     };
   }
   const stalled = isStalledClaudeHold(hold);
-  if (hold.accountSpent) {
+  if (hold.accountSpent || hold.releaseBlocked) {
     const account = hold.account ?? resolve(msg("the chosen account"));
     const cache = !isWarmClaudeHold(hold)
       ? ""
       : hold.cacheExpiresAt === undefined
         ? resolve(msg("The prompt cache is still warm."))
         : resolve(msg`The prompt cache expires ${{ time: formatTime(hold.cacheExpiresAt) }}.`);
-    return {
-      title: stalled
-        ? resolve(msg`Stalled while ${{ account }} is out of quota`)
-        : resolve(msg`Held because ${{ account }} is out of quota`),
-      description: [cache, resolve(msg`The router checks again ${{ releaseAt }}.`)]
-        .filter(Boolean)
-        .join(" "),
-    };
+    const timing = hold.accountSpent
+      ? resolve(msg`The router checks again ${{ releaseAt }}.`)
+      : resolve(
+          msg`The router cannot use ${{ account }} right now. It checks again ${{ releaseAt }}.`,
+        );
+    const title = hold.accountSpent
+      ? resolve(msg`Held because ${{ account }} is out of quota`)
+      : stalled
+        ? resolve(msg`Stalled waiting for ${{ account }}`)
+        : resolve(msg`Held waiting for ${{ account }}`);
+    return { title, description: [cache, timing].filter(Boolean).join(" ") };
   }
   if (hold.protectedReserve) {
     const account = hold.account ?? resolve(msg("the chosen account"));

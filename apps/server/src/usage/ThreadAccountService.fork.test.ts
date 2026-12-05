@@ -1372,7 +1372,7 @@ describe("ThreadAccountService.routing", () => {
             cache: "warm",
             refresh: "none",
             cacheExpiresAt: "2026-11-14T12:20:00.000Z",
-            accountSpent: true,
+            releaseBlocked: true,
             releaseAt: "2026-11-14T12:30:00.000Z",
             resetAt: null,
             thread: { id: "thread-1", title: "Pinned" },

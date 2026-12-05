@@ -1,5 +1,6 @@
 import {
   CommandId,
+  EventId,
   linkOriginIsFenced,
   type OrchestrationV2AppThread,
   type ThreadReportTo,
@@ -11,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import { SqlClient } from "effect/sql/SqlClient";
 import type * as Scope from "effect/Scope";
 
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
@@ -35,8 +37,16 @@ import {
 } from "../orchestration-v2/ReportToDeliveryFailure.fork.ts";
 import { forkParked } from "../serverActivation.ts";
 import { PeerLinks } from "./PeerLinks.ts";
-import { PeerMcpClient, transportFailure, unconfirmedReplyDetail } from "./PeerMcpClient.ts";
+import {
+  isConfirmedUnsentPeerFailure,
+  PeerMcpClient,
+  transportFailure,
+  unconfirmedReplyDetail,
+} from "./PeerMcpClient.ts";
 import { PeerReportToTool } from "./reportToProtocol.fork.ts";
+
+const UNSENT_WAIT_RECEIPT = "quota-wait.peer-unsent";
+const ATTEMPTED_WAIT_RECEIPT = "peer-report-to.deliver";
 
 type Delivery = Extract<OrchestrationEffectRequestV2, { type: "peer-report-to.deliver" }>;
 
@@ -60,6 +70,7 @@ export const layer = Layer.effect(
     const environment = yield* ServerEnvironmentIdentity;
     const projections = yield* ProjectionStoreV2;
     const sink = yield* EventSinkV2;
+    const sql = yield* SqlClient;
     const outbox = yield* EffectOutboxV2;
     const wake = yield* Queue.dropping<void>(1);
     const environmentId = yield* environment.getEnvironmentId;
@@ -72,6 +83,17 @@ export const layer = Layer.effect(
           const { notice } = request;
           const reporter = yield* projections.findThread(job.threadId);
           const reportTo = reporter?.reportTo;
+          const active = "send" in notice ? notice.active : undefined;
+          const holdId = active !== undefined && "holdId" in active ? active.holdId : undefined;
+          const unsentReceiptCondition = sql`(
+            command_type = ${UNSENT_WAIT_RECEIPT} OR
+            (command_type = ${ATTEMPTED_WAIT_RECEIPT} AND ${job.attemptCount} = 1)
+          )`;
+          const currentEffect = sql`EXISTS (
+            SELECT 1 FROM orchestration_v2_effect_outbox AS effect
+            WHERE effect.effect_id = ${job.id} AND effect.command_id = ${job.commandId}
+              AND effect.status = 'running' AND effect.attempt_count = ${job.attemptCount}
+          )`;
           if (
             reporter == null ||
             reporter.deletedAt !== null ||
@@ -85,10 +107,54 @@ export const layer = Layer.effect(
             reportTo.threadId !== request.ownerId ||
             reportTo.environmentId !== request.environmentId ||
             reportTo.boundAt !== request.boundAt
-          )
+          ) {
+            if (holdId !== undefined) {
+              const released = yield* sink.withProviderBatch(
+                Effect.gen(function* () {
+                  const rows = yield* sql`
+                  DELETE FROM orchestration_command_receipts
+                  WHERE command_id = ${job.commandId} AND aggregate_id = ${job.threadId}
+                    AND ${unsentReceiptCondition} AND ${currentEffect}
+                  RETURNING command_id
+                `;
+                  if (rows.length === 0) return false;
+                  const item = yield* projections.getTurnItem({
+                    threadId: job.threadId,
+                    itemId: holdId,
+                  });
+                  if (
+                    item?.type !== "system_notice" ||
+                    !item.keepWarm ||
+                    item.keepWarm.released ||
+                    (item.status !== "running" && !item.keepWarm.interruptedByRestart)
+                  )
+                    return true;
+                  yield* sink.write({
+                    events: [
+                      {
+                        id: EventId.make(`event:quota-wait-owner-changed:${job.id}`),
+                        type: "turn-item.updated",
+                        threadId: job.threadId,
+                        occurredAt: yield* DateTime.now,
+                        payload: item,
+                      },
+                    ],
+                  });
+                  return true;
+                }),
+              );
+              if (!released)
+                yield* recordReportToDeliveryFailure(projections, sink, {
+                  reporterId: job.threadId,
+                  ownerId: request.ownerId,
+                  messageId: "send" in notice ? notice.send.messageId : notice.cancel,
+                  reason:
+                    "The reporting owner changed before T3 Code could confirm delivery to the previous owner.",
+                });
+            }
             return;
+          }
 
-          const active = "send" in notice ? notice.active : undefined;
           if (active !== undefined) {
             if ("requestId" in active) {
               const { runtimeRequests } = yield* projections.getThreadRecords(
@@ -106,8 +172,8 @@ export const layer = Layer.effect(
               });
               if (
                 hold?.type !== "system_notice" ||
-                hold.status !== "running" ||
                 hold.keepWarm === undefined ||
+                (hold.status !== "running" && !hold.keepWarm.interruptedByRestart) ||
                 hold.keepWarm.released === true
               )
                 return;
@@ -131,6 +197,17 @@ export const layer = Layer.effect(
             yield* failed("The owner's environment is no longer linked.");
             return;
           }
+          // Record possible delivery before sending, so a crash cannot make the wait eligible
+          // for another recipient. A transport that confirms no send can restore the reservation.
+          const firstPossibleSend =
+            holdId !== undefined &&
+            (yield* sql`
+            UPDATE orchestration_command_receipts
+            SET command_type = ${ATTEMPTED_WAIT_RECEIPT}
+            WHERE command_id = ${job.commandId} AND aggregate_id = ${job.threadId}
+              AND ${unsentReceiptCondition} AND ${currentEffect}
+            RETURNING command_id
+          `).length > 0;
           yield* peers
             .call({
               environmentId: request.environmentId,
@@ -160,6 +237,14 @@ export const layer = Layer.effect(
               }),
               Effect.catch(
                 Effect.fnUntraced(function* (error) {
+                  if (firstPossibleSend && isConfirmedUnsentPeerFailure(error)) {
+                    yield* sql`
+                      UPDATE orchestration_command_receipts
+                      SET command_type = ${UNSENT_WAIT_RECEIPT}
+                      WHERE command_id = ${job.commandId} AND aggregate_id = ${job.threadId}
+                        AND command_type = ${ATTEMPTED_WAIT_RECEIPT} AND ${currentEffect}
+                    `;
+                  }
                   if (error.code === "orchestration_error" && options?.willRetry !== false)
                     return yield* error;
                   const detail = unconfirmedReplyDetail(error);
@@ -222,7 +307,7 @@ export const layer = Layer.effect(
             .commitCommand({
               commandId,
               threadId: reporter.id,
-              commandType: job.request.type,
+              commandType: UNSENT_WAIT_RECEIPT,
               acceptedAt: yield* DateTime.now,
               events: [],
               effects: [job],

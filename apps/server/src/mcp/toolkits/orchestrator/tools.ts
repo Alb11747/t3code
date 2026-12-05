@@ -264,7 +264,7 @@ const CreateThreadsTool = Tool.make("create_threads", {
 
 const ThreadListTool = Tool.make("t3_thread_list", {
   description:
-    "List threads newest first, in one project or with `allProjects`. Page with `cursor`. Pass `stalled: true` for Claude waits that keep their cache warm or `held: true` for holds without a refresh. Pass both to list every quota-router wait. `path` (absolute) instead returns what uses that folder, at, inside or above it: `pathMatches` (threads in any project), `projectPathMatches` and `pathBound`; `includeArchived` adds archived and deleted threads.",
+    'List threads newest first, in one project or with `allProjects`. Page with `cursor`. Use `usageWait: "stalled"` for Claude waits with a cache refresh, `"held"` for waits without one, or `"all"` for both. The legacy `stalled: true` filter includes both. `path` (absolute) instead returns what uses that folder, at, inside or above it: `pathMatches` (threads in any project), `projectPathMatches` and `pathBound`; `includeArchived` adds archived and deleted threads.',
   parameters: OrchestratorMcpThreadListInput,
   success: OrchestratorMcpThreadListResult,
   failure: OrchestratorMcpFailure,

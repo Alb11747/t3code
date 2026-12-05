@@ -1859,7 +1859,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       yield* Queue.take(harness.systemNoticeReceipts);
       yield* session.restore(turn, true);
       const restored = (yield* Queue.take(harness.systemNoticeReceipts)).turnItem;
-      assert.notEqual(restored.id, running.id);
+      assert.equal(restored.id, running.id);
       assert.deepInclude(restored, {
         startedAt: running.startedAt,
         status: "running",

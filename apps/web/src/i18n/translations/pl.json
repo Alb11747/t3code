@@ -24553,7 +24553,6 @@
   "069b195c7b74cd96": "Wstrzymano",
   "df639baa325751af": "Pamięć podręczna kontekstu jest nadal aktywna.",
   "31cbdfae50b8f725": ["Pamięć podręczna kontekstu wygasa ", ["time"], "."],
-  "5cb17ddf92c8a8b0": ["Wstrzymano, dopóki konto ", ["account"], " nie odzyska limitu"],
   "c5c1864e89fd5c3f": ["Oczekuje, bo konto ", ["account"], " wyczerpało limit"],
   "cb53541bdd69d0c5": ["Router sprawdzi ponownie ", ["releaseAt"], "."],
   "696d283cb161db8c": "Oczekiwanie w routerze"

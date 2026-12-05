@@ -1141,22 +1141,27 @@ function threadStall(
 ): Pick<OrchestratorMcpThreadListItem, "stalled" | "accountHold"> {
   const hold = shell.keepWarmHold;
   if (!hold || hold.released) return {};
-  const { cache, refresh, cacheExpiresAt, accountSpent } = hold;
+  const { cache, refresh, cacheExpiresAt, accountSpent, releaseBlocked } = hold;
   const cacheEvidence = {
     ...(cache === undefined ? {} : { cache }),
     ...(refresh === undefined ? {} : { refresh }),
     ...(cacheExpiresAt === undefined ? {} : { cacheExpiresAt }),
     ...(accountSpent === undefined ? {} : { accountSpent }),
+    ...(releaseBlocked === undefined ? {} : { releaseBlocked }),
   };
   if (!isStalledClaudeHold(hold)) {
     return {
       accountHold: {
         ...cacheEvidence,
-        ...(hold.kind === "pin" || hold.accountSpent ? {} : { legacyRelease: true as const }),
+        ...(hold.kind === "pin" || hold.accountSpent || hold.releaseBlocked
+          ? {}
+          : { legacyRelease: true as const }),
         ...(hold.reason === undefined ? {} : { reason: hold.reason }),
         ...(hold.protectedReserve ? { protectedReserve: true as const } : {}),
         ...(hold.waitingForAccount ? { waitingForAccount: true as const } : {}),
-        ...(hold.usageHoldOverride ? { usageHoldOverride: true as const } : {}),
+        ...(hold.usageHoldOverride && !accountSpent && !releaseBlocked
+          ? { usageHoldOverride: true as const }
+          : {}),
         ...(hold.paced ? { aheadOfPace: true as const } : {}),
         ...(hold.account === undefined ? {} : { account: hold.account }),
         resetAt: hold.resetUnknown ? null : hold.resetAt,
@@ -1174,7 +1179,9 @@ function threadStall(
       ...(hold.resetUnknown ? { resetUnknown: true as const } : {}),
       ...(hold.reason === undefined ? {} : { reason: hold.reason }),
       ...(hold.protectedReserve ? { protectedReserve: true as const } : {}),
-      ...(hold.usageHoldOverride ? { usageHoldOverride: true as const } : {}),
+      ...(hold.usageHoldOverride && !accountSpent && !releaseBlocked
+        ? { usageHoldOverride: true as const }
+        : {}),
       ...(hold.paced ? { aheadOfPace: true as const } : {}),
       resetAt: hold.resetAt,
       releaseAt: hold.releaseAt,
@@ -1829,6 +1836,7 @@ const make = Effect.gen(function* () {
       input.snoozed !== undefined && "snoozed",
       input.stalled !== undefined && "stalled",
       input.held !== undefined && "held",
+      input.usageWait !== undefined && "usageWait",
       input.includeSubagents === false && "includeSubagents",
     ].filter((name) => name !== false);
     if (ignored.length > 0) {
@@ -2916,9 +2924,7 @@ const make = Effect.gen(function* () {
     const startupBlock = observeStart?.(requestedTimeoutMs).pipe(
       Effect.flatMap((startOutcome) =>
         startOutcome !== undefined &&
-        (startOutcome.state === "held" ||
-          startOutcome.state === "stalled" ||
-          startOutcome.state === "failed")
+        (startOutcome.state === "held" || startOutcome.state === "failed")
           ? readTask(scope, taskId).pipe(
               Effect.map((result) => Option.some(withDelegateStartOutcome(result, startOutcome))),
             )
@@ -4953,11 +4959,12 @@ const make = Effect.gen(function* () {
           ? null
           : new Set(input.statuses);
       const titleContains = input.titleContains?.toLocaleLowerCase();
+      const usageWait =
+        input.usageWait ?? (input.stalled ? "all" : input.held ? "held" : undefined);
       // Open holds and live statuses are covered by mayBeLive, so skip building shells for
       // inactive threads when only live threads can match.
       const mayBeLiveIds =
-        input.stalled === true ||
-        input.held === true ||
+        usageWait !== undefined ||
         (statuses !== null &&
           [...statuses].every((status) => LIVE_LISTED_THREAD_STATUSES.has(status)))
           ? new Set(
@@ -5001,12 +5008,7 @@ const make = Effect.gen(function* () {
       const limit = input.limit ?? DEFAULT_THREAD_LIST_LIMIT;
       let page: ReadonlyArray<OrchestrationV2ThreadShell>;
       let total: number;
-      if (
-        statuses === null &&
-        input.snoozed === undefined &&
-        input.stalled === undefined &&
-        input.held === undefined
-      ) {
+      if (statuses === null && input.snoozed === undefined && usageWait === undefined) {
         total = candidates.length;
         page = yield* shellsOf(candidates.slice(cursor, cursor + limit));
       } else {
@@ -5014,12 +5016,13 @@ const make = Effect.gen(function* () {
         const filtered = (yield* shellsOf(candidates))
           .filter((thread) => statuses === null || statuses.has(threadStatus(thread)))
           .filter((thread) => {
-            if (input.held !== true && input.stalled !== true) return true;
+            if (usageWait === undefined) return true;
             const hold = thread.keepWarmHold;
             return (
               hold != null &&
               !hold.released &&
-              (isStalledClaudeHold(hold) ? input.stalled === true : input.held === true)
+              (usageWait === "all" ||
+                usageWait === (isStalledClaudeHold(hold) ? "stalled" : "held"))
             );
           })
           .filter(
