@@ -45,7 +45,7 @@ export class RemoteReportToDelivery extends Context.Service<
     ) => Effect.Effect<void, EffectOutboxError>;
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
   }
->()("t3/peer/RemoteReportToDelivery") {}
+>()("t3/peer/RemoteReportToDelivery.fork/RemoteReportToDelivery") {}
 
 export const layer = Layer.effect(
   RemoteReportToDelivery,

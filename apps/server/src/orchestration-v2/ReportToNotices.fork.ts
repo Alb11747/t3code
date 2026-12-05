@@ -101,7 +101,7 @@ export class ReportToNotices extends Context.Service<
     /** Sends notices a restart missed; ids dedupe the ones already sent. */
     readonly recover: () => Effect.Effect<void>;
   }
->()("t3/orchestration-v2/ReportToNotices") {}
+>()("t3/orchestration-v2/ReportToNotices.fork/ReportToNotices") {}
 
 const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;

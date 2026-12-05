@@ -107,7 +107,7 @@ export class IssueWatchService extends Context.Service<
     ) => Effect.Effect<IssueWatchResult, IssueWatchError>;
     readonly sweep: Effect.Effect<void>;
   }
->()("t3/issueWatch/IssueWatchService") {}
+>()("t3/issueWatch/IssueWatchService.fork/IssueWatchService") {}
 
 const sameIssue = (watch: Pick<IssueWatch, "host" | "repository" | "number">, issue: IssueRef) =>
   watch.host === issue.host &&

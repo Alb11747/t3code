@@ -68,7 +68,7 @@ export class RouterAccountSwitchNotices extends Context.Service<
     /** Records switches the router reported for the run's conversation; returns how many. */
     readonly recordSwitches: (run: SwitchRun) => Effect.Effect<number>;
   }
->()("t3/usage/RouterAccountSwitchNotices") {}
+>()("t3/usage/RouterAccountSwitchNotices.fork/RouterAccountSwitchNotices") {}
 
 const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;

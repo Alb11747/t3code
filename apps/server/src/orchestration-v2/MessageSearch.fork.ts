@@ -158,7 +158,7 @@ export class MessageSearch extends Context.Service<
       input: MessageSearchInput,
     ) => Effect.Effect<MessageSearchResult, MessageSearchError>;
   }
->()("t3/orchestration-v2/MessageSearch") {}
+>()("t3/orchestration-v2/MessageSearch.fork/MessageSearch") {}
 
 const rolesFor = (authors: ReadonlyArray<MessageAuthor>) => [
   ...new Set(authors.map((author) => (author === "assistant" ? "assistant" : "user"))),
