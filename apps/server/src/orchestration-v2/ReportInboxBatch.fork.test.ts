@@ -731,17 +731,27 @@ it("delivers multiple standalone FYIs from one sender in full and as one receipt
   });
   const first = message(1, "An FYI with details. ".repeat(250));
   const second = message(2, "Check the receipt when you next work here.");
+  const deliveredAt = DateTime.makeUnsafe(Date.UTC(2026, 0, 1, 0, 5));
   const [merged, extra] = coalesceInboxReports(
     [second, first],
     first.id,
     new Set([first.id, second.id]),
+    { deliveredAt, senderTitles: new Map([[ThreadId.make("sender"), "Dailies coordinator"]]) },
   );
   expect(extra).toBeUndefined();
   expect(merged?.id).toBe(first.id);
   expect(merged?.notification).toMatchObject({
     fyiCount: 2,
+    inboxDeliveredAt: deliveredAt,
+    inboxEntries: [
+      { kind: "fyi", messageId: first.id, sentAt: first.createdAt, text: first.text },
+      { kind: "fyi", messageId: second.id, sentAt: second.createdAt, text: second.text },
+    ],
     source: { kind: "agent_fyi", threadId: first.senderThreadId },
   });
+  expect(merged?.text).toContain("[T3 Code: Dailies coordinator sent 2 FYIs.]");
+  expect(merged?.text).toContain("00:01Z (4 min earlier)  FYI:");
+  expect(merged?.text).toContain("00:02Z (3 min earlier)  FYI:");
   expect(merged?.text).toContain(first.text);
   expect(merged?.notification?.detail).toContain(first.text);
   expect(merged?.text).toContain(second.text);

@@ -17,7 +17,7 @@ Every message enters one of three tiers, plus `restart` outside ordering:
 
 ## Ordering and passive-first delivery
 
-- **Internal prerequisites first:** Internal prerequisite orderings (such as compaction before an account move, or recovery) come before all tiers, Now and `restart` included, to protect state invariants. Native maintenance commands that send no chat prompt leave passive input for the next delivery.
+- **Internal prerequisites first:** Internal prerequisite orderings (such as compaction before an account move, or recovery) come before all tiers, Now and `restart` included, to protect state invariants. Messages sent during compaction stay in Now and run ahead of Queue afterward. Native maintenance commands that send no chat prompt leave passive input for the next delivery.
 - **Send order within each tier:** Within Now, Queue, and Passive, messages arrive in the order they were sent so cause and effect stay intact.
 - **Passive first, prompts last:** Every delivery (steer, new turn, queued turn, or `restart`) first carries all passive items that arrived before it, followed by the delivery's own Now or queued messages ("context first, then the prompts in send order"). A sender's later message never overtakes its own earlier FYI, and the message that starts the turn appears last when it was sent last, whether a human or an agent sent it.
 - **Urgent notices:** Structured failure, stop, and question/request notices are Now-tier: they always wake the thread and may share a Now turn with other waiting Now messages, but are never folded into a per-thread passive entry or deferred as passive, keeping each notice its own visible item. A free-text FYI stays passive even if its prose asks a question, keeping routing deterministic on structured fields rather than text heuristics.
@@ -31,7 +31,7 @@ Every message enters one of three tiers, plus `restart` outside ordering:
 
 ## Combined per-thread passive entries
 
-All passive items from one sending thread in a delivery—with or without `reportTo`—merge into a single entry containing that thread's finished-turn reports and FYIs in chronological order. Within the passive section, the combined entry is placed at the position of its newest item so recent activity stays closest to the prompts. Non-FYI agent messages remain their own items at their send positions. (The UI calls FYIs "messages".)
+All passive items from one sending thread in a delivery—with or without `reportTo`—merge into a single entry containing that thread's finished-turn reports and FYIs in chronological order. Within the passive section, the combined entry is placed at the position of its newest item so recent activity stays closest to the prompts. Non-FYI agent messages remain their own items at their send positions. Chat shows a single delivered FYI as a full message and larger deliveries as an expandable updates group. The delivery has one timestamp, and each item shows when it was sent relative to delivery.
 
 Each combined entry renders agent-readable text in this order, bounded by the budgets in [ReportInboxBatch.fork.ts](../apps/server/src/orchestration-v2/ReportInboxBatch.fork.ts):
 

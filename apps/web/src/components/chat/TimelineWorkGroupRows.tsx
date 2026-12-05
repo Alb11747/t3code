@@ -3,6 +3,9 @@ import { WorkLogButton, WorkLogList, WorkLogRow } from "./WorkLog";
 import type { OrchestrationV2TurnItem, WorktreeSetupSnapshot } from "@t3tools/contracts";
 import { type ToolActivityIcon } from "@t3tools/contracts";
 import {
+  inboxDeliveryCountLabel,
+  inboxDeliveryCounts,
+  isFoldableThreadInboxNotice,
   isThreadInboxNotice,
   threadInboxFoldLabel,
   liveThoughtLine,
@@ -66,6 +69,7 @@ import {
   workEntryIconName,
 } from "./TimelineWorkEntryRow.logic";
 import { formatWorkingTimerNow } from "./TimelineWorkGroupRows.logic";
+import { ThreadInboxRow } from "./ThreadInboxRow.fork";
 
 export const WorkGroupSection = memo(function WorkGroupSection({
   anchorKey,
@@ -83,8 +87,10 @@ export const WorkGroupSection = memo(function WorkGroupSection({
   const gt = useGT();
   const inboxNotices = groupedEntries
     .map((entry) => entry.projectedItem?.item)
-    .filter(isThreadInboxNotice);
-  if (inboxNotices.length > 1 && inboxNotices.length === groupedEntries.length) {
+    .filter(isThreadInboxNotice)
+    .filter(isFoldableThreadInboxNotice);
+  const counts = inboxDeliveryCounts(inboxNotices);
+  if (counts.turns + counts.fyi > 1 && inboxNotices.length === groupedEntries.length) {
     return (
       <ThreadInboxFold anchorKey={anchorKey} entries={groupedEntries} notices={inboxNotices} />
     );
@@ -143,9 +149,7 @@ function ThreadInboxFold({
   const [expanded, setExpanded] = useState(() =>
     ctx.workGroupViewState.expandedEntries.has(groupId),
   );
-  const urgent = notices.some(
-    ({ source, outcome }) => source.kind === "reporting_thread" && outcome !== "completed",
-  );
+  const counts = inboxDeliveryCountLabel(inboxDeliveryCounts(notices), resolve);
   return (
     <Collapsible
       data-thread-inbox
@@ -158,9 +162,10 @@ function ThreadInboxFold({
       }}
     >
       <CollapsibleTrigger className="flex w-full min-w-0 items-center gap-2.5 py-2 pr-3.25 text-left text-muted-foreground hover:text-foreground">
-        <BotIcon aria-hidden className={cn("size-4 shrink-0", urgent && "text-warning")} />
+        <BotIcon aria-hidden className="size-4 shrink-0" />
         <span className="min-w-0 flex-1 text-xs font-semibold">
           {threadInboxFoldLabel(notices, resolve)}
+          {counts ? <span className="mt-0.5 block font-normal">{counts}</span> : null}
         </span>
         <ChevronDownIcon
           aria-hidden
@@ -171,11 +176,7 @@ function ThreadInboxFold({
         {expanded ? (
           <div className="my-1 rounded-lg border border-border/60 bg-card/30 p-1">
             {entries.map((workEntry) => (
-              <SimpleWorkEntryRow
-                key={workEntry.id}
-                workEntry={workEntry}
-                workspaceRoot={ctx.workspaceRoot}
-              />
+              <ThreadInboxRow key={workEntry.id} entry={workEntry} inGroup />
             ))}
           </div>
         ) : null}

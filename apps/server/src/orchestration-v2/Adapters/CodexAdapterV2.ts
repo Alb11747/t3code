@@ -6977,7 +6977,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 claim({ ...target, providerTurnId: context.providerTurnId }),
               );
               if (offers.length === 0) return;
-              const [group, ...remaining] = groupAgentReportOffers(offers);
+              const [group, ...remaining] = groupAgentReportOffers(offers, yield* DateTime.now);
               if (group?.blocks === undefined || !(yield* stillActive)) {
                 yield* withdraw({ ...target, offers });
                 return;

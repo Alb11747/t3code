@@ -1,3 +1,4 @@
+import type * as DateTime from "effect/DateTime";
 import {
   type OrchestrationV2ConversationMessage,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -5,7 +6,11 @@ import {
 } from "@t3tools/contracts";
 import type { AgentMessageOffer } from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { hasClaudeSkillMention } from "../provider/Drivers/ClaudeSkillDispatch.ts";
-import { coalesceInboxReports, compareInboxArrival } from "./ReportInboxBatch.fork.ts";
+import {
+  coalesceInboxReports,
+  compareInboxArrival,
+  inboxDeliveryHeader,
+} from "./ReportInboxBatch.fork.ts";
 import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
 
 // Commands and skills need their own prompt. Attachments and composer context belong only to
@@ -76,7 +81,10 @@ export function batchLeadPrefix(message: BatchMessage): string {
  * Groups steers a tool boundary offers. Consecutive batchable offers share one native input, as
  * separate text blocks; the rest go one by one.
  */
-export function groupAgentReportOffers(offers: ReadonlyArray<AgentMessageOffer>) {
+export function groupAgentReportOffers(
+  offers: ReadonlyArray<AgentMessageOffer>,
+  deliveredAt?: DateTime.Utc,
+) {
   const groups: Array<{
     readonly lead: AgentMessageOffer;
     readonly offers: Array<AgentMessageOffer>;
@@ -122,7 +130,12 @@ export function groupAgentReportOffers(offers: ReadonlyArray<AgentMessageOffer>)
     }
   }
   const renderGroup = (group: (typeof groups)[number]): Array<(typeof groups)[number]> => {
-    if (group.offers.length < 2 || group.blocks === undefined) return [group];
+    const passive = group.offers.filter((offer) => offer.passive === true);
+    if (
+      group.blocks === undefined ||
+      (group.offers.length < 2 && (deliveredAt === undefined || passive.length === 0))
+    )
+      return [group];
     const receipts = coalesceInboxReports(
       group.offers.map((offer) => ({
         ...offer,
@@ -132,14 +145,25 @@ export function groupAgentReportOffers(offers: ReadonlyArray<AgentMessageOffer>)
       })),
       undefined,
       group.offers.some((offer) => offer.passive !== undefined)
-        ? new Set(
-            group.offers.filter((offer) => offer.passive === true).map((offer) => offer.messageId),
-          )
+        ? new Set(passive.map((offer) => offer.messageId))
         : undefined,
+      deliveredAt === undefined
+        ? undefined
+        : {
+            deliveredAt,
+            senderTitles: new Map(
+              passive.flatMap(({ senderThreadId, senderTitle }) =>
+                senderThreadId === undefined ? [] : [[senderThreadId, senderTitle] as const],
+              ),
+            ),
+          },
     );
     const blocks = receipts.map(batchItemText);
+    if (deliveredAt !== undefined && passive.length > 0) {
+      blocks[0] = inboxDeliveryHeader(deliveredAt) + "\n\n" + blocks[0]!;
+    }
     const size = blocks.join("\n\n").length;
-    if (size > PROVIDER_SEND_TURN_MAX_INPUT_CHARS) {
+    if (size > PROVIDER_SEND_TURN_MAX_INPUT_CHARS && group.offers.length > 1) {
       const tail = group.offers.at(-1)!;
       return [
         ...renderGroup({
@@ -147,12 +171,12 @@ export function groupAgentReportOffers(offers: ReadonlyArray<AgentMessageOffer>)
           offers: group.offers.slice(0, -1),
           blocks: group.blocks.slice(0, -1),
         }),
-        {
+        ...renderGroup({
           lead: tail,
           offers: [tail],
           blocks: [batchItemText(tail)],
           size: group.blocks.at(-1)!.length,
-        },
+        }),
       ];
     }
     const positions = new Map(receipts.map((offer, index) => [offer.messageId, index]));
@@ -171,14 +195,24 @@ export function groupAgentReportOffers(offers: ReadonlyArray<AgentMessageOffer>)
           const reportBatch =
             receipt === undefined
               ? ("omit" as const)
-              : (receipt.notification?.completedTurns === undefined &&
-                    receipt.notification?.fyiCount === undefined) ||
-                  receipt.notification.detail === undefined
+              : receipt.notification?.completedTurns === undefined &&
+                  receipt.notification?.fyiCount === undefined &&
+                  receipt.notification?.inboxDeliveredAt === undefined
                 ? undefined
                 : {
+                    ...(receipt.notification.source.kind === "agent_fyi" &&
+                    receipt.notification.inboxDeliveredAt !== undefined
+                      ? { summary: receipt.notification.summary }
+                      : {}),
                     completedTurns: receipt.notification.completedTurns,
                     fyiCount: receipt.notification.fyiCount,
-                    detail: receipt.notification.detail,
+                    inboxSentAt: receipt.notification.inboxSentAt,
+                    inboxDeliveredAt: receipt.notification.inboxDeliveredAt,
+                    inboxEntries: receipt.notification.inboxEntries,
+                    detail:
+                      receipt.notification.detail ??
+                      receipt.notification.inboxEntries?.map(({ text }) => text).join("\n\n") ??
+                      "",
                   };
           return reportBatch === undefined ? offer : { ...offer, reportBatch };
         }),

@@ -13265,29 +13265,48 @@
   "4d285a4b718844e4": "Die Ablaufzeit des Prompt-Caches war unbekannt.",
   "b57daf028ac5c6f7": "Der Prompt-Cache war bereits abgelaufen.",
   "6d9ca146c84063bf": "Der Prompt-Cache lief zu bald ab.",
-  "f325e9c1a779421f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Posteingangsnachricht"],
-        "other": [["count"], " Posteingangsnachrichten"]
-      }
-    ]
-  ],
-  "acac25e850bc2064": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Thread hat berichtet"],
-        "other": [["count"], " Threads haben berichtet"]
-      }
-    ]
-  ],
   "bcacec71512b2cf6": [["count"], " Durchläufe abgeschlossen"],
   "629388ee9db5b3d9": "Zur Info",
   "a4ca8b45c2ea3abe": "Nachricht nicht verfügbar.",
   "adce986904f56c06": "1 Runde beendet",
-  "ffcfc3d5389fdadb": "Chat öffnen"
+  "ffcfc3d5389fdadb": "Chat öffnen",
+  "35b1d37e418c7be6": "Wird nach der Komprimierung gesendet",
+  "7d7c22e7e6272e5d": "Als FYI gesendet: Dieser Chat blieb inaktiv. Die Nachricht wurde mit dem nächsten Zug zugestellt.",
+  "59e8053c137128d0": [
+    ["count", "plural", { "one": [["count"], " FYI"], "other": [["count"], " FYI-Nachrichten"] }]
+  ],
+  "2cdddb48ebdfe8c0": [
+    [
+      "turns",
+      "plural",
+      { "one": [["turns"], " Zug, ", ["messages"]], "other": [["turns"], " Züge, ", ["messages"]] }
+    ]
+  ],
+  "f877dc487ff53809": [["value"], " s"],
+  "6564f3577ca305fa": [["value"], " Min."],
+  "a6def073a82758b1": [["value"], " Std."],
+  "0ab987bf554c31eb": [["value"], " T."],
+  "fdfb1f2970a5ba04": [["sent"], " · ", ["age"], " früher"],
+  "8b132ba74e871479": ["gesendet ", ["sent"], " · zugestellt ", ["delivered"], " (gerade eben)"],
+  "5e302dddeef8e56d": [
+    "gesendet ",
+    ["sent"],
+    " · zugestellt ",
+    ["delivered"],
+    " (",
+    ["age"],
+    " später)"
+  ],
+  "51c6733c67a6559e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Neuigkeiten aus ", ["count"], " Chat"],
+        "other": ["Neuigkeiten aus ", ["count"], " Chats"]
+      }
+    ]
+  ],
+  "eb145efae3721880": [["title"], " · zugestellt ", ["delivered"]],
+  "53e1dc11aedad3d5": "Zug beendet"
 }

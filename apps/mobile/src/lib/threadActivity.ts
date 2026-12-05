@@ -42,6 +42,7 @@ import {
   type WorkLogToolLifecycleStatus,
   workEntryHiddenByToolCallVisibility,
   isFoldableThreadInboxNotice,
+  sameInboxDelivery,
   isThreadInboxNotice,
 } from "@t3tools/client-runtime/work-log/presentation";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
@@ -1088,8 +1089,7 @@ function groupAdjacentActivities(
 
     const item = entry.activity.projectedItem.item;
     if (isFoldableThreadInboxNotice(item)) {
-      if (!isFoldableThreadInboxNotice(firstActivityEntry?.activity.projectedItem.item))
-        flushGroup();
+      if (!sameInboxDelivery(item, firstActivityEntry?.activity.projectedItem.item)) flushGroup();
       firstActivityEntry ??= entry;
       openGroupActivities.push(entry.activity);
       continue;

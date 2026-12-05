@@ -323,22 +323,47 @@ export const layer = Layer.effectDiscard(
           });
           const offers: Array<ProviderContinuationRequests.AgentMessageOffer> = [];
           const byId = new Map(messages.map((message) => [message.id, message]));
-          const inbox = runs.filter(isPassiveInboxRun).toSorted((a, b) => {
+          const ordered = queuedRunsInDeliveryOrder({ runs, messages });
+          const compare = (a: (typeof runs)[number], b: (typeof runs)[number]) => {
             const first = byId.get(a.userMessageId);
             const second = byId.get(b.userMessageId);
             return (
               (first && second ? compareInboxArrival(first, second) : 0) || a.ordinal - b.ordinal
             );
-          });
+          };
+          const firstSteer = ordered.find(
+            (run) =>
+              byId.get(run.userMessageId)?.atToolBoundary === true &&
+              !isExplicitQueue(run) &&
+              run.queueHeld !== true &&
+              run.boundaryOffer === undefined,
+          );
+          const waiting = runs.filter(isPassiveInboxRun).toSorted(compare);
+          const inbox =
+            firstSteer === undefined
+              ? waiting
+              : waiting.filter((run) => compare(run, firstSteer) < 0);
+          const nextPassive = waiting[inbox.length];
+          const senderTitles = new Map(
+            yield* Effect.forEach(
+              new Set(inbox.flatMap((run) => byId.get(run.userMessageId)?.senderThreadId ?? [])),
+              (id) =>
+                threads
+                  .getThreadShell(id)
+                  .pipe(Effect.map((thread) => [id, thread?.title] as const)),
+            ),
+          );
           let passiveSize = 0;
-          for (const run of [...inbox, ...queuedRunsInDeliveryOrder({ runs, messages })]) {
+          for (const run of [...inbox, ...ordered]) {
             const message = byId.get(run.userMessageId);
             const passive = isPassiveInboxRun(run);
             if (
               !passive &&
               isNowDelivery(run, message) &&
               run.queueHeld !== true &&
-              (message?.atToolBoundary !== true || run.boundaryOffer !== undefined)
+              (message?.atToolBoundary !== true ||
+                run.boundaryOffer !== undefined ||
+                (nextPassive !== undefined && compare(nextPassive, run) < 0))
             )
               break;
             if (
@@ -386,6 +411,10 @@ export const layer = Layer.effectDiscard(
                 (passive && committed.creationSource === "mcp"
                   ? fyiNotification(committed)
                   : undefined);
+              const senderTitle =
+                committed.senderThreadId === undefined
+                  ? undefined
+                  : senderTitles.get(committed.senderThreadId);
               return {
                 id: offerId,
                 queuedRunId: run.id,
@@ -396,6 +425,7 @@ export const layer = Layer.effectDiscard(
                 createdBy: committed.createdBy,
                 creationSource: committed.creationSource,
                 passive,
+                ...(senderTitle === undefined ? {} : { senderTitle }),
                 ...(committed.senderThreadId === undefined
                   ? {}
                   : { senderThreadId: committed.senderThreadId }),

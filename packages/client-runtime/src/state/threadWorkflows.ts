@@ -237,6 +237,17 @@ export function deriveThreadQueueWorkflowState(
       left.ordinal - right.ordinal,
   ).map((run) => {
     const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+    const waitsForCompaction =
+      run.steerAfterCompactionMessageId !== undefined &&
+      projection.runs.some(
+        (candidate) =>
+          candidate.userMessageId === run.steerAfterCompactionMessageId &&
+          (candidate.status === "queued" ||
+            candidate.status === "preparing" ||
+            candidate.status === "starting" ||
+            candidate.status === "running" ||
+            candidate.status === "waiting"),
+      );
     // The server settles every offer once Claude reports it started or never read it.
     const delivery =
       run.boundaryOffer !== undefined
@@ -254,9 +265,11 @@ export function deriveThreadQueueWorkflowState(
           ? resolve(msg("Delivery unconfirmed"))
           : delivery === "delivering"
             ? resolve(msg("Delivering"))
-            : delivery === "pending"
-              ? resolve(msg("Pending"))
-              : resolve(msg("Queued")),
+            : waitsForCompaction
+              ? resolve(msg("Sending after compaction"))
+              : delivery === "pending"
+                ? resolve(msg("Pending"))
+                : resolve(msg("Queued")),
       editBlockedReason:
         delivery === "delivering"
           ? resolve(msg("This message is being delivered to the agent"))
