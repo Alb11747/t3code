@@ -428,6 +428,42 @@ const failureOf = (result: McpSchema.CallToolResult) => {
   return result.isError === true && text?.type === "text" ? JSON.parse(text.text) : undefined;
 };
 
+it.effect("forwards agent delivery modes, passive priority and the retry identity", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const seen = yield* Ref.make<Seen>(nothingSeen);
+      const linkSession = yield* Ref.make("");
+      const b = yield* serveBox(seen, linkSession);
+      const a = yield* makeLaptop;
+      yield* linkTo(a.links, b, "auto");
+      yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
+      const send = (mode: "queue" | "steer", key: string, priority?: "fyi") =>
+        a.call("thread:laptop-full", "t3_thread_send", {
+          environmentId: box.environmentId,
+          threadId: boxThread,
+          mode,
+          message: key,
+          clientRequestId: key,
+          ...(priority === undefined ? {} : { priority }),
+        });
+      const inbox = yield* send("queue", "context", "fyi");
+      expect(inbox.isError).toBe(false);
+      yield* send("steer", "now");
+      yield* send("steer", "now");
+      yield* send("queue", "later");
+      const [fyi, steer, retry, queued] = (yield* Ref.get(seen)).sends;
+      expect(fyi).toMatchObject({
+        inboxOnly: true,
+        linkedSender: { threadId: "thread:laptop-full" },
+      });
+      expect(steer).toMatchObject({ mode: "steer" });
+      expect(retry?.commandId).toEqual(steer?.commandId);
+      expect(retry?.messageId).toEqual(steer?.messageId);
+      expect(queued).toMatchObject({ mode: "queue" });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("an agent here works on a linked environment's threads within its own modes", () =>
   Effect.scoped(
     Effect.gen(function* () {

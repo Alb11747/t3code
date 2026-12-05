@@ -1,6 +1,7 @@
-import { isBatchableAgentMessage } from "./AgentMessageBatch.fork.ts";
+import { hasBatchableText, isBatchableAgentMessage } from "./AgentMessageBatch.fork.ts";
 import {
   CommandId,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   parseGoalCommand,
   type MessageId,
   type OrchestrationV2ThreadProjection,
@@ -21,7 +22,13 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import type * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import { isUndeliveredMailboxSteer } from "./NotificationMailbox.ts";
-import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
+import {
+  isExplicitQueue,
+  isNowDelivery,
+  isPassiveInboxRun,
+  queuedRunsInDeliveryOrder,
+} from "./QueuedRunOrder.ts";
+import { compareInboxArrival, fyiNotification } from "./ReportInboxBatch.fork.ts";
 import { isNativeMaintenanceCommand } from "./CommandPolicy.ts";
 
 const CONTINUATION_MESSAGE_TEXT = "Background task completed.";
@@ -315,10 +322,29 @@ export const layer = Layer.effectDiscard(
             messageIds: runs.map((run) => run.userMessageId),
           });
           const offers: Array<ProviderContinuationRequests.AgentMessageOffer> = [];
-          for (const run of queuedRunsInDeliveryOrder({ runs, messages })) {
-            const message = messages.find((row) => row.id === run.userMessageId);
+          const byId = new Map(messages.map((message) => [message.id, message]));
+          const inbox = runs.filter(isPassiveInboxRun).toSorted((a, b) => {
+            const first = byId.get(a.userMessageId);
+            const second = byId.get(b.userMessageId);
+            return (
+              (first && second ? compareInboxArrival(first, second) : 0) || a.ordinal - b.ordinal
+            );
+          });
+          let passiveSize = 0;
+          for (const run of [...inbox, ...queuedRunsInDeliveryOrder({ runs, messages })]) {
+            const message = byId.get(run.userMessageId);
+            const passive = isPassiveInboxRun(run);
             if (
-              message?.atToolBoundary !== true ||
+              !passive &&
+              isNowDelivery(run, message) &&
+              run.queueHeld !== true &&
+              (message?.atToolBoundary !== true || run.boundaryOffer !== undefined)
+            )
+              break;
+            if (
+              message === undefined ||
+              (!passive && message.atToolBoundary !== true) ||
+              isExplicitQueue(run) ||
               run.boundaryOffer !== undefined ||
               run.queueHeld === true ||
               run.freshContext === true ||
@@ -327,17 +353,14 @@ export const layer = Layer.effectDiscard(
               (run.startupSteerAtToolBoundary === true &&
                 (activeRun === undefined ||
                   !modelSelectionsEqual(run.modelSelection, activeRun.modelSelection))) ||
-              isNativeMaintenanceCommand(message) ||
-              parseGoalCommand(message) !== null
-            ) {
-              // A Now message that needs its own turn is a barrier for later Now steers.
-              if (
-                run.nowDelivery === true &&
-                run.queueHeld !== true &&
-                run.deliveryUncertain !== true
-              )
-                break;
+              (!passive &&
+                (isNativeMaintenanceCommand(message) || parseGoalCommand(message) !== null))
+            )
               continue;
+            if (passive) {
+              const size = message.text.length + 2;
+              if (passiveSize + size > PROVIDER_SEND_TURN_MAX_INPUT_CHARS) break;
+              passiveSize += size;
             }
             const offerId = yield* randomUuidV4;
             unhanded.push({ id: offerId, queuedRunId: run.id });
@@ -358,6 +381,11 @@ export const layer = Layer.effectDiscard(
                 text: committed.text,
                 records: committed.context?.records ?? [],
               });
+              const notice =
+                committed.notification ??
+                (passive && committed.creationSource === "mcp"
+                  ? fyiNotification(committed)
+                  : undefined);
               return {
                 id: offerId,
                 queuedRunId: run.id,
@@ -367,23 +395,29 @@ export const layer = Layer.effectDiscard(
                 attachments: committed.attachments,
                 createdBy: committed.createdBy,
                 creationSource: committed.creationSource,
+                passive,
                 ...(committed.senderThreadId === undefined
                   ? {}
                   : { senderThreadId: committed.senderThreadId }),
                 ...(committed.linkedSender === undefined
                   ? {}
                   : { linkedSender: committed.linkedSender }),
-                ...(committed.notification?.source.kind === "reporting_thread"
+                ...(notice?.source.kind === "reporting_thread" ||
+                notice?.source.kind === "agent_fyi"
                   ? {
                       report: {
                         createdAt: committed.createdAt,
-                        notification: committed.notification,
+                        notification: notice,
                       },
                     }
                   : {}),
                 ...(run.keepFullHistory !== true &&
                 run.afterCompactionMessageId === undefined &&
-                isBatchableAgentMessage(committed) &&
+                (passive ||
+                  isBatchableAgentMessage(committed) ||
+                  (run.nowDelivery === true &&
+                    committed.createdBy === "user" &&
+                    hasBatchableText(committed))) &&
                 text === committed.text
                   ? { batchable: true as const }
                   : {}),
@@ -468,7 +502,7 @@ export const layer = Layer.effectDiscard(
     );
 
     const settleAgentMessages = (
-      step: "receipt" | "withdraw",
+      step: "receipt" | "withdraw" | "abandon",
     ): ProviderContinuationRequests.AcknowledgeAgentMessages =>
       Effect.fn(`ProviderContinuationService.${step}AgentMessages`)(function* (input) {
         if (step === "withdraw" && input.offers.length > 1) {
@@ -522,6 +556,7 @@ export const layer = Layer.effectDiscard(
         claim: claimAgentMessages,
         acknowledge: settleAgentMessages("receipt"),
         withdraw: settleAgentMessages("withdraw"),
+        abandon: settleAgentMessages("abandon"),
       });
     }
 

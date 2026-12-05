@@ -1012,6 +1012,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
         ? { explicitQueue: true, queueIntent: "queue" }
         : {
             deliveryIntent: requestedMode,
+            nowDelivery: true,
             ...(requestedMode === "auto" ? { queueIntent: "auto" as const } : {}),
           }),
       dispatchMode,
