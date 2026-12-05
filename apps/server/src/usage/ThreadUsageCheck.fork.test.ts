@@ -31,6 +31,33 @@ describe("thread usage checks", () => {
     { name: "allows a full weekly bar without credit drain", balance: 20, limited: false },
     { name: "holds after credits drain", balance: 19, limited: true },
     {
+      name: "holds on five-hour drain while the weekly bar has room",
+      session: true,
+      balance: 19,
+      limited: true,
+    },
+    {
+      name: "releases when five-hour credits stop draining",
+      session: true,
+      balance: 19,
+      rebound: 19,
+      limited: true,
+    },
+    {
+      name: "pairs five-hour readings with 30 seconds of reset drift",
+      session: true,
+      balance: 19,
+      reset: "2026-11-30T05:00:30.000Z",
+      limited: true,
+    },
+    {
+      name: "does not pair five-hour readings with 90 seconds of reset drift",
+      session: true,
+      balance: 19,
+      reset: "2026-11-30T05:01:30.000Z",
+      limited: false,
+    },
+    {
       name: "allows small weekly reset timestamp drift",
       balance: 19,
       reset: "2026-11-30T05:00:30.000Z",
@@ -81,15 +108,30 @@ describe("thread usage checks", () => {
       plan = "plus",
       rebound,
       reset = RESET,
+      session,
       switched,
     }) =>
       Effect.gen(function* () {
         yield* TestClock.setTime(NOW);
         const instanceId = ProviderInstanceId.make("codex");
         const modelSelection = { instanceId, model: "gpt-5" };
+        const readingWindows = (
+          usedPercent: number,
+          resetsAt = RESET,
+        ): ServerProviderUsageWindow[] =>
+          session
+            ? [
+                {
+                  ...window("primary", usedPercent, resetsAt),
+                  kind: "session",
+                  windowDurationMins: 300,
+                },
+                window("secondary", 50, "2026-12-07T05:00:00.000Z"),
+              ]
+            : [window("secondary", usedPercent, resetsAt)];
         const initial = {
           checkedAt: CHECKED,
-          windows: [window("secondary", initialPercent)],
+          windows: readingWindows(initialPercent),
           planType: "plus",
           usageCredits: { hasCredits: true, unlimited: false, balance: 20 },
         };
@@ -122,7 +164,7 @@ describe("thread usage checks", () => {
           const next = {
             ...initial,
             checkedAt: DateTime.formatIso(yield* DateTime.now),
-            windows: [window("secondary", percent, reset)],
+            windows: readingWindows(percent, reset),
             planType: plan,
             usageCredits: { ...initial.usageCredits, balance },
             ...(flag ? { rateLimitReached: true as const } : {}),

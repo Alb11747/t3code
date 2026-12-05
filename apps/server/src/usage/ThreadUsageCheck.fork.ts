@@ -4,6 +4,7 @@ import {
   type ModelSelection,
   type ServerProvider,
   type ServerProviderUsageLimits,
+  type ServerProviderUsageWindow,
   type ThreadAccountChoice,
 } from "@t3tools/contracts";
 import { exhaustedUsageWindow, hubRoutes } from "@t3tools/shared/usageLimits";
@@ -28,8 +29,8 @@ type UsageVerdict =
 
 // CodexResets uses the same sample gap and allowance for reset timestamp drift.
 const CREDIT_READING_MAX_GAP_MS = 120_000;
-const WEEKLY_RESET_TOLERANCE_MS = 60_000;
-const MAX_CREDIT_ACCOUNTS = 1000;
+const RESET_TOLERANCE_MS = 60_000;
+const MAX_CREDIT_WINDOWS = 2_000;
 
 type CreditReading = {
   readonly checkedAt: number;
@@ -40,27 +41,27 @@ type CreditReading = {
   readonly draining: boolean;
 };
 
-function codexCreditsDraining(
+function checkCreditWindow(
   readings: Map<string, CreditReading>,
-  account: string | undefined,
+  key: string,
+  window: ServerProviderUsageWindow,
   limits: ServerProviderUsageLimits,
+  planType: string,
   now: number,
 ): boolean {
-  if (account === undefined || limits.planType === undefined) return false;
-  const weekly = limits.windows.find((window) => window.kind === "weekly");
-  const resetsAt = Date.parse(weekly?.resetsAt ?? "");
-  if (weekly === undefined || !Number.isFinite(resetsAt) || resetsAt <= now) {
-    readings.delete(account);
+  const resetsAt = Date.parse(window.resetsAt ?? "");
+  if (!Number.isFinite(resetsAt) || resetsAt <= now) {
+    readings.delete(key);
     return false;
   }
   const checkedAt = Date.parse(limits.checkedAt);
-  const previous = readings.get(account);
-  const full = weekly.usedPercent >= 100;
+  const previous = readings.get(key);
+  const full = window.usedPercent >= 100;
   const sameWindow =
     previous !== undefined &&
-    previous.planType === limits.planType &&
+    previous.planType === planType &&
     previous.resetsAt > now &&
-    Math.abs(previous.resetsAt - resetsAt) <= WEEKLY_RESET_TOLERANCE_MS;
+    Math.abs(previous.resetsAt - resetsAt) <= RESET_TOLERANCE_MS;
   if (previous && checkedAt <= previous.checkedAt) {
     return sameWindow && full && previous.draining;
   }
@@ -76,20 +77,42 @@ function codexCreditsDraining(
     previous.balance !== undefined &&
     balance !== undefined &&
     balance < previous.balance;
-  readings.delete(account);
-  readings.set(account, {
+  readings.delete(key);
+  readings.set(key, {
     checkedAt,
-    planType: limits.planType,
+    planType,
     resetsAt,
     balance,
     credits: limits.usageCredits,
     draining,
   });
-  if (readings.size > MAX_CREDIT_ACCOUNTS) {
+  if (readings.size > MAX_CREDIT_WINDOWS) {
     const oldest = readings.keys().next();
     if (!oldest.done) readings.delete(oldest.value);
   }
   return draining;
+}
+
+function codexDrainingWindows(
+  readings: Map<string, CreditReading>,
+  account: string | undefined,
+  limits: ServerProviderUsageLimits,
+  now: number,
+) {
+  const { planType } = limits;
+  if (account === undefined || planType === undefined) return [];
+  return limits.windows.filter(
+    (window) =>
+      (window.kind === "session" || window.kind === "weekly") &&
+      checkCreditWindow(
+        readings,
+        JSON.stringify([account, window.kind, window.id]),
+        window,
+        limits,
+        planType,
+        now,
+      ),
+  );
 }
 
 export class ThreadUsageCheck extends Context.Reference<{
@@ -122,7 +145,7 @@ function verdict(
   after: number,
   planOnly: boolean,
   retainCodexExhaustion: boolean,
-  codexDraining: (limits: ServerProviderUsageLimits) => boolean,
+  codexDraining: (limits: ServerProviderUsageLimits) => ReadonlyArray<ServerProviderUsageWindow>,
 ): UsageVerdict {
   if (
     limits === undefined ||
@@ -148,9 +171,15 @@ function verdict(
         window.resetsAt !== undefined &&
         Date.parse(window.resetsAt) <= now,
     );
-    const draining = codexDraining(limits);
-    if (draining || (limits.rateLimitReached === true && block !== undefined && !weeklyReset)) {
-      const reset = accountResetAtMs(provider.driver, scopedLimits, model, now);
+    const draining = codexDraining(scopedLimits);
+    const flagged = limits.rateLimitReached === true && block !== undefined && !weeklyReset;
+    if (draining.length > 0 || flagged) {
+      const reset = accountResetAtMs(
+        provider.driver,
+        flagged ? scopedLimits : { ...scopedLimits, windows: draining },
+        model,
+        now,
+      );
       return {
         status: "limited",
         resetAt: reset === null ? null : DateTime.formatIso(DateTime.makeUnsafe(reset)),
@@ -308,7 +337,7 @@ export const layer = Layer.effect(
             planOnly,
             provider.driver === "codex" &&
               (input.retainCodexExhaustion === true || routerProtected),
-            (current) => codexCreditsDraining(codexCreditReadings, account, current, now),
+            (current) => codexDrainingWindows(codexCreditReadings, account, current, now),
           );
         if (!hubBacked) {
           const current = yield* getProvider;
@@ -320,7 +349,7 @@ export const layer = Layer.effect(
             !provider.usageLimits.unavailable &&
             !provider.usageLimits.needsUsageAccess
           ) {
-            codexCreditsDraining(
+            codexDrainingWindows(
               codexCreditReadings,
               nativeAccount(provider),
               provider.usageLimits,
@@ -440,7 +469,7 @@ export const layer = Layer.effect(
                   ?.accounts.find((entry) => entry.id === account.id)?.usageLimits
               : undefined;
           if (previous && !previous.unavailable && !previous.needsUsageAccess) {
-            codexCreditsDraining(codexCreditReadings, key, previous, now);
+            codexDrainingWindows(codexCreditReadings, key, previous, now);
           }
           return read(account.usageLimits, key);
         });
