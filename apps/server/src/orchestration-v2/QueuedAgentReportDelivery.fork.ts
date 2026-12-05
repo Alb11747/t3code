@@ -15,7 +15,7 @@ import type { EventSinkV2Shape } from "./EventSink.ts";
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 import { batchItemText, batchLeadPrefix } from "./AgentMessageBatch.fork.ts";
 import { canDeliverReportTo, isLiveReportToRecipient } from "./DispatchModeLimit.ts";
-import { coalesceInboxReports, inboxTextPreview } from "./ReportInboxBatch.fork.ts";
+import { coalesceInboxReports, fyiNotification } from "./ReportInboxBatch.fork.ts";
 import { recordReportToDeliveryFailure } from "./ReportToDeliveryFailure.fork.ts";
 import {
   isPassiveInboxRun,
@@ -230,23 +230,12 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
             delivered.notification === undefined &&
             delivered.delegatedCompletion === undefined &&
             delivered.creationSource === "mcp"
-              ? {
-                  source: {
-                    kind: "agent_fyi" as const,
-                    threadId: report.linkedSender?.threadId ?? report.senderThreadId,
-                    environmentId: report.linkedSender?.environmentId,
-                  },
-                  outcome: "updated" as const,
-                  summary:
-                    report.linkedSender?.title.trim() ||
-                    (report.senderThreadId === undefined
-                      ? undefined
-                      : senderTitles.get(report.senderThreadId)) ||
-                    report.senderThreadId ||
-                    "FYI",
-                  detail: report.text,
-                  preview: inboxTextPreview(report.text),
-                }
+              ? fyiNotification(
+                  report,
+                  report.senderThreadId === undefined
+                    ? undefined
+                    : senderTitles.get(report.senderThreadId),
+                )
               : delivered?.notification;
           return [
             report.id,

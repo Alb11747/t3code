@@ -1013,6 +1013,8 @@ export const OrchestrationV2Run = Schema.Struct({
   keepFullHistory: Schema.optional(Schema.Literal(true)),
   /** The sender asked for a separate turn; it is not an ordering barrier for a later auto send. */
   explicitQueue: Schema.optional(Schema.Literal(true)),
+  /** The message takes Now precedence even when its native steer must wait. */
+  nowDelivery: Schema.optional(Schema.Literal(true)),
   inboxOnly: Schema.optional(Schema.Literal(true)),
   /** Legacy sends omit this field and keep their independent queue delivery. */
   queueIntent: Schema.optionalKey(Schema.Literals(["auto", "queue"])),
@@ -1742,7 +1744,7 @@ export type OrchestrationV2NotificationSource = typeof OrchestrationV2Notificati
 export const OrchestrationV2ReportBatchReceipt = Schema.Union([
   Schema.Literal("omit"),
   Schema.Struct({
-    completedTurns: PositiveInt,
+    completedTurns: Schema.optional(PositiveInt),
     fyiCount: Schema.optional(PositiveInt),
     detail: Schema.String,
   }),
@@ -1752,6 +1754,7 @@ export type OrchestrationV2ReportBatchReceipt = typeof OrchestrationV2ReportBatc
 export const OrchestrationV2Notification = Schema.Struct({
   source: OrchestrationV2NotificationSource,
   outcome: OrchestrationV2NotificationOutcome,
+  requiresAnswer: Schema.optional(Schema.Literal(true)),
   summary: TrimmedNonEmptyString,
   detail: Schema.optional(Schema.String),
   preview: Schema.optional(Schema.String),
@@ -1759,6 +1762,14 @@ export const OrchestrationV2Notification = Schema.Struct({
   fyiCount: Schema.optional(PositiveInt),
 });
 export type OrchestrationV2Notification = typeof OrchestrationV2Notification.Type;
+
+export function isUrgentThreadNotice(
+  notice: Pick<OrchestrationV2Notification, "outcome" | "requiresAnswer">,
+) {
+  return (
+    notice.outcome === "failed" || notice.outcome === "cancelled" || notice.requiresAnswer === true
+  );
+}
 
 /** Why T3 Code compacted a thread on its own, on the `/compact` it sent. */
 export const OrchestrationV2IdleCompaction = Schema.Literals(["beforeCacheExpires", "onReturn"]);
@@ -4022,6 +4033,7 @@ export const OrchestrationV2Command = Schema.Union([
     usageLimitReady: Schema.optional(Schema.Literal(true)),
     deliveryIntent: Schema.optional(Schema.Literals(["auto", "steer", "restart"])),
     explicitQueue: Schema.optional(Schema.Literal(true)),
+    nowDelivery: Schema.optional(Schema.Literal(true)),
     inboxOnly: Schema.optional(Schema.Literal(true)),
     queueIntent: Schema.optionalKey(Schema.Literals(["auto", "queue"])),
     delegatedCompletion: Schema.optional(
@@ -4145,6 +4157,7 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     runId: RunId,
     beforeRunId: Schema.NullOr(RunId),
+    queueTierOnly: Schema.optional(Schema.Literal(true)),
   }),
   Schema.Struct({
     type: Schema.Literal("queued-run.cancel"),

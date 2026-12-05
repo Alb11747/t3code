@@ -30,7 +30,7 @@ export function isGeneratedReportText(
   );
 }
 
-function hasBatchableText(message: OrchestrationV2ConversationMessage): boolean {
+export function hasBatchableText(message: OrchestrationV2ConversationMessage): boolean {
   return (
     !isBufferedProviderNotification(message) &&
     message.attachments.length === 0 &&
@@ -165,7 +165,8 @@ export function groupAgentReportOffers(offers: ReadonlyArray<AgentMessageOffer>)
           const reportBatch =
             receipt === undefined
               ? ("omit" as const)
-              : receipt.notification?.completedTurns === undefined ||
+              : (receipt.notification?.completedTurns === undefined &&
+                    receipt.notification?.fyiCount === undefined) ||
                   receipt.notification.detail === undefined
                 ? undefined
                 : {
