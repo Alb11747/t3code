@@ -113,7 +113,7 @@ import {
   resolveResumeCompactionProviderThread,
   resolveResumeCompactionContext,
 } from "./compaction.logic";
-import { confirmAccountForSend } from "./threadAccountSendGuard";
+import { confirmAccountForSend } from "./threadAccountSendGuard.fork";
 import { vcsEnvironment } from "../../state/vcs";
 import { runMobileComposerTransition } from "./draftHeroTransition";
 import { useClientSettingsHydrated } from "../../hooks/useSettings";

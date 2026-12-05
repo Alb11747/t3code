@@ -25,7 +25,7 @@ import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Semaphore from "effect/Semaphore";
 import type * as Scope from "effect/Scope";
-import * as DelegatedProjectDeletion from "./DelegatedProjectDeletion.ts";
+import * as DelegatedProjectDeletion from "./DelegatedProjectDeletion.fork.ts";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -43,12 +43,12 @@ import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
-import { receivingTurnAccepted } from "./ProviderTurnAcceptance.ts";
-import { restoreBatchInbox } from "./QueuedAgentReportDelivery.ts";
+import { receivingTurnAccepted } from "./ProviderTurnAcceptance.fork.ts";
+import { restoreBatchInbox } from "./QueuedAgentReportDelivery.fork.ts";
 import {
   REPORT_TO_NOTICE_MESSAGE_PREFIX,
   reportToDeliveryFailuresForMessages,
-} from "./ReportToDeliveryFailure.ts";
+} from "./ReportToDeliveryFailure.fork.ts";
 
 export class EventSinkWriteError extends Schema.TaggedError<EventSinkWriteError>()(
   "EventSinkWriteError",

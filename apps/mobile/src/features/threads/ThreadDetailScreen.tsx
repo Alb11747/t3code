@@ -22,10 +22,10 @@ import {
 import { MissingWorkspaceCard } from "./ThreadWorkspaceSheet";
 import type { useMissingWorkspace } from "./useThreadWorkspace";
 import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
-import { KeepWarmStallCard } from "./KeepWarmStallCard";
+import { KeepWarmStallCard } from "./KeepWarmStallCard.fork";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import { ThreadHandoffCard } from "./ThreadHandoffCard";
-import { PacedWaitCard } from "./PacedWaitCard";
+import { PacedWaitCard } from "./PacedWaitCard.fork";
 import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
 import { useAppActive } from "../../lib/appState";
 import {

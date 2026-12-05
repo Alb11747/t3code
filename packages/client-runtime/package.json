@@ -64,12 +64,12 @@
       "default": "./src/modelSearch.ts"
     },
     "./served-model": {
-      "types": "./src/servedModel.ts",
-      "default": "./src/servedModel.ts"
+      "types": "./src/servedModel.fork.ts",
+      "default": "./src/servedModel.fork.ts"
     },
     "./usage-reset-snooze": {
-      "types": "./src/usageResetSnooze.ts",
-      "default": "./src/usageResetSnooze.ts"
+      "types": "./src/usageResetSnooze.fork.ts",
+      "default": "./src/usageResetSnooze.fork.ts"
     },
     "./upload-progress": {
       "types": "./src/uploadProgress.ts",
@@ -84,8 +84,8 @@
       "default": "./src/diffFileOrder.ts"
     },
     "./thread-account-guard": {
-      "types": "./src/threadAccountGuard.ts",
-      "default": "./src/threadAccountGuard.ts"
+      "types": "./src/threadAccountGuard.fork.ts",
+      "default": "./src/threadAccountGuard.fork.ts"
     },
     "./handoff": {
       "types": "./src/handoff.ts",
@@ -156,8 +156,8 @@
       "default": "./src/scheduledTaskWebhook.ts"
     },
     "./scheduled-task-script": {
-      "types": "./src/scheduledTaskScript.ts",
-      "default": "./src/scheduledTaskScript.ts"
+      "types": "./src/scheduledTaskScript.fork.ts",
+      "default": "./src/scheduledTaskScript.fork.ts"
     },
     "./scheduled-task-time-zone": {
       "types": "./src/scheduledTaskTimeZone.ts",
@@ -260,8 +260,8 @@
       "default": "./src/state/assets.ts"
     },
     "./state/claudeKeepWarm": {
-      "types": "./src/state/claudeKeepWarm.ts",
-      "default": "./src/state/claudeKeepWarm.ts"
+      "types": "./src/state/claudeKeepWarm.fork.ts",
+      "default": "./src/state/claudeKeepWarm.fork.ts"
     },
     "./state/attachments": {
       "types": "./src/state/attachments.ts",
@@ -472,8 +472,8 @@
       "default": "./src/state/threadInbox.ts"
     },
     "./state/report-folders": {
-      "types": "./src/state/reportFolders.ts",
-      "default": "./src/state/reportFolders.ts"
+      "types": "./src/state/reportFolders.fork.ts",
+      "default": "./src/state/reportFolders.fork.ts"
     },
     "./state/thread-relationships": {
       "types": "./src/state/threadRelationships.ts",

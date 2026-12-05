@@ -41,7 +41,7 @@ import * as ServerSettings from "../../../serverSettings.ts";
 import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
 import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import * as ThreadLaunchService from "../../../orchestration-v2/ThreadLaunchService.ts";
-import * as ThreadAccountService from "../../../usage/ThreadAccountService.ts";
+import * as ThreadAccountService from "../../../usage/ThreadAccountService.fork.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";

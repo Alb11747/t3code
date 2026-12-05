@@ -46,7 +46,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import {
   CODEX_PAUSED_DETAIL,
   CODEX_ROUTING_UNAVAILABLE_DETAIL,
-} from "../usage/codexUsageAdmission.ts";
+} from "../usage/codexUsageAdmission.fork.ts";
 
 export class CodexTextGenerationRoutingError extends Schema.TaggedError<CodexTextGenerationRoutingError>()(
   "CodexTextGenerationRoutingError",

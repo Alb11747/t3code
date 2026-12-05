@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { DEFAULT_THREAD_REPORT_ON } from "./threadReportTo.ts";
+import { DEFAULT_THREAD_REPORT_ON } from "./threadReportTo.fork.ts";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import { AuthMcpClientAccess } from "./auth.ts";
@@ -8,8 +8,8 @@ import {
   ClaudeKeepWarmAction,
   OrchestratorMcpThreadAccountHold,
   OrchestratorMcpThreadStall,
-} from "./claudeKeepWarm.ts";
-import { AccountName, PacedWindow, type ThreadPaced } from "./threadAccount.ts";
+} from "./claudeKeepWarm.fork.ts";
+import { AccountName, PacedWindow, type ThreadPaced } from "./threadAccount.fork.ts";
 import {
   ContextTransferId,
   EnvironmentId,
@@ -34,7 +34,7 @@ import {
   ScheduledTaskSchedule,
   ScheduledTaskUpsertSchedule,
 } from "./scheduledTask.ts";
-import { ScheduledTaskScriptCheck, ScheduledTaskScriptSource } from "./scheduledTaskScript.ts";
+import { ScheduledTaskScriptCheck, ScheduledTaskScriptSource } from "./scheduledTaskScript.fork.ts";
 import { ProviderInteractionMode, ProviderRequestKind, RuntimeMode } from "./providerPolicy.ts";
 import { PullRequestState } from "./pullRequest.ts";
 import {
@@ -45,7 +45,7 @@ import {
 import { secretRequestPageUrl } from "./secretRequest.ts";
 import { hasOnlyPairedSurrogates } from "./threadMetadataMcp.ts";
 import { LastThreadTitleRegeneration, ThreadTitleRegeneration } from "./threadTitle.ts";
-import { ThreadContextNote } from "./threadContextNote.ts";
+import { ThreadContextNote } from "./threadContextNote.fork.ts";
 import {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,

@@ -6,7 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
-import { hydrateCompactionForkSupport } from "./CompactionForkSupport.ts";
+import { hydrateCompactionForkSupport } from "./CompactionSupport.fork.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -19,7 +19,7 @@ import type {
   OrchestrationV2SearchThreadResult,
   OrchestrationV2ThreadHistoryPage,
 } from "@t3tools/contracts";
-import { deriveKeepWarmHold, keepWarmShellFields } from "./claudeKeepWarmShell.ts";
+import { deriveKeepWarmHold, keepWarmShellFields } from "./claudeKeepWarmShell.fork.ts";
 import {
   latestRootProviderFailure,
   latestUnheldRun,
@@ -116,7 +116,7 @@ import {
   looseThreadPathKey,
   type PathUseCandidates,
   type ThreadPathCandidate,
-} from "./threadPathUse.ts";
+} from "./threadPathUse.fork.ts";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as Statement from "effect/sql/Statement";
 

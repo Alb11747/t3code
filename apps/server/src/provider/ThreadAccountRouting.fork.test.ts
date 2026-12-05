@@ -22,7 +22,7 @@ import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import type { RouterListing } from "../usage/cliproxyApi.ts";
 import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
-import * as ThreadAccountRouting from "./ThreadAccountRouting.ts";
+import * as ThreadAccountRouting from "./ThreadAccountRouting.fork.ts";
 
 const PROVIDER_THREAD = ProviderThreadId.make("provider-thread-claude");
 const OTHER_PROVIDER_THREAD = ProviderThreadId.make("provider-thread-other");

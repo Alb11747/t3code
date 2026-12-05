@@ -98,14 +98,14 @@ import { linkedCallersOnly } from "../../mcp/McpInvocationContext.ts";
 import { PreviewControlsToolkit } from "../../mcp/toolkits/previewControls/tools.ts";
 import { HtmlToolkit } from "../../mcp/toolkits/html/tools.ts";
 import { MessageToolkit } from "../../mcp/toolkits/message/tools.ts";
-import { MessageSearchToolkit } from "../../mcp/toolkits/messageSearch/tools.ts";
+import { MessageSearchToolkit } from "../../mcp/toolkits/messageSearch/tools.fork.ts";
 import { EnvironmentToolkit } from "../../mcp/toolkits/environment/tools.ts";
 import { ThemeToolkit } from "../../mcp/toolkits/theme/tools.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
 import { WorktreeToolkit } from "../../mcp/toolkits/worktree/tools.ts";
 import { ThreadToolkit } from "../../mcp/toolkits/thread/tools.ts";
 import { OrchestratorToolkit } from "../../mcp/toolkits/orchestrator/tools.ts";
-import * as ClaudeKeepWarm from "../../provider/ClaudeKeepWarm.ts";
+import * as ClaudeKeepWarm from "../../provider/ClaudeKeepWarm.fork.ts";
 import { ClaudeExecutableFileCheck } from "../../provider/Drivers/ClaudeExecutable.ts";
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,

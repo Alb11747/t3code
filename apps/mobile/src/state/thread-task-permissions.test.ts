@@ -195,7 +195,7 @@ vi.mock("./use-thread-outbox", async () => {
   return { dispatchingQueuedMessageIdsAtom: Atom.make({}), useThreadOutboxMessages: () => ({}) };
 });
 vi.mock("./thread-outbox", () => ({ enqueueThreadOutboxMessage: state.enqueue }));
-vi.mock("./thread-account-send-guard", () => ({
+vi.mock("./thread-account-send-guard.fork", () => ({
   confirmThreadAccountForSend: state.confirmAccount,
 }));
 vi.mock("./composer-attachment-uploads", async () => {

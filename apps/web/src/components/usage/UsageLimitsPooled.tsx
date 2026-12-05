@@ -14,13 +14,13 @@ import { useState } from "react";
 
 import { useNowAfter } from "../../hooks/useDeadline";
 import { ensureLocalApi } from "../../localApi";
-import { QuotaReadAt } from "./QuotaReadAt";
+import { QuotaReadAt } from "./QuotaReadAt.fork";
 import { RedactedSensitiveText } from "../settings/RedactedSensitiveText";
 import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
 import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
-import { HttpQuotaMatrix, UsageLimitPools } from "./UsageLimitMatrix";
+import { HttpQuotaMatrix, UsageLimitPools } from "./UsageLimitMatrix.fork";
 import {
   collectExternalUsageLinks,
   collectLimitNotices,

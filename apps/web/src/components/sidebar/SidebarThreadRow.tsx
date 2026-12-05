@@ -133,11 +133,11 @@ import {
   ThreadSearchPullRequestNumber,
 } from "../ThreadStatusIndicators";
 import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "../Sidebar.snooze";
-import { loadUsageResetSnoozeOptions, usageResetSnoozeChoice } from "../usageResetSnooze";
+import { loadUsageResetSnoozeOptions, usageResetSnoozeChoice } from "../usageResetSnooze.fork";
 import type { UsageResetSnoozeOption } from "@t3tools/client-runtime/usage-reset-snooze";
 import { useThreadShell } from "../../state/entities";
 import { ProjectFavicon, type ProjectFaviconProject } from "../ProjectFavicon";
-import { SidebarReportFolderToggle } from "./SidebarReportFolderToggle";
+import { SidebarReportFolderToggle } from "./SidebarReportFolderToggle.fork";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
 import { makeWorkspaceFileDropHandlers } from "../chat/workspaceFileDrop";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";

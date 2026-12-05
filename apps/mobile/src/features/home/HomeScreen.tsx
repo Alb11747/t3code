@@ -96,8 +96,8 @@ import { useThreadListV2ShelfPreferences } from "../threads/use-thread-list-v2-s
 import {
   ThreadListV2ReportChildIndent,
   ThreadListV2ReportFolderRow,
-} from "../threads/thread-list-v2-report-folder";
-import { useThreadListV2ReportFolderPreferences } from "../threads/use-thread-list-v2-report-folders";
+} from "../threads/thread-list-v2-report-folder.fork";
+import { useThreadListV2ReportFolderPreferences } from "../threads/use-thread-list-v2-report-folders.fork";
 import type { HomeListFilterMenuEnvironment } from "./home-list-filter-menu";
 import {
   buildHomeProjectScopes,

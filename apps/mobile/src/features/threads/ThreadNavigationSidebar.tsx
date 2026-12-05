@@ -33,8 +33,8 @@ import { useThreadListV2ShelfPreferences } from "./use-thread-list-v2-shelf-pref
 import {
   ThreadListV2ReportChildIndent,
   ThreadListV2ReportFolderRow,
-} from "./thread-list-v2-report-folder";
-import { useThreadListV2ReportFolderPreferences } from "./use-thread-list-v2-report-folders";
+} from "./thread-list-v2-report-folder.fork";
+import { useThreadListV2ReportFolderPreferences } from "./use-thread-list-v2-report-folders.fork";
 import { useThreadListNow } from "./use-thread-list-now";
 import { usePendingThreadOrder } from "../../state/thread-order";
 import { threadListEnvironmentsAtom } from "../../state/presentation";

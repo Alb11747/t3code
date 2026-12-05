@@ -95,8 +95,8 @@ import { readEnvironmentScope } from "~/state/session";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { EnvironmentRow, useEnvironmentTransportLabel } from "./EnvironmentRow";
 import { SettingsGroup } from "./SettingsGroup";
-import { ScheduledTaskTimeZoneField } from "./ScheduledTaskTimeZoneField";
-import { ScheduledTaskScriptSection } from "./ScheduledTaskScriptSection";
+import { ScheduledTaskTimeZoneField } from "./ScheduledTaskTimeZoneField.fork";
+import { ScheduledTaskScriptSection } from "./ScheduledTaskScriptSection.fork";
 import {
   scheduledTaskScriptDraft,
   scheduledTaskScriptUpsertFields,

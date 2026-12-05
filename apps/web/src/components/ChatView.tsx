@@ -48,8 +48,8 @@ import {
   codexUsageHoldBannerItem,
   useUsageLimitRecoveryBannerItem,
 } from "./chat/UsageLimitRecoveryBanner";
-import { keepWarmStallBannerItem } from "./chat/KeepWarmStallBanner";
-import { pacedWaitBannerItem } from "./chat/PacedWaitBanner";
+import { keepWarmStallBannerItem } from "./chat/KeepWarmStallBanner.fork";
+import { pacedWaitBannerItem } from "./chat/PacedWaitBanner.fork";
 import {
   activeKeepWarmHold,
   heldRunIsCompaction,

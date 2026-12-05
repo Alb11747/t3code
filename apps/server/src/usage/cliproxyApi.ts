@@ -27,7 +27,7 @@ import {
   RouterAccountPace,
   RouterPacedSessions,
   unpacedBody,
-} from "./pacedSessions.ts";
+} from "./pacedSessions.fork.ts";
 import { codexRateLimitsToLimits } from "../provider/codexUsageLimits.ts";
 import { claudeUsageResponseToLimits } from "../provider/claudeUsageLimits.ts";
 import {

@@ -19,7 +19,7 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
 import { ServerActivation } from "../serverActivation.ts";
-import * as DelegatedTaskHoldReactor from "./DelegatedTaskHoldReactor.ts";
+import * as DelegatedTaskHoldReactor from "./DelegatedTaskHoldReactor.fork.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";

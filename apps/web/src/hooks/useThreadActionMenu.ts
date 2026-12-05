@@ -6,7 +6,7 @@ import {
 } from "@t3tools/client-runtime/usage-reset-snooze";
 import { requestCustomSnooze } from "../components/CustomSnoozeDialog";
 import { openGuestShareDialog } from "../components/chat/guestShareDialogState";
-import { openContextNoteDialog } from "../components/chat/contextNoteDialogState";
+import { openContextNoteDialog } from "../components/chat/contextNoteDialogState.fork";
 import {
   type AtomCommandResult,
   isAtomCommandInterrupted,
@@ -29,7 +29,7 @@ import { pickSnoozePreset, resolveSnoozePresets } from "../components/Sidebar.sn
 import {
   loadUsageResetSnoozeOptions,
   usageResetSnoozeChoice,
-} from "../components/usageResetSnooze";
+} from "../components/usageResetSnooze.fork";
 import {
   buildThreadActionMenuItems,
   canMarkLatestRunUnread,
@@ -63,7 +63,7 @@ import {
 import { reportFoldMenuState } from "@t3tools/client-runtime/state/report-folders";
 import { usePrimaryEnvironmentId } from "../state/environments";
 import { readLocalApi } from "../localApi";
-import { cancelPendingMenuOpen, startMenuOpen } from "../menuOpenGuard";
+import { cancelPendingMenuOpen, startMenuOpen } from "../menuOpenGuard.fork";
 import { configuredHostedAppUrl } from "../hostedPairing";
 import {
   deriveLogicalProjectKeyFromSettings,

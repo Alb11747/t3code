@@ -1,4 +1,4 @@
-import { CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL } from "../ProviderPromptRefusal.ts";
+import { CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL } from "../ProviderPromptRefusal.fork.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
   compactDynamicToolOutput,
@@ -13,10 +13,13 @@ import {
   claudeFailureRecoverable,
   claudeOverloadRetryDelayMs,
   claudeQueryErrorFailure,
-} from "./ClaudeFailurePolicy.ts";
-import { clampToProviderRetryWindow, providerRetryWindowExpired } from "./ProviderRetryWindow.ts";
-import { claudeThinkingRecoveryEnvironment } from "./ClaudeThinkingRecovery.ts";
-import { claudeGatewayQuotaFailure } from "./claudeGatewayQuota.ts";
+} from "./ClaudeFailurePolicy.fork.ts";
+import {
+  clampToProviderRetryWindow,
+  providerRetryWindowExpired,
+} from "./ProviderRetryWindow.fork.ts";
+import { claudeThinkingRecoveryEnvironment } from "./ClaudeThinkingRecovery.fork.ts";
+import { claudeGatewayQuotaFailure } from "./claudeGatewayQuota.fork.ts";
 import {
   awaitClaudeQuestionWait,
   claudeQuestionWaitWindow,
@@ -25,14 +28,14 @@ import {
   makeClaudeQuestionWait,
   type ClaudeQuestionInterrupter,
   type ClaudeQuestionWait,
-} from "./ClaudeQuestionWait.ts";
+} from "./ClaudeQuestionWait.fork.ts";
 import {
   dynamicToolTitle,
   formatReadToolLabel,
   formatSearchToolLabel,
 } from "@t3tools/shared/toolActivity";
 import { field, text } from "../unknownField.ts";
-import { groupAgentReportOffers } from "../AgentMessageBatch.ts";
+import { groupAgentReportOffers } from "../AgentMessageBatch.fork.ts";
 import { mergeWorkflowAgentMetadata, type WorkflowAgentMetadata } from "../workflowAgentAnswers.ts";
 import {
   initialWorkflowAgentTranscriptCursor,
@@ -109,7 +112,7 @@ import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
-import * as WindowsClaudeJob from "../../process/windowsClaudeJob.ts";
+import * as WindowsClaudeJob from "../../process/windowsClaudeJob.fork.ts";
 import { ResourceMonitorBinary } from "../../resourceTelemetry/ResourceMonitorBinary.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { applyClaudePromptEffortPrefix } from "@t3tools/shared/model";
@@ -230,12 +233,12 @@ import { NativeTelemetryClient } from "../../resourceTelemetry/NativeTelemetryCl
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
-import { resolveAutoCompactLimit } from "../../provider/autoCompactLimit.ts";
+import { resolveAutoCompactLimit } from "../../provider/autoCompactLimit.fork.ts";
 import {
   DEFAULT_ADVISORY_COMPACTION_THRESHOLD,
   formatCompactionReminder,
-} from "./compactionReminder.ts";
-import * as ClaudeKeepWarm from "../../provider/ClaudeKeepWarm.ts";
+} from "./compactionReminder.fork.ts";
+import * as ClaudeKeepWarm from "../../provider/ClaudeKeepWarm.fork.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";

@@ -48,7 +48,7 @@ import {
 } from "../observability/Metrics.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { ServerConfig } from "../config.ts";
-import * as IssueWatchService from "../issueWatch/IssueWatchService.ts";
+import * as IssueWatchService from "../issueWatch/IssueWatchService.fork.ts";
 import { ServerActivation } from "../serverActivation.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";

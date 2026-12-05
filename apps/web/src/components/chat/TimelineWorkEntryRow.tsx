@@ -1,5 +1,5 @@
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
-import { DroppedThinkingRetryAction } from "./DroppedThinkingRetryAction";
+import { DroppedThinkingRetryAction } from "./DroppedThinkingRetryAction.fork";
 import { isClaudeThinkingPrefixMismatch } from "@t3tools/shared/orchestrationV2ClaudeThinkingRecovery";
 import { WorkLogDetails, WorkLogRow } from "./WorkLog";
 import {

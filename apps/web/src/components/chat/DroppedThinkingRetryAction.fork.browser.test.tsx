@@ -36,7 +36,7 @@ vi.mock(import("../../state/use-orchestration-command"), () => ({
 
 import { render } from "../../../test/render";
 import { makeThreadProjectionFixture } from "../../test-fixtures";
-import { DroppedThinkingRetryAction } from "./DroppedThinkingRetryAction";
+import { DroppedThinkingRetryAction } from "./DroppedThinkingRetryAction.fork";
 
 const environmentId = EnvironmentId.make("environment:remote");
 const runId = RunId.make("run:failed");

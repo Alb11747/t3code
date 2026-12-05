@@ -31,7 +31,7 @@ import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { UsageAccessDialog } from "../usage/UsageAccessDialog";
 import { formatContextWindowCompactionMessage } from "./compaction.logic";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
-import { QuotaReadAt } from "../usage/QuotaReadAt";
+import { QuotaReadAt } from "../usage/QuotaReadAt.fork";
 import {
   nextPoolReset,
   poolSources,

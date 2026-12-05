@@ -5,7 +5,7 @@ import { useLoadBalancedEnvironment } from "../../hooks/useLoadBalancedEnvironme
 import { useLogicalProjectEnvironments } from "../../hooks/useLogicalProjectEnvironments";
 import { useScratchProject } from "../../hooks/useScratchProject";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { rememberSelectedMachine } from "../../lastSelectedMachine";
+import { rememberSelectedMachine } from "../../lastSelectedMachine.fork";
 import {
   type EnvironmentId,
   type ProviderDriverKind,

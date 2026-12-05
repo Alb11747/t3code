@@ -14,7 +14,7 @@ import {
   looseThreadPathKey,
   resolvePathUses,
   type PathUses,
-} from "./threadPathUse.ts";
+} from "./threadPathUse.fork.ts";
 import {
   type ChatAttachment,
   CommandId,
@@ -78,9 +78,9 @@ import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import {
   COMPACTION_BACKLOG_FAILURE_CODE,
   readCompactionBacklogError,
-} from "./CompactionBacklog.ts";
+} from "./CompactionBacklog.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
-import { isBatchableAgentText } from "./AgentMessageBatch.ts";
+import { isBatchableAgentText } from "./AgentMessageBatch.fork.ts";
 import { isPassiveInboxRun } from "./QueuedRunOrder.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { projectedRowEncodedBytes } from "./threadHistoryPaging.ts";
@@ -92,7 +92,7 @@ import { projectTurnItemForDetail } from "./WireProjection.ts";
 import { cancelledBeforeStart, latestRestartContinuation } from "./RestartBackgroundNote.ts";
 import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
-import { ClaudeKeepWarm } from "../provider/ClaudeKeepWarm.ts";
+import { ClaudeKeepWarm } from "../provider/ClaudeKeepWarm.fork.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";

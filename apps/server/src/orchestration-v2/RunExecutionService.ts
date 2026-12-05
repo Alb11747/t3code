@@ -1,5 +1,5 @@
-import { isAccountMoveCompaction } from "../provider/ThreadAccountRouting.ts";
-import { refusedBeforePrompt } from "./ProviderPromptRefusal.ts";
+import { isAccountMoveCompaction } from "../provider/ThreadAccountRouting.fork.ts";
+import { refusedBeforePrompt } from "./ProviderPromptRefusal.fork.ts";
 import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {

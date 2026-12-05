@@ -2,7 +2,7 @@ import { reportingThreadNoticePresentation } from "@t3tools/client-runtime/work-
 import { SubagentCard, SubagentRowContent } from "./SubagentRow";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
-import { DroppedThinkingRetryAction } from "./DroppedThinkingRetryAction";
+import { DroppedThinkingRetryAction } from "./DroppedThinkingRetryAction.fork";
 import { isClaudeThinkingPrefixMismatch } from "@t3tools/shared/orchestrationV2ClaudeThinkingRecovery";
 import { ThreadSubagentGroup } from "./thread-subagent-group";
 import { ProposedPlanCard } from "./ProposedPlanCard";

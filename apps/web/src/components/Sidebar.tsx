@@ -142,8 +142,8 @@ import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib
 import { useClientSettings } from "../hooks/useSettings";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
-import { useSidebarReportFolders } from "./sidebar/useSidebarReportFolders";
-import { SidebarReportChildRow } from "./sidebar/SidebarReportChildRow";
+import { useSidebarReportFolders } from "./sidebar/useSidebarReportFolders.fork";
+import { SidebarReportChildRow } from "./sidebar/SidebarReportChildRow.fork";
 import { reportFoldMenuState } from "@t3tools/client-runtime/state/report-folders";
 import { useNowMinute } from "../hooks/useNowMinute";
 import {
@@ -172,7 +172,7 @@ import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
-import { openContextNoteDialog } from "./chat/contextNoteDialogState";
+import { openContextNoteDialog } from "./chat/contextNoteDialogState.fork";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { openThreadWorkspaceDialog, readCanMoveThreadWorkspace } from "../state/threadWorkspace";
 import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
@@ -249,8 +249,8 @@ import {
   snoozeWakeLabel,
   type SnoozePreset,
 } from "./Sidebar.snooze";
-import { loadUsageResetSnoozeOptions, usageResetSnoozeChoice } from "./usageResetSnooze";
-import { startMenuOpen } from "../menuOpenGuard";
+import { loadUsageResetSnoozeOptions, usageResetSnoozeChoice } from "./usageResetSnooze.fork";
+import { startMenuOpen } from "../menuOpenGuard.fork";
 import { mergeUsageResetSnoozeOptions } from "@t3tools/client-runtime/usage-reset-snooze";
 import { ProjectFavicon } from "./ProjectFavicon";
 import { deriveProviderEntriesByEnvironment } from "../providerInstances";

@@ -13,13 +13,13 @@ import * as Layer from "effect/Layer";
 import { McpSchema, McpServer } from "effect/ai";
 
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
-import * as ClaudeKeepWarm from "../../../provider/ClaudeKeepWarm.ts";
-import * as ThreadAccountService from "../../../usage/ThreadAccountService.ts";
+import * as ClaudeKeepWarm from "../../../provider/ClaudeKeepWarm.fork.ts";
+import * as ThreadAccountService from "../../../usage/ThreadAccountService.fork.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
-import * as StallHandlers from "./handlers.ts";
-import { StallToolkit } from "./tools.ts";
+import * as StallHandlers from "./handlers.fork.ts";
+import { StallToolkit } from "./tools.fork.ts";
 
 const threadId = ThreadId.make("stall-thread");
 const scope: McpInvocationContext.McpInvocationScope = {

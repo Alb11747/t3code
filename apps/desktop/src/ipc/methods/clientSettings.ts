@@ -6,7 +6,7 @@ import * as Schema from "effect/Schema";
 import { applyLanguage } from "../../i18n/messages.ts";
 import * as DesktopClientSettings from "../../settings/DesktopClientSettings.ts";
 import * as DesktopSnapShot from "../../snapShot/DesktopSnapShot.ts";
-import * as DesktopTray from "../../window/DesktopTray.ts";
+import * as DesktopTray from "../../window/DesktopTray.fork.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 

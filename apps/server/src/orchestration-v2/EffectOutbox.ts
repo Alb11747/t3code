@@ -22,7 +22,7 @@ import {
   type ThreadReportTo,
   TurnItemId,
 } from "@t3tools/contracts";
-import { REPORT_TO_NOTICE_MESSAGE_PREFIX } from "./ReportToDeliveryFailure.ts";
+import { REPORT_TO_NOTICE_MESSAGE_PREFIX } from "./ReportToDeliveryFailure.fork.ts";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
@@ -37,7 +37,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { ReportToNotice } from "../peer/reportToNotice.ts";
+import { ReportToNotice } from "../peer/reportToNotice.fork.ts";
 import { forkParked } from "../serverActivation.ts";
 
 export const peerReportEffectPrefix = (owner: ThreadReportTo, action: "send" | "cancel") =>

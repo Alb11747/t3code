@@ -51,9 +51,9 @@ import {
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { THEME_GUIDE } from "@t3tools/shared/themeCss";
 import { formatThreadLink, threadLinkCandidates } from "@t3tools/shared/threadLinks";
-import { readThreadAddressLink } from "../../apps/server/src/mcp/mcpAddresses.ts";
+import { readThreadAddressLink } from "../../apps/server/src/mcp/mcpAddresses.fork.ts";
 import { buildCodexAdditionalContext } from "../../apps/server/src/provider/CodexDeveloperInstructions.ts";
-import { formatCompactionReminder } from "../../apps/server/src/orchestration-v2/Adapters/compactionReminder.ts";
+import { formatCompactionReminder } from "../../apps/server/src/orchestration-v2/Adapters/compactionReminder.fork.ts";
 import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
 import { withInlineContext } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
@@ -73,7 +73,7 @@ import { EnvironmentToolkit } from "../../apps/server/src/mcp/toolkits/environme
 import { HtmlToolkit } from "../../apps/server/src/mcp/toolkits/html/tools.ts";
 import { IssuesToolkit } from "../../apps/server/src/mcp/toolkits/issues/tools.ts";
 import { MessageToolkit } from "../../apps/server/src/mcp/toolkits/message/tools.ts";
-import { MessageSearchToolkit } from "../../apps/server/src/mcp/toolkits/messageSearch/tools.ts";
+import { MessageSearchToolkit } from "../../apps/server/src/mcp/toolkits/messageSearch/tools.fork.ts";
 import { OrchestratorToolkit } from "../../apps/server/src/mcp/toolkits/orchestrator/tools.ts";
 import { PreviewToolkit } from "../../apps/server/src/mcp/toolkits/preview/tools.ts";
 import { PreviewControlsToolkit } from "../../apps/server/src/mcp/toolkits/previewControls/tools.ts";
@@ -84,8 +84,8 @@ import {
 } from "../../apps/server/src/mcp/toolkits/pullRequests/tools.ts";
 import { ThemeToolkit } from "../../apps/server/src/mcp/toolkits/theme/tools.ts";
 import { ThreadToolkit } from "../../apps/server/src/mcp/toolkits/thread/tools.ts";
-import { UsageToolkit } from "../../apps/server/src/mcp/toolkits/usage/tools.ts";
-import { StallToolkit } from "../../apps/server/src/mcp/toolkits/stall/tools.ts";
+import { UsageToolkit } from "../../apps/server/src/mcp/toolkits/usage/tools.fork.ts";
+import { StallToolkit } from "../../apps/server/src/mcp/toolkits/stall/tools.fork.ts";
 import { WorktreeToolkit } from "../../apps/server/src/mcp/toolkits/worktree/tools.ts";
 import {
   CLAUDE_PROVIDER,

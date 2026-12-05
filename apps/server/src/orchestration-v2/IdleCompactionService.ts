@@ -43,13 +43,13 @@ import {
   lastStartedOrPendingRun,
 } from "./IdleCompaction.ts";
 import { exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
-import { isThreadAlias, threadForBinding } from "./ThreadAlias.ts";
+import { isThreadAlias, threadForBinding } from "./ThreadAlias.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import {
   makePrepareRestart,
   type ClaudeIdleEvaluation,
   type PrepareRestartError,
-} from "./PrepareRestart.ts";
+} from "./PrepareRestart.fork.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 export class IdleCompactionService extends Context.Service<

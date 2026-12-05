@@ -44,7 +44,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import { attachmentRelativePath } from "../../attachmentStore.ts";
-import * as ClaudeKeepWarm from "../../provider/ClaudeKeepWarm.ts";
+import * as ClaudeKeepWarm from "../../provider/ClaudeKeepWarm.fork.ts";
 import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
 
 type HarnessServices =

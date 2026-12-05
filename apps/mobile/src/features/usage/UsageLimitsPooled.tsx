@@ -47,7 +47,7 @@ import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-con
 import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import { refillLabel, ResetCredits, resetLabels, WindowRow } from "./UsageLimitsSection";
 import { usageProviderKind, useProviderColors } from "./usageProviders";
-import { routesThreads, UsageRouting } from "./UsageRouting";
+import { routesThreads, UsageRouting } from "./UsageRouting.fork";
 
 type CodexCreditSource = ReturnType<typeof collectCodexCreditPolicies>[number];
 

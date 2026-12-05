@@ -59,7 +59,7 @@ import {
   ClaudeKeepWarm,
   QUOTA_PIN_HOLD_GRACE_MS,
   routerHoldDeadline,
-} from "../provider/ClaudeKeepWarm.ts";
+} from "../provider/ClaudeKeepWarm.fork.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProjectService from "../project/ProjectService.ts";

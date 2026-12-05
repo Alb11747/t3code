@@ -34,7 +34,7 @@ import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { formatMalformedUsageWarning } from "@t3tools/shared/usageFormat";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as HubModelAliases from "../provider/HubModelAliases.ts";
+import * as HubModelAliases from "../provider/HubModelAliases.fork.ts";
 import { BUILT_IN_USAGE_DRIVERS, type BuiltInUsageReadersEnv } from "../provider/builtInDrivers.ts";
 import type { ProviderDriver } from "@t3tools/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
@@ -64,7 +64,7 @@ import {
   readPhysicalSourceId,
   readTranscriptRecords,
 } from "./usageTranscriptReader.ts";
-import { makeServedUsageModel } from "./servedUsageModel.ts";
+import { makeServedUsageModel } from "./servedUsageModel.fork.ts";
 import {
   decodeScanCache,
   dedupeWithinFile,

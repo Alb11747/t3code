@@ -123,7 +123,7 @@ vi.mock("../components/Sidebar.snooze", () => ({
   ],
   snoozeWakeDescription: () => "later",
 }));
-vi.mock("../components/usageResetSnooze", () => ({
+vi.mock("../components/usageResetSnooze.fork", () => ({
   loadUsageResetSnoozeOptions: () => state.usageResetOptions(),
   usageResetSnoozeChoice: vi.fn(),
 }));

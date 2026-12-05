@@ -87,12 +87,12 @@ import {
   holdActionInEnvironment,
   withDelegateStartOutcome,
   isTerminalTaskStatus,
-} from "./RunStartOutcome.ts";
+} from "./RunStartOutcome.fork.ts";
 import {
   ClaudeKeepWarm,
   routerHoldFollowsTurn,
   routerHoldOutcome,
-} from "../provider/ClaudeKeepWarm.ts";
+} from "../provider/ClaudeKeepWarm.fork.ts";
 
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { isModelFamilyAlias, resolveFamilyAlias } from "@t3tools/shared/latestModel";
@@ -150,11 +150,11 @@ import {
   runOutcome,
 } from "../orchestration-v2/RestartBackgroundNote.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import { canonicalAbsolutePath } from "../orchestration-v2/threadPathUse.ts";
+import { canonicalAbsolutePath } from "../orchestration-v2/threadPathUse.fork.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
 import { firstLineTitle } from "./firstLineTitle.ts";
-import { reportOnChoiceOf, resolveReportTo } from "./reportTo.ts";
-import { finishedReportToNoticeMessageId } from "../orchestration-v2/ReportToNotices.ts";
+import { reportOnChoiceOf, resolveReportTo } from "./reportTo.fork.ts";
+import { finishedReportToNoticeMessageId } from "../orchestration-v2/ReportToNotices.fork.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { assertNotLinked } from "./linkOrigin.ts";
@@ -164,8 +164,8 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as ThreadAccountRouting from "../provider/ThreadAccountRouting.ts";
-import * as ThreadAccountService from "../usage/ThreadAccountService.ts";
+import * as ThreadAccountRouting from "../provider/ThreadAccountRouting.fork.ts";
+import * as ThreadAccountService from "../usage/ThreadAccountService.fork.ts";
 import {
   clientModeCeiling,
   type McpInvocationScope,
@@ -190,12 +190,12 @@ import {
   prefixlessDelegatedThreadId,
   readThreadAddressLink,
   trailingIdMatches,
-} from "./mcpAddresses.ts";
+} from "./mcpAddresses.fork.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
-import * as FamilyAliases from "./modelFamilyAliases.ts";
+import * as FamilyAliases from "./modelFamilyAliases.fork.ts";
 
 // Return recoverable handles before common MCP client timeouts expire.
 const DEFAULT_WAIT_TIMEOUT_MS = 30_000;

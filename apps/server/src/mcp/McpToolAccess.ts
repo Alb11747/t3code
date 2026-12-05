@@ -33,9 +33,9 @@ import {
   callerLinkOrigin,
 } from "./linkOrigin.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
-import { readThreadAddressLink, resolveThreadAddresses } from "./mcpAddresses.ts";
+import { readThreadAddressLink, resolveThreadAddresses } from "./mcpAddresses.fork.ts";
 import { stableCommandId, threadSendOperation } from "./OrchestratorMcpService.ts";
-import { isThreadAlias, resolveThreadAlias } from "../orchestration-v2/ThreadAlias.ts";
+import { isThreadAlias, resolveThreadAlias } from "../orchestration-v2/ThreadAlias.fork.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./delegatedTaskModes.ts";
 import {

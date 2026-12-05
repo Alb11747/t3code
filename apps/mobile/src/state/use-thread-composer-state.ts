@@ -85,7 +85,7 @@ import {
 } from "../features/threads/pending-thread-feed";
 import { threadAllowsProviderSwitch } from "./thread-provider-switching";
 import { appAtomRegistry } from "./atom-registry";
-import { confirmThreadAccountForSend } from "./thread-account-send-guard";
+import { confirmThreadAccountForSend } from "./thread-account-send-guard.fork";
 import { accountRequestKind } from "@t3tools/client-runtime/thread-account-guard";
 import { pendingThreadCreationMessage } from "./pending-thread-creation";
 import type { SideChatMessage } from "../features/threads/useStartSideChat";

@@ -6,7 +6,7 @@ import {
   OrchestrationV2SearchThreadsResult,
 } from "./orchestrationV2.ts";
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
-import { ClaudeKeepWarmActionError, ClaudeKeepWarmActionInput } from "./claudeKeepWarm.ts";
+import { ClaudeKeepWarmActionError, ClaudeKeepWarmActionInput } from "./claudeKeepWarm.fork.ts";
 import {
   ThreadAccountError,
   ThreadAccountPreview,
@@ -17,12 +17,12 @@ import {
   ThreadAccountState,
   ThreadAccountStateInput,
   ThreadAccountSteerInput,
-} from "./threadAccount.ts";
+} from "./threadAccount.fork.ts";
 import {
   UsageResetSnooze,
   UsageResetSnoozeError,
   UsageResetSnoozeInput,
-} from "./usageResetSnooze.ts";
+} from "./usageResetSnooze.fork.ts";
 import { AgentToolsList, AgentToolsListError, AgentToolsListInput } from "./agentTools.ts";
 import {
   McpAppCallToolInput,
@@ -497,7 +497,7 @@ import {
 import {
   ScheduledTaskTestScriptInput,
   ScheduledTaskTestScriptResult,
-} from "./scheduledTaskScript.ts";
+} from "./scheduledTaskScript.fork.ts";
 import { SecretRequestAnswerInput, SecretRequestError } from "./secretRequest.ts";
 import { AgentFeedbackAnswerInput, AgentFeedbackRequestError } from "./agentFeedback.ts";
 import {

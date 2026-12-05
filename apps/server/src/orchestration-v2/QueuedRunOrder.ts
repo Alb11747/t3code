@@ -9,7 +9,7 @@ import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
 import { hasClaudeSkillMention } from "../provider/Drivers/ClaudeSkillDispatch.ts";
-import { batchItemText, isBatchableAgentMessage } from "./AgentMessageBatch.ts";
+import { batchItemText, isBatchableAgentMessage } from "./AgentMessageBatch.fork.ts";
 
 export function isAutomaticCompletionRun(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,

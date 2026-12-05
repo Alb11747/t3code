@@ -49,11 +49,11 @@ import {
 } from "./baseSchemas.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
-import { ClaudeKeepWarmHold } from "./claudeKeepWarm.ts";
-import { ThreadAccountChoice, ThreadPaced } from "./threadAccount.ts";
-import { ThreadReportTo } from "./threadReportTo.ts";
+import { ClaudeKeepWarmHold } from "./claudeKeepWarm.fork.ts";
+import { ThreadAccountChoice, ThreadPaced } from "./threadAccount.fork.ts";
+import { ThreadReportTo } from "./threadReportTo.fork.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
-import { ThreadContextNote, ThreadContextNoteUpdate } from "./threadContextNote.ts";
+import { ThreadContextNote, ThreadContextNoteUpdate } from "./threadContextNote.fork.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
 import { ThreadToolOverrides } from "./agentTools.ts";

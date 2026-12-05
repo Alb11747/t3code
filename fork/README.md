@@ -22,8 +22,8 @@ one-time cold starts after a planned restart are fine.
 
 - **Mid-session prefix, runtime instructions, and MCP tool lists:** do not mutate or reorder `systemPrompt.append`, `buildRuntimeInstructions`, `T3_CODE_*_INSTRUCTIONS`, `mcpServers`, `claudeToolSearchOverride`, or Codex developer instructions and MCP servers mid-session for a live session, and keep `MCP_CONNECTION_NONBLOCKING: "0"` on resume (`apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts`, `apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts`) so an early resumed request does not fire before MCP servers connect; adding a tool or updating instructions for new or restarted sessions is fine.
 - **Process restarts and live option updates:** check `canApplyClaudeSelectionLive` (`alwaysThinkingEnabled`, clearing `effort`, `pinnedAlias`, `autoCompactLimit`), `CLAUDE_CODE_PROMPT_CACHE_TTL` / `subagentPromptCacheTtl`, and Codex `thread/resume`, `effort`, and `serviceTier` transitions; unnecessary restarts or option changes can force a cold fill.
-- **Account affinity, pins, and thinking drops:** keep `ThreadAccountRouting.ts` (`prepareTurn` pin renewal, `accountChoice`, `accountMoveDropsThinking`) and the `ThreadAccountService.ts` / `control/next` pre-send guard consistent; a missed pin renewal, stale router alias, or unguarded account switch rewrites the entire context on another account and drops earlier signed thinking blocks.
-- **Idle gaps, keep-warm holds, and question waits:** preserve `ClaudeKeepWarm.ts` (`X-T3-Keep-Warm: 1`, `CLAUDE_STREAM_IDLE_TIMEOUT_MS`, `routerHoldDeadline`, and stall actions) and `ClaudeQuestionWait.ts` (keeping `AskUserQuestion` waits under the reported cache TTL); letting a retry/stall watchdog abort a held request or waiting past cache expiry turns a cheap keep-warm read into a cold rewrite.
+- **Account affinity, pins, and thinking drops:** keep `ThreadAccountRouting.fork.ts` (`prepareTurn` pin renewal, `accountChoice`, `accountMoveDropsThinking`) and the `ThreadAccountService.fork.ts` / `control/next` pre-send guard consistent; a missed pin renewal, stale router alias, or unguarded account switch rewrites the entire context on another account and drops earlier signed thinking blocks.
+- **Idle gaps, keep-warm holds, and question waits:** preserve `ClaudeKeepWarm.fork.ts` (`X-T3-Keep-Warm: 1`, `CLAUDE_STREAM_IDLE_TIMEOUT_MS`, `routerHoldDeadline`, and stall actions) and `ClaudeQuestionWait.fork.ts` (keeping `AskUserQuestion` waits under the reported cache TTL); letting a retry/stall watchdog abort a held request or waiting past cache expiry turns a cheap keep-warm read into a cold rewrite.
 - **Compaction and cold-context guards:** keep `IdleCompaction.ts` / `IdleCompactionService.ts` (`LEAD_MS`, reuse tiers, warm-only idle compaction, `compactBeforeCacheExpires`) and the cold-Claude `contextPolicy` (`compact` vs `keep`) guard intact so account moves use a warm compaction and queued or scheduled messages wait for prerequisite compaction.
 
 ## User-requested issues and pull requests
@@ -373,6 +373,11 @@ behaviour-preserving `refactor` commit; it is not a fork change, so it needs no 
 - **Restore incidental upstream text where you can.** Re-indentation,
   reordering, and older comments brought back by a merge are pure conflict
   surface.
+- **Use the `.fork` suffix for fork-only TypeScript files.** Name source files
+  `<Name>.fork.ts` or `<Name>.fork.tsx`. Name tests `<Name>.fork.test.ts(x)`
+  and keep runner qualifiers before `.test`, as in `<Name>.fork.browser.test.tsx`.
+  Name test harnesses `<Name>.fork.testkit.ts`. Keep auto-retiring
+  `Upstream-PR` code and its tests at their original paths so sync can revert them.
 - **Prefer companion files for fork-only tests**, overriding `AGENTS.md`'s
   rule to put tests in the module's existing test file. Avoid importing from a
   test file, because that registers its tests twice. When fork tests need a

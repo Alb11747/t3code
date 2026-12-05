@@ -109,7 +109,7 @@ import {
 import { pruneNewTaskFlowStates } from "./features/threads/new-task-flow-state";
 import { pruneNewTaskBranchCheckouts } from "./features/threads/NewTaskDraftRouteScreen";
 import { installAppUpdateChecks } from "./features/updates/app-updates";
-import { installForkUpdateChecks } from "./features/updates/fork-updates";
+import { installForkUpdateChecks } from "./features/updates/updates.fork";
 import { perfProbe } from "./features/development/perf-probe-hooks";
 
 import "../global.css";

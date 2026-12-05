@@ -17,7 +17,7 @@ import {
   runStopRequested,
   type ThreadQueueWorkflowState,
 } from "./threadWorkflows.ts";
-import { runServedModelNotes } from "../servedModel.ts";
+import { runServedModelNotes } from "../servedModel.fork.ts";
 import { deriveThreadTurnSubagents, type ThreadTurnSubagents } from "./threadSubagents.ts";
 import {
   deriveUsageLimitNoticeRows,

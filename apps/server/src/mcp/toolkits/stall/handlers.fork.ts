@@ -1,0 +1,57 @@
+import { ClaudeKeepWarmActionError } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+
+import * as ClaudeKeepWarmActions from "../../../orchestration-v2/ClaudeKeepWarmActions.fork.ts";
+import * as ThreadAccountService from "../../../usage/ThreadAccountService.fork.ts";
+import * as McpToolAccess from "../../McpToolAccess.ts";
+import { readCaller } from "../../threadAccess.ts";
+import { StallToolkit } from "./tools.fork.ts";
+
+const make = Effect.gen(function* () {
+  const keepWarmActions = yield* ClaudeKeepWarmActions.make;
+  const threadAccounts = yield* ThreadAccountService.ThreadAccounts;
+  return {
+    t3_thread_stall_action: McpToolAccess.writesThreads(
+      (input) => [input.threadId],
+      // Same grant as the client RPC's operate scope: a credential that can control threads.
+      (input) =>
+        Effect.gen(function* () {
+          yield* readCaller();
+          if (input.action === "compact" && input.account !== undefined) {
+            if (input.forMinutes !== undefined || input.untilReset !== undefined) {
+              return yield* new ClaudeKeepWarmActionError({
+                threadId: input.threadId,
+                detail: "Use either forMinutes or untilReset on release.",
+              });
+            }
+            // Stops a warm stall's turn, compacts on the warm account, then continues on `account`.
+            const accountMove = yield* threadAccounts.move({
+              threadId: input.threadId,
+              account: input.account,
+              requireCompaction: true,
+              ...(input.dropThinking === undefined ? {} : { dropThinking: input.dropThinking }),
+            });
+            return { threadId: input.threadId, action: input.action, accountMove };
+          }
+          if (
+            input.action === "switch" &&
+            input.account !== undefined &&
+            input.forMinutes === undefined &&
+            input.untilReset !== true
+          ) {
+            // A keep-warm hold's turn stops and continues there; a pin hold's request just moves.
+            yield* threadAccounts.set({
+              threadId: input.threadId,
+              account: input.account,
+              ...(input.dropThinking === undefined ? {} : { dropThinking: input.dropThinking }),
+            });
+          } else {
+            yield* keepWarmActions.run(input);
+          }
+          return { threadId: input.threadId, action: input.action };
+        }),
+    ),
+  } satisfies McpToolAccess.Handlers<typeof StallToolkit.tools>;
+});
+
+export const layer = McpToolAccess.toLayer(StallToolkit, make);

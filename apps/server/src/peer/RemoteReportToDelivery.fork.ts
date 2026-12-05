@@ -1,0 +1,214 @@
+import {
+  CommandId,
+  linkOriginIsFenced,
+  type OrchestrationV2AppThread,
+  type ThreadReportTo,
+} from "@t3tools/contracts";
+import { formatThreadLink } from "@t3tools/shared/threadLinks";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
+import type * as Scope from "effect/Scope";
+
+import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
+import {
+  EffectOutboxV2,
+  peerReportEffectPrefix,
+  type EffectOutboxError,
+  type OrchestrationEffectRequestV2,
+} from "../orchestration-v2/EffectOutbox.ts";
+import {
+  layerWithOptions,
+  OrchestrationEffectExecutionError,
+  OrchestrationEffectExecutorV2,
+  runDaemonWithOptions,
+} from "../orchestration-v2/EffectWorker.ts";
+import { EventSinkV2 } from "../orchestration-v2/EventSink.ts";
+import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
+import { recordReportToDeliveryFailure } from "../orchestration-v2/ReportToDeliveryFailure.fork.ts";
+import { forkParked } from "../serverActivation.ts";
+import { PeerLinks } from "./PeerLinks.ts";
+import { PeerMcpClient, transportFailure, unconfirmedReplyDetail } from "./PeerMcpClient.ts";
+import { PeerReportToTool } from "./reportToProtocol.fork.ts";
+
+type Delivery = Extract<OrchestrationEffectRequestV2, { type: "peer-report-to.deliver" }>;
+
+export class RemoteReportToDelivery extends Context.Service<
+  RemoteReportToDelivery,
+  {
+    readonly enqueue: (
+      reporter: Pick<OrchestrationV2AppThread, "id">,
+      owner: ThreadReportTo & { readonly environmentId: Delivery["environmentId"] },
+      notice: Delivery["notice"],
+    ) => Effect.Effect<void, EffectOutboxError>;
+    readonly start: () => Effect.Effect<void, never, Scope.Scope>;
+  }
+>()("t3/peer/RemoteReportToDelivery") {}
+
+export const layer = Layer.effect(
+  RemoteReportToDelivery,
+  Effect.gen(function* () {
+    const peers = yield* PeerMcpClient;
+    const links = yield* PeerLinks;
+    const environment = yield* ServerEnvironmentIdentity;
+    const projections = yield* ProjectionStoreV2;
+    const sink = yield* EventSinkV2;
+    const outbox = yield* EffectOutboxV2;
+    const wake = yield* Queue.dropping<void>(1);
+    const environmentId = yield* environment.getEnvironmentId;
+
+    const deliveryExecutor = OrchestrationEffectExecutorV2.of({
+      execute: Effect.fn("RemoteReportToDelivery.execute")(
+        function* (job, options) {
+          const request = job.request;
+          if (request.type !== "peer-report-to.deliver") return;
+          const { notice } = request;
+          const reporter = yield* projections.findThread(job.threadId);
+          const reportTo = reporter?.reportTo;
+          if (
+            reporter == null ||
+            reporter.deletedAt !== null ||
+            reporter.archivedAt !== null ||
+            reportTo == null ||
+            reportTo.on === "never" ||
+            reportTo.threadId !== request.ownerId ||
+            reportTo.environmentId !== request.environmentId ||
+            reportTo.boundAt !== request.boundAt
+          )
+            return;
+
+          const active = "send" in notice ? notice.active : undefined;
+          if (active !== undefined) {
+            if ("requestId" in active) {
+              const { runtimeRequests } = yield* projections.getThreadRecords(
+                reporter.id,
+                ["runtimeRequests"],
+                {
+                  runtimeRequestStatuses: ["pending"],
+                },
+              );
+              if (!runtimeRequests.some((request) => request.id === active.requestId)) return;
+            } else {
+              const hold = yield* projections.getTurnItem({
+                threadId: reporter.id,
+                itemId: active.holdId,
+              });
+              if (
+                hold?.type !== "system_notice" ||
+                hold.status !== "running" ||
+                hold.keepWarm === undefined ||
+                hold.keepWarm.released === true
+              )
+                return;
+            }
+          }
+
+          const failed = (reason: string) =>
+            recordReportToDeliveryFailure(projections, sink, {
+              reporterId: reporter.id,
+              ownerId: request.ownerId,
+              messageId: "send" in notice ? notice.send.messageId : notice.cancel,
+              reason,
+            });
+          if (reporter.linkOrigin !== undefined && linkOriginIsFenced(reporter.linkOrigin)) {
+            yield* failed("The reporting thread cannot use links from this environment.");
+            return;
+          }
+
+          const link = yield* links.get(request.environmentId);
+          if (Option.isNone(link)) {
+            yield* failed("The owner's environment is no longer linked.");
+            return;
+          }
+          yield* peers
+            .call({
+              environmentId: request.environmentId,
+              tool: PeerReportToTool.name,
+              success: PeerReportToTool.successSchema,
+              arguments: {
+                threadId: request.ownerId,
+                ...("send" in notice
+                  ? {
+                      notice: {
+                        ...notice.send,
+                        text: `${notice.send.text}\n\nReporting thread ${formatThreadLink({ environmentId, threadId: reporter.id }, reporter.title)}`,
+                      },
+                    }
+                  : { cancel: notice.cancel }),
+              },
+              sender: { environmentId, threadId: reporter.id, title: reporter.title },
+              limits: {
+                runtimeMode: reporter.runtimeMode,
+                interactionMode: reporter.interactionMode,
+              },
+            })
+            .pipe(
+              Effect.timeoutOrElse({
+                duration: "45 seconds",
+                orElse: () => Effect.fail(transportFailure.replyLost),
+              }),
+              Effect.catch(
+                Effect.fnUntraced(function* (error) {
+                  if (error.code === "orchestration_error" && options?.willRetry !== false)
+                    return yield* error;
+                  const detail = unconfirmedReplyDetail(error);
+                  yield* failed(
+                    error.code === "orchestration_error"
+                      ? `${detail === undefined ? "" : detail + " "}T3 Code could not confirm delivery to the linked environment.`
+                      : error.message,
+                  );
+                }),
+              ),
+            );
+        },
+        (effect, job) =>
+          effect.pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestrationEffectExecutionError({
+                  effectId: job.id,
+                  effectType: job.request.type,
+                  cause,
+                }),
+            ),
+          ),
+      ),
+    });
+    // Keep retrying a sleeping peer; an ambiguous reply can be replayed with the same receiver key.
+    const worker = layerWithOptions({
+      workerId: `peer-report-to:${process.pid}`,
+      maxAttempts: 30,
+      peerReports: { awaitWork: Queue.take(wake) },
+    }).pipe(
+      Layer.provide(Layer.succeed(OrchestrationEffectExecutorV2, deliveryExecutor)),
+      Layer.provide(Layer.succeed(EffectOutboxV2, outbox)),
+    );
+    return RemoteReportToDelivery.of({
+      enqueue: Effect.fn("RemoteReportToDelivery.enqueue")(function* (reporter, owner, notice) {
+        const reason = "send" in notice ? "send" : "cancel";
+        const messageId = "send" in notice ? notice.send.messageId : notice.cancel;
+        const id = peerReportEffectPrefix(owner, reason) + messageId;
+        yield* outbox.enqueue([
+          {
+            id,
+            commandId: CommandId.make(id),
+            threadId: reporter.id,
+            request: {
+              type: "peer-report-to.deliver",
+              environmentId: owner.environmentId,
+              ownerId: owner.threadId,
+              ...(owner.boundAt === undefined ? {} : { boundAt: owner.boundAt }),
+              notice,
+            },
+          },
+        ]);
+        yield* Queue.offer(wake, undefined);
+      }),
+      start: Effect.fn("RemoteReportToDelivery.start")(() =>
+        forkParked(runDaemonWithOptions({ concurrency: 2 }).pipe(Effect.provide(worker))),
+      ),
+    });
+  }),
+);

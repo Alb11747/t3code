@@ -1,4 +1,4 @@
-import { isBatchableAgentMessage } from "./AgentMessageBatch.ts";
+import { isBatchableAgentMessage } from "./AgentMessageBatch.fork.ts";
 import {
   CommandId,
   parseGoalCommand,

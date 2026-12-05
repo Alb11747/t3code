@@ -16,14 +16,14 @@ import { McpSchema, McpServer } from "effect/ai";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
-import * as ThreadAccountService from "../../../usage/ThreadAccountService.ts";
+import * as ThreadAccountService from "../../../usage/ThreadAccountService.fork.ts";
 import * as UsageLimitSources from "../../../usage/UsageLimitSources.ts";
 import { advertisedJsonSchema } from "../../advertisedJsonSchema.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
-import * as UsageHandlers from "./handlers.ts";
-import { UsageToolkit } from "./tools.ts";
+import * as UsageHandlers from "./handlers.fork.ts";
+import { UsageToolkit } from "./tools.fork.ts";
 
 const threadId = ThreadId.make("usage-thread");
 const scope: McpInvocationContext.McpInvocationScope = {

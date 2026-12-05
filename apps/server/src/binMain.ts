@@ -23,7 +23,7 @@ export async function runCliCommand() {
       process.exitCode = 2;
     }
   } else if (command === "__task-script") {
-    const { runTaskScriptWorker } = await import("./scheduledTasks/taskScriptWorker.ts");
+    const { runTaskScriptWorker } = await import("./scheduledTasks/taskScriptWorker.fork.ts");
     await runTaskScriptWorker();
   } else if (command === "__managed-chatgpt-token") {
     const { runManagedChatGptTokenCli } = await import("./cli/managedChatGptToken.ts");

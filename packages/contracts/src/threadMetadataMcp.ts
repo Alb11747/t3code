@@ -9,7 +9,7 @@ import {
 } from "./baseSchemas.ts";
 import { ThreadLinkedPullRequest } from "./threadPullRequest.ts";
 import { ThreadTitleRegeneration } from "./threadTitle.ts";
-import { ThreadContextNote, ThreadContextNoteInput } from "./threadContextNote.ts";
+import { ThreadContextNote, ThreadContextNoteInput } from "./threadContextNote.fork.ts";
 
 export function hasOnlyPairedSurrogates(value: string): boolean {
   for (let index = 0; index < value.length; index += 1) {

@@ -64,7 +64,7 @@ import {
   exceededDispatchModeLimit,
   type DispatchModes,
 } from "../orchestration-v2/DispatchModeLimit.ts";
-import { isThreadAlias, resolveThreadAlias } from "../orchestration-v2/ThreadAlias.ts";
+import { isThreadAlias, resolveThreadAlias } from "../orchestration-v2/ThreadAlias.fork.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -89,8 +89,8 @@ import {
 } from "./webhookDedupe.ts";
 import { describeFailedWebhookFilter, findFailedWebhookFilter } from "./webhookFilter.ts";
 import { constantTimeEquals, verifyWebhookSignature } from "./webhookVerification.ts";
-import * as TaskScripts from "./ScheduledTaskScript.ts";
-import * as LatestModel from "./latestModel.ts";
+import * as TaskScripts from "./ScheduledTaskScript.fork.ts";
+import * as LatestModel from "./latestModel.fork.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { withLocalTracing } from "@t3tools/shared/relayTracing";
 import { routineSpan } from "@t3tools/shared/observability";

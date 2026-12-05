@@ -27,7 +27,7 @@ import {
   CODEX_PAUSED_DETAIL,
   CODEX_PLAN_QUOTA_DETAIL,
   CODEX_ROUTING_UNAVAILABLE_DETAIL,
-} from "../usage/codexUsageAdmission.ts";
+} from "../usage/codexUsageAdmission.fork.ts";
 import type { OrchestratorV2Error } from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import { forkInheritedRunOrdinals, ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";

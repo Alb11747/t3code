@@ -72,7 +72,7 @@ import {
   EnvironmentSpeechTranscriptionResult,
 } from "./speech.ts";
 import { PeerLinkClientPairingCredential, PeerLinkClientPairingRequest } from "./peerLink.ts";
-import { PrepareRestartInput, PrepareRestartResult } from "./prepareRestart.ts";
+import { PrepareRestartInput, PrepareRestartResult } from "./prepareRestart.fork.ts";
 import { SecretReference } from "./secretReference.ts";
 import {
   OrchestrationV2ShellHttpSnapshot,

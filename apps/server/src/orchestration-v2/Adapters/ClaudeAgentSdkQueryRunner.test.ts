@@ -29,7 +29,7 @@ import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
-import * as WindowsClaudeJob from "../../process/windowsClaudeJob.ts";
+import * as WindowsClaudeJob from "../../process/windowsClaudeJob.fork.ts";
 import { ResourceMonitorBinary } from "../../resourceTelemetry/ResourceMonitorBinary.ts";
 import * as LaunchedChild from "../../process/launchedChild.ts";
 import {

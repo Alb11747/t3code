@@ -1,23 +1,26 @@
 import { pipe } from "effect/Function";
-import { claudeGatewayQuotaFailure as gatewayQuotaFailure } from "./claudeGatewayQuota.ts";
+import { claudeGatewayQuotaFailure as gatewayQuotaFailure } from "./claudeGatewayQuota.fork.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
-import * as HubModelAliases from "../../provider/HubModelAliases.ts";
+import * as HubModelAliases from "../../provider/HubModelAliases.fork.ts";
 import { brokenRuntimeError } from "../../provider/providerCompatibility.ts";
 import {
   revertCodexThread,
   revertCodexThreadAfterTurn,
   revertCodexThreadFromKnownTurns,
 } from "../../provider/CodexThreadRevert.ts";
-import { resolveAutoCompactLimit } from "../../provider/autoCompactLimit.ts";
+import { resolveAutoCompactLimit } from "../../provider/autoCompactLimit.fork.ts";
 import {
   DEFAULT_ADVISORY_COMPACTION_THRESHOLD,
   formatCompactionReminder,
   type CompactionReminder,
-} from "./compactionReminder.ts";
+} from "./compactionReminder.fork.ts";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
-import { codexFailureRetryable, codexOverloadRetryDelayMs } from "./CodexRetryPolicy.ts";
-import { clampToProviderRetryWindow, providerRetryWindowExpired } from "./ProviderRetryWindow.ts";
+import { codexFailureRetryable, codexOverloadRetryDelayMs } from "./CodexRetryPolicy.fork.ts";
+import {
+  clampToProviderRetryWindow,
+  providerRetryWindowExpired,
+} from "./ProviderRetryWindow.fork.ts";
 import { repeatsAttachmentPrompt } from "./promptSuggestion.ts";
 import {
   mcpToolPresentation,

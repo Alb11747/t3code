@@ -11,8 +11,8 @@ import {
 } from "./thread-list-v2-row-appearance";
 import { RowPressable } from "../../components/ui/RowPressable";
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
-import { chooseUsageResetSnooze, USAGE_RESET_SNOOZE_ACTION } from "./usageResetSnooze";
-import { ThreadContextNoteSheet } from "./ThreadContextNoteSheet";
+import { chooseUsageResetSnooze, USAGE_RESET_SNOOZE_ACTION } from "./usageResetSnooze.fork";
+import { ThreadContextNoteSheet } from "./ThreadContextNoteSheet.fork";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
 import { threadEnvironment } from "../../state/threads";

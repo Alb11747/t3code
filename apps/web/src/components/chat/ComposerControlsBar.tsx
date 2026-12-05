@@ -31,7 +31,7 @@ import {
 } from "./ComposerModelEffort";
 import type { useComposerProviderModel } from "./useComposerProviderModel";
 import { resolveComposerControlsOwnership } from "./composerControlsOwnership";
-import { ThreadAccountPicker } from "./ThreadAccountPicker";
+import { ThreadAccountPicker } from "./ThreadAccountPicker.fork";
 
 /**
  * The composer footer controls: the model picker (which also holds effort, speed and

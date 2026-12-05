@@ -17,12 +17,12 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import * as ClaudeKeepWarm from "../provider/ClaudeKeepWarm.ts";
+import * as ClaudeKeepWarm from "../provider/ClaudeKeepWarm.fork.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import * as ThreadAccountRouting from "../provider/ThreadAccountRouting.ts";
+import * as ThreadAccountRouting from "../provider/ThreadAccountRouting.fork.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as ThreadAccountService from "./ThreadAccountService.ts";
+import * as ThreadAccountService from "./ThreadAccountService.fork.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
 
 const OWNER = "account-1111111111111111";

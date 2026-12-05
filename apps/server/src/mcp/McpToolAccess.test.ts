@@ -30,7 +30,7 @@ import {
   idleThreadProjection,
   liveThreadShell,
 } from "./McpToolAccess.testkit.ts";
-import { resolveThreadAddresses } from "./mcpAddresses.ts";
+import { resolveThreadAddresses } from "./mcpAddresses.fork.ts";
 
 const supervisedThreadId = ThreadId.make("thread:supervised");
 const planThreadId = ThreadId.make("thread:plan");

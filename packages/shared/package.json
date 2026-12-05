@@ -24,8 +24,8 @@
       "import": "./src/orchestrationV2ThreadError.ts"
     },
     "./orchestrationV2ClaudeThinkingRecovery": {
-      "types": "./src/orchestrationV2ClaudeThinkingRecovery.ts",
-      "import": "./src/orchestrationV2ClaudeThinkingRecovery.ts"
+      "types": "./src/orchestrationV2ClaudeThinkingRecovery.fork.ts",
+      "import": "./src/orchestrationV2ClaudeThinkingRecovery.fork.ts"
     },
     "./delimitedPreview": {
       "types": "./src/delimitedPreview.ts",
@@ -72,8 +72,8 @@
       "import": "./src/model.ts"
     },
     "./latestModel": {
-      "types": "./src/latestModel.ts",
-      "import": "./src/latestModel.ts"
+      "types": "./src/latestModel.fork.ts",
+      "import": "./src/latestModel.fork.ts"
     },
     "./advertisedEndpoint": {
       "types": "./src/advertisedEndpoint.ts",
@@ -460,8 +460,8 @@
       "import": "./src/usageFormat.ts"
     },
     "./hubAccountLabel": {
-      "types": "./src/hubAccountLabel.ts",
-      "import": "./src/hubAccountLabel.ts"
+      "types": "./src/hubAccountLabel.fork.ts",
+      "import": "./src/hubAccountLabel.fork.ts"
     },
     "./usageLimits": {
       "types": "./src/usageLimits.ts",

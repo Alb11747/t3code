@@ -11,14 +11,14 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
-import { ThreadReportTo } from "./threadReportTo.ts";
+import { ThreadReportTo } from "./threadReportTo.fork.ts";
 import {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2ThreadLaunchWorkspaceStrategy,
 } from "./orchestrationV2.ts";
 import { ProviderInteractionMode, RuntimeMode } from "./providerPolicy.ts";
-import { ScheduledTaskScript, ScheduledTaskScriptSource } from "./scheduledTaskScript.ts";
+import { ScheduledTaskScript, ScheduledTaskScriptSource } from "./scheduledTaskScript.fork.ts";
 
 const TimeOfDay = TrimmedNonEmptyString.check(
   Schema.isPattern(/^([01]?\d|2[0-3]):([0-5]\d)$/),

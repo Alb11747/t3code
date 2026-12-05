@@ -36,7 +36,7 @@ import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
 import {
   REPORT_TO_NOTICE_MESSAGE_PREFIX,
   reportToMessageDeliveryFailure,
-} from "./ReportToDeliveryFailure.ts";
+} from "./ReportToDeliveryFailure.fork.ts";
 import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import {
   endOrphanedNativeSubagent,

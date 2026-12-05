@@ -28,7 +28,7 @@ import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import * as ThreadUsage from "../usage/ThreadUsageCheck.ts";
+import * as ThreadUsage from "../usage/ThreadUsageCheck.fork.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import { codexHoldStartEffect, EffectOutboxV2 } from "./EffectOutbox.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";

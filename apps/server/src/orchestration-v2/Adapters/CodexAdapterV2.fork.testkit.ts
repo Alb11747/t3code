@@ -26,7 +26,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 
-import * as HubModelAliases from "../../provider/HubModelAliases.ts";
+import * as HubModelAliases from "../../provider/HubModelAliases.fork.ts";
 import * as CodexAdapterV2 from "./CodexAdapterV2.ts";
 import type { withCodexReplayChildMetadata } from "./CodexAdapterV2.testkit.ts";
 

@@ -22,7 +22,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { ThreadUsageCheck } from "../usage/ThreadUsageCheck.ts";
+import { ThreadUsageCheck } from "../usage/ThreadUsageCheck.fork.ts";
 import { createModelSelection } from "@t3tools/shared/model";
 import { expect } from "vite-plus/test";
 

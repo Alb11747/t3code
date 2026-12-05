@@ -106,8 +106,8 @@ import { modelSwitchSince } from "./modelSwitch.ts";
 import {
   COMPACTION_BACKLOG_FAILURE_CODE,
   readCompactionBacklogError,
-} from "./CompactionBacklog.ts";
-import { queuedRunCancellationEvents } from "./QueuedAgentReportDelivery.ts";
+} from "./CompactionBacklog.fork.ts";
+import { queuedRunCancellationEvents } from "./QueuedAgentReportDelivery.fork.ts";
 import { claudeThinkingRecoveryTarget } from "@t3tools/shared/orchestrationV2ClaudeThinkingRecovery";
 import {
   contextBoundaryOrdinal,
@@ -155,7 +155,7 @@ import {
   SHARED_WORKSPACE_RESTORE_MESSAGE,
 } from "./CheckpointRestoreSafety.ts";
 import { CheckpointServiceV2 } from "./CheckpointService.ts";
-import { CodexPacing } from "../usage/CodexPacing.ts";
+import { CodexPacing } from "../usage/CodexPacing.fork.ts";
 import {
   CommandPolicyV2,
   followUpOwnerRun,
@@ -197,7 +197,7 @@ import {
   recordReportToDeliveryFailure,
   reportToDeliveryFailureEvent,
   reportToMessageDeliveryFailure,
-} from "./ReportToDeliveryFailure.ts";
+} from "./ReportToDeliveryFailure.fork.ts";
 import {
   decideGuestMessageSend,
   guestShareAfterCancelledSend,
@@ -242,14 +242,14 @@ import {
   type ShellSnapshotOptions,
 } from "./ProjectionStore.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
-import type { PathUseCandidates } from "./threadPathUse.ts";
+import type { PathUseCandidates } from "./threadPathUse.fork.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
-import { receivingTurnAccepted } from "./ProviderTurnAcceptance.ts";
+import { receivingTurnAccepted } from "./ProviderTurnAcceptance.fork.ts";
 import {
   isAutomaticCompletionRun,
   canBatchQueuedMessage,

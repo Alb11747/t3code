@@ -80,7 +80,7 @@ import {
   runStopNowItem,
 } from "./ThreadActivityBanners";
 import { useForceStopThread } from "./useForceStopThread";
-import { confirmAccountForSend } from "./threadAccountSendGuard";
+import { confirmAccountForSend } from "./threadAccountSendGuard.fork";
 import { accountRequestKind } from "@t3tools/client-runtime/thread-account-guard";
 import { useAtomValue } from "@effect/atom-react";
 import type { RunStopPresentation } from "@t3tools/client-runtime/state/thread-execution";

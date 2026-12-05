@@ -1,6 +1,6 @@
 import { T, useGT } from "gt-react-native";
-import { ForkUpdateSettings } from "../updates/ForkUpdateSettings";
-import { isAndroidFork } from "../updates/fork-updates";
+import { ForkUpdateSettings } from "../updates/UpdateSettings.fork";
+import { isAndroidFork } from "../updates/updates.fork";
 import * as Dialog from "../../components/ui/Dialog";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import * as Application from "expo-application";

@@ -26,7 +26,7 @@ import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import {
   LAST_SELECTED_MACHINE_STORAGE_KEY,
   readLastSelectedMachine,
-} from "../../lastSelectedMachine";
+} from "../../lastSelectedMachine.fork";
 import { useDraftEnvironmentRouting } from "./useDraftEnvironmentRouting";
 import { appAtomRegistry, AppAtomRegistryProvider } from "../../rpc/atomRegistry";
 import { readPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";

@@ -50,9 +50,9 @@ import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskServ
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
-import * as ThreadAccountService from "../../../usage/ThreadAccountService.ts";
+import * as ThreadAccountService from "../../../usage/ThreadAccountService.fork.ts";
 import { PeerForwarding } from "../../../peer/PeerForwarding.ts";
-import { PeerReportersTool, PeerReportToTool } from "../../../peer/reportToProtocol.ts";
+import { PeerReportersTool, PeerReportToTool } from "../../../peer/reportToProtocol.fork.ts";
 import { ServerSettingsService } from "../../../serverSettings.ts";
 
 const ThreadOrganizeTool = Tool.make("t3_thread_organize", {

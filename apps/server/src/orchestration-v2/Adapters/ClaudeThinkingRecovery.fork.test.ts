@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 
-import { claudeThinkingRecoveryEnvironment } from "./ClaudeThinkingRecovery.ts";
+import { claudeThinkingRecoveryEnvironment } from "./ClaudeThinkingRecovery.fork.ts";
 
 describe("Claude dropped-thinking request controls", () => {
   it("creates a complete thinking configuration without mutating the normal environment", () => {
