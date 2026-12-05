@@ -7432,19 +7432,17 @@ it.effect("replays an accepted steer after its target turn completes", () =>
       assert.equal(replayed.run.id, accepted.run.id);
       assert.equal(replayed.run.status, "completed");
 
-      const fresh = yield* threadManagement
-        .sendToThread({
-          ...input,
-          commandId: CommandId.make("fresh-steer"),
-          messageId: MessageId.make("message:fresh-steer"),
-        })
-        .pipe(Effect.flip);
-      assert.equal(fresh._tag, "ThreadManagementNoSteerableRunError");
+      const fresh = yield* threadManagement.sendToThread({
+        ...input,
+        commandId: CommandId.make("fresh-steer"),
+        messageId: MessageId.make("message:fresh-steer"),
+      });
+      assert.equal(fresh.delivery, "started");
       yield* worker.drain();
       assert.deepEqual(steered, [
         `[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\n${input.text}`,
       ]);
-      assert.lengthOf(started, 1);
+      assert.lengthOf(started, 2);
     }).pipe(
       Effect.provide(
         ThreadManagementService.layer.pipe(
@@ -8679,4 +8677,96 @@ it.effect("an agent's auto send steers past its own explicitly queued message", 
       ),
     );
   }),
+);
+
+it.effect.each(["codex", "claudeAgent"] as const)(
+  "an agent Auto send uses $provider's live steer even with an older ordinary queued message",
+  (provider) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const name = `mcp-auto-live-${provider}`;
+        const harness = yield* nextTurnSelectionHarness(name, {
+          providerDriver: ProviderDriverKind.make(provider),
+          ...(provider === "claudeAgent" ? { settingsLayer: claudeSteerSettings("upstream") } : {}),
+        });
+        yield* Effect.gen(function* () {
+          const engine = yield* Orchestrator.OrchestratorV2;
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const threadId = yield* harness.startFirstTurn;
+          const senderThreadId = ThreadId.make("thread:sender");
+          yield* engine.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("old-queue"),
+            threadId,
+            messageId: MessageId.make("old-queue"),
+            text: "An older parked message.",
+            attachments: [],
+            senderThreadId,
+            createdBy: "agent",
+            creationSource: "mcp",
+            dispatchMode: { type: "queue_after_active" },
+          });
+          const received = yield* threads.sendToThread({
+            projectId: ProjectId.make(`project:${name}`),
+            commandId: CommandId.make("send-live"),
+            threadId,
+            messageId: MessageId.make("send-live"),
+            text: "Update the current work.",
+            attachments: [],
+            senderThreadId,
+            createdBy: "agent",
+            creationSource: "mcp",
+            mode: "auto",
+          });
+          yield* worker.drain();
+          assert.equal(received.delivery, "steered");
+          assert.equal(received.run.id, harness.started[0]!.runId);
+          assert.deepEqual(
+            harness.steered.map((text) => text.split("\n").at(-1)),
+            ["Update the current work."],
+          );
+          assert.lengthOf(harness.started, 1);
+        }).pipe(Effect.provide(harness.layer));
+      }),
+    ),
+);
+
+it.effect("a waiting agent Auto send starts ahead of an older explicit Queue message", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const name = "mcp-auto-waits-with-priority";
+      const harness = yield* nextTurnSelectionHarness(name, { canSteer: false, canRestart: false });
+      yield* Effect.gen(function* () {
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = yield* harness.startFirstTurn;
+        const send = (text: string, mode: "auto" | "queue") =>
+          threads.sendToThread({
+            projectId: ProjectId.make(`project:${name}`),
+            commandId: CommandId.make(text),
+            threadId,
+            messageId: MessageId.make(text),
+            text,
+            attachments: [],
+            senderThreadId: ThreadId.make("thread:sender"),
+            createdBy: "agent",
+            creationSource: "mcp",
+            mode,
+          });
+        yield* send("The queued task.", "queue");
+        const now = yield* send("The waiting update.", "auto");
+        yield* worker.drain();
+        assert.equal(now.delivery, "queued");
+        assert.isTrue(now.run.nowDelivery);
+        assert.deepEqual(harness.steered, []);
+        yield* finishBatchFixtureTurn(harness, threadId, 0);
+        assert.isTrue(harness.started[1]!.message.text.endsWith("The waiting update."));
+        assert.notInclude(harness.started[1]!.message.text, "The queued task.");
+        yield* finishBatchFixtureTurn(harness, threadId, 1);
+        assert.isTrue(harness.started[2]!.message.text.endsWith("The queued task."));
+        yield* finishBatchFixtureTurn(harness, threadId, 2);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  ),
 );
