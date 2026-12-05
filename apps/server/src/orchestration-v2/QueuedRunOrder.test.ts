@@ -14,10 +14,20 @@ describe("queued run delivery order", () => {
   it("delivers completions and queued messages in request order, keeping manual queue order", () => {
     const projection = {
       messages: [
-        { id: "message:old", text: "old" },
-        { id: "message:moved", text: "moved" },
-        { id: "message:earlier-completion", delegatedCompletion, text: "Task completed" },
-        { id: "message:later-completion", delegatedCompletion, text: "Task completed" },
+        { id: "message:old", text: "old", attachments: [] },
+        { id: "message:moved", text: "moved", attachments: [] },
+        {
+          id: "message:earlier-completion",
+          delegatedCompletion,
+          text: "Task completed",
+          attachments: [],
+        },
+        {
+          id: "message:later-completion",
+          delegatedCompletion,
+          text: "Task completed",
+          attachments: [],
+        },
       ],
       runs: [
         {

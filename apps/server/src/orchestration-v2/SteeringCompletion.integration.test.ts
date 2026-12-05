@@ -9164,7 +9164,7 @@ it.effect("an agent's Now update joins the running turn ahead of its own Queue m
 );
 
 it.effect.each(["codex", "claudeAgent"] as const)(
-  "an agent Auto send uses $provider's live steer even with an older ordinary queued message",
+  "an agent Auto send reaches the running %s turn with earlier passive input",
   (provider) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -9191,6 +9191,19 @@ it.effect.each(["codex", "claudeAgent"] as const)(
             creationSource: "mcp",
             dispatchMode: { type: "queue_after_active" },
           });
+          yield* threads.sendToThread({
+            projectId: ProjectId.make(`project:${name}`),
+            commandId: CommandId.make("fyi-before-live"),
+            threadId,
+            messageId: MessageId.make("fyi-before-live"),
+            text: "Context for the update.",
+            attachments: [],
+            senderThreadId,
+            createdBy: "agent",
+            creationSource: "mcp",
+            mode: "auto",
+            inboxOnly: true,
+          });
           const received = yield* threads.sendToThread({
             projectId: ProjectId.make(`project:${name}`),
             commandId: CommandId.make("send-live"),
@@ -9204,11 +9217,17 @@ it.effect.each(["codex", "claudeAgent"] as const)(
             mode: "auto",
           });
           yield* worker.drain();
-          assert.equal(received.delivery, "steered");
-          assert.equal(received.run.id, harness.started[0]!.runId);
+          const activeRunId = harness.started[0]!.runId;
+          const offers = yield* offerAtToolBoundary(threadId, activeRunId);
           assert.deepEqual(
-            harness.steered.map((text) => text.split("\n").at(-1)),
-            ["Update the current work."],
+            offers.map(({ messageId }) => messageId),
+            ["fyi-before-live", received.message.id],
+          );
+          yield* receiveAtToolBoundary(threadId, activeRunId, offers);
+          const projection = yield* engine.getThreadProjection(threadId);
+          assert.equal(
+            projection.messages.find(({ id }) => id === received.message.id)?.runId,
+            activeRunId,
           );
           assert.lengthOf(harness.started, 1);
         }).pipe(Effect.provide(harness.layer));
@@ -9346,7 +9365,7 @@ it.effect.each(["whole-turn", "earlier-now", "detached", "missing"] as const)(
     ),
 );
 
-it.effect.each(["steer", "queue", "stale-steer", "starting"] as const)(
+it.effect.each(["steer", "queue", "stale-steer", "starting", "starting-with-inbox"] as const)(
   "preserves priority over earlier %s before the idle queue drains",
   (mode) =>
     Effect.scoped(
@@ -9363,6 +9382,7 @@ it.effect.each(["steer", "queue", "stale-steer", "starting"] as const)(
           const threads = yield* ThreadManagement.ThreadManagementService;
           const threadId = yield* harness.startFirstTurn;
           const messageId = MessageId.make("old-steer");
+          const startsQueuedTurn = mode === "starting" || mode === "starting-with-inbox";
           yield* engine.dispatch({
             type: "message.dispatch",
             commandId: CommandId.make("old-steer"),
@@ -9372,7 +9392,7 @@ it.effect.each(["steer", "queue", "stale-steer", "starting"] as const)(
             attachments: [],
             createdBy: "user",
             creationSource: "web",
-            ...(mode === "queue" || mode === "starting" ? { explicitQueue: true as const } : {}),
+            ...(mode === "queue" || startsQueuedTurn ? { explicitQueue: true as const } : {}),
             dispatchMode: { type: "queue_after_active" },
           });
           const snapshot = yield* engine.getThreadProjection(threadId);
@@ -9417,7 +9437,7 @@ it.effect.each(["steer", "queue", "stale-steer", "starting"] as const)(
               },
             ],
           });
-          if (mode === "starting") {
+          if (startsQueuedTurn) {
             yield* engine.resumeQueue(threadId);
             const beforeSend = yield* engine.getThreadProjection(threadId);
             assert.equal(beforeSend.runs.find((run) => run.id === older.id)?.status, "starting");
@@ -9431,6 +9451,18 @@ it.effect.each(["steer", "queue", "stale-steer", "starting"] as const)(
             createdBy: "agent",
             creationSource: "mcp",
           } as const;
+          if (mode === "starting-with-inbox") {
+            yield* threads.sendToThread({
+              ...send,
+              projectId: ProjectId.make(`project:${name}`),
+              commandId: CommandId.make("fyi-before-startup-steer"),
+              messageId: MessageId.make("fyi-before-startup-steer"),
+              text: "Context for the startup steer.",
+              senderThreadId: ThreadId.make("thread:sender"),
+              mode: "auto",
+              inboxOnly: true,
+            });
+          }
           if (mode === "stale-steer") {
             yield* engine.dispatch({
               ...send,
@@ -9448,6 +9480,20 @@ it.effect.each(["steer", "queue", "stale-steer", "starting"] as const)(
             projectId: ProjectId.make(`project:${name}`),
             mode: "auto",
           });
+          const boundaryReady =
+            mode === "starting-with-inbox"
+              ? yield* engine.streamDomainEvents.pipe(
+                  Stream.filter(
+                    (event) =>
+                      event.type === "provider-turn.updated" &&
+                      event.runId === older.id &&
+                      event.payload.status === "running",
+                  ),
+                  Stream.take(1),
+                  Stream.runDrain,
+                  Effect.forkScoped({ startImmediately: true }),
+                )
+              : undefined;
           yield* worker.drain();
           assert.equal(harness.started[1]?.runId, mode === "queue" ? newer.run.id : older.id);
           assert.equal(newer.delivery, mode === "queue" ? "started" : "queued");
@@ -9462,6 +9508,22 @@ it.effect.each(["steer", "queue", "stale-steer", "starting"] as const)(
               harness.steered.map((text) => text.split("\n").at(-1)),
               [send.text],
             );
+          } else if (boundaryReady !== undefined) {
+            const projection = yield* engine.getThreadProjection(threadId);
+            const attempt = projection.runs.find((run) => run.id === older.id)?.activeAttemptId;
+            if (
+              !projection.providerTurns.some(
+                (turn) => turn.runAttemptId === attempt && turn.status === "running",
+              )
+            )
+              yield* Fiber.join(boundaryReady);
+            const offers = yield* offerAtToolBoundary(threadId, older.id);
+            assert.deepEqual(
+              offers.map(({ messageId }) => messageId),
+              ["fyi-before-startup-steer", send.messageId],
+            );
+            yield* receiveAtToolBoundary(threadId, older.id, offers);
+            assert.deepEqual(harness.steered, []);
           }
         }).pipe(Effect.provide(harness.layer));
       }),

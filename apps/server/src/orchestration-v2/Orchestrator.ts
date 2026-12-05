@@ -272,7 +272,7 @@ import {
   queuedSteeringRunIds,
   queuedRunPriorities,
 } from "./QueuedRunOrder.ts";
-import { fyiNotification } from "./ReportInboxBatch.fork.ts";
+import { compareInboxArrival, fyiNotification } from "./ReportInboxBatch.fork.ts";
 import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
 import {
   endOrphanedNativeSubagent,
@@ -3222,9 +3222,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection = yield* readCommandProjection(threadId, { recentCommandRuns: recentRuns });
       }
       let orderedQueue =
-        options?.queuedRunId === undefined
-          ? queuedRunsInDeliveryOrder(projection)
-          : [];
+        options?.queuedRunId === undefined ? queuedRunsInDeliveryOrder(projection) : [];
       const firstAvailable = (queue: ReadonlyArray<OrchestrationV2Run>) => {
         const tiers = options?.beforeNow === true ? queuedRunPriorities(projection) : undefined;
         return queue.find(
@@ -21593,6 +21591,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               },
             );
             const projection = { ...records, runs };
+            const messages = new Map(projection.messages.map((message) => [message.id, message]));
+            const passive = runs.filter(isPassiveInboxRun);
             const steeringRunIds = queuedSteeringRunIds(projection.runs);
             const next = queuedRunsInDeliveryOrder(projection)
               .filter((queued) => {
@@ -21605,7 +21605,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   return false;
                 if (attempted.has(queued.id)) return false;
                 // The message may have been edited into a command that must run as its own turn.
-                const message = projection.messages.find((m) => m.id === queued.userMessageId);
+                const message = messages.get(queued.userMessageId);
                 return message !== undefined && !isSlashCommand(message);
               })
               .map((queued) => ({
@@ -21621,7 +21621,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 if (mode.type !== "steer_active") return false;
                 const target = projection.runs.find((run) => run.id === mode.targetRunId);
                 if (target === undefined) return false;
-                const message = projection.messages.find((row) => row.id === queued.userMessageId);
+                const message = messages.get(queued.userMessageId);
+                // Codex's boundary claim combines a waiting steer with its earlier inbox items.
+                if (
+                  message?.atToolBoundary === true &&
+                  projection.providerThreads.some(
+                    (thread) => thread.id === target.providerThreadId && thread.driver === "codex",
+                  ) &&
+                  passive.some((run) => {
+                    const earlier = messages.get(run.userMessageId);
+                    if (earlier === undefined) return false;
+                    return (
+                      (compareInboxArrival(earlier, message) || run.ordinal - queued.ordinal) < 0
+                    );
+                  })
+                )
+                  return false;
                 if (queued.steerAfterCompactionMessageId !== undefined) {
                   const capabilities = providerTurnCapabilities(projection, target);
                   if (
