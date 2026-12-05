@@ -8073,6 +8073,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }),
     );
 
+    if (
+      steeringPolicy !== "active_steering" &&
+      input.command.type === "queued-message.promote-to-steer" &&
+      input.command.nativeOnly === true
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: input.command.commandId,
+        commandType: input.command.type,
+        cause: "The queued message cannot steer this turn without restarting it.",
+      });
+    }
     if (steeringPolicy === "active_steering") {
       yield* refuseAboveDispatchModeLimit(
         input.command,
@@ -9616,8 +9627,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
     // Capture owns the lane after the provider turn has ended, so nothing can receive a steer.
-    const mayParkSteer =
-      commandProjection.checkpointCaptureRunId === undefined && !(yield* limitForbidsParkedSteer);
+    const mayDeferSteer = !(yield* limitForbidsParkedSteer);
+    const mayParkSteer = commandProjection.checkpointCaptureRunId === undefined && mayDeferSteer;
     let steerWhenReadyRunId: RunId | undefined;
     if (dispatchMode.type === "steer_active") {
       const targetRunId = dispatchMode.targetRunId;
@@ -9909,7 +9920,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : undefined;
     const compactionDeliveryIntent =
       (requestedSteeringIntent === "auto" || requestedSteeringIntent === "steer") &&
-      mayParkSteer &&
+      mayDeferSteer &&
       shouldQueue &&
       command.inboxOnly !== true &&
       command.explicitQueue !== true &&
@@ -15116,6 +15127,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const targetMessage = projection.messages.find(
       (message) => message.id === target?.userMessageId,
     );
+    if (
+      command.nativeOnly === true &&
+      (target?.status !== "running" ||
+        runLacksRunningProviderTurn(projection, target) ||
+        (targetMessage !== undefined && isNativeMaintenanceCommand(targetMessage)) ||
+        isSlashCommand(queuedMessage))
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "The queued message needs a running turn that can accept a steer.",
+      });
+    }
     // A compacting turn cannot take steering input, so steering skips the compaction instead.
     if (
       target !== undefined &&
@@ -21307,14 +21331,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               .find(({ queued, mode }) => {
                 if (mode.type !== "steer_active") return false;
                 const target = projection.runs.find((run) => run.id === mode.targetRunId);
-                if (
-                  target === undefined ||
-                  (queued.steerAfterCompactionMessageId !== undefined &&
-                    providerTurnCapabilities(projection, target)?.supportsActiveSteering !== true)
-                ) {
-                  return false;
-                }
+                if (target === undefined) return false;
                 const message = projection.messages.find((row) => row.id === queued.userMessageId);
+                if (queued.steerAfterCompactionMessageId !== undefined) {
+                  const capabilities = providerTurnCapabilities(projection, target);
+                  if (
+                    capabilities?.supportsActiveSteering !== true ||
+                    ((message?.attachments.length ?? 0) > 0 &&
+                      capabilities.activeSteeringAcceptsAttachments === false)
+                  )
+                    return false;
+                }
                 // An unnamed pick can change models on the same provider while it waits.
                 return followsCurrentConversation(message)
                   ? projection.thread.modelSelection.instanceId === target.providerInstanceId
@@ -21330,6 +21357,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               threadId,
               queuedRunId: next.queued.id,
               targetRunId: next.mode.targetRunId,
+              ...(next.queued.steerAfterCompactionMessageId === undefined
+                ? {}
+                : { nativeOnly: true }),
             }).pipe(
               Effect.catch((cause) =>
                 Effect.logWarning("Failed to steer a message queued before the turn started", {

@@ -1,6 +1,10 @@
 import { expect, it } from "vite-plus/test";
 
-import { compactionBlocksSteering, composerRunsDraftLocally } from "./composerDispatch.ts";
+import {
+  compactionBlocksSteering,
+  composerRunsDraftLocally,
+  resolveComposerDispatchMode,
+} from "./composerDispatch.ts";
 
 it("blocks steering for explicit compaction, and for automatic compaction unless the provider takes steers then", () => {
   const during = (
@@ -71,3 +75,24 @@ it("treats only the commands the composer runs itself as local", () => {
   expect(composerRunsDraftLocally({ ...all, holdsOnlyText: false, text: "/clear" })).toBe(false);
   expect(composerRunsDraftLocally({ ...all, holdsOnlyText: false, text: "/side why?" })).toBe(true);
 });
+
+it.each([
+  ["steer", false, "auto"],
+  ["steer", true, "queue"],
+  ["queue", false, "queue"],
+  ["queue", true, "auto"],
+  ["restart", false, "queue"],
+] as const)(
+  "uses %s with alternate=%s to send %s during compaction",
+  (activeTurnDefault, alternateModifier, expected) => {
+    expect(
+      resolveComposerDispatchMode({
+        running: true,
+        canSteer: false,
+        deferSteerForCompaction: true,
+        activeTurnDefault,
+        alternateModifier,
+      }),
+    ).toBe(expected);
+  },
+);

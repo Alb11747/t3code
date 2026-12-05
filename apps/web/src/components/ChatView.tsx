@@ -127,6 +127,7 @@ import {
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
   getUserQueuedThreadRuns,
+  runStopRequested,
   threadCanSteer,
   threadSupportsProviderHandoff,
 } from "@t3tools/client-runtime/state/thread-workflows";
@@ -4220,6 +4221,10 @@ export default function ChatView(props: ChatViewProps) {
                                 phase={phase}
                                 sendQueuesBehindSetup={sendQueuesBehindSetup}
                                 canSteer={canSteer}
+                                deferSteerForCompaction={
+                                  compactCommandIsActive &&
+                                  !runStopRequested(serverProjection, activeRuntime?.activeRunId)
+                                }
                                 canInterrupt={canInterruptRunningThread}
                                 isSendBusy={
                                   (isSendBusy && !sendQueuesBehindSetup) ||

@@ -12,12 +12,17 @@ export function resolveComposerDispatchMode(input: {
   readonly activeTurnDefault?: ActiveTurnComposerAction;
   /** False while the active turn cannot take steering input, such as an explicit /compact. */
   readonly canSteer?: boolean;
+  readonly deferSteerForCompaction?: boolean;
 }): ComposerDispatchMode {
   if (!input.running) return "auto";
-  if (input.canSteer === false) return "queue";
   const defaultAction = input.activeTurnDefault ?? "steer";
-  if (input.alternateModifier) return defaultAction === "queue" ? "steer" : "queue";
-  return defaultAction;
+  const action = input.alternateModifier
+    ? defaultAction === "queue"
+      ? "steer"
+      : "queue"
+    : defaultAction;
+  if (input.canSteer !== false) return action;
+  return input.deferSteerForCompaction && action === "steer" ? "auto" : "queue";
 }
 
 // Automatic compaction takes steers only where the provider says a steer leaves it running.

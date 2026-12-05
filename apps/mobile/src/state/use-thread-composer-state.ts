@@ -888,10 +888,13 @@ export function useThreadComposerState(input: {
     // An approval redirect must steer the waiting turn instead of queueing behind it.
     const activeTurnDefault = beforeDispatch !== undefined ? "steer" : followUpBehavior;
     const followUpAction = resolveComposerDispatchMode({
-      running: turnPending || (activeThreadBusy && (canSteerActiveTurn || runStopping)),
+      running:
+        turnPending ||
+        (activeThreadBusy && (canSteerActiveTurn || compactCommandIsActive || runStopping)),
       alternateModifier: followUpOverride !== undefined && followUpOverride !== activeTurnDefault,
       activeTurnDefault,
       canSteer: !compactionBlocksSteer && !runStopping,
+      deferSteerForCompaction: compactCommandIsActive && !runStopping,
     });
     const followUpDispatchMode =
       followUpAction === "auto" ? null : followUpAction === "queue" ? "queue" : "auto";

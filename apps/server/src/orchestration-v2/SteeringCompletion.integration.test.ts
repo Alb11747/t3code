@@ -2961,10 +2961,14 @@ const finishBatchFixtureTurn = Effect.fnUntraced(function* (
   yield* worker.drain();
 });
 
-it.effect("steers updates into the run that resumes after compaction", () =>
+it.effect.each([false, true])("steers after compaction (Cursor: %s)", (cursor) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const harness = yield* nextTurnSelectionHarness("steer-after-compaction");
+      const harness = yield* nextTurnSelectionHarness("steer-after-compaction", {
+        ...(cursor ? { providerDriver: ProviderDriverKind.make("cursor") } : {}),
+        canRestart: cursor,
+        steeringAcceptsAttachments: !cursor,
+      });
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
@@ -2977,7 +2981,7 @@ it.effect("steers updates into the run that resumes after compaction", () =>
           text: string,
           options: Pick<
             Extract<OrchestrationV2Command, { type: "message.dispatch" }>,
-            "afterCompactionMessageId" | "deliveryIntent" | "inboxOnly"
+            "afterCompactionMessageId" | "deliveryIntent" | "inboxOnly" | "attachments"
           > = {},
         ) =>
           orchestrator.dispatch({
@@ -3018,6 +3022,13 @@ it.effect("steers updates into the run that resumes after compaction", () =>
         yield* finishBatchFixtureTurn(harness, threadId, 0);
         const compact = harness.started[1]!;
         assert.equal(compact.message.messageId, compactId);
+        const attachedId = MessageId.make("message:attachment-during-compact");
+        if (cursor) {
+          yield* send(attachedId, "Attached update", {
+            deliveryIntent: "steer",
+            attachments: [imageAttachment],
+          });
+        }
         const autoId = MessageId.make("message:auto-during-compact");
         const steerId = MessageId.make("message:steer-during-compact");
         const fyiId = MessageId.make("message:fyi-during-compact");
@@ -3089,8 +3100,12 @@ it.effect("steers updates into the run that resumes after compaction", () =>
               event.type === "run.updated" &&
               (event.payload.userMessageId === autoId ||
                 event.payload.userMessageId === steerId ||
-                event.payload.userMessageId === unreadId) &&
+                event.payload.userMessageId === unreadId ||
+                event.payload.userMessageId === attachedId) &&
               event.payload.status === "cancelled",
+          ),
+          Stream.takeUntil(
+            (event) => event.type === "run.updated" && event.payload.userMessageId === attachedId,
           ),
           Stream.take(3),
           Stream.runDrain,
@@ -3110,6 +3125,13 @@ it.effect("steers updates into the run that resumes after compaction", () =>
           "Explicit steer",
         ]);
         const after = yield* orchestrator.getThreadProjection(threadId);
+        if (cursor) {
+          assert.equal(
+            after.runs.find((run) => run.userMessageId === attachedId)?.status,
+            "queued",
+          );
+          assert.deepEqual(harness.interrupted, []);
+        }
         assert.equal(after.runs.find((run) => run.id === edited.id)?.status, "queued");
         assert.equal(after.runs.find((run) => run.id === edited.id)?.deliveryIntent, undefined);
       }).pipe(Effect.provide(harness.layer));

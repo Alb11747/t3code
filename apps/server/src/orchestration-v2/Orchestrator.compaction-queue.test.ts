@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import {
+  CheckpointScopeId,
   CommandId,
   EventId,
   MessageId,
@@ -588,6 +589,53 @@ const endCompaction = Effect.fn("endCompaction")(function* (
     ],
   });
 });
+
+it.effect("preserves Auto while compaction's checkpoint is being captured", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const threadId = ThreadId.make("thread:compaction-capture");
+    const { messageId, compactRun, compactMessageId } = yield* compactionPair(threadId);
+    const commandId = CommandId.make("command:runtime-reconcile:compaction-capture");
+    yield* sink.writeWithEffects({
+      commandId,
+      events: [],
+      effects: [
+        {
+          id: `effect:checkpoint.capture:${compactRun.id}`,
+          commandId,
+          threadId,
+          request: {
+            type: "checkpoint.capture",
+            runId: compactRun.id,
+            scopeId: CheckpointScopeId.make("scope:compaction-capture"),
+          },
+        },
+      ],
+    });
+    yield* endCompaction(threadId, compactRun, true, commandId);
+    const autoId = MessageId.make("message:auto-during-capture");
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("send:auto-during-capture"),
+      threadId,
+      messageId: autoId,
+      text: "Steer once the continuation starts",
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      deliveryIntent: "auto",
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const { runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
+    expect(runs.find((run) => run.userMessageId === messageId)?.status).toBe("queued");
+    expect(runs.find((run) => run.userMessageId === autoId)).toMatchObject({
+      status: "queued",
+      deliveryIntent: "auto",
+      steerAfterCompactionMessageId: compactMessageId,
+    });
+  }).pipe(Effect.provide(layerTest)),
+);
 
 it.effect.each(["child report", "scheduled prompt", "auto send"] as const)(
   "runs a compaction's message before a %s",

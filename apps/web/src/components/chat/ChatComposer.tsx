@@ -452,6 +452,7 @@ export interface ChatComposerProps {
   sendDisabledReason: string | null;
   isPreparingWorktree: boolean;
   canSteer: boolean;
+  deferSteerForCompaction?: boolean;
   bannerItems: readonly ComposerBannerStackItem[];
   resumeCompaction: ResumeCompaction | null;
   keepFullHistory: boolean;
@@ -610,6 +611,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     sendDisabledReason: externalSendDisabledReason,
     isPreparingWorktree,
     canSteer,
+    deferSteerForCompaction = false,
     environmentUnavailable,
     activePendingApproval: incomingPendingApproval,
     pendingApprovals,
@@ -2430,6 +2432,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           alternateModifier: false,
           activeTurnDefault: followUpBehavior,
           canSteer,
+          deferSteerForCompaction,
         });
       const capturedDetachedSend =
         questionAttachmentTarget === null ? (captureDetachedSend?.() ?? null) : null;
@@ -2545,6 +2548,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               alternateModifier: false,
               activeTurnDefault: followUpBehavior,
               canSteer,
+              deferSteerForCompaction,
             }),
           submissionIntent,
         );
@@ -2588,6 +2592,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           running: turnActive,
           alternateModifier: intent === "alternate",
           canSteer,
+          deferSteerForCompaction,
           activeTurnDefault: followUpBehavior,
         }),
         intent,
@@ -2605,6 +2610,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         alternateModifier,
         activeTurnDefault: followUpBehavior,
         canSteer,
+        deferSteerForCompaction,
       }),
       running && alternateModifier ? "alternate" : undefined,
     );
@@ -2618,6 +2624,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         alternateModifier: false,
         activeTurnDefault: followUpBehavior,
         canSteer,
+        deferSteerForCompaction,
       }),
       "compact",
     );
@@ -2630,6 +2637,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         alternateModifier: false,
         activeTurnDefault: followUpBehavior,
         canSteer,
+        deferSteerForCompaction,
       }),
     );
   };
@@ -2742,6 +2750,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       routeKind,
       turnActive,
       canSteer,
+      deferSteerForCompaction,
       followUpBehavior,
       isSoftwareKeyboardOpen,
       isLiteralPendingAnswer,

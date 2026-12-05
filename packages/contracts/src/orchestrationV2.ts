@@ -4103,6 +4103,8 @@ export const OrchestrationV2Command = Schema.Union([
       ]),
     ),
     requestedBy: Schema.optional(Schema.Literal("agent")),
+    /** Automatic delivery keeps the queued run if steering would restart the turn. */
+    nativeOnly: Schema.optional(Schema.Literal(true)),
     /** A person's explicit Send now: Claude reads it at once, even if that cancels running tools. */
     interrupt: Schema.optional(Schema.Literal(true)),
   }),
