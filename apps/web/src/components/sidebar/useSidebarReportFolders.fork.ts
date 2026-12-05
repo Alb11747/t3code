@@ -13,6 +13,7 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useUiStateStore } from "../../uiStateStore";
 import {
   resolveSidebarFolderDot,
+  resolveSidebarRowStatus,
   resolveSidebarThreadStatus,
   resolveThreadLastVisitedAt,
   type SidebarSection,
@@ -43,6 +44,55 @@ const staysTopLevel = (thread: EnvironmentThreadShell) => {
   const status = resolveSidebarThreadStatus(thread);
   return status === "approval" || status === "input" || status === "request";
 };
+
+/**
+ * Splits a folder's on-screen children into current and done, and picks the dot its owner row
+ * shows for the children the folder hides. Done uses the row status, so a failure the user has
+ * already opened folds away like a success.
+ */
+export function splitReportFolder(
+  folder: Pick<ReportFolder<EnvironmentThreadShell>, "children" | "visibleChildren">,
+  input: {
+    readonly sectionOf: (thread: EnvironmentThreadShell) => SidebarSection | undefined;
+    readonly routeThreadKey: string | null;
+    readonly doneExpanded: boolean;
+    readonly localLastVisitedAtById: Readonly<Record<string, string | undefined>>;
+  },
+) {
+  const current: EnvironmentThreadShell[] = [];
+  const done: EnvironmentThreadShell[] = [];
+  const hidden: EnvironmentThreadShell[] = [];
+  const visible = new Set(folder.visibleChildren);
+  for (const child of folder.children) {
+    if (!visible.has(child)) {
+      hidden.push(child);
+      continue;
+    }
+    const completed =
+      keyOf(child) !== input.routeThreadKey &&
+      (input.sectionOf(child) === "settled" || child.latestRun?.status === "completed") &&
+      resolveSidebarRowStatus(child) === "ready";
+    if (completed) {
+      done.push(child);
+      if (!input.doneExpanded) hidden.push(child);
+    } else {
+      current.push(child);
+    }
+  }
+  // A settled child is finished business, so only unsettled ones light the dot.
+  const dot = resolveSidebarFolderDot(
+    hidden
+      .filter((thread) => input.sectionOf(thread) !== "settled")
+      .map((thread) => ({
+        ...thread,
+        lastVisitedAt: resolveThreadLastVisitedAt(
+          thread.lastVisitedAt,
+          input.localLastVisitedAtById[keyOf(thread)],
+        ),
+      })),
+  );
+  return { current, done, dot };
+}
 
 /**
  * Fork: folds threads that report to a listed thread into a folder drawn under its row. A thread
@@ -118,38 +168,13 @@ export function useSidebarReportFolders<Partition extends SidebarSectionLists>(
     }
     for (const folder of grouping.folderByOwnerKey.values()) {
       const doneExpanded = expandedDoneOwnerKeys.has(folder.ownerKey);
-      const current: EnvironmentThreadShell[] = [];
-      const done: EnvironmentThreadShell[] = [];
-      const hidden: EnvironmentThreadShell[] = [];
-      const visible = new Set(folder.visibleChildren);
-      for (const child of folder.children) {
-        if (!visible.has(child)) {
-          hidden.push(child);
-          continue;
-        }
-        const key = keyOf(child);
-        const section = reportSectionByKey.get(key);
-        const completed =
-          key !== input.routeThreadKey &&
-          (section === "settled" || child.latestRun?.status === "completed") &&
-          resolveSidebarThreadStatus(child) === "ready";
-        if (completed) {
-          done.push(child);
-          if (!doneExpanded) hidden.push(child);
-        } else {
-          current.push(child);
-        }
-      }
+      const { current, done, dot } = splitReportFolder(folder, {
+        sectionOf: (thread) => reportSectionByKey.get(keyOf(thread)),
+        routeThreadKey: input.routeThreadKey,
+        doneExpanded,
+        localLastVisitedAtById,
+      });
       reportChildrenByOwnerKey.set(folder.ownerKey, { current, done, doneExpanded });
-      const dot = resolveSidebarFolderDot(
-        hidden.map((thread) => ({
-          ...thread,
-          lastVisitedAt: resolveThreadLastVisitedAt(
-            thread.lastVisitedAt,
-            localLastVisitedAtById[keyOf(thread)],
-          ),
-        })),
-      );
       if (dot !== null) reportDotByOwnerKey.set(folder.ownerKey, dot);
     }
   }
