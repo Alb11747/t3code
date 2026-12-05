@@ -3142,7 +3142,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       const nativeTurnId = "startup-inbox-turn";
       const offers = ["Earlier Now", "Later Now"].map(
         (text, index): ProviderContinuationRequests.AgentMessageOffer => ({
-          id: `offer-${index}`,
+          id: `00000000-0000-4000-8000-00000000000${index}`,
           queuedRunId: RunId.make(`startup-inbox-run-${index}`),
           messageId: MessageId.make(`startup-inbox-message-${index}`),
           text,
