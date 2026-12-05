@@ -26,6 +26,69 @@ type UsageVerdict =
       readonly expectation?: { readonly at: string; readonly expiresAt: string };
     };
 
+const CREDIT_READING_MAX_GAP_MS = 120_000; // CodexResets uses the same interval for paired readings.
+const MAX_CREDIT_ACCOUNTS = 1000;
+
+type CreditReading = {
+  readonly checkedAt: number;
+  readonly planType: string;
+  readonly resetsAt: string;
+  readonly balance: number | undefined;
+  readonly credits: ServerProviderUsageLimits["usageCredits"];
+  readonly full: boolean;
+  readonly draining: boolean;
+};
+
+function codexCreditsDraining(
+  readings: Map<string, CreditReading>,
+  account: string | undefined,
+  limits: ServerProviderUsageLimits,
+  now: number,
+): boolean {
+  if (account === undefined || limits.planType === undefined) return false;
+  const weekly = limits.windows.find((window) => window.kind === "weekly");
+  if (!weekly?.resetsAt || Date.parse(weekly.resetsAt) <= now) {
+    readings.delete(account);
+    return false;
+  }
+  const checkedAt = Date.parse(limits.checkedAt);
+  const previous = readings.get(account);
+  const full = weekly.usedPercent >= 100;
+  const sameWindow =
+    previous?.resetsAt === weekly.resetsAt && previous.planType === limits.planType;
+  if (previous && checkedAt <= previous.checkedAt) {
+    return sameWindow && full && previous.draining;
+  }
+  if (previous && sameWindow && full && previous.credits === limits.usageCredits) {
+    return previous.draining;
+  }
+  const balance = limits.usageCredits?.balance;
+  const draining =
+    full &&
+    sameWindow &&
+    (previous.draining ||
+      (previous.full &&
+        checkedAt - previous.checkedAt <= CREDIT_READING_MAX_GAP_MS &&
+        previous.balance !== undefined &&
+        balance !== undefined &&
+        balance < previous.balance));
+  readings.delete(account);
+  readings.set(account, {
+    checkedAt,
+    planType: limits.planType,
+    resetsAt: weekly.resetsAt,
+    balance,
+    credits: limits.usageCredits,
+    full,
+    draining,
+  });
+  if (readings.size > MAX_CREDIT_ACCOUNTS) {
+    const oldest = readings.keys().next();
+    if (!oldest.done) readings.delete(oldest.value);
+  }
+  return draining;
+}
+
 export class ThreadUsageCheck extends Context.Reference<{
   readonly changes: Stream.Stream<void>;
   readonly codexChanges?: Stream.Stream<void>;
@@ -56,6 +119,7 @@ function verdict(
   after: number,
   planOnly: boolean,
   retainCodexExhaustion: boolean,
+  codexDraining: (limits: ServerProviderUsageLimits) => boolean,
 ): UsageVerdict {
   if (
     limits === undefined ||
@@ -71,6 +135,23 @@ function verdict(
       (window.modelIds === undefined || window.modelIds.includes(model))
     );
   });
+  if (provider.driver === "codex" && planOnly) {
+    const reset = accountResetAtMs(provider.driver, { ...limits, windows }, model, now);
+    const draining = codexDraining(limits);
+    if (
+      draining ||
+      (limits.rateLimitReached === true &&
+        (reset !== null || Date.parse(limits.checkedAt) >= after))
+    ) {
+      return {
+        status: "limited",
+        resetAt: reset === null ? null : DateTime.formatIso(DateTime.makeUnsafe(reset)),
+      };
+    }
+    return windows.length === 0 || Date.parse(limits.checkedAt) < after
+      ? { status: "unknown" }
+      : { status: "available" };
+  }
   if (windows.length === 0) return { status: "unknown" };
   // Stale full bars may have reset, but only a new reading proves quota is available.
   const block = exhaustedUsageWindow(
@@ -104,6 +185,8 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const providers = yield* ProviderRegistry.ProviderRegistry;
     const sources = yield* UsageLimitSources.UsageLimitSources;
+    // A restart has no prior sample. A full bar alone still allows the first turn.
+    const codexCreditReadings = new Map<string, CreditReading>();
     const changes = Stream.merge(
       providers.streamChanges.pipe(
         Stream.map((items) =>
@@ -128,6 +211,8 @@ export const layer = Layer.effect(
       windows: limits?.windows,
       unavailable: limits?.unavailable,
       usageCredits: limits?.usageCredits,
+      planType: limits?.planType,
+      rateLimitReached: limits?.rateLimitReached,
     });
     const codexChanges = Stream.merge(
       providers.streamChanges.pipe(
@@ -201,7 +286,16 @@ export const layer = Layer.effect(
         const planOnly = input.planUsageOnly === true || routerProtected;
         const now = yield* Clock.currentTimeMillis;
         const after = input.refresh ? startedAt : (input.after ?? 0);
-        const read = (limits: ServerProviderUsageLimits | undefined) =>
+        const nativeAccount = (record: ServerProvider) =>
+          record.auth.email || record.auth.workspaceId
+            ? JSON.stringify([
+                "native",
+                instanceId,
+                record.auth.email?.toLowerCase(),
+                record.auth.workspaceId,
+              ])
+            : undefined;
+        const read = (limits: ServerProviderUsageLimits | undefined, account?: string) =>
           verdict(
             provider,
             model,
@@ -211,8 +305,61 @@ export const layer = Layer.effect(
             planOnly,
             provider.driver === "codex" &&
               (input.retainCodexExhaustion === true || routerProtected),
+            (current) => codexCreditsDraining(codexCreditReadings, account, current, now),
           );
-        if (!hubBacked) return read((yield* getProvider)?.usageLimits);
+        if (!hubBacked) {
+          const current = yield* getProvider;
+          if (
+            provider.driver === "codex" &&
+            planOnly &&
+            input.refresh &&
+            provider.usageLimits &&
+            !provider.usageLimits.unavailable &&
+            !provider.usageLimits.needsUsageAccess
+          ) {
+            codexCreditsDraining(
+              codexCreditReadings,
+              nativeAccount(provider),
+              provider.usageLimits,
+              now,
+            );
+          }
+          return current === undefined
+            ? { status: "unknown" }
+            : read(current.usageLimits, nativeAccount(current));
+        }
+        if (provider.driver === "codex" && planOnly && !input.allowCodexCredits) {
+          const possible = hubs.filter((hub) => !choice || hub.id === choice.sourceId);
+          const source = possible.length === 1 ? possible[0] : undefined;
+          if (source !== undefined) {
+            const config = yield* sources.hub(source.id);
+            if (config !== null) {
+              const rename = yield* sources.routerAlias(source.id);
+              const pick = yield* sources
+                .nextPick(config, {
+                  provider: "codex",
+                  model,
+                  ...(choice ? { account: rename(choice.account) } : {}),
+                  ...(input.nativeSession === undefined ? {} : { session: input.nativeSession }),
+                })
+                .pipe(
+                  Effect.timeoutOption("3 seconds"),
+                  Effect.map((value) => (value._tag === "Some" ? value.value : null)),
+                );
+              const quota = pick?.codexQuota;
+              if (quota?.state === "limited") {
+                return {
+                  status: "limited",
+                  resetAt: quota.reset_at ?? null,
+                  ...(quota.hold_for_expectation && quota.expected_at && quota.expires_at
+                    ? { expectation: { at: quota.expected_at, expiresAt: quota.expires_at } }
+                    : {}),
+                } as const;
+              }
+              if (quota !== undefined) return { status: quota.state } as const;
+            }
+          }
+        }
         const routes = hubRoutes(hubs, provider.driver, model);
         let bindingUnknown = false;
         const selected = (yield* Effect.forEach(
@@ -230,7 +377,7 @@ export const layer = Layer.effect(
               candidates.length === 0 ||
               (candidates.length === 1 && !choice && input.nativeSession === undefined)
             ) {
-              return candidates;
+              return candidates.map((account) => ({ account, sourceId: hub.id }));
             }
             const rename = yield* sources.routerAlias(hub.id);
             let bound = choice ? rename(choice.account) : null;
@@ -260,66 +407,34 @@ export const layer = Layer.effect(
                   ? pick.account
                   : null);
             }
-            return bound === null
-              ? candidates
-              : candidates.filter(
-                  (account) =>
-                    (account.routerAlias !== undefined && rename(account.routerAlias) === bound) ||
-                    account.email === bound,
-                );
+            const matched =
+              bound === null
+                ? candidates
+                : candidates.filter(
+                    (account) =>
+                      (account.routerAlias !== undefined &&
+                        rename(account.routerAlias) === bound) ||
+                      account.email === bound,
+                  );
+            return matched.map((account) => ({ account, sourceId: hub.id }));
           }),
         )).flat();
-        if (provider.driver === "codex" && planOnly && !input.allowCodexCredits) {
-          const possible = hubs.filter(
-            (hub) => hub.codexCreditPolicy !== undefined && (!choice || hub.id === choice.sourceId),
-          );
-          const source = possible.length === 1 ? possible[0] : undefined;
-          if (
-            source !== undefined &&
-            (input.refresh || (source.codexCreditPolicy?.expected_resets.length ?? 0) > 0)
-          ) {
-            const config = yield* sources.hub(source.id);
-            if (config !== null) {
-              const rename = yield* sources.routerAlias(source.id);
-              const pick = yield* sources
-                .nextPick(config, {
-                  provider: "codex",
-                  model,
-                  ...(choice ? { account: rename(choice.account) } : {}),
-                  ...(input.nativeSession === undefined ? {} : { session: input.nativeSession }),
-                })
-                .pipe(
-                  Effect.timeoutOption("3 seconds"),
-                  Effect.map((value) => (value._tag === "Some" ? value.value : null)),
-                );
-              const quota = pick?.codexQuota;
-              if (quota?.state === "limited") {
-                return {
-                  status: "limited",
-                  resetAt: quota.reset_at ?? null,
-                  ...(quota.hold_for_expectation && quota.expected_at && quota.expires_at
-                    ? { expectation: { at: quota.expected_at, expiresAt: quota.expires_at } }
-                    : {}),
-                } as const;
-              }
-              if (
-                quota?.state === "available" &&
-                quota.account &&
-                selected.some(
-                  (account) =>
-                    account.routerAlias !== undefined &&
-                    rename(account.routerAlias) === quota.account,
-                )
-              ) {
-                return { status: "available" } as const;
-              }
-            }
-          }
-        }
         if (bindingUnknown && input.nativeSession !== undefined) {
           return { status: "unknown" } as const;
         }
-        const verdicts = selected.map((account) => read(account.usageLimits));
+        const verdicts = selected.map(({ account, sourceId }) => {
+          const key = JSON.stringify(["hub", sourceId, account.id]);
+          const previous =
+            input.refresh && planOnly && provider.driver === "codex"
+              ? initialHubs
+                  .find((hub) => hub.id === sourceId)
+                  ?.accounts.find((entry) => entry.id === account.id)?.usageLimits
+              : undefined;
+          if (previous && !previous.unavailable && !previous.needsUsageAccess) {
+            codexCreditsDraining(codexCreditReadings, key, previous, now);
+          }
+          return read(account.usageLimits, key);
+        });
         if (verdicts.some((entry) => entry.status === "available")) {
           return {
             status:

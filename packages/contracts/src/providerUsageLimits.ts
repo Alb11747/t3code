@@ -72,6 +72,8 @@ export const ServerProviderUsageLimits = Schema.Struct({
   credentialFingerprint: Schema.optional(TrimmedNonEmptyString),
   resetCredits: Schema.optional(ServerProviderResetCredits),
   usageCredits: Schema.optional(ServerProviderUsageCredits),
+  planType: Schema.optional(TrimmedNonEmptyString),
+  rateLimitReached: Schema.optional(Schema.Literal(true)),
   externalUsage: Schema.optional(
     Schema.Struct({
       label: TrimmedNonEmptyString,

@@ -87,6 +87,8 @@ export function applyUsageLimitsUpdate(input: {
     ...makeUsageLimits({ checkedAt: input.checkedAt, windows: merged.values() }),
     ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
     ...(previous?.usageCredits !== undefined ? { usageCredits: previous.usageCredits } : {}),
+    ...(previous?.planType !== undefined ? { planType: previous.planType } : {}),
+    ...(previous?.rateLimitReached === true ? { rateLimitReached: true } : {}),
     ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
     ...(unavailable !== undefined ? { unavailable } : {}),
   };
