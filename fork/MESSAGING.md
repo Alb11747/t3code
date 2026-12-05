@@ -13,7 +13,7 @@ Every message enters one of three tiers, plus `restart` outside ordering:
 - **Passive (`priority: "fyi"` and automatic `reportTo` completion notices):** Passive items never wake an idle thread. They ride into a running turn at the next steer boundary, or into the next turn of any kind, avoiding quota spend on low-priority status updates.
 - **`restart`:** Interrupts the current turn and starts its own turn immediately, carrying earlier passive items first like any delivery, giving callers an explicit escape hatch when in-flight work must be abandoned. Waiting Now and Queue items keep their order after it, and `restart` does not bypass internal prerequisite orderings.
 
-`steer` is an alias of `auto`: on an idle thread it starts a turn instead of failing, and neither `auto` nor `steer` is ever demoted to Queue. Human messages follow the mode chosen in the composer (`steer` enters Now, `queue` enters Queue). Senders that want their own turn use `queue`, keeping send-mode intent unambiguous.
+`steer` behaves like `auto` with one difference: on a provider without native mid-turn steering, `steer` interrupts and restarts the running turn to deliver the message, while `auto` waits as Now ahead of the queue, so only a sender that explicitly asked to steer interrupts in-flight work. On an idle thread both start a turn instead of failing, and neither is ever demoted to Queue. Human messages follow the mode chosen in the composer (`steer` enters Now, `queue` enters Queue). Senders that want their own turn use `queue`, keeping send-mode intent unambiguous.
 
 ## Ordering and passive-first delivery
 
