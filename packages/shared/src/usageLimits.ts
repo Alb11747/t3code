@@ -105,24 +105,20 @@ export function exhaustedUsageWindow(
 }
 
 /** @public */
-export function hasFreshCodexRateLimit(limits: ServerProviderUsageLimits, now: number): boolean {
+export function hasActiveCodexRateLimit(limits: ServerProviderUsageLimits, now: number): boolean {
   const checkedAt = Date.parse(limits.checkedAt);
-  if (!limits.rateLimitReached || !Number.isFinite(checkedAt) || now - checkedAt > 2 * MINUTE)
-    return false;
+  if (!limits.rateLimitReached || !Number.isFinite(checkedAt)) return false;
 
   const windows = limits.windows.filter(
     (window) => window.kind === "session" || window.kind === "weekly",
   );
-  // The backend flag does not identify a window. Prefer full windows that were still
-  // active when it was reported, and otherwise let the observation's freshness bound it.
-  const full = windows.filter(
-    (window) =>
-      window.usedPercent >= 100 && !(window.resetsAt && Date.parse(window.resetsAt) <= checkedAt),
-  );
-  return (
-    full.length === 0 ||
-    full.some((window) => !window.resetsAt || !(Date.parse(window.resetsAt) <= now))
-  );
+  // Match the router: full windows identify the blocker, otherwise the flag
+  // applies to every reported plan window. A post-reset reading can confirm a delayed reset.
+  const full = windows.filter((window) => window.usedPercent >= 100);
+  return (full.length > 0 ? full : windows).some((window) => {
+    const resetAt = Date.parse(window.resetsAt ?? "");
+    return !Number.isFinite(resetAt) || resetAt > now || checkedAt >= resetAt;
+  });
 }
 
 function newThreadUsageBlock(
@@ -146,7 +142,7 @@ function newThreadUsageBlock(
       now,
       model,
     );
-    if (hasFreshCodexRateLimit({ ...limits, windows }, now) || (mode === "full" && window)) {
+    if (hasActiveCodexRateLimit({ ...limits, windows }, now) || (mode === "full" && window)) {
       return { resetsAt: window?.resetsAt ?? null };
     }
     return undefined;

@@ -11,7 +11,7 @@ import {
 } from "@t3tools/contracts";
 import {
   exhaustedUsageWindow,
-  hasFreshCodexRateLimit,
+  hasActiveCodexRateLimit,
   hubRoutes,
 } from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
@@ -177,7 +177,7 @@ function verdict(
   if (provider.driver === "codex" && planOnly) {
     const draining = codexDraining(scopedLimits);
     const flagged =
-      Date.parse(limits.checkedAt) >= after && hasFreshCodexRateLimit(scopedLimits, now);
+      Date.parse(limits.checkedAt) >= after && hasActiveCodexRateLimit(scopedLimits, now);
     const fullWindows =
       codexMode === "full"
         ? windows.filter((window) => window.kind === "session" || window.kind === "weekly")

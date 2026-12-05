@@ -89,18 +89,22 @@ describe("thread usage checks", () => {
       limited: true,
     },
     {
-      name: "honors a rate-limit flag at 99% in drain mode",
+      name: "honors a 3-minute-old rate-limit flag at 99% in drain mode",
       balance: 20,
       flag: true,
+      flagAge: 180_000,
+      expire: true,
       percent: 99,
       limited: true,
     },
     {
-      name: "honors a rate-limit flag at 99% in full mode",
+      name: "honors a 3-minute-old rate-limit flag at 99% in full mode",
       useDefault: true,
       initialPercent: 99,
       balance: 20,
       flag: true,
+      flagAge: 180_000,
+      expire: true,
       percent: 99,
       limited: true,
     },
@@ -128,6 +132,7 @@ describe("thread usage checks", () => {
       expire,
       expiredWeekly,
       flag,
+      flagAge,
       gap = 1_000,
       initialPercent = 100,
       limited,
@@ -205,6 +210,7 @@ describe("thread usage checks", () => {
             auth: switched ? { ...provider.auth, email: "other@example.com" } : provider.auth,
             usageLimits: next,
           };
+          if (flagAge !== undefined) yield* TestClock.adjust(flagAge);
           expect(yield* usage.check({ modelSelection, planUsageOnly: true })).toEqual(
             limited ? { status: "limited", resetAt: reset } : { status: "available" },
           );
@@ -517,7 +523,14 @@ it.effect("uses scoped router quota for an expected reset and its early release"
       effectiveMode = "drain";
       expect(yield* usage.check({ modelSelection })).toEqual({ status: "available" });
       flag = true;
-      expect(yield* usage.check({ modelSelection })).toEqual({ status: "limited", resetAt: RESET });
+      yield* TestClock.adjust(180_000);
+      for (const mode of ["full", "drain"] as const) {
+        effectiveMode = mode;
+        expect(yield* usage.check({ modelSelection })).toEqual({
+          status: "limited",
+          resetAt: RESET,
+        });
+      }
       flag = false;
       expect(previewCalls).toBe(0);
       expectationActive = true;
