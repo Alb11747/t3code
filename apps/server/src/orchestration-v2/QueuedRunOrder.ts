@@ -19,10 +19,12 @@ import {
 } from "./ReportInboxBatch.fork.ts";
 import {
   batchItemText,
+  batchLeadPrefix,
   hasBatchableText,
   isBatchableAgentMessage,
   isGeneratedReportText,
 } from "./AgentMessageBatch.fork.ts";
+import { providerPromptText, type ProviderPromptMessage } from "./ProviderPromptText.fork.ts";
 
 export function isAutomaticCompletionRun(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
@@ -268,6 +270,17 @@ function renderedInboxSize(
     .join("\n\n");
   const header = options === undefined ? "" : inboxDeliveryHeader(options.deliveredAt) + "\n\n";
   return expandAssistantCitationsForProvider(header + text).length;
+}
+
+export function inboxTriggerSize(
+  message: ProviderPromptMessage,
+  outputSchema: OrchestrationV2Run["outputSchema"],
+  includeQueuedReports = false,
+): number {
+  if (isSlashCommand(message)) return PROVIDER_SEND_TURN_MAX_INPUT_CHARS;
+  const prefix = includeQueuedReports ? batchLeadPrefix(message) : "";
+  return expandAssistantCitationsForProvider(prefix + providerPromptText(message, outputSchema))
+    .length;
 }
 
 export function inboxOverflowLead(

@@ -80,7 +80,7 @@ import {
   isSlashCommandMessage,
   withInlineContext,
 } from "./ContextHandoffDelivery.ts";
-import { isProviderCommand, outputInstructions } from "./runOutput.ts";
+import { providerPromptText } from "./ProviderPromptText.fork.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { idleCompactionUsageFilter } from "./IdleCompaction.ts";
@@ -1703,16 +1703,6 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs = handoffs;
       let resumeFellBack = false;
-      const projectedText = projectComposerContextForProvider({
-        text: batchText ?? providerMessage.text,
-        records: providerMessage.context?.records ?? [],
-      });
-      const messageText =
-        attempt.recovery === "drop_thinking"
-          ? "Continue from where you stopped."
-          : batchText === undefined
-            ? withMessageSenderNote(providerMessage, projectedText)
-            : projectedText;
       const slashCommand = isSlashCommandMessage(providerMessage);
       const goalDriver =
         session.driver === "codex" ||
@@ -1720,11 +1710,16 @@ export const layer: Layer.Layer<
         session.providerSession.capabilities.turns.supportsNativeGoals === true;
       const goalCommand =
         attempt.recovery === undefined && goalDriver && parseGoalCommand(providerMessage) !== null;
-      // Part of the user text, so every way a turn starts carries it, after the user's own words.
-      const userText =
-        run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
-          ? messageText
-          : `${messageText}\n\n${outputInstructions(run.outputSchema)}`;
+      const userText = providerPromptText(
+        providerMessage,
+        goalCommand ? undefined : run.outputSchema,
+        {
+          batchText,
+          ...(attempt.recovery === "drop_thinking"
+            ? { recoveryText: "Continue from where you stopped." }
+            : {}),
+        },
+      );
       // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.
       const noteContinuation = isRestartNoteContinuation(
         run,

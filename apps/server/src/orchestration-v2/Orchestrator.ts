@@ -265,6 +265,7 @@ import {
   isPassiveInboxRun,
   isNowDelivery,
   inboxOverflowLead,
+  inboxTriggerSize,
   isQueuePrerequisite,
   withDirectBatch,
   queuedRunsInDeliveryOrder,
@@ -3309,16 +3310,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       const trigger = projection.messages.find(({ id }) => id === storedQueuedRun?.userMessageId);
       if (trigger !== undefined && !isNativeMaintenanceCommand(trigger)) {
-        const overflow = inboxOverflowLead(
-          projection,
-          isSlashCommand(trigger)
-            ? PROVIDER_SEND_TURN_MAX_INPUT_CHARS
-            : expandAssistantCitationsForProvider(trigger.text).length,
-          { run: storedQueuedRun, message: trigger },
-          yield* DateTime.now,
+        const cutoff = { run: storedQueuedRun, message: trigger };
+        const triggerSize = inboxTriggerSize(
+          trigger,
+          storedQueuedRun.outputSchema,
+          orderedQueue[0]?.id === storedQueuedRun.id &&
+            canBatchQueuedMessage(storedQueuedRun, trigger),
         );
-        if (overflow !== undefined) {
-          storedQueuedRun = { ...overflow, inboxTriggerMessageId: trigger.id };
+        const now = yield* DateTime.now;
+        while (true) {
+          const overflow = inboxOverflowLead(projection, triggerSize, cutoff, now);
+          if (overflow === undefined) break;
+          const message = projection.messages.find(({ id }) => id === overflow.userMessageId);
+          if (yield* reportToNoticeIsAllowed(message, projection.thread)) {
+            storedQueuedRun = { ...overflow, inboxTriggerMessageId: trigger.id };
+            break;
+          }
+          yield* writeSystemEvents(queuedRunCancellationEvents(projection, overflow, now));
+          projection = yield* readCommandProjection(threadId, { recentCommandRuns: recentRuns });
         }
       }
       if (
@@ -9331,7 +9340,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     let dispatchMode =
       goalCommand === null
         ? resolveMessageDispatch(projection, command)
-        : resolveMessageDispatchIntent(projection, command.dispatchMode, command.deliveryIntent);
+        : resolveMessageDispatchIntent(
+            projection,
+            command.dispatchMode,
+            command.deliveryIntent,
+            command.nowDelivery === true,
+          );
     const nowIntent = command.nowDelivery === true;
     const hasOwnTurnInput =
       command.attachments.length > 0 ||
@@ -9375,8 +9389,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const providerThread = projection.providerThreads.find(
           (candidate) => candidate.id === target?.providerThreadId,
         );
-        if (
+        const session =
+          providerThread?.providerSessionId == null
+            ? Option.none()
+            : yield* providerSessions
+                .get(providerThread.providerSessionId)
+                .pipe(mapDispatchError(command));
+        if (nowIntent && Option.isNone(session)) {
+          dispatchMode = { type: "queue_after_active" };
+        } else if (
           nowIntent &&
+          Option.isSome(session) &&
+          session.value.providerSession.capabilities.turns.supportsActiveSteering &&
           (providerThread?.driver === "claudeAgent" || providerThread?.driver === "codex")
         ) {
           yield* refuseAboveDispatchModeLimit(
@@ -9386,23 +9410,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           );
           dispatchMode = { type: "queue_after_active" };
           atToolBoundary = !hasOwnTurnInput;
-        } else if (providerThread?.providerSessionId != null) {
-          const session = yield* providerSessions
-            .get(providerThread.providerSessionId)
-            .pipe(mapDispatchError(command));
-          if (Option.isNone(session) && command.nowDelivery === true) {
-            dispatchMode = { type: "queue_after_active" };
-          } else if (
-            Option.isSome(session) &&
-            (yield* steeringWaitsForToolBoundary(session.value.providerSession).pipe(
-              mapDispatchError(command),
-            )) &&
-            // Cursor accepts human input natively and has no Claude boundary hook to drain it.
-            !(providerThread.driver === "cursor" && command.createdBy === "user")
-          ) {
-            dispatchMode = { type: "queue_after_active" };
-            atToolBoundary = true;
-          }
+        } else if (
+          Option.isSome(session) &&
+          (!nowIntent || session.value.providerSession.capabilities.turns.supportsActiveSteering) &&
+          (yield* steeringWaitsForToolBoundary(session.value.providerSession).pipe(
+            mapDispatchError(command),
+          )) &&
+          // Cursor accepts human input natively and has no Claude boundary hook to drain it.
+          !(providerThread?.driver === "cursor" && command.createdBy === "user")
+        ) {
+          dispatchMode = { type: "queue_after_active" };
+          atToolBoundary = true;
         }
       }
     }
@@ -9478,7 +9496,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       dispatchMode = { type: "queue_after_active" };
     }
     let queuedRunStop:
-      | { readonly runId: RunId; readonly reason: string; readonly skipsHeldQueue?: true }
+      | {
+          readonly runId: RunId;
+          readonly reason: string;
+          readonly skipsHeldQueue?: true;
+          readonly restartDelivery?: true;
+        }
       | undefined;
     if (goalCommand !== null) {
       // A goal command never joins a running turn. One that starts or ends goal
@@ -9592,7 +9615,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     // A separate restart turn can deliver pending inbox context through normal prompt admission.
     // The in-place restart path has no queued input claim.
-    if (dispatchMode.type === "restart_active" && !isNativeMaintenanceCommand(command)) {
+    if (
+      (dispatchMode.type === "restart_active" ||
+        (dispatchMode.type === "steer_active" &&
+          nowIntent &&
+          command.deliveryIntent === "steer")) &&
+      !isNativeMaintenanceCommand(command)
+    ) {
+      const explicitRestart = dispatchMode.type === "restart_active";
       const targetRunId = dispatchMode.targetRunId;
       const target = projection.runs.find((run) => run.id === targetRunId);
       const providerSessionId = projection.providerThreads.find(
@@ -9608,7 +9638,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         turns !== undefined &&
         turns.supportsInterrupt &&
         turns.supportsQueuedMessages &&
-        (!turns.supportsSteeringByInterruptRestart || projection.runs.some(isPassiveInboxRun)) &&
+        (explicitRestart
+          ? !turns.supportsSteeringByInterruptRestart || projection.runs.some(isPassiveInboxRun)
+          : !turns.supportsActiveSteering &&
+            turns.supportsSteeringByInterruptRestart &&
+            projection.runs.some(isPassiveInboxRun)) &&
         (targetMessage === undefined || !isNativeMaintenanceCommand(targetMessage)) &&
         !(yield* stopReachedRun(command, command.threadId, target.id))
       ) {
@@ -9617,6 +9651,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           runId: target.id,
           reason: "Stopped to send a new message",
           skipsHeldQueue: true,
+          ...(explicitRestart ? { restartDelivery: true } : {}),
         };
         dispatchMode = { type: "queue_after_active" };
       }
@@ -9981,9 +10016,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       !isNativeMaintenanceCommand(command)
         ? inboxOverflowLead(
             projection,
-            isSlashCommand(command)
-              ? PROVIDER_SEND_TURN_MAX_INPUT_CHARS
-              : expandAssistantCitationsForProvider(dispatchText).length,
+            inboxTriggerSize({ ...command, text: dispatchText }, outputSchema),
             undefined,
             yield* DateTime.now,
           )
@@ -10162,6 +10195,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         !nowWaitsForStop &&
         !freshContext &&
         (!nowIntent || !hasOwnTurnInput) &&
+        (!nowIntent ||
+          activeRun === undefined ||
+          providerTurnCapabilities(projection, activeRun)?.supportsActiveSteering !== false) &&
         outputSchema === undefined &&
         !waitsForFreshContext &&
         modelSelection.instanceId === activeRun?.providerInstanceId &&
@@ -10365,7 +10401,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : { afterCompactionMessageId: command.afterCompactionMessageId }),
         ...(command.keepFullHistory === true ? { keepFullHistory: true } : {}),
         ...sendTier,
-        ...(queuedRunStop?.skipsHeldQueue === true ? { restartDelivery: true as const } : {}),
+        ...(queuedRunStop?.restartDelivery === true ? { restartDelivery: true as const } : {}),
         ...(command.queueIntent === "queue" ||
         (command.queueIntent === "auto" &&
           command.deliveryIntent === "auto" &&
