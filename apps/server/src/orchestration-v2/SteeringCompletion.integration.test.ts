@@ -8913,7 +8913,8 @@ it.effect.each(["receipt", "withdraw", "cancel", "retry", "resume"] as const)(
                   ...(requestedBy === undefined ? {} : { requestedBy }),
                 })
                 .pipe(Effect.flip);
-              assert.equal(refused._tag, "OrchestratorDispatchError");
+              assert.equal(refused._tag, "OrchestratorCommandRejectedError");
+              assert.include(userFacingDispatchErrorMessage(refused), "try Send now again");
             }
           } else if (settlement === "resume") {
             yield* orchestrator.dispatch({
