@@ -8,6 +8,7 @@ import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { requestCustomSnooze } from "../CustomSnoozeDialog";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
+import { useClientSettings } from "~/hooks/useSettings";
 import { useDeadlinePassed } from "~/hooks/useDeadline";
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
 import { useDraggable } from "@dnd-kit/core";
@@ -332,10 +333,8 @@ function SidebarThreadTooltip({
   branchMismatch,
   terminalStatus,
   terminalProcessCount,
-  timestampFormat,
 }: {
   thread: SidebarThreadSummary;
-  timestampFormat: TimestampFormat;
   project: ProjectFaviconProject | null;
   projectDisplayName: string | null;
   environmentLabel: string | null;
@@ -358,6 +357,7 @@ function SidebarThreadTooltip({
     .filter((instanceId) => instanceId !== modelInstanceId)
     .map((instanceId) => providerEntryByInstanceId.get(instanceId)?.displayName ?? instanceId);
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(thread.environmentId);
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const gt = useGT();
   const m = useMessages();
   return (
@@ -1099,7 +1099,6 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
 
   const detailsTooltip = (
     <SidebarThreadTooltip
-      timestampFormat={props.timestampFormat}
       thread={checkoutThread}
       project={props.project}
       projectDisplayName={props.projectDisplayName}
@@ -2409,7 +2408,6 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
       <ThreadHoverCardTrigger
         card={
           <SidebarThreadTooltip
-            timestampFormat={props.timestampFormat}
             thread={checkoutThread}
             project={props.project}
             projectDisplayName={props.projectDisplayName}
