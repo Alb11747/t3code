@@ -128,6 +128,7 @@ import {
   PROVIDER_RETRY_BUDGET_MS,
 } from "@t3tools/provider-core/server/failure";
 import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
+import { formatCompactionReminder } from "./compactionReminder.fork.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
 import { ClaudeOrchestratorReplayHarness } from "./ClaudeAdapterV2.testkit.ts";
@@ -4576,7 +4577,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     });
   const makeWakeHarness = makeWakeHarnessWithOptions();
 
-  it.effect("gives reused Claude queries the current turn's compaction reminder", () =>
+  it.effect("gives reused Claude queries only the current turn's reminder", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarnessWithOptions({
         settings: {
@@ -4585,6 +4586,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         },
       });
       const now = yield* DateTime.now;
+      const firstUsage = "Usage: Claude (as of 2026-12-05T09:00Z) Max 5h 31%";
+      const secondUsage = "Usage: Claude (as of 2026-12-05T09:01Z) Max 5h 32%";
       const turn = (ordinal: number) =>
         makeClaudeTestTurnInput({
           threadId: harness.threadId,
@@ -4617,15 +4620,22 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             { signal: new AbortController().signal },
           );
         });
-      yield* harness.runtime.startTurn({ ...turn(1), threadIdleBeforeMessageMs: null });
+      yield* harness.runtime.startTurn({
+        ...turn(1),
+        threadIdleBeforeMessageMs: null,
+        prepareTurnNotices: (context) =>
+          Effect.succeed({
+            text: `${formatCompactionReminder(context, context.hasT3Mcp)}\n${firstUsage}`,
+            markSubmitted: Effect.void,
+          }),
+      });
       const options = harness.getOpenedOptions()!;
       const hooks = options.hooks!;
       assert.deepEqual(yield* submit(hooks, "Wake", "system"), {});
       assert.deepEqual(yield* submit(hooks, "Request 1"), {
         hookSpecificOutput: {
           hookEventName: "UserPromptSubmit",
-          additionalContext:
-            "Last reported context: unknown tokens used. Advisory compaction threshold: 150000 tokens. Idle before this message: no earlier turn recorded.",
+          additionalContext: `Last reported context: unknown tokens used. Advisory compaction threshold: 150000 tokens. Idle before this message: no earlier turn recorded.\n${firstUsage}`,
         },
       });
       assert.deepEqual(yield* submit(hooks, "A steer"), {});
@@ -4636,13 +4646,20 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         ...turn(2),
         providerThread: { ...harness.providerThread, contextUsage: { usedTokens: 155_123 } },
         threadIdleBeforeMessageMs: 42_999,
+        prepareTurnNotices: (context) =>
+          Effect.succeed({
+            text: `${formatCompactionReminder(context, context.hasT3Mcp)}\n${secondUsage}`,
+            markSubmitted: Effect.void,
+          }),
       });
       assert.strictEqual(harness.getOpenedOptions(), options);
+      for (const prefix of [options.systemPrompt, options.mcpServers]) {
+        assert.notInclude(JSON.stringify(prefix) ?? "", "Usage: Claude");
+      }
       assert.deepEqual(yield* submit(hooks, "Request 2"), {
         hookSpecificOutput: {
           hookEventName: "UserPromptSubmit",
-          additionalContext:
-            "Last reported context: 155123 tokens used. Advisory compaction threshold: 150000 tokens. Idle before this message: 42 seconds.",
+          additionalContext: `Last reported context: 155123 tokens used. Advisory compaction threshold: 150000 tokens. Idle before this message: 42 seconds.\n${secondUsage}`,
         },
       });
       assert.deepEqual(

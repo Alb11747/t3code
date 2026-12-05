@@ -620,6 +620,18 @@ export interface ProviderAdapterV2EnsureThreadInput {
   readonly forceNewNativeThread?: boolean;
 }
 
+export interface ProviderTurnNoticeInput {
+  readonly usedTokens: number | undefined;
+  readonly threshold: number;
+  readonly idleBeforeMessageMs: number | null;
+  readonly hasT3Mcp: boolean;
+}
+
+export interface PreparedProviderTurnNotices {
+  readonly text: string;
+  readonly markSubmitted: Effect.Effect<void>;
+}
+
 export interface ProviderAdapterV2TurnInput {
   readonly agentFeedback?: AgentFeedbackMode;
   readonly recovery?: "drop_thinking";
@@ -633,6 +645,10 @@ export interface ProviderAdapterV2TurnInput {
   readonly previousPromptCacheTtlMs?: number;
   /** Idle time before the incoming message. Null denotes no earlier turn. */
   readonly threadIdleBeforeMessageMs?: number | null;
+  /** Fork: prepares turn-only context at submission and records it once accepted. */
+  readonly prepareTurnNotices?: (
+    input: ProviderTurnNoticeInput,
+  ) => Effect.Effect<PreparedProviderTurnNotices | undefined>;
   /**
    * The reported prompt cache expiry of the latest provider turn, used as the
    * deadline for warm-only compaction; omitted when unknown.

@@ -138,22 +138,18 @@ function withoutCodexReminder(
     ...client,
     request: (method, params, onEnqueued) => {
       const request: unknown = params;
-      if (
-        method !== "turn/start" ||
-        !Predicate.isObject(request) ||
-        !Predicate.isObject(request.additionalContext) ||
-        !Object.hasOwn(request.additionalContext, "t3_code_compaction")
-      )
+      if (method !== "turn/start" || !Predicate.isObject(request) || !Array.isArray(request.input))
         return client.request(method, params, onEnqueued);
-      const { additionalContext, ...otherParams } = request;
-      const { t3_code_compaction: _compaction, ...recordedContext } = additionalContext;
       return client.request(
         method,
         {
-          ...otherParams,
-          ...(Object.keys(recordedContext).length === 0
-            ? {}
-            : { additionalContext: recordedContext }),
+          ...params,
+          input: request.input.filter(
+            (item: unknown) =>
+              !Predicate.isObject(item) ||
+              typeof item.text !== "string" ||
+              !item.text.startsWith("<t3_code_turn_notices>\n"),
+          ),
         } as typeof params,
         onEnqueued,
       );

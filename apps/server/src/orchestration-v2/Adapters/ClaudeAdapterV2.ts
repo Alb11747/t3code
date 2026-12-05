@@ -242,7 +242,7 @@ import * as ServerSettings from "../../serverSettings.ts";
 import { resolveAutoCompactLimit } from "../../provider/autoCompactLimit.fork.ts";
 import {
   DEFAULT_ADVISORY_COMPACTION_THRESHOLD,
-  formatCompactionReminder,
+  prepareCompactionNotice,
 } from "./compactionReminder.fork.ts";
 import * as ClaudeKeepWarm from "../../provider/ClaudeKeepWarm.fork.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -16307,19 +16307,22 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 )
                   return {};
                 context.compactionReminderIdleMs = undefined;
+                const noticeInput = {
+                  usedTokens: context.input.providerThread.contextUsage?.usedTokens,
+                  threshold:
+                    threadAutoCompactLimit(context.input) ?? DEFAULT_ADVISORY_COMPACTION_THRESHOLD,
+                  idleBeforeMessageMs,
+                  hasT3Mcp: mcpSession !== undefined,
+                };
+                const notices = yield* (
+                  context.input.prepareTurnNotices ?? prepareCompactionNotice
+                )(noticeInput);
+                if (notices === undefined || signal.aborted) return {};
+                yield* notices.markSubmitted;
                 return {
                   hookSpecificOutput: {
                     hookEventName: "UserPromptSubmit" as const,
-                    additionalContext: formatCompactionReminder(
-                      {
-                        usedTokens: context.input.providerThread.contextUsage?.usedTokens,
-                        threshold:
-                          threadAutoCompactLimit(context.input) ??
-                          DEFAULT_ADVISORY_COMPACTION_THRESHOLD,
-                        idleBeforeMessageMs,
-                      },
-                      mcpSession !== undefined,
-                    ),
+                    additionalContext: notices.text,
                   },
                 };
               }),

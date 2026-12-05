@@ -11,8 +11,7 @@ import {
 import { resolveAutoCompactLimit } from "../../provider/autoCompactLimit.fork.ts";
 import {
   DEFAULT_ADVISORY_COMPACTION_THRESHOLD,
-  formatCompactionReminder,
-  type CompactionReminder,
+  prepareCompactionNotice,
 } from "./compactionReminder.fork.ts";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
@@ -967,6 +966,17 @@ function codexReasoningEffort(
   );
 }
 
+const withCodexTurnNotices = (
+  input: ReadonlyArray<CodexSchema.V2TurnStartParams__UserInput>,
+  text: string | undefined,
+) =>
+  text === undefined
+    ? input
+    : [
+        ...input,
+        { type: "text" as const, text: `<t3_code_turn_notices>\n${text}\n</t3_code_turn_notices>` },
+      ];
+
 export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTurnStartParams")(
   function* (input: {
     readonly nativeThreadId: string;
@@ -980,7 +990,6 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
     readonly deviceToolsAvailable?: boolean;
     readonly subscriptionSharing?: boolean;
     readonly appContext?: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"];
-    readonly compaction?: CompactionReminder;
     /** Set only for a model that offers Cyber Access; custom models never do. */
     readonly cyberAccess?: { readonly defaultProgram: string | undefined } | undefined;
     /** The user's `model_reasoning_summary` from the Codex config, when set. */
@@ -1049,23 +1058,12 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapterV2.buildCodexTur
       workspaceInstructions === ""
         ? undefined
         : { t3_code_workspace: { kind: "application" as const, value: workspaceInstructions } };
-    const compaction = input.compaction;
-    const compactionContext =
-      compaction === undefined
-        ? undefined
-        : {
-            t3_code_compaction: {
-              kind: "application" as const,
-              value: formatCompactionReminder(compaction, input.hasT3Mcp === true),
-            },
-          };
     const additionalContext =
       t3Context === undefined &&
       workspaceContext === undefined &&
-      compactionContext === undefined &&
       Object.keys(appContext).length === 0
         ? undefined
-        : { ...t3Context, ...workspaceContext, ...appContext, ...compactionContext };
+        : { ...t3Context, ...workspaceContext, ...appContext };
     return yield* decodeCodexTurnStartParams({
       threadId: input.nativeThreadId,
       input: input.codexInput,
@@ -2658,6 +2656,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           abandoned: boolean;
           submitted: boolean;
           requestSent?: true;
+          markTurnNoticesSubmitted?: Effect.Effect<void>;
           promptSubmission?: Deferred.Deferred<void>;
           startNotice?: Extract<OrchestrationV2TurnItem, { type: "system_notice" }>;
           nativeTurnId?: string;
@@ -3327,6 +3326,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 );
             // turn/started can arrive while registration is publishing the
             // context, before that handler can see nativeStartReady itself.
+            yield* acceptance.markTurnNoticesSubmitted ?? Effect.void;
             if (acceptance.nativeStarted && context.nativeStartReady !== undefined) {
               yield* Deferred.succeed(context.nativeStartReady, undefined);
             }
@@ -9278,23 +9278,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               mcpSession?.providerSessionId,
             ).pipe(withAppServerDeadline("thread/resume"));
           }
-          const idleMs = turnInput.threadIdleBeforeMessageMs;
           return yield* buildCodexTurnStartParams({
-            ...(idleMs === undefined
-              ? {}
-              : {
-                  compaction: {
-                    idleBeforeMessageMs: idleMs,
-                    usedTokens: turnInput.providerThread.contextUsage?.usedTokens,
-                    // Reuse the old idle minimum as guidance without changing Codex's safety limit.
-                    threshold:
-                      resolveAutoCompactLimit(
-                        turnInput.runtimePolicy.autoCompactLimit,
-                        adapterOptions.settings.autoCompactLimits,
-                        [turnInput.modelSelection.model],
-                      ) ?? DEFAULT_ADVISORY_COMPACTION_THRESHOLD,
-                  },
-                }),
             models,
             cyberAccess: codexCyberAccess(models, turnInput.modelSelection.model),
             ...(configuredReasoningSummary === undefined ? {} : { configuredReasoningSummary }),
@@ -9399,22 +9383,45 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               const { turn } = yield* Effect.gen(function* () {
                 const prepared = yield* turnInput.preparePrompt?.() ?? Effect.undefined;
                 yield* turnInput.beforeCodexSubmission?.() ?? Effect.void;
-                if (acceptance !== undefined) acceptance.requestSent = true;
-                return yield* requestTurnStart(
+                const idleMs = turnInput.threadIdleBeforeMessageMs;
+                const notices =
+                  idleMs === undefined ||
+                  turnInput.resume ||
+                  turnInput.recovery ||
+                  codexInput.length === 0
+                    ? undefined
+                    : yield* (turnInput.prepareTurnNotices ?? prepareCompactionNotice)({
+                        idleBeforeMessageMs: idleMs,
+                        usedTokens: turnInput.providerThread.contextUsage?.usedTokens,
+                        threshold:
+                          resolveAutoCompactLimit(
+                            turnInput.runtimePolicy.autoCompactLimit,
+                            adapterOptions.settings.autoCompactLimits,
+                            [turnInput.modelSelection.model],
+                          ) ?? DEFAULT_ADVISORY_COMPACTION_THRESHOLD,
+                        hasT3Mcp: (yield* readMcpSession(turnInput.threadId)) !== undefined,
+                      });
+                const preparedInput =
                   prepared === undefined || prepared.blocks.length === 0
-                    ? turnStartParams
-                    : {
-                        ...turnStartParams,
-                        // Fork: each queued item that joins this turn is its own input item.
-                        input: [
-                          ...turnStartParams.input.map((item, index) =>
-                            index === 0 && item.type === "text"
-                              ? { ...item, text: prepared.leadPrefix + item.text }
-                              : item,
-                          ),
-                          ...prepared.blocks.map((text) => ({ type: "text" as const, text })),
-                        ],
-                      },
+                    ? turnStartParams.input
+                    : [
+                        ...turnStartParams.input.map((item, index) =>
+                          index === 0 && item.type === "text"
+                            ? { ...item, text: prepared.leadPrefix + item.text }
+                            : item,
+                        ),
+                        ...prepared.blocks.map((text) => ({ type: "text" as const, text })),
+                      ];
+                if (acceptance !== undefined) {
+                  if (notices !== undefined)
+                    acceptance.markTurnNoticesSubmitted = notices.markSubmitted;
+                  acceptance.requestSent = true;
+                }
+                return yield* requestTurnStart(
+                  {
+                    ...turnStartParams,
+                    input: withCodexTurnNotices(preparedInput, notices?.text),
+                  },
                   acceptance,
                   finishPromptSubmission,
                 );

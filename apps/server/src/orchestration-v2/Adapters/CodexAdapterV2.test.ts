@@ -365,18 +365,12 @@ describe("CodexAdapterV2 runtime policy", () => {
         modelSelection,
         hasT3Mcp: true,
         appContext,
-        compaction: { usedTokens: 155_000, threshold: 120_000, idleBeforeMessageMs: 900_000 },
       });
       assert.deepEqual(withT3.additionalContext?.["mcp_app_todos_list_todos_item-1"], {
         kind: "untrusted",
         value: "Filtered to overdue",
       });
       assert.isDefined(withT3.additionalContext?.["t3_code_runtime"]);
-      const reminder = withT3.additionalContext?.["t3_code_compaction"];
-      assert.equal(reminder?.kind, "application");
-      assert.include(reminder?.value, "155000 tokens");
-      assert.include(reminder?.value, "120000 tokens");
-      assert.include(reminder?.value, "900 seconds");
     }),
   );
 });
@@ -1015,7 +1009,9 @@ function withOrchestratorConfigReads(
         entry.type !== "expect_outbound" ||
         !Predicate.isObject(entry.frame) ||
         entry.frame.method !== "turn/start" ||
-        !Predicate.isObject(entry.frame.params)
+        !Predicate.isObject(entry.frame.params) ||
+        !Array.isArray(entry.frame.params.input) ||
+        entry.frame.params.input.length === 0
       )
         return entry;
       const { params } = entry.frame;
@@ -1025,14 +1021,13 @@ function withOrchestratorConfigReads(
           ...entry.frame,
           params: {
             ...params,
-            additionalContext: {
-              ...(Predicate.isObject(params.additionalContext) ? params.additionalContext : {}),
-              t3_code_compaction: {
-                kind: "application",
-                value:
-                  "Last reported context: unknown tokens used. Advisory compaction threshold: 120000 tokens. Idle before this message: no earlier turn recorded.",
+            input: [
+              ...entry.frame.params.input,
+              {
+                type: "text",
+                text: "<t3_code_turn_notices>\nLast reported context: unknown tokens used. Advisory compaction threshold: 120000 tokens. Idle before this message: no earlier turn recorded.\n</t3_code_turn_notices>",
               },
-            },
+            ],
           },
         },
       };
@@ -4343,11 +4338,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       const nativeTurnId = "abandoned-registered-turn";
       const prompt = "First report.";
       const joined = ["[T3 Code: the user sent this message.]\n\nSecond report."];
+      const notices =
+        "Last reported context: 35000 tokens used. Advisory compaction threshold: 120000 tokens. Idle before this message: 42 seconds.\nUsage: Codex (as of 2026-12-05T09:00Z) Pro 5h 31%";
       const preamble = codexReplayPreamble({
         nativeThreadId,
         nativeTurnId,
         prompt,
-        joinedPrompts: joined,
+        joinedPrompts: [...joined, `<t3_code_turn_notices>\n${notices}\n</t3_code_turn_notices>`],
       });
       const transcript = makeCodexReplayTranscript({
         scenario: "abandoned-registered-turn-start",
@@ -4360,6 +4357,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       const interruptSent = yield* Deferred.make<void>();
       const turnRegistered = yield* Deferred.make<void>();
       let lastRequest: string | undefined;
+      let noticesSubmitted = false;
       const harness = yield* makeCodexReplayHarness(
         transcript,
         (event) =>
@@ -4383,6 +4381,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             attemptId: RunAttemptId.make("abandoned-registered-attempt"),
             text: "First report.",
           }),
+          threadIdleBeforeMessageMs: 42_000,
+          prepareTurnNotices: () =>
+            Effect.succeed({
+              text: notices,
+              markSubmitted: Effect.sync(() => {
+                noticesSubmitted = true;
+              }),
+            }),
           preparePrompt: () =>
             Effect.sync(() => {
               assert.equal(lastRequest, "config/read");
@@ -4393,6 +4399,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       yield* Deferred.await(turnRegistered);
       assert.isFalse(yield* Deferred.isDone(interruptSent));
       yield* Fiber.join(starting);
+      assert.isTrue(noticesSubmitted, "Codex’s notification acknowledged the prompt notice");
       assert.isFalse(yield* Deferred.isDone(interruptSent));
     }).pipe(
       Effect.scoped,

@@ -157,6 +157,7 @@ import * as ProviderAdapterRegistry from "./orchestration-v2/ProviderAdapterRegi
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
 import * as ProviderUsageLimitsIngestion from "./provider/ProviderUsageLimitsIngestion.ts";
 import * as ThreadUsageCheck from "./usage/ThreadUsageCheck.fork.ts";
+import * as TurnNotices from "./orchestration-v2/turnNotices.fork.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import * as ProjectFaviconResolver from "./project/ProjectFaviconResolver.ts";
 import * as T3ProjectFileLoader from "./project/T3ProjectFileLoader.ts";
@@ -864,6 +865,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       Layer.mergeAll(
         ThreadAccountRouting.layer,
         ThreadUsageCheck.layer,
+        TurnNotices.layer,
         ClaudePacing.layer,
         CodexPacing.layer,
       ),

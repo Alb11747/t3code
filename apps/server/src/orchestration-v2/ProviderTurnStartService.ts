@@ -84,6 +84,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { idleCompactionUsageFilter } from "./IdleCompaction.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { TurnNotices } from "./turnNotices.fork.ts";
 import { prepareQueuedAgentReportDelivery } from "./QueuedAgentReportDelivery.fork.ts";
 import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -448,6 +449,7 @@ export const layer: Layer.Layer<
     const claudePacing = yield* ClaudePacing;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
     const threadUsage = yield* ThreadUsage.ThreadUsageCheck;
+    const turnNotices = yield* TurnNotices;
     const settings = yield* ServerSettings.ServerSettingsService;
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
     const worktreeRestore = yield* ThreadWorktreeRestore;
@@ -3104,7 +3106,12 @@ export const layer: Layer.Layer<
             retryHandoff: yield* prepareRetryHandoff(freshContext),
           };
           yield* claudePacing.beforeTurn(projection.thread, recoveredThread);
-          const { previousPromptCacheTtlMs: _lostTtl, ...freshTurnInput } = turnInput;
+          const {
+            previousPromptCacheTtlMs: _lostTtl,
+            threadIdleBeforeMessageMs: _idleBeforeMessage,
+            prepareTurnNotices: _prepareTurnNotices,
+            ...freshTurnInput
+          } = turnInput;
           yield* startWithHandoffs({ ...freshTurnInput, providerThread: recoveredThread });
           return recoveredThread;
         },
@@ -3142,7 +3149,14 @@ export const layer: Layer.Layer<
       yield* claudePacing.beforeTurn(projection.thread, runningProviderThread);
       // Use the message's arrival time, so time in a queue cannot count as idle time.
       const threadIdleBeforeMessageMs =
-        deliverySession.driver !== "codex" && deliverySession.driver !== "claudeAgent"
+        (deliverySession.driver !== "codex" && deliverySession.driver !== "claudeAgent") ||
+        manualResume ||
+        attempt.recovery !== undefined ||
+        run.usageLimitContinuationOfRunId !== undefined ||
+        run.restartContinuationOfRunId !== undefined ||
+        slashCommand ||
+        warmOnlyCompaction ||
+        isBufferedProviderNotification(message)
           ? undefined
           : projection.runs.reduce<number | null>((shortest, previous) => {
               if (
@@ -3335,7 +3349,20 @@ export const layer: Layer.Layer<
             !acceptedAttempts.some((source) => source.nativeThreadId !== undefined)),
         ...(previousPromptCacheTtlMs === undefined ? {} : { previousPromptCacheTtlMs }),
         ...(promptCacheExpiresAt === undefined ? {} : { promptCacheExpiresAt }),
-        ...(threadIdleBeforeMessageMs === undefined ? {} : { threadIdleBeforeMessageMs }),
+        ...(threadIdleBeforeMessageMs === undefined
+          ? {}
+          : {
+              threadIdleBeforeMessageMs,
+              prepareTurnNotices: (context: ProviderAdapter.ProviderTurnNoticeInput) =>
+                turnNotices.prepare(
+                  {
+                    threadId,
+                    providerThreadId: runningProviderThread.id,
+                    nativeThreadId: runningProviderThread.nativeThreadRef?.nativeId ?? undefined,
+                  },
+                  context,
+                ),
+            }),
         ...(warmOnlyCompaction ? { idleCompaction: true } : {}),
         ...(dropMismatchedThinking ? { dropMismatchedThinking } : {}),
         shouldStartProviderTurn: runControls.shouldStartProviderTurn,
