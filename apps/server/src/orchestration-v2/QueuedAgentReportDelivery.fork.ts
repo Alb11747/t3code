@@ -16,7 +16,10 @@ import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 import { batchItemText, batchLeadPrefix } from "./AgentMessageBatch.fork.ts";
 import { canDeliverReportTo, isLiveReportToRecipient } from "./DispatchModeLimit.ts";
 import { coalesceInboxReports, inboxTextPreview } from "./ReportInboxBatch.fork.ts";
-import { recordReportToDeliveryFailure } from "./ReportToDeliveryFailure.fork.ts";
+import {
+  isReportToHoldNotice,
+  recordReportToDeliveryFailure,
+} from "./ReportToDeliveryFailure.fork.ts";
 import {
   isPassiveInboxRun,
   orderQueuedBatchMessages,
@@ -106,8 +109,13 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
         if (source.environmentId !== undefined)
           return recipient !== null && isLiveReportToRecipient(recipient);
         const sender = yield* store.getThreadShell(source.childThreadId);
-        if (sender?.reportTo?.on === "never") return false;
-        if (sender !== null && recipient !== null && canDeliverReportTo(sender, recipient))
+        const holdNotice = isReportToHoldNotice(source.childThreadId, message.id);
+        if (sender?.reportTo?.on === "never" && !holdNotice) return false;
+        if (
+          sender !== null &&
+          recipient !== null &&
+          canDeliverReportTo(sender, recipient, holdNotice)
+        )
           return true;
         yield* recordReportToDeliveryFailure(store, sink, {
           reporterId: source.childThreadId,

@@ -22003,7 +22003,6 @@
     "."
   ],
   "f6bf19f64237f40f": "This account",
-  "2f0cbd8b31133209": [["account"], " reached its short-session cap"],
   "47983fef3ad08d2c": [
     "The rest of its 5-hour limit, which resets ",
     ["resetAt"],
@@ -22011,7 +22010,6 @@
     ["releaseAt"],
     "."
   ],
-  "9fceae3cedf23d63": ["Paced on ", ["account"]],
   "8acd70400ebc68d8": [
     ["account"],
     " is ahead of its usage pace, so this thread waits until it is back on pace ",
@@ -22020,7 +22018,6 @@
     ["releaseAt"],
     "."
   ],
-  "8fdb6b18b46a7c10": ["Waiting for ", ["account"]],
   "a850e55cc5924f26": [
     "The router cannot use ",
     ["account"],
@@ -22044,14 +22041,6 @@
   ],
   "274447b6f3e8d04c": ["Claude account ", ["account"]],
   "2d0124971bafc5bc": "Stalled to keep cache warm",
-  "30ad1709f53cb5a6": [
-    ["account"],
-    " is ahead of its usage pace until ",
-    ["resetAt"],
-    ". Next request ",
-    ["releaseAt"],
-    "."
-  ],
   "3e9c43b0e4d9c3c4": [
     ["account"],
     " is nearly out of its weekly limit, which resets ",
@@ -22110,7 +22099,6 @@
   "dd506e79a2c862d1": ["Remove ", ["delivery"], " message"],
   "2957ea80f9265a9a": "Messages are delivered when the agent can safely receive them.",
   "80168ef3db6c51b6": "Queued messages wait for a later turn.",
-  "9d2a59bee7efc5d1": "Stalling",
   "65bbedbce6dd23d4": "Session limit",
   "1ab673a0ed313801": "Weekly limit",
   "700ad84e997f75a3": "Monthly limit",
@@ -22176,7 +22164,6 @@
   "aab1c62e9884a745": ["at ", ["tokens"]],
   "5e203be2391697be": ["This thread compacts at ", ["tokens"], " tokens, a limit set for it."],
   "8d67ed342f39d189": "Open nested subagent in this chat",
-  "459e29aed31cb7bb": "Stalling",
   "89cd6d5531cbcf56": "Open reporting thread",
   "6b0e5fd8a45fc1ae": "Open the thread this one reports to",
   "3cb8b4242a9f1771": "Reports to",
@@ -22352,12 +22339,6 @@
       }
     ]
   ],
-  "d610f5d932b8ce80": ["Held while ", ["account"], " is at its short-session cap."],
-  "1f91ce9d8497d3ec": ["Held while ", ["account"], " is ahead of its usage pace."],
-  "471951f31f3805d5": ["Waiting for ", ["account"], ", which the hub cannot use right now."],
-  "e5cfc69a5fdb0212": ["Waiting for ", ["account"], " until its usage resets."],
-  "d06d4b6219e1816f": "Stalling",
-  "767aca19c6381cd2": "Held by the router’s usage reserve.",
   "6a09262c8594e58a": "Stalled to keep cache warm until the usage reset.",
   "a1598370349f89d4": "Until usage resets",
   "7e28a532b74d0814": [
@@ -22617,5 +22598,19 @@
   "a8c0188a2427b22f": ["Reset primed until ", ["date"], ", ", ["count"], " claims"],
   "b29de1868d592224": "Exhaustion mode",
   "0630ce81f65a1dc2": "Stop when credits start draining",
-  "9ed8825302b57337": "Hub-routed accounts follow the router’s mode. A primed reset uses drain mode."
+  "9ed8825302b57337": "Hub-routed accounts follow the router’s mode. A primed reset uses drain mode.",
+  "4ad66a4fed0fef7a": "Stalled by the router’s usage reserve",
+  "212996df1338c3f7": ["Stalled at ", ["account"], "’s short-session cap"],
+  "b4c39e6d56956e36": ["Held at ", ["account"], "’s short-session cap"],
+  "08dc8f6b108fd814": ["Stalled while ", ["account"], " is ahead of pace"],
+  "8c88d0e924e8fe03": ["Held while ", ["account"], " is ahead of pace"],
+  "b713624084a262eb": ["Stalled waiting for ", ["account"]],
+  "68f63cf5fb640050": ["Held waiting for ", ["account"]],
+  "79c024fac0eaa615": "Held by the router",
+  "bf243711e6c60eef": "Stalled",
+  "f5d01a33811afdfe": "Held",
+  "b17810be5a5a8ad5": "Stalled",
+  "27395463b5a933d7": "Held",
+  "5a06944b3cd8eb05": "Stalled",
+  "069b195c7b74cd96": "Held"
 }

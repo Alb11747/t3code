@@ -1,4 +1,9 @@
-import type { ClaudeKeepWarmHold, OrchestrationV2TurnItem, RunId } from "@t3tools/contracts";
+import {
+  isWarmClaudeHold,
+  type ClaudeKeepWarmHold,
+  type OrchestrationV2TurnItem,
+  type RunId,
+} from "@t3tools/contracts";
 
 /** The hold behind the active run's open keep-warm stall notice, for the thread shell. */
 export function deriveKeepWarmHold(
@@ -25,5 +30,5 @@ export function keepWarmShellFields(
   turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
 ) {
   const keepWarmHold = deriveKeepWarmHold(activeRunId, turnItems);
-  return { keepWarmStalled: keepWarmHold !== null, keepWarmHold };
+  return { keepWarmStalled: keepWarmHold !== null && isWarmClaudeHold(keepWarmHold), keepWarmHold };
 }

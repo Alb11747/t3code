@@ -1,5 +1,6 @@
 import {
   isCompactionCommandMessage,
+  isWarmClaudeHold,
   hasHoldAccountAlternative,
   hasHoldAccountChoice,
   type ClaudeKeepWarmHold,
@@ -89,31 +90,18 @@ export function heldRunIsCompaction(
 const NO_STALLED_SUBAGENTS: ReadonlyMap<ThreadId, ReadonlyArray<ThreadId>> = new Map();
 
 /**
- * Each thread's direct subagents that are held, or have a
- * held subagent below them, so a parent waiting on one shows the stall. Side chats are not
- * waited on, so they never count.
+ * Each thread's direct subagents that are stalled or have a stalled subagent below them.
+ * Side chats can run independently of the parent, so they do not affect its status.
  */
 export function stalledSubagentsByThread(
   threads: ReadonlyArray<
-    Pick<
-      OrchestrationV2ThreadShell,
-      | "id"
-      | "lineage"
-      | "keepWarmStalled"
-      | "pacedUntil"
-      | "status"
-      | "activeRunId"
-      | "activityRunStatus"
-      | "codexUsageHold"
-    >
+    Pick<OrchestrationV2ThreadShell, "id" | "lineage" | "keepWarmStalled" | "keepWarmHold">
   >,
 ): ReadonlyMap<ThreadId, ReadonlyArray<ThreadId>> {
   const isSubagent = (thread: Pick<OrchestrationV2ThreadShell, "lineage">) =>
     thread.lineage.relationshipToParent === "subagent" && thread.lineage.sideChat !== true;
   const held = threads.filter(
-    (thread) =>
-      isSubagent(thread) &&
-      (thread.keepWarmStalled === true || threadPacedWait(thread) || thread.codexUsageHold != null),
+    (thread) => isSubagent(thread) && claudeThreadWaitStatus(thread) === "stalled",
   );
   if (held.length === 0) return NO_STALLED_SUBAGENTS;
   const byId = new Map(threads.map((thread) => [thread.id, thread] as const));
@@ -135,16 +123,28 @@ export function stalledSubagentsByThread(
   return stalled;
 }
 
+export function claudeThreadWaitStatus(
+  thread: Pick<OrchestrationV2ThreadShell, "keepWarmHold" | "keepWarmStalled">,
+): "held" | "stalled" | undefined {
+  const hold = thread.keepWarmHold;
+  if (hold?.released) return undefined;
+  if (hold) return isWarmClaudeHold(hold) ? "stalled" : "held";
+  return thread.keepWarmStalled === true ? "stalled" : undefined;
+}
+
 /**
- * Whether a thread listed as Working or Waiting shows Stalling instead: its own turn is held,
- * or it is waiting while a subagent below it is held.
+ * Whether a thread listed as Working or Waiting shows Stalled instead: its own turn is stalled,
+ * or it is waiting while a subagent below it is stalled.
  */
 export function threadShowsKeepWarmStall(
-  thread: Pick<EnvironmentThreadShell, "keepWarmStalled" | "stalledSubagentThreadIds">,
+  thread: Pick<
+    EnvironmentThreadShell,
+    "keepWarmStalled" | "keepWarmHold" | "stalledSubagentThreadIds"
+  >,
   waiting: boolean,
 ): boolean {
   return (
-    thread.keepWarmStalled === true ||
+    claudeThreadWaitStatus(thread) === "stalled" ||
     (waiting && (thread.stalledSubagentThreadIds?.length ?? 0) > 0)
   );
 }
@@ -238,10 +238,11 @@ export function keepWarmHoldActions(input: {
     allowFallback,
     pause,
     snooze: hold.resetUnknown !== true,
-    compact: !pinLike,
+    compact: !pinLike && isWarmClaudeHold(hold),
     // A smaller context gains little from compacting, and older hosts would switch at once.
     compactAndSwitch:
       !pinLike &&
+      isWarmClaudeHold(hold) &&
       input.heldCompaction !== true &&
       accounts?.compactsHeld === true &&
       (input.contextTokens ?? 0) >= THREAD_ACCOUNT_MOVE_COMPACTION_MIN_TOKENS
@@ -321,10 +322,13 @@ export function keepWarmHoldCopy(
       ),
     };
   }
+  const warm = isWarmClaudeHold(hold);
   if (hold.protectedReserve) {
     const account = hold.account ?? resolve(msg("the chosen account"));
     return {
-      title: resolve(msg("Held by the router’s usage reserve")),
+      title: warm
+        ? resolve(msg("Stalled by the router’s usage reserve"))
+        : resolve(msg("Held by the router’s usage reserve")),
       description: hold.resetUnknown
         ? resolve(
             msg`The router protects the usage reserve on ${{ account }} and checks again ${{ releaseAt }}.`,
@@ -337,26 +341,32 @@ export function keepWarmHoldCopy(
   if (hold.reason === "short_cap") {
     const account = hold.account ?? resolve(msg("This account"));
     return {
-      title: resolve(msg`${{ account }} reached its short-session cap`),
+      title: warm
+        ? resolve(msg`Stalled at ${{ account }}’s short-session cap`)
+        : resolve(msg`Held at ${{ account }}’s short-session cap`),
       description: resolve(
         msg`The rest of its 5-hour limit, which resets ${{ resetAt }}, is kept for long-running threads. It checks again ${{ releaseAt }}.`,
       ),
     };
   }
   // The account has quota left; the router spreads it over the window, whatever the thread's pin.
-  if (hold.kind === "pin" && hold.paced) {
+  if (hold.paced) {
     const account = hold.account ?? resolve(msg("This account"));
     return {
-      title: resolve(msg`Paced on ${{ account }}`),
+      title: warm
+        ? resolve(msg`Stalled while ${{ account }} is ahead of pace`)
+        : resolve(msg`Held while ${{ account }} is ahead of pace`),
       description: resolve(
         msg`${{ account }} is ahead of its usage pace, so this thread waits until it is back on pace ${{ resetAt }}. It checks again ${{ releaseAt }}.`,
       ),
     };
   }
-  if (hold.kind === "pin") {
+  if (hold.kind === "pin" || hold.waitingForAccount) {
     const account = hold.account ?? resolve(msg("the chosen account"));
     return {
-      title: resolve(msg`Waiting for ${{ account }}`),
+      title: warm
+        ? resolve(msg`Stalled waiting for ${{ account }}`)
+        : resolve(msg`Held waiting for ${{ account }}`),
       description: hold.resetUnknown
         ? resolve(
             msg`The router cannot use ${{ account }} right now. It checks again ${{ releaseAt }}.`,
@@ -374,12 +384,9 @@ export function keepWarmHoldCopy(
     ? resolve(msg`Claude account ${{ account: hold.account }}`)
     : "Claude";
   return {
-    title: resolve(msg("Stalled to keep cache warm")),
-    description: hold.paced
-      ? resolve(
-          msg`${{ account }} is ahead of its usage pace until ${{ resetAt }}. Next request ${{ releaseAt }}.`,
-        )
-      : hold.window === "7d"
+    title: warm ? resolve(msg("Stalled to keep cache warm")) : resolve(msg("Held by the router")),
+    description:
+      hold.window === "7d"
         ? resolve(
             msg`${{ account }} is nearly out of its weekly limit, which resets ${{ resetAt }}. Next request ${{ releaseAt }}.`,
           )

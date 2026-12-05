@@ -27,6 +27,7 @@ import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state
 import {
   threadPacedWait,
   threadShowsKeepWarmStall,
+  claudeThreadWaitStatus,
 } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import {
   formatWorkingDurationLabel,
@@ -1033,25 +1034,30 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const status = resolveThreadListV2RowStatus(thread);
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
   const showsWoke = status === "ready" && props.wokeAt !== null;
+  const routerHeld = claudeThreadWaitStatus(thread) === "held";
+  const held =
+    (status === "working" || status === "waiting") && (routerHeld || threadPacedWait(thread));
   const stalling =
     (status === "working" || status === "waiting") &&
-    (threadPacedWait(thread) || threadShowsKeepWarmStall(thread, status === "waiting"));
+    threadShowsKeepWarmStall(thread, status === "waiting");
   const stalledSubagentCount =
     status === "working" || status === "waiting" || (status === "ready" && !isUnread && !showsWoke)
       ? (thread.stalledSubagentThreadIds?.length ?? 0)
       : 0;
   const codexHold = status === "waiting" ? thread.source.codexUsageHold : null;
   const statusEntry =
-    codexHold != null || stalling || stalledSubagentCount > 0
+    codexHold != null || held || stalling || stalledSubagentCount > 0
       ? {
           label:
             codexHold != null
               ? codexHold.reason === "paused"
                 ? msg("Codex is paused")
                 : msg("Waiting for Codex quota")
-              : stalledSubagentCount > 0
-                ? msg`${{ count: stalledSubagentCount }} stalling`
-                : msg({ context: "thread status" })`Stalling`,
+              : held
+                ? msg({ context: "thread status" })`Held`
+                : stalledSubagentCount > 0
+                  ? msg`${{ count: stalledSubagentCount }} stalling`
+                  : msg({ context: "thread status" })`Stalled`,
           icon: "pause" as const,
           className: "text-warning-foreground",
           iconTintClassName: "accent-warning-foreground",

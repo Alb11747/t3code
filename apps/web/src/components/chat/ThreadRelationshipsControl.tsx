@@ -1,5 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
-import { threadPacedWait } from "@t3tools/client-runtime/state/claudeKeepWarm";
+import {
+  claudeThreadWaitStatus,
+  threadPacedWait,
+} from "@t3tools/client-runtime/state/claudeKeepWarm";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
@@ -403,8 +406,11 @@ function RemoteSubagentRow(props: {
         })
       : null,
   );
+  const waitStatus =
+    child === null || props.agent.result !== null ? undefined : claudeThreadWaitStatus(child);
   const status =
-    props.agent.status === "idle" && props.agent.result === null ? "stalled" : props.agent.status;
+    waitStatus ??
+    (props.agent.status === "idle" && props.agent.result === null ? "held" : props.agent.status);
   const failed = status === "failed";
   const timing = {
     status: props.agent.status,
@@ -412,7 +418,10 @@ function RemoteSubagentRow(props: {
     completedAt: props.agent.completedAt ? DateTime.formatIso(props.agent.completedAt) : null,
   };
   const showElapsed =
-    status !== "stalled" && !failed && deriveSubagentElapsedMs(timing, 0) !== null;
+    status !== "stalled" &&
+    status !== "held" &&
+    !failed &&
+    deriveSubagentElapsedMs(timing, 0) !== null;
   const title = relationshipThreadTitle({
     title: child?.title ?? titles.data?.[childRef.threadId] ?? props.agent.title ?? gt`Subagent`,
     isSubagent: true,
@@ -716,20 +725,21 @@ export function ThreadRelationshipsPanel(props: {
           ? descendantRunStatus(nestedTree.rowsByChild.get(row.threadId))
           : undefined;
       const status = descendantStatus ?? ownStatus;
-      // Held (stalled or paced) children, and children waiting on a held subagent, read as
-      // stalled, not running.
       const childThread = graph.nodes.get(row.threadId)?.thread;
-      const stalled =
-        descendantStatus === undefined &&
-        !isParentThreadRelationship(row.edge, props.threadId) &&
-        !isFinishedAgentStatus(status) &&
-        ((status === "running" &&
-          (childThread?.keepWarmStalled === true ||
-            stalledSubagentIds?.includes(row.threadId) === true)) ||
-          (childThread != null && threadPacedWait(childThread)));
-      return status === row.edge.status && !stalled
+      const waitStatus =
+        childThread == null ||
+        descendantStatus !== undefined ||
+        isParentThreadRelationship(row.edge, props.threadId) ||
+        isFinishedAgentStatus(status)
+          ? undefined
+          : threadPacedWait(childThread) || childThread.codexUsageHold != null
+            ? "held"
+            : (claudeThreadWaitStatus(childThread) ??
+              (stalledSubagentIds?.includes(row.threadId) ? "stalled" : undefined));
+      const rowStatus = waitStatus ?? status;
+      return rowStatus === row.edge.status
         ? row
-        : { ...row, edge: { ...row.edge, status: stalled ? "stalled" : status } };
+        : { ...row, edge: { ...row.edge, status: rowStatus } };
     });
   const canMerge = mergeTargetThreadId !== null && latestMergeBackRun !== null;
   const unlistedThreadIds = relationshipRows
@@ -1027,12 +1037,13 @@ export function ThreadRelationshipsPanel(props: {
         ? (node?.thread?.activityRunStatus ?? parentNativeStatus)
         : undefined) ?? threadRelationshipRowStatus(graph, { threadId, edge });
     const rowStatus =
-      isParent &&
-      ((relationStatus === "running" && node?.thread?.keepWarmStalled === true) ||
-        (node?.thread != null && threadPacedWait(node.thread)))
-        ? "stalled"
+      isParent && node?.thread != null && !isFinishedAgentStatus(relationStatus)
+        ? threadPacedWait(node.thread) || node.thread.codexUsageHold != null
+          ? "held"
+          : (claudeThreadWaitStatus(node.thread) ?? relationStatus)
         : relationStatus;
     const stalled = rowStatus === "stalled";
+    const waitingOnQuota = stalled || rowStatus === "held";
     const stalledChildren =
       nestedTree.rowsByChild
         .get(threadId)
@@ -1114,8 +1125,9 @@ export function ThreadRelationshipsPanel(props: {
         providers={providers}
         driver={providerDriver}
         elapsed={<AgentElapsed agent={agent} />}
-        status={rowStatus === "running" || stalled ? "running" : agent.status}
+        status={rowStatus === "running" || waitingOnQuota ? "running" : agent.status}
         stalled={stalled}
+        statusLabel={rowStatus === "held" ? threadRelationshipStatusLabel(rowStatus, m) : undefined}
         result={agent.result}
         progress={agent.progress}
         parentThread={currentThread ?? undefined}
@@ -1150,7 +1162,7 @@ export function ThreadRelationshipsPanel(props: {
         )}
         {elapsedAgent &&
         !failed &&
-        !stalled &&
+        !waitingOnQuota &&
         (deriveSubagentElapsedMs(elapsedAgent, 0) !== null || canStopWorkflow) ? (
           <span
             className={`shrink-0 text-2xs font-normal tabular-nums text-muted-foreground ${canStopWorkflow ? "min-w-6 text-end" : ""} ${trailingVisibilityClass}`}
@@ -1162,7 +1174,7 @@ export function ThreadRelationshipsPanel(props: {
             className={
               workflowGroup
                 ? "sr-only"
-                : `shrink-0 text-2xs ${failed ? "text-destructive" : stalled ? "text-warning-foreground" : "text-muted-foreground"} ${trailingVisibilityClass}`
+                : `shrink-0 text-2xs ${failed ? "text-destructive" : waitingOnQuota ? "text-warning-foreground" : "text-muted-foreground"} ${trailingVisibilityClass}`
             }
           >
             {threadRelationshipStatusLabel(rowStatus, m)}

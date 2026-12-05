@@ -22346,7 +22346,6 @@
     "."
   ],
   "f6bf19f64237f40f": "Dieses Konto",
-  "2f0cbd8b31133209": [["account"], " hat sein Limit für kurze Sitzungen erreicht"],
   "47983fef3ad08d2c": [
     "Der Rest des 5-Stunden-Limits, das ",
     ["resetAt"],
@@ -22354,7 +22353,6 @@
     ["releaseAt"],
     "."
   ],
-  "9fceae3cedf23d63": ["Gedrosselt auf ", ["account"]],
   "8acd70400ebc68d8": [
     ["account"],
     " liegt über seinem Nutzungstempo, daher wartet dieser Thread, bis es ",
@@ -22363,7 +22361,6 @@
     ["releaseAt"],
     "."
   ],
-  "8fdb6b18b46a7c10": ["Wartet auf ", ["account"]],
   "a850e55cc5924f26": [
     "Der Router kann ",
     ["account"],
@@ -22387,14 +22384,6 @@
   ],
   "274447b6f3e8d04c": ["Claude-Konto ", ["account"]],
   "2d0124971bafc5bc": "Wartet, damit der Cache warm bleibt",
-  "30ad1709f53cb5a6": [
-    ["account"],
-    " liegt bis ",
-    ["resetAt"],
-    " über seinem Nutzungstempo. Nächste Anfrage ",
-    ["releaseAt"],
-    "."
-  ],
   "3e9c43b0e4d9c3c4": [
     "Das Wochenlimit von ",
     ["account"],
@@ -22455,7 +22444,6 @@
   "dd506e79a2c862d1": ["Nachricht entfernen (", ["delivery"], ")"],
   "2957ea80f9265a9a": "Nachrichten werden zugestellt, sobald der Agent sie sicher empfangen kann.",
   "80168ef3db6c51b6": "Nachrichten in der Warteschlange warten auf einen späteren Durchlauf.",
-  "9d2a59bee7efc5d1": "Stockt",
   "65bbedbce6dd23d4": "Sitzungslimit",
   "1ab673a0ed313801": "Wochenlimit",
   "700ad84e997f75a3": "Monatslimit",
@@ -22530,7 +22518,6 @@
     " Tokens komprimiert, einem für ihn gesetzten Limit."
   ],
   "8d67ed342f39d189": "Verschachtelten Subagent in diesem Chat öffnen",
-  "459e29aed31cb7bb": "Stockt",
   "89cd6d5531cbcf56": "Berichtenden Thread öffnen",
   "6b0e5fd8a45fc1ae": "Thread öffnen, an den dieser berichtet",
   "3cb8b4242a9f1771": "Berichtet an",
@@ -22692,16 +22679,6 @@
       }
     ]
   ],
-  "d610f5d932b8ce80": [
-    "Angehalten, solange ",
-    ["account"],
-    " sein Limit für kurze Sitzungen erreicht hat."
-  ],
-  "1f91ce9d8497d3ec": ["Angehalten, solange ", ["account"], " über seinem Nutzungstempo liegt."],
-  "471951f31f3805d5": ["Wartet auf ", ["account"], ", das der Hub derzeit nicht verwenden kann."],
-  "e5cfc69a5fdb0212": ["Wartet auf ", ["account"], ", bis das Nutzungslimit zurückgesetzt wird."],
-  "d06d4b6219e1816f": "Stockt",
-  "767aca19c6381cd2": "Wegen der Nutzungsreserve des Routers zurückgestellt.",
   "6a09262c8594e58a": "Pausiert bis zur Limit-Zurücksetzung, damit der Cache warm bleibt.",
   "a1598370349f89d4": "Bis das Nutzungslimit zurückgesetzt wird",
   "7e28a532b74d0814": [
@@ -22969,5 +22946,19 @@
   "a8c0188a2427b22f": ["Reset vorbereitet bis ", ["date"], ", ", ["count"], " Einlösungen"],
   "b29de1868d592224": "Stoppmodus",
   "0630ce81f65a1dc2": "Stoppen, sobald Guthaben verbraucht wird",
-  "9ed8825302b57337": "Konten, die über einen Router laufen, verwenden dessen Modus. Ein vorbereiteter Reset verwendet den Modus für Guthabenverbrauch."
+  "9ed8825302b57337": "Konten, die über einen Router laufen, verwenden dessen Modus. Ein vorbereiteter Reset verwendet den Modus für Guthabenverbrauch.",
+  "4ad66a4fed0fef7a": "Wegen der Nutzungsreserve des Routers angehalten",
+  "212996df1338c3f7": ["Am Kurzsitzungslimit von ", ["account"], " angehalten"],
+  "b4c39e6d56956e36": ["Am Kurzsitzungslimit von ", ["account"], " zurückgestellt"],
+  "08dc8f6b108fd814": ["Angehalten, solange ", ["account"], " das Nutzungstempo überschreitet"],
+  "8c88d0e924e8fe03": ["Zurückgestellt, solange ", ["account"], " das Nutzungstempo überschreitet"],
+  "b713624084a262eb": ["Angehalten beim Warten auf ", ["account"]],
+  "68f63cf5fb640050": ["Zurückgestellt beim Warten auf ", ["account"]],
+  "79c024fac0eaa615": "Vom Router zurückgestellt",
+  "bf243711e6c60eef": "Angehalten",
+  "f5d01a33811afdfe": "Zurückgestellt",
+  "b17810be5a5a8ad5": "Angehalten",
+  "27395463b5a933d7": "Zurückgestellt",
+  "5a06944b3cd8eb05": "Angehalten",
+  "069b195c7b74cd96": "Zurückgestellt"
 }

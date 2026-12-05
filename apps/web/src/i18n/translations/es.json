@@ -22292,7 +22292,6 @@
     "."
   ],
   "f6bf19f64237f40f": "Esta cuenta",
-  "2f0cbd8b31133209": [["account"], " alcanzó su límite para sesiones cortas"],
   "47983fef3ad08d2c": [
     "El resto de su límite de 5 horas, que se restablece ",
     ["resetAt"],
@@ -22300,7 +22299,6 @@
     ["releaseAt"],
     "."
   ],
-  "9fceae3cedf23d63": ["Ritmo limitado en ", ["account"]],
   "8acd70400ebc68d8": [
     ["account"],
     " va por delante de su ritmo de uso, así que este hilo espera hasta que vuelva a su ritmo ",
@@ -22309,7 +22307,6 @@
     ["releaseAt"],
     "."
   ],
-  "8fdb6b18b46a7c10": ["Esperando a ", ["account"]],
   "a850e55cc5924f26": [
     "El enrutador no puede usar ",
     ["account"],
@@ -22333,14 +22330,6 @@
   ],
   "274447b6f3e8d04c": ["Cuenta de Claude ", ["account"]],
   "2d0124971bafc5bc": "En pausa para mantener activa la caché",
-  "30ad1709f53cb5a6": [
-    ["account"],
-    " va por delante de su ritmo de uso hasta ",
-    ["resetAt"],
-    ". Próxima solicitud ",
-    ["releaseAt"],
-    "."
-  ],
   "3e9c43b0e4d9c3c4": [
     "A ",
     ["account"],
@@ -22401,7 +22390,6 @@
   "dd506e79a2c862d1": ["Quitar mensaje (", ["delivery"], ")"],
   "2957ea80f9265a9a": "Los mensajes se entregan cuando el agente puede recibirlos de forma segura.",
   "80168ef3db6c51b6": "Los mensajes en cola esperan a un turno posterior.",
-  "9d2a59bee7efc5d1": "En pausa",
   "65bbedbce6dd23d4": "Límite de sesión",
   "1ab673a0ed313801": "Límite semanal",
   "700ad84e997f75a3": "Límite mensual",
@@ -22476,7 +22464,6 @@
     " tokens, un límite fijado para él."
   ],
   "8d67ed342f39d189": "Abrir el subagente anidado en este chat",
-  "459e29aed31cb7bb": "En pausa",
   "89cd6d5531cbcf56": "Abrir el hilo que informa",
   "6b0e5fd8a45fc1ae": "Abrir el hilo al que informa este",
   "3cb8b4242a9f1771": "Informa a",
@@ -22638,20 +22625,6 @@
       }
     ]
   ],
-  "d610f5d932b8ce80": [
-    "En espera mientras ",
-    ["account"],
-    " está en su límite para sesiones cortas."
-  ],
-  "1f91ce9d8497d3ec": ["En espera mientras ", ["account"], " va por delante de su ritmo de uso."],
-  "471951f31f3805d5": [
-    "Esperando a ",
-    ["account"],
-    ", que el concentrador no puede usar por ahora."
-  ],
-  "e5cfc69a5fdb0212": ["Esperando a ", ["account"], " hasta que se restablezca su uso."],
-  "d06d4b6219e1816f": "En pausa",
-  "767aca19c6381cd2": "En espera por la reserva de uso del enrutador.",
   "6a09262c8594e58a": "En pausa hasta que se restablezca el uso para mantener activa la caché.",
   "a1598370349f89d4": "Hasta que se restablezca el uso",
   "7e28a532b74d0814": [
@@ -22919,5 +22892,19 @@
   "a8c0188a2427b22f": ["Restablecimiento preparado hasta ", ["date"], ", ", ["count"], " canjes"],
   "b29de1868d592224": "Modo de detención",
   "0630ce81f65a1dc2": "Detener cuando empiecen a gastarse los créditos",
-  "9ed8825302b57337": "Las cuentas que pasan por un enrutador siguen su modo. Un restablecimiento preparado usa el modo de consumo de créditos."
+  "9ed8825302b57337": "Las cuentas que pasan por un enrutador siguen su modo. Un restablecimiento preparado usa el modo de consumo de créditos.",
+  "4ad66a4fed0fef7a": "En espera activa por la reserva de uso del enrutador",
+  "212996df1338c3f7": ["En espera activa por el límite de sesiones cortas de ", ["account"]],
+  "b4c39e6d56956e36": ["Retenido por el límite de sesiones cortas de ", ["account"]],
+  "08dc8f6b108fd814": ["En espera activa mientras ", ["account"], " supera su ritmo de uso"],
+  "8c88d0e924e8fe03": ["Retenido mientras ", ["account"], " supera su ritmo de uso"],
+  "b713624084a262eb": ["En espera activa hasta que ", ["account"], " esté disponible"],
+  "68f63cf5fb640050": ["Retenido hasta que ", ["account"], " esté disponible"],
+  "79c024fac0eaa615": "Retenido por el enrutador",
+  "bf243711e6c60eef": "En espera activa",
+  "f5d01a33811afdfe": "Retenido",
+  "b17810be5a5a8ad5": "En espera activa",
+  "27395463b5a933d7": "Retenido",
+  "5a06944b3cd8eb05": "En espera activa",
+  "069b195c7b74cd96": "Retenido"
 }

@@ -2380,7 +2380,7 @@ export const layer: Layer.Layer<
             key: "t3_report_to",
             text:
               reportTo.on === "never"
-                ? `This thread is grouped under ${link} for lineage. It sends no notices.`
+                ? `This thread is grouped under ${link} for lineage. It reports when the quota router holds or stalls this thread.`
                 : `This thread reports to ${link}.`,
             updatedAt: reportTo.boundAt ?? DateTime.formatIso(input.appThread.updatedAt),
           });

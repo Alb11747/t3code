@@ -544,7 +544,7 @@ describe("resolveThreadStatusPill", () => {
     });
     const stalledChild = { stalledSubagentThreadIds: [ThreadId.make("child")] };
     expect(resolveThreadStatusPill({ thread: { ...blocked, ...stalledChild } })).toMatchObject({
-      label: "Stalling",
+      label: "Stalled",
       pulse: false,
     });
 
@@ -558,6 +558,22 @@ describe("resolveThreadStatusPill", () => {
     expect(resolveThreadStatusPill({ thread: { ...resumed, ...stalledChild } })).toMatchObject({
       label: "Working",
     });
+  });
+
+  it.each(["warm", "cold"] as const)("labels a Claude reserve wait with a %s cache", (cache) => {
+    const resetAt = "2026-11-27T11:00:00.000Z";
+    const thread = {
+      ...baseThread,
+      keepWarmStalled: true,
+      keepWarmHold: {
+        kind: "pin",
+        protectedReserve: true,
+        cache,
+        resetAt,
+        releaseAt: resetAt,
+      } as const,
+    };
+    expect(resolveThreadStatusPill({ thread })?.label).toBe(cache === "warm" ? "Stalled" : "Held");
   });
 
   it("keeps a quota-held Codex run in the inbox with a waiting status", () => {
@@ -583,7 +599,7 @@ describe("resolveThreadStatusPill", () => {
     });
   });
 
-  it("shows Stalling while a paced Codex turn waits in the queue", () => {
+  it("shows Held while a paced Codex turn waits in the queue", () => {
     const codexQueued = {
       ...baseThread,
       pacedUntil: "2026-11-27T11:00:00.000Z",
@@ -592,7 +608,7 @@ describe("resolveThreadStatusPill", () => {
     };
     expect(resolveSidebarThreadStatus(codexQueued)).toBe("working");
     expect(resolveThreadStatusPill({ thread: codexQueued })).toMatchObject({
-      label: "Stalling",
+      label: "Held",
       colorClass: "text-warning-foreground",
       dotClass: "bg-warning",
       pulse: false,

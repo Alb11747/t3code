@@ -402,6 +402,33 @@ it("uses agent icons, timing, and separate status counts for reporting relations
   ).toBeNull();
 });
 
+it("labels warm and cold quota waits in the reporting relationships", async () => {
+  setup();
+  const projection = makeThreadProjectionFixture();
+  state.projection = projection;
+  const resetAt = "2099-11-27T11:00:00.000Z";
+  state.relatedShells = (["warm", "cold"] as const).map((cache) => ({
+    ...makeThreadFixture({ id: ThreadId.make(cache), title: `${cache} reserve worker` }).source,
+    reportTo: { threadId: projection.thread.id },
+    activityRunStatus: "running",
+    keepWarmHold: { cache, kind: "pin", protectedReserve: true, resetAt, releaseAt: resetAt },
+  }));
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={projection.thread.id}
+      showLineage
+      showSideChats={false}
+    />,
+  );
+  await expect
+    .element(screen.getByRole("button", { name: "warm reserve worker Stalled" }))
+    .toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "cold reserve worker Held" }))
+    .toBeVisible();
+});
+
 it("shows a lineage thread's full title in its tooltip", async () => {
   setup();
   const longTitle = "Compare the lineage tooltip against a title that the row truncates";

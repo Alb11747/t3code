@@ -6,6 +6,7 @@ import {
   resolveThreadWorkingStartedAt,
 } from "@t3tools/client-runtime/state/models";
 import {
+  claudeThreadWaitStatus,
   threadPacedWait,
   threadShowsKeepWarmStall,
 } from "@t3tools/client-runtime/state/claudeKeepWarm";
@@ -677,6 +678,7 @@ type ThreadStatusInput = Pick<
   | "latestRun"
   | "runtime"
   | "keepWarmStalled"
+  | "keepWarmHold"
   | "stalledSubagentThreadIds"
   | "connectionPhase"
   | "remoteWorking"
@@ -1292,10 +1294,15 @@ export function resolveWorkingStartedAt(
 }
 
 const STALLING_PILL: ThreadStatusPill = {
-  label: msg("Stalling"),
+  label: msg("Stalled"),
   colorClass: "text-warning-foreground",
   dotClass: "bg-warning",
   pulse: false,
+};
+
+const HELD_PILL: ThreadStatusPill = {
+  ...STALLING_PILL,
+  label: msg("Held"),
 };
 
 export function resolveThreadStatusPill(input: {
@@ -1358,6 +1365,7 @@ export function resolveThreadStatusPill(input: {
     (thread.runtime?.status === "running" && thread.blockedOnThreadWait !== true) ||
     thread.runtime?.status === "waiting"
   ) {
+    if (claudeThreadWaitStatus(thread) === "held") return HELD_PILL;
     if (threadShowsKeepWarmStall(thread, false)) return STALLING_PILL;
     return {
       label: msg("Working"),
@@ -1372,7 +1380,7 @@ export function resolveThreadStatusPill(input: {
     thread.runtime?.status === "starting" ||
     thread.runtime?.status === "queued"
   ) {
-    if (threadPacedWait(thread)) return STALLING_PILL;
+    if (threadPacedWait(thread)) return HELD_PILL;
     return {
       label: msg("Connecting"),
       colorClass: "text-sky-600 dark:text-sky-300/80",
@@ -1388,6 +1396,7 @@ export function resolveThreadStatusPill(input: {
     pulse: false,
   };
   if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) {
+    if (claudeThreadWaitStatus(thread) === "held") return HELD_PILL;
     return threadShowsKeepWarmStall(thread, true) ? STALLING_PILL : waiting;
   }
 
@@ -1402,9 +1411,8 @@ export function resolveThreadStatusPill(input: {
   }
 
   if (backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])) {
-    return threadPacedWait(thread) || threadShowsKeepWarmStall(thread, true)
-      ? STALLING_PILL
-      : waiting;
+    if (threadPacedWait(thread)) return HELD_PILL;
+    return threadShowsKeepWarmStall(thread, true) ? STALLING_PILL : waiting;
   }
 
   const hasPlanReadyPrompt =

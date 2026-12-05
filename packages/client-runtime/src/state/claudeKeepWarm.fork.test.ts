@@ -1,5 +1,6 @@
 import {
   EventId,
+  type OrchestrationV2ThreadShell,
   MessageId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -70,7 +71,8 @@ describe("stalledSubagentsByThread", () => {
     const rootId = ThreadId.make("root");
     const shell = (
       id: string,
-      overrides: Partial<Parameters<typeof stalledSubagentsByThread>[0][number]> = {},
+      overrides: Partial<Parameters<typeof stalledSubagentsByThread>[0][number]> &
+        Partial<Pick<OrchestrationV2ThreadShell, "status" | "pacedUntil" | "codexUsageHold">> = {},
     ) => ({
       id: ThreadId.make(id),
       lineage: {
@@ -97,6 +99,13 @@ describe("stalledSubagentsByThread", () => {
         pacedUntil: null,
         codexUsageHold: { token: EventId.make("codex-hold"), reason: "usage-limit", resetAt: null },
       }),
+      shell("cold-child", {
+        keepWarmStalled: true,
+        keepWarmHold: { cache: "cold", resetAt: UNTIL, releaseAt: UNTIL },
+      }),
+      shell("warm-child", {
+        keepWarmHold: { kind: "pin", cache: "warm", resetAt: UNTIL, releaseAt: UNTIL },
+      }),
       shell("idle-child", { status: "completed" }),
       shell("side-chat", {
         lineage: {
@@ -107,10 +116,7 @@ describe("stalledSubagentsByThread", () => {
         },
       }),
     ]);
-    expect(result.get(rootId)).toEqual([
-      ThreadId.make("paced-child"),
-      ThreadId.make("codex-child"),
-    ]);
+    expect(result.get(rootId)).toEqual([ThreadId.make("warm-child")]);
   });
 });
 
@@ -278,7 +284,7 @@ describe("keepWarmHoldActions", () => {
 describe("keepWarmHoldCopy", () => {
   it("describes a waiting pin with the client's time format", () => {
     expect(keepWarmHoldCopy(pinHold, (iso) => `<${iso.slice(11, 16)}>`)).toEqual({
-      title: `Waiting for ${HELD}`,
+      title: `Held waiting for ${HELD}`,
       description: `This thread is set to wait for ${HELD}, which resets <12:00>.`,
     });
   });

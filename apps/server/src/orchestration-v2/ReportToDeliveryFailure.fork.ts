@@ -23,6 +23,9 @@ type Failure = {
 export const REPORT_TO_DELIVERY_FAILURE_ITEM_PREFIX = "report-to-delivery-failed:";
 export const REPORT_TO_NOTICE_MESSAGE_PREFIX = "message:report-to:";
 
+export const isReportToHoldNotice = (reporterId: ThreadId, messageId: MessageId) =>
+  messageId.startsWith(`${REPORT_TO_NOTICE_MESSAGE_PREFIX}${encodeURIComponent(reporterId)}:hold:`);
+
 export const reportToDeliveryFailureItemId = (messageId: MessageId) =>
   TurnItemId.make(`${REPORT_TO_DELIVERY_FAILURE_ITEM_PREFIX}${messageId}`);
 

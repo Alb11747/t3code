@@ -8,7 +8,10 @@ import {
   resolveSubagentMetadata,
   subagentCardDetail,
 } from "@t3tools/client-runtime/state/subagent-display";
-import { threadPacedWait } from "@t3tools/client-runtime/state/claudeKeepWarm";
+import {
+  claudeThreadWaitStatus,
+  threadPacedWait,
+} from "@t3tools/client-runtime/state/claudeKeepWarm";
 import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
 import { formatSubagentEffort } from "@t3tools/client-runtime/state/thread-execution";
 import type { EnvironmentId, OrchestrationV2Subagent } from "@t3tools/contracts";
@@ -51,20 +54,25 @@ export function SubagentRow(props: {
   readonly canOpenRemote?: boolean;
 }) {
   const messages = useMessages();
+  const { childThreadId, remoteChild } = props.subagent;
   const childShell = useThreadShell(
-    props.subagent.childThreadId === null
-      ? null
-      : scopeThreadRef(props.environmentId, props.subagent.childThreadId),
+    childThreadId !== null
+      ? scopeThreadRef(props.environmentId, childThreadId)
+      : remoteChild === undefined
+        ? null
+        : scopeThreadRef(remoteChild.environmentId, remoteChild.threadId),
   );
-  const held =
-    childShell != null &&
-    isActiveSubagentStatus(props.subagent.status) &&
-    (threadPacedWait(childShell) || childShell.keepWarmStalled === true);
+  const waitStatus =
+    childShell != null && isActiveSubagentStatus(props.subagent.status)
+      ? threadPacedWait(childShell) || childShell.source.codexUsageHold != null
+        ? "held"
+        : claudeThreadWaitStatus(childShell)
+      : undefined;
   const presentation = resolveSubagentRowPresentation(
     props.subagent,
     props.canOpenRemote,
     messages,
-    held,
+    waitStatus,
   );
   return (
     <SubagentRowContent

@@ -1,4 +1,5 @@
 import {
+  isWarmClaudeHold,
   CommandId,
   type RunId,
   idleCompactionOf,
@@ -91,6 +92,7 @@ import {
 import {
   ClaudeKeepWarm,
   routerHoldFollowsTurn,
+  describeKeepWarmHold,
   routerHoldOutcome,
 } from "../provider/ClaudeKeepWarm.fork.ts";
 
@@ -1139,9 +1141,10 @@ function threadStall(
 ): Pick<OrchestratorMcpThreadListItem, "stalled" | "accountHold"> {
   const hold = shell.keepWarmHold;
   if (!hold) return {};
-  if (hold.kind === "pin") {
+  if (!isWarmClaudeHold(hold)) {
     return {
       accountHold: {
+        ...(hold.kind === "pin" ? {} : { legacyRelease: true as const }),
         ...(hold.reason === undefined ? {} : { reason: hold.reason }),
         ...(hold.protectedReserve ? { protectedReserve: true as const } : {}),
         ...(hold.waitingForAccount ? { waitingForAccount: true as const } : {}),
@@ -1156,6 +1159,9 @@ function threadStall(
   return {
     stalled: {
       kind: "keep_warm",
+      ...(hold.kind === "pin" ? { pinHold: true as const } : {}),
+      ...(hold.waitingForAccount ? { waitingForAccount: true as const } : {}),
+      ...(hold.resetUnknown ? { resetUnknown: true as const } : {}),
       ...(hold.reason === undefined ? {} : { reason: hold.reason }),
       ...(hold.protectedReserve ? { protectedReserve: true as const } : {}),
       ...(hold.usageHoldOverride ? { usageHoldOverride: true as const } : {}),
@@ -5384,11 +5390,44 @@ const make = Effect.gen(function* () {
         !childRequests.some(
           (request) => request.status === "pending" && request.responseCapability.type === "live",
         );
+      const sender = scope.client?.senderThread;
+      const delegatedFrom = target.thread.delegatedFrom;
+      const delegatedUsageWaits =
+        result.run !== null &&
+        target.thread.reportTo == null &&
+        scope.client?.linked === true &&
+        sender !== undefined &&
+        delegatedFrom?.environmentId === sender.environmentId &&
+        delegatedFrom.threadId === sender.threadId
+          ? (yield* threadManagement
+              .getThreadRecords(input.threadId, ["turnItems"], {
+                turnItemRunIds: [result.run.id],
+                turnItemTypes: ["system_notice"],
+              })
+              .pipe(Effect.mapError(threadManagementFailure))).turnItems.flatMap((item) =>
+              item.type === "system_notice" && item.keepWarm !== undefined
+                ? [
+                    {
+                      id: item.id,
+                      status: isWarmClaudeHold(item.keepWarm)
+                        ? ("stalled" as const)
+                        : ("held" as const),
+                      active: item.status === "running",
+                      reason:
+                        item.status === "running"
+                          ? describeKeepWarmHold(item.keepWarm)
+                          : item.message,
+                    },
+                  ]
+                : [],
+            )
+          : [];
       return {
         threadId: input.threadId,
         runId: result.run?.id ?? null,
         status,
         timedOut: result.timedOut,
+        ...(delegatedUsageWaits.length === 0 ? {} : { delegatedUsageWaits }),
         ...(result.run?.queueHeld === true ? { queueHeld: true } : {}),
         ...(wakesCaller ? { next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } : {}),
         ...(result.resultRun === undefined

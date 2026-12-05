@@ -12740,7 +12740,6 @@
       }
     ]
   ],
-  "d06d4b6219e1816f": "Stalling",
   "d0a0c278a6b09e48": [["count"], " stalling"],
   "7118b93d17eb6359": "When done",
   "c996738d3783c0ef": "Compact before cache expires",
@@ -12761,7 +12760,6 @@
   ],
   "503c2a2d89e03232": "Collapses the reporting threads.",
   "3a8fe060c6f5b5d1": "Expands the reporting threads.",
-  "459e29aed31cb7bb": "Stalling",
   "f730fb0960cde8e7": "Remove message",
   "93e277261df1faed": "Could not snooze until usage resets",
   "9df4af61936e4e29": "The reset time is unknown.",
@@ -12869,7 +12867,6 @@
     ["releaseAt"],
     "."
   ],
-  "2f0cbd8b31133209": [["account"], " reached its short-session cap"],
   "47983fef3ad08d2c": [
     "The rest of its 5-hour limit, which resets ",
     ["resetAt"],
@@ -12877,7 +12874,6 @@
     ["releaseAt"],
     "."
   ],
-  "9fceae3cedf23d63": ["Paced on ", ["account"]],
   "8acd70400ebc68d8": [
     ["account"],
     " is ahead of its usage pace, so this thread waits until it is back on pace ",
@@ -12886,7 +12882,6 @@
     ["releaseAt"],
     "."
   ],
-  "8fdb6b18b46a7c10": ["Waiting for ", ["account"]],
   "a850e55cc5924f26": [
     "The router cannot use ",
     ["account"],
@@ -12910,14 +12905,6 @@
   ],
   "274447b6f3e8d04c": ["Claude account ", ["account"]],
   "2d0124971bafc5bc": "Stalled to keep cache warm",
-  "30ad1709f53cb5a6": [
-    ["account"],
-    " is ahead of its usage pace until ",
-    ["resetAt"],
-    ". Next request ",
-    ["releaseAt"],
-    "."
-  ],
   "3e9c43b0e4d9c3c4": [
     ["account"],
     " is nearly out of its weekly limit, which resets ",
@@ -13046,5 +13033,17 @@
   "b644d4efe89fd660": ["Exhaustion mode: ", ["mode"]],
   "0630ce81f65a1dc2": "Stop when credits start draining",
   "9ed8825302b57337": "Hub-routed accounts follow the router’s mode. A primed reset uses drain mode.",
-  "b29de1868d592224": "Exhaustion mode"
+  "b29de1868d592224": "Exhaustion mode",
+  "4ad66a4fed0fef7a": "Stalled by the router’s usage reserve",
+  "212996df1338c3f7": ["Stalled at ", ["account"], "’s short-session cap"],
+  "b4c39e6d56956e36": ["Held at ", ["account"], "’s short-session cap"],
+  "08dc8f6b108fd814": ["Stalled while ", ["account"], " is ahead of pace"],
+  "8c88d0e924e8fe03": ["Held while ", ["account"], " is ahead of pace"],
+  "b713624084a262eb": ["Stalled waiting for ", ["account"]],
+  "68f63cf5fb640050": ["Held waiting for ", ["account"]],
+  "79c024fac0eaa615": "Held by the router",
+  "27395463b5a933d7": "Held",
+  "b17810be5a5a8ad5": "Stalled",
+  "f5d01a33811afdfe": "Held",
+  "bf243711e6c60eef": "Stalled"
 }

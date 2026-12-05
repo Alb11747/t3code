@@ -3,6 +3,7 @@ import {
   IsoDateTime,
   ProviderDriverKind,
   UsageLimitSourceError,
+  type ClaudeKeepWarmHold,
   type PacedWindow,
   type ProviderConsumeResetCreditResult,
   type ServerProviderUsageWindow,
@@ -138,7 +139,7 @@ const CreditList = Schema.Struct({
 });
 
 /** A held request from `GET control`; pin holds without a known reset repeat `releaseAt`. */
-interface RouterHold {
+interface RouterHold extends Pick<ClaudeKeepWarmHold, "cache"> {
   readonly kind?: "pin";
   readonly reason?: "short_cap";
   readonly protectedReserve?: true;
@@ -209,6 +210,7 @@ const Control = Schema.Struct({
           account: Schema.optional(Schema.String),
           since: Schema.optional(Schema.String),
           root_request: Schema.optional(Schema.Boolean),
+          cache: Schema.optional(Schema.String),
           release_at: Schema.String,
           reset_at: Schema.optional(Schema.NullOr(Schema.String)),
           window: Schema.optional(Schema.String),
@@ -1085,6 +1087,8 @@ export const makeCliproxyApi = Effect.gen(function* () {
     );
     const holds = (control.held ?? []).flatMap((held): ReadonlyArray<RouterHold> => {
       const releaseAt = iso(held.release_at);
+      const cache =
+        held.cache === "warm" || held.cache === "cold" ? ({ cache: held.cache } as const) : {};
       // A pace hold ends when its account is back on pace, often days before the window resets.
       const isPaced = held.reason === "worker_pace" || held.reason === "paced_session";
       const resetAt = (isPaced ? iso(held.paced_until) : null) ?? iso(held.reset_at);
@@ -1096,6 +1100,12 @@ export const makeCliproxyApi = Effect.gen(function* () {
             ? { protectedReserve: true as const }
             : {};
       if (releaseAt === null) return [];
+      const waitingAccount = stallPinned.get(bare(held.session));
+      const waitingForAccount =
+        waitingAccount !== undefined &&
+        (held.account === undefined || waitingAccount === held.account)
+          ? { waitingForAccount: true as const }
+          : {};
       // Router 0.47.1 labeled a warm paced stall as a pin. Later versions distinguish cold
       // waits, which the legacy keep-warm release cannot bypass.
       if (
@@ -1111,7 +1121,9 @@ export const makeCliproxyApi = Effect.gen(function* () {
           : [
               {
                 session: held.session,
-                account: held.account,
+                account: held.account ?? waitingAccount,
+                ...waitingForAccount,
+                ...cache,
                 ...policy,
                 ...override,
                 ...paced,
@@ -1125,7 +1137,6 @@ export const makeCliproxyApi = Effect.gen(function* () {
       }
       if (held.control === "steer" || (held.kind !== undefined && held.kind !== "pin")) return [];
       // Routers before 0.27.0 do not mark stall-steer holds, so only a listed stall pin counts.
-      const waitingAccount = stallPinned.get(bare(held.session));
       if (!movesHeld && waitingAccount === undefined) return [];
       const quotaWaitSince =
         held.root_request === true &&
@@ -1135,13 +1146,11 @@ export const makeCliproxyApi = Effect.gen(function* () {
       return [
         {
           kind: "pin" as const,
+          ...cache,
           ...policy,
           ...override,
           ...paced,
-          ...(waitingAccount !== undefined &&
-          (held.account === undefined || waitingAccount === held.account)
-            ? { waitingForAccount: true as const }
-            : {}),
+          ...waitingForAccount,
           session: held.session,
           account: held.account ?? waitingAccount,
           releaseAt,

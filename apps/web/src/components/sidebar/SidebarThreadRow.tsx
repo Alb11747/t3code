@@ -24,6 +24,8 @@ import {
 } from "@t3tools/client-runtime/state/thread-sort";
 import { type EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
 import {
+  claudeThreadWaitStatus,
+  keepWarmHoldCopy,
   threadPacedWait,
   threadShowsKeepWarmStall,
 } from "@t3tools/client-runtime/state/claudeKeepWarm";
@@ -98,7 +100,11 @@ import {
   useEnvironmentScope,
   useEnvironmentScopeDenied,
 } from "../../state/session";
-import { formatRelativeTime, parseTimestampDate } from "../../timestampFormat";
+import {
+  formatRelativeTime,
+  formatUpcomingTimestamp,
+  parseTimestampDate,
+} from "../../timestampFormat";
 import type { SidebarThreadSummary } from "../../types";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
@@ -326,8 +332,10 @@ function SidebarThreadTooltip({
   branchMismatch,
   terminalStatus,
   terminalProcessCount,
+  timestampFormat,
 }: {
   thread: SidebarThreadSummary;
+  timestampFormat: TimestampFormat;
   project: ProjectFaviconProject | null;
   projectDisplayName: string | null;
   environmentLabel: string | null;
@@ -368,19 +376,15 @@ function SidebarThreadTooltip({
           ) : null
         }
       >
-        {thread.keepWarmHold?.protectedReserve ? (
+        {thread.keepWarmHold ? (
           <div className="text-warning-foreground">
-            <T>Held by the router’s usage reserve.</T>
-          </div>
-        ) : thread.keepWarmHold?.kind === "pin" ? (
-          <div className="text-warning-foreground">
-            {thread.keepWarmHold.reason === "short_cap"
-              ? gt`Held while ${{ account: thread.keepWarmHold.account ?? "its account" }} is at its short-session cap.`
-              : thread.keepWarmHold.paced
-                ? gt`Held while ${{ account: thread.keepWarmHold.account ?? "its account" }} is ahead of its usage pace.`
-                : thread.keepWarmHold.resetUnknown
-                  ? gt`Waiting for ${{ account: thread.keepWarmHold.account ?? "its chosen account" }}, which the hub cannot use right now.`
-                  : gt`Waiting for ${{ account: thread.keepWarmHold.account ?? "its chosen account" }} until its usage resets.`}
+            {
+              keepWarmHoldCopy(
+                thread.keepWarmHold,
+                (iso) => formatUpcomingTimestamp(iso, timestampFormat),
+                m,
+              ).title
+            }
           </div>
         ) : thread.keepWarmStalled ? (
           <div className="text-warning-foreground">
@@ -970,85 +974,89 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     isSelected,
   });
   const stallingStatus = {
-    label: gt({ context: "thread status" })`Stalling`,
+    label: gt({ context: "thread status" })`Stalled`,
     icon: "stalling" as const,
     className: "text-warning-foreground",
   };
   const stalledSubagentCount = thread.stalledSubagentThreadIds?.length ?? 0;
   const codexHold = thread.source.codexUsageHold;
+  const routerWait = claudeThreadWaitStatus(thread);
+  const held = routerWait === "held" || threadPacedWait(thread);
   const runStatus =
-    status === "preparing" || status === "working"
-      ? status === "working" && (threadPacedWait(thread) || threadShowsKeepWarmStall(thread, false))
-        ? stallingStatus
-        : {
-            label:
-              status === "preparing"
-                ? gt`Setting up`
-                : thread.goal?.status === "active"
-                  ? gt({ context: "thread status: working on a goal" })`Goal`
-                  : gt({ context: "thread status" })`Working`,
-            icon: "working" as const,
-            className: "text-info-foreground",
-          }
-      : status === "waiting"
-        ? codexHold != null
-          ? {
-              ...stallingStatus,
+    held && (status === "working" || status === "waiting")
+      ? { ...stallingStatus, label: gt({ context: "thread status" })`Held` }
+      : status === "preparing" || status === "working"
+        ? status === "working" && threadShowsKeepWarmStall(thread, false)
+          ? stallingStatus
+          : {
               label:
-                codexHold.reason === "paused" ? gt`Codex is paused` : gt`Waiting for Codex quota`,
+                status === "preparing"
+                  ? gt`Setting up`
+                  : thread.goal?.status === "active"
+                    ? gt({ context: "thread status: working on a goal" })`Goal`
+                    : gt({ context: "thread status" })`Working`,
+              icon: "working" as const,
+              className: "text-info-foreground",
             }
-          : threadPacedWait(thread) || threadShowsKeepWarmStall(thread, true)
-            ? stallingStatus
-            : {
-                label: gt({ context: "thread status" })`Waiting`,
-                icon: "waiting" as const,
-                className: "text-muted-foreground",
-              }
-        : status === "approval"
-          ? {
-              label: gt({ context: "thread status: needs approval" })`Approval`,
-              icon: "approval" as const,
-              className: "text-warning-foreground",
-            }
-          : status === "input"
+        : status === "waiting"
+          ? codexHold != null
             ? {
-                label: gt({ context: "thread status: needs user input" })`Input`,
-                icon: "input" as const,
-                className: "text-indigo-600 dark:text-indigo-300",
+                ...stallingStatus,
+                label:
+                  codexHold.reason === "paused" ? gt`Codex is paused` : gt`Waiting for Codex quota`,
               }
-            : status === "request"
-              ? {
-                  label: gt({ context: "thread status: guest request" })`Request`,
-                  icon: "request" as const,
-                  className: "text-guest-foreground",
+            : threadShowsKeepWarmStall(thread, true)
+              ? stallingStatus
+              : {
+                  label: gt({ context: "thread status" })`Waiting`,
+                  icon: "waiting" as const,
+                  className: "text-muted-foreground",
                 }
-              : status === "limited"
+          : status === "approval"
+            ? {
+                label: gt({ context: "thread status: needs approval" })`Approval`,
+                icon: "approval" as const,
+                className: "text-warning-foreground",
+              }
+            : status === "input"
+              ? {
+                  label: gt({ context: "thread status: needs user input" })`Input`,
+                  icon: "input" as const,
+                  className: "text-indigo-600 dark:text-indigo-300",
+                }
+              : status === "request"
                 ? {
-                    label: gt({ context: "thread status: usage limited" })`Limited`,
-                    icon: "failed" as const,
-                    className: "text-warning-foreground",
+                    label: gt({ context: "thread status: guest request" })`Request`,
+                    icon: "request" as const,
+                    className: "text-guest-foreground",
                   }
-                : status === "failed"
+                : status === "limited"
                   ? {
-                      label: gt({ context: "thread status" })`Failed`,
+                      label: gt({ context: "thread status: usage limited" })`Limited`,
                       icon: "failed" as const,
-                      className: "text-error-foreground",
+                      className: "text-warning-foreground",
                     }
-                  : isWoke
+                  : status === "failed"
                     ? {
-                        label: gt({ context: "thread status: woke from snooze" })`Woke`,
-                        icon: "woke" as const,
-                        className: "text-warning-foreground",
+                        label: gt({ context: "thread status" })`Failed`,
+                        icon: "failed" as const,
+                        className: "text-error-foreground",
                       }
-                    : isUnread || props.reportDone
+                    : isWoke
                       ? {
-                          label: gt({ context: "thread status" })`Done`,
-                          icon: "done" as const,
-                          className: props.reportNested
-                            ? "text-muted-foreground"
-                            : "text-success-foreground",
+                          label: gt({ context: "thread status: woke from snooze" })`Woke`,
+                          icon: "woke" as const,
+                          className: "text-warning-foreground",
                         }
-                      : null;
+                      : isUnread || props.reportDone
+                        ? {
+                            label: gt({ context: "thread status" })`Done`,
+                            icon: "done" as const,
+                            className: props.reportNested
+                              ? "text-muted-foreground"
+                              : "text-success-foreground",
+                          }
+                        : null;
   const topStatus =
     status === "connecting" || status === "reconnecting" || status === "offline"
       ? {
@@ -1091,6 +1099,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
 
   const detailsTooltip = (
     <SidebarThreadTooltip
+      timestampFormat={props.timestampFormat}
       thread={checkoutThread}
       project={props.project}
       projectDisplayName={props.projectDisplayName}
@@ -2400,6 +2409,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
       <ThreadHoverCardTrigger
         card={
           <SidebarThreadTooltip
+            timestampFormat={props.timestampFormat}
             thread={checkoutThread}
             project={props.project}
             projectDisplayName={props.projectDisplayName}

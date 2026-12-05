@@ -1,6 +1,7 @@
 import {
   CommandId,
   MessageId,
+  isWarmClaudeHold,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Subagent,
   type ThreadId,
@@ -102,15 +103,15 @@ const make = Effect.gen(function* () {
       item.keepWarm === undefined ||
       item.keepWarm.released ||
       item.runId === null ||
-      item.providerTurnId === null ||
-      item.keepWarm.quotaWaitSince === undefined
+      item.providerTurnId === null
     )
       return;
     const { thread: child, runs } = yield* projections.getThreadRecords(event.threadId, ["runs"], {
       runIds: [item.runId],
     });
     const run = runs[0];
-    if (run?.activeAttemptId == null) return;
+    // ReportToNotices owns delivery for configured owners, including remote ones.
+    if (run?.activeAttemptId == null || child.reportTo != null) return;
     const {
       providerTurns: [turn],
     } = yield* projections.getThreadRecords(event.threadId, ["providerTurns"], {
@@ -120,7 +121,8 @@ const make = Effect.gen(function* () {
       turn?.startedAt == null ||
       turn.status !== "running" ||
       turn.runAttemptId !== run.activeAttemptId ||
-      !routerHoldFollowsTurn(item.keepWarm, DateTime.toEpochMillis(turn.startedAt))
+      (item.keepWarm.quotaWaitSince !== undefined &&
+        !routerHoldFollowsTurn(item.keepWarm, DateTime.toEpochMillis(turn.startedAt)))
     )
       return;
     // The initial delegated run inherits its task identity from the child's fork point.
@@ -151,16 +153,17 @@ const make = Effect.gen(function* () {
     )
       return;
     const outcome = routerHoldOutcome(child.id, item.keepWarm);
+    const status = isWarmClaudeHold(item.keepWarm) ? "stalled" : "held";
     yield* engine.dispatch({
       type: "message.dispatch",
       commandId: CommandId.make(`server:delegated-task-held:usage:${item.id}`),
       threadId: ownerId,
       messageId: MessageId.make(`message:delegated-task-held:usage:${item.id}`),
-      text: `Delegated task ${task.id} in thread ${child.id} is waiting on a usage hold. ${outcome.reason} The next router release or check is at ${item.keepWarm.releaseAt}. ${outcome.next}`,
+      text: `Delegated task ${task.id} in thread ${child.id} is ${status}. ${outcome.reason} The next router release or check is at ${item.keepWarm.releaseAt}. ${outcome.next}`,
       notification: {
         source: { kind: "delegated_task", taskIds: [task.id], childThreadId: child.id },
         outcome: "updated",
-        summary: "Delegated task is waiting on a usage hold",
+        summary: `Delegated task is ${status}`,
       },
       attachments: [],
       dispatchMode: { type: "queue_after_active" },

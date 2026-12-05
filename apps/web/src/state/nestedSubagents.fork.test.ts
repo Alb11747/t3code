@@ -90,7 +90,7 @@ describe("deriveNestedSubagentTree", () => {
     expect(rowsOf(tree)).toEqual({ child: ["grandchild@1:running"] });
   });
 
-  it("shows paced and quota-held Codex grandchildren as stalled rather than running", () => {
+  it("shows paced and quota-held Codex grandchildren as held", () => {
     const pacedGrandchild = {
       ...shell("paced-grandchild", "child", { status: "queued" }),
       activeRunId: null,
@@ -108,7 +108,7 @@ describe("deriveNestedSubagentTree", () => {
 
     expect(tree.runningCount).toBe(0);
     expect(rowsOf(tree)).toEqual({
-      child: ["paced-grandchild@1:stalled", "quota-grandchild@1:stalled"],
+      child: ["paced-grandchild@1:held", "quota-grandchild@1:held"],
     });
   });
 });

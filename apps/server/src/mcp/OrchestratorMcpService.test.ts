@@ -7562,7 +7562,12 @@ describe("OrchestratorMcpService thread list", () => {
     {
       ...shell("thread:b-snoozed", "project:b", true, true, true),
       ...activeHold,
-      keepWarmHold: { ...stall, account: "warm@example.com" },
+      keepWarmHold: {
+        ...stall,
+        account: "warm@example.com",
+        kind: "pin" as const,
+        cache: "warm" as const,
+      },
     },
     {
       ...shell("thread:a-awaiting-command", "project:a", false),
@@ -7701,12 +7706,12 @@ describe("OrchestratorMcpService thread list", () => {
           ["thread:b-snoozed", "project:b"],
         ],
       );
-      // A keep-warm hold omits its account; a pin hold appears only as `accountHold`.
+      // The router can report a warm cache even when its controls still use a pin.
       assert.deepStrictEqual(
         listed.threads.map((thread) => [thread.stalled, thread.accountHold]),
         [
           [undefined, { account: "spare@example.com", resetAt: null, releaseAt: stall.releaseAt }],
-          [{ kind: "keep_warm", ...stall }, undefined],
+          [{ kind: "keep_warm", pinHold: true, ...stall }, undefined],
         ],
       );
       assert.deepStrictEqual(

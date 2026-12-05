@@ -915,43 +915,53 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("wakes an idle owner for a reporter's usage hold", () =>
-  Effect.gen(function* () {
-    const notices = yield* ReportToNotices.ReportToNotices;
-    const engine = yield* Orchestrator.OrchestratorV2;
-    yield* setup({ threadId: ownerId });
-    const now = yield* DateTime.now;
-    const until = DateTime.formatIso(DateTime.add(now, { minutes: 10 }));
-    yield* notices.handle({
-      type: "turn-item.updated",
-      id: EventId.make("event:hold"),
-      threadId: childId,
-      occurredAt: now,
-      payload: {
-        type: "system_notice",
-        id: TurnItemId.make("item:hold"),
+it.effect.each(["fyi", "settle", "turn", "never"] as const)(
+  "wakes an idle owner once for a reporter's usage wait in %s mode",
+  (on) =>
+    Effect.gen(function* () {
+      const notices = yield* ReportToNotices.ReportToNotices;
+      const engine = yield* Orchestrator.OrchestratorV2;
+      yield* setup({ threadId: ownerId, on });
+      const now = yield* DateTime.now;
+      const until = DateTime.formatIso(DateTime.add(now, { minutes: 10 }));
+      const event = {
+        type: "turn-item.updated",
+        id: EventId.make("event:hold"),
         threadId: childId,
-        runId: null,
-        nodeId: null,
-        providerThreadId: null,
-        providerTurnId: null,
-        nativeItemRef: null,
-        parentItemId: null,
-        ordinal: 0,
-        status: "running",
-        title: "Usage hold",
-        message: "Waiting for the usage window to reset.",
-        startedAt: now,
-        completedAt: null,
-        updatedAt: now,
-        keepWarm: { kind: "pin", resetAt: until, releaseAt: until },
-      },
-    });
-    expect((yield* ownerNotices)[0]?.text).toContain("is held");
-    const { runs } = yield* engine.getThreadProjection(ownerId);
-    expect(runs[0]?.inboxOnly).toBeUndefined();
-    expect(runs[0]?.status).toBe("starting");
-  }).pipe(Effect.provide(layerTest)),
+        occurredAt: now,
+        payload: {
+          type: "system_notice",
+          id: TurnItemId.make("item:hold"),
+          threadId: childId,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 0,
+          status: "running",
+          title: "Usage hold",
+          message: "Waiting for the usage window to reset.",
+          startedAt: now,
+          completedAt: null,
+          updatedAt: now,
+          keepWarm: { cache: "warm", protectedReserve: true, resetAt: until, releaseAt: until },
+        },
+      } satisfies OrchestrationV2DomainEvent;
+      yield* notices.handle(event);
+      yield* notices.handle({
+        ...event,
+        payload: { ...event.payload, keepWarm: { ...event.payload.keepWarm, cache: "cold" } },
+      });
+      const messages = yield* ownerNotices;
+      expect(messages).toHaveLength(1);
+      expect(messages[0]?.text).toContain("is stalled");
+      expect(messages[0]?.text).toContain("usage reserve");
+      const { runs } = yield* engine.getThreadProjection(ownerId);
+      expect(runs[0]?.inboxOnly).toBeUndefined();
+      expect(runs[0]?.status).toBe("starting");
+    }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("rejects the second reciprocal reportTo edge under concurrent updates", () =>

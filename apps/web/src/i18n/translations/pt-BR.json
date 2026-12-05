@@ -22310,7 +22310,6 @@
     "."
   ],
   "f6bf19f64237f40f": "Esta conta",
-  "2f0cbd8b31133209": [["account"], " atingiu o limite para sessões curtas"],
   "47983fef3ad08d2c": [
     "O restante do limite de 5 horas, redefinido ",
     ["resetAt"],
@@ -22318,7 +22317,6 @@
     ["releaseAt"],
     "."
   ],
-  "9fceae3cedf23d63": ["Ritmo limitado em ", ["account"]],
   "8acd70400ebc68d8": [
     ["account"],
     " está acima do ritmo de uso, então esta conversa espera até voltar ao ritmo ",
@@ -22327,7 +22325,6 @@
     ["releaseAt"],
     "."
   ],
-  "8fdb6b18b46a7c10": ["Aguardando ", ["account"]],
   "a850e55cc5924f26": [
     "O roteador não pode usar ",
     ["account"],
@@ -22351,14 +22348,6 @@
   ],
   "274447b6f3e8d04c": ["Conta Claude ", ["account"]],
   "2d0124971bafc5bc": "Em espera para manter o cache ativo",
-  "30ad1709f53cb5a6": [
-    ["account"],
-    " está acima do ritmo de uso até ",
-    ["resetAt"],
-    ". Próxima solicitação ",
-    ["releaseAt"],
-    "."
-  ],
   "3e9c43b0e4d9c3c4": [
     ["account"],
     " está perto do limite semanal, que é redefinido ",
@@ -22417,7 +22406,6 @@
   "dd506e79a2c862d1": ["Remover mensagem (", ["delivery"], ")"],
   "2957ea80f9265a9a": "As mensagens são entregues quando o agente pode recebê-las com segurança.",
   "80168ef3db6c51b6": "As mensagens na fila aguardam um turno posterior.",
-  "9d2a59bee7efc5d1": "Em espera",
   "65bbedbce6dd23d4": "Limite de sessão",
   "1ab673a0ed313801": "Limite semanal",
   "700ad84e997f75a3": "Limite mensal",
@@ -22492,7 +22480,6 @@
     " tokens, um limite definido para ela."
   ],
   "8d67ed342f39d189": "Abrir o subagente aninhado neste chat",
-  "459e29aed31cb7bb": "Em espera",
   "89cd6d5531cbcf56": "Abrir a thread que reporta",
   "6b0e5fd8a45fc1ae": "Abrir a thread para a qual esta reporta",
   "3cb8b4242a9f1771": "Reporta para",
@@ -22654,12 +22641,6 @@
       }
     ]
   ],
-  "d610f5d932b8ce80": ["Em espera enquanto ", ["account"], " está no limite para sessões curtas."],
-  "1f91ce9d8497d3ec": ["Em espera enquanto ", ["account"], " está acima do ritmo de uso."],
-  "471951f31f3805d5": ["Aguardando ", ["account"], ", que o hub não pode usar no momento."],
-  "e5cfc69a5fdb0212": ["Aguardando ", ["account"], " até a redefinição do limite."],
-  "d06d4b6219e1816f": "Em espera",
-  "767aca19c6381cd2": "Em espera devido à reserva de uso do roteador.",
   "6a09262c8594e58a": "Em espera até o limite ser redefinido para manter o cache ativo.",
   "a1598370349f89d4": "Até o limite de uso ser redefinido",
   "7e28a532b74d0814": [
@@ -22934,5 +22915,19 @@
   "a8c0188a2427b22f": ["Redefinição preparada até ", ["date"], ", ", ["count"], " resgates"],
   "b29de1868d592224": "Modo de parada",
   "0630ce81f65a1dc2": "Parar quando os créditos começarem a ser gastos",
-  "9ed8825302b57337": "Contas que passam pelo roteador seguem o modo dele. Uma redefinição preparada usa o modo de consumo de créditos."
+  "9ed8825302b57337": "Contas que passam pelo roteador seguem o modo dele. Uma redefinição preparada usa o modo de consumo de créditos.",
+  "4ad66a4fed0fef7a": "Em espera ativa pela reserva de uso do roteador",
+  "212996df1338c3f7": ["Em espera ativa pelo limite de sessões curtas de ", ["account"]],
+  "b4c39e6d56956e36": ["Retido pelo limite de sessões curtas de ", ["account"]],
+  "08dc8f6b108fd814": ["Em espera ativa enquanto ", ["account"], " excede o ritmo de uso"],
+  "8c88d0e924e8fe03": ["Retido enquanto ", ["account"], " excede o ritmo de uso"],
+  "b713624084a262eb": ["Em espera ativa por ", ["account"]],
+  "68f63cf5fb640050": ["Retido até ", ["account"], " ficar disponível"],
+  "79c024fac0eaa615": "Retido pelo roteador",
+  "bf243711e6c60eef": "Em espera ativa",
+  "f5d01a33811afdfe": "Retido",
+  "b17810be5a5a8ad5": "Em espera ativa",
+  "27395463b5a933d7": "Retido",
+  "5a06944b3cd8eb05": "Em espera ativa",
+  "069b195c7b74cd96": "Retido"
 }

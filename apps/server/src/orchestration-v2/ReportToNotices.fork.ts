@@ -1,6 +1,7 @@
 import {
   type ClaudeKeepWarmHold,
   DEFAULT_THREAD_REPORT_ON,
+  isWarmClaudeHold,
   CommandId,
   MessageId,
   type OrchestrationV2AppThread,
@@ -30,6 +31,7 @@ import { RemoteReportToDelivery } from "../peer/RemoteReportToDelivery.fork.ts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 import { readScheduledTaskTitle } from "../scheduledTasks/ScheduledTaskService.ts";
+import { describeKeepWarmHold } from "../provider/ClaudeKeepWarm.fork.ts";
 import { forkParked } from "../serverActivation.ts";
 import {
   capLatestReportResult,
@@ -82,20 +84,6 @@ export const finishedReportToNoticeMessageId = (
   runId: OrchestrationV2Run["id"],
 ) => reportToNoticeIds(childThreadId, `${runId}:finished`).messageId;
 
-/** Words for a router or usage hold, naming why the thread waits and whether it waits on its own. */
-function describeKeepWarmHold(hold: ClaudeKeepWarmHold): string {
-  const account = hold.account === undefined ? "its account" : `account ${hold.account}`;
-  const until = hold.resetUnknown === true ? "an unknown time" : hold.resetAt;
-  const window = hold.window === "7d" ? "weekly" : "5-hour";
-  if (hold.paced === true)
-    return `The usage router is pacing it: ${account} is ahead of its ${window} usage pace until ${until}.`;
-  if (hold.reason === "short_cap")
-    return `${account} reached its short-session cap; the router holds it until ${until}.`;
-  if (hold.kind === "pin")
-    return `It is pinned to ${account}, which is out of quota in its ${window} window, and waits for it until ${until}.`;
-  return `The usage router holds its requests while ${account} is out of quota in its ${window} window, until ${until}.`;
-}
-
 function threadName(thread: Pick<OrchestrationV2AppThread, "id" | "title">) {
   const label = reportLabel(thread.title);
   return label === undefined ? `Thread ${thread.id}` : `Thread "${label}" (${thread.id})`;
@@ -120,10 +108,15 @@ const make = Effect.gen(function* () {
   const remote = yield* RemoteReportToDelivery;
   const sql = yield* SqlClient;
 
-  const reportingThread = Effect.fnUntraced(function* (threadId: ThreadId) {
+  const reportingThread = Effect.fnUntraced(function* (threadId: ThreadId, holdNotice = false) {
     const thread = yield* projections.findThread(threadId);
     const reportTo = thread?.reportTo;
-    if (thread == null || reportTo == null || reportTo.on === "never" || thread.deletedAt !== null)
+    if (
+      thread == null ||
+      reportTo == null ||
+      (!holdNotice && reportTo.on === "never") ||
+      thread.deletedAt !== null
+    )
       return undefined;
     return { thread, reportTo };
   });
@@ -189,7 +182,10 @@ const make = Effect.gen(function* () {
       yield* failed("The owner thread is unavailable.");
       return;
     }
-    if (owner.archivedAt !== null || !canDeliverReportTo(input.thread, owner)) {
+    if (
+      owner.archivedAt !== null ||
+      !canDeliverReportTo(input.thread, owner, active !== undefined && "holdId" in active)
+    ) {
       yield* failed(
         owner.archivedAt !== null
           ? "The owner thread is archived."
@@ -422,17 +418,18 @@ const make = Effect.gen(function* () {
     hold: ClaudeKeepWarmHold,
   ) {
     if (hold.released === true) return;
-    const context = yield* reportingThread(threadId);
+    const context = yield* reportingThread(threadId, true);
     if (context === undefined) return;
     const { thread, reportTo } = context;
+    const status = isWarmClaudeHold(hold) ? "stalled" : "held";
     yield* send({
       thread,
       owner: reportTo,
       key: `hold:${itemId}`,
       active: { holdId: TurnItemId.make(itemId) },
-      text: `[T3 Code: ${threadName(thread)}, which reports to you, is held.]\n\n${describeKeepWarmHold(hold)} It continues on its own when the hold ends; you need not act unless the work cannot wait (then move it to another account with t3_thread_configure).`,
+      text: `[T3 Code: ${threadName(thread)}, which reports to you, is ${status}.]\n\n${describeKeepWarmHold(hold)} It continues on its own when the router releases it; you need not act unless the work cannot wait (then move it to another account with t3_thread_configure).`,
       outcome: "updated",
-      summary: `${threadName(thread)} is held`,
+      summary: `${threadName(thread)} is ${status}`,
     });
   });
 
@@ -486,7 +483,7 @@ const make = Effect.gen(function* () {
           if (item.status === "running")
             return yield* onHold(event.threadId, item.id, item.keepWarm);
           // A hold that ended before the owner read its notice no longer needs it.
-          const context = yield* reportingThread(event.threadId);
+          const context = yield* reportingThread(event.threadId, true);
           if (context !== undefined)
             yield* cancelQueued(context.reportTo, event.threadId, `hold:${item.id}`);
           return;

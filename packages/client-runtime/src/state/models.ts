@@ -209,7 +209,7 @@ export interface EnvironmentThreadShell {
   readonly runtime: ThreadRuntimeSummary | null;
   readonly blockedOnThreadWait?: boolean;
   readonly keepWarmStalled?: boolean;
-  /** The router hold behind `keepWarmStalled`, for saying which account a pin hold waits for. */
+  /** The router wait and its reason, including cold holds. */
   readonly keepWarmHold?: OrchestrationV2ThreadShell["keepWarmHold"];
   /** Direct subagents held by a keep-warm stall, or with a held subagent below them. */
   readonly stalledSubagentThreadIds?: ReadonlyArray<ThreadId>;

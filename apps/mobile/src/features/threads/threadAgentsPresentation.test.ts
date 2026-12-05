@@ -100,15 +100,18 @@ describe("resolveSubagentRowPresentation", () => {
     expect(row.statusLabel).toBe("Failed");
   });
 
-  it("shows a held subagent with the stalled tone", () => {
+  it.each([
+    ["held", "Held"],
+    ["stalled", "Stalled"],
+  ] as const)("shows a %s subagent", (status, label) => {
     const row = resolveSubagentRowPresentation(
       { ...base, status: "pending" },
       false,
       undefined,
-      true,
+      status,
     );
     expect(row.tone).toBe("stalled");
-    expect(row.statusLabel).toBe("Stalling");
+    expect(row.statusLabel).toBe(label);
     expect(row.live).toBe(true);
   });
 });

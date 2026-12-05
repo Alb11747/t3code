@@ -51,16 +51,16 @@ Enable **Settings → Labs → Boring sidebar (group by project)** on web/deskto
 
 ### Group threads under a coordinator
 
-Ask an agent to set a thread’s `reportTo` to the coordinator’s thread link. The reporting thread appears under its coordinator in the sidebar when both threads are in the current view. Use `reportOn: "never"` for grouping alone.
+Ask an agent to set a thread’s `reportTo` to the coordinator’s thread link. The reporting thread appears under its coordinator in the sidebar when both threads are in the current view. Use `reportOn: "never"` to group the thread and receive only quota-router wait notices.
 
 Choose how automatic reports reach the coordinator with `reportOn`.
 
-- **never** keeps the sidebar relationship without sending notices.
+- **never** keeps the sidebar relationship and sends only quota-router wait notices.
 - **fyi** is the default. Ordinary turn results wait in the coordinator’s agent inbox for its next turn. When results and FYIs from the same thread arrive together, the coordinator sees one report with the counts and the latest result preview. Delivered reports and FYI messages appear before the prompt that receives them. Adjacent reports and FYI messages share a collapsible group in the chat. Expand a combined report to read each prompt alongside its result or earlier preview, or open its source thread to see every turn. Expand an FYI to read the full message. Marking the reporting thread **Settled**, manually or automatically, or interrupting it wakes the coordinator.
 - **settle** wakes the coordinator with a turn report when the reporting thread has no more work ready to run.
 - **turn** wakes the coordinator after each turn.
 
-Failures, requests for input, and holds wake the coordinator in all three notifying modes. A direct message uses its chosen send mode.
+Failures and requests for input wake the coordinator in the three reporting modes. Quota-router holds and stalls wake the reporting owner in every mode, including **Never**, or the parent of a delegated thread without a reporting owner. A direct message uses its chosen send mode.
 
 ## Keep a thread's context current
 
@@ -153,11 +153,7 @@ the snooze. Enable **Snooze until limits reset** in thread behavior settings to
 snooze limit stops by default. Providers without a reset time offer manual
 retry and the normal snooze choices.
 
-If your Claude traffic goes through a CLIProxyAPI usage limit source whose quota
-router holds requests for nearly exhausted accounts, a held turn shows **Stalled
-to keep cache warm**: the proxy sends one request about every hour so the
-conversation's prompt cache survives until the 5-hour limit resets. **Run now**
-sends the held request now, for 30 minutes or until the reset (older quota
+When a CLIProxyAPI quota router makes a Claude turn wait, T3 Code shows **Stalled** while the prompt cache is warm and **Held** while it is cold. The banner names the reason, which can include a usage reserve, a short-session cap, pacing, or a chosen account. The router can forward a request about once an hour to keep a warm cache alive. A cold hold sends no keep-warm requests. **Run now** sends the waiting request now, for 30 minutes or until the reset (older quota
 routers offer **Run until reset**). **Compact** stops the turn, compacts, and
 continues, so the smaller conversation can move to an account with quota.
 For a long conversation, **Compact and switch** picks that account: it compacts

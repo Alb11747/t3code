@@ -22399,7 +22399,6 @@
     "."
   ],
   "f6bf19f64237f40f": "Ce compte",
-  "2f0cbd8b31133209": [["account"], " a atteint son plafond pour les sessions courtes"],
   "47983fef3ad08d2c": [
     "Le reste de son quota de 5 heures, qui se réinitialise ",
     ["resetAt"],
@@ -22407,7 +22406,6 @@
     ["releaseAt"],
     "."
   ],
-  "9fceae3cedf23d63": ["Rythme limité sur ", ["account"]],
   "8acd70400ebc68d8": [
     ["account"],
     " est en avance sur son rythme d’utilisation : ce fil attend qu’il revienne à son rythme ",
@@ -22416,7 +22414,6 @@
     ["releaseAt"],
     "."
   ],
-  "8fdb6b18b46a7c10": ["En attente de ", ["account"]],
   "a850e55cc5924f26": [
     "Le routeur ne peut pas utiliser ",
     ["account"],
@@ -22440,14 +22437,6 @@
   ],
   "274447b6f3e8d04c": ["Compte Claude ", ["account"]],
   "2d0124971bafc5bc": "En attente pour garder le cache actif",
-  "30ad1709f53cb5a6": [
-    ["account"],
-    " est en avance sur son rythme d’utilisation jusqu’à ",
-    ["resetAt"],
-    ". Prochaine requête ",
-    ["releaseAt"],
-    "."
-  ],
   "3e9c43b0e4d9c3c4": [
     ["account"],
     " a presque épuisé son quota hebdomadaire, qui se réinitialise ",
@@ -22506,7 +22495,6 @@
   "dd506e79a2c862d1": ["Retirer le message (", ["delivery"], ")"],
   "2957ea80f9265a9a": "Les messages sont remis dès que l’agent peut les recevoir sans risque.",
   "80168ef3db6c51b6": "Les messages en file d’attente attendent un tour ultérieur.",
-  "9d2a59bee7efc5d1": "En attente de ressources",
   "65bbedbce6dd23d4": "Limite de session",
   "1ab673a0ed313801": "Limite hebdomadaire",
   "700ad84e997f75a3": "Limite mensuelle",
@@ -22581,7 +22569,6 @@
     " jetons, une limite définie pour lui."
   ],
   "8d67ed342f39d189": "Ouvrir le sous-agent imbriqué dans ce chat",
-  "459e29aed31cb7bb": "En attente de ressources",
   "89cd6d5531cbcf56": "Ouvrir le fil qui rend compte",
   "6b0e5fd8a45fc1ae": "Ouvrir le fil auquel celui-ci rend compte",
   "3cb8b4242a9f1771": "Rend compte à",
@@ -22743,24 +22730,6 @@
       }
     ]
   ],
-  "d610f5d932b8ce80": [
-    "En attente tant que ",
-    ["account"],
-    " est à son plafond pour les sessions courtes."
-  ],
-  "1f91ce9d8497d3ec": [
-    "En attente tant que ",
-    ["account"],
-    " est en avance sur son rythme d’utilisation."
-  ],
-  "471951f31f3805d5": [
-    "En attente de ",
-    ["account"],
-    ", que le concentrateur ne peut pas utiliser pour l’instant."
-  ],
-  "e5cfc69a5fdb0212": ["En attente de ", ["account"], " jusqu’à la réinitialisation de son quota."],
-  "d06d4b6219e1816f": "En attente de ressources",
-  "767aca19c6381cd2": "En attente en raison de la réserve d’utilisation du routeur.",
   "6a09262c8594e58a": "En attente de la réinitialisation du quota pour garder le cache actif.",
   "a1598370349f89d4": "Jusqu’à la réinitialisation du quota",
   "7e28a532b74d0814": [
@@ -23046,5 +23015,23 @@
   ],
   "b29de1868d592224": "Mode d’arrêt",
   "0630ce81f65a1dc2": "Arrêter dès que les crédits diminuent",
-  "9ed8825302b57337": "Les comptes passant par un routeur suivent son mode. Une réinitialisation préparée utilise le mode de consommation des crédits."
+  "9ed8825302b57337": "Les comptes passant par un routeur suivent son mode. Une réinitialisation préparée utilise le mode de consommation des crédits.",
+  "4ad66a4fed0fef7a": "En attente active à cause de la réserve d’utilisation du routeur",
+  "212996df1338c3f7": ["En attente active au plafond des sessions courtes de ", ["account"]],
+  "b4c39e6d56956e36": ["En retenue au plafond des sessions courtes de ", ["account"]],
+  "08dc8f6b108fd814": [
+    "En attente active tant que ",
+    ["account"],
+    " dépasse son rythme d’utilisation"
+  ],
+  "8c88d0e924e8fe03": ["En retenue tant que ", ["account"], " dépasse son rythme d’utilisation"],
+  "b713624084a262eb": ["En attente active de ", ["account"]],
+  "68f63cf5fb640050": ["En retenue jusqu’à ce que ", ["account"], " soit disponible"],
+  "79c024fac0eaa615": "Retenu par le routeur",
+  "bf243711e6c60eef": "En attente active",
+  "f5d01a33811afdfe": "En retenue",
+  "b17810be5a5a8ad5": "En attente active",
+  "27395463b5a933d7": "En retenue",
+  "5a06944b3cd8eb05": "En attente active",
+  "069b195c7b74cd96": "En retenue"
 }

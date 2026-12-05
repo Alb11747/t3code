@@ -12812,7 +12812,6 @@
       }
     ]
   ],
-  "d06d4b6219e1816f": "Har fastnat",
   "d0a0c278a6b09e48": [["count"], " står stilla"],
   "7118b93d17eb6359": "När klart",
   "c996738d3783c0ef": "Komprimera innan cachen löper ut",
@@ -12833,7 +12832,6 @@
   ],
   "503c2a2d89e03232": "Fäller ihop de rapporterande trådarna.",
   "3a8fe060c6f5b5d1": "Fäller ut de rapporterande trådarna.",
-  "459e29aed31cb7bb": "Står stilla",
   "f730fb0960cde8e7": "Ta bort meddelande",
   "93e277261df1faed": "Det gick inte att pausa tills användningsgränsen återställs",
   "9df4af61936e4e29": "Tidpunkten för återställningen är okänd.",
@@ -12952,7 +12950,6 @@
     ["releaseAt"],
     "."
   ],
-  "2f0cbd8b31133209": [["account"], " har nått sin gräns för korta sessioner"],
   "47983fef3ad08d2c": [
     "Resten av femtimmarsgränsen, som återställs ",
     ["resetAt"],
@@ -12960,7 +12957,6 @@
     ["releaseAt"],
     "."
   ],
-  "9fceae3cedf23d63": ["Takten begränsas på ", ["account"]],
   "8acd70400ebc68d8": [
     ["account"],
     " ligger före sin användningstakt, så den här tråden väntar tills den är tillbaka i takt ",
@@ -12969,7 +12965,6 @@
     ["releaseAt"],
     "."
   ],
-  "8fdb6b18b46a7c10": ["Väntar på ", ["account"]],
   "a850e55cc5924f26": [
     "Routern kan inte använda ",
     ["account"],
@@ -12993,14 +12988,6 @@
   ],
   "274447b6f3e8d04c": ["Claude-konto ", ["account"]],
   "2d0124971bafc5bc": "Väntar för att hålla cachen varm",
-  "30ad1709f53cb5a6": [
-    ["account"],
-    " ligger före sin användningstakt till ",
-    ["resetAt"],
-    ". Nästa förfrågan ",
-    ["releaseAt"],
-    "."
-  ],
   "3e9c43b0e4d9c3c4": [
     ["account"],
     " har nästan nått sin veckogräns, som återställs ",
@@ -13129,5 +13116,21 @@
   "b644d4efe89fd660": ["Stoppläge: ", ["mode"]],
   "0630ce81f65a1dc2": "Stoppa när krediter börjar förbrukas",
   "9ed8825302b57337": "Konton som går via en router följer dess läge. En förberedd återställning använder läget för kreditförbrukning.",
-  "b29de1868d592224": "Stoppläge"
+  "b29de1868d592224": "Stoppläge",
+  "4ad66a4fed0fef7a": "Väntar med varm cache på grund av routerns användningsreserv",
+  "212996df1338c3f7": ["Väntar med varm cache vid gränsen för korta sessioner på ", ["account"]],
+  "b4c39e6d56956e36": ["Pausad vid gränsen för korta sessioner på ", ["account"]],
+  "08dc8f6b108fd814": [
+    "Väntar med varm cache medan ",
+    ["account"],
+    " ligger före användningstakten"
+  ],
+  "8c88d0e924e8fe03": ["Pausad medan ", ["account"], " ligger före användningstakten"],
+  "b713624084a262eb": ["Väntar med varm cache på ", ["account"]],
+  "68f63cf5fb640050": ["Pausad i väntan på ", ["account"]],
+  "79c024fac0eaa615": "Pausad av routern",
+  "27395463b5a933d7": "Pausad",
+  "b17810be5a5a8ad5": "Väntar med varm cache",
+  "f5d01a33811afdfe": "Pausad",
+  "bf243711e6c60eef": "Väntar med varm cache"
 }

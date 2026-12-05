@@ -13987,7 +13987,6 @@
       }
     ]
   ],
-  "d06d4b6219e1816f": "Wstrzymane",
   "d0a0c278a6b09e48": ["Wstrzymano: ", ["count"]],
   "7118b93d17eb6359": "Po zakończeniu",
   "c996738d3783c0ef": "Kompaktuj przed wygaśnięciem pamięci podręcznej",
@@ -14010,7 +14009,6 @@
   ],
   "503c2a2d89e03232": "Zwija wątki raportujące.",
   "3a8fe060c6f5b5d1": "Rozwija wątki raportujące.",
-  "459e29aed31cb7bb": "Wstrzymane",
   "f730fb0960cde8e7": "Usuń wiadomość",
   "93e277261df1faed": "Nie udało się uśpić wątku do resetu limitu",
   "9df4af61936e4e29": "Czas resetu limitu jest nieznany.",
@@ -14124,7 +14122,6 @@
     ["releaseAt"],
     "."
   ],
-  "2f0cbd8b31133209": ["Konto ", ["account"], " osiągnęło limit krótkich sesji"],
   "47983fef3ad08d2c": [
     "Pozostała część limitu 5-godzinnego, który odnowi się ",
     ["resetAt"],
@@ -14132,7 +14129,6 @@
     ["releaseAt"],
     "."
   ],
-  "9fceae3cedf23d63": ["Tempo ograniczone na koncie ", ["account"]],
   "8acd70400ebc68d8": [
     "Konto ",
     ["account"],
@@ -14142,7 +14138,6 @@
     ["releaseAt"],
     "."
   ],
-  "8fdb6b18b46a7c10": ["Oczekiwanie na konto ", ["account"]],
   "a850e55cc5924f26": [
     "Router nie może teraz użyć konta ",
     ["account"],
@@ -14166,15 +14161,6 @@
   ],
   "274447b6f3e8d04c": ["Konto Claude ", ["account"]],
   "2d0124971bafc5bc": "Wstrzymano, aby zachować pamięć podręczną",
-  "30ad1709f53cb5a6": [
-    "Konto ",
-    ["account"],
-    " wyprzedza swoje tempo użycia do ",
-    ["resetAt"],
-    ". Następne żądanie ",
-    ["releaseAt"],
-    "."
-  ],
   "3e9c43b0e4d9c3c4": [
     "Konto ",
     ["account"],
@@ -14312,5 +14298,17 @@
   "b644d4efe89fd660": ["Tryb zatrzymania: ", ["mode"]],
   "0630ce81f65a1dc2": "Zatrzymaj, gdy zacznie ubywać kredytów",
   "9ed8825302b57337": "Konta obsługiwane przez router działają w jego trybie. Przygotowany reset korzysta z trybu zużycia kredytów.",
-  "b29de1868d592224": "Tryb zatrzymania"
+  "b29de1868d592224": "Tryb zatrzymania",
+  "4ad66a4fed0fef7a": "Oczekiwanie z aktywną pamięcią podręczną z powodu rezerwy routera",
+  "212996df1338c3f7": ["Aktywne oczekiwanie z powodu limitu krótkich sesji konta ", ["account"]],
+  "b4c39e6d56956e36": ["Wstrzymano z powodu limitu krótkich sesji konta ", ["account"]],
+  "08dc8f6b108fd814": ["Aktywne oczekiwanie, gdy konto ", ["account"], " przekracza tempo zużycia"],
+  "8c88d0e924e8fe03": ["Wstrzymano, gdy konto ", ["account"], " przekracza tempo zużycia"],
+  "b713624084a262eb": ["Aktywne oczekiwanie na konto ", ["account"]],
+  "68f63cf5fb640050": ["Wstrzymano do czasu udostępnienia konta ", ["account"]],
+  "79c024fac0eaa615": "Wstrzymano przez router",
+  "27395463b5a933d7": "Wstrzymano",
+  "b17810be5a5a8ad5": "Oczekiwanie z aktywną pamięcią podręczną",
+  "f5d01a33811afdfe": "Wstrzymano",
+  "bf243711e6c60eef": "Oczekiwanie z aktywną pamięcią podręczną"
 }

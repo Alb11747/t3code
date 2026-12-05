@@ -264,7 +264,7 @@ const CreateThreadsTool = Tool.make("create_threads", {
 
 const ThreadListTool = Tool.make("t3_thread_list", {
   description:
-    "List threads newest first, in one project or with `allProjects`. Page with `cursor`. Pass `stalled: true` for threads with a keep-warm stall or an account hold. Stall, account hold and pacing fields appear only when applicable. `path` (absolute) instead returns what uses that folder, at, inside or above it: `pathMatches` (threads in any project), `projectPathMatches` and `pathBound`; `includeArchived` adds archived and deleted threads.",
+    "List threads newest first, in one project or with `allProjects`. Page with `cursor`. Pass `stalled: true` for threads waiting on the Claude quota router. `stalled` describes a warm prompt cache and `accountHold` a cold one. The reason is independent of cache state. `path` (absolute) instead returns what uses that folder, at, inside or above it: `pathMatches` (threads in any project), `projectPathMatches` and `pathBound`; `includeArchived` adds archived and deleted threads.",
   parameters: OrchestratorMcpThreadListInput,
   success: OrchestratorMcpThreadListResult,
   failure: OrchestratorMcpFailure,

@@ -22152,7 +22152,6 @@
     "."
   ],
   "f6bf19f64237f40f": "Det här kontot",
-  "2f0cbd8b31133209": [["account"], " har nått sin gräns för korta sessioner"],
   "47983fef3ad08d2c": [
     "Resten av femtimmarsgränsen, som återställs ",
     ["resetAt"],
@@ -22160,7 +22159,6 @@
     ["releaseAt"],
     "."
   ],
-  "9fceae3cedf23d63": ["Takten begränsas på ", ["account"]],
   "8acd70400ebc68d8": [
     ["account"],
     " ligger före sin användningstakt, så den här tråden väntar tills den är tillbaka i takt ",
@@ -22169,7 +22167,6 @@
     ["releaseAt"],
     "."
   ],
-  "8fdb6b18b46a7c10": ["Väntar på ", ["account"]],
   "a850e55cc5924f26": [
     "Routern kan inte använda ",
     ["account"],
@@ -22193,14 +22190,6 @@
   ],
   "274447b6f3e8d04c": ["Claude-konto ", ["account"]],
   "2d0124971bafc5bc": "Väntar för att hålla cachen varm",
-  "30ad1709f53cb5a6": [
-    ["account"],
-    " ligger före sin användningstakt till ",
-    ["resetAt"],
-    ". Nästa förfrågan ",
-    ["releaseAt"],
-    "."
-  ],
   "3e9c43b0e4d9c3c4": [
     ["account"],
     " har nästan nått sin veckogräns, som återställs ",
@@ -22259,7 +22248,6 @@
   "dd506e79a2c862d1": ["Ta bort meddelandet (", ["delivery"], ")"],
   "2957ea80f9265a9a": "Meddelanden levereras när agenten kan ta emot dem utan risk.",
   "80168ef3db6c51b6": "Köade meddelanden väntar på en senare tur.",
-  "9d2a59bee7efc5d1": "Står stilla",
   "65bbedbce6dd23d4": "Sessionsgräns",
   "1ab673a0ed313801": "Veckogräns",
   "700ad84e997f75a3": "Månadsgräns",
@@ -22329,7 +22317,6 @@
     " tokens, en gräns som satts för den."
   ],
   "8d67ed342f39d189": "Öppna den nästlade subagenten i den här chatten",
-  "459e29aed31cb7bb": "Står stilla",
   "89cd6d5531cbcf56": "Öppna den rapporterande tråden",
   "6b0e5fd8a45fc1ae": "Öppna tråden som den här rapporterar till",
   "3cb8b4242a9f1771": "Rapporterar till",
@@ -22491,12 +22478,6 @@
       }
     ]
   ],
-  "d610f5d932b8ce80": ["Pausad medan ", ["account"], " är vid sin gräns för korta sessioner."],
-  "1f91ce9d8497d3ec": ["Hålls tillbaka medan ", ["account"], " ligger före sin användningstakt."],
-  "471951f31f3805d5": ["Väntar på ", ["account"], ", som hubben inte kan använda just nu."],
-  "e5cfc69a5fdb0212": ["Väntar på ", ["account"], " tills användningsgränsen återställs."],
-  "d06d4b6219e1816f": "Står stilla",
-  "767aca19c6381cd2": "Pausad på grund av routerns användningsreserv.",
   "6a09262c8594e58a": "Väntar tills användningen återställs för att hålla cachen varm.",
   "a1598370349f89d4": "Tills användningsgränsen återställs",
   "7e28a532b74d0814": [
@@ -22771,5 +22752,23 @@
   "a8c0188a2427b22f": ["Återställning förberedd till ", ["date"], ", ", ["count"], " inlösen"],
   "b29de1868d592224": "Stoppläge",
   "0630ce81f65a1dc2": "Stoppa när krediter börjar förbrukas",
-  "9ed8825302b57337": "Konton som går via en router följer dess läge. En förberedd återställning använder läget för kreditförbrukning."
+  "9ed8825302b57337": "Konton som går via en router följer dess läge. En förberedd återställning använder läget för kreditförbrukning.",
+  "4ad66a4fed0fef7a": "Väntar med varm cache på grund av routerns användningsreserv",
+  "212996df1338c3f7": ["Väntar med varm cache vid gränsen för korta sessioner på ", ["account"]],
+  "b4c39e6d56956e36": ["Pausad vid gränsen för korta sessioner på ", ["account"]],
+  "08dc8f6b108fd814": [
+    "Väntar med varm cache medan ",
+    ["account"],
+    " ligger före användningstakten"
+  ],
+  "8c88d0e924e8fe03": ["Pausad medan ", ["account"], " ligger före användningstakten"],
+  "b713624084a262eb": ["Väntar med varm cache på ", ["account"]],
+  "68f63cf5fb640050": ["Pausad i väntan på ", ["account"]],
+  "79c024fac0eaa615": "Pausad av routern",
+  "bf243711e6c60eef": "Väntar med varm cache",
+  "f5d01a33811afdfe": "Pausad",
+  "b17810be5a5a8ad5": "Väntar med varm cache",
+  "27395463b5a933d7": "Pausad",
+  "5a06944b3cd8eb05": "Väntar med varm cache",
+  "069b195c7b74cd96": "Pausad"
 }

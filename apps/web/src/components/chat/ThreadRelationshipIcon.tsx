@@ -28,7 +28,9 @@ export function threadRelationshipStatusLabel(
     case "blocked":
       return resolve(msg({ context: "agent status" })`Waiting`);
     case "stalled":
-      return resolve(msg({ context: "agent status" })`Stalling`);
+      return resolve(msg({ context: "agent status" })`Stalled`);
+    case "held":
+      return resolve(msg({ context: "agent status" })`Held`);
     case "completed":
       return resolve(msg({ context: "agent status" })`Done`);
     case "failed":
@@ -105,7 +107,7 @@ export function ThreadRelationshipIcon({
               ? "bg-destructive"
               : status === "completed"
                 ? "bg-success"
-                : status === "stalled"
+                : status === "stalled" || status === "held"
                   ? "bg-warning"
                   : "bg-muted-foreground/45",
         )}

@@ -44,6 +44,30 @@ const pinInput = {
 };
 
 describe("quota-router account controls", () => {
+  it.effect("reads cache warmth independently of kind and ignores unsupported values", () =>
+    Effect.gen(function* () {
+      const since = "2026-11-19T21:00:00.000Z";
+      const releaseAt = "2026-11-19T22:00:00.000Z";
+      const held = { session, release_at: releaseAt, reset_at: releaseAt, since, window: "5h" };
+      const test = routerHub(() => ({
+        plugin: { version: "0.68.0" },
+        held: [
+          { ...held, kind: "pin", cache: "warm", reason: "short_cap", root_request: true },
+          { ...held, kind: "keep_warm", cache: "cold", reason: "protected_reserve" },
+          { ...held, kind: "keep_warm", cache: "unknown" },
+        ],
+      }));
+      const result = yield* (yield* test.api).keepWarmHolds(hub);
+      expect(
+        result.holds.map((hold) => [hold.kind, hold.cache, hold.reason, hold.protectedReserve]),
+      ).toEqual([
+        ["pin", "warm", "short_cap", undefined],
+        [undefined, "cold", undefined, true],
+        [undefined, undefined, undefined, undefined],
+      ]);
+    }),
+  );
+
   it.effect.each([
     { name: "moves an owned conversation when the router confirms the move pin", renew: false },
     { name: "leaves an explicit override returned by a renewal intact", renew: true },

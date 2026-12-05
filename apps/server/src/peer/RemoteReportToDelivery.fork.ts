@@ -27,7 +27,10 @@ import {
 } from "../orchestration-v2/EffectWorker.ts";
 import { EventSinkV2 } from "../orchestration-v2/EventSink.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
-import { recordReportToDeliveryFailure } from "../orchestration-v2/ReportToDeliveryFailure.fork.ts";
+import {
+  isReportToHoldNotice,
+  recordReportToDeliveryFailure,
+} from "../orchestration-v2/ReportToDeliveryFailure.fork.ts";
 import { forkParked } from "../serverActivation.ts";
 import { PeerLinks } from "./PeerLinks.ts";
 import { PeerMcpClient, transportFailure, unconfirmedReplyDetail } from "./PeerMcpClient.ts";
@@ -72,7 +75,11 @@ export const layer = Layer.effect(
             reporter.deletedAt !== null ||
             reporter.archivedAt !== null ||
             reportTo == null ||
-            reportTo.on === "never" ||
+            (reportTo.on === "never" &&
+              !isReportToHoldNotice(
+                job.threadId,
+                "send" in notice ? notice.send.messageId : notice.cancel,
+              )) ||
             reportTo.threadId !== request.ownerId ||
             reportTo.environmentId !== request.environmentId ||
             reportTo.boundAt !== request.boundAt

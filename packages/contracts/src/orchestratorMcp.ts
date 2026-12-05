@@ -224,7 +224,7 @@ export const OrchestratorMcpReportOnChoice = Schema.Literals([
 export type OrchestratorMcpReportOnChoice = typeof OrchestratorMcpReportOnChoice.Type;
 export const OrchestratorMcpReportOn = Schema.optional(
   OrchestratorMcpReportOnChoice.annotate({
-    description: `"never": lineage and sidebar nesting, with no notices. "${DEFAULT_THREAD_REPORT_ON}" (default): ordinary turn results go to the owner’s inbox as FYIs. Marking the reporter settled or interrupting it wakes the owner. "settle": wake with a turn report when no more work is ready to run. "turn": wake after every turn. Every notifying mode wakes for failures, requests and holds.`,
+    description: `"never": lineage and sidebar nesting, with only quota-router hold and stall notices. "${DEFAULT_THREAD_REPORT_ON}" (default): ordinary turn results go to the owner’s inbox as FYIs. Marking the reporter settled or interrupting it wakes the owner. "settle": wake with a turn report when no more work is ready to run. "turn": wake after every turn. The three reporting modes also wake for failures and requests. Every mode wakes for a quota-router hold or stall.`,
   }),
 );
 export const OrchestratorMcpFoldChildren = Schema.optional(
@@ -1003,6 +1003,17 @@ export type OrchestratorMcpThreadWaitInput = typeof OrchestratorMcpThreadWaitInp
 
 export const OrchestratorMcpThreadWaitResult = Schema.Struct({
   queueHeld: Schema.optional(Schema.Boolean),
+  /** Quota waits observed by a linked thread's delegating parent. */
+  delegatedUsageWaits: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        id: TurnItemId,
+        status: Schema.Literals(["held", "stalled"]),
+        active: Schema.Boolean,
+        reason: Schema.String,
+      }),
+    ),
+  ),
   threadId: ThreadId,
   runId: Schema.NullOr(RunId),
   status: OrchestratorMcpThreadStatus,

@@ -12,6 +12,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   DEFAULT_CLAUDE_HOLD_OVERRIDE_MINUTES,
+  isWarmClaudeHold,
   type ClaudeKeepWarmAction,
   type ClaudeKeepWarmActionInput,
   type ClaudeKeepWarmHold,
@@ -80,7 +81,7 @@ export function keepWarmStallBannerItem(
     (iso) => formatUpcomingTimestamp(iso, timestampFormat),
     resolve,
   );
-  const warm = hold.kind !== "pin" && !hold.protectedReserve && hold.reason === undefined;
+  const warm = isWarmClaudeHold(hold);
   return {
     id: `keep-warm-stall:${props.threadId}`,
     variant: hold.released ? "info" : "warning",

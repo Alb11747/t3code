@@ -486,6 +486,7 @@ it.effect("shows a worker pace hold as paced until the account is back on pace",
     yield* TestClock.adjust("30 seconds");
     const wait = {
       kind: "pin",
+      cache: "cold",
       paced: true,
       account: WARM,
       releaseAt: "2026-11-03T13:05:00.000Z",
@@ -498,6 +499,7 @@ it.effect("shows a worker pace hold as paced until the account is back on pace",
     assert.include(waiting, "ahead of its usage pace");
     assert.notInclude(waiting, "set to wait");
     const stall = {
+      cache: "warm",
       paced: true,
       account: WARM,
       releaseAt: "2026-11-03T13:59:00.000Z",

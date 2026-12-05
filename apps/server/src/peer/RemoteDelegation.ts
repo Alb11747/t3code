@@ -1,6 +1,7 @@
 import {
   CommandId,
   type EnvironmentId,
+  MessageId,
   NodeId,
   OrchestratorMcpCapabilitiesInput,
   OrchestratorMcpCapabilitiesResult,
@@ -34,6 +35,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Tool from "effect/ai/Tool";
 import { withExecutedModelNote } from "@t3tools/provider-core/server/subagentProjection";
+import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { isModelFamilyAlias } from "@t3tools/shared/latestModel";
 
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
@@ -1038,6 +1040,27 @@ const make = Effect.gen(function* () {
       .pipe(Effect.raceFirst(endedHere));
     // Re-read the task before waiting on a new run or propagating a local stop.
     if ("endedHere" in waited) return false;
+    if (thread.archivedAt === null && thread.deletedAt === null) {
+      for (const wait of waited.delegatedUsageWaits ?? []) {
+        const key = `delegated-task-held:remote:${taskId}:${wait.id}`;
+        yield* threads.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`server:${key}`),
+          messageId: MessageId.make(`message:${key}`),
+          threadId: parentThreadId,
+          text: `Delegated task ${taskId} ${wait.active ? "is" : "was"} ${wait.status}. ${wait.reason} ${formatThreadLink(remote, remote.title)}`,
+          notification: {
+            source: { kind: "delegated_task", taskIds: [taskId] },
+            outcome: "updated",
+            summary: `Delegated task ${wait.active ? "is" : "was"} ${wait.status}`,
+          },
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+        });
+      }
+    }
     if (waited.timedOut) {
       const status = openTaskStatus(waited.status, waited.queueHeld);
       if (status !== undefined && status !== task.status) {

@@ -200,6 +200,7 @@ import {
 } from "./NotificationMailbox.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import {
+  isReportToHoldNotice,
   recordReportToDeliveryFailure,
   reportToDeliveryFailureEvent,
   reportToMessageDeliveryFailure,
@@ -3033,6 +3034,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .subagents[0];
     // An unknown task gives no evidence the question is obsolete.
     if (task === undefined) return false;
+    if (messageId.startsWith("message:delegated-task-held:remote:")) {
+      return task.remoteChild === undefined || task.completionDelivery?.state === "disposed";
+    }
     const childThreadId = task.childThreadId;
     if (
       childThreadId === null ||
@@ -3134,8 +3138,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (source?.kind !== "reporting_thread" || message === undefined) return true;
     if (source.environmentId !== undefined) return isLiveReportToRecipient(recipient);
     const sender = yield* findThread(source.childThreadId);
-    if (sender?.reportTo?.on === "never") return false;
-    if (sender !== null && canDeliverReportTo(sender, recipient)) return true;
+    const holdNotice = isReportToHoldNotice(source.childThreadId, message.id);
+    if (sender?.reportTo?.on === "never" && !holdNotice) return false;
+    if (sender !== null && canDeliverReportTo(sender, recipient, holdNotice)) return true;
     yield* recordReportToDeliveryFailure(projectionStore, eventSink, {
       reporterId: source.childThreadId,
       ownerId: recipient.id,
@@ -6962,7 +6967,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             reportTo == null
               ? "This thread no longer has a reporting thread."
               : reportTo.on === "never"
-                ? `This thread is grouped under ${link} for lineage. It sends no notices.`
+                ? `This thread is grouped under ${link} for lineage. It reports when the quota router holds or stalls this thread.`
                 : reportTo.on === "turn"
                   ? `This thread reports to ${link} after each turn.`
                   : reportTo.on === "settle"
@@ -21057,7 +21062,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const task = parent.subagents.find(
           (candidate) =>
             candidate.origin === "app_owned" &&
-            candidate.childThreadId === source.childThreadId &&
+            (command.messageId.startsWith("message:delegated-task-held:remote:")
+              ? candidate.remoteChild !== undefined
+              : candidate.childThreadId === source.childThreadId) &&
             source.taskIds.includes(candidate.id),
         );
         // Serialize with Stop, task_cancel and archive: the reactor's earlier

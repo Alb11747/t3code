@@ -8,6 +8,7 @@ import {
   threadAccountChoiceFor,
   threadAccountChoiceStalls,
   type ClaudeKeepWarmActionInput,
+  isWarmClaudeHold,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -152,6 +153,11 @@ export const make = Effect.gen(function* () {
         yield* session.pause(turn, turn.hold).pipe(Effect.mapError(failWith));
         return;
       case "compact": {
+        if (!isWarmClaudeHold(turn.hold)) {
+          return yield* failWith({
+            message: "The prompt cache is cold. Switch accounts or pause instead.",
+          });
+        }
         // No release: the proxy sends the compaction itself unheld to the warm account, which
         // reads the cache, and ends the stopped turn's hold. The held request never reached
         // Anthropic, so stopping loses no work. The small compacted context can move accounts.

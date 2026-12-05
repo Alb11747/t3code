@@ -12997,7 +12997,6 @@
       }
     ]
   ],
-  "d06d4b6219e1816f": "En cours de blocage",
   "d0a0c278a6b09e48": [["count"], " en attente de ressources"],
   "7118b93d17eb6359": "À la fin",
   "c996738d3783c0ef": "Compacter avant l’expiration du cache",
@@ -13018,7 +13017,6 @@
   ],
   "503c2a2d89e03232": "Réduit les fils qui rendent compte.",
   "3a8fe060c6f5b5d1": "Développe les fils qui rendent compte.",
-  "459e29aed31cb7bb": "En attente de ressources",
   "f730fb0960cde8e7": "Retirer le message",
   "93e277261df1faed": "Impossible de mettre en veille jusqu’à la réinitialisation du quota",
   "9df4af61936e4e29": "L’heure de réinitialisation est inconnue.",
@@ -13137,7 +13135,6 @@
     ["releaseAt"],
     "."
   ],
-  "2f0cbd8b31133209": [["account"], " a atteint son plafond pour les sessions courtes"],
   "47983fef3ad08d2c": [
     "Le reste de son quota de 5 heures, qui se réinitialise ",
     ["resetAt"],
@@ -13145,7 +13142,6 @@
     ["releaseAt"],
     "."
   ],
-  "9fceae3cedf23d63": ["Rythme limité sur ", ["account"]],
   "8acd70400ebc68d8": [
     ["account"],
     " est en avance sur son rythme d’utilisation : ce fil attend qu’il revienne à son rythme ",
@@ -13154,7 +13150,6 @@
     ["releaseAt"],
     "."
   ],
-  "8fdb6b18b46a7c10": ["En attente de ", ["account"]],
   "a850e55cc5924f26": [
     "Le routeur ne peut pas utiliser ",
     ["account"],
@@ -13178,14 +13173,6 @@
   ],
   "274447b6f3e8d04c": ["Compte Claude ", ["account"]],
   "2d0124971bafc5bc": "En attente pour garder le cache actif",
-  "30ad1709f53cb5a6": [
-    ["account"],
-    " est en avance sur son rythme d’utilisation jusqu’à ",
-    ["resetAt"],
-    ". Prochaine requête ",
-    ["releaseAt"],
-    "."
-  ],
   "3e9c43b0e4d9c3c4": [
     ["account"],
     " a presque épuisé son quota hebdomadaire, qui se réinitialise ",
@@ -13325,5 +13312,21 @@
   "b644d4efe89fd660": ["Mode d’arrêt : ", ["mode"]],
   "0630ce81f65a1dc2": "Arrêter dès que les crédits diminuent",
   "9ed8825302b57337": "Les comptes passant par un routeur suivent son mode. Une réinitialisation préparée utilise le mode de consommation des crédits.",
-  "b29de1868d592224": "Mode d’arrêt"
+  "b29de1868d592224": "Mode d’arrêt",
+  "4ad66a4fed0fef7a": "En attente active à cause de la réserve d’utilisation du routeur",
+  "212996df1338c3f7": ["En attente active au plafond des sessions courtes de ", ["account"]],
+  "b4c39e6d56956e36": ["En retenue au plafond des sessions courtes de ", ["account"]],
+  "08dc8f6b108fd814": [
+    "En attente active tant que ",
+    ["account"],
+    " dépasse son rythme d’utilisation"
+  ],
+  "8c88d0e924e8fe03": ["En retenue tant que ", ["account"], " dépasse son rythme d’utilisation"],
+  "b713624084a262eb": ["En attente active de ", ["account"]],
+  "68f63cf5fb640050": ["En retenue jusqu’à ce que ", ["account"], " soit disponible"],
+  "79c024fac0eaa615": "Retenu par le routeur",
+  "27395463b5a933d7": "En retenue",
+  "b17810be5a5a8ad5": "En attente active",
+  "f5d01a33811afdfe": "En retenue",
+  "bf243711e6c60eef": "En attente active"
 }

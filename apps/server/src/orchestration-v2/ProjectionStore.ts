@@ -1,5 +1,6 @@
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
+  isWarmClaudeHold,
   applyOrchestrationV2ThreadVisit,
   OrchestrationV2AgentInbox,
   pendingGuestMessageCount,
@@ -2621,7 +2622,8 @@ function shellFromState(input: {
     latestRunBackgroundWake: input.state.latestRunBackgroundWake,
     activeRunId: input.state.activeRunId,
     blockedOnThreadWait: input.state.blockedOnThreadWait,
-    keepWarmStalled: input.state.keepWarmHold !== null,
+    keepWarmStalled:
+      input.state.keepWarmHold !== null && isWarmClaudeHold(input.state.keepWarmHold),
     keepWarmHold: input.state.keepWarmHold,
     activityRunStatus: input.state.activityRunStatus,
     activityRunStartedAt: input.state.activityRunStartedAt,

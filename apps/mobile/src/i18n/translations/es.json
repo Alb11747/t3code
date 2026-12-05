@@ -12947,7 +12947,6 @@
       }
     ]
   ],
-  "d06d4b6219e1816f": "Atascándose",
   "d0a0c278a6b09e48": [["count"], " en pausa"],
   "7118b93d17eb6359": "Al finalizar",
   "c996738d3783c0ef": "Compactar antes de que caduque la caché",
@@ -12968,7 +12967,6 @@
   ],
   "503c2a2d89e03232": "Contrae los hilos que informan.",
   "3a8fe060c6f5b5d1": "Expande los hilos que informan.",
-  "459e29aed31cb7bb": "En pausa",
   "f730fb0960cde8e7": "Quitar mensaje",
   "93e277261df1faed": "No se pudo posponer hasta el restablecimiento del límite",
   "9df4af61936e4e29": "No se sabe cuándo se restablecerá.",
@@ -13080,7 +13078,6 @@
     ["releaseAt"],
     "."
   ],
-  "2f0cbd8b31133209": [["account"], " alcanzó su límite para sesiones cortas"],
   "47983fef3ad08d2c": [
     "El resto de su límite de 5 horas, que se restablece ",
     ["resetAt"],
@@ -13088,7 +13085,6 @@
     ["releaseAt"],
     "."
   ],
-  "9fceae3cedf23d63": ["Ritmo limitado en ", ["account"]],
   "8acd70400ebc68d8": [
     ["account"],
     " va por delante de su ritmo de uso, así que este hilo espera hasta que vuelva a su ritmo ",
@@ -13097,7 +13093,6 @@
     ["releaseAt"],
     "."
   ],
-  "8fdb6b18b46a7c10": ["Esperando a ", ["account"]],
   "a850e55cc5924f26": [
     "El enrutador no puede usar ",
     ["account"],
@@ -13121,14 +13116,6 @@
   ],
   "274447b6f3e8d04c": ["Cuenta de Claude ", ["account"]],
   "2d0124971bafc5bc": "En pausa para mantener activa la caché",
-  "30ad1709f53cb5a6": [
-    ["account"],
-    " va por delante de su ritmo de uso hasta ",
-    ["resetAt"],
-    ". Próxima solicitud ",
-    ["releaseAt"],
-    "."
-  ],
   "3e9c43b0e4d9c3c4": [
     "A ",
     ["account"],
@@ -13259,5 +13246,17 @@
   "b644d4efe89fd660": ["Modo de detención: ", ["mode"]],
   "0630ce81f65a1dc2": "Detener cuando empiecen a gastarse los créditos",
   "9ed8825302b57337": "Las cuentas que pasan por un enrutador siguen su modo. Un restablecimiento preparado usa el modo de consumo de créditos.",
-  "b29de1868d592224": "Modo de detención"
+  "b29de1868d592224": "Modo de detención",
+  "4ad66a4fed0fef7a": "En espera activa por la reserva de uso del enrutador",
+  "212996df1338c3f7": ["En espera activa por el límite de sesiones cortas de ", ["account"]],
+  "b4c39e6d56956e36": ["Retenido por el límite de sesiones cortas de ", ["account"]],
+  "08dc8f6b108fd814": ["En espera activa mientras ", ["account"], " supera su ritmo de uso"],
+  "8c88d0e924e8fe03": ["Retenido mientras ", ["account"], " supera su ritmo de uso"],
+  "b713624084a262eb": ["En espera activa hasta que ", ["account"], " esté disponible"],
+  "68f63cf5fb640050": ["Retenido hasta que ", ["account"], " esté disponible"],
+  "79c024fac0eaa615": "Retenido por el enrutador",
+  "27395463b5a933d7": "Retenido",
+  "b17810be5a5a8ad5": "En espera activa",
+  "f5d01a33811afdfe": "Retenido",
+  "bf243711e6c60eef": "En espera activa"
 }

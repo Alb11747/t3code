@@ -12984,7 +12984,6 @@
       }
     ]
   ],
-  "d06d4b6219e1816f": "Stockt",
   "d0a0c278a6b09e48": [["count"], " stocken"],
   "7118b93d17eb6359": "Bei Abschluss",
   "c996738d3783c0ef": "Vor Ablauf des Caches komprimieren",
@@ -13005,7 +13004,6 @@
   ],
   "503c2a2d89e03232": "Klappt die berichtenden Threads ein.",
   "3a8fe060c6f5b5d1": "Klappt die berichtenden Threads aus.",
-  "459e29aed31cb7bb": "Stockt",
   "f730fb0960cde8e7": "Nachricht entfernen",
   "93e277261df1faed": "Zurückstellen bis zum Kontingent-Reset fehlgeschlagen",
   "9df4af61936e4e29": "Die Reset-Zeit ist unbekannt.",
@@ -13117,7 +13115,6 @@
     ["releaseAt"],
     "."
   ],
-  "2f0cbd8b31133209": [["account"], " hat sein Limit für kurze Sitzungen erreicht"],
   "47983fef3ad08d2c": [
     "Der Rest des 5-Stunden-Limits, das ",
     ["resetAt"],
@@ -13125,7 +13122,6 @@
     ["releaseAt"],
     "."
   ],
-  "9fceae3cedf23d63": ["Gedrosselt auf ", ["account"]],
   "8acd70400ebc68d8": [
     ["account"],
     " liegt über seinem Nutzungstempo, daher wartet dieser Thread, bis es ",
@@ -13134,7 +13130,6 @@
     ["releaseAt"],
     "."
   ],
-  "8fdb6b18b46a7c10": ["Wartet auf ", ["account"]],
   "a850e55cc5924f26": [
     "Der Router kann ",
     ["account"],
@@ -13158,14 +13153,6 @@
   ],
   "274447b6f3e8d04c": ["Claude-Konto ", ["account"]],
   "2d0124971bafc5bc": "Wartet, damit der Cache warm bleibt",
-  "30ad1709f53cb5a6": [
-    ["account"],
-    " liegt bis ",
-    ["resetAt"],
-    " über seinem Nutzungstempo. Nächste Anfrage ",
-    ["releaseAt"],
-    "."
-  ],
   "3e9c43b0e4d9c3c4": [
     "Das Wochenlimit von ",
     ["account"],
@@ -13296,5 +13283,17 @@
   "b644d4efe89fd660": ["Stoppmodus: ", ["mode"]],
   "0630ce81f65a1dc2": "Stoppen, sobald Guthaben verbraucht wird",
   "9ed8825302b57337": "Konten, die über einen Router laufen, verwenden dessen Modus. Ein vorbereiteter Reset verwendet den Modus für Guthabenverbrauch.",
-  "b29de1868d592224": "Stoppmodus"
+  "b29de1868d592224": "Stoppmodus",
+  "4ad66a4fed0fef7a": "Wegen der Nutzungsreserve des Routers angehalten",
+  "212996df1338c3f7": ["Am Kurzsitzungslimit von ", ["account"], " angehalten"],
+  "b4c39e6d56956e36": ["Am Kurzsitzungslimit von ", ["account"], " zurückgestellt"],
+  "08dc8f6b108fd814": ["Angehalten, solange ", ["account"], " das Nutzungstempo überschreitet"],
+  "8c88d0e924e8fe03": ["Zurückgestellt, solange ", ["account"], " das Nutzungstempo überschreitet"],
+  "b713624084a262eb": ["Angehalten beim Warten auf ", ["account"]],
+  "68f63cf5fb640050": ["Zurückgestellt beim Warten auf ", ["account"]],
+  "79c024fac0eaa615": "Vom Router zurückgestellt",
+  "27395463b5a933d7": "Zurückgestellt",
+  "b17810be5a5a8ad5": "Angehalten",
+  "f5d01a33811afdfe": "Zurückgestellt",
+  "bf243711e6c60eef": "Angehalten"
 }

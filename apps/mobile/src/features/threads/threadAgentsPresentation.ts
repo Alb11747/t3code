@@ -121,17 +121,19 @@ export function resolveSubagentRowPresentation(
   >,
   canOpenRemote = false,
   resolve: MessageResolver = m,
-  /** The child thread is held: a keep-warm stall or a paced wait. */
-  held = false,
+  waitStatus?: "held" | "stalled",
 ): SubagentRowPresentation {
-  const live = isActiveSubagentStatus(subagent.status) || held;
+  const live = isActiveSubagentStatus(subagent.status) || waitStatus !== undefined;
   return {
     title: rowTitle(subagent, resolve),
     detail: subagentDetailPreview(subagent),
-    statusLabel: held
-      ? resolve(msg({ context: "agent status" })`Stalling`)
-      : rowStatusLabel(subagent.status, resolve),
-    tone: held ? "stalled" : rowTone(subagent.status),
+    statusLabel:
+      waitStatus === "held"
+        ? resolve(msg({ context: "agent status" })`Held`)
+        : waitStatus === "stalled"
+          ? resolve(msg({ context: "agent status" })`Stalled`)
+          : rowStatusLabel(subagent.status, resolve),
+    tone: waitStatus !== undefined ? "stalled" : rowTone(subagent.status),
     live,
     canOpenThread:
       subagent.childThreadId !== null || (subagent.remoteChild !== undefined && canOpenRemote),

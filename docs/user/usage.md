@@ -69,8 +69,7 @@ that would move the conversation to another account asks the same way, and the t
 sheet shows where its next request and a compaction would go. Showing where a compaction goes
 needs a quota router newer than 0.24.0.
 
-While a Claude thread with **Wait when it runs out** is waiting for its account, it shows
-**Stalling** and a banner (on mobile, a card) naming the account and when it has quota again.
+While a Claude thread with **Wait when it runs out** is waiting for its account, it shows **Stalled** while its prompt cache is warm and **Held** once the cache is cold. The banner (on mobile, a card) names the account and when the router will check again or the usage window resets.
 **Switch account…** opens the picker; picking another account or **Automatic** sends the waiting
 request there at once. When another account has quota, **Allow fallback until reset** keeps the
 account but turns the wait off for now, so the request goes elsewhere. The wait comes back on its

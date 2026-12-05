@@ -11,6 +11,8 @@ import type { ThreadAccountState } from "./threadAccount.fork.ts";
  */
 export const ClaudeKeepWarmHold = Schema.Struct({
   kind: Schema.optionalKey(Schema.Literal("pin")),
+  /** The router’s current cache evidence on the held account. Absent on older routers. */
+  cache: Schema.optionalKey(Schema.Literals(["warm", "cold"])),
   /**
    * The account reached its short-session cap, which can hold pinned and unpinned threads.
    */
@@ -53,6 +55,10 @@ export const ClaudeKeepWarmHold = Schema.Struct({
   overrideUntil: Schema.optionalKey(IsoDateTime),
 });
 export type ClaudeKeepWarmHold = typeof ClaudeKeepWarmHold.Type;
+
+export function isWarmClaudeHold(hold: ClaudeKeepWarmHold): boolean {
+  return hold.cache === undefined ? hold.kind !== "pin" : hold.cache === "warm";
+}
 
 /** A manual switch can pick an account even when its usage reading is unavailable. */
 export function hasHoldAccountChoice(
@@ -97,12 +103,13 @@ export function hasHoldAccountAlternative(
   );
 }
 
-/**
- * What MCP thread summaries report while a running thread's requests are held: the turn is
- * waiting on the provider's usage limit, not hung. About one model step still runs per hour.
- */
+/** The quota router is waiting with a warm prompt cache. The reason may be a routing policy. */
 export const OrchestratorMcpThreadStall = Schema.Struct({
   kind: Schema.Literal("keep_warm"),
+  /** The request is blocked by the router’s pin mechanism. */
+  pinHold: Schema.optional(Schema.Literal(true)),
+  waitingForAccount: Schema.optional(Schema.Literal(true)),
+  resetUnknown: Schema.optional(Schema.Literal(true)),
   reason: Schema.optional(Schema.Literal("short_cap")),
   protectedReserve: Schema.optional(Schema.Literal(true)),
   usageHoldOverride: Schema.optional(Schema.Literal(true)),
@@ -117,11 +124,10 @@ export const OrchestratorMcpThreadStall = Schema.Struct({
   releaseAt: IsoDateTime,
 });
 
-/**
- * What MCP thread summaries report while a router blocks the current request, whether because
- * of a waiting pin or a router policy. Older environments decode this separately from `stalled`.
- */
+/** The quota router is waiting with a cold prompt cache. */
 export const OrchestratorMcpThreadAccountHold = Schema.Struct({
+  /** The router exposes its legacy release control for this request. */
+  legacyRelease: Schema.optional(Schema.Literal(true)),
   reason: Schema.optional(Schema.Literal("short_cap")),
   protectedReserve: Schema.optional(Schema.Literal(true)),
   waitingForAccount: Schema.optional(Schema.Literal(true)),

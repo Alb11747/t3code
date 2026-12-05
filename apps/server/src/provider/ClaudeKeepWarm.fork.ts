@@ -1,4 +1,5 @@
 import {
+  isWarmClaudeHold,
   UsageLimitSourceError,
   UsageLimitSourceConfig,
   settingsSecretLiteral,
@@ -534,43 +535,39 @@ export function describeKeepWarmHold(hold: ClaudeKeepWarmHold): string {
   const timing = hold.resetUnknown
     ? `The router checks again at ${hold.releaseAt}.`
     : `The usage window resets at ${hold.resetAt}.`;
+  const status = isWarmClaudeHold(hold) ? "Stalled" : "Held";
   if (hold.protectedReserve) {
-    return `The router is holding requests on ${account} to protect its usage reserve. ${timing}`;
+    return `${status} on ${account} to protect its usage reserve. ${timing}`;
   }
   if (hold.reason === "short_cap") {
-    return `${hold.account ?? "This account"} reached its short-session cap, which keeps the rest of its 5-hour limit for long-running threads. ${timing}`;
+    return `${status} because ${account} reached its short-session cap. ${timing}`;
   }
-  // The account has quota left; the router spreads it over the window, whatever the thread's pin.
   if (hold.paced) {
-    return hold.kind === "pin"
-      ? `${hold.account ?? "This account"} is ahead of its usage pace. Expected back on pace at ${hold.resetAt}.`
-      : `${hold.account ?? "This account"} is ahead of its usage pace. Holding requests to keep the prompt cache warm until it is expected back on pace at ${hold.resetAt}.`;
+    return `${status} while ${account} is ahead of its usage pace. Expected back on pace at ${hold.resetAt}.`;
   }
-  if (hold.kind === "pin") {
-    const why = hold.waitingForAccount
-      ? `This thread is set to wait for ${account} when it runs out.`
-      : `The router is holding requests on ${account}.`;
-    return `${why} ${timing}`;
+  if (hold.kind === "pin" || hold.waitingForAccount) {
+    const why = hold.waitingForAccount ? `waiting for ${account}` : `on ${account}`;
+    return `${status} ${why}. ${timing}`;
   }
-  return hold.window === "7d"
-    ? "Claude is nearly out of its weekly limit. Holding requests about once an hour to keep the prompt cache warm until the limit resets."
-    : "Claude is nearly out of its 5-hour limit. Holding requests about once an hour to keep the prompt cache warm until the limit resets.";
+  const window = hold.window === "7d" ? "weekly" : "5-hour";
+  return `${status} because ${hold.account ?? "Claude"} is near its ${window} limit. ${timing}`;
 }
 
 export function routerHoldOutcome(
   threadId: ThreadId,
   hold: ClaudeKeepWarmHold,
 ): Required<Extract<OrchestratorMcpRunStartOutcome, { state: "held" }>> {
+  const warm = isWarmClaudeHold(hold);
   const [kind, reason] = hold.protectedReserve
     ? (["reserve", "Usage reserve"] as const)
     : hold.reason === "short_cap"
       ? (["short_cap", "Short-session cap"] as const)
       : hold.paced
         ? (["paced", "Account ahead of pace"] as const)
-        : hold.kind === "pin"
+        : hold.kind === "pin" || hold.waitingForAccount || !warm
           ? ([
               "account_hold",
-              hold.waitingForAccount ? "Waiting for chosen account" : "Router account hold",
+              hold.waitingForAccount ? "Waiting for chosen account" : "Router account wait",
             ] as const)
           : (["keep_warm", "Keeping prompt cache warm"] as const);
   const action =
@@ -579,6 +576,7 @@ export function routerHoldOutcome(
       : kind === "account_hold" && hold.waitingForAccount && hold.account !== undefined
         ? "stop_waiting"
         : "switch";
+  const status = warm ? "stalled" : "held";
   const requirement = action === "switch" ? ", account: <available account>" : "";
   const fallback =
     action === "stop_waiting" ? " Fallback requires another account with quota." : "";
@@ -594,7 +592,7 @@ export function routerHoldOutcome(
       releaseAt: hold.releaseAt,
       action,
     },
-    next: `The run is held. To unblock it early, use t3_thread_stall_action { threadId: ${JSON.stringify(threadId)}, action: ${JSON.stringify(action)}${requirement} }.${fallback}`,
+    next: `The run is ${status}. To unblock it early, use t3_thread_stall_action { threadId: ${JSON.stringify(threadId)}, action: ${JSON.stringify(action)}${requirement} }.${fallback}`,
   };
 }
 
@@ -604,11 +602,11 @@ export function describeKeepWarmHoldEnd(
   nowMs: number,
 ): string {
   const waited = formatWait(nowMs - startedAtMs);
-  if (hold.protectedReserve)
-    return `Waited ${waited} on ${hold.account ?? "the account"}'s usage reserve.`;
+  const status = isWarmClaudeHold(hold) ? "Stalled" : "Held";
+  const account = hold.account ?? "the chosen account";
+  if (hold.protectedReserve) return `${status} for ${waited} on ${account}'s usage reserve.`;
   if (hold.reason === "short_cap")
-    return `Waited ${waited} for ${hold.account ?? "the account"}'s short-session cap.`;
-  if (hold.paced) return `Paced for ${waited} on ${hold.account ?? "the account"}.`;
-  if (hold.kind === "pin") return `Waited ${waited} for ${hold.account ?? "the chosen account"}.`;
-  return `Held Claude's requests for ${waited} to keep the prompt cache warm.`;
+    return `${status} for ${waited} at ${account}'s short-session cap.`;
+  if (hold.paced) return `${status} for ${waited} while ${account} was ahead of pace.`;
+  return `${status} for ${waited} on ${account}.`;
 }

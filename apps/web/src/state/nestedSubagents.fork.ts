@@ -6,6 +6,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import {
+  claudeThreadWaitStatus,
   stalledSubagentsByThread,
   threadPacedWait,
 } from "@t3tools/client-runtime/state/claudeKeepWarm";
@@ -19,7 +20,7 @@ export interface NestedSubagentRow {
   readonly threadId: ThreadId;
   readonly title: string;
   readonly providerInstanceId: ProviderInstanceId;
-  /** "stalled" when held or waiting on a held subagent, as direct lineage rows show it. */
+  /** Mirrors the quota wait states of direct lineage rows. */
   readonly status: string | null;
   readonly startedAt: string | null;
   /** 1 for a subagent's own subagent, 2 below that, and so on. */
@@ -59,7 +60,7 @@ export function deriveNestedSubagentTree(
   }
   const direct = childrenByParent.get(rootId);
   if (direct === undefined) return EMPTY_TREE;
-  const waitingOnHeld = stalledSubagentsByThread(threads);
+  const waitingOnStalledChild = stalledSubagentsByThread(threads);
   const visited = new Set<ThreadId>([rootId, ...direct.map((child) => child.id)]);
   let runningCount = 0;
   const walk = (parentId: ThreadId, depth: number): NestedSubagentRow[] => {
@@ -71,23 +72,26 @@ export function deriveNestedSubagentTree(
       // Its parent's task stays running while its background work or its subagents run.
       const pacedWait = threadPacedWait(child);
       const codexHeld = child.codexUsageHold != null;
+      const waitStatus = pacedWait || codexHeld ? "held" : claudeThreadWaitStatus(child);
       const running =
         (child.activityRunStatus ?? child.status) === "running" ||
-        pacedWait ||
-        codexHeld ||
+        waitStatus !== undefined ||
         (child.pendingBackgroundTasks?.length ?? 0) > 0 ||
         below.length > 0;
       if (!running) continue;
-      const stalled =
-        pacedWait || codexHeld || child.keepWarmStalled === true || waitingOnHeld.has(child.id);
-      if (!stalled) runningCount += 1;
+      const status =
+        waitStatus ??
+        (waitingOnStalledChild.has(child.id)
+          ? "stalled"
+          : (descendantRunStatus(below.length === 0 ? undefined : below) ?? "running"));
+      if (status === "running") runningCount += 1;
       const startedAt = child.activityRunStartedAt ?? child.latestRunStartedAt;
       rows.push(
         {
           threadId: child.id,
           title: child.title,
           providerInstanceId: child.providerInstanceId,
-          status: stalled ? "stalled" : "running",
+          status,
           startedAt: startedAt == null ? null : DateTime.formatIso(startedAt),
           depth,
         },
@@ -106,13 +110,14 @@ export function deriveNestedSubagentTree(
 
 /**
  * How a direct subagent reads while its own subagents work, even after its own turn ended:
- * running while any of them runs, otherwise stalled with them. Undefined when none work.
+ * running while any of them runs, otherwise waiting with them. Undefined when none work.
  */
 export function descendantRunStatus(
   rows: ReadonlyArray<NestedSubagentRow> | undefined,
-): "running" | "stalled" | undefined {
+): "running" | "stalled" | "held" | undefined {
   if (rows === undefined) return undefined;
-  return rows.some((row) => row.status === "running") ? "running" : "stalled";
+  if (rows.some((row) => row.status === "running")) return "running";
+  return rows.some((row) => row.status === "stalled") ? "stalled" : "held";
 }
 
 const sameRow = (left: NestedSubagentRow, right: NestedSubagentRow) =>

@@ -16485,13 +16485,15 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             : [],
         );
       yield* session.show(turn!, hold);
-      const updated = { ...hold, account: "paced-account" };
+      const updated = { ...hold, cache: "warm" as const };
       yield* session.show(turn!, updated);
       yield* session.show(turn!, null);
       yield* session.show(turn!, updated);
       yield* harness.until(() => notices().length === 4);
       const [initial, refresh, cleared, reopened] = notices();
       assert.equal(refresh?.id, initial?.id);
+      assert.match(initial?.title ?? "", /^Held /);
+      assert.match(refresh?.title ?? "", /^Stalled /);
       assert.equal(cleared?.id, initial?.id);
       assert.equal(cleared?.status, "completed");
       assert.equal(reopened?.status, "running");

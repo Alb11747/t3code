@@ -23901,7 +23901,6 @@
     "."
   ],
   "f6bf19f64237f40f": "To konto",
-  "2f0cbd8b31133209": ["Konto ", ["account"], " osiągnęło limit krótkich sesji"],
   "47983fef3ad08d2c": [
     "Pozostała część limitu 5-godzinnego, który odnowi się ",
     ["resetAt"],
@@ -23909,7 +23908,6 @@
     ["releaseAt"],
     "."
   ],
-  "9fceae3cedf23d63": ["Tempo ograniczone na koncie ", ["account"]],
   "8acd70400ebc68d8": [
     "Konto ",
     ["account"],
@@ -23919,7 +23917,6 @@
     ["releaseAt"],
     "."
   ],
-  "8fdb6b18b46a7c10": ["Oczekiwanie na konto ", ["account"]],
   "a850e55cc5924f26": [
     "Router nie może teraz użyć konta ",
     ["account"],
@@ -23943,15 +23940,6 @@
   ],
   "274447b6f3e8d04c": ["Konto Claude ", ["account"]],
   "2d0124971bafc5bc": "Wstrzymano, aby zachować pamięć podręczną",
-  "30ad1709f53cb5a6": [
-    "Konto ",
-    ["account"],
-    " wyprzedza swoje tempo użycia do ",
-    ["resetAt"],
-    ". Następne żądanie ",
-    ["releaseAt"],
-    "."
-  ],
   "3e9c43b0e4d9c3c4": [
     "Konto ",
     ["account"],
@@ -24014,7 +24002,6 @@
   "dd506e79a2c862d1": ["Usuń wiadomość (", ["delivery"], ")"],
   "2957ea80f9265a9a": "Wiadomości są przekazywane, gdy agent może je bezpiecznie odebrać.",
   "80168ef3db6c51b6": "Wiadomości w kolejce czekają na następną turę.",
-  "9d2a59bee7efc5d1": "Wstrzymano",
   "65bbedbce6dd23d4": "Limit sesji",
   "1ab673a0ed313801": "Limit tygodniowy",
   "700ad84e997f75a3": "Limit miesięczny",
@@ -24087,7 +24074,6 @@
   "aab1c62e9884a745": ["przy ", ["tokens"]],
   "5e203be2391697be": ["Dla tego wątku ustawiono próg kompaktowania na ", ["tokens"], " tokenów."],
   "8d67ed342f39d189": "Otwórz zagnieżdżonego subagenta w tym czacie",
-  "459e29aed31cb7bb": "Wstrzymane",
   "89cd6d5531cbcf56": "Otwórz wątek raportujący",
   "6b0e5fd8a45fc1ae": "Otwórz wątek, któremu ten raportuje",
   "3cb8b4242a9f1771": "Raportuje do",
@@ -24267,16 +24253,6 @@
       }
     ]
   ],
-  "d610f5d932b8ce80": [
-    "Wstrzymano, dopóki konto ",
-    ["account"],
-    " ma wyczerpany limit krótkich sesji."
-  ],
-  "1f91ce9d8497d3ec": ["Wstrzymano, dopóki konto ", ["account"], " wyprzedza swoje tempo użycia."],
-  "471951f31f3805d5": ["Oczekiwanie na konto ", ["account"], ", którego hub nie może teraz użyć."],
-  "e5cfc69a5fdb0212": ["Oczekiwanie na odnowienie limitu konta ", ["account"], "."],
-  "d06d4b6219e1816f": "Wstrzymane",
-  "767aca19c6381cd2": "Wstrzymano ze względu na rezerwę użycia routera.",
   "6a09262c8594e58a": "Wstrzymano do odnowienia limitu, aby zachować pamięć podręczną.",
   "a1598370349f89d4": "Do odnowienia limitu",
   "7e28a532b74d0814": [
@@ -24563,5 +24539,19 @@
   "a8c0188a2427b22f": ["Reset przygotowany do ", ["date"], ", ", ["count"], " wykorzystań"],
   "b29de1868d592224": "Tryb zatrzymania",
   "0630ce81f65a1dc2": "Zatrzymaj, gdy zacznie ubywać kredytów",
-  "9ed8825302b57337": "Konta obsługiwane przez router działają w jego trybie. Przygotowany reset korzysta z trybu zużycia kredytów."
+  "9ed8825302b57337": "Konta obsługiwane przez router działają w jego trybie. Przygotowany reset korzysta z trybu zużycia kredytów.",
+  "4ad66a4fed0fef7a": "Oczekiwanie z aktywną pamięcią podręczną z powodu rezerwy routera",
+  "212996df1338c3f7": ["Aktywne oczekiwanie z powodu limitu krótkich sesji konta ", ["account"]],
+  "b4c39e6d56956e36": ["Wstrzymano z powodu limitu krótkich sesji konta ", ["account"]],
+  "08dc8f6b108fd814": ["Aktywne oczekiwanie, gdy konto ", ["account"], " przekracza tempo zużycia"],
+  "8c88d0e924e8fe03": ["Wstrzymano, gdy konto ", ["account"], " przekracza tempo zużycia"],
+  "b713624084a262eb": ["Aktywne oczekiwanie na konto ", ["account"]],
+  "68f63cf5fb640050": ["Wstrzymano do czasu udostępnienia konta ", ["account"]],
+  "79c024fac0eaa615": "Wstrzymano przez router",
+  "bf243711e6c60eef": "Oczekiwanie z aktywną pamięcią podręczną",
+  "f5d01a33811afdfe": "Wstrzymano",
+  "b17810be5a5a8ad5": "Oczekiwanie z aktywną pamięcią podręczną",
+  "27395463b5a933d7": "Wstrzymano",
+  "5a06944b3cd8eb05": "Oczekiwanie z aktywną pamięcią podręczną",
+  "069b195c7b74cd96": "Wstrzymano"
 }
