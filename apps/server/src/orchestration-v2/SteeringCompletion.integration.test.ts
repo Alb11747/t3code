@@ -3009,7 +3009,7 @@ it.effect("steers updates into the run that resumes after compaction", () =>
               id: EventId.make("event:steer-unread"),
               type: "turn-item.updated",
               threadId,
-              runId: unread.runId,
+              runId: harness.started[0]!.runId,
               occurredAt: yield* DateTime.now,
               payload: { ...unread, status: "pending", completedAt: null },
             },
