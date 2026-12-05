@@ -1,5 +1,6 @@
 import {
   isWarmClaudeHold,
+  isStalledClaudeHold,
   UsageLimitSourceError,
   UsageLimitSourceConfig,
   settingsSecretLiteral,
@@ -189,6 +190,7 @@ export const make = Effect.gen(function* () {
   const nameKey = (config: { readonly url: string }, alias: string) => `${config.url}\n${alias}`;
   let cached: {
     readonly at: number;
+    readonly unavailableHubs: ReadonlyArray<HubTarget> | null;
     readonly holds: ReadonlyArray<
       { readonly session: string; readonly hub: HubTarget } & ClaudeKeepWarmHold
     >;
@@ -200,7 +202,6 @@ export const make = Effect.gen(function* () {
         ([, config]) => config.enabled && config.kind === "cliproxy",
       ),
     ),
-    Effect.orElseSucceed(() => []),
     Effect.flatMap((configs) =>
       Effect.forEach(configs, ([sourceId, config]) =>
         resolveSettingsSecrets(secrets, UsageLimitSourceConfig, config).pipe(
@@ -267,19 +268,30 @@ export const make = Effect.gen(function* () {
     for (const [session, override] of overridden) {
       if (Date.parse(override.expiresAt) <= now) overridden.delete(session);
     }
-    if (cached !== null && now - cached.at < maxAgeMs) return cached.holds;
-    const holds = yield* Effect.forEach(
-      yield* sources,
+    if (cached !== null && now - cached.at < maxAgeMs) return cached;
+    const configs = yield* sources.pipe(
+      Effect.catchCause((cause) =>
+        Effect.logDebug("claude keep-warm sources unavailable", { cause }).pipe(Effect.as(null)),
+      ),
+    );
+    const perSource = yield* Effect.forEach(
+      configs ?? [],
       (config) =>
         readSourceHolds(config).pipe(
           Effect.catchCause((cause) =>
-            Effect.logDebug("claude keep-warm control read failed", { cause }).pipe(Effect.as([])),
+            Effect.logDebug("claude keep-warm control read failed", { cause }).pipe(
+              Effect.as(null),
+            ),
           ),
         ),
       { concurrency: "unbounded" },
-    ).pipe(Effect.map((perSource) => perSource.flat()));
-    cached = { at: yield* Clock.currentTimeMillis, holds };
-    return holds;
+    );
+    cached = {
+      at: yield* Clock.currentTimeMillis,
+      unavailableHubs: configs?.filter((_, index) => perSource[index] === null) ?? null,
+      holds: perSource.flatMap((holds) => holds ?? []),
+    };
+    return cached;
   });
 
   const check = Effect.fnUntraced(function* (
@@ -295,7 +307,7 @@ export const make = Effect.gen(function* () {
     );
     if (active.length === 0) return;
     // A startup receipt can expire before the next background poll. Share fresh reads across starts.
-    const holds = yield* readHolds(target === undefined ? READ_TTL_MS : 2_000);
+    const { holds, unavailableHubs } = yield* readHolds(target === undefined ? READ_TTL_MS : 2_000);
     let ambiguous = false;
     yield* Effect.forEach(
       active,
@@ -314,7 +326,18 @@ export const make = Effect.gen(function* () {
               pinFirst(left) - pinFirst(right) ||
               left.releaseAt.localeCompare(right.releaseAt),
           )[0];
-        if (held === undefined) return session.show(turn, null);
+        // An unavailable control endpoint is not evidence that the router released the wait.
+        if (held === undefined) {
+          const lastHub = turn.hold === null ? undefined : reportedHubs.get(turn.hold);
+          const unavailable =
+            unavailableHubs === null ||
+            unavailableHubs.some(
+              (hub) =>
+                lastHub === undefined ||
+                (hub.sourceId === lastHub.sourceId && hub.url === lastHub.url),
+            );
+          return unavailable && turn.hold !== null ? Effect.void : session.show(turn, null);
+        }
         // Session-level evidence can belong to a prior request that outlived its turn.
         if (!routerHoldFollowsTurn(held, turn.startedAt)) {
           ambiguous = true;
@@ -327,7 +350,7 @@ export const make = Effect.gen(function* () {
             return session.show(turn, null);
         }
         const { session: _session, hub, ...hold } = held;
-        if (hold.usageHoldOverride) reportedHubs.set(hold, hub);
+        reportedHubs.set(hold, hub);
         return session.show(turn, hold);
       },
       { discard: true },
@@ -372,7 +395,7 @@ export const make = Effect.gen(function* () {
     }
     const target = expiresAt === null ? override : hold && reportedHubs.get(hold);
     const config = target
-      ? (yield* sources).find(
+      ? (yield* sources.pipe(Effect.orElseSucceed(() => []))).find(
           (source) => source.sourceId === target.sourceId && source.url === target.url,
         )
       : undefined;
@@ -393,7 +416,7 @@ export const make = Effect.gen(function* () {
     until: string | null,
     switchAccount?: boolean,
   ) {
-    const configs = yield* sources;
+    const configs = yield* sources.pipe(Effect.orElseSucceed(() => []));
     if (configs.length === 0) {
       return yield* new UsageLimitSourceError({ detail: "No usage limit source is enabled." });
     }
@@ -453,7 +476,7 @@ export const make = Effect.gen(function* () {
   const hubForEndpoint = Effect.fn("ClaudeKeepWarm.hubForEndpoint")(function* (baseUrl: string) {
     const inference = URL.parse(baseUrl.trim());
     if (inference === null || !["http:", "https:"].includes(inference.protocol)) return null;
-    const matching = (yield* sources).filter(
+    const matching = (yield* sources.pipe(Effect.orElseSucceed(() => []))).filter(
       (source) => URL.parse(source.url)?.origin === inference.origin,
     );
     return matching.length === 1 ? (matching[0] ?? null) : null;
@@ -535,7 +558,13 @@ export function describeKeepWarmHold(hold: ClaudeKeepWarmHold): string {
   const timing = hold.resetUnknown
     ? `The router checks again at ${hold.releaseAt}.`
     : `The usage window resets at ${hold.resetAt}.`;
-  const status = isWarmClaudeHold(hold) ? "Stalled" : "Held";
+  const status = isStalledClaudeHold(hold) ? "Stalled" : "Held";
+  if (hold.accountSpent) {
+    const expires =
+      hold.cacheExpiresAt === undefined ? "is still warm" : `expires at ${hold.cacheExpiresAt}`;
+    const cache = isWarmClaudeHold(hold) ? ` The prompt cache ${expires}.` : "";
+    return `${status} because ${account} is out of quota.${cache} ${timing}`;
+  }
   if (hold.protectedReserve) {
     return `${status} on ${account} to protect its usage reserve. ${timing}`;
   }
@@ -556,8 +585,8 @@ export function describeKeepWarmHold(hold: ClaudeKeepWarmHold): string {
 export function routerHoldOutcome(
   threadId: ThreadId,
   hold: ClaudeKeepWarmHold,
-): Required<Extract<OrchestratorMcpRunStartOutcome, { state: "held" }>> {
-  const warm = isWarmClaudeHold(hold);
+): Required<Extract<OrchestratorMcpRunStartOutcome, { state: "held" | "stalled" }>> {
+  const warm = isStalledClaudeHold(hold);
   const [kind, reason] = hold.protectedReserve
     ? (["reserve", "Usage reserve"] as const)
     : hold.reason === "short_cap"
@@ -570,8 +599,9 @@ export function routerHoldOutcome(
               hold.waitingForAccount ? "Waiting for chosen account" : "Router account wait",
             ] as const)
           : (["keep_warm", "Keeping prompt cache warm"] as const);
-  const action =
-    hold.usageHoldOverride || hold.kind !== "pin"
+  const action = hold.accountSpent
+    ? undefined
+    : hold.usageHoldOverride || hold.kind !== "pin"
       ? "release"
       : kind === "account_hold" && hold.waitingForAccount && hold.account !== undefined
         ? "stop_waiting"
@@ -581,18 +611,25 @@ export function routerHoldOutcome(
   const fallback =
     action === "stop_waiting" ? " Fallback requires another account with quota." : "";
   return {
-    state: "held",
+    state: status,
     reason: describeKeepWarmHold(hold),
-    until: hold.resetUnknown ? null : hold.releaseAt,
+    until: hold.releaseAt,
     hold: {
       kind,
       ...(hold.account === undefined ? {} : { account: hold.account }),
       reason,
       resetAt: hold.resetUnknown ? null : hold.resetAt,
       releaseAt: hold.releaseAt,
-      action,
+      ...(hold.cache === undefined ? {} : { cache: hold.cache }),
+      ...(hold.refresh === undefined ? {} : { refresh: hold.refresh }),
+      ...(hold.cacheExpiresAt === undefined ? {} : { cacheExpiresAt: hold.cacheExpiresAt }),
+      ...(hold.accountSpent === undefined ? {} : { accountSpent: hold.accountSpent }),
+      ...(action === undefined ? {} : { action }),
     },
-    next: `The run is ${status}. To unblock it early, use t3_thread_stall_action { threadId: ${JSON.stringify(threadId)}, action: ${JSON.stringify(action)}${requirement} }.${fallback}`,
+    next:
+      action === undefined
+        ? "Wait for quota to return. To resume sooner, switch to another account if it has quota."
+        : `The run is ${status}. To unblock it early, use t3_thread_stall_action { threadId: ${JSON.stringify(threadId)}, action: ${JSON.stringify(action)}${requirement} }.${fallback}`,
   };
 }
 
@@ -602,7 +639,7 @@ export function describeKeepWarmHoldEnd(
   nowMs: number,
 ): string {
   const waited = formatWait(nowMs - startedAtMs);
-  const status = isWarmClaudeHold(hold) ? "Stalled" : "Held";
+  const status = isStalledClaudeHold(hold) ? "Stalled" : "Held";
   const account = hold.account ?? "the chosen account";
   if (hold.protectedReserve) return `${status} for ${waited} on ${account}'s usage reserve.`;
   if (hold.reason === "short_cap")

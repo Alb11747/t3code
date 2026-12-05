@@ -139,7 +139,10 @@ const CreditList = Schema.Struct({
 });
 
 /** A held request from `GET control`; pin holds without a known reset repeat `releaseAt`. */
-interface RouterHold extends Pick<ClaudeKeepWarmHold, "cache"> {
+interface RouterHold extends Pick<
+  ClaudeKeepWarmHold,
+  "cache" | "refresh" | "cacheExpiresAt" | "accountSpent"
+> {
   readonly kind?: "pin";
   readonly reason?: "short_cap";
   readonly protectedReserve?: true;
@@ -211,6 +214,11 @@ const Control = Schema.Struct({
           since: Schema.optional(Schema.String),
           root_request: Schema.optional(Schema.Boolean),
           cache: Schema.optional(Schema.String),
+          refresh: Schema.optional(Schema.String),
+          cache_expires_at: Schema.optional(Schema.NullOr(Schema.String)),
+          hold: Schema.optional(
+            Schema.NullOr(Schema.Struct({ kind: Schema.optional(Schema.String) })),
+          ),
           release_at: Schema.String,
           reset_at: Schema.optional(Schema.NullOr(Schema.String)),
           window: Schema.optional(Schema.String),
@@ -276,6 +284,28 @@ const Control = Schema.Struct({
  * listed them yet, and undefined (routers before 0.28.0) means T3 computes the legacy aliases.
  */
 export type RouterListing = (typeof Control.Type)["accounts"];
+
+export function routerHoldCacheEvidence(
+  held: NonNullable<(typeof Control.Type)["held"]>[number],
+  waitingForPin: boolean,
+): Pick<ClaudeKeepWarmHold, "cache" | "refresh" | "cacheExpiresAt" | "accountSpent"> {
+  const cache = held.cache === "warm" || held.cache === "cold" ? held.cache : undefined;
+  const refresh =
+    held.refresh === "scheduled" || held.refresh === "none" ? held.refresh : undefined;
+  const expiry = held.cache_expires_at
+    ? Option.getOrNull(DateTime.make(held.cache_expires_at))
+    : null;
+  const accountSpent =
+    held.reason === "no_room" ||
+    held.hold?.kind === "physical_exhaustion" ||
+    (held.kind === "pin" && waitingForPin && held.reset_at != null && held.reason === undefined);
+  return {
+    ...(cache === undefined ? {} : { cache }),
+    ...(refresh === undefined ? {} : { refresh }),
+    ...(expiry === null ? {} : { cacheExpiresAt: DateTime.formatIso(expiry) }),
+    ...(accountSpent ? { accountSpent: true } : {}),
+  };
+}
 
 const CodexQuotaPreview = Schema.Struct({
   protected: Schema.Boolean,
@@ -1087,8 +1117,6 @@ export const makeCliproxyApi = Effect.gen(function* () {
     );
     const holds = (control.held ?? []).flatMap((held): ReadonlyArray<RouterHold> => {
       const releaseAt = iso(held.release_at);
-      const cache =
-        held.cache === "warm" || held.cache === "cold" ? ({ cache: held.cache } as const) : {};
       // A pace hold ends when its account is back on pace, often days before the window resets.
       const isPaced = held.reason === "worker_pace" || held.reason === "paced_session";
       const resetAt = (isPaced ? iso(held.paced_until) : null) ?? iso(held.reset_at);
@@ -1101,11 +1129,11 @@ export const makeCliproxyApi = Effect.gen(function* () {
             : {};
       if (releaseAt === null) return [];
       const waitingAccount = stallPinned.get(bare(held.session));
-      const waitingForAccount =
+      const waitsOnAccount =
         waitingAccount !== undefined &&
-        (held.account === undefined || waitingAccount === held.account)
-          ? { waitingForAccount: true as const }
-          : {};
+        (held.account === undefined || waitingAccount === held.account);
+      const cacheEvidence = routerHoldCacheEvidence(held, waitsOnAccount);
+      const waitingForAccount = waitsOnAccount ? { waitingForAccount: true as const } : {};
       // Router 0.47.1 labeled a warm paced stall as a pin. Later versions distinguish cold
       // waits, which the legacy keep-warm release cannot bypass.
       if (
@@ -1116,24 +1144,23 @@ export const makeCliproxyApi = Effect.gen(function* () {
           resetAt !== null)
       ) {
         const since = iso(held.since);
-        return resetAt === null
-          ? []
-          : [
-              {
-                session: held.session,
-                account: held.account ?? waitingAccount,
-                ...waitingForAccount,
-                ...cache,
-                ...policy,
-                ...override,
-                ...paced,
-                releaseAt,
-                resetAt,
-                ...(since === null ? {} : { quotaWaitSince: since }),
-                // A paced session's keep-warm hold (router 0.47.2) waits on the weekly window.
-                ...(held.window === "7d" ? { window: "7d" as const } : {}),
-              },
-            ];
+        return [
+          {
+            session: held.session,
+            account: held.account ?? waitingAccount,
+            ...waitingForAccount,
+            ...cacheEvidence,
+            ...policy,
+            ...override,
+            ...paced,
+            releaseAt,
+            resetAt: resetAt ?? releaseAt,
+            ...(resetAt === null ? { resetUnknown: true as const } : {}),
+            ...(since === null ? {} : { quotaWaitSince: since }),
+            // A paced session's keep-warm hold (router 0.47.2) waits on the weekly window.
+            ...(held.window === "7d" ? { window: "7d" as const } : {}),
+          },
+        ];
       }
       if (held.control === "steer" || (held.kind !== undefined && held.kind !== "pin")) return [];
       // Routers before 0.27.0 do not mark stall-steer holds, so only a listed stall pin counts.
@@ -1146,7 +1173,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
       return [
         {
           kind: "pin" as const,
-          ...cache,
+          ...cacheEvidence,
           ...policy,
           ...override,
           ...paced,

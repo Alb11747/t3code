@@ -106,28 +106,32 @@ export const verifyKeepWarmShell = Effect.fn("verifyKeepWarmShell")(function* (
       occurredAt: at,
       payload,
     });
-  const assertStalled = Effect.fnUntraced(function* (expected: boolean, finished = false) {
+  const assertWait = Effect.fnUntraced(function* (
+    active: boolean,
+    stalled: boolean,
+    finished = false,
+  ) {
     const listed = (yield* store.getShellSnapshot()).threads.find((shell) => shell.id === threadId);
     const direct = threadShellFromProjection(yield* store.getThreadProjection(threadId));
     for (const shell of [yield* store.getThreadShell(threadId), listed, direct]) {
-      assert.equal(shell?.keepWarmStalled ?? false, expected);
-      assert.deepEqual(shell?.keepWarmHold ?? null, expected ? notice.keepWarm : null);
-      assert.equal(shell?.activeRunId, !finished && (expected || !compact) ? run.id : null);
+      assert.equal(shell?.keepWarmStalled ?? false, stalled);
+      assert.deepEqual(shell?.keepWarmHold ?? null, active ? notice.keepWarm : null);
+      assert.equal(shell?.activeRunId, !finished && (active || !compact) ? run.id : null);
       if (compact) {
         assert.equal(shell?.latestRunId, completedRun.id);
         assert.equal(shell?.status, "completed");
         assert.deepEqual(shell?.latestRunCompletedAt, completedRun.completedAt);
-        assert.equal(shell?.activityRunStatus, expected ? "running" : null);
+        assert.equal(shell?.activityRunStatus, active ? "running" : null);
       }
     }
   });
-  yield* assertStalled(false);
+  yield* assertWait(false, false);
   yield* update({ ...notice, runId: RunId.make("keep-warm:older-run") });
-  yield* assertStalled(false);
+  yield* assertWait(false, false);
   yield* update(notice);
-  yield* assertStalled(true);
+  yield* assertWait(true, !compact);
   yield* update({ ...notice, status: "completed", completedAt: at });
-  yield* assertStalled(false);
+  yield* assertWait(false, false);
   yield* update(notice);
   yield* store.apply({
     id: EventId.make("keep-warm:run-completed"),
@@ -136,5 +140,5 @@ export const verifyKeepWarmShell = Effect.fn("verifyKeepWarmShell")(function* (
     occurredAt: at,
     payload: { ...run, status: "completed", completedAt: at },
   });
-  yield* assertStalled(false, true);
+  yield* assertWait(false, false, true);
 });

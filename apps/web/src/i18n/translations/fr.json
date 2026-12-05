@@ -22768,8 +22768,6 @@
   "f7f7c82692c54ab6": "Cette association n’apparaît pas sur le hub. Elle sera rétablie au prochain tour.",
   "8e8b87c91d7eacf2": "défini en dehors de T3",
   "8f096e5f87d59e9e": "Compte inconnu",
-  "6fa5b120098af5a8": "garde son cache actif",
-  "db20e140f0a8d51a": "en attente du quota",
   "6f106400a0fe7d9d": [["percent"], " % de la marge habituelle"],
   "3b28e13aab26a795": ["défini par ", ["actor"]],
   "693333b3ffa7a7e4": [
@@ -22782,7 +22780,6 @@
   "7227fa8bd55c5c1e": "Nouveaux fils",
   "4f113bb0bc732b3d": "Effacer",
   "86994e44d6b6624f": "Fils épinglés",
-  "3f41d09a051eb840": "Requêtes mises en attente",
   "51a8c878d09e097a": "Dérogations à la marge de sécurité",
   "37434722ea3ccff1": "Enregistré, mais inactif",
   "d61261788b5b3809": [
@@ -23033,5 +23030,11 @@
   "b17810be5a5a8ad5": "En attente active",
   "27395463b5a933d7": "En retenue",
   "5a06944b3cd8eb05": "En attente active",
-  "069b195c7b74cd96": "En retenue"
+  "069b195c7b74cd96": "En retenue",
+  "df639baa325751af": "Le cache du contexte est toujours actif.",
+  "31cbdfae50b8f725": ["Le cache du contexte expire ", ["time"], "."],
+  "5cb17ddf92c8a8b0": ["En pause tant que ", ["account"], " n’a plus de quota"],
+  "c5c1864e89fd5c3f": ["En attente car ", ["account"], " n’a plus de quota"],
+  "cb53541bdd69d0c5": ["Le routeur réessaie ", ["releaseAt"], "."],
+  "696d283cb161db8c": "Attentes du routeur"
 }

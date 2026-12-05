@@ -949,7 +949,9 @@ it.effect.each(["fyi", "settle", "turn", "never"] as const)(
           keepWarm: { cache: "warm", protectedReserve: true, resetAt: until, releaseAt: until },
         },
       } satisfies OrchestrationV2DomainEvent;
-      yield* notices.handle(event);
+      const sink = yield* EventSink.EventSinkV2;
+      yield* sink.write({ events: [event] });
+      yield* notices.recover();
       yield* notices.handle({
         ...event,
         payload: { ...event.payload, keepWarm: { ...event.payload.keepWarm, cache: "cold" } },
@@ -958,9 +960,34 @@ it.effect.each(["fyi", "settle", "turn", "never"] as const)(
       expect(messages).toHaveLength(1);
       expect(messages[0]?.text).toContain("is stalled");
       expect(messages[0]?.text).toContain("usage reserve");
-      const { runs } = yield* engine.getThreadProjection(ownerId);
+      const { runs, thread: owner } = yield* engine.getThreadProjection(ownerId);
       expect(runs[0]?.inboxOnly).toBeUndefined();
       expect(runs[0]?.status).toBe("starting");
+      const secondOwner = ThreadId.make("thread:second-owner");
+      yield* engine.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:second-owner"),
+        threadId: secondOwner,
+        projectId: owner.projectId,
+        title: "Second owner",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      yield* engine.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("switch:report-owner-during-wait"),
+        threadId: childId,
+        reportTo: { threadId: secondOwner, on },
+      });
+      yield* notices.recover();
+      const second = yield* engine.getThreadProjection(secondOwner);
+      expect(second.messages).toHaveLength(0);
+      expect(yield* ownerNotices).toHaveLength(1);
     }).pipe(Effect.provide(layerTest)),
 );
 

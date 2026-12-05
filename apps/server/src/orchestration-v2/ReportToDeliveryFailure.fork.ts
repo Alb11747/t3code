@@ -1,4 +1,5 @@
 import {
+  CommandId,
   EventId,
   TurnItemId,
   type MessageId,
@@ -22,6 +23,10 @@ type Failure = {
 
 export const REPORT_TO_DELIVERY_FAILURE_ITEM_PREFIX = "report-to-delivery-failed:";
 export const REPORT_TO_NOTICE_MESSAGE_PREFIX = "message:report-to:";
+
+/** Local dispatch and the peer outbox reserve the same durable receipt for this wait. */
+export const quotaWaitNoticeCommandId = (itemId: TurnItemId) =>
+  CommandId.make(`server:quota-wait-notice:${itemId}`);
 
 export const isReportToHoldNotice = (reporterId: ThreadId, messageId: MessageId) =>
   messageId.startsWith(`${REPORT_TO_NOTICE_MESSAGE_PREFIX}${encodeURIComponent(reporterId)}:hold:`);

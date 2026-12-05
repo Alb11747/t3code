@@ -5,7 +5,7 @@ import {
 import {
   stalledSubagentsByThread,
   threadPacedWait,
-  threadShowsKeepWarmStall,
+  claudeThreadWaitStatus,
 } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
 import {
@@ -1051,13 +1051,22 @@ export function countRestartingThreads(
       Partial<
         Pick<
           OrchestrationV2ThreadShell,
-          "activityRunStatus" | "blockedOnThreadWait" | "keepWarmStalled" | "pacedUntil"
+          | "activityRunStatus"
+          | "blockedOnThreadWait"
+          | "keepWarmStalled"
+          | "keepWarmHold"
+          | "pacedUntil"
+          | "codexUsageHold"
         >
       >
   >,
   continuesThreads: boolean,
 ): RestartingThreadCounts {
-  const stalledSubagents = stalledSubagentsByThread(threads);
+  const usageWait = (thread: (typeof threads)[number]) =>
+    claudeThreadWaitStatus(thread) !== undefined ||
+    thread.codexUsageHold != null ||
+    threadPacedWait(thread);
+  const waitingSubagents = stalledSubagentsByThread(threads, usageWait);
   let running = 0;
   let pacedOrStalled = 0;
   for (const thread of threads) {
@@ -1070,13 +1079,7 @@ export function countRestartingThreads(
     const waitingOnChild = activeStatus === "running" && thread.blockedOnThreadWait === true;
     if (
       continuesThreads &&
-      threadShowsKeepWarmStall(
-        {
-          keepWarmStalled: thread.keepWarmStalled === true,
-          stalledSubagentThreadIds: stalledSubagents.get(thread.id) ?? [],
-        },
-        waitingOnChild,
-      )
+      (usageWait(thread) || (waitingOnChild && waitingSubagents.has(thread.id)))
     ) {
       pacedOrStalled += 1;
     } else {

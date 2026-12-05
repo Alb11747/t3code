@@ -279,6 +279,84 @@ it.effect("shows the session's earliest keep-warm hold, with one control read pe
   }).pipe(Effect.provide(layer), Effect.scoped);
 });
 
+it.effect("preserves a wait through a failed router read", () => {
+  const control = {
+    status: 200,
+    body: {
+      held: [
+        {
+          session: "review",
+          kind: "keep_warm",
+          release_at: hold.releaseAt,
+          reset_at: hold.resetAt,
+        },
+      ],
+    },
+  };
+  const { layer } = fixture(control);
+  return Effect.gen(function* () {
+    const keepWarm = yield* ClaudeKeepWarm.ClaudeKeepWarm;
+    const waiting = fakeSession("review", 1);
+    yield* keepWarm.register(waiting.session);
+    yield* TestClock.adjust("30 seconds");
+    assert.deepEqual(waiting.shown, [hold]);
+    control.status = 500;
+    yield* TestClock.adjust("30 seconds");
+    assert.deepEqual(waiting.shown, [hold]);
+    control.status = 200;
+    yield* TestClock.adjust("30 seconds");
+    assert.deepEqual(waiting.shown, [hold, hold]);
+    control.body.held = [];
+    yield* TestClock.adjust("30 seconds");
+    assert.deepEqual(waiting.shown, [hold, hold, null]);
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
+it.effect("decodes the router's refresh and cache expiry independently", () => {
+  const { layer } = fixture({
+    status: 200,
+    body: {
+      held: [
+        {
+          session: "review",
+          kind: "keep_warm",
+          cache: "warm",
+          refresh: "none",
+          cache_expires_at: hold.releaseAt,
+          reason: "no_room",
+          release_at: hold.releaseAt,
+        },
+      ],
+    },
+  });
+  return Effect.gen(function* () {
+    const keepWarm = yield* ClaudeKeepWarm.ClaudeKeepWarm;
+    const waiting = fakeSession("review", 1);
+    yield* keepWarm.register(waiting.session);
+    const turn = (yield* waiting.session.turn)!;
+    yield* TestClock.adjust("30 seconds");
+    assert.deepInclude(waiting.shown[0], {
+      cache: "warm",
+      refresh: "none",
+      cacheExpiresAt: hold.releaseAt,
+      releaseAt: hold.releaseAt,
+      resetUnknown: true,
+      accountSpent: true,
+    });
+    const actions = yield* ClaudeKeepWarmActions.make.pipe(
+      Effect.provide([
+        Layer.mock(Orchestrator.OrchestratorV2)({}),
+        Layer.mock(ThreadAccountService.ThreadAccounts)({}),
+      ]),
+    );
+    const blocked = yield* Effect.result(
+      actions.run({ threadId: turn.threadId, action: "release" }),
+    );
+    assert.isTrue(Result.isFailure(blocked));
+    if (Result.isFailure(blocked)) assert.include(blocked.failure.message, "out of quota");
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
 it.effect("keeps the weekly window of a paced session's keep-warm hold", () => {
   const { layer } = fixture({
     status: 200,
@@ -943,7 +1021,14 @@ it.effect.each([
     body: {
       usage_override: true,
       plugin: { version: "0.59.0" },
-      pins: [{ session: "root", account: "account-d35f1b129b54c235", stall: true }],
+      pins: [
+        {
+          session: "root",
+          account: "account-d35f1b129b54c235",
+          // A generic pin without a policy reason and a waiting pin would indicate exhaustion.
+          stall: row.reason !== undefined || row.kind !== "pin",
+        },
+      ],
       held: [
         {
           session: "root",

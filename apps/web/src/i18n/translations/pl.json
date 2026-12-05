@@ -24301,8 +24301,6 @@
   "f7f7c82692c54ab6": "Hub nie pokazuje tego przypisania konta. Następna tura przypisze je ponownie.",
   "8e8b87c91d7eacf2": "ustawione poza T3",
   "8f096e5f87d59e9e": "Nieznane konto",
-  "6fa5b120098af5a8": "utrzymuje aktywną pamięć podręczną",
-  "db20e140f0a8d51a": "czeka na dostępny limit",
   "6f106400a0fe7d9d": [["percent"], "% zwykłego zapasu"],
   "3b28e13aab26a795": ["ustawione przez ", ["actor"]],
   "693333b3ffa7a7e4": [
@@ -24315,7 +24313,6 @@
   "7227fa8bd55c5c1e": "Nowe wątki",
   "4f113bb0bc732b3d": "Wyczyść",
   "86994e44d6b6624f": "Przypięte wątki",
-  "3f41d09a051eb840": "Wstrzymane żądania",
   "51a8c878d09e097a": "Nadpisania marginesu bezpieczeństwa",
   "37434722ea3ccff1": "zapisano, nieaktywne",
   "d61261788b5b3809": [
@@ -24553,5 +24550,11 @@
   "b17810be5a5a8ad5": "Oczekiwanie z aktywną pamięcią podręczną",
   "27395463b5a933d7": "Wstrzymano",
   "5a06944b3cd8eb05": "Oczekiwanie z aktywną pamięcią podręczną",
-  "069b195c7b74cd96": "Wstrzymano"
+  "069b195c7b74cd96": "Wstrzymano",
+  "df639baa325751af": "Pamięć podręczna kontekstu jest nadal aktywna.",
+  "31cbdfae50b8f725": ["Pamięć podręczna kontekstu wygasa ", ["time"], "."],
+  "5cb17ddf92c8a8b0": ["Wstrzymano, dopóki konto ", ["account"], " nie odzyska limitu"],
+  "c5c1864e89fd5c3f": ["Oczekuje, bo konto ", ["account"], " wyczerpało limit"],
+  "cb53541bdd69d0c5": ["Router sprawdzi ponownie ", ["releaseAt"], "."],
+  "696d283cb161db8c": "Oczekiwanie w routerze"
 }

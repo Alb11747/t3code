@@ -12869,13 +12869,10 @@
   "1c7159b2a2e3c670": "byter konto när kvoten tar slut",
   "8e8b87c91d7eacf2": "inställt utanför T3",
   "8f096e5f87d59e9e": "Okänt konto",
-  "6fa5b120098af5a8": "håller cachen varm",
-  "db20e140f0a8d51a": "väntar på kvot",
   "6f106400a0fe7d9d": [["percent"], " % av den vanliga marginalen"],
   "3b28e13aab26a795": ["inställt av ", ["actor"]],
   "7227fa8bd55c5c1e": "Nya trådar",
   "86994e44d6b6624f": "Fästa trådar",
-  "3f41d09a051eb840": "Förfrågningar som väntar",
   "51a8c878d09e097a": "Åsidosättningar av säkerhetsmarginalen",
   "b3c8cb99ff723d57": [
     [
@@ -13132,5 +13129,13 @@
   "27395463b5a933d7": "Pausad",
   "b17810be5a5a8ad5": "Väntar med varm cache",
   "f5d01a33811afdfe": "Pausad",
-  "bf243711e6c60eef": "Väntar med varm cache"
+  "bf243711e6c60eef": "Väntar med varm cache",
+  "df639baa325751af": "Promptcachen är fortfarande aktiv.",
+  "31cbdfae50b8f725": ["Promptcachen upphör att gälla ", ["time"], "."],
+  "5cb17ddf92c8a8b0": ["Pausad medan ", ["account"], " saknar kvot"],
+  "c5c1864e89fd5c3f": ["Väntar eftersom ", ["account"], " saknar kvot"],
+  "cb53541bdd69d0c5": ["Routern kontrollerar igen ", ["releaseAt"], "."],
+  "5a06944b3cd8eb05": "Har stannat",
+  "069b195c7b74cd96": "Pausad",
+  "696d283cb161db8c": "Väntan hos routern"
 }

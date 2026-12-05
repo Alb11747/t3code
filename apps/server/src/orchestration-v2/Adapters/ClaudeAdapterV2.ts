@@ -11155,9 +11155,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           releasedKeepWarmByConversation.delete(context.nativeThreadId);
           if (rollback) {
             if (released.previousHold === undefined) return;
-            const { startedAt, previousHold: hold } = released;
+            const { nativeItemId, startedAt, previousHold: hold } = released;
             context.keepWarm.notice = {
-              nativeItemId: yield* allocateKeepWarmNoticeId(context),
+              nativeItemId,
               startedAt,
               hold,
             };
@@ -11246,6 +11246,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             shown.resetAt === hold.resetAt &&
             shown.kind === hold.kind &&
             shown.cache === hold.cache &&
+            shown.refresh === hold.refresh &&
+            shown.cacheExpiresAt === hold.cacheExpiresAt &&
+            shown.accountSpent === hold.accountSpent &&
             shown.reason === hold.reason &&
             shown.protectedReserve === hold.protectedReserve &&
             shown.waitingForAccount === hold.waitingForAccount &&
@@ -11311,8 +11314,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       : hold.kind === "pin"
                         ? `Paused until ${hold.account ?? "the chosen account"} has quota again.`
                         : hold.window === "7d"
-                          ? "Paused to keep Claude's prompt cache warm until its weekly limit resets."
-                          : "Paused to keep Claude's prompt cache warm until its 5-hour limit resets.",
+                          ? "Paused until Claude's weekly limit resets."
+                          : "Paused until Claude's 5-hour limit resets.",
               retryable: true,
               resetAt: hold.resetAt,
             }),

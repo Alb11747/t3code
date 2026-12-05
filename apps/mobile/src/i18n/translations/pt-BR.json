@@ -12996,13 +12996,10 @@
   "1c7159b2a2e3c670": "usa outra conta quando a cota acaba",
   "8e8b87c91d7eacf2": "definido fora do T3",
   "8f096e5f87d59e9e": "Conta desconhecida",
-  "6fa5b120098af5a8": "mantendo o cache ativo",
-  "db20e140f0a8d51a": "aguardando a cota",
   "6f106400a0fe7d9d": [["percent"], "% da margem habitual"],
   "3b28e13aab26a795": ["definido por ", ["actor"]],
   "7227fa8bd55c5c1e": "Novas threads",
   "86994e44d6b6624f": "Conversas fixadas",
-  "3f41d09a051eb840": "Solicitações em espera",
   "51a8c878d09e097a": "Substituições da margem de segurança",
   "b3c8cb99ff723d57": [
     [
@@ -13255,5 +13252,13 @@
   "27395463b5a933d7": "Retido",
   "b17810be5a5a8ad5": "Em espera ativa",
   "f5d01a33811afdfe": "Retido",
-  "bf243711e6c60eef": "Em espera ativa"
+  "bf243711e6c60eef": "Em espera ativa",
+  "df639baa325751af": "O cache do contexto ainda está ativo.",
+  "31cbdfae50b8f725": ["O cache do contexto expira ", ["time"], "."],
+  "5cb17ddf92c8a8b0": ["Em pausa enquanto ", ["account"], " estiver sem cota"],
+  "c5c1864e89fd5c3f": ["Em espera porque ", ["account"], " está sem cota"],
+  "cb53541bdd69d0c5": ["O roteador verifica novamente ", ["releaseAt"], "."],
+  "5a06944b3cd8eb05": "Travado",
+  "069b195c7b74cd96": "Retido",
+  "696d283cb161db8c": "Esperas do roteador"
 }

@@ -1690,25 +1690,28 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
 
       const reserve = { ...hold, protectedReserve: true } as const;
       yield* session.show(turn, reserve);
-      assert.deepInclude((yield* Queue.take(harness.systemNoticeReceipts)).turnItem, {
-        id: reopened.id,
-        status: "completed",
-      });
       const reserveNotice = (yield* Queue.take(harness.systemNoticeReceipts)).turnItem;
-      assert.notEqual(reserveNotice.id, reopened.id);
+      assert.deepInclude(reserveNotice, { id: reopened.id, status: "running", keepWarm: reserve });
       yield* session.show(turn, { ...reserve, releaseAt: reserve.resetAt });
       assert.deepInclude((yield* Queue.take(harness.systemNoticeReceipts)).turnItem, {
         id: reserveNotice.id,
         status: "running",
       });
+      yield* session.show(turn, { ...reserve, released: true });
+      yield* Queue.take(harness.systemNoticeReceipts);
+      yield* session.restore(turn, true);
+      assert.deepInclude((yield* Queue.take(harness.systemNoticeReceipts)).turnItem, {
+        id: reopened.id,
+        status: "running",
+      });
       const shortCap = { ...hold, reason: "short_cap" } as const;
       yield* session.show(turn, shortCap);
-      assert.deepInclude((yield* Queue.take(harness.systemNoticeReceipts)).turnItem, {
-        id: reserveNotice.id,
-        status: "completed",
-      });
       const shortCapNotice = (yield* Queue.take(harness.systemNoticeReceipts)).turnItem;
-      assert.notEqual(shortCapNotice.id, reserveNotice.id);
+      assert.deepInclude(shortCapNotice, {
+        id: reopened.id,
+        status: "running",
+        keepWarm: shortCap,
+      });
       yield* session.show(turn, { ...shortCap, releaseAt: shortCap.resetAt });
       assert.deepInclude((yield* Queue.take(harness.systemNoticeReceipts)).turnItem, {
         id: shortCapNotice.id,

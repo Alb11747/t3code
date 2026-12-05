@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -16,7 +17,7 @@ import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import {
   EffectOutboxV2,
   peerReportEffectPrefix,
-  type EffectOutboxError,
+  EffectOutboxError,
   type OrchestrationEffectRequestV2,
 } from "../orchestration-v2/EffectOutbox.ts";
 import {
@@ -29,6 +30,7 @@ import { EventSinkV2 } from "../orchestration-v2/EventSink.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import {
   isReportToHoldNotice,
+  quotaWaitNoticeCommandId,
   recordReportToDeliveryFailure,
 } from "../orchestration-v2/ReportToDeliveryFailure.fork.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -197,20 +199,40 @@ export const layer = Layer.effect(
         const reason = "send" in notice ? "send" : "cancel";
         const messageId = "send" in notice ? notice.send.messageId : notice.cancel;
         const id = peerReportEffectPrefix(owner, reason) + messageId;
-        yield* outbox.enqueue([
-          {
-            id,
-            commandId: CommandId.make(id),
-            threadId: reporter.id,
-            request: {
-              type: "peer-report-to.deliver",
-              environmentId: owner.environmentId,
-              ownerId: owner.threadId,
-              ...(owner.boundAt === undefined ? {} : { boundAt: owner.boundAt }),
-              notice,
-            },
+        const active = "send" in notice ? notice.active : undefined;
+        const holdId = active !== undefined && "holdId" in active ? active.holdId : undefined;
+        const commandId =
+          holdId === undefined ? CommandId.make(id) : quotaWaitNoticeCommandId(holdId);
+        const job = {
+          id,
+          commandId,
+          threadId: reporter.id,
+          request: {
+            type: "peer-report-to.deliver",
+            environmentId: owner.environmentId,
+            ownerId: owner.threadId,
+            ...(owner.boundAt === undefined ? {} : { boundAt: owner.boundAt }),
+            notice,
           },
-        ]);
+        } satisfies Parameters<typeof outbox.enqueue>[0][number];
+        if (holdId === undefined) {
+          yield* outbox.enqueue([job]);
+        } else {
+          yield* sink
+            .commitCommand({
+              commandId,
+              threadId: reporter.id,
+              commandType: job.request.type,
+              acceptedAt: yield* DateTime.now,
+              events: [],
+              effects: [job],
+            })
+            .pipe(
+              Effect.mapError(
+                (cause) => new EffectOutboxError({ operation: "enqueue", effectId: id, cause }),
+              ),
+            );
+        }
         yield* Queue.offer(wake, undefined);
       }),
       start: Effect.fn("RemoteReportToDelivery.start")(() =>

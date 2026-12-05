@@ -1,7 +1,7 @@
 import {
   type ClaudeKeepWarmHold,
   DEFAULT_THREAD_REPORT_ON,
-  isWarmClaudeHold,
+  isStalledClaudeHold,
   CommandId,
   MessageId,
   type OrchestrationV2AppThread,
@@ -48,6 +48,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import {
   REPORT_TO_DELIVERY_FAILURE_ITEM_PREFIX,
   REPORT_TO_NOTICE_MESSAGE_PREFIX,
+  quotaWaitNoticeCommandId,
   recordReportToDeliveryFailure,
   reportToDeliveryFailureItemId,
 } from "./ReportToDeliveryFailure.fork.ts";
@@ -150,6 +151,7 @@ const make = Effect.gen(function* () {
       active,
       inboxOnly,
     } = input;
+    const holdId = active !== undefined && "holdId" in active ? active.holdId : undefined;
     const delivery = inboxOnly === true ? { inboxOnly } : {};
     if (destination.environmentId !== undefined) {
       yield* remote.enqueue(
@@ -197,6 +199,7 @@ const make = Effect.gen(function* () {
       .dispatch({
         type: "message.dispatch",
         ...ids,
+        ...(holdId === undefined ? {} : { commandId: quotaWaitNoticeCommandId(holdId) }),
         ...delivery,
         threadId: ownerThreadId,
         text: input.text,
@@ -212,7 +215,13 @@ const make = Effect.gen(function* () {
         createdBy: "agent",
         creationSource: "server",
       })
-      .pipe(Effect.tapError(() => failed("T3 Code could not confirm delivery.")));
+      .pipe(
+        Effect.catchTags({
+          OrchestratorCommandIdConflictError: (error) =>
+            holdId === undefined ? Effect.fail(error) : Effect.void,
+        }),
+        Effect.tapError(() => failed("T3 Code could not confirm delivery.")),
+      );
   });
 
   const resultText = Effect.fnUntraced(function* (threadId: ThreadId, run: OrchestrationV2Run) {
@@ -421,7 +430,7 @@ const make = Effect.gen(function* () {
     const context = yield* reportingThread(threadId, true);
     if (context === undefined) return;
     const { thread, reportTo } = context;
-    const status = isWarmClaudeHold(hold) ? "stalled" : "held";
+    const status = isStalledClaudeHold(hold) ? "stalled" : "held";
     yield* send({
       thread,
       owner: reportTo,
@@ -505,6 +514,14 @@ const make = Effect.gen(function* () {
 
   const recover: ReportToNotices["Service"]["recover"] = Effect.fn("ReportToNotices.recover")(
     function* () {
+      for (const item of yield* projections.getOpenQuotaWaits()) {
+        if (item.type !== "system_notice" || item.keepWarm === undefined) continue;
+        yield* onHold(item.threadId, item.id, item.keepWarm).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("recovering a reportTo quota wait notice failed", { cause }),
+          ),
+        );
+      }
       const threads = yield* projections.getReportingThreads();
       for (const thread of threads) {
         if (thread.reportTo?.on === "never") continue;

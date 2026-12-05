@@ -1,5 +1,5 @@
 import {
-  isWarmClaudeHold,
+  isStalledClaudeHold,
   CommandId,
   type RunId,
   idleCompactionOf,
@@ -1140,11 +1140,19 @@ function threadStall(
   shell: Pick<OrchestrationV2ThreadShell, "keepWarmHold">,
 ): Pick<OrchestratorMcpThreadListItem, "stalled" | "accountHold"> {
   const hold = shell.keepWarmHold;
-  if (!hold) return {};
-  if (!isWarmClaudeHold(hold)) {
+  if (!hold || hold.released) return {};
+  const { cache, refresh, cacheExpiresAt, accountSpent } = hold;
+  const cacheEvidence = {
+    ...(cache === undefined ? {} : { cache }),
+    ...(refresh === undefined ? {} : { refresh }),
+    ...(cacheExpiresAt === undefined ? {} : { cacheExpiresAt }),
+    ...(accountSpent === undefined ? {} : { accountSpent }),
+  };
+  if (!isStalledClaudeHold(hold)) {
     return {
       accountHold: {
-        ...(hold.kind === "pin" ? {} : { legacyRelease: true as const }),
+        ...cacheEvidence,
+        ...(hold.kind === "pin" || hold.accountSpent ? {} : { legacyRelease: true as const }),
         ...(hold.reason === undefined ? {} : { reason: hold.reason }),
         ...(hold.protectedReserve ? { protectedReserve: true as const } : {}),
         ...(hold.waitingForAccount ? { waitingForAccount: true as const } : {}),
@@ -1159,6 +1167,8 @@ function threadStall(
   return {
     stalled: {
       kind: "keep_warm",
+      ...cacheEvidence,
+      ...(hold.account === undefined ? {} : { account: hold.account }),
       ...(hold.kind === "pin" ? { pinHold: true as const } : {}),
       ...(hold.waitingForAccount ? { waitingForAccount: true as const } : {}),
       ...(hold.resetUnknown ? { resetUnknown: true as const } : {}),
@@ -1818,6 +1828,7 @@ const make = Effect.gen(function* () {
       input.settled !== undefined && "settled",
       input.snoozed !== undefined && "snoozed",
       input.stalled !== undefined && "stalled",
+      input.held !== undefined && "held",
       input.includeSubagents === false && "includeSubagents",
     ].filter((name) => name !== false);
     if (ignored.length > 0) {
@@ -2905,7 +2916,9 @@ const make = Effect.gen(function* () {
     const startupBlock = observeStart?.(requestedTimeoutMs).pipe(
       Effect.flatMap((startOutcome) =>
         startOutcome !== undefined &&
-        (startOutcome.state === "held" || startOutcome.state === "failed")
+        (startOutcome.state === "held" ||
+          startOutcome.state === "stalled" ||
+          startOutcome.state === "failed")
           ? readTask(scope, taskId).pipe(
               Effect.map((result) => Option.some(withDelegateStartOutcome(result, startOutcome))),
             )
@@ -4944,6 +4957,7 @@ const make = Effect.gen(function* () {
       // inactive threads when only live threads can match.
       const mayBeLiveIds =
         input.stalled === true ||
+        input.held === true ||
         (statuses !== null &&
           [...statuses].every((status) => LIVE_LISTED_THREAD_STATUSES.has(status)))
           ? new Set(
@@ -4987,14 +5001,27 @@ const make = Effect.gen(function* () {
       const limit = input.limit ?? DEFAULT_THREAD_LIST_LIMIT;
       let page: ReadonlyArray<OrchestrationV2ThreadShell>;
       let total: number;
-      if (statuses === null && input.snoozed === undefined && input.stalled === undefined) {
+      if (
+        statuses === null &&
+        input.snoozed === undefined &&
+        input.stalled === undefined &&
+        input.held === undefined
+      ) {
         total = candidates.length;
         page = yield* shellsOf(candidates.slice(cursor, cursor + limit));
       } else {
         // Status, snooze and stall state are derived from the shell.
         const filtered = (yield* shellsOf(candidates))
           .filter((thread) => statuses === null || statuses.has(threadStatus(thread)))
-          .filter((thread) => input.stalled !== true || thread.keepWarmHold != null)
+          .filter((thread) => {
+            if (input.held !== true && input.stalled !== true) return true;
+            const hold = thread.keepWarmHold;
+            return (
+              hold != null &&
+              !hold.released &&
+              (isStalledClaudeHold(hold) ? input.stalled === true : input.held === true)
+            );
+          })
           .filter(
             (thread) => input.snoozed === undefined || isSnoozed(thread, nowMs) === input.snoozed,
           );
@@ -5392,36 +5419,58 @@ const make = Effect.gen(function* () {
         );
       const sender = scope.client?.senderThread;
       const delegatedFrom = target.thread.delegatedFrom;
-      const delegatedUsageWaits =
-        result.run !== null &&
-        target.thread.reportTo == null &&
+      const delegatedUsageWaits = [];
+      const waitedRun = result.run;
+      if (
+        waitedRun !== null &&
         scope.client?.linked === true &&
         sender !== undefined &&
         delegatedFrom?.environmentId === sender.environmentId &&
         delegatedFrom.threadId === sender.threadId
-          ? (yield* threadManagement
-              .getThreadRecords(input.threadId, ["turnItems"], {
-                turnItemRunIds: [result.run.id],
-                turnItemTypes: ["system_notice"],
-              })
-              .pipe(Effect.mapError(threadManagementFailure))).turnItems.flatMap((item) =>
-              item.type === "system_notice" && item.keepWarm !== undefined
-                ? [
-                    {
-                      id: item.id,
-                      status: isWarmClaudeHold(item.keepWarm)
-                        ? ("stalled" as const)
-                        : ("held" as const),
-                      active: item.status === "running",
-                      reason:
-                        item.status === "running"
-                          ? describeKeepWarmHold(item.keepWarm)
-                          : item.message,
-                    },
-                  ]
-                : [],
+      ) {
+        const records = yield* threadManagement
+          .getThreadRecords(input.threadId, ["runs", "turnItems"], {
+            ...(!input.untilDelegatedWorkSettled ? { turnItemRunIds: [waitedRun.id] } : {}),
+            turnItemTypes: ["system_notice"],
+          })
+          .pipe(Effect.mapError(threadManagementFailure));
+        const runs = new Map(records.runs.map((run) => [run.id, run] as const));
+        for (const item of records.turnItems) {
+          if (item.runId === null || item.type !== "system_notice" || item.keepWarm === undefined)
+            continue;
+          if (item.runId !== waitedRun.id) {
+            const run = runs.get(item.runId);
+            if (
+              run === undefined ||
+              run.ordinal < waitedRun.ordinal ||
+              (run.delegatedTaskId !== undefined && run.delegatedTaskId !== taskId) ||
+              (result.resultRun !== undefined && run.ordinal > result.resultRun.ordinal)
             )
-          : [];
+              continue;
+          }
+          const followsLinkedParent = yield* threadManagement
+            .claimLinkedQuotaWaitNotice({
+              threadId: input.threadId,
+              itemId: item.id,
+              mayClaim: records.thread.reportTo == null,
+            })
+            .pipe(
+              Effect.mapError((cause) =>
+                failure(
+                  "orchestration_error",
+                  `Could not reserve a linked quota wait notice: ${errorMessage(cause)}`,
+                ),
+              ),
+            );
+          if (!followsLinkedParent) continue;
+          delegatedUsageWaits.push({
+            id: item.id,
+            status: isStalledClaudeHold(item.keepWarm) ? ("stalled" as const) : ("held" as const),
+            active: item.status === "running",
+            reason: item.status === "running" ? describeKeepWarmHold(item.keepWarm) : item.message,
+          });
+        }
+      }
       return {
         threadId: input.threadId,
         runId: result.run?.id ?? null,

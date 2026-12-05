@@ -21089,9 +21089,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           const receipt = yield* commandReceipts
             .getByCommandId(notice.commandId)
             .pipe(mapDispatchError(command));
-          if (Option.isNone(receipt)) break;
+          if (
+            Option.isNone(receipt) ||
+            command.messageId.startsWith("message:delegated-task-held:usage:")
+          )
+            break;
           if (receipt.value.status !== "rejected") {
-            if (!command.messageId.startsWith("message:delegated-task-held:")) break;
+            if (
+              receipt.value.threadId !== command.threadId ||
+              !command.messageId.startsWith("message:delegated-task-held:")
+            )
+              break;
             const { messages } = yield* projectionStore
               .getThreadRecords(command.threadId, ["messages"], { messageIds: [command.messageId] })
               .pipe(mapDispatchError(command));

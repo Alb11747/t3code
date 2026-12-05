@@ -170,8 +170,8 @@ it.effect("reports a router hold that arrives while the first turn is starting",
     yield* Deferred.await(harness.listening);
     yield* harness.move("held");
     const outcome = yield* Fiber.join(waiting);
-    assert.equal(outcome.state, "held");
-    if (outcome.state !== "held") return;
+    assert.equal(outcome.state, "stalled");
+    if (outcome.state !== "stalled" && outcome.state !== "held") return;
     assert.equal(outcome.hold?.kind, "keep_warm");
     assert.equal(outcome.hold?.account, "claude-test");
     assert.equal(outcome.hold?.releaseAt, resetAt);
@@ -208,6 +208,30 @@ it.effect.each([
       assert.equal(outcome.hold?.resetAt, "resetUnknown" in flags ? null : resetAt);
       assert.equal(outcome.hold?.action, action);
     }),
+);
+
+it.effect("reports a warm spent account without recommending release", () =>
+  Effect.gen(function* () {
+    const harness = yield* setup("claudeAgent", "strong", {
+      kind: "pin",
+      cache: "warm",
+      refresh: "none",
+      accountSpent: true,
+      cacheExpiresAt: resetAt,
+      usageHoldOverride: true,
+      resetAt,
+      releaseAt: resetAt,
+      quotaWaitSince,
+    });
+    yield* harness.move("held");
+    const outcome = yield* harness.wait;
+    assert.equal(outcome.state, "held");
+    assert.include(outcome.reason, `cache expires at ${resetAt}`);
+    if (outcome.state === "held") {
+      assert.isUndefined(outcome.hold?.action);
+      assert.include(outcome.next, "switch to another account if it has quota");
+    }
+  }),
 );
 
 it.effect("uses the persisted startup failure even if the provider never accepts", () =>
@@ -280,7 +304,7 @@ it.effect("checks a pending run before the background router poll would report i
     );
     yield* Deferred.await(harness.listening);
     yield* TestClock.adjust("10 seconds");
-    assert.equal((yield* Fiber.join(waiting)).state, "held");
+    assert.equal((yield* Fiber.join(waiting)).state, "stalled");
   }),
 );
 

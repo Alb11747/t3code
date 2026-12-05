@@ -1,9 +1,10 @@
 import {
   CommandId,
   MessageId,
-  isWarmClaudeHold,
+  isStalledClaudeHold,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Subagent,
+  type OrchestrationV2TurnItem,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -20,6 +21,7 @@ import { forkParked } from "../serverActivation.ts";
 import { routerHoldFollowsTurn, routerHoldOutcome } from "../provider/ClaudeKeepWarm.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { quotaWaitNoticeCommandId } from "./ReportToDeliveryFailure.fork.ts";
 
 /**
  * Tells an owner when a child's prompt is held in its queue or its provider expects a long wait.
@@ -93,10 +95,7 @@ const make = Effect.gen(function* () {
     });
   });
 
-  const wakeOwnerForUsageHold = Effect.fnUntraced(function* (
-    event: Extract<OrchestrationV2DomainEvent, { type: "turn-item.updated" }>,
-  ) {
-    const item = event.payload;
+  const wakeOwnerForUsageHold = Effect.fnUntraced(function* (item: OrchestrationV2TurnItem) {
     if (
       item.type !== "system_notice" ||
       item.status !== "running" ||
@@ -106,7 +105,7 @@ const make = Effect.gen(function* () {
       item.providerTurnId === null
     )
       return;
-    const { thread: child, runs } = yield* projections.getThreadRecords(event.threadId, ["runs"], {
+    const { thread: child, runs } = yield* projections.getThreadRecords(item.threadId, ["runs"], {
       runIds: [item.runId],
     });
     const run = runs[0];
@@ -114,7 +113,7 @@ const make = Effect.gen(function* () {
     if (run?.activeAttemptId == null || child.reportTo != null) return;
     const {
       providerTurns: [turn],
-    } = yield* projections.getThreadRecords(event.threadId, ["providerTurns"], {
+    } = yield* projections.getThreadRecords(item.threadId, ["providerTurns"], {
       providerTurnIds: [item.providerTurnId],
     });
     if (
@@ -153,29 +152,31 @@ const make = Effect.gen(function* () {
     )
       return;
     const outcome = routerHoldOutcome(child.id, item.keepWarm);
-    const status = isWarmClaudeHold(item.keepWarm) ? "stalled" : "held";
-    yield* engine.dispatch({
-      type: "message.dispatch",
-      commandId: CommandId.make(`server:delegated-task-held:usage:${item.id}`),
-      threadId: ownerId,
-      messageId: MessageId.make(`message:delegated-task-held:usage:${item.id}`),
-      text: `Delegated task ${task.id} in thread ${child.id} is ${status}. ${outcome.reason} The next router release or check is at ${item.keepWarm.releaseAt}. ${outcome.next}`,
-      notification: {
-        source: { kind: "delegated_task", taskIds: [task.id], childThreadId: child.id },
-        outcome: "updated",
-        summary: `Delegated task is ${status}`,
-      },
-      attachments: [],
-      dispatchMode: { type: "queue_after_active" },
-      createdBy: "agent",
-      creationSource: "server",
-    });
+    const status = isStalledClaudeHold(item.keepWarm) ? "stalled" : "held";
+    yield* engine
+      .dispatch({
+        type: "message.dispatch",
+        commandId: quotaWaitNoticeCommandId(item.id),
+        threadId: ownerId,
+        messageId: MessageId.make(`message:delegated-task-held:usage:${item.id}`),
+        text: `Delegated task ${task.id} in thread ${child.id} is ${status}. ${outcome.reason} The next router release or check is at ${item.keepWarm.releaseAt}. ${outcome.next}`,
+        notification: {
+          source: { kind: "delegated_task", taskIds: [task.id], childThreadId: child.id },
+          outcome: "updated",
+          summary: `Delegated task is ${status}`,
+        },
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      })
+      .pipe(Effect.catchTags({ OrchestratorCommandIdConflictError: () => Effect.void }));
   });
 
   const handle: DelegatedTaskHoldReactor["Service"]["handle"] = Effect.fnUntraced(
     function* (event) {
       if (event.type === "turn-item.updated") {
-        yield* wakeOwnerForUsageHold(event);
+        yield* wakeOwnerForUsageHold(event.payload);
         return;
       }
       if (event.type !== "subagent.updated") return;
@@ -218,6 +219,21 @@ const make = Effect.gen(function* () {
       ).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("delegated task hold event stream failed", { cause }),
+        ),
+      ),
+    );
+    yield* forkParked(
+      Effect.gen(function* () {
+        for (const item of yield* projections.getOpenQuotaWaits()) {
+          yield* wakeOwnerForUsageHold(item).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("recovering a delegated quota wait notice failed", { cause }),
+            ),
+          );
+        }
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("reading delegated quota waits for recovery failed", { cause }),
         ),
       ),
     );

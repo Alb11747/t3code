@@ -13041,13 +13041,10 @@
   "1c7159b2a2e3c670": "wechselt bei aufgebrauchtem Limit auf ein anderes Konto",
   "8e8b87c91d7eacf2": "außerhalb von T3 festgelegt",
   "8f096e5f87d59e9e": "Unbekanntes Konto",
-  "6fa5b120098af5a8": "hält den Cache warm",
-  "db20e140f0a8d51a": "wartet auf Kontingent",
   "6f106400a0fe7d9d": [["percent"], " % der üblichen Reserve"],
   "3b28e13aab26a795": ["festgelegt von ", ["actor"]],
   "7227fa8bd55c5c1e": "Neue Threads",
   "86994e44d6b6624f": "Angeheftete Threads",
-  "3f41d09a051eb840": "Angehaltene Anfragen",
   "51a8c878d09e097a": "Überschreibungen der Sicherheitsmarge",
   "b3c8cb99ff723d57": [
     [
@@ -13295,5 +13292,13 @@
   "27395463b5a933d7": "Zurückgestellt",
   "b17810be5a5a8ad5": "Angehalten",
   "f5d01a33811afdfe": "Zurückgestellt",
-  "bf243711e6c60eef": "Angehalten"
+  "bf243711e6c60eef": "Angehalten",
+  "df639baa325751af": "Der Prompt-Cache ist noch warm.",
+  "31cbdfae50b8f725": ["Der Prompt-Cache läuft ", ["time"], " ab."],
+  "5cb17ddf92c8a8b0": ["Angehalten, während ", ["account"], " kein Kontingent hat"],
+  "c5c1864e89fd5c3f": ["Wartet, weil ", ["account"], " kein Kontingent hat"],
+  "cb53541bdd69d0c5": ["Der Router prüft erneut ", ["releaseAt"], "."],
+  "5a06944b3cd8eb05": "Stockt",
+  "069b195c7b74cd96": "Zurückgestellt",
+  "696d283cb161db8c": "Wartezeiten am Router"
 }

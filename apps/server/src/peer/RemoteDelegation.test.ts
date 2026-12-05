@@ -312,7 +312,7 @@ const boxToolkitLayer = (
               ? []
               : [
                   runOf(status),
-                  ...(sent.length === 0
+                  ...(sent.length === 0 && usageWait?.runId !== boxLaterRunId
                     ? []
                     : [
                         {
@@ -609,6 +609,8 @@ const boxToolkitLayer = (
       there(mocked.getThreadRecords(args[0]), (real) => real.getThreadRecords(...args))) as never,
     getReportingThreads: (threadId) =>
       there(Effect.succeed([]), (real) => real.getReportingThreads(threadId)),
+    claimLinkedQuotaWaitNotice: (input) =>
+      there(Effect.succeed(input.mayClaim), (real) => real.claimLinkedQuotaWaitNotice(input)),
     getRunCount: (threadId) =>
       there(mocked.getRunCount(threadId), (real) => real.getRunCount(threadId)),
     waitForThread: (input) =>
@@ -1369,61 +1371,63 @@ it.effect("a task delegated to the box wakes the laptop's parent when it ends th
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
-it.effect("a quota wait on a linked delegate wakes its parent once", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const child = yield* makeBoxThread;
-      const b = yield* serveBox(child);
-      const offers = yield* SubscriptionRef.make<
-        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
-      >([]);
-      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
-      const a = yield* makeLaptop(database, offers);
-      yield* linkTo(a.links, b, "full-access");
-      yield* seedParent(a);
-      const now = yield* DateTime.now;
-      const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 1 }));
-      yield* Ref.set(
-        child.afterLaunch,
-        Effect.gen(function* () {
-          const threadId = yield* Ref.get(child.launched);
-          if (threadId === null) return yield* Effect.die("The test child has no thread.");
-          yield* Ref.set(child.usageWait, {
-            type: "system_notice",
-            status: "running",
-            id: TurnItemId.make("item:box-hold"),
-            threadId,
-            runId: boxRunId,
-            nodeId: null,
-            providerThreadId: null,
-            providerTurnId: null,
-            nativeItemRef: null,
-            parentItemId: null,
-            ordinal: 1,
-            title: "Reserve",
-            message: "Stalled by the router's reserve.",
-            startedAt: now,
-            completedAt: null,
-            updatedAt: now,
-            keepWarm: { cache: "warm", protectedReserve: true, resetAt, releaseAt: resetAt },
-          });
-        }),
-      );
-      const delegated = yield* delegateToBox(a);
-      yield* Deferred.await(child.usageWaitObservedTwice);
-      yield* Ref.set(child.reply, "The box finished.");
-      yield* Ref.set(child.status, "completed");
-      yield* Deferred.succeed(child.finished, undefined);
-      yield* taskResult(a, delegated.taskId);
-      const { messages } = yield* a.orchestrator.getThreadProjection(parentThreadId);
-      const notices = messages.filter(({ id }) =>
-        id.startsWith("message:delegated-task-held:remote:"),
-      );
-      expect(notices).toHaveLength(1);
-      expect(notices[0]?.text).toContain("is stalled");
-      expect(notices[0]?.text).toContain("usage reserve");
-    }),
-  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+it.effect.each([boxRunId, boxLaterRunId])(
+  "a quota wait on linked run %s wakes its parent once",
+  (heldRun) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const child = yield* makeBoxThread;
+        const b = yield* serveBox(child);
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const a = yield* makeLaptop(database, offers);
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedParent(a);
+        const now = yield* DateTime.now;
+        const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 1 }));
+        yield* Ref.set(
+          child.afterLaunch,
+          Effect.gen(function* () {
+            const threadId = yield* Ref.get(child.launched);
+            if (threadId === null) return yield* Effect.die("The test child has no thread.");
+            yield* Ref.set(child.usageWait, {
+              type: "system_notice",
+              status: "running",
+              id: TurnItemId.make("item:box-hold"),
+              threadId,
+              runId: heldRun,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              title: "Reserve",
+              message: "Stalled by the router's reserve.",
+              startedAt: now,
+              completedAt: null,
+              updatedAt: now,
+              keepWarm: { cache: "warm", protectedReserve: true, resetAt, releaseAt: resetAt },
+            });
+          }),
+        );
+        const delegated = yield* delegateToBox(a);
+        yield* Deferred.await(child.usageWaitObservedTwice);
+        yield* Ref.set(child.reply, "The box finished.");
+        yield* Ref.set(child.status, "completed");
+        yield* Deferred.succeed(child.finished, undefined);
+        yield* taskResult(a, delegated.taskId);
+        const { messages } = yield* a.orchestrator.getThreadProjection(parentThreadId);
+        const notices = messages.filter(({ id }) =>
+          id.startsWith("message:delegated-task-held:remote:"),
+        );
+        expect(notices).toHaveLength(1);
+        expect(notices[0]?.text).toContain("is stalled");
+        expect(notices[0]?.text).toContain("usage reserve");
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
 it.effect.each(["no active parent run", "a newer run owned by another provider"] as const)(

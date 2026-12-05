@@ -153,8 +153,7 @@ the snooze. Enable **Snooze until limits reset** in thread behavior settings to
 snooze limit stops by default. Providers without a reset time offer manual
 retry and the normal snooze choices.
 
-When a CLIProxyAPI quota router makes a Claude turn wait, T3 Code shows **Stalled** while the prompt cache is warm and **Held** while it is cold. The banner names the reason, which can include a usage reserve, a short-session cap, pacing, or a chosen account. The router can forward a request about once an hour to keep a warm cache alive. A cold hold sends no keep-warm requests. **Run now** sends the waiting request now, for 30 minutes or until the reset (older quota
-routers offer **Run until reset**). **Compact** stops the turn, compacts, and
+When a CLIProxyAPI quota router makes a Claude turn wait, T3 Code shows **Stalled** while the router keeps the prompt cache warm and **Held** when the wait has no refresh. The banner names the reason, which can include a usage reserve, a short-session cap, pacing, or a chosen account. The router can forward a request about once an hour to keep a warm cache alive. A hold sends no keep-warm requests. If the account is out of quota, wait or switch to an account with quota. Where the router can override its policy, **Run now** sends the waiting request now, for 30 minutes or until the reset (older quota routers offer **Run until reset**). On a stall whose account can compact, **Compact** stops the turn, compacts, and
 continues, so the smaller conversation can move to an account with quota.
 For a long conversation, **Compact and switch** picks that account: it compacts
 on the warm account, then continues on the one you chose, which writes only the

@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 
+import { RouterHoldCache } from "./claudeKeepWarm.fork.ts";
 import { IsoDateTime, NonNegativeInt, ThreadId } from "./baseSchemas.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
@@ -243,12 +244,13 @@ const routingNaming = <Account extends Schema.Top>(account: Account) =>
           session: Schema.NullOr(Schema.String),
         }),
       ),
-      /** Requests the router is holding now: `pin` for a stall pin, `keep_warm` for a warm cache. */
+      /** Requests currently waiting on the router. */
       held: Schema.optional(
         Schema.Array(
           Schema.Struct({
             account: Schema.NullOr(account),
             kind: Schema.String,
+            ...RouterHoldCache.fields,
             releaseAt: IsoDateTime,
             resetAt: Schema.NullOr(IsoDateTime),
             thread: RoutedThread,

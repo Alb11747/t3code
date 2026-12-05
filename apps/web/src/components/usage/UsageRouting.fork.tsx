@@ -4,12 +4,13 @@ import {
   type AtomCommandResult,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type {
-  EnvironmentId,
-  RouterProvider,
-  ThreadAccountRouting,
-  ThreadId,
-  UsageLimitSourceSnapshot,
+import {
+  isStalledClaudeHold,
+  type EnvironmentId,
+  type RouterProvider,
+  type ThreadAccountRouting,
+  type ThreadId,
+  type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
@@ -225,7 +226,7 @@ function RoutingSection(props: {
       {routing.held?.length ? (
         <div className="flex flex-col gap-1">
           <h3 className="text-xs text-muted-foreground">
-            <T>Held requests</T>
+            <T>Router waits</T>
           </h3>
           {routing.held.map((hold) => (
             <RoutingRow
@@ -233,7 +234,7 @@ function RoutingSection(props: {
               title={sessionTitle(hold.thread, hold.session)}
               detail={[
                 hold.account ? nameOf(hold.account) : gt`Unknown account`,
-                hold.kind === "keep_warm" ? gt`keeping its cache warm` : gt`waiting for quota`,
+                isStalledClaudeHold(hold) ? gt`Stalled` : gt`Held`,
                 until(hold.releaseAt),
               ]
                 .filter(Boolean)

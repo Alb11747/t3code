@@ -1,6 +1,6 @@
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
-  isWarmClaudeHold,
+  isStalledClaudeHold,
   applyOrchestrationV2ThreadVisit,
   OrchestrationV2AgentInbox,
   pendingGuestMessageCount,
@@ -832,6 +832,10 @@ export interface ProjectionStoreV2Shape {
    * Fork: unarchived threads that report to `ownerThreadId`, or with none given, every unarchived
    * thread that reports to any thread. Reads through `fork_threads_report_to_idx`.
    */
+  readonly getOpenQuotaWaits: () => Effect.Effect<
+    ReadonlyArray<OrchestrationV2TurnItem>,
+    ProjectionStoreSetupError
+  >;
   readonly getReportingThreads: (
     ownerThreadId?: ThreadId,
     ownerEnvironmentId?: EnvironmentId,
@@ -2623,7 +2627,7 @@ function shellFromState(input: {
     activeRunId: input.state.activeRunId,
     blockedOnThreadWait: input.state.blockedOnThreadWait,
     keepWarmStalled:
-      input.state.keepWarmHold !== null && isWarmClaudeHold(input.state.keepWarmHold),
+      input.state.keepWarmHold !== null && isStalledClaudeHold(input.state.keepWarmHold),
     keepWarmHold: input.state.keepWarmHold,
     activityRunStatus: input.state.activityRunStatus,
     activityRunStartedAt: input.state.activityRunStartedAt,
@@ -10289,6 +10293,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );
 
+    const getOpenQuotaWaits: ProjectionStoreV2Shape["getOpenQuotaWaits"] = Effect.fn(
+      "ProjectionStore.getOpenQuotaWaits",
+    )(
+      function* () {
+        const rows = yield* sql<PayloadRow>`
+        SELECT item.payload_json FROM orchestration_v2_projection_threads AS thread
+        CROSS JOIN orchestration_v2_projection_turn_items AS item
+          INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+        WHERE thread.deleted_at IS NULL AND thread.archived_at IS NULL
+          AND item.thread_id = thread.thread_id AND item.type = 'system_notice'
+          AND item.status = 'running' AND json_type(item.payload_json, '$.keepWarm') = 'object'
+        ORDER BY item.ordinal
+      `;
+        return yield* Effect.forEach(rows, (row) => decodeTurnItemPayload(row.payload_json));
+      },
+      Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+    );
+
     // Keep the reportTo expression identical to fork_threads_report_to_idx so SQLite uses it.
     const getReportingThreads = Effect.fn("ProjectionStore.getReportingThreads")(
       function* (ownerThreadId?: ThreadId, ownerEnvironmentId?: EnvironmentId) {
@@ -11484,6 +11506,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadsWithIssueWatches: readOnReader(getThreadsWithIssueWatches),
       getThreadsWithAccountChoices: readOnReader(getThreadsWithAccountChoices),
       getPacedThreads: readOnReader(getPacedThreads),
+      getOpenQuotaWaits: readOnReader(getOpenQuotaWaits),
       getReportingThreads: readOnReader(getReportingThreads),
       getPendingReportToRuns: readOnReader(getPendingReportToRuns),
       getThreadsByNativeIds: readOnReader(getThreadsByNativeIds),

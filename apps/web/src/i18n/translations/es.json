@@ -22663,8 +22663,6 @@
   "f7f7c82692c54ab6": "El concentrador no muestra esta asignación. Se volverá a fijar en el siguiente turno.",
   "8e8b87c91d7eacf2": "configurado fuera de T3",
   "8f096e5f87d59e9e": "Cuenta desconocida",
-  "6fa5b120098af5a8": "mantiene activa su caché",
-  "db20e140f0a8d51a": "esperando cuota",
   "6f106400a0fe7d9d": [["percent"], " % del margen habitual"],
   "3b28e13aab26a795": ["establecido por ", ["actor"]],
   "693333b3ffa7a7e4": [
@@ -22677,7 +22675,6 @@
   "7227fa8bd55c5c1e": "Nuevos hilos",
   "4f113bb0bc732b3d": "Borrar",
   "86994e44d6b6624f": "Hilos fijados",
-  "3f41d09a051eb840": "Solicitudes retenidas",
   "51a8c878d09e097a": "Ajustes del margen de seguridad",
   "37434722ea3ccff1": "Guardado, pero inactivo",
   "d61261788b5b3809": [
@@ -22906,5 +22903,11 @@
   "b17810be5a5a8ad5": "En espera activa",
   "27395463b5a933d7": "Retenido",
   "5a06944b3cd8eb05": "En espera activa",
-  "069b195c7b74cd96": "Retenido"
+  "069b195c7b74cd96": "Retenido",
+  "df639baa325751af": "La caché del contexto sigue activa.",
+  "31cbdfae50b8f725": ["La caché del contexto caduca ", ["time"], "."],
+  "5cb17ddf92c8a8b0": ["En pausa mientras ", ["account"], " no tiene cuota"],
+  "c5c1864e89fd5c3f": ["En espera porque ", ["account"], " no tiene cuota"],
+  "cb53541bdd69d0c5": ["El enrutador comprueba de nuevo ", ["releaseAt"], "."],
+  "696d283cb161db8c": "Esperas del enrutador"
 }

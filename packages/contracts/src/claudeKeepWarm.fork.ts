@@ -4,15 +4,18 @@ import { IsoDateTime, ThreadId } from "./baseSchemas.ts";
 import { claudeWindowApplies } from "./providerUsageLimits.ts";
 import type { ThreadAccountState } from "./threadAccount.fork.ts";
 
-/**
- * A CLIProxyAPI quota router holding a Claude turn's requests. Warm stalls refresh the
- * prompt cache periodically. A `kind: "pin"` hold blocks the request until placement changes
- * or the account admits it. The cause can be a waiting pin or a router policy.
- */
-export const ClaudeKeepWarmHold = Schema.Struct({
-  kind: Schema.optionalKey(Schema.Literal("pin")),
+export const RouterHoldCache = Schema.Struct({
   /** The router’s current cache evidence on the held account. Absent on older routers. */
   cache: Schema.optionalKey(Schema.Literals(["warm", "cold"])),
+  refresh: Schema.optionalKey(Schema.Literals(["scheduled", "none"])),
+  cacheExpiresAt: Schema.optionalKey(IsoDateTime),
+  accountSpent: Schema.optionalKey(Schema.Literal(true)),
+});
+
+/** A router usage wait. The kind determines which controls can change it. */
+export const ClaudeKeepWarmHold = Schema.Struct({
+  kind: Schema.optionalKey(Schema.Literal("pin")),
+  ...RouterHoldCache.fields,
   /**
    * The account reached its short-session cap, which can hold pinned and unpinned threads.
    */
@@ -56,8 +59,19 @@ export const ClaudeKeepWarmHold = Schema.Struct({
 });
 export type ClaudeKeepWarmHold = typeof ClaudeKeepWarmHold.Type;
 
-export function isWarmClaudeHold(hold: ClaudeKeepWarmHold): boolean {
-  return hold.cache === undefined ? hold.kind !== "pin" : hold.cache === "warm";
+type HoldCacheEvidence = typeof RouterHoldCache.Type & { readonly kind?: string };
+
+export function isWarmClaudeHold(hold: HoldCacheEvidence): boolean {
+  return hold.cache === undefined
+    ? hold.kind === undefined || hold.kind === "keep_warm"
+    : hold.cache === "warm";
+}
+
+export function isStalledClaudeHold(hold: HoldCacheEvidence): boolean {
+  return (
+    isWarmClaudeHold(hold) &&
+    (hold.refresh === undefined ? hold.accountSpent !== true : hold.refresh === "scheduled")
+  );
 }
 
 /** A manual switch can pick an account even when its usage reading is unavailable. */
@@ -106,6 +120,8 @@ export function hasHoldAccountAlternative(
 /** The quota router is waiting with a warm prompt cache. The reason may be a routing policy. */
 export const OrchestratorMcpThreadStall = Schema.Struct({
   kind: Schema.Literal("keep_warm"),
+  ...RouterHoldCache.fields,
+  account: Schema.optional(Schema.String),
   /** The request is blocked by the router’s pin mechanism. */
   pinHold: Schema.optional(Schema.Literal(true)),
   waitingForAccount: Schema.optional(Schema.Literal(true)),
@@ -124,10 +140,11 @@ export const OrchestratorMcpThreadStall = Schema.Struct({
   releaseAt: IsoDateTime,
 });
 
-/** The quota router is waiting with a cold prompt cache. */
+/** The quota router is waiting without refreshing the prompt cache. */
 export const OrchestratorMcpThreadAccountHold = Schema.Struct({
   /** The router exposes its legacy release control for this request. */
   legacyRelease: Schema.optional(Schema.Literal(true)),
+  ...RouterHoldCache.fields,
   reason: Schema.optional(Schema.Literal("short_cap")),
   protectedReserve: Schema.optional(Schema.Literal(true)),
   waitingForAccount: Schema.optional(Schema.Literal(true)),

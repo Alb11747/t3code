@@ -1,5 +1,5 @@
 import {
-  isWarmClaudeHold,
+  isStalledClaudeHold,
   type ClaudeKeepWarmHold,
   type OrchestrationV2TurnItem,
   type RunId,
@@ -30,5 +30,8 @@ export function keepWarmShellFields(
   turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
 ) {
   const keepWarmHold = deriveKeepWarmHold(activeRunId, turnItems);
-  return { keepWarmStalled: keepWarmHold !== null && isWarmClaudeHold(keepWarmHold), keepWarmHold };
+  return {
+    keepWarmStalled: keepWarmHold !== null && isStalledClaudeHold(keepWarmHold),
+    keepWarmHold,
+  };
 }

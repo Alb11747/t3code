@@ -75,6 +75,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
+import { quotaWaitNoticeCommandId } from "./ReportToDeliveryFailure.fork.ts";
 import {
   COMPACTION_BACKLOG_FAILURE_CODE,
   readCompactionBacklogError,
@@ -562,6 +563,11 @@ export interface ThreadManagementServiceShape {
   }) => Effect.Effect<boolean>;
   /** Receipt replays start no work; skip enablement checks with the same command id so settings cannot reject accepted retries. */
   readonly hasReceipt: (commandId: CommandId, status?: "accepted") => Effect.Effect<boolean>;
+  readonly claimLinkedQuotaWaitNotice: (input: {
+    readonly threadId: ThreadId;
+    readonly itemId: TurnItemId;
+    readonly mayClaim: boolean;
+  }) => Effect.Effect<boolean, CommandReceiptStore.CommandReceiptStoreV2Error>;
   readonly waitForThread: (
     input: ThreadManagementWaitInput,
   ) => Effect.Effect<ThreadManagementWaitResult, ThreadManagementError>;
@@ -732,6 +738,31 @@ const make = Effect.gen(function* () {
           Option.isSome(receipt) && (status === undefined || receipt.value.status === status),
       ),
     );
+
+  const claimLinkedQuotaWaitNotice: ThreadManagementServiceShape["claimLinkedQuotaWaitNotice"] =
+    Effect.fn("ThreadManagement.claimLinkedQuotaWaitNotice")(function* ({
+      threadId,
+      itemId,
+      mayClaim,
+    }) {
+      const commandId = quotaWaitNoticeCommandId(itemId);
+      const commandType = "quota-wait.follow-linked";
+      if (
+        mayClaim &&
+        (yield* receipts.insertIfAbsent({
+          commandId,
+          commandType,
+          threadId,
+          acceptedAt: yield* DateTime.now,
+          resultSequence: 0,
+          status: "accepted",
+          error: null,
+        }))
+      )
+        return true;
+      const receipt = Option.getOrUndefined(yield* receipts.getByCommandId(commandId));
+      return receipt?.threadId === threadId && receipt.commandType === commandType;
+    });
 
   const ensureLegacyTranscript = Effect.fn(
     "orchestrationV2.threadManagement.ensureLegacyTranscript",
@@ -2412,6 +2443,7 @@ const make = Effect.gen(function* () {
     assertProviderInstanceEnabled,
     isProviderInstanceEnabledForProject,
     hasReceipt,
+    claimLinkedQuotaWaitNotice,
     waitForThread,
     settleAfterRun,
     settleThread,

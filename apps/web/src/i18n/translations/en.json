@@ -22377,8 +22377,6 @@
   "f7f7c82692c54ab6": "The hub does not list this pin. The next turn pins it again.",
   "8e8b87c91d7eacf2": "set outside T3",
   "8f096e5f87d59e9e": "Unknown account",
-  "6fa5b120098af5a8": "keeping its cache warm",
-  "db20e140f0a8d51a": "waiting for quota",
   "6f106400a0fe7d9d": [["percent"], "% of the usual headroom"],
   "3b28e13aab26a795": ["set by ", ["actor"]],
   "693333b3ffa7a7e4": [
@@ -22391,7 +22389,6 @@
   "7227fa8bd55c5c1e": "New threads",
   "4f113bb0bc732b3d": "Clear",
   "86994e44d6b6624f": "Pinned threads",
-  "3f41d09a051eb840": "Held requests",
   "51a8c878d09e097a": "Safety-margin overrides",
   "37434722ea3ccff1": "stored, not active",
   "d61261788b5b3809": [
@@ -22612,5 +22609,11 @@
   "b17810be5a5a8ad5": "Stalled",
   "27395463b5a933d7": "Held",
   "5a06944b3cd8eb05": "Stalled",
-  "069b195c7b74cd96": "Held"
+  "069b195c7b74cd96": "Held",
+  "df639baa325751af": "The prompt cache is still warm.",
+  "31cbdfae50b8f725": ["The prompt cache expires ", ["time"], "."],
+  "5cb17ddf92c8a8b0": ["Stalled while ", ["account"], " is out of quota"],
+  "c5c1864e89fd5c3f": ["Held because ", ["account"], " is out of quota"],
+  "cb53541bdd69d0c5": ["The router checks again ", ["releaseAt"], "."],
+  "696d283cb161db8c": "Router waits"
 }

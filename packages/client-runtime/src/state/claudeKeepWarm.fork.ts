@@ -1,6 +1,7 @@
 import {
   isCompactionCommandMessage,
   isWarmClaudeHold,
+  isStalledClaudeHold,
   hasHoldAccountAlternative,
   hasHoldAccountChoice,
   type ClaudeKeepWarmHold,
@@ -93,16 +94,15 @@ const NO_STALLED_SUBAGENTS: ReadonlyMap<ThreadId, ReadonlyArray<ThreadId>> = new
  * Each thread's direct subagents that are stalled or have a stalled subagent below them.
  * Side chats can run independently of the parent, so they do not affect its status.
  */
-export function stalledSubagentsByThread(
-  threads: ReadonlyArray<
-    Pick<OrchestrationV2ThreadShell, "id" | "lineage" | "keepWarmStalled" | "keepWarmHold">
-  >,
+export function stalledSubagentsByThread<
+  T extends Pick<OrchestrationV2ThreadShell, "id" | "lineage" | "keepWarmStalled" | "keepWarmHold">,
+>(
+  threads: ReadonlyArray<T>,
+  waits: (thread: T) => boolean = (thread) => claudeThreadWaitStatus(thread) === "stalled",
 ): ReadonlyMap<ThreadId, ReadonlyArray<ThreadId>> {
   const isSubagent = (thread: Pick<OrchestrationV2ThreadShell, "lineage">) =>
     thread.lineage.relationshipToParent === "subagent" && thread.lineage.sideChat !== true;
-  const held = threads.filter(
-    (thread) => isSubagent(thread) && claudeThreadWaitStatus(thread) === "stalled",
-  );
+  const held = threads.filter((thread) => isSubagent(thread) && waits(thread));
   if (held.length === 0) return NO_STALLED_SUBAGENTS;
   const byId = new Map(threads.map((thread) => [thread.id, thread] as const));
   const stalled = new Map<ThreadId, ThreadId[]>();
@@ -128,7 +128,7 @@ export function claudeThreadWaitStatus(
 ): "held" | "stalled" | undefined {
   const hold = thread.keepWarmHold;
   if (hold?.released) return undefined;
-  if (hold) return isWarmClaudeHold(hold) ? "stalled" : "held";
+  if (hold) return isStalledClaudeHold(hold) ? "stalled" : "held";
   return thread.keepWarmStalled === true ? "stalled" : undefined;
 }
 
@@ -208,7 +208,9 @@ export function keepWarmHoldActions(input: {
   // An override sends a waiting pin to its own account even when spent, so an account that is
   // out (not merely ahead of pace) gets fallback instead of a Run now that hits its limit.
   const runNow: KeepWarmRunNow | null =
-    (waitsForPin && hold.paced !== true) || (hold.kind === "pin" && !hold.usageHoldOverride)
+    hold.accountSpent ||
+    (waitsForPin && hold.paced !== true) ||
+    (hold.kind === "pin" && !hold.usageHoldOverride)
       ? null
       : hold.usageHoldOverride
         ? { kind: "override", untilReset: resetAhead }
@@ -218,17 +220,20 @@ export function keepWarmHoldActions(input: {
   const hasChoice = hasHoldAccountChoice(accounts ?? undefined, hold.account);
   const hasAlternative =
     model !== null && hasHoldAccountAlternative(accounts ?? undefined, hold.account, model, now);
-  const switchAccount = pinLike
-    ? hasChoice
-      ? "picker"
-      : null
-    : accounts?.owner
-      ? hasChoice
-        ? "picker"
-        : null
-      : (hold.account === undefined ? hasChoice : hasAlternative)
-        ? "router"
-        : null;
+  const switchAccount =
+    hold.accountSpent && !hasAlternative
+      ? null
+      : pinLike
+        ? hasChoice
+          ? "picker"
+          : null
+        : accounts?.owner
+          ? hasChoice
+            ? "picker"
+            : null
+          : (hold.account === undefined ? hasChoice : hasAlternative)
+            ? "router"
+            : null;
   const allowFallback = waitsForPin && !accounts?.owner && hasAlternative;
   const pause = !pinLike || hold.resetUnknown !== true;
   return {
@@ -238,11 +243,12 @@ export function keepWarmHoldActions(input: {
     allowFallback,
     pause,
     snooze: hold.resetUnknown !== true,
-    compact: !pinLike && isWarmClaudeHold(hold),
+    compact: !pinLike && !hold.accountSpent && isStalledClaudeHold(hold),
     // A smaller context gains little from compacting, and older hosts would switch at once.
     compactAndSwitch:
       !pinLike &&
-      isWarmClaudeHold(hold) &&
+      !hold.accountSpent &&
+      isStalledClaudeHold(hold) &&
       input.heldCompaction !== true &&
       accounts?.compactsHeld === true &&
       (input.contextTokens ?? 0) >= THREAD_ACCOUNT_MOVE_COMPACTION_MIN_TOKENS
@@ -322,11 +328,27 @@ export function keepWarmHoldCopy(
       ),
     };
   }
-  const warm = isWarmClaudeHold(hold);
+  const stalled = isStalledClaudeHold(hold);
+  if (hold.accountSpent) {
+    const account = hold.account ?? resolve(msg("the chosen account"));
+    const cache = !isWarmClaudeHold(hold)
+      ? ""
+      : hold.cacheExpiresAt === undefined
+        ? resolve(msg("The prompt cache is still warm."))
+        : resolve(msg`The prompt cache expires ${{ time: formatTime(hold.cacheExpiresAt) }}.`);
+    return {
+      title: stalled
+        ? resolve(msg`Stalled while ${{ account }} is out of quota`)
+        : resolve(msg`Held because ${{ account }} is out of quota`),
+      description: [cache, resolve(msg`The router checks again ${{ releaseAt }}.`)]
+        .filter(Boolean)
+        .join(" "),
+    };
+  }
   if (hold.protectedReserve) {
     const account = hold.account ?? resolve(msg("the chosen account"));
     return {
-      title: warm
+      title: stalled
         ? resolve(msg("Stalled by the router’s usage reserve"))
         : resolve(msg("Held by the router’s usage reserve")),
       description: hold.resetUnknown
@@ -341,7 +363,7 @@ export function keepWarmHoldCopy(
   if (hold.reason === "short_cap") {
     const account = hold.account ?? resolve(msg("This account"));
     return {
-      title: warm
+      title: stalled
         ? resolve(msg`Stalled at ${{ account }}’s short-session cap`)
         : resolve(msg`Held at ${{ account }}’s short-session cap`),
       description: resolve(
@@ -353,7 +375,7 @@ export function keepWarmHoldCopy(
   if (hold.paced) {
     const account = hold.account ?? resolve(msg("This account"));
     return {
-      title: warm
+      title: stalled
         ? resolve(msg`Stalled while ${{ account }} is ahead of pace`)
         : resolve(msg`Held while ${{ account }} is ahead of pace`),
       description: resolve(
@@ -364,7 +386,7 @@ export function keepWarmHoldCopy(
   if (hold.kind === "pin" || hold.waitingForAccount) {
     const account = hold.account ?? resolve(msg("the chosen account"));
     return {
-      title: warm
+      title: stalled
         ? resolve(msg`Stalled waiting for ${{ account }}`)
         : resolve(msg`Held waiting for ${{ account }}`),
       description: hold.resetUnknown
@@ -384,7 +406,9 @@ export function keepWarmHoldCopy(
     ? resolve(msg`Claude account ${{ account: hold.account }}`)
     : "Claude";
   return {
-    title: warm ? resolve(msg("Stalled to keep cache warm")) : resolve(msg("Held by the router")),
+    title: stalled
+      ? resolve(msg("Stalled to keep cache warm"))
+      : resolve(msg("Held by the router")),
     description:
       hold.window === "7d"
         ? resolve(

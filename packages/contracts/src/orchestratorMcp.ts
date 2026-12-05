@@ -6,6 +6,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 import { AuthMcpClientAccess } from "./auth.ts";
 import {
   ClaudeKeepWarmAction,
+  RouterHoldCache,
   OrchestratorMcpThreadAccountHold,
   OrchestratorMcpThreadStall,
 } from "./claudeKeepWarm.fork.ts";
@@ -417,12 +418,13 @@ const OrchestratorMcpExecutedModel = Schema.NullOr(Schema.String).annotate({
 });
 
 const OrchestratorMcpRouterHold = Schema.Struct({
+  ...RouterHoldCache.fields,
   kind: Schema.Literals(["keep_warm", "account_hold", "paced", "reserve", "short_cap"]),
   account: Schema.optional(Schema.String),
   reason: Schema.String,
   resetAt: Schema.NullOr(IsoDateTime),
   releaseAt: IsoDateTime,
-  action: ClaudeKeepWarmAction,
+  action: Schema.optional(ClaudeKeepWarmAction),
 });
 
 export const OrchestratorMcpRunStartOutcome = Schema.Union([
@@ -431,7 +433,7 @@ export const OrchestratorMcpRunStartOutcome = Schema.Union([
     reason: Schema.String,
   }),
   Schema.Struct({
-    state: Schema.Literal("held"),
+    state: Schema.Literals(["held", "stalled"]),
     reason: Schema.String,
     until: Schema.NullOr(IsoDateTime),
     hold: Schema.optional(OrchestratorMcpRouterHold),
@@ -644,6 +646,7 @@ export const OrchestratorMcpThreadListInput = Schema.Struct({
   settled: Schema.optional(Schema.Boolean),
   snoozed: Schema.optional(Schema.Boolean),
   stalled: Schema.optional(Schema.Literal(true)),
+  held: Schema.optional(Schema.Literal(true)),
   includeSubagents: Schema.optional(Schema.Boolean),
   path: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(4096))),
   includeArchived: Schema.optional(Schema.Boolean),

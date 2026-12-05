@@ -1,11 +1,12 @@
 import { T, useGT, useLocale } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type {
-  EnvironmentId,
-  RouterProvider,
-  ThreadAccountRouting,
-  UsageLimitSourceSnapshot,
+import {
+  isStalledClaudeHold,
+  type EnvironmentId,
+  type RouterProvider,
+  type ThreadAccountRouting,
+  type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { useState } from "react";
@@ -168,7 +169,7 @@ export function UsageRouting(props: {
       })}
       {routing.held?.length ? (
         <Text className="text-xs text-foreground-muted">
-          <T>Held requests</T>
+          <T>Router waits</T>
         </Text>
       ) : null}
       {routing.held?.map((hold) => (
@@ -177,7 +178,7 @@ export function UsageRouting(props: {
           title={titleOf(hold.thread, hold.session)}
           detail={[
             hold.account ? nameOf(hold.account) : gt`Unknown account`,
-            hold.kind === "keep_warm" ? gt`keeping its cache warm` : gt`waiting for quota`,
+            isStalledClaudeHold(hold) ? gt`Stalled` : gt`Held`,
             until(hold.releaseAt),
           ]}
         />

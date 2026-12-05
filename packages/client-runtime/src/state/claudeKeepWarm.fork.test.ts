@@ -158,6 +158,18 @@ const actionsFor = (
 ) => keepWarmHoldActions({ hold, accounts, model: "claude-sonnet-5-5", now: NOW });
 
 describe("keepWarmHoldActions", () => {
+  it("offers a move instead of Run now when a held account is out of quota", () => {
+    const spent = {
+      ...pinHold,
+      cache: "warm",
+      refresh: "none",
+      accountSpent: true,
+      usageHoldOverride: true,
+    } as const;
+    expect(actionsFor(spent).runNow).toBeNull();
+    expect(actionsFor(spent).switchAccount).toBe("picker");
+    expect(actionsFor(spent, accountState(100)).switchAccount).toBeNull();
+  });
   it("offers fallback, not Run now, for a waiting pin whose account is out on every router", () => {
     for (const usageHoldOverride of [undefined, true] as const) {
       const actions = actionsFor({

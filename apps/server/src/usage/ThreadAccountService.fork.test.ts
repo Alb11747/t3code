@@ -1369,6 +1369,10 @@ describe("ThreadAccountService.routing", () => {
           {
             account: OTHER,
             kind: "pin",
+            cache: "warm",
+            refresh: "none",
+            cacheExpiresAt: "2026-11-14T12:20:00.000Z",
+            accountSpent: true,
             releaseAt: "2026-11-14T12:30:00.000Z",
             resetAt: null,
             thread: { id: "thread-1", title: "Pinned" },
@@ -1404,7 +1408,15 @@ describe("ThreadAccountService.routing", () => {
             steers: [{ provider: "claude", account: OWNER, expires_at: "2026-11-20T00:00:00Z" }],
             // A conversation's subagents each hold a request; the section shows the conversation once.
             held: [
-              { session: "native-1", account: OTHER, release_at: "2026-11-14T12:30:00Z" },
+              {
+                session: "native-1",
+                account: OTHER,
+                cache: "warm",
+                refresh: "none",
+                cache_expires_at: "2026-11-14T12:20:00Z",
+                reason: "no_room",
+                release_at: "2026-11-14T12:30:00Z",
+              },
               { session: "native-1", account: OTHER, release_at: "2026-11-14T12:31:00Z" },
             ],
             margins: [

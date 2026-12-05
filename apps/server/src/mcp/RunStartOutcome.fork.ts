@@ -243,7 +243,7 @@ export function startupOutcomeInEnvironment(
   outcome: OrchestratorMcpRunStartOutcome | undefined,
   environment: string | undefined,
 ): OrchestratorMcpRunStartOutcome | undefined {
-  return outcome?.state === "held" && outcome.next !== undefined
+  return (outcome?.state === "held" || outcome?.state === "stalled") && outcome.next !== undefined
     ? { ...outcome, next: holdActionInEnvironment(outcome.next, environment) }
     : outcome;
 }
@@ -253,7 +253,8 @@ export function runReceiptStatus(
   outcome: OrchestratorMcpRunStartOutcome | undefined,
 ): OrchestrationV2Run["status"] {
   if (isTerminalRunStatus(status)) return status;
-  if (outcome?.state === "held") return outcome.hold === undefined ? "queued" : "waiting";
+  if (outcome?.state === "held" || outcome?.state === "stalled")
+    return outcome.hold === undefined ? "queued" : "waiting";
   if (outcome?.state === "failed") return "failed";
   if (outcome?.state === "still-starting" && status === "running") return "starting";
   if (outcome?.state === "started" && (status === "starting" || status === "preparing"))
@@ -268,10 +269,13 @@ export function withDelegateStartOutcome(
   const startOutcome = startupOutcomeInEnvironment(observed, result.remoteChild?.label);
   if (startOutcome === undefined) return result;
   const terminal = isTerminalTaskStatus(result.status);
-  const holdNext = startOutcome.state === "held" ? startOutcome.next : undefined;
+  const holdNext =
+    startOutcome.state === "held" || startOutcome.state === "stalled"
+      ? startOutcome.next
+      : undefined;
   let status = result.status;
   if (!terminal && !result.hasPendingQuestion && result.pendingApproval === null) {
-    if (startOutcome.state === "held")
+    if (startOutcome.state === "held" || startOutcome.state === "stalled")
       status = startOutcome.hold === undefined ? "queued" : "waiting";
     if (startOutcome.state === "still-starting") status = "starting";
     if (startOutcome.state === "started" && status === "starting") status = "running";

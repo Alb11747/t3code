@@ -1,4 +1,5 @@
 import {
+  isStalledClaudeHold,
   type AccountUsageSummary,
   agentsCanRedeemResetCreditsOf,
   CommandId,
@@ -72,7 +73,7 @@ import {
   controlExpiry,
 } from "../provider/ThreadAccountRouting.fork.ts";
 import * as Settings from "../serverSettings.ts";
-import { routerProviderOf } from "./cliproxyApi.ts";
+import { routerHoldCacheEvidence, routerProviderOf } from "./cliproxyApi.ts";
 import { accountPaceRows } from "./pacedSessions.fork.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
 import * as UsageResetSnoozeService from "./UsageResetSnoozeService.fork.ts";
@@ -1001,6 +1002,8 @@ export const make = Effect.gen(function* () {
     const warmHeld =
       held !== null &&
       held.turn.hold.released !== true &&
+      !held.turn.hold.accountSpent &&
+      isStalledClaudeHold(held.turn.hold) &&
       held.turn.hold.kind !== "pin" &&
       held.turn.hold.protectedReserve !== true &&
       held.turn.hold.reason !== "short_cap";
@@ -1390,14 +1393,24 @@ export const make = Effect.gen(function* () {
       }));
     // A conversation's subagents share its session, so one row per session, account and kind.
     const held = new Map<string, NonNullable<NonNullable<ThreadAccountRouting>["held"]>[number]>();
+    const stallPins = new Map(
+      (control.pins ?? [])
+        .filter((pin) => pin.stall === true)
+        .map((pin) => [bareSession(pin.session), pin.account]),
+    );
     for (const hold of control.held ?? []) {
       const releaseAt = isoOf(hold.release_at);
       const kind = hold.kind ?? "pin";
       const key = `${bareSession(hold.session)}\n${hold.account}\n${kind}`;
       if (releaseAt === undefined || held.has(key)) continue;
+      const pin = stallPins.get(bareSession(hold.session));
       held.set(key, {
         account: alias(hold.account),
         kind,
+        ...routerHoldCacheEvidence(
+          hold,
+          pin !== undefined && (hold.account === undefined || pin === hold.account),
+        ),
         releaseAt,
         resetAt: isoOf(hold.reset_at) ?? null,
         ...routed(hold.session),

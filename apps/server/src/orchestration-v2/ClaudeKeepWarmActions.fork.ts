@@ -8,7 +8,7 @@ import {
   threadAccountChoiceFor,
   threadAccountChoiceStalls,
   type ClaudeKeepWarmActionInput,
-  isWarmClaudeHold,
+  isStalledClaudeHold,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -68,6 +68,17 @@ export const make = Effect.gen(function* () {
       return yield* failWith({ message: "Use either forMinutes or untilReset on release." });
     }
     const stalled = yield* keepWarm.find(threadId);
+    const hold = stalled?.turn.hold;
+    // Older clients use release as an alias for allowing fallback on a waiting pin.
+    if (
+      input.action === "release" &&
+      hold?.accountSpent &&
+      (hold.kind !== "pin" || hold.usageHoldOverride || !hold.waitingForAccount)
+    ) {
+      return yield* failWith({
+        message: "The held account is out of quota. Wait or switch to another account with quota.",
+      });
+    }
     if (
       stalled?.turn.hold.usageHoldOverride &&
       (input.action === "release" || input.action === "restore")
@@ -122,8 +133,8 @@ export const make = Effect.gen(function* () {
         threadId,
         detail:
           input.action === "restore"
-            ? "This thread's turn was not released from keep-warm holds."
-            : "This thread is no longer held to keep Claude's prompt cache warm.",
+            ? "This thread has no active usage hold override."
+            : "The quota router is no longer holding this thread.",
       });
     }
     const { session, turn } = stalled;
@@ -153,9 +164,10 @@ export const make = Effect.gen(function* () {
         yield* session.pause(turn, turn.hold).pipe(Effect.mapError(failWith));
         return;
       case "compact": {
-        if (!isWarmClaudeHold(turn.hold)) {
+        if (turn.hold.accountSpent || !isStalledClaudeHold(turn.hold)) {
           return yield* failWith({
-            message: "The prompt cache is cold. Switch accounts or pause instead.",
+            message:
+              "The router cannot run a compaction on the held account. Switch accounts or pause instead.",
           });
         }
         // No release: the proxy sends the compaction itself unheld to the warm account, which
