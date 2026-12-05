@@ -45,7 +45,11 @@ const staysTopLevel = (thread: EnvironmentThreadShell) => {
   return status === "approval" || status === "input" || status === "request";
 };
 
-function hasUnopenedActivity(thread: EnvironmentThreadShell & { lastVisitedAt?: string | null }) {
+function hasUnopenedActivity(
+  thread: Pick<EnvironmentThreadShell, "latestRun"> & {
+    readonly lastVisitedAt?: string | null | undefined;
+  },
+) {
   if (!thread.lastVisitedAt) return true;
   const run = thread.latestRun;
   const activityAt = run?.completedAt ?? run?.startedAt ?? run?.requestedAt;
@@ -69,11 +73,19 @@ export function splitReportFolder(
 ) {
   const current: EnvironmentThreadShell[] = [];
   const done: EnvironmentThreadShell[] = [];
-  const hidden: EnvironmentThreadShell[] = [];
+  // Rows read the effective visit, which falls back to local visits on older servers.
+  const seen = (thread: EnvironmentThreadShell) => ({
+    ...thread,
+    lastVisitedAt: resolveThreadLastVisitedAt(
+      thread.lastVisitedAt,
+      input.localLastVisitedAtById[keyOf(thread)],
+    ),
+  });
+  const hidden: Array<ReturnType<typeof seen>> = [];
   const visible = new Set(folder.visibleChildren);
   for (const child of folder.children) {
     if (!visible.has(child)) {
-      hidden.push(child);
+      hidden.push(seen(child));
       continue;
     }
     const completed =
@@ -81,10 +93,10 @@ export function splitReportFolder(
       (input.sectionOf(child) === "settled" ||
         child.latestRun?.status === "completed" ||
         child.latestRun?.status === "failed") &&
-      resolveSidebarRowStatus(child) === "ready";
+      resolveSidebarRowStatus(seen(child)) === "ready";
     if (completed) {
       done.push(child);
-      if (!input.doneExpanded) hidden.push(child);
+      if (!input.doneExpanded) hidden.push(seen(child));
     } else {
       current.push(child);
     }
@@ -92,18 +104,13 @@ export function splitReportFolder(
   // Only an unsettled child with activity the user has not opened lights the dot.
   const unopened = hidden
     .filter((thread) => input.sectionOf(thread) !== "settled")
-    .map((thread) => ({
-      ...thread,
-      lastVisitedAt: resolveThreadLastVisitedAt(
-        thread.lastVisitedAt,
-        input.localLastVisitedAtById[keyOf(thread)],
-      ),
-    }))
     .filter(hasUnopenedActivity);
   // The shared helper needs a visit to call a completion unread; a never-opened child is unread too.
   const dot =
     resolveSidebarFolderDot(unopened) ??
-    (unopened.some((thread) => resolveSidebarRowStatus(thread) === "ready") ? "unread" : null);
+    (unopened.some((thread) => !thread.lastVisitedAt && resolveSidebarRowStatus(thread) === "ready")
+      ? "unread"
+      : null);
   return { current, done, dot };
 }
 

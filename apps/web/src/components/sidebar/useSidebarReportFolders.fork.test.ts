@@ -1,4 +1,5 @@
 import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -16,7 +17,11 @@ const runtime = {
 
 function child(
   id: string,
-  overrides: { status?: "completed" | "failed" | "running"; lastVisitedAt?: string | null } = {},
+  overrides: {
+    status?: "completed" | "failed" | "running" | "interrupted";
+    lastVisitedAt?: string | null;
+    serverVisits?: false;
+  } = {},
 ): EnvironmentThreadShell {
   const status = overrides.status ?? "completed";
   const running = status === "running";
@@ -36,7 +41,11 @@ function child(
       completedAt: running ? null : "2026-03-09T10:05:00.000Z",
     },
     lastVisitedAt:
-      overrides.lastVisitedAt === undefined ? "2026-03-09T10:06:00.000Z" : overrides.lastVisitedAt,
+      overrides.serverVisits === false
+        ? undefined
+        : overrides.lastVisitedAt === undefined
+          ? "2026-03-09T10:06:00.000Z"
+          : overrides.lastVisitedAt,
     runtime:
       status === "failed"
         ? { ...runtime, status: "failed" as const }
@@ -50,6 +59,7 @@ function split(
   children: EnvironmentThreadShell[],
   sections: Record<string, SidebarSection>,
   visibleChildren: EnvironmentThreadShell[] = children,
+  localLastVisitedAtById: Record<string, string> = {},
 ) {
   return splitReportFolder(
     { children, visibleChildren },
@@ -57,7 +67,7 @@ function split(
       sectionOf: (thread) => sections[thread.id],
       routeThreadKey: null,
       doneExpanded: false,
-      localLastVisitedAtById: {},
+      localLastVisitedAtById,
     },
   );
 }
@@ -79,6 +89,14 @@ describe("splitReportFolder", () => {
     expect(result.current).toEqual([unseenFailure]);
     // Opening a failure does not settle it, but it still folds away.
     expect(split([seenFailure], { "seen-failure": "active" }).done).toEqual([seenFailure]);
+    // Older servers omit visits, so the local visit counts as opening it.
+    const localSeen = child("local-seen", { status: "failed", serverVisits: false });
+    expect(
+      split([localSeen], { "local-seen": "active" }, [localSeen], {
+        [scopedThreadKey(scopeThreadRef(localSeen.environmentId, localSeen.id))]:
+          "2026-03-09T10:06:00.000Z",
+      }).done,
+    ).toEqual([localSeen]);
   });
 
   it("lights the dot only for an unopened child that is not settled", () => {
@@ -107,5 +125,11 @@ describe("splitReportFolder", () => {
         child("unopened-working", { status: "running", lastVisitedAt: "2026-03-09T09:00:00.000Z" }),
       ),
     ).toBe("working");
+    // An interrupted run stays quiet, as it does on its own row.
+    expect(
+      hiddenBehind(
+        child("interrupted", { status: "interrupted", lastVisitedAt: "2026-03-09T09:00:00.000Z" }),
+      ),
+    ).toBeNull();
   });
 });
