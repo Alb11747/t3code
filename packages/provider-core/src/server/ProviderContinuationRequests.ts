@@ -80,6 +80,7 @@ interface AgentMessageDelivery {
   readonly acknowledge: AcknowledgeAgentMessages;
   /** Caller has fenced the producer and proved these inputs were never handed off. */
   readonly withdraw: AcknowledgeAgentMessages;
+  readonly abandon: AcknowledgeAgentMessages;
 }
 
 /** The default drops requests; share the live layer with the worker that drains them. */
@@ -89,6 +90,7 @@ export class ProviderContinuationRequests extends Context.Reference<{
   readonly claimAgentMessages?: ClaimAgentMessages;
   readonly acknowledgeAgentMessages?: AcknowledgeAgentMessages;
   readonly withdrawAgentMessages?: AcknowledgeAgentMessages;
+  readonly abandonAgentMessages?: AcknowledgeAgentMessages;
   readonly serveAgentMessages?: (delivery: AgentMessageDelivery) => Effect.Effect<void>;
 }>("@t3tools/provider-core/server/ProviderContinuationRequests", {
   defaultValue: () => ({ offer: () => Effect.void, take: Effect.never }),
@@ -102,6 +104,7 @@ export const layer = Layer.effect(
       claim: () => Effect.succeed([]),
       acknowledge: () => Effect.void,
       withdraw: () => Effect.void,
+      abandon: () => Effect.void,
     });
     return {
       offer: Effect.fn("ProviderContinuationRequests.offer")(function (
@@ -118,6 +121,9 @@ export const layer = Layer.effect(
       ),
       withdrawAgentMessages: Effect.fn("ProviderContinuationRequests.withdrawAgentMessages")(
         (input) => Ref.get(delivery).pipe(Effect.flatMap((served) => served.withdraw(input))),
+      ),
+      abandonAgentMessages: Effect.fn("ProviderContinuationRequests.abandonAgentMessages")(
+        (input) => Ref.get(delivery).pipe(Effect.flatMap((served) => served.abandon(input))),
       ),
       serveAgentMessages: Effect.fn("ProviderContinuationRequests.serveAgentMessages")((served) =>
         Ref.set(delivery, served),

@@ -1069,9 +1069,11 @@ const make = Effect.gen(function* () {
         });
       }
     }
+    const requestedMode =
+      input.createdBy === "agent" && input.mode === "steer" ? "auto" : input.mode;
+    const nowDelivery = input.inboxOnly !== true && requestedMode === "auto";
     const autoTarget =
-      input.inboxOnly !== true &&
-      (input.mode === "auto" || (input.mode === "steer" && input.createdBy === "agent"))
+      input.inboxOnly !== true && requestedMode === "auto"
         ? (steerableRun ?? latestActiveRun(target))
         : undefined;
     const held = autoTarget === undefined ? null : yield* keepWarm.find(input.threadId);
@@ -1091,9 +1093,9 @@ const make = Effect.gen(function* () {
       input.inboxOnly === true ||
       queuesForRouterHold ||
       input.outputSchema !== undefined ||
-      (input.freshContext && (input.mode === "steer" || input.mode === "restart"))
+      (input.freshContext && (requestedMode === "steer" || requestedMode === "restart"))
         ? "queue"
-        : input.mode;
+        : requestedMode;
     const explicitSteer = mode === "steer" || mode === "restart";
     const steeringTarget =
       mode === "steer" ? (steerableRun ?? latestActiveRun(target)) : steerableRun;
@@ -1187,7 +1189,10 @@ const make = Effect.gen(function* () {
       ...(mode === "auto" && input.scheduledTaskId !== undefined
         ? { queueIntent: "auto" as const }
         : {}),
-      ...(input.mode === "queue" ? { explicitQueue: true as const } : {}),
+      ...(input.mode === "queue" && input.inboxOnly !== true
+        ? { explicitQueue: true as const }
+        : {}),
+      ...(nowDelivery ? { nowDelivery: true as const } : {}),
       createdBy: input.createdBy,
       creationSource: input.creationSource,
     }).pipe(

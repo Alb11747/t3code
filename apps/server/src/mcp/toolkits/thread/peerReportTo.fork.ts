@@ -1,4 +1,9 @@
-import { CommandId, MessageId, OrchestratorMcpFailure } from "@t3tools/contracts";
+import {
+  CommandId,
+  isUrgentThreadNotice,
+  MessageId,
+  OrchestratorMcpFailure,
+} from "@t3tools/contracts";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Digest from "effect/crypto/Digest";
 import * as Hex from "effect/encoding/Hex";
@@ -129,7 +134,9 @@ export const peerReportTo = McpToolAccess.writesThreads(
         messageId,
         threadId: owner.id,
         text: notice.text,
-        ...(notice.inboxOnly === true ? { inboxOnly: true as const } : {}),
+        ...(notice.inboxOnly === true && !isUrgentThreadNotice(notice)
+          ? { inboxOnly: true as const }
+          : {}),
         linkedSender: sender,
         notification: {
           source: {
@@ -138,6 +145,7 @@ export const peerReportTo = McpToolAccess.writesThreads(
             environmentId: sender.environmentId,
           },
           outcome: notice.outcome,
+          requiresAnswer: notice.requiresAnswer,
           summary: notice.summary,
           preview: notice.preview,
           detail: formatThreadLink(sender, sender.title),

@@ -1,4 +1,5 @@
 import { pipe } from "effect/Function";
+import { groupAgentReportOffers } from "../AgentMessageBatch.fork.ts";
 import { claudeGatewayQuotaFailure as gatewayQuotaFailure } from "./claudeGatewayQuota.fork.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as HubModelAliases from "../../provider/HubModelAliases.fork.ts";
@@ -2294,6 +2295,10 @@ export interface CodexAdapterV2Options {
     readonly offer: (
       request: ProviderContinuationRequests.ProviderContinuationRequest,
     ) => Effect.Effect<void>;
+    readonly claimAgentMessages?: ProviderContinuationRequests.ClaimAgentMessages;
+    readonly acknowledgeAgentMessages?: ProviderContinuationRequests.AcknowledgeAgentMessages;
+    readonly withdrawAgentMessages?: ProviderContinuationRequests.AcknowledgeAgentMessages;
+    readonly abandonAgentMessages?: ProviderContinuationRequests.AcknowledgeAgentMessages;
   };
   /** Omitting this reports a command the user stopped as one that finished by itself. */
   readonly watchCommandStops?: PortScanner.PortDiscovery["Service"]["watchAgentCommandStops"];
@@ -6935,6 +6940,90 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           }).pipe(Effect.orDie, turnTerminalizationPermit.withPermits(1)),
         );
 
+        const drainingBoundaryTurns = new Set<string>();
+        const drainBoundary = Effect.fnUntraced(function* (
+          context: ActiveCodexTurnContext,
+          nativeThreadId: string,
+        ) {
+          const claim = continuationRequests?.claimAgentMessages;
+          const acknowledge = continuationRequests?.acknowledgeAgentMessages;
+          const withdraw = continuationRequests?.withdrawAgentMessages;
+          const abandon = continuationRequests?.abandonAgentMessages;
+          const nativeTurnId = context.nativeTurnId;
+          if (
+            claim === undefined ||
+            acknowledge === undefined ||
+            withdraw === undefined ||
+            abandon === undefined ||
+            drainingBoundaryTurns.has(nativeTurnId)
+          )
+            return;
+          drainingBoundaryTurns.add(nativeTurnId);
+          const stillActive = Effect.gen(function* () {
+            return (
+              (yield* Ref.get(activeTurns)).get(nativeTurnId) === context &&
+              !(yield* Ref.get(interruptingNativeTurns)).has(nativeTurnId) &&
+              !(yield* codexPaused)
+            );
+          });
+          yield* Effect.uninterruptibleMask((restore) =>
+            Effect.gen(function* () {
+              if (!(yield* stillActive)) return;
+              const target = {
+                threadId: context.input.threadId,
+                runId: context.input.runId,
+              };
+              const offers = yield* restore(
+                claim({ ...target, providerTurnId: context.providerTurnId }),
+              );
+              if (offers.length === 0) return;
+              const [group, ...remaining] = groupAgentReportOffers(offers);
+              if (group?.blocks === undefined || !(yield* stillActive)) {
+                yield* withdraw({ ...target, offers });
+                return;
+              }
+              const pending = remaining.flatMap((batch) => batch.offers);
+              if (pending.length > 0) yield* withdraw({ ...target, offers: pending });
+              if (!(yield* stillActive)) {
+                yield* withdraw({ ...target, offers: group.offers });
+                return;
+              }
+              const result = yield* Effect.exit(
+                restore(
+                  client.request("turn/steer", {
+                    expectedTurnId: nativeTurnId,
+                    input: group.blocks.map((text) => ({ type: "text" as const, text })),
+                    threadId: nativeThreadId,
+                  }),
+                ),
+              );
+              if (result._tag === "Success") {
+                yield* acknowledge({ ...target, offers: group.offers });
+                return;
+              }
+              const error = Cause.squash(result.cause);
+              if (
+                isCodexAppServerRequestError(error) &&
+                [-32600, -32601, -32602].includes(error.code)
+              ) {
+                yield* withdraw({ ...target, offers: group.offers });
+              } else {
+                yield* abandon({ ...target, offers: group.offers });
+                if (Cause.hasInterruptsOnly(result.cause)) yield* Effect.failCause(result.cause);
+              }
+            }),
+          ).pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Codex boundary message delivery failed", { nativeTurnId, cause }),
+            ),
+            Effect.ensuring(
+              Effect.sync(() => {
+                drainingBoundaryTurns.delete(nativeTurnId);
+              }),
+            ),
+          );
+        });
+
         yield* client.handleServerNotification("item/completed", (payload) =>
           Effect.gen(function* () {
             if (payload.item.type === "contextCompaction")
@@ -6961,6 +7050,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               return;
             }
             const { context, settled } = resolved;
+            if (
+              !settled &&
+              context.subagent === null &&
+              (payload.item.type === "commandExecution" ||
+                payload.item.type === "mcpToolCall" ||
+                payload.item.type === "dynamicToolCall" ||
+                payload.item.type === "fileChange" ||
+                payload.item.type === "webSearch")
+            ) {
+              yield* drainBoundary(context, payload.threadId).pipe(Effect.forkIn(scope));
+            }
 
             if (payload.item.type === "reasoning") {
               yield* completeReasoning(payload.turnId, payload.item);

@@ -230,7 +230,10 @@ export function deriveThreadQueueWorkflowState(
   const queuedRuns = copySorted(
     getUserQueuedThreadRuns(projection),
     (left, right) =>
-      (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
+      Number(right.nowDelivery === true) - Number(left.nowDelivery === true) ||
+      (left.nowDelivery === true && right.nowDelivery === true
+        ? left.ordinal - right.ordinal
+        : (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal)) ||
       left.ordinal - right.ordinal,
   ).map((run) => {
     const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
@@ -238,7 +241,9 @@ export function deriveThreadQueueWorkflowState(
     const delivery =
       run.boundaryOffer !== undefined
         ? "delivering"
-        : run.deliveryIntent !== undefined || message?.atToolBoundary === true
+        : run.nowDelivery === true ||
+            run.deliveryIntent !== undefined ||
+            message?.atToolBoundary === true
           ? "pending"
           : "queued";
     return {
