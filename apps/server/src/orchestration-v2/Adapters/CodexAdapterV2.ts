@@ -6999,11 +6999,21 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               }
               const result = yield* Effect.exit(
                 restore(
-                  client.request("turn/steer", {
-                    expectedTurnId: nativeTurnId,
-                    input: group.blocks.map((text) => ({ type: "text" as const, text })),
-                    threadId: nativeThreadId,
-                  }),
+                  client
+                    .request("turn/steer", {
+                      expectedTurnId: nativeTurnId,
+                      input: group.blocks.map((text) => ({ type: "text" as const, text })),
+                      threadId: nativeThreadId,
+                    })
+                    .pipe(
+                      Effect.timeoutOrElse({
+                        duration: CODEX_APP_SERVER_REQUEST_DEADLINE,
+                        orElse: () =>
+                          Effect.fail(
+                            new CodexAppServerUnresponsiveError({ method: "turn/steer" }),
+                          ),
+                      }),
+                    ),
                 ),
               );
               if (result._tag === "Success") {
@@ -7023,8 +7033,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 yield* abandon({
                   ...target,
                   offers: group.offers,
-                  ...(isCodexAppServerRequestError(error) &&
-                  (error.code === -32600 || error.code === -32602)
+                  ...(error instanceof CodexAppServerUnresponsiveError ||
+                  (isCodexAppServerRequestError(error) &&
+                    (error.code === -32600 || error.code === -32602))
                     ? { error: error.message }
                     : {}),
                 });
@@ -10298,7 +10309,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             );
             const nativeThreadId = context?.providerThread.nativeThreadRef?.nativeId;
             if (context !== undefined && nativeThreadId != null) {
-              yield* drainBoundary(context, nativeThreadId);
+              // A caller can cancel its wait after another sender has signaled this drain.
+              const drain = yield* drainBoundary(context, nativeThreadId).pipe(
+                Effect.forkIn(scope),
+              );
+              yield* Fiber.join(drain);
             }
           }),
           steerTurn: Effect.fn("CodexAdapterV2.steerTurn")(

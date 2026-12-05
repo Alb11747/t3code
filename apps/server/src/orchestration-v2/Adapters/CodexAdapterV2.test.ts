@@ -3017,6 +3017,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       },
       nativeStart: false,
     },
+    { disposition: "timeout", error: undefined, nativeStart: false },
     { disposition: "fenced", error: undefined, nativeStart: false },
   ] as const)(
     "delivers passive input at a Codex boundary and calls $disposition (native start: $nativeStart)",
@@ -3038,7 +3039,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           disposition: string;
           offers: ReadonlyArray<ProviderContinuationRequests.AgentMessageOfferRef>;
         }>();
-        const staleTurn = error?.message === "no active turn to steer";
+        const unanswered = disposition === "timeout";
+        const staleTurn = unanswered || error?.message === "no active turn to steer";
         const terminal = yield* Deferred.make<void>();
         const claimed = yield* Deferred.make<void>();
         const releaseClaim = yield* Deferred.make<void>();
@@ -3157,14 +3159,18 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                           },
                         ]
                       : []),
-                    {
-                      type: "emit_inbound" as const,
-                      label: "steer-reply",
-                      frame:
-                        error === undefined
-                          ? { id: 4, result: { turnId: nativeTurnId } }
-                          : { id: 4, error },
-                    },
+                    ...(unanswered
+                      ? []
+                      : [
+                          {
+                            type: "emit_inbound" as const,
+                            label: "steer-reply",
+                            frame:
+                              error === undefined
+                                ? { id: 4, result: { turnId: nativeTurnId } }
+                                : { id: 4, error },
+                          },
+                        ]),
                   ]),
             ],
           }),
@@ -3208,12 +3214,16 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           yield* harness.firstTerminal;
           yield* Deferred.succeed(terminal, undefined);
         }
+        if (unanswered) {
+          assert.isFalse(yield* Deferred.isDone(settled));
+          yield* TestClock.adjust("2 minutes");
+        }
         if (disposition === "fenced") {
           yield* harness.firstTerminal;
           yield* Deferred.succeed(releaseClaim, undefined);
         }
         assert.deepEqual(yield* Deferred.await(settled), {
-          disposition: disposition === "fenced" ? "withdraw" : disposition,
+          disposition: disposition === "fenced" ? "withdraw" : unanswered ? "abandon" : disposition,
           offers: [offer],
         });
       }).pipe(
@@ -3229,12 +3239,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
   );
 
-  it.effect("drains a second Codex Now wake after the in-flight steer settles", () =>
+  it.effect("drains a second Codex Now wake after the first caller cancels", () =>
     Effect.gen(function* () {
       const nativeThreadId = "concurrent-boundary-thread";
       const nativeTurnId = "concurrent-boundary-turn";
       const firstReplyWaiting = yield* Deferred.make<void>();
       const releaseReply = yield* Deferred.make<void>();
+      const bothReceived = yield* Deferred.make<void>();
       const pending: ProviderContinuationRequests.AgentMessageOffer[] = [];
       const received: MessageId[] = [];
       const offers = ["first Now", "second Now"].map(
@@ -3288,10 +3299,12 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             offer: () => Effect.void,
             claimAgentMessages: () => Effect.sync(() => pending.splice(0)),
             acknowledgeAgentMessages: ({ offers: accepted }) =>
-              Effect.sync(() => {
+              Effect.gen(function* () {
                 received.push(
                   ...accepted.map(({ id }) => offers.find((offer) => offer.id === id)!.messageId),
                 );
+                if (received.length === offers.length)
+                  yield* Deferred.succeed(bothReceived, undefined);
               }),
             withdrawAgentMessages: () => Effect.die("unexpected withdrawal"),
             abandonAgentMessages: () => Effect.die("unexpected abandonment"),
@@ -3324,8 +3337,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       yield* Deferred.await(firstReplyWaiting);
       pending.push(offers[1]!);
       yield* flush;
+      yield* Fiber.interrupt(first);
       yield* Deferred.succeed(releaseReply, undefined);
-      yield* Fiber.join(first);
+      yield* Deferred.await(bothReceived);
       assert.deepEqual(
         received,
         offers.map(({ messageId }) => messageId),
