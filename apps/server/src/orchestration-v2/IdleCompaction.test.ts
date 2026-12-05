@@ -976,6 +976,7 @@ describe("IdleCompactionService", () => {
   it.effect.each([
     "deleted",
     "retargeted",
+    "switched to fresh sessions",
     "alias retargeted",
     "rapid alias retargets",
     "subscription failed",
@@ -1005,7 +1006,9 @@ describe("IdleCompactionService", () => {
                 ? [intervalTask]
                 : change === "retargeted"
                   ? [{ ...intervalTask, threadId: ThreadId.make("other-thread") }]
-                  : [],
+                  : change === "switched to fresh sessions"
+                    ? [{ ...intervalTask, threadMode: "fresh_session" as const }]
+                    : [],
           })),
         );
         const dispatched = yield* serviceDispatches(
@@ -1060,42 +1063,60 @@ describe("IdleCompactionService", () => {
     ),
   );
 
-  it.effect.each(["enabled", "disabled", "blocked", "other thread", "earlier task"] as const)(
-    "only counts a webhook that can wake the thread: %s",
-    (status) =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const webhook: ScheduledTask = {
-            ...intervalTask,
-            schedule: { type: "webhook", signature: null },
-            nextRunAt: null,
-            enabled: status !== "disabled",
-            ...(status === "blocked" ? { blockedByPolicy: "Disabled by policy" } : {}),
-            threadId: status === "other thread" ? ThreadId.make("other") : threadId,
-          };
-          const base = records();
-          const tasks = status === "earlier task" ? [webhook, intervalTask] : [webhook];
-          const dispatched = yield* serviceDispatches(
-            Stream.make({
-              id: EventId.make("completed-for-webhook"),
-              type: "run.updated",
-              threadId,
-              runId,
-              occurredAt: at(),
-              payload: base.runs[0]!,
-            }),
-            Layer.mock(ScheduledTaskService)({
-              list: () => Effect.succeed({ tasks }),
-              subscribeList: () => Stream.empty,
-            }),
-            () => Effect.void,
-            base.thread,
-          );
-          expect(dispatched).toEqual(
-            status === "enabled" ? ["server:idle-compact:idle-thread:run-1"] : [],
-          );
-        }),
-      ),
+  it.effect.each([
+    "enabled",
+    "disabled",
+    "blocked",
+    "other thread",
+    "fresh webhook",
+    "earlier task",
+    "earlier fresh task",
+    "later fresh task only",
+  ] as const)("uses only tasks that can resume the thread for idle compaction: %s", (status) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const webhook: ScheduledTask = {
+          ...intervalTask,
+          schedule: { type: "webhook", signature: null },
+          nextRunAt: null,
+          enabled: status !== "disabled",
+          ...(status === "fresh webhook" ? { threadMode: "fresh_session" } : {}),
+          ...(status === "blocked" ? { blockedByPolicy: "Disabled by policy" } : {}),
+          threadId: status === "other thread" ? ThreadId.make("other") : threadId,
+        };
+        const base = records();
+        const freshTask = { ...intervalTask, threadMode: "fresh_session" as const };
+        const tasks =
+          status === "earlier task"
+            ? [webhook, intervalTask]
+            : status === "earlier fresh task"
+              ? [webhook, freshTask]
+              : status === "later fresh task only"
+                ? [{ ...freshTask, nextRunAt: DateTime.formatIso(at(15 * MINUTE_MS)) }]
+                : [webhook];
+        const dispatched = yield* serviceDispatches(
+          Stream.make({
+            id: EventId.make("completed-for-webhook"),
+            type: "run.updated",
+            threadId,
+            runId,
+            occurredAt: at(),
+            payload: base.runs[0]!,
+          }),
+          Layer.mock(ScheduledTaskService)({
+            list: () => Effect.succeed({ tasks }),
+            subscribeList: () => Stream.empty,
+          }),
+          () => Effect.void,
+          base.thread,
+        );
+        expect(dispatched).toEqual(
+          status === "enabled" || status === "earlier fresh task"
+            ? ["server:idle-compact:idle-thread:run-1"]
+            : [],
+        );
+      }),
+    ),
   );
 
   it.effect("keeps the latest run's compaction when an earlier run reports completed again", () =>

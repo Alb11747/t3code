@@ -7,6 +7,7 @@ import {
   pendingGuestMessageCount,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
+  scheduledTaskThreadMode,
   storedIdleCompactionTiersOf,
   type OrchestrationV2DomainEvent,
   type PrepareRestartInput,
@@ -216,6 +217,7 @@ export const make = Effect.gen(function* () {
       const wakes = tasks.filter(
         (task) =>
           task.enabled &&
+          scheduledTaskThreadMode(task) === "continue" &&
           task.blockedByPolicy === undefined &&
           threadForBinding(current.threadAliases, task.threadId) === threadId &&
           (task.threadId === null ||
