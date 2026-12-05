@@ -224,7 +224,7 @@ export const OrchestratorMcpReportOnChoice = Schema.Literals([
 export type OrchestratorMcpReportOnChoice = typeof OrchestratorMcpReportOnChoice.Type;
 export const OrchestratorMcpReportOn = Schema.optional(
   OrchestratorMcpReportOnChoice.annotate({
-    description: `"never": lineage and sidebar nesting, with no notices. "${DEFAULT_THREAD_REPORT_ON}" (default): ordinary turn results go to the owner’s inbox as FYIs. Marking the reporter settled or interrupting it wakes the owner. "settle": wake when a turn ends with no more work moving in the queue. "turn": wake after every turn. Every notifying mode wakes for failures, requests and holds.`,
+    description: `"never": lineage and sidebar nesting, with no notices. "${DEFAULT_THREAD_REPORT_ON}" (default): ordinary turn results go to the owner’s inbox as FYIs. Marking the reporter settled or interrupting it wakes the owner. "settle": wake with a turn report when no more work is ready to run. "turn": wake after every turn. Every notifying mode wakes for failures, requests and holds.`,
   }),
 );
 export const OrchestratorMcpFoldChildren = Schema.optional(
@@ -1304,9 +1304,17 @@ export const OrchestratorMcpScheduleTaskInput = Schema.Struct({
 });
 export type OrchestratorMcpScheduleTaskInput = typeof OrchestratorMcpScheduleTaskInput.Type;
 
+const OrchestratorMcpScheduledTaskDestination = Schema.optional(
+  ThreadId.annotate({
+    description:
+      "On update only, move future runs to this thread in the task's project. The webhook URL and signing secret stay the same. Use by itself for the destination, without bindToAlias or bindToCurrentThread.",
+  }),
+);
+
 /** `schedule_task` creates a task, or updates one when `scheduledTaskId` is given. */
 export const OrchestratorMcpSaveScheduledTaskInput = Schema.Struct({
   ...OrchestratorMcpScheduleTaskInput.fields,
+  threadId: OrchestratorMcpScheduledTaskDestination,
   scheduledTaskId: Schema.optional(ScheduledTaskId),
   prompt: Schema.optional(OrchestratorMcpPrompt),
   schedule: Schema.optional(OrchestratorMcpSchedule),
@@ -1384,6 +1392,7 @@ export const OrchestratorMcpUpdateScheduledTaskInput = Schema.Struct({
   title: Schema.optional(OrchestratorMcpTitle),
   schedule: Schema.optional(OrchestratorMcpSchedule),
   enabled: Schema.optional(Schema.Boolean),
+  threadId: OrchestratorMcpScheduledTaskDestination,
   bindToAlias: Schema.optional(Schema.NullOr(ThreadAlias)),
   bindToCurrentThread: Schema.optional(Schema.Boolean),
   freshSession: Schema.optional(Schema.Boolean),

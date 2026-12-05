@@ -493,7 +493,9 @@ it.effect.each(["live", "recovery"] as const)(
       yield* sink.write({ events: [cancelled] });
       if (path === "live") yield* notices.handle(cancelled);
       else yield* notices.recover();
-      expect(yield* ownerNotices).toHaveLength(1);
+      const reports = yield* ownerNotices;
+      expect(reports).toHaveLength(1);
+      expect(reports[0]?.text).toContain("finished a turn with no more work ready to run.");
       const engine = yield* Orchestrator.OrchestratorV2;
       const owner = yield* engine.getThreadProjection(ownerId);
       expect(owner.runs[0]?.inboxOnly).toBeUndefined();

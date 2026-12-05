@@ -3758,16 +3758,31 @@ const make = Effect.gen(function* () {
         if (input.bindToAlias !== undefined && input.bindToCurrentThread !== undefined) {
           return yield* failure("invalid_request", "Choose bindToAlias or bindToCurrentThread.");
         }
+        if (input.threadId !== undefined) {
+          if (input.bindToAlias !== undefined || input.bindToCurrentThread !== undefined) {
+            return yield* failure(
+              "invalid_request",
+              "Choose threadId, bindToAlias, or bindToCurrentThread.",
+            );
+          }
+          const target = yield* loadTargetThread(scope, input.threadId);
+          yield* assertLiveCallerForOtherThread(scope, parent, target);
+          yield* assertTargetWithinLimits(limits, target.thread);
+        }
         const bindingUnchanged =
-          input.bindToAlias === undefined && input.bindToCurrentThread === undefined;
+          input.threadId === undefined &&
+          input.bindToAlias === undefined &&
+          input.bindToCurrentThread === undefined;
         const unbind = input.bindToAlias === null || input.bindToCurrentThread === false;
-        const threadId = bindingUnchanged
-          ? existing.threadId
-          : input.bindToAlias != null
-            ? ThreadId.make(input.bindToAlias)
-            : input.bindToCurrentThread && parent !== undefined
-              ? parent.thread.id
-              : null;
+        const threadId =
+          input.threadId ??
+          (bindingUnchanged
+            ? existing.threadId
+            : input.bindToAlias != null
+              ? ThreadId.make(input.bindToAlias)
+              : input.bindToCurrentThread && parent !== undefined
+                ? parent.thread.id
+                : null);
         const familyAlias = FamilyAliases.usesScheduledFamilyAlias(input.modelSelection);
         if (threadId !== null && familyAlias)
           return yield* FamilyAliases.boundScheduledFamilyAliasFailure();

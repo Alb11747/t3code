@@ -250,7 +250,7 @@ const make = Effect.gen(function* () {
         run.status === "interrupted"
           ? "was stopped"
           : reportTo.on === "settle"
-            ? "settled"
+            ? "finished a turn with no more work ready to run"
             : moving.length > 0
               ? "finished a turn and has more queued"
               : "finished a turn";

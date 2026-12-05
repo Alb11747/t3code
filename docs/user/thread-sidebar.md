@@ -57,7 +57,7 @@ Choose how automatic reports reach the coordinator with `reportOn`.
 
 - **never** keeps the sidebar relationship without sending notices.
 - **fyi** is the default. Ordinary turn results wait in the coordinator’s agent inbox for its next turn. Marking the reporting thread **Settled**, manually or automatically, or interrupting it wakes the coordinator.
-- **settle** wakes the coordinator when a turn ends with no more work moving in the reporting thread’s queue.
+- **settle** wakes the coordinator with a turn report when the reporting thread has no more work ready to run.
 - **turn** wakes the coordinator after each turn.
 
 Failures, requests for input, and holds wake the coordinator in all three notifying modes. A direct message uses its chosen send mode.
