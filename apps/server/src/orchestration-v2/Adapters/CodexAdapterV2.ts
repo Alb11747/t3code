@@ -7006,13 +7006,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 return;
               }
               const error = Cause.squash(result.cause);
-              if (
-                isCodexAppServerRequestError(error) &&
-                [-32600, -32601, -32602].includes(error.code)
-              ) {
+              if (isCodexAppServerRequestError(error) && error.code === -32601) {
                 yield* withdraw({ ...target, offers: group.offers });
               } else {
-                yield* abandon({ ...target, offers: group.offers });
+                yield* abandon({
+                  ...target,
+                  offers: group.offers,
+                  ...(isCodexAppServerRequestError(error) &&
+                  (error.code === -32600 || error.code === -32602)
+                    ? { error: error.message }
+                    : {}),
+                });
                 if (Cause.hasInterruptsOnly(result.cause))
                   return yield* Effect.failCause(result.cause);
               }

@@ -17,7 +17,7 @@ import { useAssetUrls } from "~/assets/assetUrls";
 import { observeResize } from "~/lib/observeResize";
 import { tickTextContent } from "~/lib/tickTextContent";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useLocale, useMessages } from "gt-react";
 import { memo, use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
@@ -145,6 +145,7 @@ function ThreadInboxFold({
 }) {
   const ctx = use(TimelineRowCtx);
   const resolve = useMessages();
+  const locale = useLocale();
   const groupId = `thread-inbox:${anchorKey}`;
   const [expanded, setExpanded] = useState(() =>
     ctx.workGroupViewState.expandedEntries.has(groupId),
@@ -164,7 +165,7 @@ function ThreadInboxFold({
       <CollapsibleTrigger className="flex w-full min-w-0 items-center gap-2.5 py-2 pr-3.25 text-left text-muted-foreground hover:text-foreground">
         <BotIcon aria-hidden className="size-4 shrink-0" />
         <span className="min-w-0 flex-1 text-xs font-semibold">
-          {threadInboxFoldLabel(notices, resolve)}
+          {threadInboxFoldLabel(notices, resolve, { locale, timestampFormat: ctx.timestampFormat })}
           {counts ? <span className="mt-0.5 block font-normal">{counts}</span> : null}
         </span>
         <ChevronDownIcon

@@ -13295,9 +13295,6 @@
   "ffcfc3d5389fdadb": "Ouvrir la conversation",
   "35b1d37e418c7be6": "Envoi après la compression",
   "7d7c22e7e6272e5d": "Envoyé pour information : cette discussion n’a pas été relancée. Le message a été remis au tour suivant.",
-  "59e8053c137128d0": [
-    ["count", "plural", { "one": [["count"], " FYI"], "other": [["count"], " messages FYI"] }]
-  ],
   "2cdddb48ebdfe8c0": [
     [
       "turns",
@@ -13334,5 +13331,8 @@
     ]
   ],
   "eb145efae3721880": [["title"], " · remis à ", ["delivered"]],
-  "53e1dc11aedad3d5": "Tour terminé"
+  "53e1dc11aedad3d5": "Tour terminé",
+  "353129e5b576e9ca": [
+    ["count", "plural", { "one": [["count"], " FYI"], "other": [["count"], " FYI"] }]
+  ]
 }

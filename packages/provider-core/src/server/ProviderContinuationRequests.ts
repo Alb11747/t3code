@@ -75,6 +75,7 @@ export type AcknowledgeAgentMessages = (input: {
   readonly threadId: ThreadId;
   readonly runId: RunId;
   readonly offers: ReadonlyArray<AgentMessageOfferRef>;
+  readonly error?: string;
 }) => Effect.Effect<void>;
 
 interface AgentMessageDelivery {

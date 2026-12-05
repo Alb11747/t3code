@@ -21910,13 +21910,6 @@
   "adce986904f56c06": "1ターン完了",
   "35b1d37e418c7be6": "圧縮後に送信",
   "7d7c22e7e6272e5d": "FYI として送信しました。このスレッドは起動せず、次のターンで配信されました。",
-  "59e8053c137128d0": [
-    [
-      "count",
-      "plural",
-      { "one": [["count"], " 件の FYI"], "other": [["count"], " 件の FYI メッセージ"] }
-    ]
-  ],
   "2cdddb48ebdfe8c0": [
     [
       "turns",
@@ -21945,5 +21938,8 @@
     ]
   ],
   "eb145efae3721880": [["title"], " · 配信 ", ["delivered"]],
-  "53e1dc11aedad3d5": "ターン完了"
+  "53e1dc11aedad3d5": "ターン完了",
+  "353129e5b576e9ca": [
+    ["count", "plural", { "one": [["count"], " 件の FYI"], "other": [["count"], " 件の FYI"] }]
+  ]
 }

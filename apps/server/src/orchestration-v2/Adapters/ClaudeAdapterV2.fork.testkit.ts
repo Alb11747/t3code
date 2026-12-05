@@ -97,6 +97,7 @@ export interface ClaudeAdapterForkSuiteInput<HarnessError, CaptureError> {
     readonly offerFailure?: Effect.Effect<void, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>;
     readonly withdrawAgentMessages?: ProviderContinuationRequests.AcknowledgeAgentMessages;
     readonly acknowledgeAgentMessages?: ProviderContinuationRequests.AcknowledgeAgentMessages;
+    readonly abandonAgentMessages?: ProviderContinuationRequests.AcknowledgeAgentMessages;
     readonly onHandoff?: (
       handoff: NonNullable<Parameters<ClaudeAdapterV2.ClaudeAgentSdkQuerySession["offer"]>[2]>,
     ) => void;
@@ -1444,7 +1445,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         > = [];
         const withdrawals: Parameters<ProviderContinuationRequests.AcknowledgeAgentMessages>[0][] =
           [];
-        const directReceipts: string[] = [];
+        const abandoned: string[] = [];
         const sessionScope = yield* Scope.make();
         const harness = yield* makeWakeHarnessWithOptions({
           claimAgentMessages: () => Effect.succeed(offers),
@@ -1452,9 +1453,9 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
             Effect.sync(() => {
               withdrawals.push(withdrawal);
             }),
-          acknowledgeAgentMessages: (receipt) =>
+          abandonAgentMessages: (delivery) =>
             Effect.sync(() => {
-              directReceipts.push(...receipt.offers.map((offer) => offer.id));
+              abandoned.push(...delivery.offers.map((offer) => offer.id));
             }),
           onHandoff: (handoff) => {
             handoffs.push(handoff);
@@ -1528,24 +1529,13 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         const withdrawn = new Set(
           withdrawals.flatMap((withdrawal) => withdrawal.offers.map((offer) => offer.id)),
         );
-        const received = harness.events.flatMap((event) =>
-          event.type === "boundary_messages.updated" && event.step === "receipt"
-            ? event.offers.map((offer) => offer.id)
-            : [],
-        );
-        // Stop's receipt proves which input was removed unread. Input a lost process never
-        // reported is unknowable and counts as delivered, so it is never sent twice.
+        // Stop can prove one input was discarded; the others need inspection.
         assert.deepEqual([...withdrawn], ending === "interrupted turn" ? [offers[0]!.id] : []);
-        const delivered = (ending === "interrupted turn" ? offers.slice(1) : offers).map(
-          (offer) => offer.id,
+        assert.deepEqual(steps, []);
+        assert.deepEqual(
+          abandoned,
+          (ending === "interrupted turn" ? offers.slice(1) : offers).map(({ id }) => id),
         );
-        if (ending === "session close") {
-          assert.deepEqual(steps, []);
-          assert.deepEqual(directReceipts, delivered);
-        } else {
-          assert.deepEqual(steps, ["reserve", "receipt"]);
-          assert.deepEqual(received, delivered);
-        }
       }).pipe(
         Effect.provide(
           Layer.mergeAll(

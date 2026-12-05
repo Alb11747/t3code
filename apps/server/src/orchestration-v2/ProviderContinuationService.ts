@@ -564,7 +564,12 @@ export const layer = Layer.effectDiscard(
               threadId: input.threadId,
               queuedRunId: offer.queuedRunId,
               targetRunId: input.runId,
-              boundaryOffer: { id: offer.id, step, reportBatch: offer.reportBatch },
+              boundaryOffer: {
+                id: offer.id,
+                step,
+                reportBatch: offer.reportBatch,
+                ...(input.error === undefined ? {} : { error: input.error }),
+              },
             })
             .pipe(
               Effect.tapError((cause) =>

@@ -11,7 +11,7 @@ import {
   type OrchestrationV2Notification,
   type ThreadId,
 } from "@t3tools/contracts";
-import type { ToolCallVisibility } from "@t3tools/contracts/settings";
+import type { TimestampFormat, ToolCallVisibility } from "@t3tools/contracts/settings";
 import {
   resolveT3McpSummaryAction,
   resolveT3McpToolDefinition,
@@ -174,7 +174,7 @@ export function inboxMessageCount(count: number, resolve: M) {
       { count },
       {
         one: part`${{ count }} FYI`,
-        other: part`${{ count }} FYI messages`,
+        other: part`${{ count }} FYIs`,
       },
     )}`,
   );
@@ -211,14 +211,29 @@ export function inboxDeliveryCountLabel(
   );
 }
 
-const deliveryClock = new Intl.DateTimeFormat(undefined, {
-  hour: "2-digit",
-  minute: "2-digit",
-  hourCycle: "h23",
-});
+type InboxClockOptions = {
+  readonly locale?: string | undefined;
+  readonly timestampFormat?: TimestampFormat | undefined;
+};
+const inboxClocks = new Map<string, Intl.DateTimeFormat>();
 
-function inboxDeliveryClock(time: DateTime.Utc) {
-  return deliveryClock.format(time.epochMilliseconds);
+function inboxDeliveryClock(time: DateTime.Utc, options?: InboxClockOptions) {
+  const { locale, timestampFormat } = options ?? {};
+  const key = JSON.stringify([locale, timestampFormat]);
+  let clock = inboxClocks.get(key);
+  if (!clock) {
+    clock = new Intl.DateTimeFormat(locale, {
+      hour: "numeric",
+      minute: "2-digit",
+      ...(timestampFormat === "12-hour"
+        ? { hourCycle: "h12" }
+        : timestampFormat === "24-hour"
+          ? { hourCycle: "h23" }
+          : {}),
+    });
+    inboxClocks.set(key, clock);
+  }
+  return clock.format(time.epochMilliseconds);
 }
 
 export function inboxTimeLabel(
@@ -226,9 +241,10 @@ export function inboxTimeLabel(
   deliveredAt: DateTime.Utc | undefined,
   resolve: M,
   standalone = false,
+  clock?: InboxClockOptions,
 ) {
   if (sentAt === undefined) return undefined;
-  const sent = inboxDeliveryClock(sentAt);
+  const sent = inboxDeliveryClock(sentAt, clock);
   if (deliveredAt === undefined) return sent;
   const age = messagingAge(sentAt.epochMilliseconds, deliveredAt.epochMilliseconds);
   const value = age.value;
@@ -242,7 +258,7 @@ export function inboxTimeLabel(
           : msg`${{ value }} d`,
   );
   if (!standalone) return resolve(msg`${{ sent }} · ${{ age: ageLabel }} earlier`);
-  const delivered = inboxDeliveryClock(deliveredAt);
+  const delivered = inboxDeliveryClock(deliveredAt, clock);
   return age.unit === "s"
     ? resolve(msg`sent ${{ sent }} · delivered ${{ delivered }} (just now)`)
     : resolve(msg`sent ${{ sent }} · delivered ${{ delivered }} (${{ age: ageLabel }} later)`);
@@ -251,6 +267,7 @@ export function inboxTimeLabel(
 export function threadInboxFoldLabel(
   items: ReadonlyArray<Extract<OrchestrationV2TurnItem, { type: "notification" }>>,
   resolve: M,
+  clock?: InboxClockOptions,
 ) {
   const count = new Set(
     items.map(({ id, source }) =>
@@ -272,7 +289,7 @@ export function threadInboxFoldLabel(
   );
   const stamp = items[0]?.inboxDeliveredAt;
   if (stamp === undefined) return title;
-  const delivered = inboxDeliveryClock(stamp);
+  const delivered = inboxDeliveryClock(stamp, clock);
   return resolve(msg`${{ title }} · delivered ${{ delivered }}`);
 }
 

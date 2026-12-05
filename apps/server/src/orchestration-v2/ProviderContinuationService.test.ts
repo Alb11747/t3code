@@ -695,6 +695,58 @@ describe("ProviderContinuationService", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("claims only passive input that precedes the boundary's first Now send", () =>
+    Effect.gen(function* () {
+      const runs = [1, 2, 3].map((ordinal) => ({
+        id: RunId.make(`boundary-passive-run-${ordinal}`),
+        status: "queued",
+        requestedAt: DateTime.makeUnsafe(ordinal),
+        ordinal,
+        userMessageId: MessageId.make(`boundary-passive-message-${ordinal}`),
+        ...(ordinal === 2 ? { nowDelivery: true } : { inboxOnly: true }),
+      }));
+      const messages = runs.map((run) => ({
+        id: run.userMessageId,
+        createdAt: run.requestedAt,
+        text: "Update",
+        atToolBoundary: run.ordinal === 2,
+        attachments: [],
+        createdBy: "agent",
+        creationSource: "mcp",
+      }));
+      const layerThreads = Layer.mock(ThreadManagementService.ThreadManagementService)({
+        getThreadRecords: () =>
+          Effect.succeed({
+            ...projection,
+            runs,
+            messages,
+          } as unknown as OrchestrationV2ThreadProjection),
+        dispatch: () => Effect.succeed({ sequence: 1, storedEvents: [] }),
+      });
+      const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests.pipe(
+        Effect.provide(
+          ProviderContinuationService.layer.pipe(
+            Layer.provideMerge(
+              Layer.mergeAll(IdAllocator.layer, ProviderContinuationRequests.layer, layerThreads),
+            ),
+          ),
+        ),
+      );
+      const offers = yield* requests.claimAgentMessages!({
+        threadId,
+        runId: RunId.make("active-run"),
+        providerTurnId: ProviderTurnId.make("active-turn"),
+      });
+      assert.deepEqual(
+        offers.map((offer) => [offer.messageId, offer.passive]),
+        [
+          [runs[0]!.userMessageId, true],
+          [runs[1]!.userMessageId, false],
+        ],
+      );
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("an aborted boundary hook commits no further promotions", () =>
     Effect.gen(function* () {
       // Three queued agent updates. The fake dispatch stands in for the SQLite

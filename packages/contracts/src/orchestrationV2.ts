@@ -996,6 +996,7 @@ export const OrchestrationV2Run = Schema.Struct({
   queuePosition: Schema.optional(Schema.NullOr(PositiveInt)),
   queueHeld: Schema.optional(Schema.Boolean),
   deliveryUncertain: Schema.optional(Schema.Literal(true)),
+  deliveryError: Schema.optional(Schema.String),
   codexUsageHold: Schema.optional(Schema.NullOr(CodexUsageHold)),
   codexSubmissionAttemptId: Schema.optional(RunAttemptId),
   allowCodexCredits: Schema.optional(Schema.Literal(true)),
@@ -4184,6 +4185,7 @@ export const OrchestrationV2Command = Schema.Union([
         Schema.Struct({
           id: TrimmedNonEmptyString,
           step: Schema.Literals(["receipt", "withdraw", "abandon"]),
+          error: Schema.optional(Schema.String),
           reportBatch: Schema.optional(OrchestrationV2ReportBatchReceipt),
         }),
       ]),

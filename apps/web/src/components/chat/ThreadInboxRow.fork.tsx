@@ -7,7 +7,7 @@ import {
   isThreadInboxNotice,
   reportingThreadNoticePresentation,
 } from "@t3tools/client-runtime/work-log/presentation";
-import { T, useMessages } from "gt-react";
+import { T, useLocale, useMessages } from "gt-react";
 import { BotIcon, ChevronDownIcon, ExternalLinkIcon, InfoIcon } from "lucide-react";
 import { use, useState } from "react";
 
@@ -47,6 +47,8 @@ export function ThreadInboxRow({
 }) {
   const ctx = use(TimelineRowCtx);
   const resolve = useMessages();
+  const locale = useLocale();
+  const clock = { locale, timestampFormat: ctx.timestampFormat };
   const [expanded, setExpanded] = useState(false);
   const row = entry.projectedItem;
   const item = row?.item;
@@ -86,6 +88,7 @@ export function ThreadInboxRow({
     notice.inboxDeliveredAt,
     resolve,
     standaloneFyi,
+    clock,
   );
   const open = () => {
     if (threadId !== undefined) ctx.onOpenThread(threadId, source?.environmentId);
@@ -215,7 +218,13 @@ export function ThreadInboxRow({
                       </p>
                     );
                   }
-                  const time = inboxTimeLabel(item.sentAt, notice.inboxDeliveredAt, resolve);
+                  const time = inboxTimeLabel(
+                    item.sentAt,
+                    notice.inboxDeliveredAt,
+                    resolve,
+                    false,
+                    clock,
+                  );
                   return (
                     <div
                       key={item.messageId}

@@ -12093,9 +12093,6 @@
   "ffcfc3d5389fdadb": "打开聊天",
   "35b1d37e418c7be6": "压缩后发送",
   "7d7c22e7e6272e5d": "作为 FYI 发送：未唤醒此对话，随下一轮送达。",
-  "59e8053c137128d0": [
-    ["count", "plural", { "one": [["count"], " 条 FYI"], "other": [["count"], " 条 FYI 消息"] }]
-  ],
   "2cdddb48ebdfe8c0": [
     [
       "turns",
@@ -12121,5 +12118,8 @@
     ]
   ],
   "eb145efae3721880": [["title"], " · 送达于 ", ["delivered"]],
-  "53e1dc11aedad3d5": "本轮已完成"
+  "53e1dc11aedad3d5": "本轮已完成",
+  "353129e5b576e9ca": [
+    ["count", "plural", { "one": [["count"], " 条 FYI"], "other": [["count"], " 条 FYI"] }]
+  ]
 }
