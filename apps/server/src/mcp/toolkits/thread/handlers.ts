@@ -777,6 +777,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               type: "queued-run.reorder",
               runId,
               beforeRunId,
+              queueTierOnly: true,
             }));
           }
           case "start": {

@@ -63,8 +63,12 @@ it("delivers the latest completion with earlier head and tail previews and leave
   );
   const failed = report(1, "Failure detail", "failed");
   const stopped = report(2, "Stop detail", "cancelled");
-  const requested = report(3, "Request detail", "updated");
-  const [first, second, third, merged] = coalesceInboxReports([
+  const request = report(3, "Request detail", "updated");
+  const requested = {
+    ...request,
+    notification: { ...request.notification!, requiresAnswer: true as const },
+  };
+  const [merged, first, second, third] = coalesceInboxReports([
     earlier,
     failed,
     stopped,
@@ -134,16 +138,16 @@ it("orders boundary receipts like the prompt and settles every collapsed offer",
   );
   expect(group?.blocks).toHaveLength(3);
   expect(group?.blocks?.[0]).toContain("finished 2 turns");
-  expect(group?.blocks?.[1]).toContain("Failure detail");
-  expect(group?.blocks?.[2]).toContain("Ordinary steer.");
+  expect(group?.blocks?.[1]).toContain("Ordinary steer.");
+  expect(group?.blocks?.[2]).toContain("Failure detail");
   expect(group?.offers.map(({ messageId, reportBatch }) => [messageId, reportBatch])).toEqual([
     [earlier.id, "omit"],
     [
       latest.id,
       expect.objectContaining({ completedTurns: 2, detail: expect.stringContaining("> 00:02Z") }),
     ],
-    [failure.id, undefined],
     [ordinary.id, undefined],
+    [failure.id, undefined],
   ]);
 });
 
@@ -517,7 +521,7 @@ it("folds passive FYIs into their reporter's entry in arrival order", () => {
   const delivered = coalesceInboxReports(
     [first, fyi, other, latest, urgent, ordinary],
     first.id,
-    new Set([fyi.id, other.id]),
+    new Set([first.id, fyi.id, other.id, latest.id]),
   );
   expect(delivered).toHaveLength(4);
   expect([delivered[0], ...delivered.slice(2)]).toEqual([other, urgent, ordinary]);
@@ -562,11 +566,8 @@ it("delivers the whole earlier FYI in a large report", () => {
     notification: undefined,
     creationSource: "mcp" as const,
   };
-  const [merged] = coalesceInboxReports(
-    [fyi, report(1, fullBudgetResult), report(2, fullBudgetResult)],
-    undefined,
-    new Set([fyi.id]),
-  );
+  const batch = [fyi, report(1, fullBudgetResult), report(2, fullBudgetResult)];
+  const [merged] = coalesceInboxReports(batch, undefined, new Set(batch.map(({ id }) => id)));
   expect(merged?.notification?.fyiCount).toBe(1);
   expect(merged?.text).toContain("finished 2 turns and sent 1 FYI");
   const earlier = merged?.text.split("Earlier entries:\n")[1]?.split("\n\nFull entries:")[0];
@@ -585,11 +586,8 @@ it("renders an earlier FYI in full once between the surrounding turn results", (
     text: "FYI opening. " + "Build output. ".repeat(400) + "FYI ending.",
     notification: undefined,
   };
-  const [merged] = coalesceInboxReports(
-    [report(0, "Earlier answer."), fyi, report(2, fullBudgetResult)],
-    undefined,
-    new Set([fyi.id]),
-  );
+  const batch = [report(0, "Earlier answer."), fyi, report(2, fullBudgetResult)];
+  const [merged] = coalesceInboxReports(batch, undefined, new Set(batch.map(({ id }) => id)));
   const detail = merged!.notification!.detail!;
   expect(detail.match(/FYI opening\./gu)).toHaveLength(1);
   expect(detail.indexOf("Earlier answer.")).toBeLessThan(detail.indexOf(fyi.text));
@@ -617,15 +615,17 @@ it.each([1, 3])(
       text: "Follow-up from reporter.",
     };
     expect(
-      coalesceInboxReports([latest, other, first], undefined, new Set([other.id])).map(
-        ({ id }) => id,
-      ),
+      coalesceInboxReports(
+        [latest, other, first],
+        undefined,
+        new Set([first.id, other.id, latest.id]),
+      ).map(({ id }) => id),
     ).toEqual(otherIndex === 1 ? [other.id, latest.id] : [latest.id, other.id]);
     expect(
       coalesceInboxReports(
         [latest, other, first, last],
         undefined,
-        new Set([other.id, last.id]),
+        new Set([first.id, other.id, latest.id, last.id]),
       ).map(({ id }) => id),
     ).toEqual([other.id, latest.id]);
   },
@@ -639,11 +639,8 @@ it("delivers the whole message when a long FYI arrives last", () => {
     text: "Deployment details. " + "Keep the complete command output. ".repeat(200) + "Last line.",
     notification: undefined,
   };
-  const [merged] = coalesceInboxReports(
-    [fyi, report(0, fullBudgetResult)],
-    undefined,
-    new Set([fyi.id]),
-  );
+  const batch = [fyi, report(0, fullBudgetResult)];
+  const [merged] = coalesceInboxReports(batch, undefined, new Set(batch.map(({ id }) => id)));
   const detail = merged!.notification!.detail!;
   expect(merged?.text).toContain(fyi.text);
   expect(detail).toContain(fyi.text);
@@ -710,11 +707,54 @@ it("orders inbox context before an agent lead and keeps batched prompts in send 
   const lead = prompt(2, "The agent lead.");
   const lateFyi = prompt(4, "A late FYI.");
   const laterPrompt = prompt(5, "A later queued prompt.");
+  const earlierReport = report(0, "Earlier.");
+  const laterReport = report(3, "Later.");
   const delivered = coalesceInboxReports(
-    [lead, report(0, "Earlier."), earlierPrompt, report(3, "Later."), lateFyi, laterPrompt],
+    [lead, earlierReport, earlierPrompt, laterReport, lateFyi, laterPrompt],
     lead.id,
-    new Set([lateFyi.id]),
+    new Set([earlierReport.id, laterReport.id, lateFyi.id]),
   );
   expect(delivered[0]?.notification).toMatchObject({ completedTurns: 2, fyiCount: 1 });
   expect(delivered.slice(1)).toEqual([earlierPrompt, lead, laterPrompt]);
+});
+
+it("delivers multiple standalone FYIs from one sender in full and as one receipt", () => {
+  const message = (index: number, text: string): OrchestrationV2ConversationMessage => ({
+    ...report(index, ""),
+    text,
+    senderThreadId: ThreadId.make("sender"),
+    creationSource: "mcp" as const,
+    notification: undefined,
+  });
+  const first = message(1, "An FYI with details. ".repeat(250));
+  const second = message(2, "Check the receipt when you next work here.");
+  const [merged, extra] = coalesceInboxReports(
+    [second, first],
+    first.id,
+    new Set([first.id, second.id]),
+  );
+  expect(extra).toBeUndefined();
+  expect(merged?.id).toBe(first.id);
+  expect(merged?.notification).toMatchObject({
+    fyiCount: 2,
+    source: { kind: "agent_fyi", threadId: first.senderThreadId },
+  });
+  expect(merged?.text).toContain(first.text);
+  expect(merged?.notification?.detail).toContain(first.text);
+  expect(merged?.text).toContain(second.text);
+  expect(merged!.text.indexOf(first.text)).toBeLessThan(merged!.text.indexOf(second.text));
+});
+
+it("keeps waking reports separate from the same sender's passive entry", () => {
+  const earlier = report(0, "Earlier passive result.");
+  const waking = report(1, "A report that explicitly wakes its owner.");
+  const later = report(2, "Later passive result.");
+  const delivered = coalesceInboxReports(
+    [earlier, waking, later],
+    waking.id,
+    new Set([earlier.id, later.id]),
+  );
+  expect(delivered).toHaveLength(2);
+  expect(delivered[0]?.notification?.completedTurns).toBe(2);
+  expect(delivered[1]).toBe(waking);
 });

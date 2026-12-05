@@ -121,7 +121,9 @@ Dictate into the composer with the microphone button or `mod+shift+d` (web and d
 
 ## Queued messages
 
-Queued messages appear at the end of the thread (web/desktop) or above the composer (mobile). From a queued message you can:
+Queued messages appear at the end of the thread (web/desktop) or above the composer (mobile). Each message you send with **Queue** gets its own turn. Follow-ups sent to steer the agent go first and may share a turn when they have to wait. Pending reports and passive messages appear before the prompt that delivered them.
+
+From a queued message you can:
 
 - **Send now**: Sends the message into a running turn. Claude reads it immediately and may cancel active tool calls. While a turn runs, slash commands other than goal commands move to the front of the queue.
 - **Edit**: Opens the message and its attachments in the composer without losing your existing draft.
