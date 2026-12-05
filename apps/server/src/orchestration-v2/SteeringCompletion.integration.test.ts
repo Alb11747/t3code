@@ -2897,6 +2897,7 @@ const sendBatchFixture = Effect.fnUntraced(function* (
     ...(!starts && (kind === "user" || kind === "scheduled")
       ? { queueIntent: "queue" as const }
       : {}),
+    ...(kind === "agent" || kind === "command" ? { nowDelivery: true } : {}),
     senderThreadId: kind === "agent" ? ThreadId.make("thread:sender") : undefined,
     scheduledTaskId: kind === "scheduled" ? ScheduledTaskId.make("task:barrier") : undefined,
     notification:
@@ -3144,7 +3145,7 @@ it.effect.each([false, true])("steers after compaction (Cursor: %s)", (cursor) =
 );
 
 it.effect.each(["user", "scheduled"] as const)(
-  "keeps an intervening %s prompt ahead of the later agent input",
+  "runs waiting Now prompts before an intervening explicitly queued %s prompt",
   (kind) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -3157,9 +3158,10 @@ it.effect.each(["user", "scheduled"] as const)(
           for (const index of [0, 1, 2]) yield* finishBatchFixtureTurn(harness, threadId, index);
           assert.deepEqual(
             harness.started.map(({ message }) => message.messageId),
-            ["message:first", "message:alpha", "message:barrier", "message:bravo"],
+            ["message:first", "message:alpha", "message:barrier"],
           );
-          assert.notInclude(harness.started[1]!.message.text, "bravo");
+          assert.include(harness.started[1]!.message.text, "bravo");
+          assert.notInclude(harness.started[1]!.message.text, "barrier");
         }).pipe(Effect.provide(harness.layer));
       }),
     ),
@@ -3237,6 +3239,19 @@ it.effect.each([
           assert.lengthOf(harness.started, previousTurns + 1);
           const receiving = harness.started[previousTurns]!;
           assert.equal(receiving.message.messageId, "message:Next prompt");
+          if (late) {
+            assert.notInclude(receiving.message.text, "FYI details");
+            assert.equal((yield* orchestrator.getThreadShell(threadId))?.agentInbox?.count, 1);
+            yield* finishBatchFixtureTurn(harness, threadId, previousTurns);
+            yield* sendBatchFixture(threadId, "Following prompt", lead, true);
+            yield* worker.drain();
+            const following = harness.started[previousTurns + 1]!;
+            assert.include(following.message.text, "FYI details");
+            assert.isTrue(following.message.text.endsWith("Following prompt"));
+            yield* finishBatchFixtureTurn(harness, threadId, previousTurns + 1);
+            return;
+          }
+
           assert.include(receiving.message.text, "FYI details");
           assert.isTrue(receiving.message.text.endsWith("Next prompt"));
           const projection = yield* orchestrator.getThreadProjection(threadId);
@@ -3274,6 +3289,188 @@ it.effect.each([
           assert.equal(replay.delivery, "queued");
           yield* finishBatchFixtureTurn(harness, threadId, previousTurns);
           assert.lengthOf(harness.started, previousTurns + 1);
+        }).pipe(Effect.provide(harness.layer));
+      }),
+    ),
+);
+
+it.effect(
+  "delivers passive context before waiting Now prompts and runs Queue prompts separately",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* nextTurnSelectionHarness("delivery-tiers");
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const threadId = yield* harness.startFirstTurn;
+          const send = (text: string, tier: "inbox" | "now" | "queue") =>
+            orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`send:${text}`),
+              messageId: MessageId.make(`message:${text}`),
+              threadId,
+              text,
+              attachments: [],
+              createdBy: "agent",
+              creationSource: "mcp",
+              senderThreadId: ThreadId.make("thread:sender"),
+              dispatchMode: { type: "queue_after_active" },
+              ...(tier === "inbox" ? { inboxOnly: true } : {}),
+              ...(tier === "now" ? { nowDelivery: true } : {}),
+              ...(tier === "queue" ? { explicitQueue: true } : {}),
+            });
+          yield* send("Queue first.", "queue");
+          yield* send("Earlier FYI.", "inbox");
+          yield* send("First Now prompt.", "now");
+          yield* send("Queue second.", "queue");
+          yield* send("Second Now prompt.", "now");
+          const runs = (yield* orchestrator.getThreadProjection(threadId)).runs;
+          const queued = runs.find((run) => run.userMessageId === "message:Queue first.")!;
+          const now = runs.find((run) => run.userMessageId === "message:First Now prompt.")!;
+          const crossed = yield* orchestrator
+            .dispatch({
+              type: "queued-run.reorder",
+              commandId: CommandId.make("queue-cross-now"),
+              threadId,
+              runId: queued.id,
+              beforeRunId: now.id,
+              queueTierOnly: true,
+            })
+            .pipe(Effect.flip);
+          assert.include(
+            userFacingDispatchErrorMessage(crossed),
+            "Only Queue messages can be reordered within their tier",
+          );
+          const secondQueued = runs.find((run) => run.userMessageId === "message:Queue second.")!;
+          yield* orchestrator.dispatch({
+            type: "queued-run.reorder",
+            commandId: CommandId.make("reorder-within-queue"),
+            threadId,
+            runId: secondQueued.id,
+            beforeRunId: queued.id,
+            queueTierOnly: true,
+          });
+          yield* worker.drain();
+          assert.lengthOf(harness.started, 1);
+          yield* finishBatchFixtureTurn(harness, threadId, 0);
+          const joined = harness.started[1]!.message.text;
+          assert.isBelow(joined.indexOf("Earlier FYI."), joined.indexOf("First Now prompt."));
+          assert.isBelow(joined.indexOf("First Now prompt."), joined.indexOf("Second Now prompt."));
+          assert.notInclude(joined, "Queue first.");
+          yield* finishBatchFixtureTurn(harness, threadId, 1);
+          assert.include(harness.started[2]!.message.text, "Queue second.");
+          assert.notInclude(harness.started[2]!.message.text, "Queue first.");
+          yield* finishBatchFixtureTurn(harness, threadId, 2);
+          assert.include(harness.started[3]!.message.text, "Queue first.");
+          yield* finishBatchFixtureTurn(harness, threadId, 3);
+        }).pipe(Effect.provide(harness.layer));
+      }),
+    ),
+);
+
+it.effect.each(["steer", "auto"] as const)(
+  "%s starts an idle thread and delivers earlier passive input before the new prompt",
+  (mode) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* nextTurnSelectionHarness(`idle-now-${mode}`);
+        yield* Effect.gen(function* () {
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const threadId = yield* harness.createThread;
+          const projectId = ProjectId.make(`project:idle-now-${mode}`);
+          const send = (text: string, inboxOnly?: true) =>
+            threads.sendToThread({
+              projectId,
+              threadId,
+              commandId: CommandId.make(`send:${text}`),
+              messageId: MessageId.make(`message:${text}`),
+              text,
+              attachments: [],
+              senderThreadId: ThreadId.make("thread:sender"),
+              mode,
+              createdBy: "agent",
+              creationSource: "mcp",
+              inboxOnly,
+            });
+          yield* send("Background checks passed.", true);
+          yield* worker.drain();
+          assert.lengthOf(harness.started, 0);
+          const result = yield* send("Inspect the checks.");
+          yield* worker.drain();
+          assert.equal(result.delivery, "started");
+          assert.lengthOf(harness.started, 1);
+          const text = harness.started[0]!.message.text;
+          assert.include(text, "Background checks passed.");
+          assert.isTrue(text.endsWith("Inspect the checks."));
+          yield* finishBatchFixtureTurn(harness, threadId, 0);
+        }).pipe(Effect.provide(harness.layer));
+      }),
+    ),
+);
+
+it.effect(
+  "drains passive overflow oldest first without splitting an FYI or losing the waiting prompt",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* nextTurnSelectionHarness("delivery-tier-overflow");
+        yield* Effect.gen(function* () {
+          const engine = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const threadId = yield* harness.startFirstTurn;
+          const half = Math.floor(PROVIDER_SEND_TURN_MAX_INPUT_CHARS / 2);
+          const messages = [
+            "First FYI: " + "first ".repeat(Math.ceil(half / 6)) + "First end.",
+            "Second FYI: " + "second ".repeat(Math.ceil(half / 7)) + "Second end.",
+            "Third FYI: " + "third ".repeat(Math.ceil(half / 6)) + "Third end.",
+          ];
+          for (const [index, text] of messages.entries()) {
+            yield* engine.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`overflow:${index}`),
+              messageId: MessageId.make(`overflow:${index}`),
+              threadId,
+              text,
+              attachments: [],
+              createdBy: "agent",
+              creationSource: "mcp",
+              senderThreadId: ThreadId.make("thread:sender"),
+              dispatchMode: { type: "queue_after_active" },
+              inboxOnly: true,
+            });
+          }
+          yield* engine.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("overflow:trigger"),
+            messageId: MessageId.make("overflow:trigger"),
+            threadId,
+            text: "Use the three updates.",
+            attachments: [],
+            createdBy: "agent",
+            creationSource: "mcp",
+            dispatchMode: { type: "queue_after_active" },
+            explicitQueue: true,
+          });
+          yield* worker.drain();
+          assert.lengthOf(harness.started, 1);
+          for (const [index, text] of messages.entries()) {
+            yield* finishBatchFixtureTurn(harness, threadId, index);
+            const input = harness.started[index + 1]!.message;
+            assert.include(input.text, text);
+            assert.isAtMost(input.text.length, PROVIDER_SEND_TURN_MAX_INPUT_CHARS);
+            if (index < messages.length - 1) {
+              assert.equal(input.messageId, `overflow:${index}`);
+              assert.notInclude(input.text, "Use the three updates.");
+            } else {
+              assert.equal(input.messageId, "overflow:trigger");
+              assert.isTrue(input.text.endsWith("Use the three updates."));
+            }
+          }
+          yield* finishBatchFixtureTurn(harness, threadId, messages.length);
+          assert.lengthOf(harness.started, messages.length + 1);
+          assert.isUndefined((yield* engine.getThreadShell(threadId))?.agentInbox);
         }).pipe(Effect.provide(harness.layer));
       }),
     ),
@@ -5294,7 +5491,61 @@ const claimAtToolBoundary = (threadId: ThreadId, runId: RunId) =>
     Effect.map((offers) => offers.map((offer) => offer.text)),
   );
 
-it.effect("abandons an open Claude report offer on startup without a delivery receipt", () =>
+it.effect("Claude claims a shared passive entry ahead of its Now prompt at a tool boundary", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const harness = yield* nextTurnSelectionHarness("active-passive-claude", {
+        providerDriver: ProviderDriverKind.make("claudeAgent"),
+        settingsLayer: claudeSteerSettings("toolBoundary"),
+      });
+      yield* Effect.gen(function* () {
+        const engine = yield* Orchestrator.OrchestratorV2;
+        const threads = yield* ThreadManagement.ThreadManagementService;
+        const threadId = yield* harness.startFirstTurn;
+        const send = (text: string, inboxOnly?: true) =>
+          threads.sendToThread({
+            projectId: ProjectId.make("project:active-passive-claude"),
+            commandId: CommandId.make(`send:${text}`),
+            messageId: MessageId.make(`message:${text}`),
+            threadId,
+            text,
+            attachments: [],
+            senderThreadId: ThreadId.make("thread:reporter"),
+            mode: "auto",
+            createdBy: "agent",
+            creationSource: "mcp",
+            inboxOnly,
+          });
+        yield* send("First passive detail.", true);
+        yield* send("Another passive detail.", true);
+        yield* send("Now use those details.");
+        const first = harness.started[0]!;
+        const offers = yield* offerAtToolBoundary(threadId, first.runId);
+        const groups = groupAgentReportOffers(offers);
+        assert.lengthOf(groups, 1);
+        const blocks = groups[0]!.blocks!;
+        assert.lengthOf(blocks, 2);
+        assert.include(blocks[0], "First passive detail.");
+        assert.include(blocks[0], "Another passive detail.");
+        assert.include(blocks[1], "Now use those details.");
+        yield* receiveAtToolBoundary(threadId, first.runId, groups[0]!.offers);
+        const received = (yield* engine.getThreadProjection(threadId)).turnItems
+          .filter((item) => item.runId === first.runId)
+          .flatMap((item) =>
+            item.type === "notification" && item.source.kind === "agent_fyi"
+              ? [item.fyiCount]
+              : item.type === "user_message" && item.messageId === "message:Now use those details."
+                ? [item.messageId]
+                : [],
+          );
+        assert.deepEqual(received, [2, "message:Now use those details."]);
+        assert.deepEqual(yield* offerAtToolBoundary(threadId, first.runId), []);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  ),
+);
+
+it.effect("holds an open report offer on startup without a delivery receipt", () =>
   Effect.gen(function* () {
     const { databaseLayer, started, steered, layer, startFirstTurn } =
       yield* nextTurnSelectionHarness("report-offer-recovery", {
@@ -5353,7 +5604,7 @@ it.effect("abandons an open Claude report offer on startup without a delivery re
       yield* recover;
       const owner = yield* engine.getThreadProjection(ownerId);
       const abandoned = owner.runs.find((run) => run.id === queued.id)!;
-      assert.equal(abandoned.status, "cancelled");
+      assert.include(abandoned, { status: "queued", queueHeld: true, deliveryUncertain: true });
       assert.isUndefined(abandoned.boundaryOffer);
       assert.isFalse(
         owner.turnItems.some(
@@ -5488,7 +5739,7 @@ it.effect.each([
   { createdBy: "user", activeSteeringInterruptsTools: false },
   { createdBy: "agent", activeSteeringInterruptsTools: false },
 ] as const)(
-  "steers an update from $createdBy when steering is allowed (interruptsTools=$activeSteeringInterruptsTools)",
+  "delivers a Now update from $createdBy at the next Codex tool boundary",
   ({ createdBy, activeSteeringInterruptsTools }) =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -5503,12 +5754,14 @@ it.effect.each([
             createdBy,
             createdBy === "agent" ? "auto" : "steer",
           );
-          assert.equal(result.delivery, "steered");
-          assert.deepEqual(steered, [
-            createdBy === "agent"
-              ? "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\nprogress update"
-              : "progress update",
-          ]);
+          assert.equal(result.delivery, "queued");
+          const offers = yield* offerAtToolBoundary(threadId, started[0]!.runId);
+          assert.deepEqual(
+            offers.map(({ text, createdBy }) => ({ text, createdBy })),
+            [{ text: "progress update", createdBy }],
+          );
+          yield* receiveAtToolBoundary(threadId, started[0]!.runId, offers);
+          assert.deepEqual(steered, []);
           assert.equal(started.length, 1);
         }).pipe(Effect.provide(layer));
       }),
@@ -5534,7 +5787,18 @@ it.effect("switches Claude steering delivery while a turn is running", () =>
         const settings = yield* ServerSettings.ServerSettingsService;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
 
-        yield* sendUpdate(threadId, "user", "steer");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("legacy-native-steer"),
+          threadId,
+          messageId: MessageId.make("message:legacy-native-steer"),
+          text: "progress update",
+          attachments: [],
+          dispatchMode: { type: "steer_active", targetRunId: runId },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* worker.drain();
         assert.deepEqual(steered, ["progress update"]);
         assert.deepEqual(interrupts, [undefined]);
 
@@ -6678,14 +6942,10 @@ it.effect.each(["no blocker", "foreground subagent", "live question"] as const)(
           yield* Fiber.join(running);
           const second = started[1]!;
           assert.equal(second.message.messageId, secondMessageId);
-          yield* promote("promote-in-second-turn", second.runId);
-          yield* promote("repromote-in-second-turn", second.runId);
-          yield* worker.drain();
+          assert.include(second.message.text, "Try again.");
+          assert.include(second.message.text, "progress update");
           assert.deepEqual(steered, []);
-          assert.deepEqual(backgrounded, [
-            ...firstTurnSignals,
-            { providerTurnId: ProviderTurnId.make(`provider-turn:${second.attemptId}`), message },
-          ]);
+          assert.deepEqual(backgrounded, firstTurnSignals);
         }).pipe(Effect.provide(layer));
       }),
     ),
@@ -7254,6 +7514,48 @@ it.effect("restarts by stopping the running turn when the provider cannot interr
   ),
 );
 
+it.effect(
+  "a restart delivers the passive inbox before its own prompt and leaves waiting Now work alone",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* nextTurnSelectionHarness("restart-with-inbox", { canRestart: true });
+        yield* Effect.gen(function* () {
+          const engine = yield* Orchestrator.OrchestratorV2;
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const threadId = yield* harness.startFirstTurn;
+          const projectId = ProjectId.make("project:restart-with-inbox");
+          const send = (text: string, mode: "auto" | "restart", inboxOnly?: true) =>
+            threads.sendToThread({
+              projectId,
+              threadId,
+              commandId: CommandId.make(`send:${text}`),
+              messageId: MessageId.make(`message:${text}`),
+              text,
+              attachments: [],
+              senderThreadId: ThreadId.make("thread:sender"),
+              createdBy: "agent",
+              creationSource: "mcp",
+              mode,
+              inboxOnly,
+            });
+          yield* send("Earlier FYI.", "auto", true);
+          const now = yield* send("A waiting Now message.", "auto");
+          const restart = yield* send("Restart using the background checks.", "restart");
+          assert.equal(restart.delivery, "restarted");
+          yield* worker.drain();
+          const started = harness.started[1]!;
+          assert.include(started.message.text, "Earlier FYI.");
+          assert.isTrue(started.message.text.endsWith("Restart using the background checks."));
+          assert.notInclude(started.message.text, "A waiting Now message.");
+          const records = yield* engine.getThreadProjection(threadId);
+          assert.equal(records.runs.find(({ id }) => id === now.run.id)?.status, "queued");
+        }).pipe(Effect.provide(harness.layer));
+      }),
+    ),
+);
+
 it.effect("starts a restart that stops the running turn ahead of an older held queue", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -7392,14 +7694,18 @@ it.effect("replays an accepted steer after its target turn completes", () =>
         creationSource: "mcp",
       } as const;
       const accepted = yield* threadManagement.sendToThread(input);
-      assert.equal(accepted.delivery, "steered");
+      assert.equal(accepted.delivery, "queued");
       yield* worker.drain();
+      const first = started[0]!;
+      const offers = yield* offerAtToolBoundary(threadId, first.runId);
+      assert.lengthOf(offers, 1);
+      yield* receiveAtToolBoundary(threadId, first.runId, offers);
 
       const waiting = yield* orchestrator.streamDomainEvents.pipe(
         Stream.filter(
           (event) =>
             event.type === "run.updated" &&
-            event.payload.id === accepted.run.id &&
+            event.payload.id === first.runId &&
             event.payload.status === "completed",
         ),
         Stream.take(1),
@@ -7417,7 +7723,7 @@ it.effect("replays an accepted steer after its target turn completes", () =>
         driver,
         providerThreadId: turn.providerThreadId,
         providerTurnId: turn.id,
-        runOrdinal: accepted.run.ordinal,
+        runOrdinal: first.runOrdinal,
         status: "completed",
         failure: null,
         threadDisposition: "reusable",
@@ -7427,24 +7733,20 @@ it.effect("replays an accepted steer after its target turn completes", () =>
 
       const replayed = yield* threadManagement.sendToThread(input);
       assert.equal(replayed.dispatch.replayed, true);
-      assert.equal(replayed.delivery, accepted.delivery);
+      assert.equal(replayed.delivery, "steered");
       assert.equal(replayed.message.id, accepted.message.id);
-      assert.equal(replayed.run.id, accepted.run.id);
+      assert.equal(replayed.run.id, first.runId);
       assert.equal(replayed.run.status, "completed");
 
-      const fresh = yield* threadManagement
-        .sendToThread({
-          ...input,
-          commandId: CommandId.make("fresh-steer"),
-          messageId: MessageId.make("message:fresh-steer"),
-        })
-        .pipe(Effect.flip);
-      assert.equal(fresh._tag, "ThreadManagementNoSteerableRunError");
+      const fresh = yield* threadManagement.sendToThread({
+        ...input,
+        commandId: CommandId.make("fresh-steer"),
+        messageId: MessageId.make("message:fresh-steer"),
+      });
+      assert.equal(fresh.delivery, "started");
       yield* worker.drain();
-      assert.deepEqual(steered, [
-        `[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\n${input.text}`,
-      ]);
-      assert.lengthOf(started, 1);
+      assert.deepEqual(steered, []);
+      assert.lengthOf(started, 2);
     }).pipe(
       Effect.provide(
         ThreadManagementService.layer.pipe(
@@ -8040,7 +8342,7 @@ it.effect.each(["receipt", "withdraw", "cancel", "retry", "resume"] as const)(
           const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
           const threadId = yield* startFirstTurn;
           const first = started[0]!;
-          const sent = yield* sendUpdate(threadId, "user", "auto", [imageAttachment]);
+          const sent = yield* sendUpdate(threadId, "user", "auto");
           const turn = (yield* orchestrator.getThreadProjection(threadId)).providerTurns[0]!;
           assert.deepEqual(
             yield* requests.claimAgentMessages!({
@@ -8056,7 +8358,7 @@ it.effect.each(["receipt", "withdraw", "cancel", "retry", "resume"] as const)(
             providerTurnId: turn.id,
           });
           assert.lengthOf(offers, 1);
-          assert.deepEqual(offers[0]?.attachments, [imageAttachment]);
+          assert.deepEqual(offers[0]?.attachments, []);
           assert.equal(offers[0]?.messageId, "message:update");
           assert.equal(offers[0]?.createdBy, "user");
           assert.equal(offers[0]?.text, "progress update");
@@ -8207,7 +8509,7 @@ it.effect.each(["receipt", "withdraw", "cancel", "retry", "resume"] as const)(
             assert.equal(item.providerTurnId, turn.id);
             assert.equal(item.nodeId, turn.nodeId);
             assert.equal(message.createdBy, "user");
-            assert.deepEqual(message.attachments, [imageAttachment]);
+            assert.deepEqual(message.attachments, []);
           } else {
             assert.equal(message.runId, sent.run.id);
           }
@@ -8250,7 +8552,7 @@ it.effect(
                 commandId: CommandId.make(`mixed:${index}`),
                 messageId: MessageId.make(`message:mixed:${index}`),
                 text: `mixed update ${index}`,
-                attachments: index === 17 ? [imageAttachment] : [],
+                attachments: [],
                 mode: index % 3 === 0 ? "steer" : "auto",
                 createdBy: index % 2 === 0 ? "user" : "agent",
                 creationSource: index % 2 === 0 ? "web" : "mcp",
@@ -8622,7 +8924,7 @@ it.effect(
     }),
 );
 
-it.effect("an agent's auto send steers past its own explicitly queued message", () =>
+it.effect("an agent's Now update joins the running turn ahead of its own Queue message", () =>
   Effect.gen(function* () {
     const name = "agent-auto-after-explicit-queue";
     const { started, steered, layer, startFirstTurn } = yield* nextTurnSelectionHarness(name);
@@ -8648,25 +8950,22 @@ it.effect("an agent's auto send steers past its own explicitly queued message", 
       const now = yield* send("now", "auto");
       yield* worker.drain();
 
-      const projection = yield* orchestrator.getThreadProjection(threadId);
+      const first = started[0]!;
+      const offers = yield* offerAtToolBoundary(threadId, first.runId);
       assert.deepEqual(
-        {
-          later: later.delivery,
-          now: now.delivery,
-          targetsRunningTurn: now.run.id === started[0]?.runId,
-          adapterReceived: steered.map((text) => text.split("\n").at(-1)),
-          queuedRunIds: projection.runs
-            .filter((run) => run.status === "queued")
-            .map((run) => run.id),
-        },
-        {
-          later: "queued",
-          now: "steered",
-          targetsRunningTurn: true,
-          adapterReceived: ["now"],
-          queuedRunIds: [later.run.id],
-        },
+        offers.map(({ text }) => text),
+        ["now"],
       );
+      yield* receiveAtToolBoundary(threadId, first.runId, offers);
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(later.delivery, "queued");
+      assert.equal(now.delivery, "queued");
+      assert.equal(projection.messages.find(({ id }) => id === now.message.id)?.runId, first.runId);
+      assert.deepEqual(
+        projection.runs.filter(({ status }) => status === "queued").map(({ id }) => id),
+        [later.run.id],
+      );
+      assert.deepEqual(steered, []);
     }).pipe(
       Effect.provide(
         ThreadManagementService.layer.pipe(
