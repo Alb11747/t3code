@@ -1970,7 +1970,7 @@ describe("orchestration v2 provider switching", () => {
         const cwd = yield* checkpointWorkspace("compaction-cache-expiry");
         const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
         const expiresAt = DateTime.add(yield* DateTime.now, { minutes: 5 });
-        const routingChecks: Array<{ cwd: string; messageId: MessageId }> = [];
+        const routingChecks: Array<{ cwd: string | null; messageId: MessageId }> = [];
         const registry = ProviderAdapterRegistry.layerFromAdapters([
           {
             ...makeTestAdapter({
