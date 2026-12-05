@@ -36,6 +36,8 @@ These rules apply throughout the fork, including diagnosis, reviews, upstream wo
 - Finish focused checks and independent review before pushing. Run only relevant checks for tooling changes, reuse upstream CI coverage at its tested SHA and explain baseline failures. Record the exact fork commit's validation receipt before fast-forwarding `main`. See [validation and push procedure](README.md#adding-a-change).
 - Authorized fork work includes landing the finished change. Ask when its scope or destination is unclear, and honor any local-only request. Run the sync guard, rebase unpublished commits on current `origin/main`, and rerun checks whose inputs changed. An identical tree can reuse validation with a fresh receipt.
 
+- Keep every Codex credit-check and usage-limit threshold identical in T3 Code, CodexResets and the CLIProxyQuotaRouter plugin, and change them together: an account counts as out only when its usage credits drop between fresh readings of the same account, plan and weekly window, or Codex reports `rate_limit_reached`; a bare 100% weekly reading never does. On December 5, 2026, T3 and the router stopped Codex at 100% while CodexResets waited for a drain, so no banked reset was claimed and Codex stayed blocked.
+
 ## Syncs and releases
 
 - Let the nightly watchdog batch ordinary upstream syncs. Check for open sync requests before pushing. Only a workflow fix needed by that sync may land while it is open. Watch and resume an owned sync blocker automatically, or claim and resolve a stuck one. See [waiting](README.md#waiting-for-a-sync) and [recovery](README.md#a-stuck-sync).
