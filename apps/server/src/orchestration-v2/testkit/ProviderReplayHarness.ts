@@ -3,6 +3,7 @@ import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type {
+  CommandId,
   ManagedPolicyDocument,
   ProviderDriverKind,
   ProviderReplayTranscript,
@@ -297,6 +298,7 @@ export function layerWithRegistry<Error>(
     readonly recoverOnStartup?: boolean;
     readonly continueThreadsAfterServerUpdate?: boolean;
     readonly settingsLayer?: Layer.Layer<ServerSettings.ServerSettingsService>;
+    readonly afterCommandCommit?: (commandId: CommandId) => Effect.Effect<void>;
     /** Lets a test hold a projection read open to order concurrent dispatches. */
     readonly wrapProjectionStore?: (
       store: ProjectionStore.ProjectionStoreV2Shape,
@@ -386,9 +388,21 @@ export function layerWithRegistry<Error>(
     layerEffectOutboxProvided,
     TurnItemPositionStore.layer,
   ).pipe(Layer.provide(Layer.merge(layerDatabase, NodeCrypto.layer)));
-  const layerEventSinkProvided = EventSink.layerFromStores.pipe(
+  const layerEventSink = EventSink.layerFromStores.pipe(
     Layer.provide(Layer.mergeAll(layerStores, layerDatabase, ThreadViewers.layer)),
   );
+  const afterCommandCommit = options.afterCommandCommit;
+  const layerEventSinkProvided =
+    afterCommandCommit === undefined
+      ? layerEventSink
+      : Layer.effect(
+          EventSink.EventSinkV2,
+          Effect.map(EventSink.EventSinkV2, (sink): EventSink.EventSinkV2Shape => ({
+            ...sink,
+            commitCommand: (input) =>
+              sink.commitCommand(input).pipe(Effect.tap(() => afterCommandCommit(input.commandId))),
+          })),
+        ).pipe(Layer.provide(layerEventSink));
   const layerRuntime = RuntimePolicy.layerEnforcingCeiling.pipe(
     Layer.provide(Layer.merge(layerRuntimeBase, layerServerSettings)),
   );

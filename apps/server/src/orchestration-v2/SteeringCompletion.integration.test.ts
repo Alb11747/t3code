@@ -638,6 +638,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     settingsLayer = ServerSettings.layerTest({ responseStreamingMode: "turn" }).pipe(Layer.orDie),
     onSteer = () => Effect.void,
     flushAgentMessagesAtBoundary,
+    afterCommandCommit,
     extraAdapters = [],
     beforeFirstTurnStarts = () => Effect.void,
     beforePrompt = () => Effect.void,
@@ -661,6 +662,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
       turn: ProviderAdapter.ProviderAdapterV2SteerInput,
     ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error>;
     flushAgentMessagesAtBoundary?: ProviderAdapter.ProviderAdapterV2SessionRuntime["flushAgentMessagesAtBoundary"];
+    afterCommandCommit?: (commandId: CommandId) => Effect.Effect<void>;
     extraAdapters?: ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]>;
     /** Runs while the first run is still starting, before its provider turn opens. */
     beforeFirstTurnStarts?: (
@@ -888,7 +890,13 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
   const layerRuntime = ProviderReplayHarness.layerWithRegistry(
     { name },
     ProviderAdapterRegistry.layerFromAdapters([adapter, ...extraAdapters]),
-    { runEffectWorker: false, runContinuationWorker, databaseLayer, settingsLayer },
+    {
+      runEffectWorker: false,
+      runContinuationWorker,
+      databaseLayer,
+      settingsLayer,
+      ...(afterCommandCommit === undefined ? {} : { afterCommandCommit }),
+    },
   );
   const layer = ThreadManagement.layer.pipe(
     Layer.provideMerge(settingsLayer),
@@ -9413,18 +9421,30 @@ it.effect("an agent's Now update joins the running turn ahead of its own Queue m
 );
 
 it.effect.each([
-  { provider: "codex", sender: "agent" },
-  { provider: "codex", sender: "user" },
-  { provider: "claudeAgent", sender: "agent" },
+  { provider: "codex", sender: "agent", completion: "return" },
+  { provider: "codex", sender: "user", completion: "return" },
+  { provider: "claudeAgent", sender: "agent", completion: "return" },
+  { provider: "codex", sender: "user", completion: "cancel after commit" },
 ] as const)(
-  "a $sender Now send reaches the running $provider turn with earlier passive input",
-  ({ provider, sender }) =>
+  "a $sender Now send reaches the running $provider turn with earlier passive input ($completion)",
+  ({ provider, sender, completion }) =>
     Effect.scoped(
       Effect.gen(function* () {
         const name = `mcp-auto-live-${provider}`;
+        const committed = yield* Deferred.make<void>();
+        const deliveredNow = yield* Deferred.make<void>();
+        const liveCommandId = CommandId.make("send-live");
         let flush: Effect.Effect<void> = Effect.void;
         const harness = yield* nextTurnSelectionHarness(name, {
           providerDriver: ProviderDriverKind.make(provider),
+          ...(completion === "cancel after commit"
+            ? {
+                afterCommandCommit: (id: CommandId) =>
+                  id === liveCommandId
+                    ? Deferred.succeed(committed, undefined).pipe(Effect.andThen(Effect.never))
+                    : Effect.void,
+              }
+            : {}),
           ...(provider === "codex"
             ? { flushAgentMessagesAtBoundary: () => Effect.suspend(() => flush) }
             : {}),
@@ -9476,11 +9496,13 @@ it.effect.each([
             });
             delivered.push(...offers.map(({ messageId }) => messageId));
             yield* requests.acknowledgeAgentMessages!({ ...target, offers });
+            if (offers.some(({ messageId }) => messageId === liveMessageId))
+              yield* Deferred.succeed(deliveredNow, undefined);
           });
           if (sender === "agent") {
             yield* threads.sendToThread({
               projectId: ProjectId.make(`project:${name}`),
-              commandId: CommandId.make("send-live"),
+              commandId: liveCommandId,
               threadId,
               messageId: liveMessageId,
               text: "Update the current work.",
@@ -9491,9 +9513,9 @@ it.effect.each([
               mode: "auto",
             });
           } else {
-            yield* engine.dispatch({
+            const send = engine.dispatch({
               type: "message.dispatch",
-              commandId: CommandId.make("send-live"),
+              commandId: liveCommandId,
               threadId,
               messageId: liveMessageId,
               text: "Update the current work.",
@@ -9504,11 +9526,20 @@ it.effect.each([
               deliveryIntent: "steer",
               dispatchMode: { type: "start_immediately" },
             });
+            if (completion === "cancel after commit") {
+              const sender = yield* send.pipe(Effect.forkScoped);
+              yield* Deferred.await(committed);
+              assert.deepEqual(delivered, []);
+              yield* Fiber.interrupt(sender);
+            } else {
+              yield* send;
+            }
           }
           if (provider === "claudeAgent") {
             assert.deepEqual(delivered, []);
             yield* flush;
           }
+          yield* Deferred.await(deliveredNow);
           yield* worker.drain();
           assert.deepEqual(delivered, ["fyi-before-live", liveMessageId]);
           const projection = yield* engine.getThreadProjection(threadId);

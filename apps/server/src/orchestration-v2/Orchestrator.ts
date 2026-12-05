@@ -21396,52 +21396,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const message =
       command.type === "thread.metadata.update" ? metadataUpdateContinuation(command) : command;
     if (message?.type === "message.dispatch") {
-      const result = yield* messageIntake.withLock(
+      return yield* messageIntake.withLock(
         message.threadId,
         mayStartSubagentFollowup(message)
           ? withSubagentParentLock(message.threadId, dispatch)
           : dispatch,
       );
-      if (
-        !result.replayed &&
-        result.storedEvents.some(
-          ({ event }) =>
-            event.type === "message.updated" &&
-            event.payload.id === message.messageId &&
-            event.payload.atToolBoundary === true,
-        )
-      ) {
-        // The boundary claim takes the thread lock, so wake it only after dispatch releases it.
-        yield* Effect.gen(function* () {
-          const { runs } = yield* loadProjectionForCommand(message, ["runs"], {
-            runStatuses: ["running", "waiting"],
-          });
-          const run = runs[0];
-          if (run === undefined || run.activeAttemptId === null || run.providerThreadId === null)
-            return;
-          const { providerThreads, providerTurns } = yield* loadProjectionForCommand(
-            message,
-            ["providerThreads", "providerTurns"],
-            { providerTurnAttemptIds: [run.activeAttemptId] },
-          );
-          const thread = providerThreads.find(({ id }) => id === run.providerThreadId);
-          if (thread?.driver !== "codex" || thread.providerSessionId === null) return;
-          const turn = latestProviderTurnForAttempt(providerTurns, run.activeAttemptId);
-          if (turn?.status !== "running") return;
-          const session = yield* providerSessions.get(thread.providerSessionId);
-          yield* (
-            Option.getOrUndefined(session)?.flushAgentMessagesAtBoundary?.(turn.id) ?? Effect.void
-          );
-        }).pipe(
-          Effect.catchCause((cause) =>
-            Effect.logWarning("Failed to wake Codex Now delivery", {
-              threadId: message.threadId,
-              cause,
-            }),
-          ),
-        );
-      }
-      return result;
     }
     // Answering a message-mode question can also start a follow-up.
     return yield* command.type === "runtime-request.respond"
@@ -21666,6 +21626,65 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
       Stream.runForEach((stored) =>
         threadReactions.run(stored.event.threadId, handleRunUpdate(stored)),
+      ),
+      Effect.forkScoped,
+    );
+
+  const codexNowWakes = yield* FiberSet.make<void, never>();
+  const wakeCodexNowDelivery = Effect.fn("Orchestrator.wakeCodexNowDelivery")(function* (
+    stored: OrchestrationV2StoredEvent,
+  ) {
+    if (stored.event.type !== "run.created") return;
+    const { threadId, payload: queued } = stored.event;
+    const flush = yield* threadDispatch.withLock(
+      threadId,
+      Effect.gen(function* () {
+        const { runs, messages, providerThreads } = yield* projectionStore.getThreadRecords(
+          threadId,
+          ["runs", "messages", "providerThreads"],
+          { runStatuses: ["running", "waiting"], messageIds: [queued.userMessageId] },
+        );
+        if (messages[0]?.atToolBoundary !== true || messages[0].runId !== queued.id) return;
+        const run = runs.find(isActiveRun);
+        if (run === undefined || run.activeAttemptId === null) return;
+        const thread = providerThreads.find(({ id }) => id === run.providerThreadId);
+        if (thread?.driver !== "codex" || thread.providerSessionId === null) return;
+        const { providerTurns } = yield* projectionStore.getThreadRecords(
+          threadId,
+          ["providerTurns"],
+          { providerTurnAttemptIds: [run.activeAttemptId] },
+        );
+        const turn = latestProviderTurnForAttempt(providerTurns, run.activeAttemptId);
+        if (turn?.status !== "running") return;
+        const session = yield* providerSessions.get(thread.providerSessionId);
+        return Option.getOrUndefined(session)?.flushAgentMessagesAtBoundary?.(turn.id);
+      }),
+    );
+    // Claiming input takes the thread lock. The provider coalesces concurrent wakes.
+    yield* flush ?? Effect.void;
+  });
+  yield* eventSink
+    .stream({ afterSequence: terminalEventsAfterSequence, eventType: "run.created" })
+    .pipe(
+      Stream.filter(
+        ({ event }) =>
+          event.type === "run.created" &&
+          event.payload.status === "queued" &&
+          !isExplicitQueue(event.payload) &&
+          !isPassiveInboxRun(event.payload),
+      ),
+      Stream.runForEach((stored) =>
+        FiberSet.run(
+          codexNowWakes,
+          wakeCodexNowDelivery(stored).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Failed to wake Codex Now delivery", {
+                threadId: stored.event.threadId,
+                cause,
+              }),
+            ),
+          ),
+        ),
       ),
       Effect.forkScoped,
     );
