@@ -145,7 +145,7 @@ const send = (threadId: ThreadId, id: string, inboxOnly?: true) =>
 /** Ends `run` as the provider would, and returns the event the reactor sees. */
 const endRun = (
   run: OrchestrationV2Run,
-  status: "completed" | "failed" | "interrupted",
+  status: "completed" | "failed" | "interrupted" | "cancelled",
   started = true,
 ) =>
   Effect.gen(function* () {
@@ -435,6 +435,21 @@ it.effect("keeps a lineage-only relationship without reporting live or on recove
     const [reporter] = yield* projections.getReportingThreads(ownerId);
     expect(reporter?.reportTo).toMatchObject({ threadId: ownerId, on: "never" });
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each(["turn", "settle"] as const)(
+  "does not report a cancellation after startup in %s mode",
+  (on) =>
+    Effect.gen(function* () {
+      const notices = yield* ReportToNotices.ReportToNotices;
+      yield* setup({ threadId: ownerId, on, boundAt: DateTime.formatIso(yield* DateTime.now) });
+      yield* send(childId, "cancel-after-startup");
+      const [run] = yield* childRuns;
+      yield* notices.handle(yield* endRun(run!, "cancelled"));
+      expect(yield* ownerNotices).toEqual([]);
+      yield* notices.recover();
+      expect(yield* ownerNotices).toEqual([]);
+    }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect.each(["live", "recovery"] as const)(

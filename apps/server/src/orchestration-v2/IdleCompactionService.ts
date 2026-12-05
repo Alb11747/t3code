@@ -36,6 +36,7 @@ import {
   hasBlockingIdleCompactionWork,
   idleCompactionCompacts,
   idleCompactionScope,
+  idleCompactionUsageFilter,
   idleCompactionWindow,
   isPendingMessageUserInput,
   lastStartedOrPendingRun,
@@ -127,8 +128,7 @@ export const make = Effect.gen(function* () {
         includeLatestRun: true,
         // Without an active provider thread there is no session to compact.
         providerThreadIds: activeProviderThreadIds,
-        providerTurnThreadIds: activeProviderThreadIds,
-        latestProviderTurnUsageOnly: true,
+        ...idleCompactionUsageFilter(activeProviderThreadId),
         runtimeRequestStatuses: ["pending"],
         contextTransferStatuses: ["pending"],
       },

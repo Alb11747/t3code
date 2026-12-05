@@ -5,6 +5,7 @@ import {
   type IdleCompactionTierName,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2ThreadProjection,
+  type ProviderThreadId,
 } from "@t3tools/contracts";
 import {
   backgroundWorkHoldsCompletion,
@@ -30,6 +31,11 @@ export type IdleCompactionRecords = Pick<
   | "turnItems"
   | "contextTransfers"
 >;
+
+export const idleCompactionUsageFilter = (providerThreadId: ProviderThreadId | null) => ({
+  providerTurnThreadIds: providerThreadId === null ? [] : [providerThreadId],
+  latestProviderTurnUsageOnly: true as const,
+});
 
 /**
  * A one-shot mark covers the idle spell after the run it was set in. Any run that starts

@@ -16578,10 +16578,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 proof.origin === URL.parse(baseUrl.trim())?.origin &&
                 proof.untilMs > nowMs;
               if (!verified && !(yield* supportsIdleCompaction(baseUrl))) {
-                return yield* queryRunnerError(
-                  "Idle compaction skipped because this Claude endpoint has no verified warm-only router.",
-                  "open",
-                );
+                return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+                  driver: CLAUDE_PROVIDER,
+                  detail:
+                    "Idle compaction skipped because this Claude endpoint has no verified warm-only router.",
+                  reason: "idle_compaction_skipped",
+                });
               }
             }
             const routerPlanOnly =
@@ -18416,6 +18418,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                 driver: CLAUDE_PROVIDER,
                 detail: "Idle compaction skipped because the prompt cache expired.",
+                reason: "idle_compaction_skipped",
               });
             }
             return yield* startTurn({

@@ -98,6 +98,7 @@ const CODEX_ACCESS_REQUIREMENT_REJECTION =
 const PROVIDER_FAILURE_REASONS: Record<ProviderAdapterFailureReason, string> = {
   previous_turn_active: "the previous turn is still running",
   attachment_unreadable: "an attachment could not be read",
+  idle_compaction_skipped: "The warm-only compaction could not start",
   provider_start_busy: "Codex remained busy after three turn start attempts",
 };
 

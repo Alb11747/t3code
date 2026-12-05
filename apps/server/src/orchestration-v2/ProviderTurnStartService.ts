@@ -82,6 +82,7 @@ import {
 import { isProviderCommand, outputInstructions } from "./runOutput.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { idleCompactionUsageFilter } from "./IdleCompaction.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { prepareQueuedAgentReportDelivery } from "./QueuedAgentReportDelivery.ts";
 import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
@@ -2758,6 +2759,24 @@ export const layer: Layer.Layer<
           payload: runningRootNode,
         },
       ];
+      const accountMoveCompaction = ThreadAccountRouting.isAccountMoveCompaction(message.id);
+      const idleCompaction = message.idleCompaction === "beforeCacheExpires";
+      const warmOnlyCompaction = idleCompaction || accountMoveCompaction;
+      let promptCacheExpiresAt: DateTime.Utc | undefined;
+      if (warmOnlyCompaction) {
+        // Account moves keep the reading checked by the move. Idle compaction rechecks
+        // the scheduler's usage query just before starting, including late cache evidence.
+        const usage = accountMoveCompaction
+          ? ThreadAccountRouting.latestTokenUsage(projection.providerTurns, providerThread.id)
+          : (yield* projectionStore.getThreadRecords(
+              projection.thread.id,
+              ["providerTurns"],
+              idleCompactionUsageFilter(providerThread.id),
+            )).providerTurns[0]?.tokenUsage;
+        if (usage?.promptCacheExpiresAt !== undefined) {
+          promptCacheExpiresAt = Option.getOrUndefined(DateTime.make(usage.promptCacheExpiresAt));
+        }
+      }
       const runningWrite = yield* eventSink.writeIfRunCurrent({
         threadId: projection.thread.id,
         runId: run.id,
@@ -3072,22 +3091,6 @@ export const layer: Layer.Layer<
       const deliverySession = carriesPendingContext
         ? makeDeliverySession(session, startWithHandoffs)
         : session;
-      // Fork: an account move's compaction runs warm-only, like an idle compaction, so the router
-      // never serves it from a cold account.
-      const warmOnlyCompaction =
-        message.idleCompaction === "beforeCacheExpires" ||
-        ThreadAccountRouting.isAccountMoveCompaction(message.id);
-      let promptCacheExpiresAt: DateTime.Utc | undefined;
-      if (warmOnlyCompaction) {
-        // The same reading the move checked, so a stopped held turn cannot skip its compaction.
-        const reportedCacheExpiry = ThreadAccountRouting.latestTokenUsage(
-          projection.providerTurns,
-          providerThread.id,
-        )?.promptCacheExpiresAt;
-        if (reportedCacheExpiry !== undefined) {
-          promptCacheExpiresAt = Option.getOrUndefined(DateTime.make(reportedCacheExpiry));
-        }
-      }
       // Fork: pins expire, so each turn re-applies the thread's chosen router account.
       const dropMismatchedThinking = yield* threadAccountRouting.prepareTurn({
         appThread: projection.thread,

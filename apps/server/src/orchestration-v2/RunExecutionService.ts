@@ -1,3 +1,4 @@
+import { isAccountMoveCompaction } from "../provider/ThreadAccountRouting.ts";
 import { refusedBeforePrompt } from "./ProviderPromptRefusal.ts";
 import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -628,6 +629,8 @@ export class RunExecutionStartError extends Schema.TaggedError<RunExecutionStart
 }
 
 const isProviderEventStreamError = Schema.is(ProviderAdapter.ProviderAdapterEventStreamError);
+const isProviderTurnStartError = Schema.is(ProviderAdapter.ProviderAdapterTurnStartError);
+const isProviderProtocolError = Schema.is(ProviderAdapter.ProviderAdapterProtocolError);
 
 export class RunExecutionIngestError extends Schema.TaggedError<RunExecutionIngestError>()(
   "RunExecutionIngestError",
@@ -2537,11 +2540,23 @@ export const layer: Layer.Layer<
             () => input.isCodexSubmissionHeld?.() === true,
             () => Fiber.interrupt(providerEventFiber),
           ),
-          Effect.catchCause((cause) =>
-            Effect.logError("orchestration V2 provider turn start failed", {
-              runId: input.run.id,
-              cause,
-            }).pipe(
+          Effect.catchCause((cause) => {
+            const error = Cause.squash(cause);
+            const refusal = isProviderTurnStartError(error) ? error.cause : error;
+            const skippedIdleCompaction =
+              compact &&
+              turnInput.idleCompaction === true &&
+              !isAccountMoveCompaction(input.message.messageId) &&
+              isProviderProtocolError(refusal) &&
+              refusal.driver === "claudeAgent" &&
+              refusal.reason === "idle_compaction_skipped";
+            const log = skippedIdleCompaction
+              ? Effect.logDebug("Claude idle compaction skipped", { runId: input.run.id })
+              : Effect.logError("orchestration V2 provider turn start failed", {
+                  runId: input.run.id,
+                  cause,
+                });
+            return log.pipe(
               Effect.andThen(Fiber.interrupt(providerEventFiber)),
               Effect.andThen(Ref.get(latestProviderThread)),
               Effect.flatMap((providerThread) =>
@@ -2563,18 +2578,33 @@ export const layer: Layer.Layer<
                               : { unlessInterruptRequested: true }),
                           },
                           openRunOwnedSubagents: openSubagents,
-                          terminal: {
-                            ...makeFailedTerminalEvent(
-                              makeProviderFailure({
-                                cause: Cause.squash(cause),
-                                class: Exit.isFailure(shouldStart) ? "unknown" : "provider_error",
-                              }),
-                              latestItemOrdinal + 1,
-                            ),
-                            ...(refusedBeforePrompt(Cause.squash(cause))
-                              ? { promptDropped: true as const }
-                              : {}),
-                          },
+                          terminal: skippedIdleCompaction
+                            ? {
+                                type: "turn.terminal",
+                                driver: input.providerThread.driver,
+                                providerThreadId: providerThread.id,
+                                providerTurnId: failedProviderTurnId,
+                                runOrdinal: input.run.ordinal,
+                                // A started cancellation advances the queue without a reportTo notice.
+                                status: "cancelled",
+                                failure: null,
+                                threadDisposition: "reusable",
+                                promptDropped: true,
+                              }
+                            : {
+                                ...makeFailedTerminalEvent(
+                                  makeProviderFailure({
+                                    cause: error,
+                                    class: Exit.isFailure(shouldStart)
+                                      ? "unknown"
+                                      : "provider_error",
+                                  }),
+                                  latestItemOrdinal + 1,
+                                ),
+                                ...(refusedBeforePrompt(error)
+                                  ? { promptDropped: true as const }
+                                  : {}),
+                              },
                           failureItemPersisted: false,
                           refreshAfterTurn,
                         }),
@@ -2591,8 +2621,8 @@ export const layer: Layer.Layer<
                     cause: { start: cause, write: writeCause },
                   }),
               ),
-            ),
-          ),
+            );
+          }),
         );
       }),
     } satisfies RunExecutionServiceV2Shape);

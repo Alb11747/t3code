@@ -546,6 +546,7 @@ const ProviderAdapterFailureReason = Schema.Literals([
   "previous_turn_active",
   "attachment_unreadable",
   "provider_start_busy",
+  "idle_compaction_skipped",
 ]);
 export type ProviderAdapterFailureReason = typeof ProviderAdapterFailureReason.Type;
 

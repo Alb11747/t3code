@@ -4059,6 +4059,61 @@ effectIt.effect.each([
   }),
 );
 
+effectIt.effect("starts idle compaction with the scheduler's latest cache evidence", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "/compact",
+      createdBy: "agent",
+      previousMessages: ["Continue the work"],
+      nativeTurn: true,
+      newClaudeSession: "idle-compaction-session",
+    });
+    harness.updateProjection((current) => ({
+      ...current,
+      messages: current.messages.map((message) =>
+        message.text === "/compact"
+          ? { ...message, idleCompaction: "beforeCacheExpires" }
+          : message,
+      ),
+    }));
+    harness.tryHandlePromptCommand.mockReturnValue(Effect.succeed(false));
+    const reportedAt = DateTime.makeUnsafe("2026-09-04T12:00:00Z");
+    const expiry = DateTime.add(reportedAt, { hours: 1 });
+    const current = harness.projection();
+    const read = harness.getThreadRecords.getMockImplementation()!;
+    harness.getThreadRecords.mockImplementation((threadId, fields, filter) =>
+      filter?.latestProviderTurnUsageOnly === true
+        ? Effect.succeed({
+            ...current,
+            providerTurns: [
+              {
+                id: ProviderTurnId.make("cache-usage-turn"),
+                providerThreadId: current.providerThreads[0]!.id,
+                nodeId: current.nodes[0]!.id,
+                runAttemptId: null,
+                nativeTurnRef: null,
+                ordinal: 1,
+                status: "completed",
+                startedAt: reportedAt,
+                completedAt: reportedAt,
+                tokenUsage: {
+                  usedTokens: 150_000,
+                  updatedAt: DateTime.formatIso(reportedAt),
+                  promptCacheExpiresAt: DateTime.formatIso(expiry),
+                },
+              },
+            ],
+          })
+        : read(threadId, fields, filter),
+    );
+
+    yield* harness.start;
+    expect(harness.startRootRun).toHaveBeenCalledWith(
+      expect.objectContaining({ idleCompaction: true, promptCacheExpiresAt: expiry }),
+    );
+  }),
+);
+
 for (const previousMessages of [[], ["/compact", " /COMPACT "]]) {
   effectIt.effect(
     `rejects compaction without conversation context after ${previousMessages.length} prior compactions`,

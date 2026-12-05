@@ -90,26 +90,29 @@ const layerTurnItemPositionsTest = Layer.mock(TurnItemPositionStore.TurnItemPosi
   allocate: () => Effect.succeed(1),
 });
 
-const layerRunExecutionTest = RunExecutionService.layer.pipe(
-  Layer.provide(
-    Layer.mergeAll(
-      McpAppModelContext.layerEmpty,
-      PreviewAgentActivity.layer,
-      Layer.mock(CheckpointService.CheckpointServiceV2)({ captureBaseline: () => Effect.void }),
-      layerTurnItemPositionsTest,
-      // A run that fails before its provider starts records that it failed.
-      mockEventSink({
-        writeIfRunCurrent: () => Effect.succeed({ committed: true, storedEvents: [] }),
-      }),
-      IdAllocator.layer,
-      ThreadCommandExecutor.layer,
-      Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({
-        ingestNormalized: () => Effect.succeed([]),
-      }),
-      ServerSettings.layerTest(),
+const makeRunExecutionTestLayer = (
+  writeIfRunCurrent: EventSink.EventSinkV2["Service"]["writeIfRunCurrent"] = () =>
+    Effect.succeed({ committed: true, storedEvents: [] }),
+) =>
+  RunExecutionService.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        McpAppModelContext.layerEmpty,
+        PreviewAgentActivity.layer,
+        Layer.mock(CheckpointService.CheckpointServiceV2)({ captureBaseline: () => Effect.void }),
+        layerTurnItemPositionsTest,
+        mockEventSink({ writeIfRunCurrent }),
+        IdAllocator.layer,
+        ThreadCommandExecutor.layer,
+        Layer.mock(ProviderEventIngestor.ProviderEventIngestorV2)({
+          ingestNormalized: () => Effect.succeed([]),
+        }),
+        ServerSettings.layerTest(),
+      ),
     ),
-  ),
-);
+  );
+
+const layerRunExecutionTest = makeRunExecutionTestLayer();
 
 it.effect("routes shared-runtime events only to their owning root run", () =>
   Effect.gen(function* () {
@@ -1167,9 +1170,11 @@ it.effect("fails the run when its ownership check cannot be read before calling 
 
 it.effect(
   "dispatches only attachment-free compact commands through the native compaction path",
-  () =>
-    Effect.gen(function* () {
+  () => {
+    const writes: OrchestrationV2DomainEvent[] = [];
+    return Effect.gen(function* () {
       const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
+      const now = yield* DateTime.now;
       const calls: Array<string> = [];
       const attachment = ChatFileAttachment.make({
         type: "file",
@@ -1183,75 +1188,164 @@ it.effect(
         { text: "/compact", attachments: [attachment], expected: "prompt" },
         { text: "Continue the work", attachments: [], expected: "prompt" },
         // A warm-only compaction reaches no provider but Claude.
-        { text: "/compact", attachments: [], idleCompaction: true, expected: undefined },
+        {
+          text: "/compact",
+          attachments: [],
+          idleCompaction: true,
+          expected: undefined,
+          terminal: "failed",
+        },
+        {
+          text: "/compact",
+          attachments: [],
+          idleCompaction: true,
+          refusal: "expired",
+          expected: "compact",
+          terminal: "cancelled",
+        },
+        {
+          text: "/compact",
+          attachments: [],
+          idleCompaction: true,
+          refusal: "router",
+          expected: "compact",
+          terminal: "cancelled",
+        },
+        {
+          text: "/compact",
+          attachments: [],
+          idleCompaction: true,
+          refusal: "expired",
+          accountMove: true,
+          expected: "compact",
+          terminal: "failed",
+        },
+        {
+          text: "/compact",
+          attachments: [],
+          idleCompaction: true,
+          refusal: "unrelated",
+          expected: "compact",
+          terminal: "failed",
+        },
       ];
       for (const [index, testCase] of cases.entries()) {
         const threadId = ThreadId.make(`thread:compact-routing:${index}`);
         const attemptId = RunAttemptId.make(`attempt:compact-routing:${index}`);
-        yield* runExecution
-          .startRootRun({
-            commandId: CommandId.make(`command:compact-routing:${index}`),
-            appThread: rootAppThread(threadId),
-            providerSessionId: ProviderSessionId.make(`session:compact-routing:${index}`),
-            session: {
-              driver,
-              events: Stream.never,
-              startTurn: () =>
-                Effect.sync(() => {
-                  calls.push("prompt");
-                }),
-              compactThread: () =>
-                Effect.sync(() => {
-                  calls.push("compact");
-                }),
-            } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime,
-            run: {
-              id: RunId.make(`run:compact-routing:${index}`),
-              threadId,
-              ordinal: 1,
-              providerInstanceId: ProviderInstanceId.make("codex"),
-            } as OrchestrationV2Run,
-            rootNode: {
-              id: NodeId.make(`node:compact-routing:${index}`),
-            } as OrchestrationV2ExecutionNode,
-            checkpointScope: {
-              id: CheckpointScopeId.make(`checkpoint:compact-routing:${index}`),
-            } as OrchestrationV2CheckpointScope,
-            providerThread: {
-              id: ProviderThreadId.make(`provider-thread:compact-routing:${index}`),
-              driver,
-            } as OrchestrationV2ProviderThread,
-            attempt: { id: attemptId, providerTurnId: null } as OrchestrationV2RunAttempt,
-            attemptId,
-            providerTurnOrdinal: 1,
-            message: {
-              messageId: MessageId.make(`message:compact-routing:${index}`),
-              text: testCase.text,
-              attachments: testCase.attachments,
-              createdBy: "user",
-              creationSource: "web",
+        const driver = ProviderDriverKind.make(
+          testCase.refusal === undefined ? "codex" : "claudeAgent",
+        );
+        const providerThreadId = ProviderThreadId.make(`provider-thread:compact-routing:${index}`);
+        const runId = RunId.make(`run:compact-routing:${index}`);
+        const refusal = new ProviderAdapter.ProviderAdapterProtocolError({
+          driver,
+          detail: "test startup refusal",
+          ...(testCase.refusal === "unrelated" ? {} : { reason: "idle_compaction_skipped" }),
+        });
+        const eventsBefore = writes.length;
+        yield* runExecution.startRootRun({
+          commandId: CommandId.make(`command:compact-routing:${index}`),
+          appThread: rootAppThread(threadId),
+          providerSessionId: ProviderSessionId.make(`session:compact-routing:${index}`),
+          session: {
+            driver,
+            events: Stream.never,
+            startTurn: () =>
+              Effect.sync(() => {
+                calls.push("prompt");
+              }),
+            compactThread: () =>
+              Effect.sync(() => {
+                calls.push("compact");
+              }).pipe(
+                Effect.andThen(
+                  testCase.refusal === undefined
+                    ? Effect.void
+                    : Effect.fail(
+                        testCase.refusal === "router"
+                          ? new ProviderAdapter.ProviderAdapterTurnStartError({
+                              driver,
+                              runId,
+                              providerThreadId,
+                              threadId,
+                              cause: refusal,
+                            })
+                          : refusal,
+                      ),
+                ),
+              ),
+          } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime,
+          run: {
+            id: runId,
+            threadId,
+            ordinal: 1,
+            startedAt: now,
+            providerInstanceId: ProviderInstanceId.make("codex"),
+          } as OrchestrationV2Run,
+          rootNode: {
+            id: NodeId.make(`node:compact-routing:${index}`),
+          } as OrchestrationV2ExecutionNode,
+          checkpointScope: {
+            id: CheckpointScopeId.make(`checkpoint:compact-routing:${index}`),
+          } as OrchestrationV2CheckpointScope,
+          providerThread: {
+            id: providerThreadId,
+            driver,
+          } as OrchestrationV2ProviderThread,
+          attempt: { id: attemptId, providerTurnId: null } as OrchestrationV2RunAttempt,
+          attemptId,
+          providerTurnOrdinal: 1,
+          message: {
+            messageId: MessageId.make(
+              testCase.accountMove
+                ? `account-move-compact:${threadId}:1`
+                : `message:compact-routing:${index}`,
+            ),
+            text: testCase.text,
+            attachments: testCase.attachments,
+            createdBy: "user",
+            creationSource: "web",
+          },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          ...(testCase.idleCompaction ? { idleCompaction: true } : {}),
+          runtimePolicy: {
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: process.cwd(),
+            approvalPolicy: "never",
+            sandboxPolicy: {
+              type: "readOnly",
+              access: { type: "fullAccess" },
+              networkAccess: false,
             },
-            modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
-            ...(testCase.idleCompaction ? { idleCompaction: true } : {}),
-            runtimePolicy: {
-              runtimeMode: "full-access",
-              interactionMode: "default",
-              cwd: process.cwd(),
-              approvalPolicy: "never",
-              sandboxPolicy: {
-                type: "readOnly",
-                access: { type: "fullAccess" },
-                networkAccess: false,
-              },
-            },
-          })
-          .pipe(Effect.ignore);
+          },
+        });
+        const finalEvents = writes.slice(eventsBefore);
+        const settled = finalEvents.find((event) => event.type === "run.updated")?.payload;
+        assert.equal(settled?.status, testCase.terminal);
+        if (testCase.terminal === "cancelled") assert.equal(settled?.startedAt, now);
+        assert.equal(
+          finalEvents.some(
+            (event) => event.type === "turn-item.updated" && event.payload.type === "error",
+          ),
+          testCase.terminal === "failed",
+        );
       }
       assert.deepEqual(
         calls,
         cases.flatMap((testCase) => (testCase.expected === undefined ? [] : [testCase.expected])),
       );
-    }).pipe(Effect.provide(layerRunExecutionTest)),
+    }).pipe(
+      Effect.provide(
+        makeRunExecutionTestLayer(({ events }) =>
+          Effect.sync(() => {
+            writes.push(...events);
+            return { committed: true, storedEvents: [] };
+          }),
+        ),
+      ),
+    );
+  },
 );
 
 it.effect("starts the provider when checkpoint baseline capture fails", () =>
