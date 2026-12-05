@@ -184,6 +184,8 @@ it.effect.each([
         {
           session: "reused",
           kind: "keep_warm",
+          account: "account-d35f1b129b54c235",
+          root_request: true,
           since: "2026-11-03T13:00:00Z",
           release_at: "2026-11-03T14:00:00Z",
           reset_at: "2026-11-03T15:00:00Z",
@@ -419,6 +421,70 @@ it.effect(
       yield* check(turn.threadId, turn.runId);
       assert.match(ClaudeKeepWarm.describeKeepWarmHold(waiting.shown.at(-1)!), /^Held/);
     }).pipe(Effect.scoped, Effect.provide(layer));
+  },
+);
+
+it.effect.each([
+  {
+    version: "0.69.2",
+    kind: "keep_warm",
+    refresh: "scheduled",
+    reason: "reserve",
+  },
+  { version: "0.28.0", kind: "keep_warm", refresh: undefined, reason: undefined },
+  { version: "0.47.1", kind: "pin", refresh: undefined, reason: "paced_session" },
+] as const)(
+  "requires root evidence to attribute a refreshing wait on router $version to the launch",
+  ({ version, kind, refresh, reason }) => {
+    const root = {
+      session: "parent",
+      account: "account-d35f1b129b54c235",
+      kind,
+      refresh,
+      reason,
+      since: "2026-11-03T13:00:01Z",
+      release_at: hold.releaseAt,
+      reset_at: hold.resetAt,
+      root_request: true,
+    };
+    const child = {
+      ...root,
+      root_request: false,
+      since: "2026-11-03T13:00:02Z",
+      release_at: "2026-11-03T13:50:00Z",
+    };
+    const control = { status: 200, body: { plugin: { version }, held: [child] } };
+    return Effect.gen(function* () {
+      const keepWarm = yield* ClaudeKeepWarm.ClaudeKeepWarm;
+      const startedAt = Date.parse("2026-11-03T13:00:00Z");
+      const parent = fakeSession(root.session, 1, startedAt);
+      yield* keepWarm.register(parent.session);
+      const { threadId, runId } = (yield* parent.session.turn)!;
+      const check = keepWarm.checkStartupHold!;
+      assert.isTrue(yield* check(threadId, runId));
+      assert.isEmpty(parent.shown);
+
+      yield* TestClock.adjust("30 seconds");
+      const childHold = parent.shown.at(-1)!;
+      assert.include(childHold, {
+        quotaWaitSince: "2026-11-03T13:00:02.000Z",
+        quotaWaitSessionOnly: true,
+      });
+      assert.match(ClaudeKeepWarm.describeKeepWarmHold(childHold), /^Stalled/);
+      assert.isFalse(ClaudeKeepWarm.routerHoldFollowsTurn(childHold, startedAt));
+      assert.isNull(ClaudeKeepWarm.routerHoldDeadline(childHold, startedAt));
+
+      control.body.held = [child, root];
+      yield* keepWarm.forget;
+      assert.isFalse(yield* check(threadId, runId));
+      const rootHold = parent.shown.at(-1)!;
+      assert.equal(rootHold.releaseAt, hold.releaseAt);
+      assert.isTrue(ClaudeKeepWarm.routerHoldFollowsTurn(rootHold, startedAt));
+      assert.include(ClaudeKeepWarm.routerHoldOutcome(threadId, rootHold), {
+        state: "held",
+        waitStatus: "stalled",
+      });
+    }).pipe(Effect.scoped, Effect.provide(fixture(control).layer));
   },
 );
 

@@ -73,7 +73,11 @@ import {
   controlExpiry,
 } from "../provider/ThreadAccountRouting.fork.ts";
 import * as Settings from "../serverSettings.ts";
-import { routerHoldCacheEvidence, routerProviderOf } from "./cliproxyApi.ts";
+import {
+  routerHoldCacheEvidence,
+  routerHoldRequestEvidence,
+  routerProviderOf,
+} from "./cliproxyApi.ts";
 import { accountPaceRows } from "./pacedSessions.fork.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
 import * as UsageResetSnoozeService from "./UsageResetSnoozeService.fork.ts";
@@ -1393,19 +1397,26 @@ export const make = Effect.gen(function* () {
         active: false,
       }));
     // A conversation's subagents share its session, so one row per session, account and kind.
-    const held = new Map<string, NonNullable<NonNullable<ThreadAccountRouting>["held"]>[number]>();
+    type HeldRow = NonNullable<NonNullable<ThreadAccountRouting>["held"]>[number];
+    const held = new Map<string, { row: HeldRow; verifiedRoot: boolean }>();
     for (const hold of control.held ?? []) {
       const releaseAt = isoOf(hold.release_at);
       const kind = hold.kind ?? "pin";
       const key = `${bareSession(hold.session)}\n${hold.account}\n${kind}`;
-      if (releaseAt === undefined || held.has(key)) continue;
+      if (releaseAt === undefined) continue;
+      const { verifiedRoot } = routerHoldRequestEvidence(hold, control.plugin?.version);
+      const previous = held.get(key);
+      if (previous !== undefined && (previous.verifiedRoot || !verifiedRoot)) continue;
       held.set(key, {
-        account: alias(hold.account),
-        kind,
-        ...routerHoldCacheEvidence(hold),
-        releaseAt,
-        resetAt: isoOf(hold.reset_at) ?? null,
-        ...routed(hold.session),
+        verifiedRoot,
+        row: {
+          account: alias(hold.account),
+          kind,
+          ...routerHoldCacheEvidence(hold),
+          releaseAt,
+          resetAt: isoOf(hold.reset_at) ?? null,
+          ...routed(hold.session),
+        },
       });
     }
     const margins = (control.margins ?? []).flatMap((margin) => {
@@ -1433,7 +1444,7 @@ export const make = Effect.gen(function* () {
     const result: ThreadAccountRouting = {
       steers: [...routerSteers, ...savedSteers],
       pins,
-      held: [...held.values()],
+      held: Array.from(held.values(), ({ row }) => row),
       margins,
       ends,
       ...(pace.length === 0 ? {} : { pace }),

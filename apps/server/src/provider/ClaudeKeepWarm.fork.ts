@@ -78,7 +78,13 @@ export function routerHoldDeadline(
   turnStartedAt: number | undefined,
 ): number | null {
   if (hold?.kind === "pin") return quotaPinHoldDeadline(hold, turnStartedAt);
-  if (hold == null || hold.released || hold.quotaWaitSince === undefined) return null;
+  if (
+    hold == null ||
+    hold.released ||
+    hold.quotaWaitSessionOnly ||
+    hold.quotaWaitSince === undefined
+  )
+    return null;
   if (
     turnStartedAt === undefined ||
     !(Date.parse(hold.quotaWaitSince) >= turnStartedAt - ROUTER_CLOCK_SKEW_MS)

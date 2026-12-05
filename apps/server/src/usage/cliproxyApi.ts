@@ -299,9 +299,45 @@ const Control = Schema.Struct({
  */
 export type RouterListing = (typeof Control.Type)["accounts"];
 
-export function routerHoldCacheEvidence(
-  held: NonNullable<(typeof Control.Type)["held"]>[number],
-): typeof RouterHoldCache.Type {
+type RouterHeldRow = NonNullable<(typeof Control.Type)["held"]>[number];
+
+// Go writes RFC3339 with nanoseconds or offsets; clients compare ISO strings.
+const holdTime = (value: string | null | undefined) =>
+  value ? Option.getOrNull(Option.map(DateTime.make(value), DateTime.formatIso)) : null;
+
+export function routerHoldRequestEvidence(held: RouterHeldRow, version: string | undefined) {
+  const isPaced = held.reason === "worker_pace" || held.reason === "paced_session";
+  const resetAt = (isPaced ? holdTime(held.paced_until) : null) ?? holdTime(held.reset_at);
+  // 0.47.1 used the pin kind for warm pacing; 0.69+ uses it when a refresh is unavailable.
+  const keepWarmKind =
+    (held.kind === "keep_warm" && held.hold?.kind !== "pin_wait") ||
+    (/^0\.47\.[01](?:$|[-+])/.test(version ?? "") &&
+      held.reason === "paced_session" &&
+      resetAt !== null);
+  const pinKind = held.kind === undefined || held.kind === "pin" || held.hold?.kind === "pin_wait";
+  const warmOrigin =
+    keepWarmKind ||
+    (held.hold?.kind !== "pin_wait" &&
+      (held.hold?.kind === "keep_warm" || held.hold?.rule?.startsWith("keep_warm.") === true));
+  const since = holdTime(held.since);
+  // Native child requests share their root's session. Only the router can identify a root pick.
+  const verifiedRoot =
+    since !== null &&
+    held.root_request === true &&
+    held.control !== "steer" &&
+    (warmOrigin
+      ? held.account !== undefined && held.account !== ""
+      : pinKind && (resetAt === null || held.window === "5h" || held.window === "7d"));
+  const waitEvidence = {
+    ...((verifiedRoot || warmOrigin) && since !== null ? { quotaWaitSince: since } : {}),
+    ...(warmOrigin && since !== null && !verifiedRoot
+      ? { quotaWaitSessionOnly: true as const }
+      : {}),
+  };
+  return { isPaced, resetAt, keepWarmKind, pinKind, verifiedRoot, waitEvidence };
+}
+
+export function routerHoldCacheEvidence(held: RouterHeldRow): typeof RouterHoldCache.Type {
   const cacheState = held.cache ?? held.hold?.cache?.state;
   const cache = cacheState === "warm" || cacheState === "cold" ? cacheState : undefined;
   const excluded = held.reason === "excluded" || held.reason === "proxy_excluded";
@@ -1127,12 +1163,8 @@ export const makeCliproxyApi = Effect.gen(function* () {
   // `listing` comes from the same read, to name the accounts.
   const keepWarmHolds = Effect.fn("CliproxyApi.keepWarmHolds")(function* (config: CliproxyHub) {
     const control = yield* management(config, "control").pipe(Effect.flatMap(decodeControl));
-    // Go writes RFC3339 with nanoseconds or offsets; clients compare ISO strings.
-    const iso = (value: string | null | undefined) =>
-      value ? Option.getOrNull(Option.map(DateTime.make(value), DateTime.formatIso)) : null;
     const version = control.plugin?.version;
     const movesHeld = movesHeldOnPinChange(version);
-    const legacyPacedStall = /^0\.47\.[01](?:$|[-+])/.test(version ?? "");
     const override = control.usage_override ? { usageHoldOverride: true as const } : {};
     const stallPinned = new Map(
       (control.pins ?? [])
@@ -1140,10 +1172,12 @@ export const makeCliproxyApi = Effect.gen(function* () {
         .map((pin) => [bare(pin.session), pin.account]),
     );
     const holds = (control.held ?? []).flatMap((held): ReadonlyArray<RouterHold> => {
-      const releaseAt = iso(held.release_at);
-      // A pace hold ends when its account is back on pace, often days before the window resets.
-      const isPaced = held.reason === "worker_pace" || held.reason === "paced_session";
-      const resetAt = (isPaced ? iso(held.paced_until) : null) ?? iso(held.reset_at);
+      const releaseAt = holdTime(held.release_at);
+      if (releaseAt === null || held.control === "steer") return [];
+      const { isPaced, resetAt, keepWarmKind, pinKind, waitEvidence } = routerHoldRequestEvidence(
+        held,
+        version,
+      );
       const paced = isPaced ? { paced: true as const } : {};
       const policy =
         held.reason === "short_cap"
@@ -1151,21 +1185,13 @@ export const makeCliproxyApi = Effect.gen(function* () {
           : held.reason === "protected_reserve" || held.reason === "reserve"
             ? { protectedReserve: true as const }
             : {};
-      if (releaseAt === null) return [];
       const waitingAccount = stallPinned.get(bare(held.session));
       const waitsOnAccount =
         waitingAccount !== undefined &&
         (held.account === undefined || waitingAccount === held.account);
       const cacheEvidence = routerHoldCacheEvidence(held);
       const waitingForAccount = waitsOnAccount ? { waitingForAccount: true as const } : {};
-      // Router 0.47.1 labeled a warm paced stall as a pin. Later versions distinguish cold
-      // waits, which the legacy keep-warm release cannot bypass.
-      if (held.control === "steer") return [];
-      if (
-        (held.kind === "keep_warm" && held.hold?.kind !== "pin_wait") ||
-        (legacyPacedStall && held.reason === "paced_session" && resetAt !== null)
-      ) {
-        const since = iso(held.since);
+      if (keepWarmKind) {
         return [
           {
             session: held.session,
@@ -1178,27 +1204,15 @@ export const makeCliproxyApi = Effect.gen(function* () {
             releaseAt,
             resetAt: resetAt ?? releaseAt,
             ...(resetAt === null ? { resetUnknown: true as const } : {}),
-            ...(since === null ? {} : { quotaWaitSince: since }),
+            ...waitEvidence,
             // A paced session's keep-warm hold (router 0.47.2) waits on the weekly window.
             ...(held.window === "7d" ? { window: "7d" as const } : {}),
           },
         ];
       }
-      if (held.kind !== undefined && held.kind !== "pin" && held.hold?.kind !== "pin_wait")
-        return [];
+      if (!pinKind) return [];
       // Routers before 0.27.0 do not mark stall-steer holds, so only a listed stall pin counts.
       if (!movesHeld && waitingAccount === undefined) return [];
-      // Router 0.69+ reports non-refreshing warm-origin picks as pins. Their nested
-      // reason survives this change, but older versions only prove the root on real pins.
-      const warmOrigin =
-        held.hold?.kind !== "pin_wait" &&
-        (held.hold?.kind === "keep_warm" || held.hold?.rule?.startsWith("keep_warm.") === true);
-      const rootWait =
-        held.root_request === true &&
-        (warmOrigin
-          ? held.account !== undefined && held.account !== ""
-          : resetAt === null || held.window === "5h" || held.window === "7d");
-      const quotaWaitSince = rootWait || warmOrigin ? iso(held.since) : null;
       return [
         {
           kind: "pin" as const,
@@ -1211,8 +1225,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
           account: held.account ?? waitingAccount,
           releaseAt,
           resetAt: resetAt ?? releaseAt,
-          ...(quotaWaitSince === null ? {} : { quotaWaitSince }),
-          ...(warmOrigin && !rootWait ? { quotaWaitSessionOnly: true as const } : {}),
+          ...waitEvidence,
           ...(resetAt === null ? { resetUnknown: true } : {}),
           ...(movesHeld ? {} : { staysOnPinChange: true }),
           ...(held.window === "7d" ? { window: "7d" as const } : {}),

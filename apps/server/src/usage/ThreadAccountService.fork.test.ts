@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
+  claudeHoldWaitStatus,
   type OrchestrationV2ServerCommand,
   ProviderThreadId,
   type ServerProvider,
@@ -1326,6 +1327,59 @@ describe("ThreadAccountService.launchChoice", () => {
 });
 
 describe("ThreadAccountService.routing", () => {
+  it.effect.each(["child first", "root first", "invalid root"] as const)(
+    "shows the verified root's cache state in Routing (%s)",
+    (order) => {
+      const root = {
+        session: "native-1",
+        account: OTHER,
+        kind: "pin",
+        since: "2026-11-14T12:00:01Z",
+        release_at: "2026-11-14T12:30:00Z",
+        reset_at: "2026-11-14T13:00:00Z",
+        window: "5h",
+        hold: { kind: "keep_warm", rule: "keep_warm.excluded" },
+        cache: "warm",
+        refresh: "none",
+        root_request: true,
+      };
+      const child = {
+        ...root,
+        session: "claude:native-1",
+        since: "2026-11-14T12:00:02Z",
+        release_at: "2026-11-14T12:25:00Z",
+        cache: "cold",
+        root_request: false,
+      };
+      const held =
+        order === "invalid root"
+          ? [child, { ...root, since: "invalid" }]
+          : order === "root first"
+            ? [root, child]
+            : [child, root];
+      return Effect.gen(function* () {
+        const service = yield* ThreadAccountService.make;
+        const routing = yield* service.routing({ sourceId: "hub" as never });
+        expect(routing?.held).toHaveLength(1);
+        const row = routing?.held?.[0];
+        expect(row?.thread).toEqual({ id: "thread-1", title: "Parent" });
+        expect(row?.releaseAt).toBe(
+          order === "invalid root" ? "2026-11-14T12:25:00.000Z" : "2026-11-14T12:30:00.000Z",
+        );
+        expect(row && claudeHoldWaitStatus(row)).toBe(
+          order === "invalid root" ? "held" : "waiting",
+        );
+      }).pipe(
+        Effect.provide(
+          testLayer({
+            control: { plugin: { version: "0.69.2" }, held },
+            knownSessions: [{ nativeId: "native-1", id: "thread-1", title: "Parent" }],
+          }),
+        ),
+      );
+    },
+  );
+
   it.effect("joins router controls to threads by native session and keeps unlisted choices", () =>
     Effect.gen(function* () {
       const service = yield* ThreadAccountService.make;
