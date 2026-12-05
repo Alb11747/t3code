@@ -939,7 +939,8 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
   message: OrchestratorMcpPrompt,
   priority: Schema.optional(
     Schema.Literal("fyi").annotate({
-      description: "Save a plain-text FYI in the inbox without steering or waking the thread.",
+      description:
+        "Save a plain-text FYI. It can join a running turn at a steer boundary and never wakes an idle thread.",
     }),
   ),
   contextPolicy: Schema.optional(AgentMessageContextPolicy),
@@ -974,7 +975,7 @@ export const OrchestratorMcpThreadSendResult = Schema.Struct({
   runId: RunId,
   taskId: Schema.optional(NodeId),
   status: OrchestrationV2RunStatus,
-  delivery: Schema.Literals(["started", "queued", "steered", "restarted"]),
+  delivery: Schema.Literals(["started", "queued", "steered", "restarted", "inbox", "held"]),
   deliveryNote: Schema.optional(Schema.String),
 });
 export type OrchestratorMcpThreadSendResult = typeof OrchestratorMcpThreadSendResult.Type;

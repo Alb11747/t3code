@@ -389,9 +389,17 @@ describe("MessagesTimeline work rows", () => {
       outcome: "updated",
       summary: "Colleague",
       preview: "A short note",
+      fyiCount: 2,
       detailTruncated: true,
     };
-    const notices = [first, second].map((notice) => {
+    const urgent = {
+      id: "urgent",
+      source: { kind: "reporting_thread", childThreadId: "reporter-1" },
+      outcome: "failed",
+      summary: 'Thread "Worker" (reporter-1) failed',
+      preview: "An urgent failure",
+    };
+    const notices = [first, second, urgent].map((notice) => {
       const projectedItem = v2Item("notification", {
         ...notice,
         updatedAt: DateTime.makeUnsafe(CREATED_AT),
@@ -415,10 +423,11 @@ describe("MessagesTimeline work rows", () => {
     };
     await using screen = await renderTimeline([message("Next prompt"), ...notices]);
     expect(screen.text()).not.toContain(first.preview);
+    expect(screen.text()).toContain(urgent.preview);
     await click(screen.button("2 inbox messages"));
     expect(screen.text()).toContain("Finished 12 turns · 1 message");
     expect(screen.text()).toContain(first.preview);
-    expect(screen.text()).toContain("Colleague · FYI · A short note");
+    expect(screen.text()).toContain("Colleague · 2 messages · A short note");
     await click(screen.button(/Finished 12 turns/));
     await expect.element(screen.getByText(/Check the tests/)).toBeVisible();
     await expect.element(screen.getByText("The retry case passed.")).toBeVisible();
@@ -430,7 +439,7 @@ describe("MessagesTimeline work rows", () => {
       },
     };
     expect(screen.text()).not.toContain("Full message was fetched on demand.");
-    await click(screen.button(/Colleague · FYI · A short note/));
+    await click(screen.button(/Colleague · 2 messages · A short note/));
     await expect
       .element(screen.getByText("Full message was fetched on demand.", { exact: true }))
       .toBeVisible();

@@ -5304,6 +5304,17 @@ const make = Effect.gen(function* () {
         routerHoldFollowsTurn(liveHold.turn.hold, liveHold.turn.startedAt)
           ? routerHoldOutcome(input.threadId, liveHold.turn.hold)
           : undefined;
+      const heldDelivery =
+        result.run.deliveryUncertain === true ||
+        (!inboxOnly &&
+          (result.run.queueHeld === true ||
+            startOutcome?.state === "held" ||
+            (result.delivery === "queued" && activeHold !== undefined)));
+      const delivery = heldDelivery
+        ? "held"
+        : inboxOnly && result.delivery === "queued"
+          ? "inbox"
+          : result.delivery;
       return {
         ...(startOutcome === undefined ? {} : { startOutcome }),
         ...(activeHold?.hold === undefined || activeShell?.activeRunId == null
@@ -5321,17 +5332,22 @@ const make = Effect.gen(function* () {
         runId: result.run.id,
         ...(result.run.delegatedTaskId === undefined ? {} : { taskId: result.run.delegatedTaskId }),
         status: runReceiptStatus(observed?.status ?? result.run.status, startOutcome),
-        delivery: result.delivery,
-        ...(!inboxOnly && result.run.queueHeld === true ? { queueHeld: true } : {}),
+        delivery,
+        ...(result.run.queueHeld === true && (!inboxOnly || result.run.deliveryUncertain === true)
+          ? { queueHeld: true }
+          : {}),
         ...(result.delivery === "queued"
           ? {
-              deliveryNote: inboxOnly
-                ? "Saved to the thread inbox for the next turn's prompt."
-                : result.run.queueHeld === true
-                  ? 'Held: the thread\'s queue is on hold (stopped by the user, or paused after a provider failure or usage limit), and the message runs once it resumes. Resending adds a second copy. Only a new message sent with mode: "restart" starts ahead of the held queue.'
-                  : result.message.atToolBoundary === true
-                    ? "Pending delivery. Messages are delivered when the agent can safely receive them. For Claude, this update may arrive during the current turn at a tool boundary; otherwise it waits for a later turn. This receipt does not confirm the agent has read the message."
-                    : "Queued for a later turn. This receipt does not confirm the agent has read the message.",
+              deliveryNote:
+                result.run.deliveryUncertain === true
+                  ? "Held because the provider did not confirm delivery. Inspect the recipient's conversation before resending."
+                  : inboxOnly
+                    ? "Saved to the thread inbox. It can join a running turn at a steer boundary or wait for the next turn."
+                    : result.run.queueHeld === true
+                      ? 'Held: the thread\'s queue is on hold (stopped by the user, or paused after a provider failure or usage limit), and the message runs once it resumes. Resending adds a second copy. Only a new message sent with mode: "restart" starts ahead of the held queue.'
+                      : result.run.nowDelivery === true || result.message.atToolBoundary === true
+                        ? "Pending Now delivery. It may join the current turn at a steer boundary or start a turn ahead of Queue messages. This receipt does not confirm the agent has read the message."
+                        : "Queued for a later turn. This receipt does not confirm the agent has read the message.",
             }
           : {}),
       } satisfies OrchestratorMcpThreadSendResult;

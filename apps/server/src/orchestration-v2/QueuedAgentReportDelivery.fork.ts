@@ -15,7 +15,7 @@ import type { EventSinkV2Shape } from "./EventSink.ts";
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 import { batchItemText, batchLeadPrefix } from "./AgentMessageBatch.fork.ts";
 import { canDeliverReportTo, isLiveReportToRecipient } from "./DispatchModeLimit.ts";
-import { coalesceInboxReports, inboxTextPreview } from "./ReportInboxBatch.fork.ts";
+import { coalesceInboxReports, fyiNotification } from "./ReportInboxBatch.fork.ts";
 import { recordReportToDeliveryFailure } from "./ReportToDeliveryFailure.fork.ts";
 import {
   isPassiveInboxRun,
@@ -81,7 +81,9 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
     if (activeAttemptId === null || rootNodeId === null) return undefined;
     const { runs } = yield* store.getThreadRecords(threadId, ["runs"], {
       runStatuses: ["queued"],
-      ...(input.includeQueuedReports ? {} : { inboxRuns: "pending" as const }),
+      ...(input.includeQueuedReports || run.inboxTriggerMessageId !== undefined
+        ? {}
+        : { inboxRuns: "pending" as const }),
     });
     if (runs.length === 0) return undefined;
     const { messages } = yield* store.getThreadRecords(threadId, ["messages"], {
@@ -191,7 +193,11 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
     const ordered = coalesceInboxReports(
       orderQueuedBatchMessages([{ message, run }, ...batch]),
       message.id,
-      new Set(batch.flatMap(({ run, message }) => (isPassiveInboxRun(run) ? [message.id] : []))),
+      new Set(
+        [{ run, message }, ...batch].flatMap(({ run, message }) =>
+          run.inboxOnly === true ? [message.id] : [],
+        ),
+      ),
     );
     const leadPosition = ordered.findIndex((entry) => entry.id === message.id);
     const lead = ordered[leadPosition]!;
@@ -230,23 +236,12 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
             delivered.notification === undefined &&
             delivered.delegatedCompletion === undefined &&
             delivered.creationSource === "mcp"
-              ? {
-                  source: {
-                    kind: "agent_fyi" as const,
-                    threadId: report.linkedSender?.threadId ?? report.senderThreadId,
-                    environmentId: report.linkedSender?.environmentId,
-                  },
-                  outcome: "updated" as const,
-                  summary:
-                    report.linkedSender?.title.trim() ||
-                    (report.senderThreadId === undefined
-                      ? undefined
-                      : senderTitles.get(report.senderThreadId)) ||
-                    report.senderThreadId ||
-                    "FYI",
-                  detail: report.text,
-                  preview: inboxTextPreview(report.text),
-                }
+              ? fyiNotification(
+                  report,
+                  report.senderThreadId === undefined
+                    ? undefined
+                    : senderTitles.get(report.senderThreadId),
+                )
               : delivered?.notification;
           return [
             report.id,
@@ -338,7 +333,9 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
                 payload:
                   rootItem.type === "notification" && mergedLead?.notification !== undefined
                     ? { ...rootItem, ...mergedLead.notification, updatedAt: now }
-                    : { ...rootItem, updatedAt: now },
+                    : rootItem.type === "user_message" && mergedLead?.notification !== undefined
+                      ? notificationTurnItem({ ...rootItem, updatedAt: now }, mergedLead, subagents)
+                      : { ...rootItem, updatedAt: now },
               },
             ];
           }),
@@ -460,6 +457,11 @@ export const restoreBatchInbox = Effect.fnUntraced(function* (
         type: "turn-item.updated",
         payload: {
           ...item,
+          ...(item.type === "notification" &&
+          item.source.kind === "agent_fyi" &&
+          item.fyiCount !== undefined
+            ? { ...fyiNotification(message, item.title ?? undefined), fyiCount: undefined }
+            : {}),
           runId,
           nodeId: run.rootNodeId,
           providerThreadId: run.providerThreadId,
@@ -481,15 +483,17 @@ export const restoreBatchInbox = Effect.fnUntraced(function* (
     const byId = yield* store.getMessagesById(threadId, messageIds);
     const messages = messageIds.flatMap((id) => byId.get(id) ?? []);
     for (const message of coalesceInboxReports(messages, receiving.userMessageId)) {
-      if (message.notification?.source.kind !== "reporting_thread") continue;
       const id = derive.userTurnItem({ messageId: message.id });
       const item = yield* store.getTurnItem({ threadId, itemId: id });
       if (
         item?.type !== "notification" ||
         item.runId !== receiving.id ||
-        item.fyiCount === undefined
+        item.fyiCount === undefined ||
+        (item.source.kind !== "reporting_thread" && item.source.kind !== "agent_fyi")
       )
         continue;
+      const notification =
+        message.notification ?? fyiNotification(message, item.title ?? undefined);
       const {
         fyiCount: _fyiCount,
         detail: _detail,
@@ -502,7 +506,7 @@ export const restoreBatchInbox = Effect.fnUntraced(function* (
         threadId,
         runId: receiving.id,
         occurredAt: terminal.occurredAt,
-        payload: { ...original, ...message.notification, updatedAt: terminal.occurredAt },
+        payload: { ...original, ...notification, updatedAt: terminal.occurredAt },
       });
     }
   }
