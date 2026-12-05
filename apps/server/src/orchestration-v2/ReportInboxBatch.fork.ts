@@ -1,4 +1,9 @@
-import type { MessageId, OrchestrationV2ConversationMessage } from "@t3tools/contracts";
+import {
+  isUrgentThreadNotice,
+  type MessageId,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2Notification,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { markdownFlowNodes } from "@t3tools/shared/markdownChunks";
@@ -636,13 +641,32 @@ export function compareInboxArrival(
   return a.createdAt.epochMilliseconds - b.createdAt.epochMilliseconds;
 }
 
-function humanPromptLeads(message: ReportMessage) {
-  return (
-    message.createdBy === "user" &&
-    message.scheduledTaskId === undefined &&
-    message.notification === undefined &&
-    message.delegatedCompletion === undefined
-  );
+function quoteEntries(entries: ReadonlyArray<string>) {
+  return entries
+    .map((entry) =>
+      entry
+        .split("\n")
+        .map((line) => (line ? "> " + line : ">"))
+        .join("\n"),
+    )
+    .join("\n\n");
+}
+
+export function fyiNotification(
+  message: Pick<ReportMessage, "senderThreadId" | "linkedSender" | "text">,
+  senderTitle?: string,
+): OrchestrationV2Notification {
+  return {
+    source: {
+      kind: "agent_fyi",
+      threadId: message.linkedSender?.threadId ?? message.senderThreadId,
+      environmentId: message.linkedSender?.environmentId,
+    },
+    outcome: "updated",
+    summary: message.linkedSender?.title.trim() || senderTitle || message.senderThreadId || "FYI",
+    detail: message.text,
+    preview: inboxTextPreview(message.text),
+  };
 }
 
 export function coalesceInboxReports<T extends ReportMessage>(
@@ -657,15 +681,12 @@ export function coalesceInboxReports<T extends ReportMessage>(
   const prompts: T[] = [];
   for (const message of byArrival) {
     const source = message.notification?.source.kind;
-    if (source === "reporting_thread" || source === "agent_fyi" || passiveIds?.has(message.id))
+    if (
+      (message.notification === undefined || !isUrgentThreadNotice(message.notification)) &&
+      (source === "reporting_thread" || source === "agent_fyi" || passiveIds?.has(message.id))
+    )
       context.push(message);
     else prompts.push(message);
-  }
-  const lead = prompts.find(({ id }) => id === leadId);
-  // Human prompts act on the delivery. Agent prompts keep their send order within the batch.
-  if (lead !== undefined && humanPromptLeads(lead)) {
-    prompts.splice(prompts.indexOf(lead), 1);
-    prompts.push(lead);
   }
   for (const message of context) {
     const notice = message.notification;
@@ -703,14 +724,35 @@ export function coalesceInboxReports<T extends ReportMessage>(
   const omitted = new Set<MessageId>();
   const merged = new Map<MessageId, T>();
   for (const group of byReporter.values()) {
-    if (group.messages.length < 2 || group.reports.length === 0) continue;
+    if (group.messages.length < 2) continue;
     const ordered = group.messages;
+    const position = ordered.at(-1)!;
+    if (group.reports.length === 0) {
+      for (const earlier of ordered.slice(0, -1)) omitted.add(earlier.id);
+      const anchor = ordered.find(({ id }) => id === leadId) ?? position;
+      const text = ordered.map((message) => `${reportClock(message)}  FYI: ${message.text}`);
+      const detail = ordered.map(
+        (message) => `${reportClock(message)}  **message:** ${message.text}`,
+      );
+      merged.set(position.id, {
+        ...anchor,
+        notification: {
+          ...fyiNotification(position),
+          fyiCount: ordered.length,
+          detail: quoteEntries(detail),
+        },
+        text: [
+          `[T3 Code: This thread sent ${ordered.length} FYIs from ${reportTime(ordered[0]!)} to ${reportTime(position)}.]`,
+          ...text,
+        ].join("\n\n"),
+      });
+      continue;
+    }
     const latest = ordered.findLast((message) => !fyiIds.has(message.id))!;
     const notice = latest.notification!;
     if (notice.source.kind !== "reporting_thread") continue;
     const anchor = group.reports.find(({ id }) => id === leadId) ?? latest;
     const fyiCount = ordered.length - group.reports.length;
-    const position = ordered.at(-1)!;
     for (const report of ordered) {
       if (report !== position) omitted.add(report.id);
     }
@@ -756,14 +798,9 @@ export function coalesceInboxReports<T extends ReportMessage>(
     const fullText = fullTurns.join("\n\n");
     const earlierLabel = fyiCount ? "Earlier entries" : "Earlier turns";
     const fullLabel = fyiCount ? "Full entries" : "Full turns";
-    const detail = renderReportEntries(ordered, [...earlierEntries, ...fullTurns], fyiIds, true)
-      .map((entry) =>
-        entry
-          .split("\n")
-          .map((line) => (line ? "> " + line : ">"))
-          .join("\n"),
-      )
-      .join("\n\n");
+    const detail = quoteEntries(
+      renderReportEntries(ordered, [...earlierEntries, ...fullTurns], fyiIds, true),
+    );
     merged.set(position.id, {
       ...anchor,
       notification: {

@@ -3279,6 +3279,69 @@ it.effect.each([
     ),
 );
 
+it.effect(
+  "delivers passive context before waiting Now prompts and runs Queue prompts separately",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* nextTurnSelectionHarness("delivery-tiers");
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const threadId = yield* harness.startFirstTurn;
+          const send = (text: string, tier: "inbox" | "now" | "queue") =>
+            orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`send:${text}`),
+              messageId: MessageId.make(`message:${text}`),
+              threadId,
+              text,
+              attachments: [],
+              createdBy: "agent",
+              creationSource: "mcp",
+              senderThreadId: ThreadId.make("thread:sender"),
+              dispatchMode: { type: "queue_after_active" },
+              ...(tier === "inbox" ? { inboxOnly: true } : {}),
+              ...(tier === "now" ? { nowDelivery: true } : {}),
+              ...(tier === "queue" ? { explicitQueue: true } : {}),
+            });
+          yield* send("Queue first.", "queue");
+          yield* send("Earlier FYI.", "inbox");
+          yield* send("First Now prompt.", "now");
+          yield* send("Queue second.", "queue");
+          yield* send("Second Now prompt.", "now");
+          const runs = (yield* orchestrator.getThreadProjection(threadId)).runs;
+          const queued = runs.find((run) => run.userMessageId === "message:Queue first.")!;
+          const now = runs.find((run) => run.userMessageId === "message:First Now prompt.")!;
+          const crossed = yield* orchestrator
+            .dispatch({
+              type: "queued-run.reorder",
+              commandId: CommandId.make("queue-cross-now"),
+              threadId,
+              runId: queued.id,
+              beforeRunId: now.id,
+              queueTierOnly: true,
+            })
+            .pipe(Effect.flip);
+          assert.include(crossed.message, "Only Queue messages can be reordered within their tier");
+          yield* worker.drain();
+          assert.lengthOf(harness.started, 1);
+          yield* finishBatchFixtureTurn(harness, threadId, 0);
+          const joined = harness.started[1]!.message.text;
+          assert.isBelow(joined.indexOf("Earlier FYI."), joined.indexOf("First Now prompt."));
+          assert.isBelow(joined.indexOf("First Now prompt."), joined.indexOf("Second Now prompt."));
+          assert.notInclude(joined, "Queue first.");
+          yield* finishBatchFixtureTurn(harness, threadId, 1);
+          assert.include(harness.started[2]!.message.text, "Queue first.");
+          assert.notInclude(harness.started[2]!.message.text, "Queue second.");
+          yield* finishBatchFixtureTurn(harness, threadId, 2);
+          assert.include(harness.started[3]!.message.text, "Queue second.");
+          yield* finishBatchFixtureTurn(harness, threadId, 3);
+        }).pipe(Effect.provide(harness.layer));
+      }),
+    ),
+);
+
 it.effect("delivers two completions from one reporter as one inbox item and one prompt block", () =>
   Effect.scoped(
     Effect.gen(function* () {

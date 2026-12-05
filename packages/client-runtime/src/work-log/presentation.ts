@@ -1,6 +1,7 @@
 import {
   isOrchestrationV2WorkActive,
   isToolLifecycleItemType,
+  isUrgentThreadNotice,
   type AssetResource,
   type RuntimeItemStatus,
   type ToolActivitySource,
@@ -146,6 +147,22 @@ export function isThreadInboxNotice(item: OrchestrationV2TurnItem | undefined): 
   );
 }
 
+export function isFoldableThreadInboxNotice(item: OrchestrationV2TurnItem | undefined) {
+  return isThreadInboxNotice(item) && !isUrgentThreadNotice(item);
+}
+
+export function inboxMessageCount(count: number, resolve: M) {
+  return resolve(
+    msg`${plural(
+      { count },
+      {
+        one: part`${{ count }} message`,
+        other: part`${{ count }} messages`,
+      },
+    )}`,
+  );
+}
+
 export function threadInboxFoldLabel(
   items: ReadonlyArray<Extract<OrchestrationV2TurnItem, { type: "notification" }>>,
   resolve: M,
@@ -215,17 +232,7 @@ export function reportingThreadNoticePresentation(
         ? resolve(msg`Finished 1 turn`)
         : resolve(msg`Finished ${{ count: notice.completedTurns }} turns`);
   const fyiLabel =
-    notice.fyiCount === undefined
-      ? undefined
-      : resolve(
-          msg`${plural(
-            { count: notice.fyiCount },
-            {
-              one: part`${{ count: notice.fyiCount }} message`,
-              other: part`${{ count: notice.fyiCount }} messages`,
-            },
-          )}`,
-        );
+    notice.fyiCount === undefined ? undefined : inboxMessageCount(notice.fyiCount, resolve);
   return {
     title:
       threadTitle ||
