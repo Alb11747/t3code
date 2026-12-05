@@ -10273,7 +10273,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               (turn) => turn.providerTurnId === providerTurnId,
             );
             const nativeThreadId = context?.providerThread.nativeThreadRef?.nativeId;
-            if (context !== undefined && nativeThreadId !== undefined) {
+            if (context !== undefined && nativeThreadId != null) {
               yield* drainBoundary(context, nativeThreadId);
             }
           }),
