@@ -14,6 +14,7 @@ import {
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -631,6 +632,7 @@ describe("ProviderContinuationService", () => {
   it.effect("delivers boundary reports with a context policy in separate inputs", () =>
     Effect.gen(function* () {
       const dispatched = yield* Queue.unbounded<unknown>();
+      const requestedAt = yield* DateTime.now;
       const reports = [
         { text: "After compaction", run: { afterCompactionMessageId: MessageId.make("compact") } },
         { text: "First report" },
@@ -641,6 +643,7 @@ describe("ProviderContinuationService", () => {
       const runs = reports.map((report, index) => ({
         id: RunId.make(`run-boundary-${index}`),
         status: "queued",
+        requestedAt,
         ordinal: index,
         queuePosition: index + 1,
         userMessageId: MessageId.make(`message-boundary-${index}`),
@@ -697,9 +700,11 @@ describe("ProviderContinuationService", () => {
       // Three queued agent updates. The fake dispatch stands in for the SQLite
       // commit: the first promotion commits, the second blocks until the hook
       // is aborted, and the third must never run.
+      const requestedAt = yield* DateTime.now;
       const runs = [1, 2, 3].map((ordinal) => ({
         id: RunId.make(`run-boundary-${ordinal}`),
         status: "queued",
+        requestedAt,
         ordinal,
         queuePosition: ordinal,
         userMessageId: MessageId.make(`message-boundary-${ordinal}`),
@@ -806,9 +811,11 @@ describe("ProviderContinuationService", () => {
     "returns the earlier boundary offers and withdraws the failed %s before later messages",
     (stage) =>
       Effect.gen(function* () {
+        const requestedAt = yield* DateTime.now;
         const runs = [1, 2, 3].map((ordinal) => ({
           id: RunId.make(`run-partial-${ordinal}`),
           status: "queued",
+          requestedAt,
           ordinal,
           queuePosition: ordinal,
           userMessageId: MessageId.make(`message-partial-${ordinal}`),
