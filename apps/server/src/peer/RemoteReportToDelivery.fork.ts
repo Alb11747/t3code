@@ -2,8 +2,10 @@ import {
   CommandId,
   EventId,
   linkOriginIsFenced,
+  MessageId,
   type OrchestrationV2AppThread,
   type ThreadReportTo,
+  type TurnItemId,
 } from "@t3tools/contracts";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Context from "effect/Context";
@@ -94,6 +96,41 @@ export const layer = Layer.effect(
             WHERE effect.effect_id = ${job.id} AND effect.command_id = ${job.commandId}
               AND effect.status = 'running' AND effect.attempt_count = ${job.attemptCount}
           )`;
+          const releaseUnsentWait = (holdId: TurnItemId) =>
+            sink.withProviderBatch(
+              Effect.gen(function* () {
+                const rows = yield* sql`
+                  DELETE FROM orchestration_command_receipts
+                  WHERE command_id = ${job.commandId} AND aggregate_id = ${job.threadId}
+                    AND ${unsentReceiptCondition} AND ${currentEffect}
+                  RETURNING command_id
+                `;
+                if (rows.length === 0) return false;
+                const item = yield* projections.getTurnItem({
+                  threadId: job.threadId,
+                  itemId: holdId,
+                });
+                if (
+                  item?.type !== "system_notice" ||
+                  !item.keepWarm ||
+                  item.keepWarm.released ||
+                  (item.status !== "running" && !item.keepWarm.interruptedByRestart)
+                )
+                  return true;
+                yield* sink.write({
+                  events: [
+                    {
+                      id: EventId.make(`event:quota-wait-owner-changed:${job.id}`),
+                      type: "turn-item.updated",
+                      threadId: job.threadId,
+                      occurredAt: yield* DateTime.now,
+                      payload: item,
+                    },
+                  ],
+                });
+                return true;
+              }),
+            );
           if (
             reporter == null ||
             reporter.deletedAt !== null ||
@@ -109,40 +146,7 @@ export const layer = Layer.effect(
             reportTo.boundAt !== request.boundAt
           ) {
             if (holdId !== undefined) {
-              const released = yield* sink.withProviderBatch(
-                Effect.gen(function* () {
-                  const rows = yield* sql`
-                  DELETE FROM orchestration_command_receipts
-                  WHERE command_id = ${job.commandId} AND aggregate_id = ${job.threadId}
-                    AND ${unsentReceiptCondition} AND ${currentEffect}
-                  RETURNING command_id
-                `;
-                  if (rows.length === 0) return false;
-                  const item = yield* projections.getTurnItem({
-                    threadId: job.threadId,
-                    itemId: holdId,
-                  });
-                  if (
-                    item?.type !== "system_notice" ||
-                    !item.keepWarm ||
-                    item.keepWarm.released ||
-                    (item.status !== "running" && !item.keepWarm.interruptedByRestart)
-                  )
-                    return true;
-                  yield* sink.write({
-                    events: [
-                      {
-                        id: EventId.make(`event:quota-wait-owner-changed:${job.id}`),
-                        type: "turn-item.updated",
-                        threadId: job.threadId,
-                        occurredAt: yield* DateTime.now,
-                        payload: item,
-                      },
-                    ],
-                  });
-                  return true;
-                }),
-              );
+              const released = yield* releaseUnsentWait(holdId);
               if (!released)
                 yield* recordReportToDeliveryFailure(projections, sink, {
                   reporterId: job.threadId,
@@ -180,21 +184,34 @@ export const layer = Layer.effect(
             }
           }
 
-          const failed = (reason: string) =>
+          const failed = (reason: string, bindingOnly = false) =>
             recordReportToDeliveryFailure(projections, sink, {
               reporterId: reporter.id,
               ownerId: request.ownerId,
-              messageId: "send" in notice ? notice.send.messageId : notice.cancel,
+              messageId: bindingOnly
+                ? MessageId.make(job.id)
+                : "send" in notice
+                  ? notice.send.messageId
+                  : notice.cancel,
               reason,
             });
+          const failedBeforeSend = (reason: string) =>
+            sink.withProviderBatch(
+              Effect.gen(function* () {
+                const unsent = holdId !== undefined && (yield* releaseUnsentWait(holdId));
+                // Keep the old binding's failure visible while allowing a new owner to receive
+                // a wait that has never been sent.
+                yield* failed(reason, unsent);
+              }),
+            );
           if (reporter.linkOrigin !== undefined && linkOriginIsFenced(reporter.linkOrigin)) {
-            yield* failed("The reporting thread cannot use links from this environment.");
+            yield* failedBeforeSend("The reporting thread cannot use links from this environment.");
             return;
           }
 
           const link = yield* links.get(request.environmentId);
           if (Option.isNone(link)) {
-            yield* failed("The owner's environment is no longer linked.");
+            yield* failedBeforeSend("The owner's environment is no longer linked.");
             return;
           }
           // Record possible delivery before sending, so a crash cannot make the wait eligible
@@ -237,7 +254,8 @@ export const layer = Layer.effect(
               }),
               Effect.catch(
                 Effect.fnUntraced(function* (error) {
-                  if (firstPossibleSend && isConfirmedUnsentPeerFailure(error)) {
+                  const confirmedUnsent = firstPossibleSend && isConfirmedUnsentPeerFailure(error);
+                  if (confirmedUnsent) {
                     yield* sql`
                       UPDATE orchestration_command_receipts
                       SET command_type = ${UNSENT_WAIT_RECEIPT}
@@ -248,7 +266,7 @@ export const layer = Layer.effect(
                   if (error.code === "orchestration_error" && options?.willRetry !== false)
                     return yield* error;
                   const detail = unconfirmedReplyDetail(error);
-                  yield* failed(
+                  yield* (confirmedUnsent ? failedBeforeSend : failed)(
                     error.code === "orchestration_error"
                       ? `${detail === undefined ? "" : detail + " "}T3 Code could not confirm delivery to the linked environment.`
                       : error.message,
@@ -304,14 +322,21 @@ export const layer = Layer.effect(
           yield* outbox.enqueue([job]);
         } else {
           yield* sink
-            .commitCommand({
-              commandId,
-              threadId: reporter.id,
-              commandType: UNSENT_WAIT_RECEIPT,
-              acceptedAt: yield* DateTime.now,
-              events: [],
-              effects: [job],
-            })
+            .withProviderBatch(
+              Effect.gen(function* () {
+                // A confirmed-unsent effect can release the wait's shared receipt. Its old
+                // binding must not claim the receipt again as its replay event comes through.
+                if (Option.isSome(yield* outbox.get(id))) return;
+                yield* sink.commitCommand({
+                  commandId,
+                  threadId: reporter.id,
+                  commandType: UNSENT_WAIT_RECEIPT,
+                  acceptedAt: yield* DateTime.now,
+                  events: [],
+                  effects: [job],
+                });
+              }),
+            )
             .pipe(
               Effect.mapError(
                 (cause) => new EffectOutboxError({ operation: "enqueue", effectId: id, cause }),

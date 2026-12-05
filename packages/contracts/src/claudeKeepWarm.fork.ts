@@ -47,10 +47,12 @@ export const ClaudeKeepWarmHold = Schema.Struct({
   /** When the proxy forwards the held request, or for a pin hold checks the account again. */
   releaseAt: IsoDateTime,
   /**
-   * Start of the held request: for a pin hold, a direct root request on this pin; for a keep-warm
-   * hold, any request of the session (a subagent's reports its root session).
+   * Start of a router wait. A warm-origin row can retain its timestamp even when the router
+   * cannot distinguish the root request from one of its native children's requests.
    */
   quotaWaitSince: Schema.optionalKey(IsoDateTime),
+  /** The router reports the conversation's wait without identifying its root request. */
+  quotaWaitSessionOnly: Schema.optionalKey(Schema.Literal(true)),
   /** The held account: its email, or the proxy's alias for it when the email is unknown. */
   account: Schema.optionalKey(Schema.String),
   /** Set on the ended notice of a hold the user released, while holds stay off (until `resetAt`). */
@@ -70,12 +72,20 @@ export function isWarmClaudeHold(hold: HoldCacheEvidence): boolean {
     : hold.cache === "warm";
 }
 
+export const ClaudeQuotaWaitStatus = Schema.Literals(["held", "stalled", "waiting"]);
+export type ClaudeQuotaWaitStatus = typeof ClaudeQuotaWaitStatus.Type;
+
+export function claudeHoldWaitStatus(hold: HoldCacheEvidence): ClaudeQuotaWaitStatus {
+  if (!isWarmClaudeHold(hold)) return "held";
+  const refreshes =
+    hold.refresh === undefined
+      ? (hold.kind === undefined || hold.kind === "keep_warm") && hold.releaseBlocked !== true
+      : hold.refresh === "scheduled";
+  return refreshes && hold.accountSpent !== true ? "stalled" : "waiting";
+}
+
 export function isStalledClaudeHold(hold: HoldCacheEvidence): boolean {
-  return (
-    isWarmClaudeHold(hold) &&
-    hold.accountSpent !== true &&
-    (hold.refresh === undefined ? hold.releaseBlocked !== true : hold.refresh === "scheduled")
-  );
+  return claudeHoldWaitStatus(hold) === "stalled";
 }
 
 /** A manual switch can pick an account even when its usage reading is unavailable. */
@@ -144,8 +154,9 @@ export const OrchestratorMcpThreadStall = Schema.Struct({
   releaseAt: IsoDateTime,
 });
 
-/** The quota router is waiting without refreshing the prompt cache. */
+/** A router wait with no prompt cache refresh. */
 export const OrchestratorMcpThreadAccountHold = Schema.Struct({
+  waitStatus: Schema.optional(Schema.Literals(["held", "waiting"])),
   /** The router exposes its legacy release control for this request. */
   legacyRelease: Schema.optional(Schema.Literal(true)),
   ...RouterHoldCache.fields,

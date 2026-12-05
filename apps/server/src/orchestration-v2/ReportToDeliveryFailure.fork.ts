@@ -21,6 +21,7 @@ type Failure = {
   readonly reason: string;
 };
 
+export const REPORT_TO_CHANGED_ITEM_PREFIX = "report-to-changed:";
 export const REPORT_TO_DELIVERY_FAILURE_ITEM_PREFIX = "report-to-delivery-failed:";
 export const REPORT_TO_NOTICE_MESSAGE_PREFIX = "message:report-to:";
 

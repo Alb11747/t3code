@@ -13049,5 +13049,7 @@
   "cb53541bdd69d0c5": ["The router checks again ", ["releaseAt"], "."],
   "5a06944b3cd8eb05": "Stalled",
   "069b195c7b74cd96": "Held",
-  "696d283cb161db8c": "Router waits"
+  "696d283cb161db8c": "Router waits",
+  "808ed5c42889c9ae": "Waiting for the router",
+  "992033a2393b4dd5": ["Waiting because ", ["account"], " is out of quota"]
 }

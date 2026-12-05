@@ -1,7 +1,7 @@
 import {
   CommandId,
   MessageId,
-  isStalledClaudeHold,
+  claudeHoldWaitStatus,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
@@ -18,10 +18,13 @@ import { reportLabel } from "@t3tools/provider-core/server/notification";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 import { forkParked } from "../serverActivation.ts";
-import { routerHoldFollowsTurn, routerHoldOutcome } from "../provider/ClaudeKeepWarm.fork.ts";
+import { routerHoldOutcome } from "../provider/ClaudeKeepWarm.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { quotaWaitNoticeCommandId } from "./ReportToDeliveryFailure.fork.ts";
+import {
+  REPORT_TO_CHANGED_ITEM_PREFIX,
+  quotaWaitNoticeCommandId,
+} from "./ReportToDeliveryFailure.fork.ts";
 
 /**
  * Tells an owner when a child's prompt is held in its queue or its provider expects a long wait.
@@ -122,7 +125,7 @@ const make = Effect.gen(function* () {
       turn?.startedAt == null ||
       (!recovered && (turn.status !== "running" || turn.runAttemptId !== run.activeAttemptId)) ||
       (item.keepWarm.quotaWaitSince !== undefined &&
-        !routerHoldFollowsTurn(item.keepWarm, DateTime.toEpochMillis(turn.startedAt)))
+        Date.parse(item.keepWarm.quotaWaitSince) < DateTime.toEpochMillis(turn.startedAt))
     )
       return;
     // The initial delegated run inherits its task identity from the child's fork point.
@@ -154,7 +157,7 @@ const make = Effect.gen(function* () {
     )
       return;
     const outcome = routerHoldOutcome(child.id, item.keepWarm);
-    const status = isStalledClaudeHold(item.keepWarm) ? "stalled" : "held";
+    const status = claudeHoldWaitStatus(item.keepWarm);
     yield* engine
       .dispatch({
         type: "message.dispatch",
@@ -186,7 +189,12 @@ const make = Effect.gen(function* () {
   const handle: DelegatedTaskHoldReactor["Service"]["handle"] = Effect.fnUntraced(
     function* (event) {
       if (event.type === "turn-item.updated") {
-        yield* wakeOwnerForUsageHold(event.payload);
+        if (event.payload.id.startsWith(REPORT_TO_CHANGED_ITEM_PREFIX)) {
+          for (const item of yield* projections.getOpenQuotaWaits(event.threadId))
+            yield* wakeOwnerForUsageHold(item);
+        } else {
+          yield* wakeOwnerForUsageHold(event.payload);
+        }
         return;
       }
       if (event.type !== "subagent.updated") return;
@@ -223,7 +231,8 @@ const make = Effect.gen(function* () {
           ? ownerReactions.run(event.payload.threadId, handle(event))
           : event.type === "turn-item.updated" &&
               event.payload.type === "system_notice" &&
-              event.payload.keepWarm !== undefined
+              (event.payload.keepWarm !== undefined ||
+                event.payload.id.startsWith(REPORT_TO_CHANGED_ITEM_PREFIX))
             ? ownerReactions.run(event.threadId, handle(event))
             : Effect.void,
       ).pipe(

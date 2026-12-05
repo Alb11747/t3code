@@ -13259,5 +13259,7 @@
   "cb53541bdd69d0c5": ["O roteador verifica novamente ", ["releaseAt"], "."],
   "5a06944b3cd8eb05": "Travado",
   "069b195c7b74cd96": "Retido",
-  "696d283cb161db8c": "Esperas do roteador"
+  "696d283cb161db8c": "Esperas do roteador",
+  "808ed5c42889c9ae": "Aguardando o roteador",
+  "992033a2393b4dd5": ["Aguardando porque ", ["account"], " esgotou a cota"]
 }

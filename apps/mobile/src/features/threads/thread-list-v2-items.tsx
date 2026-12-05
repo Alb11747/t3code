@@ -1034,9 +1034,10 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const status = resolveThreadListV2RowStatus(thread);
   const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
   const showsWoke = status === "ready" && props.wokeAt !== null;
-  const routerHeld = claudeThreadWaitStatus(thread) === "held";
-  const held =
-    (status === "working" || status === "waiting") && (routerHeld || threadPacedWait(thread));
+  const routerWait = claudeThreadWaitStatus(thread);
+  const active = status === "working" || status === "waiting";
+  const held = active && (routerWait === "held" || threadPacedWait(thread));
+  const waitingForRouter = active && routerWait === "waiting";
   const stalling =
     (status === "working" || status === "waiting") &&
     threadShowsKeepWarmStall(thread, status === "waiting");
@@ -1046,7 +1047,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       : 0;
   const codexHold = status === "waiting" ? thread.source.codexUsageHold : null;
   const statusEntry =
-    codexHold != null || held || stalling || stalledSubagentCount > 0
+    codexHold != null || held || waitingForRouter || stalling || stalledSubagentCount > 0
       ? {
           label:
             codexHold != null
@@ -1055,9 +1056,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
                 : msg("Waiting for Codex quota")
               : held
                 ? msg({ context: "thread status" })`Held`
-                : stalledSubagentCount > 0
-                  ? msg`${{ count: stalledSubagentCount }} stalling`
-                  : msg({ context: "thread status" })`Stalled`,
+                : waitingForRouter
+                  ? msg("Waiting")
+                  : stalledSubagentCount > 0
+                    ? msg`${{ count: stalledSubagentCount }} stalling`
+                    : msg({ context: "thread status" })`Stalled`,
           icon: "pause" as const,
           className: "text-warning-foreground",
           iconTintClassName: "accent-warning-foreground",

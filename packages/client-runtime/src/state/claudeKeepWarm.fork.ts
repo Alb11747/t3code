@@ -1,7 +1,8 @@
 import {
   isCompactionCommandMessage,
-  isWarmClaudeHold,
   isStalledClaudeHold,
+  claudeHoldWaitStatus,
+  type ClaudeQuotaWaitStatus,
   hasHoldAccountAlternative,
   hasHoldAccountChoice,
   type ClaudeKeepWarmHold,
@@ -125,10 +126,10 @@ export function stalledSubagentsByThread<
 
 export function claudeThreadWaitStatus(
   thread: Pick<OrchestrationV2ThreadShell, "keepWarmHold" | "keepWarmStalled">,
-): "held" | "stalled" | undefined {
+): ClaudeQuotaWaitStatus | undefined {
   const hold = thread.keepWarmHold;
   if (hold?.released) return undefined;
-  if (hold) return isStalledClaudeHold(hold) ? "stalled" : "held";
+  if (hold) return claudeHoldWaitStatus(hold);
   return thread.keepWarmStalled === true ? "stalled" : undefined;
 }
 
@@ -197,6 +198,7 @@ export function keepWarmHoldActions(input: {
   readonly heldCompaction?: boolean;
 }): KeepWarmHoldActions {
   const { hold, accounts, model, now } = input;
+  const waitsWithWarmCache = claudeHoldWaitStatus(hold) === "waiting";
   const resetAhead = hold.resetUnknown !== true && Date.parse(hold.resetAt) > now;
   const pinLike =
     hold.kind === "pin" || hold.protectedReserve === true || hold.reason === "short_cap";
@@ -210,6 +212,7 @@ export function keepWarmHoldActions(input: {
   const runNow: KeepWarmRunNow | null =
     hold.accountSpent ||
     hold.releaseBlocked ||
+    waitsWithWarmCache ||
     (waitsForPin && hold.paced !== true) ||
     (hold.kind === "pin" && !hold.usageHoldOverride)
       ? null
@@ -236,14 +239,14 @@ export function keepWarmHoldActions(input: {
             ? "router"
             : null;
   const allowFallback = waitsForPin && !accounts?.owner && hasAlternative;
-  const pause = !pinLike || hold.resetUnknown !== true;
+  const pause = !waitsWithWarmCache && (!pinLike || hold.resetUnknown !== true);
   return {
     runNow,
     switchAccount,
     chooseAccount: !pinLike && switchAccount === "router" && hasChoice,
     allowFallback,
     pause,
-    snooze: hold.resetUnknown !== true,
+    snooze: !waitsWithWarmCache && hold.resetUnknown !== true,
     compact: !pinLike && !hold.accountSpent && !hold.releaseBlocked && isStalledClaudeHold(hold),
     // A smaller context gains little from compacting, and older hosts would switch at once.
     compactAndSwitch:
@@ -259,6 +262,7 @@ export function keepWarmHoldActions(input: {
     // Until account state loads, a switch or fallback may still appear; don't flash Stop turn.
     stopTurn:
       accounts !== undefined &&
+      !waitsWithWarmCache &&
       runNow === null &&
       switchAccount === null &&
       !allowFallback &&
@@ -330,49 +334,65 @@ export function keepWarmHoldCopy(
       ),
     };
   }
-  const stalled = isStalledClaudeHold(hold);
-  if (hold.accountSpent || hold.releaseBlocked) {
-    const account = hold.account ?? resolve(msg("the chosen account"));
-    const cache = !isWarmClaudeHold(hold)
+  const status = claudeHoldWaitStatus(hold);
+  const stalled = status === "stalled";
+  const waitingTitle = status === "waiting" ? resolve(msg("Waiting for the router")) : null;
+  const cache =
+    status !== "waiting"
       ? ""
       : hold.cacheExpiresAt === undefined
         ? resolve(msg("The prompt cache is still warm."))
         : resolve(msg`The prompt cache expires ${{ time: formatTime(hold.cacheExpiresAt) }}.`);
+  const withCache = (description: string) =>
+    cache === "" ? description : `${cache} ${description}`;
+  if (hold.accountSpent || hold.releaseBlocked) {
+    const account = hold.account ?? resolve(msg("the chosen account"));
     const timing = hold.accountSpent
       ? resolve(msg`The router checks again ${{ releaseAt }}.`)
       : resolve(
           msg`The router cannot use ${{ account }} right now. It checks again ${{ releaseAt }}.`,
         );
     const title = hold.accountSpent
-      ? resolve(msg`Held because ${{ account }} is out of quota`)
-      : stalled
-        ? resolve(msg`Stalled waiting for ${{ account }}`)
-        : resolve(msg`Held waiting for ${{ account }}`);
-    return { title, description: [cache, timing].filter(Boolean).join(" ") };
+      ? status === "waiting"
+        ? resolve(msg`Waiting because ${{ account }} is out of quota`)
+        : resolve(msg`Held because ${{ account }} is out of quota`)
+      : (waitingTitle ??
+        (stalled
+          ? resolve(msg`Stalled waiting for ${{ account }}`)
+          : resolve(msg`Held waiting for ${{ account }}`)));
+    return { title, description: withCache(timing) };
   }
   if (hold.protectedReserve) {
     const account = hold.account ?? resolve(msg("the chosen account"));
     return {
-      title: stalled
-        ? resolve(msg("Stalled by the router’s usage reserve"))
-        : resolve(msg("Held by the router’s usage reserve")),
-      description: hold.resetUnknown
-        ? resolve(
-            msg`The router protects the usage reserve on ${{ account }} and checks again ${{ releaseAt }}.`,
-          )
-        : resolve(
-            msg`The router is protecting the usage reserve on ${{ account }}. The usage window resets ${{ resetAt }}. The router checks again ${{ releaseAt }}.`,
-          ),
+      title:
+        waitingTitle ??
+        (stalled
+          ? resolve(msg("Stalled by the router’s usage reserve"))
+          : resolve(msg("Held by the router’s usage reserve"))),
+      description: withCache(
+        hold.resetUnknown
+          ? resolve(
+              msg`The router protects the usage reserve on ${{ account }} and checks again ${{ releaseAt }}.`,
+            )
+          : resolve(
+              msg`The router is protecting the usage reserve on ${{ account }}. The usage window resets ${{ resetAt }}. The router checks again ${{ releaseAt }}.`,
+            ),
+      ),
     };
   }
   if (hold.reason === "short_cap") {
     const account = hold.account ?? resolve(msg("This account"));
     return {
-      title: stalled
-        ? resolve(msg`Stalled at ${{ account }}’s short-session cap`)
-        : resolve(msg`Held at ${{ account }}’s short-session cap`),
-      description: resolve(
-        msg`The rest of its 5-hour limit, which resets ${{ resetAt }}, is kept for long-running threads. It checks again ${{ releaseAt }}.`,
+      title:
+        waitingTitle ??
+        (stalled
+          ? resolve(msg`Stalled at ${{ account }}’s short-session cap`)
+          : resolve(msg`Held at ${{ account }}’s short-session cap`)),
+      description: withCache(
+        resolve(
+          msg`The rest of its 5-hour limit, which resets ${{ resetAt }}, is kept for long-running threads. It checks again ${{ releaseAt }}.`,
+        ),
       ),
     };
   }
@@ -380,41 +400,49 @@ export function keepWarmHoldCopy(
   if (hold.paced) {
     const account = hold.account ?? resolve(msg("This account"));
     return {
-      title: stalled
-        ? resolve(msg`Stalled while ${{ account }} is ahead of pace`)
-        : resolve(msg`Held while ${{ account }} is ahead of pace`),
-      description: resolve(
-        msg`${{ account }} is ahead of its usage pace, so this thread waits until it is back on pace ${{ resetAt }}. It checks again ${{ releaseAt }}.`,
+      title:
+        waitingTitle ??
+        (stalled
+          ? resolve(msg`Stalled while ${{ account }} is ahead of pace`)
+          : resolve(msg`Held while ${{ account }} is ahead of pace`)),
+      description: withCache(
+        resolve(
+          msg`${{ account }} is ahead of its usage pace, so this thread waits until it is back on pace ${{ resetAt }}. It checks again ${{ releaseAt }}.`,
+        ),
       ),
     };
   }
   if (hold.kind === "pin" || hold.waitingForAccount) {
     const account = hold.account ?? resolve(msg("the chosen account"));
     return {
-      title: stalled
-        ? resolve(msg`Stalled waiting for ${{ account }}`)
-        : resolve(msg`Held waiting for ${{ account }}`),
-      description: hold.resetUnknown
-        ? resolve(
-            msg`The router cannot use ${{ account }} right now. It checks again ${{ releaseAt }}.`,
-          )
-        : hold.waitingForAccount
+      title:
+        waitingTitle ??
+        (stalled
+          ? resolve(msg`Stalled waiting for ${{ account }}`)
+          : resolve(msg`Held waiting for ${{ account }}`)),
+      description: withCache(
+        hold.resetUnknown
           ? resolve(
-              msg`This thread is set to wait for ${{ account }}, which resets ${{ resetAt }}.`,
+              msg`The router cannot use ${{ account }} right now. It checks again ${{ releaseAt }}.`,
             )
-          : resolve(
-              msg`The router is holding requests on ${{ account }}. The usage window resets ${{ resetAt }}.`,
-            ),
+          : hold.waitingForAccount
+            ? resolve(
+                msg`This thread is set to wait for ${{ account }}, which resets ${{ resetAt }}.`,
+              )
+            : resolve(
+                msg`The router is holding requests on ${{ account }}. The usage window resets ${{ resetAt }}.`,
+              ),
+      ),
     };
   }
   const account = hold.account
     ? resolve(msg`Claude account ${{ account: hold.account }}`)
     : "Claude";
   return {
-    title: stalled
-      ? resolve(msg("Stalled to keep cache warm"))
-      : resolve(msg("Held by the router")),
-    description:
+    title:
+      waitingTitle ??
+      (stalled ? resolve(msg("Stalled to keep cache warm")) : resolve(msg("Held by the router"))),
+    description: withCache(
       hold.window === "7d"
         ? resolve(
             msg`${{ account }} is nearly out of its weekly limit, which resets ${{ resetAt }}. Next request ${{ releaseAt }}.`,
@@ -422,5 +450,6 @@ export function keepWarmHoldCopy(
         : resolve(
             msg`${{ account }} is nearly out of its 5-hour limit, which resets ${{ resetAt }}. Next request ${{ releaseAt }}.`,
           ),
+    ),
   };
 }

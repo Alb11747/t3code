@@ -155,6 +155,7 @@ interface RouterHold extends Pick<
   readonly releaseAt: string;
   readonly resetAt: string;
   readonly quotaWaitSince?: string;
+  readonly quotaWaitSessionOnly?: true;
   readonly resetUnknown?: boolean;
   readonly staysOnPinChange?: boolean;
   readonly window?: "7d";
@@ -1187,11 +1188,17 @@ export const makeCliproxyApi = Effect.gen(function* () {
         return [];
       // Routers before 0.27.0 do not mark stall-steer holds, so only a listed stall pin counts.
       if (!movesHeld && waitingAccount === undefined) return [];
-      const quotaWaitSince =
+      // Router 0.69+ reports non-refreshing warm-origin picks as pins. Their nested
+      // reason survives this change, but older versions only prove the root on real pins.
+      const warmOrigin =
+        held.hold?.kind !== "pin_wait" &&
+        (held.hold?.kind === "keep_warm" || held.hold?.rule?.startsWith("keep_warm.") === true);
+      const rootWait =
         held.root_request === true &&
-        (resetAt === null || held.window === "5h" || held.window === "7d")
-          ? iso(held.since)
-          : null;
+        (warmOrigin
+          ? held.account !== undefined && held.account !== ""
+          : resetAt === null || held.window === "5h" || held.window === "7d");
+      const quotaWaitSince = rootWait || warmOrigin ? iso(held.since) : null;
       return [
         {
           kind: "pin" as const,
@@ -1205,6 +1212,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
           releaseAt,
           resetAt: resetAt ?? releaseAt,
           ...(quotaWaitSince === null ? {} : { quotaWaitSince }),
+          ...(warmOrigin && !rootWait ? { quotaWaitSessionOnly: true as const } : {}),
           ...(resetAt === null ? { resetUnknown: true } : {}),
           ...(movesHeld ? {} : { staysOnPinChange: true }),
           ...(held.window === "7d" ? { window: "7d" as const } : {}),

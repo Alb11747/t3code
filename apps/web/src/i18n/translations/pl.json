@@ -24555,5 +24555,7 @@
   "31cbdfae50b8f725": ["Pamięć podręczna kontekstu wygasa ", ["time"], "."],
   "c5c1864e89fd5c3f": ["Oczekuje, bo konto ", ["account"], " wyczerpało limit"],
   "cb53541bdd69d0c5": ["Router sprawdzi ponownie ", ["releaseAt"], "."],
-  "696d283cb161db8c": "Oczekiwanie w routerze"
+  "696d283cb161db8c": "Oczekiwanie w routerze",
+  "808ed5c42889c9ae": "Oczekiwanie na router",
+  "992033a2393b4dd5": ["Oczekiwanie, ponieważ konto ", ["account"], " wyczerpało limit"]
 }

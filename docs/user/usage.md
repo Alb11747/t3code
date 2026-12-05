@@ -69,13 +69,13 @@ that would move the conversation to another account asks the same way, and the t
 sheet shows where its next request and a compaction would go. Showing where a compaction goes
 needs a quota router newer than 0.24.0.
 
-While a Claude thread with **Wait when it runs out** is waiting for its account, it shows **Stalled** while the router refreshes its prompt cache and **Held** when the wait has no refresh. The banner (on mobile, a card) names the account and when the router will check again or the usage window resets.
+While a Claude thread with **Wait when it runs out** is waiting for its account, it shows **Stalled** while the router refreshes its prompt cache, **Waiting** while the cache is warm with no refresh scheduled, and **Held** once the cache is cold. The banner (on mobile, a card) names the account and when the router will check again or the usage window resets.
 **Switch account…** opens the picker; picking another account or **Automatic** sends the waiting
 request there at once. When another account has quota, **Allow fallback until reset** keeps the
 account but turns the wait off for now, so the request goes elsewhere. The wait comes back on its
 own when the account resets (after an hour when the reset is unknown); until then the picker shows
 when it ends. The banner offers no **Run now** here, because it would send the request to the
-account that is out. **Snooze until reset** and **Pause until reset** wait out the reset instead,
+account that is out. Once the cache is cold, **Snooze until reset** and **Pause until reset** wait out the reset instead,
 and a paused turn continues at the reset. If none of these apply, **Stop turn** ends the turn.
 This also appears when another tool set the wait, and the actions then change the thread's
 choice in T3 Code. With a quota router older than 0.27.0, switching or allowing fallback
@@ -99,7 +99,7 @@ Automatic). Pins set outside T3 Code, for example by another tool, are listed by
 session id and cannot be removed here. A choice marked **stored, not active** is saved in T3 Code
 but has lapsed on the hub; T3 Code applies it again at the thread's next turn, or for new
 threads within six hours. Pins show when they expire, and the section also lists requests the
-router is holding or stalling right now and any safety-margin overrides, with when each ends.
+router is stalling, waiting to send, or holding right now. It also lists safety-margin overrides and when they end.
 
 Agents can manage the same routing: ask one which account has quota left, to move a thread to
 another account (it asks you first when that drops the thread's earlier thinking), to send new

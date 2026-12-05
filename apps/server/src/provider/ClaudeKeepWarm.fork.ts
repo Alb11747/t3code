@@ -1,6 +1,5 @@
 import {
-  isWarmClaudeHold,
-  isStalledClaudeHold,
+  claudeHoldWaitStatus,
   UsageLimitSourceError,
   UsageLimitSourceConfig,
   settingsSecretLiteral,
@@ -41,6 +40,7 @@ const ROUTER_CLOCK_SKEW_MS = 10_000;
 export function routerHoldFollowsTurn(hold: ClaudeKeepWarmHold, startedAt: number | undefined) {
   return (
     startedAt !== undefined &&
+    hold.quotaWaitSessionOnly !== true &&
     hold.quotaWaitSince !== undefined &&
     Date.parse(hold.quotaWaitSince) >= startedAt
   );
@@ -54,6 +54,7 @@ function quotaPinHoldDeadline(
   if (
     hold?.kind !== "pin" ||
     hold.released ||
+    hold.quotaWaitSessionOnly ||
     hold.resetUnknown ||
     hold.quotaWaitSince === undefined
   )
@@ -345,7 +346,9 @@ export const make = Effect.gen(function* () {
           if (
             held.quotaWaitSince !== undefined &&
             turn.startedAt !== undefined &&
-            routerHoldDeadline(held, turn.startedAt) === null
+            (held.quotaWaitSessionOnly
+              ? Date.parse(held.quotaWaitSince) < turn.startedAt
+              : routerHoldDeadline(held, turn.startedAt) === null)
           )
             return session.show(turn, null);
         }
@@ -555,54 +558,57 @@ function formatWait(ms: number): string {
 
 export function describeKeepWarmHold(hold: ClaudeKeepWarmHold): string {
   const account = hold.account ?? "the chosen account";
-  const timing = hold.resetUnknown
-    ? `The router checks again at ${hold.releaseAt}.`
-    : `The usage window resets at ${hold.resetAt}.`;
-  const status = isStalledClaudeHold(hold) ? "Stalled" : "Held";
+  const check = `The router checks again at ${hold.releaseAt}.`;
+  const timing = hold.resetUnknown ? check : `The usage window resets at ${hold.resetAt}.`;
+  const status = { stalled: "Stalled", held: "Held", waiting: "Waiting" }[
+    claudeHoldWaitStatus(hold)
+  ];
+  const expires =
+    hold.cacheExpiresAt === undefined ? "is still warm" : `expires at ${hold.cacheExpiresAt}`;
+  const cache = status === "Waiting" ? ` The prompt cache ${expires}.` : "";
   if (hold.accountSpent || hold.releaseBlocked) {
-    const expires =
-      hold.cacheExpiresAt === undefined ? "is still warm" : `expires at ${hold.cacheExpiresAt}`;
-    const cache = isWarmClaudeHold(hold) ? ` The prompt cache ${expires}.` : "";
     const reason = hold.accountSpent
       ? `${account} is out of quota`
       : `the router cannot admit this request on ${account} yet`;
     return `${status} because ${reason}.${cache} ${timing}`;
   }
   if (hold.protectedReserve) {
-    return `${status} on ${account} to protect its usage reserve. ${timing}`;
+    return `${status} on ${account} to protect its usage reserve.${cache} ${timing}`;
   }
   if (hold.reason === "short_cap") {
-    return `${status} because ${account} reached its short-session cap. ${timing}`;
+    return `${status} because ${account} reached its short-session cap.${cache} ${timing}`;
   }
   if (hold.paced) {
-    return `${status} while ${account} is ahead of its usage pace. Expected back on pace at ${hold.resetAt}.`;
+    return `${status} while ${account} is ahead of its usage pace.${cache} Expected back on pace at ${hold.resetAt}.`;
   }
   if (hold.kind === "pin" || hold.waitingForAccount) {
-    const why = hold.waitingForAccount ? `waiting for ${account}` : `on ${account}`;
-    return `${status} ${why}. ${timing}`;
+    const why = hold.waitingForAccount
+      ? `${status === "Waiting" ? "for" : "waiting for"} ${account}`
+      : `on ${account}`;
+    return `${status} ${why}.${cache} ${timing}`;
   }
   const window = hold.window === "7d" ? "weekly" : "5-hour";
-  return `${status} because ${hold.account ?? "Claude"} is near its ${window} limit. ${timing}`;
+  return `${status} because ${hold.account ?? "Claude"} is near its ${window} limit.${cache} ${timing}`;
 }
 
 export function routerHoldOutcome(
   threadId: ThreadId,
   hold: ClaudeKeepWarmHold,
 ): Required<Extract<OrchestratorMcpRunStartOutcome, { state: "held" }>> {
-  const warm = isStalledClaudeHold(hold);
+  const status = claudeHoldWaitStatus(hold);
   const [kind, reason] = hold.protectedReserve
     ? (["reserve", "Usage reserve"] as const)
     : hold.reason === "short_cap"
       ? (["short_cap", "Short-session cap"] as const)
       : hold.paced
         ? (["paced", "Account ahead of pace"] as const)
-        : hold.kind === "pin" || hold.waitingForAccount || !warm
+        : hold.kind === "pin" || hold.waitingForAccount || status !== "stalled"
           ? ([
               "account_hold",
               hold.waitingForAccount ? "Waiting for chosen account" : "Router account wait",
             ] as const)
           : (["keep_warm", "Keeping prompt cache warm"] as const);
-  const releaseBlocked = hold.accountSpent || hold.releaseBlocked;
+  const releaseBlocked = hold.accountSpent || hold.releaseBlocked || status === "waiting";
   const action = releaseBlocked
     ? "switch"
     : hold.usageHoldOverride || hold.kind !== "pin"
@@ -610,7 +616,6 @@ export function routerHoldOutcome(
       : kind === "account_hold" && hold.waitingForAccount && hold.account !== undefined
         ? "stop_waiting"
         : "switch";
-  const status = warm ? "stalled" : "held";
   const requirement = action === "switch" ? ", account: <available account>" : "";
   const fallback =
     action === "stop_waiting" ? " Fallback requires another account with quota." : "";
@@ -644,7 +649,9 @@ export function describeKeepWarmHoldEnd(
   nowMs: number,
 ): string {
   const waited = formatWait(nowMs - startedAtMs);
-  const status = isStalledClaudeHold(hold) ? "Stalled" : "Held";
+  const status = { stalled: "Stalled", held: "Held", waiting: "Waiting" }[
+    claudeHoldWaitStatus(hold)
+  ];
   const account = hold.account ?? "the chosen account";
   if (hold.protectedReserve) return `${status} for ${waited} on ${account}'s usage reserve.`;
   if (hold.reason === "short_cap")

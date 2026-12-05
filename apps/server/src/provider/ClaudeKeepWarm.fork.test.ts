@@ -353,10 +353,74 @@ it.effect("decodes the router's refresh and cache expiry independently", () => {
       actions.run({ threadId: turn.threadId, action: "release" }),
     );
     assert.isTrue(Result.isFailure(blocked));
-    if (Result.isFailure(blocked))
-      assert.include(blocked.failure.message, "cannot run this request now");
+    if (Result.isFailure(blocked)) assert.include(blocked.failure.message, "cannot refresh it");
   }).pipe(Effect.scoped, Effect.provide(layer));
 });
+
+it.effect(
+  "attributes a 0.69.1 non-refreshing warm-origin pin to a launch only with root proof and an account",
+  () => {
+    const row = {
+      session: "root",
+      account: "account-d35f1b129b54c235",
+      since: "2026-11-03T13:00:01Z",
+      release_at: hold.releaseAt,
+      reset_at: hold.resetAt,
+      window: "5h",
+      kind: "pin",
+      reason: "excluded",
+      hold: { kind: "keep_warm", rule: "keep_warm.excluded" },
+      cache: "warm",
+      refresh: "none",
+      root_request: undefined as boolean | undefined,
+    };
+    const control = { status: 200, body: { plugin: { version: "0.69.1" }, held: [row] } };
+    const { layer } = fixture(control);
+    return Effect.gen(function* () {
+      const keepWarm = yield* ClaudeKeepWarm.ClaudeKeepWarm;
+      const startedAt = Date.parse("2026-11-03T13:00:00Z");
+      const waiting = fakeSession(row.session, 1, startedAt);
+      const other = fakeSession("another-root", 2, startedAt);
+      yield* keepWarm.register(waiting.session);
+      yield* keepWarm.register(other.session);
+      const turn = (yield* waiting.session.turn)!;
+      const check = keepWarm.checkStartupHold!;
+      assert.isTrue(yield* check(turn.threadId, turn.runId));
+      assert.isEmpty(waiting.shown);
+
+      yield* TestClock.adjust("30 seconds");
+      const sessionHold = waiting.shown.at(-1)!;
+      assert.include(sessionHold, {
+        quotaWaitSince: "2026-11-03T13:00:01.000Z",
+        quotaWaitSessionOnly: true,
+      });
+      assert.isFalse(ClaudeKeepWarm.routerHoldFollowsTurn(sessionHold, startedAt));
+      assert.isNull(ClaudeKeepWarm.routerHoldDeadline(sessionHold, startedAt));
+      assert.match(ClaudeKeepWarm.describeKeepWarmHold(sessionHold), /^Waiting/);
+
+      control.body.held = [{ ...row, account: "", root_request: true }];
+      yield* keepWarm.forget;
+      assert.isTrue(yield* check(turn.threadId, turn.runId));
+
+      control.body.held = [{ ...row, root_request: true }];
+      yield* keepWarm.forget;
+      assert.isFalse(yield* check(turn.threadId, turn.runId));
+      const rootHold = waiting.shown.at(-1)!;
+      assert.isTrue(ClaudeKeepWarm.routerHoldFollowsTurn(rootHold, startedAt));
+      assert.equal(rootHold.account, WARM);
+      assert.include(ClaudeKeepWarm.routerHoldOutcome(turn.threadId, rootHold), {
+        state: "held",
+        waitStatus: "waiting",
+      });
+      assert.isEmpty(other.shown.filter((item) => item !== null));
+
+      control.body.held = [{ ...row, root_request: true, cache: "cold" }];
+      yield* keepWarm.forget;
+      yield* check(turn.threadId, turn.runId);
+      assert.match(ClaudeKeepWarm.describeKeepWarmHold(waiting.shown.at(-1)!), /^Held/);
+    }).pipe(Effect.scoped, Effect.provide(layer));
+  },
+);
 
 it.effect("keeps the weekly window of a paced session's keep-warm hold", () => {
   const { layer } = fixture({

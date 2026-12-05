@@ -22931,5 +22931,7 @@
   "31cbdfae50b8f725": ["O cache do contexto expira ", ["time"], "."],
   "c5c1864e89fd5c3f": ["Em espera porque ", ["account"], " está sem cota"],
   "cb53541bdd69d0c5": ["O roteador verifica novamente ", ["releaseAt"], "."],
-  "696d283cb161db8c": "Esperas do roteador"
+  "696d283cb161db8c": "Esperas do roteador",
+  "808ed5c42889c9ae": "Aguardando o roteador",
+  "992033a2393b4dd5": ["Aguardando porque ", ["account"], " esgotou a cota"]
 }

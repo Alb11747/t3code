@@ -153,14 +153,14 @@ the snooze. Enable **Snooze until limits reset** in thread behavior settings to
 snooze limit stops by default. Providers without a reset time offer manual
 retry and the normal snooze choices.
 
-When a CLIProxyAPI quota router makes a Claude turn wait, T3 Code shows **Stalled** while the router keeps the prompt cache warm and **Held** when the wait has no refresh. The banner names the reason, which can include a usage reserve, a short-session cap, pacing, or a chosen account. The router can forward a request about once an hour to keep a warm cache alive. A hold sends no keep-warm requests. If the account is out of quota, wait or switch to an account with quota. Where the router can override its policy, **Run now** sends the waiting request now, for 30 minutes or until the reset (older quota routers offer **Run until reset**). On a stall whose account can compact, **Compact** stops the turn, compacts, and
+When a CLIProxyAPI quota router makes a Claude turn wait, T3 Code shows **Stalled** while the router keeps the prompt cache warm, **Waiting** while a warm cache has no refresh scheduled, and **Held** once the cache is cold. The banner names the reason, which can include a usage reserve, a short-session cap, pacing, or a chosen account. The router can forward a request about once an hour to keep a warm cache alive. If a warm cache cannot be refreshed, wait for it to go cold or switch to an account with quota. Where the router can override its policy and the account can run the request, **Run now** sends the waiting request now, for 30 minutes or until the reset (older quota routers offer **Run until reset**). On a stall whose account can compact, **Compact** stops the turn, compacts, and
 continues, so the smaller conversation can move to an account with quota.
 For a long conversation, **Compact and switch** picks that account: it compacts
 on the warm account, then continues on the one you chose, which writes only the
 summary. **Switch account** instead sends the whole conversation to the new
 account. If the thread can no longer compact first, for example because its
 cache has gone cold, it stays put and tells you to switch instead.
-**Snooze until reset** hides the thread while the stall continues. **Pause until
+When available, **Snooze until reset** hides the thread while the wait continues. **Pause until
 reset** stops the turn as a usage limit and continues it at the reset, even when
 **Resume after usage limits** is off.
 

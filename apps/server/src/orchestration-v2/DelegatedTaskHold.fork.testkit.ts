@@ -19,6 +19,9 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
 import { ServerActivation } from "../serverActivation.ts";
+import { CommandReceiptStoreV2, layer as commandReceiptLayer } from "./CommandReceiptStore.ts";
+import { quotaWaitNoticeCommandId } from "./ReportToDeliveryFailure.fork.ts";
+import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import * as DelegatedTaskHoldReactor from "./DelegatedTaskHoldReactor.fork.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -209,19 +212,23 @@ export const verifyHoldBeforeActivation = <E, R>(seed: SeedFinishedChild<E, R>) 
     }),
   ).pipe(Effect.provide(DelegatedTaskHoldReactor.layer.pipe(Layer.provide(ProjectionStore.layer))));
 
-export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =>
+export const verifyUsageHoldWakesOwner = <E, R>(
+  seed: SeedFinishedChild<E, R>,
+  options?: { readonly recover: true },
+) =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const eventSink = yield* EventSink.EventSinkV2;
     const reactor = yield* DelegatedTaskHoldReactor.DelegatedTaskHoldReactor;
-    const { parentThreadId, childThreadId } = yield* seed("delegated-usage-hold", {
+    const fixture = options?.recover ? "recovered-quota-wait" : "delegated-usage-hold";
+    const { parentThreadId, childThreadId } = yield* seed(fixture, {
       parentBusy: true,
     });
     yield* orchestrator.recoverDelegatedTasks;
-    const messageId = MessageId.make("message:delegated-usage-hold:child");
+    const messageId = MessageId.make(`message:${fixture}:child`);
     yield* orchestrator.dispatch({
       type: "message.dispatch",
-      commandId: CommandId.make("command:delegated-usage-hold:child"),
+      commandId: CommandId.make(`command:${fixture}:child`),
       threadId: childThreadId,
       messageId,
       senderThreadId: parentThreadId,
@@ -244,13 +251,13 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
     const now = yield* DateTime.now;
     const releaseAt = DateTime.formatIso(DateTime.add(now, { seconds: 30 }));
     const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 4 }));
-    const providerTurnId = ProviderTurnId.make("provider-turn:delegated-usage-hold");
+    const providerTurnId = ProviderTurnId.make(`provider-turn:${fixture}`);
     const providerThreadId =
-      run.providerThreadId ?? ProviderThreadId.make("provider-thread:delegated-usage-hold");
+      run.providerThreadId ?? ProviderThreadId.make(`provider-thread:${fixture}`);
     yield* eventSink.write({
       events: [
         {
-          id: EventId.make("event:delegated-usage-hold:provider-turn"),
+          id: EventId.make(`event:${fixture}:provider-turn`),
           type: "provider-turn.updated",
           threadId: childThreadId,
           occurredAt: now,
@@ -270,13 +277,13 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
     });
     const quotaWaitSince = DateTime.formatIso(now);
     const hold = {
-      id: EventId.make("event:delegated-usage-hold:opened"),
+      id: EventId.make(`event:${fixture}:opened`),
       type: "turn-item.updated" as const,
       threadId: childThreadId,
       runId: run.id,
       occurredAt: now,
       payload: {
-        id: TurnItemId.make("item:delegated-usage-hold:opened"),
+        id: TurnItemId.make(`item:${fixture}:opened`),
         threadId: childThreadId,
         runId: run.id,
         nodeId: run.rootNodeId,
@@ -301,12 +308,88 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
         },
       },
     };
+    if (options?.recover === true) {
+      const taskId = run.delegatedTaskId!;
+      const receipts = yield* CommandReceiptStoreV2;
+      const dispatchStale = yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: quotaWaitNoticeCommandId(hold.payload.id),
+        threadId: parentThreadId,
+        messageId: MessageId.make(`message:delegated-task-quota-recovery:${hold.payload.id}`),
+        text: "The wait was interrupted by restart.",
+        notification: {
+          source: { kind: "delegated_task", taskIds: [taskId], childThreadId },
+          outcome: "updated",
+          summary: "The wait was interrupted by restart.",
+        },
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      });
+      assert.isEmpty(dispatchStale.storedEvents);
+      assert.isTrue(
+        Option.isNone(yield* receipts.getByCommandId(quotaWaitNoticeCommandId(hold.payload.id))),
+      );
+
+      yield* eventSink.write({ events: [hold] });
+      yield* (yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService).reconcile("startup");
+      const childAfterRestart = yield* orchestrator.getThreadProjection(childThreadId);
+      const recovered = childAfterRestart.turnItems.find((item) => item.id === hold.payload.id);
+      assert.isTrue(
+        recovered?.type === "system_notice" &&
+          recovered.status === "cancelled" &&
+          recovered.keepWarm?.interruptedByRestart === true,
+      );
+      const parentAfterRestart = yield* orchestrator.getThreadProjection(parentThreadId);
+      const task = parentAfterRestart.subagents.find((candidate) => candidate.id === taskId)!;
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`event:${fixture}:terminal-task`),
+            type: "subagent.updated",
+            threadId: parentThreadId,
+            occurredAt: now,
+            payload: { ...task, status: "interrupted", completedAt: now },
+          },
+        ],
+      });
+      const afterSequence = yield* eventSink.latestSequence();
+      const activation = yield* Deferred.make<void>();
+      yield* reactor
+        .start()
+        .pipe(Effect.provideService(ServerActivation, Deferred.await(activation)));
+      yield* Deferred.succeed(activation, undefined);
+      const notified = yield* eventSink
+        .stream({ afterSequence, eventType: "message.updated" })
+        .pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "message.updated" &&
+              event.threadId === parentThreadId &&
+              event.payload.id === `message:delegated-task-quota-recovery:${hold.payload.id}`,
+          ),
+          Stream.runHead,
+        );
+      assert.isTrue(Option.isSome(notified));
+      yield* reactor.handle({ ...hold, payload: recovered! });
+      const wakes = heldWakes(yield* orchestrator.getThreadProjection(parentThreadId), taskId);
+      assert.lengthOf(
+        wakes.filter((wake) => wake.id.startsWith("message:delegated-task-quota-recovery:")),
+        1,
+      );
+      assert.isTrue(
+        Option.isSome(yield* receipts.getByCommandId(quotaWaitNoticeCommandId(hold.payload.id))),
+      );
+      return;
+    }
+
     const stale = {
       ...hold,
-      id: EventId.make("event:delegated-usage-hold:stale"),
+      id: EventId.make(`event:${fixture}:stale`),
       payload: {
         ...hold.payload,
-        id: TurnItemId.make("item:delegated-usage-hold:stale"),
+        id: TurnItemId.make(`item:${fixture}:stale`),
         keepWarm: {
           ...hold.payload.keepWarm,
           quotaWaitSince: DateTime.formatIso(DateTime.subtract(now, { seconds: 1 })),
@@ -323,7 +406,7 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
       events: [
         {
           ...stale,
-          id: EventId.make("event:delegated-usage-hold:stale-cleared"),
+          id: EventId.make(`event:${fixture}:stale-cleared`),
           payload: { ...stale.payload, status: "completed", completedAt: now },
         },
         hold,
@@ -345,10 +428,10 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
 
     const reopened = {
       ...hold,
-      id: EventId.make("event:delegated-usage-hold:reopened"),
+      id: EventId.make(`event:${fixture}:reopened`),
       payload: {
         ...hold.payload,
-        id: TurnItemId.make("item:delegated-usage-hold:reopened"),
+        id: TurnItemId.make(`item:${fixture}:reopened`),
         keepWarm: {
           kind: "pin" as const,
           reason: "short_cap" as const,
@@ -362,7 +445,7 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
       events: [
         {
           ...hold,
-          id: EventId.make("event:delegated-usage-hold:cleared"),
+          id: EventId.make(`event:${fixture}:cleared`),
           payload: { ...hold.payload, status: "completed", completedAt: now },
         },
         reopened,
@@ -391,7 +474,7 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
     yield* eventSink.write({
       events: [
         {
-          id: EventId.make("event:delegated-usage-hold:owner-ended"),
+          id: EventId.make(`event:${fixture}:owner-ended`),
           type: "run.updated",
           threadId: parentThreadId,
           runId: ownerRun.id,
@@ -417,7 +500,10 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
       firstWakeEvent.type === "run.updated" && firstWakeEvent.payload.status === "cancelled",
     );
   }).pipe(
-    Effect.provide(DelegatedTaskHoldReactor.layer.pipe(Layer.provide(ProjectionStore.layer))),
+    Effect.provide([
+      DelegatedTaskHoldReactor.layer.pipe(Layer.provide(ProjectionStore.layer)),
+      commandReceiptLayer,
+    ]),
   );
 
 export const verifySettledFollowUpSaysUnread = <E, R>(seed: SeedFinishedChild<E, R>) =>

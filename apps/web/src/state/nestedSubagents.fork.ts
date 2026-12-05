@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import type {
+  ClaudeQuotaWaitStatus,
   OrchestrationV2ThreadShell,
   ProviderInstanceId,
   ScopedThreadRef,
@@ -114,10 +115,11 @@ export function deriveNestedSubagentTree(
  */
 export function descendantRunStatus(
   rows: ReadonlyArray<NestedSubagentRow> | undefined,
-): "running" | "stalled" | "held" | undefined {
+): "running" | ClaudeQuotaWaitStatus | undefined {
   if (rows === undefined) return undefined;
   if (rows.some((row) => row.status === "running")) return "running";
-  return rows.some((row) => row.status === "stalled") ? "stalled" : "held";
+  if (rows.some((row) => row.status === "stalled")) return "stalled";
+  return rows.some((row) => row.status === "waiting") ? "waiting" : "held";
 }
 
 const sameRow = (left: NestedSubagentRow, right: NestedSubagentRow) =>

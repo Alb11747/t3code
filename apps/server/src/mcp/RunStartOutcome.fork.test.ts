@@ -240,12 +240,33 @@ it.effect("reports a warm spent account without recommending release", () =>
     assert.equal(outcome.state, "held");
     assert.include(outcome.reason, `cache expires at ${resetAt}`);
     if (outcome.state === "held") {
+      assert.equal(outcome.waitStatus, "waiting");
       assert.deepEqual(yield* Schema.decodeUnknownEffect(legacyWaitReceipt)(outcome), {
         state: "held",
         hold: { action: "switch" },
       });
       assert.include(outcome.next, "switch to another account if it has quota");
     }
+  }),
+);
+
+it.effect("keeps a recent native session wait without root proof ambiguous", () =>
+  Effect.gen(function* () {
+    const harness = yield* setup("claudeAgent", "strong", {
+      kind: "pin",
+      cache: "warm",
+      refresh: "none",
+      account: "claude-test",
+      releaseAt: resetAt,
+      resetAt,
+      quotaWaitSince,
+      quotaWaitSessionOnly: true,
+    });
+    yield* harness.move("held");
+    const waiting = yield* Effect.forkScoped(harness.wait);
+    yield* Deferred.await(harness.listening);
+    yield* TestClock.adjust("15 seconds");
+    assert.equal((yield* Fiber.join(waiting)).state, "still-starting");
   }),
 );
 

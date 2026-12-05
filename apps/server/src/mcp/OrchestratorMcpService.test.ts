@@ -7567,6 +7567,19 @@ describe("OrchestratorMcpService thread list", () => {
         account: "warm@example.com",
         kind: "pin" as const,
         cache: "warm" as const,
+        refresh: "scheduled" as const,
+      },
+    },
+    {
+      ...shell("thread:d-warm-wait", "project:d", false),
+      ...activeHold,
+      keepWarmHold: {
+        ...stall,
+        account: "spent@example.com",
+        kind: "pin" as const,
+        cache: "warm" as const,
+        refresh: "none" as const,
+        accountSpent: true as const,
       },
     },
     {
@@ -7710,12 +7723,21 @@ describe("OrchestratorMcpService thread list", () => {
       assert.deepStrictEqual(
         listed.threads.map((thread) => [thread.stalled, thread.accountHold]),
         [
-          [undefined, { account: "spare@example.com", resetAt: null, releaseAt: stall.releaseAt }],
+          [
+            undefined,
+            {
+              waitStatus: "held",
+              account: "spare@example.com",
+              resetAt: null,
+              releaseAt: stall.releaseAt,
+            },
+          ],
           [
             {
               kind: "keep_warm",
               pinHold: true,
               cache: "warm",
+              refresh: "scheduled",
               account: "warm@example.com",
               ...stall,
             },
@@ -7748,7 +7770,7 @@ describe("OrchestratorMcpService thread list", () => {
     }).pipe(Effect.provide(service)),
   );
 
-  it.effect("filters both kinds of quota hold before paging", () =>
+  it.effect("filters each quota wait status before paging", () =>
     Effect.gen(function* () {
       const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
       const input = { allProjects: true, stalled: true, limit: 1 } as const;
@@ -7766,9 +7788,22 @@ describe("OrchestratorMcpService thread list", () => {
         held.threads.map(({ threadId }) => threadId),
         ["thread:a-snoozed"],
       );
+      const warm = yield* mcp.listThreads(client, {
+        allProjects: true,
+        usageWait: "waiting",
+        limit: 1,
+      });
+      assert.deepStrictEqual(
+        warm.threads.map(({ threadId, accountHold, stalled }) => [
+          threadId,
+          accountHold?.waitStatus,
+          stalled,
+        ]),
+        [[ThreadId.make("thread:d-warm-wait"), "waiting", undefined]],
+      );
       const first = yield* mcp.listThreads(client, input);
       const second = yield* mcp.listThreads(client, { ...input, cursor: first.nextCursor! });
-      assert.equal(first.total, 2);
+      assert.equal(first.total, 3);
       assert.equal(first.nextCursor, 1);
       assert.deepStrictEqual(
         first.threads.map((thread) => thread.accountHold?.account),
@@ -7778,7 +7813,9 @@ describe("OrchestratorMcpService thread list", () => {
         second.threads.map((thread) => thread.stalled?.kind),
         ["keep_warm"],
       );
-      assert.equal(second.nextCursor, null);
+      const third = yield* mcp.listThreads(client, { ...input, cursor: second.nextCursor! });
+      assert.equal(third.threads[0]?.accountHold?.waitStatus, "waiting");
+      assert.equal(third.nextCursor, null);
     }).pipe(Effect.provide(service)),
   );
 

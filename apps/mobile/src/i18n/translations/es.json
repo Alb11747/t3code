@@ -13262,5 +13262,7 @@
   "cb53541bdd69d0c5": ["El enrutador comprueba de nuevo ", ["releaseAt"], "."],
   "5a06944b3cd8eb05": "Detenido",
   "069b195c7b74cd96": "Retenido",
-  "696d283cb161db8c": "Esperas del enrutador"
+  "696d283cb161db8c": "Esperas del enrutador",
+  "808ed5c42889c9ae": "Esperando al enrutador",
+  "992033a2393b4dd5": ["En espera porque ", ["account"], " ha agotado su cuota"]
 }

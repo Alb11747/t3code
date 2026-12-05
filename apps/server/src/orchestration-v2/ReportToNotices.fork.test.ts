@@ -1006,7 +1006,7 @@ it.effect.each(["fyi", "settle", "turn", "never"] as const)(
     }).pipe(Effect.provide(layerTest)),
 );
 
-it.live.each(["unsent", "retry-unsent", "uncertain"] as const)(
+it.live.each(["missing-link", "unsent", "retry-unsent", "uncertain"] as const)(
   "handles a linked hold whose owner changes while delivery is %s",
   (delivery) =>
     Effect.gen(function* () {
@@ -1021,7 +1021,14 @@ it.live.each(["unsent", "retry-unsent", "uncertain"] as const)(
       const remote = Context.get(
         yield* Layer.build(
           RemoteReport.layer.pipe(
-            Layer.provide(Layer.mock(PeerLinks)({ get: () => Effect.succeedSome({} as never) })),
+            Layer.provide(
+              Layer.mock(PeerLinks)({
+                get: () =>
+                  delivery === "missing-link"
+                    ? Effect.succeedNone
+                    : Effect.succeedSome({} as never),
+              }),
+            ),
             Layer.provide(
               Layer.succeed(ServerEnvironmentIdentity, {
                 getEnvironmentId: Effect.succeed(EnvironmentId.make("reporter-environment")),
@@ -1086,29 +1093,41 @@ it.live.each(["unsent", "retry-unsent", "uncertain"] as const)(
       expect(jobs).toHaveLength(1);
       yield* Effect.scoped(
         Effect.gen(function* () {
-          if (delivery !== "unsent") {
-            yield* remote.start();
+          if (delivery !== "unsent") yield* remote.start();
+          if (delivery === "missing-link") {
+            yield* outbox.awaitSettled(jobs[0]!.id).pipe(Effect.timeout("5 seconds"));
+            // Replaying the original owner before rebinding cannot reserve the old effect again.
+            yield* notices.recover();
+            expect(yield* ownerNotices).toHaveLength(0);
+          } else if (delivery !== "unsent") {
             yield* Deferred.await(requested).pipe(Effect.timeout("5 seconds"));
           }
-          yield* engine.dispatch({
+          const rebind = yield* engine.dispatch({
             type: "thread.metadata.update",
             commandId: CommandId.make("rebind-quota-wait"),
             threadId: childId,
             reportTo: { threadId: ownerId, on: "never" },
           });
-          if (delivery === "unsent") yield* remote.start();
-          else yield* Deferred.succeed(loseReply, undefined);
-          yield* outbox.awaitSettled(jobs[0]!.id).pipe(Effect.timeout("5 seconds"));
+          if (delivery === "missing-link") {
+            for (const { event } of rebind.storedEvents) yield* notices.handle(event);
+            expect(yield* ownerNotices).toHaveLength(1);
+          } else {
+            if (delivery === "unsent") yield* remote.start();
+            else yield* Deferred.succeed(loseReply, undefined);
+            yield* outbox.awaitSettled(jobs[0]!.id).pipe(Effect.timeout("5 seconds"));
+          }
         }),
       );
       yield* notices.recover();
       yield* notices.recover();
       expect(yield* ownerNotices).toHaveLength(delivery === "uncertain" ? 0 : 1);
-      expect(yield* Deferred.isDone(requested)).toBe(delivery !== "unsent");
+      expect(yield* Deferred.isDone(requested)).toBe(
+        delivery === "retry-unsent" || delivery === "uncertain",
+      );
       const issues = (yield* projections.getThreadRecords(childId, ["turnItems"])).turnItems.filter(
         (item) => item.title === "Report delivery issue",
       );
-      expect(issues).toHaveLength(delivery === "uncertain" ? 1 : 0);
+      expect(issues).toHaveLength(delivery === "uncertain" || delivery === "missing-link" ? 1 : 0);
     }).pipe(Effect.provide(Layer.merge(layerTest, layerDatabase))),
 );
 

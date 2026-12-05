@@ -1,7 +1,7 @@
 import {
   type ClaudeKeepWarmHold,
   DEFAULT_THREAD_REPORT_ON,
-  isStalledClaudeHold,
+  claudeHoldWaitStatus,
   CommandId,
   MessageId,
   type OrchestrationV2AppThread,
@@ -46,6 +46,7 @@ import { EventStoreV2 } from "./EventStore.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import {
+  REPORT_TO_CHANGED_ITEM_PREFIX,
   REPORT_TO_DELIVERY_FAILURE_ITEM_PREFIX,
   REPORT_TO_NOTICE_MESSAGE_PREFIX,
   quotaWaitNoticeCommandId,
@@ -431,7 +432,7 @@ const make = Effect.gen(function* () {
     const context = yield* reportingThread(threadId, true);
     if (context === undefined) return;
     const { thread, reportTo } = context;
-    const status = isStalledClaudeHold(hold) ? "stalled" : "held";
+    const status = claudeHoldWaitStatus(hold);
     const state = hold.interruptedByRestart
       ? `was ${status} before a server restart`
       : `is ${status}`;
@@ -495,7 +496,15 @@ const make = Effect.gen(function* () {
           return yield* onRequest(event.threadId, event.payload);
         case "turn-item.updated": {
           const item = event.payload;
-          if (item.type !== "system_notice" || item.keepWarm === undefined) return;
+          if (item.type !== "system_notice") return;
+          if (item.id.startsWith(REPORT_TO_CHANGED_ITEM_PREFIX)) {
+            for (const wait of yield* projections.getOpenQuotaWaits(event.threadId)) {
+              if (wait.type === "system_notice" && wait.keepWarm !== undefined)
+                yield* onHold(wait.threadId, wait.id, wait.keepWarm);
+            }
+            return;
+          }
+          if (item.keepWarm === undefined) return;
           if (item.status === "running" || item.keepWarm.interruptedByRestart)
             return yield* onHold(event.threadId, item.id, item.keepWarm);
           // A hold that ended before the owner read its notice no longer needs it.

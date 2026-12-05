@@ -13,6 +13,7 @@ import {
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import { REASONING_EFFORT_OPTION_IDS } from "@t3tools/client-runtime/state/thread-execution";
 import type {
+  ClaudeQuotaWaitStatus,
   EnvironmentId,
   OrchestrationV2Subagent,
   ServerProvider,
@@ -121,7 +122,7 @@ export function resolveSubagentRowPresentation(
   >,
   canOpenRemote = false,
   resolve: MessageResolver = m,
-  waitStatus?: "held" | "stalled",
+  waitStatus?: ClaudeQuotaWaitStatus,
 ): SubagentRowPresentation {
   const live = isActiveSubagentStatus(subagent.status) || waitStatus !== undefined;
   return {
@@ -132,7 +133,9 @@ export function resolveSubagentRowPresentation(
         ? resolve(msg({ context: "agent status" })`Held`)
         : waitStatus === "stalled"
           ? resolve(msg({ context: "agent status" })`Stalled`)
-          : rowStatusLabel(subagent.status, resolve),
+          : waitStatus === "waiting"
+            ? resolve(msg({ context: "agent status" })`Waiting`)
+            : rowStatusLabel(subagent.status, resolve),
     tone: waitStatus !== undefined ? "stalled" : rowTone(subagent.status),
     live,
     canOpenThread:

@@ -2,7 +2,7 @@ import { T, useGT, useLocale } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
-  isStalledClaudeHold,
+  claudeHoldWaitStatus,
   type EnvironmentId,
   type RouterProvider,
   type ThreadAccountRouting,
@@ -178,7 +178,11 @@ export function UsageRouting(props: {
           title={titleOf(hold.thread, hold.session)}
           detail={[
             hold.account ? nameOf(hold.account) : gt`Unknown account`,
-            isStalledClaudeHold(hold) ? gt`Stalled` : gt`Held`,
+            {
+              stalled: gt`Stalled`,
+              held: gt`Held`,
+              waiting: gt`Waiting`,
+            }[claudeHoldWaitStatus(hold)],
             until(hold.releaseAt),
           ]}
         />

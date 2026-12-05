@@ -418,7 +418,7 @@ function RemoteSubagentRow(props: {
     completedAt: props.agent.completedAt ? DateTime.formatIso(props.agent.completedAt) : null,
   };
   const showElapsed =
-    status !== "stalled" &&
+    waitStatus === undefined &&
     status !== "held" &&
     !failed &&
     deriveSubagentElapsedMs(timing, 0) !== null;
@@ -1043,7 +1043,7 @@ export function ThreadRelationshipsPanel(props: {
           : (claudeThreadWaitStatus(node.thread) ?? relationStatus)
         : relationStatus;
     const stalled = rowStatus === "stalled";
-    const waitingOnQuota = stalled || rowStatus === "held";
+    const waitingOnQuota = stalled || rowStatus === "held" || rowStatus === "waiting";
     const stalledChildren =
       nestedTree.rowsByChild
         .get(threadId)
@@ -1127,7 +1127,11 @@ export function ThreadRelationshipsPanel(props: {
         elapsed={<AgentElapsed agent={agent} />}
         status={rowStatus === "running" || waitingOnQuota ? "running" : agent.status}
         stalled={stalled}
-        statusLabel={rowStatus === "held" ? threadRelationshipStatusLabel(rowStatus, m) : undefined}
+        statusLabel={
+          rowStatus === "held" || rowStatus === "waiting"
+            ? threadRelationshipStatusLabel(rowStatus, m)
+            : undefined
+        }
         result={agent.result}
         progress={agent.progress}
         parentThread={currentThread ?? undefined}

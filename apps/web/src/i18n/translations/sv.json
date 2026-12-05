@@ -22772,5 +22772,7 @@
   "31cbdfae50b8f725": ["Promptcachen upphör att gälla ", ["time"], "."],
   "c5c1864e89fd5c3f": ["Väntar eftersom ", ["account"], " saknar kvot"],
   "cb53541bdd69d0c5": ["Routern kontrollerar igen ", ["releaseAt"], "."],
-  "696d283cb161db8c": "Väntan hos routern"
+  "696d283cb161db8c": "Väntan hos routern",
+  "808ed5c42889c9ae": "Väntar på routern",
+  "992033a2393b4dd5": ["Väntar eftersom ", ["account"], " har slut på kvot"]
 }

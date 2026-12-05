@@ -1360,6 +1360,13 @@ export function resolveThreadStatusPill(input: {
         codexHold.reason === "paused" ? msg("Codex is paused") : msg("Waiting for Codex quota"),
     };
   }
+  const waiting = {
+    label: msg("Waiting"),
+    colorClass: "text-sidebar-muted-foreground",
+    dotClass: "bg-sidebar-muted-foreground",
+    pulse: false,
+  };
+  if (claudeThreadWaitStatus(thread) === "waiting") return waiting;
   if (
     thread.remoteWorking ||
     (thread.runtime?.status === "running" && thread.blockedOnThreadWait !== true) ||
@@ -1389,12 +1396,6 @@ export function resolveThreadStatusPill(input: {
     };
   }
 
-  const waiting = {
-    label: msg("Waiting"),
-    colorClass: "text-sidebar-muted-foreground",
-    dotClass: "bg-sidebar-muted-foreground",
-    pulse: false,
-  };
   if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) {
     if (claudeThreadWaitStatus(thread) === "held") return HELD_PILL;
     return threadShowsKeepWarmStall(thread, true) ? STALLING_PILL : waiting;

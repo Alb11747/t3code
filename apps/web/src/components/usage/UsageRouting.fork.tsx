@@ -5,7 +5,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
-  isStalledClaudeHold,
+  claudeHoldWaitStatus,
   type EnvironmentId,
   type RouterProvider,
   type ThreadAccountRouting,
@@ -234,7 +234,11 @@ function RoutingSection(props: {
               title={sessionTitle(hold.thread, hold.session)}
               detail={[
                 hold.account ? nameOf(hold.account) : gt`Unknown account`,
-                isStalledClaudeHold(hold) ? gt`Stalled` : gt`Held`,
+                {
+                  stalled: gt`Stalled`,
+                  held: gt`Held`,
+                  waiting: gt`Waiting`,
+                }[claudeHoldWaitStatus(hold)],
                 until(hold.releaseAt),
               ]
                 .filter(Boolean)

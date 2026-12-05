@@ -104,7 +104,22 @@ describe("stalledSubagentsByThread", () => {
         keepWarmHold: { cache: "cold", resetAt: UNTIL, releaseAt: UNTIL },
       }),
       shell("warm-child", {
-        keepWarmHold: { kind: "pin", cache: "warm", resetAt: UNTIL, releaseAt: UNTIL },
+        keepWarmHold: {
+          kind: "pin",
+          cache: "warm",
+          refresh: "scheduled",
+          resetAt: UNTIL,
+          releaseAt: UNTIL,
+        },
+      }),
+      shell("waiting-cache-child", {
+        keepWarmHold: {
+          kind: "pin",
+          cache: "warm",
+          refresh: "none",
+          resetAt: UNTIL,
+          releaseAt: UNTIL,
+        },
       }),
       shell("idle-child", { status: "completed" }),
       shell("side-chat", {
@@ -294,6 +309,29 @@ describe("keepWarmHoldActions", () => {
 });
 
 describe("keepWarmHoldCopy", () => {
+  it("describes a warm cache without a refresh and switches to Held when it cools", () => {
+    const warm = {
+      ...pinHold,
+      cache: "warm",
+      refresh: "none",
+      accountSpent: true,
+      cacheExpiresAt: UNTIL,
+    } as const;
+    expect(keepWarmHoldCopy(warm, () => "<12:00>")).toEqual({
+      title: `Waiting because ${HELD} is out of quota`,
+      description: "The prompt cache expires <12:00>. The router checks again <12:00>.",
+    });
+    expect(keepWarmHoldCopy({ ...warm, cache: "cold" }, () => "<12:00>").title).toBe(
+      `Held because ${HELD} is out of quota`,
+    );
+    expect(actionsFor({ ...warm, usageHoldOverride: true })).toMatchObject({
+      runNow: null,
+      pause: false,
+      compact: false,
+      snooze: false,
+    });
+  });
+
   it("describes a waiting pin with the client's time format", () => {
     expect(keepWarmHoldCopy(pinHold, (iso) => `<${iso.slice(11, 16)}>`)).toEqual({
       title: `Held waiting for ${HELD}`,

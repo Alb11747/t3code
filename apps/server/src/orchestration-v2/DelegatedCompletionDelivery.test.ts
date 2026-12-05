@@ -2904,6 +2904,11 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
     it.effect("a delegated usage hold wakes its owner once", () =>
       verifyUsageHoldWakesOwner(seedFinishedChild).pipe(Effect.provide(NodeCrypto.layerDigest)),
     );
+    it.effect("a restart-interrupted quota wait wakes its delegated parent once", () =>
+      verifyUsageHoldWakesOwner(seedFinishedChild, { recover: true }).pipe(
+        Effect.provide(NodeCrypto.layerDigest),
+      ),
+    );
     it.effect("a follow-up settled unread says it never ran", () =>
       verifySettledFollowUpSaysUnread(seedFinishedChild),
     );

@@ -22908,5 +22908,7 @@
   "31cbdfae50b8f725": ["La caché del contexto caduca ", ["time"], "."],
   "c5c1864e89fd5c3f": ["En espera porque ", ["account"], " no tiene cuota"],
   "cb53541bdd69d0c5": ["El enrutador comprueba de nuevo ", ["releaseAt"], "."],
-  "696d283cb161db8c": "Esperas del enrutador"
+  "696d283cb161db8c": "Esperas del enrutador",
+  "808ed5c42889c9ae": "Esperando al enrutador",
+  "992033a2393b4dd5": ["En espera porque ", ["account"], " ha agotado su cuota"]
 }

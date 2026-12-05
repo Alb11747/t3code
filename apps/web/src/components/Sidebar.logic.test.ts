@@ -560,7 +560,11 @@ describe("resolveThreadStatusPill", () => {
     });
   });
 
-  it.each(["warm", "cold"] as const)("labels a Claude reserve wait with a %s cache", (cache) => {
+  it.each([
+    { cache: "warm", refresh: "scheduled", label: "Stalled" },
+    { cache: "warm", refresh: "none", label: "Waiting" },
+    { cache: "cold", refresh: "none", label: "Held" },
+  ] as const)("labels a Claude reserve wait as $label", ({ cache, refresh, label }) => {
     const resetAt = "2026-11-27T11:00:00.000Z";
     const thread = {
       ...baseThread,
@@ -569,11 +573,12 @@ describe("resolveThreadStatusPill", () => {
         kind: "pin",
         protectedReserve: true,
         cache,
+        refresh,
         resetAt,
         releaseAt: resetAt,
       } as const,
     };
-    expect(resolveThreadStatusPill({ thread })?.label).toBe(cache === "warm" ? "Stalled" : "Held");
+    expect(resolveThreadStatusPill({ thread })?.label).toBe(label);
   });
 
   it("keeps a quota-held Codex run in the inbox with a waiting status", () => {

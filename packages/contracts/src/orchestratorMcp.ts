@@ -5,6 +5,7 @@ import * as SchemaTransformation from "effect/SchemaTransformation";
 
 import { AuthMcpClientAccess } from "./auth.ts";
 import {
+  ClaudeQuotaWaitStatus,
   ClaudeKeepWarmAction,
   RouterHoldCache,
   OrchestratorMcpThreadAccountHold,
@@ -435,7 +436,7 @@ export const OrchestratorMcpRunStartOutcome = Schema.Union([
   Schema.Struct({
     // Older peers require state "held" and a complete action when a hold is present.
     state: Schema.Literal("held"),
-    waitStatus: Schema.optional(Schema.Literals(["held", "stalled"])),
+    waitStatus: Schema.optional(ClaudeQuotaWaitStatus),
     reason: Schema.String,
     until: Schema.NullOr(IsoDateTime),
     hold: Schema.optional(OrchestratorMcpRouterHold),
@@ -649,7 +650,7 @@ export const OrchestratorMcpThreadListInput = Schema.Struct({
   snoozed: Schema.optional(Schema.Boolean),
   stalled: Schema.optional(Schema.Literal(true)),
   held: Schema.optional(Schema.Literal(true)),
-  usageWait: Schema.optional(Schema.Literals(["held", "stalled", "all"])),
+  usageWait: Schema.optional(Schema.Literals([...ClaudeQuotaWaitStatus.literals, "all"])),
   includeSubagents: Schema.optional(Schema.Boolean),
   path: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(4096))),
   includeArchived: Schema.optional(Schema.Boolean),
@@ -970,7 +971,13 @@ export type OrchestratorMcpThreadSendInput = typeof OrchestratorMcpThreadSendInp
 export const OrchestratorMcpThreadSendResult = Schema.Struct({
   startOutcome: Schema.optional(OrchestratorMcpRunStartOutcome),
   /** Hold on the receiving thread's active turn when the message is queued or steered. */
-  activeHold: Schema.optional(Schema.Struct({ ...OrchestratorMcpRouterHold.fields, runId: RunId })),
+  activeHold: Schema.optional(
+    Schema.Struct({
+      ...OrchestratorMcpRouterHold.fields,
+      waitStatus: Schema.optional(ClaudeQuotaWaitStatus),
+      runId: RunId,
+    }),
+  ),
   next: Schema.optional(Schema.String),
   alias: Schema.optional(ThreadAlias),
   queueHeld: Schema.optional(Schema.Boolean),
@@ -1014,7 +1021,7 @@ export const OrchestratorMcpThreadWaitResult = Schema.Struct({
     Schema.Array(
       Schema.Struct({
         id: TurnItemId,
-        status: Schema.Literals(["held", "stalled"]),
+        status: ClaudeQuotaWaitStatus,
         active: Schema.Boolean,
         reason: Schema.String,
       }),

@@ -983,8 +983,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const routerWait = claudeThreadWaitStatus(thread);
   const held = routerWait === "held" || threadPacedWait(thread);
   const runStatus =
-    held && (status === "working" || status === "waiting")
-      ? { ...stallingStatus, label: gt({ context: "thread status" })`Held` }
+    (held || routerWait === "waiting") && (status === "working" || status === "waiting")
+      ? {
+          ...stallingStatus,
+          label: held ? gt({ context: "thread status" })`Held` : gt`Waiting`,
+        }
       : status === "preparing" || status === "working"
         ? status === "working" && threadShowsKeepWarmStall(thread, false)
           ? stallingStatus

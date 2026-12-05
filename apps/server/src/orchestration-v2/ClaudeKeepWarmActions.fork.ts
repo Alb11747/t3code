@@ -9,6 +9,7 @@ import {
   threadAccountChoiceStalls,
   type ClaudeKeepWarmActionInput,
   isStalledClaudeHold,
+  claudeHoldWaitStatus,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -69,6 +70,16 @@ export const make = Effect.gen(function* () {
     }
     const stalled = yield* keepWarm.find(threadId);
     const hold = stalled?.turn.hold;
+    if (
+      hold !== undefined &&
+      (input.action === "release" || input.action === "pause") &&
+      claudeHoldWaitStatus(hold) === "waiting"
+    ) {
+      return yield* failWith({
+        message:
+          "The cache is still warm and the router cannot refresh it. Wait or switch to an account with quota.",
+      });
+    }
     // Older clients use release as an alias for allowing fallback on a waiting pin.
     if (
       input.action === "release" &&

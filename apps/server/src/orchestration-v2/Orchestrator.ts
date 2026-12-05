@@ -200,6 +200,7 @@ import {
 } from "./NotificationMailbox.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import {
+  REPORT_TO_CHANGED_ITEM_PREFIX,
   isReportToHoldNotice,
   recordReportToDeliveryFailure,
   reportToDeliveryFailureEvent,
@@ -3032,6 +3033,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .getThreadRecords(threadId, ["subagents"], { subagentIds: source.taskIds })
         .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))))
         .subagents[0];
+    const recoveryPrefix = "message:delegated-task-quota-recovery:";
+    if (messageId.startsWith(recoveryPrefix)) {
+      if (
+        task?.origin !== "app_owned" ||
+        task.childThreadId === null ||
+        task.childThreadId !== source.childThreadId ||
+        task.completionDelivery?.state === "disposed"
+      )
+        return true;
+      const childThreadId = task.childThreadId;
+      const item = yield* projectionStore
+        .getTurnItem({
+          threadId: childThreadId,
+          itemId: TurnItemId.make(messageId.slice(recoveryPrefix.length)),
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: childThreadId, cause }),
+          ),
+        );
+      return (
+        item?.type !== "system_notice" ||
+        item.status !== "cancelled" ||
+        item.keepWarm?.interruptedByRestart !== true ||
+        item.keepWarm.released === true
+      );
+    }
     // An unknown task gives no evidence the question is obsolete.
     if (task === undefined) return false;
     if (messageId.startsWith("message:delegated-task-held:remote:")) {
@@ -6951,7 +6979,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         threadId: thread.id,
         occurredAt: now,
         payload: {
-          id: TurnItemId.make(`report-to-changed:${command.commandId}`),
+          id: TurnItemId.make(`${REPORT_TO_CHANGED_ITEM_PREFIX}${command.commandId}`),
           threadId: thread.id,
           runId: null,
           nodeId: null,
@@ -21049,7 +21077,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.creationSource !== "server" ||
           !(
             command.messageId.startsWith("message:delegated-task-question:") ||
-            command.messageId.startsWith("message:delegated-task-held:")
+            command.messageId.startsWith("message:delegated-task-held:") ||
+            command.messageId.startsWith("message:delegated-task-quota-recovery:")
           ) ||
           command.notification?.source.kind !== "delegated_task"
         ) {
@@ -21067,14 +21096,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : candidate.childThreadId === source.childThreadId) &&
             source.taskIds.includes(candidate.id),
         );
+        const recoveredWait = command.messageId.startsWith(
+          "message:delegated-task-quota-recovery:",
+        );
         // Serialize with Stop, task_cancel and archive: the reactor's earlier
         // read must never revive a task whose delivery was dropped.
         if (
           task === undefined ||
-          isTerminalDelegatedTaskStatus(task.status) ||
+          (!recoveredWait && isTerminalDelegatedTaskStatus(task.status)) ||
           task.completionDelivery?.state === "disposed" ||
           parent.thread.archivedAt !== null ||
-          parent.thread.deletedAt !== null
+          parent.thread.deletedAt !== null ||
+          (recoveredWait &&
+            (yield* isStaleQuestionWake(parent, command.messageId, command.notification)))
         ) {
           return {
             sequence: yield* eventSink
@@ -21091,6 +21125,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             .pipe(mapDispatchError(command));
           if (
             Option.isNone(receipt) ||
+            recoveredWait ||
             command.messageId.startsWith("message:delegated-task-held:usage:")
           )
             break;

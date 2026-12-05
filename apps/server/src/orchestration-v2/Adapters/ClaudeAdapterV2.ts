@@ -11257,7 +11257,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             shown.paced === hold.paced &&
             shown.window === hold.window &&
             shown.account === hold.account &&
-            shown.quotaWaitSince === hold.quotaWaitSince
+            shown.quotaWaitSince === hold.quotaWaitSince &&
+            shown.quotaWaitSessionOnly === hold.quotaWaitSessionOnly
           ) {
             return;
           }

@@ -1,5 +1,5 @@
 import {
-  isStalledClaudeHold,
+  claudeHoldWaitStatus,
   CommandId,
   type RunId,
   idleCompactionOf,
@@ -1149,17 +1149,22 @@ function threadStall(
     ...(accountSpent === undefined ? {} : { accountSpent }),
     ...(releaseBlocked === undefined ? {} : { releaseBlocked }),
   };
-  if (!isStalledClaudeHold(hold)) {
+  const waitStatus = claudeHoldWaitStatus(hold);
+  if (waitStatus !== "stalled") {
     return {
       accountHold: {
         ...cacheEvidence,
-        ...(hold.kind === "pin" || hold.accountSpent || hold.releaseBlocked
+        waitStatus,
+        ...(waitStatus === "waiting" ||
+        hold.kind === "pin" ||
+        hold.accountSpent ||
+        hold.releaseBlocked
           ? {}
           : { legacyRelease: true as const }),
         ...(hold.reason === undefined ? {} : { reason: hold.reason }),
         ...(hold.protectedReserve ? { protectedReserve: true as const } : {}),
         ...(hold.waitingForAccount ? { waitingForAccount: true as const } : {}),
-        ...(hold.usageHoldOverride && !accountSpent && !releaseBlocked
+        ...(waitStatus === "held" && hold.usageHoldOverride && !accountSpent && !releaseBlocked
           ? { usageHoldOverride: true as const }
           : {}),
         ...(hold.paced ? { aheadOfPace: true as const } : {}),
@@ -5021,8 +5026,7 @@ const make = Effect.gen(function* () {
             return (
               hold != null &&
               !hold.released &&
-              (usageWait === "all" ||
-                usageWait === (isStalledClaudeHold(hold) ? "stalled" : "held"))
+              (usageWait === "all" || usageWait === claudeHoldWaitStatus(hold))
             );
           })
           .filter(
@@ -5345,7 +5349,11 @@ const make = Effect.gen(function* () {
         ...(activeHold?.hold === undefined || activeShell?.activeRunId == null
           ? {}
           : {
-              activeHold: { ...activeHold.hold, runId: activeShell.activeRunId },
+              activeHold: {
+                ...activeHold.hold,
+                waitStatus: activeHold.waitStatus,
+                runId: activeShell.activeRunId,
+              },
               ...(activeHold.next === undefined
                 ? {}
                 : { next: holdActionInEnvironment(activeHold.next, destination) }),
@@ -5468,7 +5476,7 @@ const make = Effect.gen(function* () {
           if (!followsLinkedParent) continue;
           delegatedUsageWaits.push({
             id: item.id,
-            status: isStalledClaudeHold(item.keepWarm) ? ("stalled" as const) : ("held" as const),
+            status: claudeHoldWaitStatus(item.keepWarm),
             active: item.status === "running",
             reason: item.status === "running" ? describeKeepWarmHold(item.keepWarm) : item.message,
           });

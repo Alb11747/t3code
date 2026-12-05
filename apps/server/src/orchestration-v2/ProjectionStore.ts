@@ -832,10 +832,9 @@ export interface ProjectionStoreV2Shape {
    * Fork: unarchived threads that report to `ownerThreadId`, or with none given, every unarchived
    * thread that reports to any thread. Reads through `fork_threads_report_to_idx`.
    */
-  readonly getOpenQuotaWaits: () => Effect.Effect<
-    ReadonlyArray<OrchestrationV2TurnItem>,
-    ProjectionStoreSetupError
-  >;
+  readonly getOpenQuotaWaits: (
+    threadId?: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<OrchestrationV2TurnItem>, ProjectionStoreSetupError>;
   readonly getReportingThreads: (
     ownerThreadId?: ThreadId,
     ownerEnvironmentId?: EnvironmentId,
@@ -10296,12 +10295,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const getOpenQuotaWaits: ProjectionStoreV2Shape["getOpenQuotaWaits"] = Effect.fn(
       "ProjectionStore.getOpenQuotaWaits",
     )(
-      function* () {
+      function* (threadId) {
         const rows = yield* sql<PayloadRow>`
         SELECT item.payload_json FROM orchestration_v2_projection_threads AS thread
         CROSS JOIN orchestration_v2_projection_turn_items AS item
           INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
         WHERE thread.deleted_at IS NULL AND thread.archived_at IS NULL
+          ${threadId === undefined ? sql`` : sql`AND thread.thread_id = ${threadId}`}
           AND item.thread_id = thread.thread_id AND item.type = 'system_notice'
           AND json_type(item.payload_json, '$.keepWarm') = 'object'
           AND item.status IN ('running', 'cancelled')
