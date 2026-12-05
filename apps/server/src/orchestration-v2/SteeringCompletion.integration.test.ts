@@ -4,6 +4,7 @@ import { AcpRequestError } from "effect-acp/errors";
 import {
   type ChatAttachment,
   type ModelSelection,
+  type OrchestrationV2Command,
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
 
@@ -2959,6 +2960,162 @@ const finishBatchFixtureTurn = Effect.fnUntraced(function* (
   yield* orchestrator.resumeQueuedRuns;
   yield* worker.drain();
 });
+
+it.effect("steers updates into the run that resumes after compaction", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const harness = yield* nextTurnSelectionHarness("steer-after-compaction");
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const threadId = yield* harness.startFirstTurn;
+        const compactId = MessageId.make("message:compact");
+        const resumeId = MessageId.make("message:resume");
+        const send = (
+          messageId: MessageId,
+          text: string,
+          options: Pick<
+            Extract<OrchestrationV2Command, { type: "message.dispatch" }>,
+            "afterCompactionMessageId" | "deliveryIntent" | "inboxOnly"
+          > = {},
+        ) =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`send:${messageId}`),
+            threadId,
+            messageId,
+            text,
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy: options.inboxOnly ? "agent" : "user",
+            creationSource: options.inboxOnly ? "mcp" : "web",
+            ...options,
+          });
+        yield* send(compactId, "/compact");
+        yield* send(resumeId, "Resume", { afterCompactionMessageId: compactId });
+        const unreadId = MessageId.make("message:unread-before-compact");
+        yield* send(unreadId, "Unread steer", { deliveryIntent: "steer" });
+        yield* worker.drain();
+        assert.deepEqual(harness.steered, ["Unread steer"]);
+        const first = yield* orchestrator.getThreadProjection(threadId);
+        const unread = first.turnItems.find(
+          (item) => item.type === "user_message" && item.messageId === unreadId,
+        )!;
+        // Simulate a provider that leaves the steer pending until it confirms reading it.
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("event:steer-unread"),
+              type: "turn-item.updated",
+              threadId,
+              runId: unread.runId,
+              occurredAt: yield* DateTime.now,
+              payload: { ...unread, status: "pending", completedAt: null },
+            },
+          ],
+        });
+        yield* finishBatchFixtureTurn(harness, threadId, 0);
+        const compact = harness.started[1]!;
+        assert.equal(compact.message.messageId, compactId);
+        const autoId = MessageId.make("message:auto-during-compact");
+        const steerId = MessageId.make("message:steer-during-compact");
+        const fyiId = MessageId.make("message:fyi-during-compact");
+        const editedId = MessageId.make("message:edit-during-compact");
+        yield* send(editedId, "Edit this", { deliveryIntent: "auto" });
+        yield* send(autoId, "Auto update", { deliveryIntent: "auto" });
+        yield* send(steerId, "Explicit steer", { deliveryIntent: "steer" });
+        yield* send(fyiId, "FYI update", { inboxOnly: true });
+        const before = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(
+          before.runs.find((run) => run.userMessageId === autoId)?.deliveryIntent,
+          "auto",
+        );
+        assert.equal(
+          before.runs.find((run) => run.userMessageId === steerId)?.deliveryIntent,
+          "steer",
+        );
+        assert.equal(
+          before.runs.find((run) => run.userMessageId === fyiId)?.deliveryIntent,
+          undefined,
+        );
+        assert.equal(
+          before.runs.find((run) => run.userMessageId === unreadId)?.steerAfterCompactionMessageId,
+          compactId,
+        );
+        assert.deepEqual(harness.steered, ["Unread steer"]);
+        const edited = before.runs.find((run) => run.userMessageId === editedId)!;
+        yield* orchestrator.dispatch({
+          type: "queued-run.edit",
+          commandId: CommandId.make("edit:during-compaction"),
+          threadId,
+          runId: edited.id,
+          text: "Edited update",
+        });
+
+        const now = yield* DateTime.now;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("event:compaction-completed"),
+              type: "turn-item.updated",
+              threadId,
+              runId: compact.runId,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make("item:compaction-completed"),
+                type: "compaction",
+                threadId,
+                runId: compact.runId,
+                nodeId: compact.rootNodeId,
+                providerThreadId: compact.providerThread.id,
+                providerTurnId: ProviderTurnId.make(`provider-turn:${compact.attemptId}`),
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 1,
+                driver: compact.providerThread.driver,
+                status: "completed",
+                title: "Compaction completed",
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+              },
+            },
+          ],
+        });
+        const promoted = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) =>
+              event.type === "run.updated" &&
+              (event.payload.userMessageId === autoId ||
+                event.payload.userMessageId === steerId ||
+                event.payload.userMessageId === unreadId) &&
+              event.payload.status === "cancelled",
+          ),
+          Stream.take(3),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+        yield* finishBatchFixtureTurn(harness, threadId, 1);
+        yield* Fiber.join(promoted);
+        yield* worker.drain();
+        assert.deepEqual(
+          harness.started.map((turn) => turn.message.messageId),
+          [MessageId.make("message:first"), compactId, resumeId],
+        );
+        assert.deepEqual(harness.steered, [
+          "Unread steer",
+          "Unread steer",
+          "Auto update",
+          "Explicit steer",
+        ]);
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(after.runs.find((run) => run.id === edited.id)?.status, "queued");
+        assert.equal(after.runs.find((run) => run.id === edited.id)?.deliveryIntent, undefined);
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  ),
+);
 
 it.effect.each(["user", "scheduled"] as const)(
   "keeps an intervening %s prompt ahead of the later agent input",

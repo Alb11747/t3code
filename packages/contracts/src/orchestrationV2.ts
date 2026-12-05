@@ -1040,8 +1040,10 @@ export const OrchestrationV2Run = Schema.Struct({
   delegatedCompletion: Schema.optional(OrchestrationV2DelegatedCompletionCohort),
   workspacePreparation: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
   workspaceBasePinned: Schema.optional(Schema.Literal(true)),
-  /** A message queued only because the active turn had not started yet; delivered so once it does. */
+  /** Preserves steering intent when a message queues until a turn can receive it. */
   deliveryIntent: Schema.optional(Schema.Literals(["auto", "steer"])),
+  /** The compaction delaying this steer. It may join the next turn without interrupting it. */
+  steerAfterCompactionMessageId: Schema.optional(MessageId),
   /** Starts a new provider conversation; earlier runs stay visible but never reach the provider. */
   freshContext: Schema.optional(Schema.Boolean),
   /** The JSON Schema of the result this run was asked to return as data. */

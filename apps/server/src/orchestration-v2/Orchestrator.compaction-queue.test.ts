@@ -589,7 +589,7 @@ const endCompaction = Effect.fn("endCompaction")(function* (
   });
 });
 
-it.effect.each(["child report during compaction", "scheduled prompt as it ends"] as const)(
+it.effect.each(["child report", "scheduled prompt", "auto send"] as const)(
   "runs a compaction's message before a %s",
   (arrival) =>
     Effect.gen(function* () {
@@ -598,7 +598,7 @@ it.effect.each(["child report during compaction", "scheduled prompt as it ends"]
       const threadId = ThreadId.make("thread:compaction-order");
       const { messageId, compactRun } = yield* compactionPair(threadId);
       const otherMessageId = MessageId.make("message:other");
-      if (arrival === "child report during compaction") {
+      if (arrival === "child report") {
         const now = yield* DateTime.now;
         const taskIds = [NodeId.make("task:child")];
         yield* sink.write({
@@ -640,19 +640,21 @@ it.effect.each(["child report during compaction", "scheduled prompt as it ends"]
         threadId,
         ended,
         true,
-        arrival === "scheduled prompt as it ends"
-          ? CommandId.make("command:runtime-reconcile:compaction-ended")
-          : undefined,
+        arrival === "child report"
+          ? undefined
+          : CommandId.make("command:runtime-reconcile:compaction-ended"),
       );
-      if (arrival === "scheduled prompt as it ends") {
+      if (arrival !== "child report") {
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           commandId: CommandId.make("send:scheduled"),
           threadId,
           messageId: otherMessageId,
-          text: "Scheduled check",
+          text: "Check the results",
           attachments: [],
-          scheduledTaskId: ScheduledTaskId.make("task:scheduled"),
+          ...(arrival === "scheduled prompt"
+            ? { scheduledTaskId: ScheduledTaskId.make("task:scheduled") }
+            : { deliveryIntent: "auto" as const }),
           dispatchMode: { type: "queue_after_active" },
           createdBy: "user",
           creationSource: "web",
@@ -663,6 +665,9 @@ it.effect.each(["child report during compaction", "scheduled prompt as it ends"]
       const statusOf = (id: MessageId) => runs.find((run) => run.userMessageId === id)?.status;
       expect(statusOf(messageId)).toBe("starting");
       expect(statusOf(otherMessageId)).toBe("queued");
+      expect(runs.find((run) => run.userMessageId === otherMessageId)?.deliveryIntent).toBe(
+        arrival === "auto send" ? "auto" : undefined,
+      );
     }).pipe(Effect.provide(layerTest)),
 );
 

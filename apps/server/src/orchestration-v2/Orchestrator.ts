@@ -9889,6 +9889,43 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.deliveryIntent !== "steer" &&
       command.dispatchMode.type !== "steer_active" &&
       projection.runs.some((run) => run.status === "queued" && run.freshContext === true);
+    // The normal startup watcher can deliver these once the post-compaction turn is running.
+    const requestedSteeringIntent =
+      command.deliveryIntent ??
+      (command.dispatchMode.type === "steer_active" || steerFollowUpSource !== undefined
+        ? "steer"
+        : undefined);
+    const upcomingCompaction =
+      steerFollowUpSource === undefined
+        ? undefined
+        : projection.messages.find((message) => message.id === compactionFollowUp?.userMessageId);
+    const blockingCompactionId =
+      activeRunMessage !== undefined && isCompactionCommandMessage(activeRunMessage)
+        ? activeRunMessage.id
+        : startsAfterCompaction
+          ? compactionFollowUp?.afterCompactionMessageId
+          : upcomingCompaction !== undefined && isCompactionCommandMessage(upcomingCompaction)
+            ? upcomingCompaction.id
+            : undefined;
+    const compactionDeliveryIntent =
+      (requestedSteeringIntent === "auto" || requestedSteeringIntent === "steer") &&
+      mayParkSteer &&
+      shouldQueue &&
+      command.inboxOnly !== true &&
+      command.explicitQueue !== true &&
+      command.queueIntent !== "queue" &&
+      command.scheduledTaskId === undefined &&
+      command.afterCompactionMessageId === undefined &&
+      delegatedCompletion === undefined &&
+      notification === undefined &&
+      !waitsForFreshContext &&
+      !freshContext &&
+      outputSchema === undefined &&
+      goalCommand === null &&
+      !isSlashCommand(command) &&
+      blockingCompactionId !== undefined
+        ? requestedSteeringIntent
+        : undefined;
     const startupDeliveryIntent =
       steerWhenReadyRunId !== undefined
         ? command.deliveryIntent === "auto"
@@ -9942,6 +9979,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (thread) => thread.id === activeRun?.providerThreadId,
       );
       const deliverAtToolBoundary =
+        compactionDeliveryIntent === undefined &&
         command.inboxOnly !== true &&
         !freshContext &&
         outputSchema === undefined &&
@@ -10146,6 +10184,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.deliveryIntent === "auto" &&
           command.steerFollowUpOfRunId === undefined &&
           steerWhenReadyRunId === undefined &&
+          compactionDeliveryIntent === undefined &&
           !deliverAtToolBoundary)
           ? { queueIntent: command.queueIntent }
           : {}),
@@ -10187,7 +10226,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? {}
           : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
         ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
-        ...(startupDeliveryIntent === undefined ? {} : { deliveryIntent: startupDeliveryIntent }),
+        ...((compactionDeliveryIntent ?? startupDeliveryIntent) === undefined
+          ? {}
+          : { deliveryIntent: compactionDeliveryIntent ?? startupDeliveryIntent }),
+        ...(compactionDeliveryIntent === undefined
+          ? {}
+          : { steerAfterCompactionMessageId: blockingCompactionId }),
         ...(freshContext ? { freshContext: true } : {}),
         ...output,
       };
@@ -15764,8 +15808,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.modelSelection === undefined
         ? queuedRun
         : { ...queuedRun, modelSelection, providerInstanceId: modelSelection.instanceId };
-    const { steerWhenReadyRunId, deliveryIntent, startupSteerAtToolBoundary, ...plainRun } =
-      updatedRun;
+    const {
+      steerWhenReadyRunId,
+      deliveryIntent,
+      startupSteerAtToolBoundary,
+      steerAfterCompactionMessageId,
+      ...plainRun
+    } = updatedRun;
     const { atToolBoundary, ...plainMessage } = queuedMessage;
     const parked =
       steerWhenReadyRunId !== undefined ||
@@ -15773,10 +15822,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       startupSteerAtToolBoundary !== undefined;
     const clearsSteer =
       (parked || atToolBoundary === true) &&
-      (isSlashCommand({
-        text: command.text,
-        attachments: command.attachments ?? queuedMessage.attachments,
-      }) ||
+      (steerAfterCompactionMessageId !== undefined ||
+        isSlashCommand({
+          text: command.text,
+          attachments: command.attachments ?? queuedMessage.attachments,
+        }) ||
         (yield* limitForbidsParkedSteer));
     if (clearsSteer && parked) updatedRun = plainRun;
     if (updatedRun !== queuedRun) {
@@ -21257,7 +21307,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               .find(({ queued, mode }) => {
                 if (mode.type !== "steer_active") return false;
                 const target = projection.runs.find((run) => run.id === mode.targetRunId);
-                if (target === undefined) return false;
+                if (
+                  target === undefined ||
+                  (queued.steerAfterCompactionMessageId !== undefined &&
+                    providerTurnCapabilities(projection, target)?.supportsActiveSteering !== true)
+                ) {
+                  return false;
+                }
                 const message = projection.messages.find((row) => row.id === queued.userMessageId);
                 // An unnamed pick can change models on the same provider while it waits.
                 return followsCurrentConversation(message)

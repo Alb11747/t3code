@@ -25,6 +25,9 @@ export function queuedSteeringRunIds(
   runs: ReadonlyArray<OrchestrationV2Run>,
   boundaryMessageIds: ReadonlySet<string> = new Set(),
 ) {
+  const queuedMessageIds = new Set(
+    runs.filter((run) => run.status === "queued").map((run) => run.userMessageId),
+  );
   const firstFreshPosition = Math.min(
     ...runs
       .filter((run) => run.status === "queued" && run.freshContext === true)
@@ -36,6 +39,8 @@ export function queuedSteeringRunIds(
         (run) =>
           run.status === "queued" &&
           !isPassiveInboxRun(run) &&
+          (run.steerAfterCompactionMessageId === undefined ||
+            !queuedMessageIds.has(run.steerAfterCompactionMessageId)) &&
           (run.deliveryIntent === "steer" ||
             ((run.deliveryIntent === "auto" || boundaryMessageIds.has(run.userMessageId)) &&
               (run.queuePosition ?? run.ordinal) < firstFreshPosition)),
