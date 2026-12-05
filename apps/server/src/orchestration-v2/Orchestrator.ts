@@ -9292,19 +9292,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? null
         : parsedGoalCommand;
     // A goal command keeps the run it was sent at; the goal handling below queues it.
-    const deliveryIntent =
-      command.deliveryIntent ??
-      (command.nowDelivery === true &&
-      command.dispatchMode.type === "start_immediately" &&
-      command.freshContext !== true &&
-      command.outputSchema === undefined &&
-      command.afterCompactionMessageId === undefined
-        ? "auto"
-        : undefined);
     let dispatchMode =
       goalCommand === null
-        ? resolveMessageDispatch(projection, { ...command, deliveryIntent })
-        : resolveMessageDispatchIntent(projection, command.dispatchMode, deliveryIntent);
+        ? resolveMessageDispatch(projection, command)
+        : resolveMessageDispatchIntent(projection, command.dispatchMode, command.deliveryIntent);
     let atToolBoundary = false;
     if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
       const targetRunId = dispatchMode.targetRunId;
@@ -9371,8 +9362,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       dispatchMode = { type: "queue_after_active" };
     }
-    // A new agent Now send may pass ordinary queued work. A waiting Now send
-    // or an earlier message from this sender with a compaction prerequisite keeps its place.
+    // An earlier Now send keeps its place, including one still waiting for compaction.
     if (
       command.nowDelivery === true &&
       (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
@@ -9384,29 +9374,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           run.queueHeld !== true &&
           run.deliveryUncertain !== true,
       );
-      const compactionFollowers = pending.filter(
-        (run) =>
-          run.afterCompactionMessageId !== undefined ||
-          run.steerAfterCompactionMessageId !== undefined,
-      );
-      const blockedByCompaction =
-        compactionFollowers.length > 0 &&
-        [
-          ...(yield* projectionStore
-            .getMessagesById(
-              command.threadId,
-              compactionFollowers.map(({ userMessageId }) => userMessageId),
-            )
-            .pipe(mapDispatchError(command))).values(),
-        ].some((message) =>
-          command.linkedSender !== undefined
-            ? message.linkedSender?.threadId === command.linkedSender.threadId &&
-              message.linkedSender?.environmentId === command.linkedSender.environmentId
-            : command.senderThreadId !== undefined &&
-              message.senderThreadId === command.senderThreadId,
-        );
       const nowIds = queuedNowRunIds(projection);
-      if (blockedByCompaction || pending.some((run) => nowIds.has(run.id))) {
+      if (pending.some((run) => nowIds.has(run.id))) {
         dispatchMode = { type: "queue_after_active" };
       }
     }
@@ -10083,14 +10052,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             activeRun !== undefined &&
             !freshContext &&
             outputSchema === undefined &&
-            (deliveryIntent === "auto" || deliveryIntent === "steer") &&
+            (command.deliveryIntent === "auto" || command.deliveryIntent === "steer") &&
             goalCommand === null &&
             delegatedCompletion === undefined &&
             command.notification === undefined &&
             !isNativeMaintenanceCommand(command) &&
             (activeRunMessage === undefined || !isNativeMaintenanceCommand(activeRunMessage)) &&
             runLacksRunningProviderTurn(projection, activeRun)
-          ? deliveryIntent
+          ? command.deliveryIntent
           : undefined;
     if (
       startupDeliveryIntent !== undefined &&
@@ -21485,6 +21454,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   projection,
                   { type: "queue_after_active" },
                   queued.deliveryIntent,
+                  queued.nowDelivery === true,
                 ),
               }))
               .find(({ queued, mode }) => {

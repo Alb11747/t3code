@@ -137,4 +137,34 @@ describe("queued run delivery order", () => {
       "queued",
     ]);
   });
+
+  it("keeps an account move's system compaction ahead of a waiting Now message", () => {
+    const messages = [
+      { id: "now", text: "An update", createdAt: at("10:00:00") },
+      {
+        id: "compact",
+        text: "/compact",
+        createdBy: "user",
+        creationSource: "server",
+        createdAt: at("10:01:00"),
+      },
+      {
+        id: "continue",
+        text: "Continue after the account move",
+        creationSource: "server",
+        createdAt: at("10:01:01"),
+      },
+    ];
+    const runs = messages.map((message, index) => ({
+      id: "run:" + message.id,
+      userMessageId: message.id,
+      ordinal: index + 1,
+      status: "queued",
+      requestedAt: message.createdAt,
+      ...(message.id === "now" ? { nowDelivery: true } : {}),
+      ...(message.id === "continue" ? { afterCompactionMessageId: "compact" } : {}),
+    }));
+    const order = queuedRunsInDeliveryOrder({ runs, messages } as never);
+    expect(order.map(({ userMessageId }) => userMessageId)).toEqual(["compact", "continue", "now"]);
+  });
 });

@@ -4760,28 +4760,40 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     "keeps restart-cancelled work through a stale run.updated",
     () => restartCancelledWorkSurvivesStaleRunUpdate,
   );
-  it.effect("keeps a run's explicit queue marker through a run.updated that omits it", () =>
-    Effect.gen(function* () {
-      const store = yield* ProjectionStore.ProjectionStoreV2;
-      const threadId = yield* addRolledBackRecoveryCandidate("explicit-queue-stale-update");
-      const run = (yield* store.getThreadProjection(threadId)).runs[0]!;
-      const now = yield* DateTime.now;
-      const update = (id: string, payload: typeof run) =>
-        store.apply({
-          id: EventId.make(`event:explicit-queue-stale-update:${id}`),
-          type: "run.updated",
-          threadId,
-          runId: run.id,
-          providerInstanceId,
-          occurredAt: now,
-          payload,
-        });
-      yield* update("marked", { ...run, explicitQueue: true });
-      yield* update("completed", { ...run, status: "completed", completedAt: now });
-      const updated = (yield* store.getThreadProjection(threadId)).runs[0];
-      assert.equal(updated?.status, "completed");
-      assert.equal(updated?.explicitQueue, true);
-    }),
+  it.effect.each(["explicitQueue", "nowDelivery"] as const)(
+    "keeps a run's %s marker through a run.updated that omits it",
+    (marker) =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const threadId = yield* addRolledBackRecoveryCandidate(
+          `delivery-marker-stale-update:${marker}`,
+        );
+        const projection = yield* store.getThreadProjection(threadId);
+        const run = projection.runs[0]!;
+        const now = yield* DateTime.now;
+        const update = (id: string, payload: typeof run) =>
+          ({
+            id: EventId.make(`event:delivery-marker-stale-update:${marker}:${id}`),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            providerInstanceId,
+            occurredAt: now,
+            payload,
+          }) as const;
+        const marked = update("marked", { ...run, [marker]: true });
+        const completed = update("completed", { ...run, status: "completed", completedAt: now });
+        const reduced = ProjectionStore.applyToProjection(
+          ProjectionStore.applyToProjection(projection, marked),
+          completed,
+        );
+        assert.equal(reduced.runs[0]?.[marker], true);
+        yield* store.apply(marked);
+        yield* store.apply(completed);
+        const updated = (yield* store.getThreadProjection(threadId)).runs[0];
+        assert.equal(updated?.status, "completed");
+        assert.equal(updated?.[marker], true);
+      }),
   );
   it.effect("records restart-cancelled work without regressing a run that completed since", () =>
     Effect.gen(function* () {

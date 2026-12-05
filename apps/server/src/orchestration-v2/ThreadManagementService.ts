@@ -966,8 +966,8 @@ const make = Effect.gen(function* () {
     "ThreadManagementService.sendToThread",
   )(function* (input) {
     const agentMessage = input.createdBy === "agent" && input.creationSource === "mcp";
-    const requestedMode = agentMessage && input.mode === "steer" ? "auto" : input.mode;
-    const nowDelivery = agentMessage && requestedMode === "auto" && input.inboxOnly !== true;
+    const nowDelivery =
+      agentMessage && (input.mode === "auto" || input.mode === "steer") && input.inboxOnly !== true;
     const target = yield* getProjectThreadRecords(input, ["runs", "providerTurns"]);
     if (target.thread.archivedAt !== null) {
       return yield* new ThreadManagementThreadArchivedError({
@@ -982,7 +982,7 @@ const make = Effect.gen(function* () {
         input.maxPendingMessages !== undefined ||
         input.freshContext === true ||
         input.outputSchema !== undefined ||
-        requestedMode === "steer" ||
+        input.mode === "steer" ||
         input.mode === "restart")
     ) {
       return yield* new ThreadManagementContextPolicyError({
@@ -1074,7 +1074,7 @@ const make = Effect.gen(function* () {
     }
     const autoTarget =
       input.inboxOnly !== true &&
-      (requestedMode === "auto" || (requestedMode === "steer" && input.createdBy === "agent"))
+      (input.mode === "auto" || (input.mode === "steer" && input.createdBy === "agent"))
         ? (steerableRun ?? latestActiveRun(target))
         : undefined;
     const held = autoTarget === undefined ? null : yield* keepWarm.find(input.threadId);
@@ -1094,15 +1094,19 @@ const make = Effect.gen(function* () {
       input.inboxOnly === true ||
       queuesForRouterHold ||
       input.outputSchema !== undefined ||
-      (input.freshContext && (requestedMode === "steer" || input.mode === "restart"))
+      (input.freshContext && (input.mode === "steer" || input.mode === "restart"))
         ? "queue"
-        : requestedMode;
+        : input.mode;
     const explicitSteer = mode === "steer" || mode === "restart";
     const steeringTarget =
       mode === "steer" ? (steerableRun ?? latestActiveRun(target)) : steerableRun;
     const restartAfterHold = mode === "restart" && restartsAfterStop;
     const missingSteeringTarget =
-      explicitSteer && steeringTarget === undefined && !restartAfterHold && !compactBeforeSend;
+      explicitSteer &&
+      steeringTarget === undefined &&
+      !nowDelivery &&
+      !restartAfterHold &&
+      !compactBeforeSend;
     // A command receipt outlives its target turn. Dispatch validates and replays it.
     if (missingSteeringTarget && !(yield* hasReceipt(input.commandId))) {
       return yield* new ThreadManagementNoSteerableRunError({
