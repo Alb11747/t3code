@@ -30,7 +30,35 @@ describe("thread usage checks", () => {
   it.effect.each([
     { name: "allows a full weekly bar without credit drain", balance: 20, limited: false },
     { name: "holds after credits drain", balance: 19, limited: true },
+    {
+      name: "allows small weekly reset timestamp drift",
+      balance: 19,
+      reset: "2026-11-30T05:00:30.000Z",
+      limited: true,
+    },
+    {
+      name: "holds when credits drain as the weekly bar reaches 100%",
+      initialPercent: 99,
+      balance: 19,
+      limited: true,
+    },
+    { name: "releases after credits rebound", balance: 19, rebound: 21, limited: true },
+    { name: "releases after credits stop draining", balance: 19, rebound: 19, limited: true },
     { name: "holds on the explicit rate-limit flag", balance: 20, flag: true, limited: true },
+    {
+      name: "ignores an expired rate-limit flag",
+      balance: 20,
+      flag: true,
+      expire: true,
+      limited: true,
+    },
+    {
+      name: "ignores a rate-limit flag without a full window",
+      balance: 20,
+      flag: true,
+      percent: 99,
+      limited: false,
+    },
     { name: "does not compare across plans", balance: 19, plan: "pro", limited: false },
     { name: "does not compare across accounts", balance: 19, switched: true, limited: false },
     {
@@ -40,61 +68,95 @@ describe("thread usage checks", () => {
       limited: false,
     },
     { name: "does not compare old credit samples", balance: 19, gap: 180_000, limited: false },
-  ])("$name", ({ balance, flag, gap = 1_000, limited, plan = "plus", reset = RESET, switched }) =>
-    Effect.gen(function* () {
-      yield* TestClock.setTime(NOW);
-      const instanceId = ProviderInstanceId.make("codex");
-      const modelSelection = { instanceId, model: "gpt-5" };
-      const initial = {
-        checkedAt: CHECKED,
-        windows: [window("secondary", 100)],
-        planType: "plus",
-        usageCredits: { hasCredits: true, unlimited: false, balance: 20 },
-      };
-      let provider = {
-        driver: "codex",
-        instanceId,
-        auth: { status: "authenticated", type: "oauth", email: "fixture@example.com" },
-        usageLimits: initial,
-      } as unknown as ServerProvider;
-      const layer = ThreadUsage.layer.pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            Layer.mock(ProviderRegistry.ProviderRegistry)({
-              getProviders: Effect.sync(() => [provider]),
-              streamChanges: Stream.never,
-            }),
-            Layer.mock(UsageLimitSources.UsageLimitSources)({
-              current: Effect.succeed([]),
-              streamChanges: Stream.never,
-            }),
+  ])(
+    "$name",
+    ({
+      balance,
+      expire,
+      flag,
+      gap = 1_000,
+      initialPercent = 100,
+      limited,
+      percent = 100,
+      plan = "plus",
+      rebound,
+      reset = RESET,
+      switched,
+    }) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW);
+        const instanceId = ProviderInstanceId.make("codex");
+        const modelSelection = { instanceId, model: "gpt-5" };
+        const initial = {
+          checkedAt: CHECKED,
+          windows: [window("secondary", initialPercent)],
+          planType: "plus",
+          usageCredits: { hasCredits: true, unlimited: false, balance: 20 },
+        };
+        let provider = {
+          driver: "codex",
+          instanceId,
+          auth: { status: "authenticated", type: "oauth", email: "fixture@example.com" },
+          usageLimits: initial,
+        } as unknown as ServerProvider;
+        const layer = ThreadUsage.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.mock(ProviderRegistry.ProviderRegistry)({
+                getProviders: Effect.sync(() => [provider]),
+                streamChanges: Stream.never,
+              }),
+              Layer.mock(UsageLimitSources.UsageLimitSources)({
+                current: Effect.succeed([]),
+                streamChanges: Stream.never,
+              }),
+            ),
           ),
-        ),
-      );
-      yield* Effect.gen(function* () {
-        const usage = yield* ThreadUsage.ThreadUsageCheck;
-        expect(yield* usage.check({ modelSelection, planUsageOnly: true })).toEqual({
-          status: "available",
-        });
-        yield* TestClock.adjust(gap);
-        const next = {
-          ...initial,
-          checkedAt: DateTime.formatIso(yield* DateTime.now),
-          windows: [window("secondary", flag ? 99 : 100, reset)],
-          planType: plan,
-          usageCredits: { ...initial.usageCredits, balance },
-          ...(flag ? { rateLimitReached: true as const } : {}),
-        };
-        provider = {
-          ...provider,
-          auth: switched ? { ...provider.auth, email: "other@example.com" } : provider.auth,
-          usageLimits: next,
-        };
-        expect(yield* usage.check({ modelSelection, planUsageOnly: true })).toEqual(
-          limited ? { status: "limited", resetAt: RESET } : { status: "available" },
         );
-      }).pipe(Effect.provide(layer));
-    }),
+        yield* Effect.gen(function* () {
+          const usage = yield* ThreadUsage.ThreadUsageCheck;
+          expect(yield* usage.check({ modelSelection, planUsageOnly: true })).toEqual({
+            status: "available",
+          });
+          yield* TestClock.adjust(gap);
+          const next = {
+            ...initial,
+            checkedAt: DateTime.formatIso(yield* DateTime.now),
+            windows: [window("secondary", percent, reset)],
+            planType: plan,
+            usageCredits: { ...initial.usageCredits, balance },
+            ...(flag ? { rateLimitReached: true as const } : {}),
+          };
+          provider = {
+            ...provider,
+            auth: switched ? { ...provider.auth, email: "other@example.com" } : provider.auth,
+            usageLimits: next,
+          };
+          expect(yield* usage.check({ modelSelection, planUsageOnly: true })).toEqual(
+            limited ? { status: "limited", resetAt: reset } : { status: "available" },
+          );
+          if (rebound !== undefined) {
+            yield* TestClock.adjust(1_000);
+            provider = {
+              ...provider,
+              usageLimits: {
+                ...next,
+                checkedAt: DateTime.formatIso(yield* DateTime.now),
+                usageCredits: { ...next.usageCredits, balance: rebound },
+              },
+            };
+            expect(yield* usage.check({ modelSelection, planUsageOnly: true })).toEqual({
+              status: "available",
+            });
+          }
+          if (expire) {
+            yield* TestClock.setTime(Date.parse(RESET));
+            expect(yield* usage.check({ modelSelection, planUsageOnly: true })).toEqual({
+              status: "available",
+            });
+          }
+        }).pipe(Effect.provide(layer));
+      }),
   );
 
   it.effect.each([
