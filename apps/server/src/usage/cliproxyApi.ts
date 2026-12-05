@@ -71,7 +71,7 @@ const CodexWindow = Schema.Struct({
 });
 const CodexUsage = Schema.Struct({
   plan_type: Schema.optional(Schema.String),
-  rate_limit_reached_type: Schema.optional(Schema.NullOr(Schema.String)),
+  rate_limit_reached_type: Schema.optional(Schema.NullOr(Schema.Struct({ type: Schema.String }))),
   rate_limit: Schema.NullOr(
     Schema.Struct({
       primary_window: Schema.optional(Schema.NullOr(CodexWindow)),
@@ -634,7 +634,7 @@ const CODEX_HUB: HubProvider = {
           checkedAt,
           snapshot: {
             planType: planType ?? null,
-            rateLimitReachedType: usage.rate_limit_reached_type ?? null,
+            rateLimitReachedType: usage.rate_limit_reached_type?.type ?? null,
             primary: toWindow(usage.rate_limit?.primary_window),
             secondary: toWindow(usage.rate_limit?.secondary_window),
             credits: usage.credits

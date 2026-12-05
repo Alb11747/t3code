@@ -206,6 +206,42 @@ describe("CLIProxyAPI hub failures", () => {
 });
 
 describe("CLIProxyAPI built-in management API", () => {
+  it.effect.each([
+    { type: "rate_limit_reached", expected: true },
+    { type: "workspace_owner_credits_depleted", expected: undefined },
+  ])("preserves Codex quota readings with a $type wire object", ({ type, expected }) =>
+    Effect.gen(function* () {
+      const test = fixture({
+        accounts: [accounts[0]!],
+        upstream: (request) => ({
+          status: 200,
+          body: request.url?.endsWith("/rate-limit-reset-credits")
+            ? { credits: [] }
+            : {
+                plan_type: "plus",
+                rate_limit_reached_type: { type },
+                rate_limit: {
+                  secondary_window: {
+                    used_percent: 100,
+                    reset_at: 4_070_908_800,
+                    limit_window_seconds: 604_800,
+                  },
+                },
+                credits: { has_credits: true, unlimited: false, balance: "20" },
+              },
+        }),
+      });
+      const api = yield* test.api;
+      const { accounts: result } = yield* api.readAccounts(config);
+      expect(result[0]?.usageLimits).toMatchObject({
+        planType: "plus",
+        windows: [{ kind: "weekly", usedPercent: 100 }],
+        usageCredits: { balance: 20 },
+      });
+      expect(result[0]?.usageLimits.rateLimitReached).toBe(expected);
+    }),
+  );
+
   it.effect(
     "reads both accounts and their earliest unexpired credits without plugin endpoints",
     () =>
