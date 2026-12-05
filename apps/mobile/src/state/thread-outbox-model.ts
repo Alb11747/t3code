@@ -131,6 +131,16 @@ function resolveProviderInteractionMode(
     : interactionMode;
 }
 
+export function composerOutboxDelivery(
+  action: ComposerDispatchMode,
+  deferSteerForCompaction: boolean,
+): Pick<QueuedThreadMessage, "dispatchMode"> {
+  if (action === "queue") return { dispatchMode: "queue" };
+  // An omitted mode starts a turn. A steer deferred by compaction must keep Auto across delivery.
+  if (action === "auto" && !deferSteerForCompaction) return {};
+  return { dispatchMode: "auto" };
+}
+
 export function resolveQueuedThreadSettings(
   message: QueuedThreadMessage,
   thread: ThreadSettingsSnapshot,

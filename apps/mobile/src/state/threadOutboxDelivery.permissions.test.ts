@@ -12,7 +12,13 @@ import * as Effect from "effect/Effect";
 import * as Cause from "effect/Cause";
 import { AsyncResult, type Atom } from "effect/reactivity";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { threadOutboxRetryDelayMs, type QueuedThreadMessage } from "./thread-outbox-model";
+import {
+  composerOutboxDelivery,
+  decodeQueuedThreadMessage,
+  encodeQueuedThreadMessage,
+  threadOutboxRetryDelayMs,
+  type QueuedThreadMessage,
+} from "./thread-outbox-model";
 
 const state = vi.hoisted(() => ({
   draftText: "Keep this draft separate",
@@ -634,6 +640,27 @@ describe("queued task whose launch reply is lost", () => {
 });
 
 describe("compaction before a queued send", () => {
+  it.each([
+    { action: "auto", deferSteerForCompaction: true, expected: "auto" },
+    { action: "auto", deferSteerForCompaction: false, expected: "start" },
+    { action: "queue", deferSteerForCompaction: true, expected: "queue" },
+  ] as const)(
+    "delivers $expected for a composer $action (compaction deferral: $deferSteerForCompaction)",
+    async ({ action, deferSteerForCompaction, expected }) => {
+      setOperateGrant("secondary", true);
+      const queued = message(composerOutboxDelivery(action, deferSteerForCompaction));
+      await state.manager.enqueue(decodeQueuedThreadMessage(encodeQueuedThreadMessage(queued)));
+      await runDrain();
+
+      expect(state.start).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          input: expect.objectContaining({ creationSource: "mobile", dispatchMode: expected }),
+        }),
+      );
+      expect(remaining()).toEqual([]);
+    },
+  );
+
   it("sends the message with its compaction in one command and resends it on a retry", async () => {
     setOperateGrant("secondary", true);
     const queued = message({ compactBeforeSend: true, dispatchMode: "queue" });

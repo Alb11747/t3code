@@ -147,6 +147,7 @@ import {
 } from "./use-thread-detail";
 import { useThreadSelection } from "./use-thread-selection";
 import { enqueueThreadOutboxMessage } from "./thread-outbox";
+import { composerOutboxDelivery } from "./thread-outbox-model";
 import { dispatchingQueuedMessageIdsAtom, useThreadOutboxMessages } from "./use-thread-outbox";
 import { threadEnvironment } from "./threads";
 import { useAtomCommand } from "./use-atom-command";
@@ -898,8 +899,7 @@ export function useThreadComposerState(input: {
       canSteer: !compactionBlocksSteer && !runStopping,
       deferSteerForCompaction,
     });
-    const followUpDispatchMode =
-      followUpAction === "auto" ? null : followUpAction === "queue" ? "queue" : "auto";
+    const followUpDelivery = composerOutboxDelivery(followUpAction, deferSteerForCompaction);
 
     // A redirect belongs to the approval it answers; the armed session waits for the next message.
     const freshContext = beforeDispatch === undefined && isFreshSessionPending(threadKey);
@@ -915,7 +915,7 @@ export function useThreadComposerState(input: {
         pendingHandoff === null &&
         !COMPACT_COMMAND_PATTERN.test(text)) ||
         (compactTokens !== null &&
-          followUpDispatchMode === null &&
+          followUpDelivery.dispatchMode === undefined &&
           appAtomRegistry.get(fullHistoryThreadKeysAtom)[threadKey] !== true &&
           resumeCompactionTokens(modelSelection, text, metadata.createdAt) !== null));
     // Fork: a send that steers the running turn joins requests the turn makes anyway.
@@ -949,9 +949,7 @@ export function useThreadComposerState(input: {
       interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
       ...(compactBeforeSend
         ? { compactBeforeSend, dispatchMode: "queue" as const }
-        : followUpDispatchMode === null
-          ? {}
-          : { dispatchMode: followUpDispatchMode }),
+        : followUpDelivery),
       ...(freshContext ? { freshContext: true } : {}),
       createdAt: metadata.createdAt,
     });
