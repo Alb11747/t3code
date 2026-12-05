@@ -1970,18 +1970,26 @@ describe("orchestration v2 provider switching", () => {
         const cwd = yield* checkpointWorkspace("compaction-cache-expiry");
         const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
         const expiresAt = DateTime.add(yield* DateTime.now, { minutes: 5 });
+        const routingChecks: Array<{ cwd: string; messageId: MessageId }> = [];
         const registry = ProviderAdapterRegistry.layerFromAdapters([
-          makeTestAdapter({
-            instanceId: CLAUDE_MODEL_SELECTION.instanceId,
-            driver: CLAUDE_DRIVER,
-            capabilities: ClaudeProviderCapabilitiesV2,
-            modelSelection: CLAUDE_MODEL_SELECTION,
-            responseByRunOrdinal: {},
-            capturedTurns,
-            tokenUsageByRunOrdinal: {
-              1: { usedTokens: 1_000, promptCacheExpiresAt: DateTime.formatIso(expiresAt) },
-            },
-          }),
+          {
+            ...makeTestAdapter({
+              instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+              driver: CLAUDE_DRIVER,
+              capabilities: ClaudeProviderCapabilitiesV2,
+              modelSelection: CLAUDE_MODEL_SELECTION,
+              responseByRunOrdinal: {},
+              capturedTurns,
+              tokenUsageByRunOrdinal: {
+                1: { usedTokens: 1_000, promptCacheExpiresAt: DateTime.formatIso(expiresAt) },
+              },
+            }),
+            idleCompactionRouting: (input) =>
+              Effect.sync(() => {
+                routingChecks.push(input);
+                return "direct" as const;
+              }),
+          },
         ]);
         yield* Effect.gen(function* () {
           const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -2038,6 +2046,7 @@ describe("orchestration v2 provider switching", () => {
           });
           assert.equal((yield* waitForIdle(threadId)).runs.at(-1)?.status, "completed");
 
+          assert.deepEqual(routingChecks, trigger === "idle" ? [{ cwd, messageId }] : []);
           const turns = yield* Ref.get(capturedTurns);
           assert.lengthOf(turns, 2);
           assert.equal(turns[1]?.text, "/compact");
