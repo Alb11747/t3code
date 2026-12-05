@@ -13251,8 +13251,10 @@
   "adce986904f56c06": "1 turno concluído",
   "ffcfc3d5389fdadb": "Abrir conversa",
   "bbede2549a0c133d": "Parar a 100%",
-  "a1398e60303140c1": "Parar quando os créditos começarem a ser gastos",
   "c66a06d133a94895": ["Redefinição preparada até ", ["date"], ", 1 resgate"],
   "a8c0188a2427b22f": ["Redefinição preparada até ", ["date"], ", ", ["count"], " resgates"],
-  "b644d4efe89fd660": ["Modo de parada: ", ["mode"]]
+  "b644d4efe89fd660": ["Modo de parada: ", ["mode"]],
+  "0630ce81f65a1dc2": "Parar quando os créditos começarem a ser gastos",
+  "9ed8825302b57337": "Contas que passam pelo roteador seguem o modo dele. Uma redefinição preparada usa o modo de consumo de créditos.",
+  "b29de1868d592224": "Modo de parada"
 }

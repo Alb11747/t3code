@@ -55,8 +55,12 @@ export function formatCodexExpectedReset(
 }
 
 export function formatCodexExhaustionMode(mode: CodexExhaustionMode, resolve: M = mFallback) {
-  return resolve(mode === "full" ? msg("Stop at 100%") : msg("Stop when credits drain"));
+  return resolve(mode === "full" ? msg("Stop at 100%") : msg("Stop when credits start draining"));
 }
+
+export const codexExhaustionModeHelp = msg(
+  "Hub-routed accounts follow the router’s mode. A primed reset uses drain mode.",
+);
 
 export function formatCodexPrimedReset(
   reset: CodexPrimedReset,

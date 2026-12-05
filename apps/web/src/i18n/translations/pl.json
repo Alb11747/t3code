@@ -24559,8 +24559,9 @@
     ]
   ],
   "bbede2549a0c133d": "Zatrzymaj przy 100%",
-  "a1398e60303140c1": "Zatrzymaj, gdy zacznie ubywać kredytów",
   "c66a06d133a94895": ["Reset przygotowany do ", ["date"], ", 1 wykorzystanie"],
   "a8c0188a2427b22f": ["Reset przygotowany do ", ["date"], ", ", ["count"], " wykorzystań"],
-  "b29de1868d592224": "Tryb zatrzymania"
+  "b29de1868d592224": "Tryb zatrzymania",
+  "0630ce81f65a1dc2": "Zatrzymaj, gdy zacznie ubywać kredytów",
+  "9ed8825302b57337": "Konta obsługiwane przez router działają w jego trybie. Przygotowany reset korzysta z trybu zużycia kredytów."
 }

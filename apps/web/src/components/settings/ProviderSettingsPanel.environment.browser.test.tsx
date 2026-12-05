@@ -250,6 +250,29 @@ async function setup() {
 }
 
 describe("EnvironmentProviderSettings routing", () => {
+  it("updates Codex exhaustion on the selected environment", async () => {
+    await setup();
+    await setProviders([provider()]);
+    await using _screen = await render(panel({ targetInstanceId: codexId }));
+    const select = page.getByRole("combobox", { name: "Exhaustion mode" });
+    await expect.element(select).toHaveTextContent("Stop at 100%");
+    await userEvent.click(select.element());
+    await userEvent.click(
+      page.getByRole("option", { name: "Stop when credits start draining" }).element(),
+    );
+    expect(state.updateSettings).toHaveBeenCalledExactlyOnceWith({ codexExhaustionMode: "drain" });
+    expect(state.updateEnvironmentIds).toContain(environmentId);
+  });
+
+  it("disables the Codex exhaustion selector without provider-management permission", async () => {
+    await setup();
+    state.canManageProviders = false;
+    await setProviders([provider()]);
+    await using _screen = await render(panel({ targetInstanceId: codexId }));
+    await expect.element(page.getByRole("combobox", { name: "Exhaustion mode" })).toBeDisabled();
+    expect(state.updateSettings).not.toHaveBeenCalled();
+  });
+
   it("does not substitute another account when the requested instance was removed", async () => {
     await setup();
     await setProviders([provider()]);
