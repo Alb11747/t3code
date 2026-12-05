@@ -2982,13 +2982,32 @@ describe("CodexAdapterV2 post-settle continuation", () => {
   );
 
   it.effect.each([
-    { disposition: "acknowledge", error: undefined },
-    { disposition: "withdraw", error: { code: -32602, message: "Invalid parameters" } },
-    { disposition: "abandon", error: { code: -32000, message: "Outcome unknown" } },
-    { disposition: "fenced", error: undefined },
+    { disposition: "acknowledge", error: undefined, nativeStart: true },
+    { disposition: "acknowledge", error: undefined, nativeStart: false },
+    {
+      disposition: "abandon",
+      error: { code: -32602, message: "Invalid parameters" },
+      nativeStart: false,
+    },
+    {
+      disposition: "abandon",
+      error: { code: -32600, message: "Invalid request" },
+      nativeStart: false,
+    },
+    {
+      disposition: "withdraw",
+      error: { code: -32601, message: "Method not found" },
+      nativeStart: false,
+    },
+    {
+      disposition: "abandon",
+      error: { code: -32000, message: "Outcome unknown" },
+      nativeStart: false,
+    },
+    { disposition: "fenced", error: undefined, nativeStart: false },
   ] as const)(
-    "delivers passive input at a Codex tool boundary and calls $disposition",
-    ({ disposition, error }) =>
+    "delivers passive input at a Codex boundary and calls $disposition (native start: $nativeStart)",
+    ({ disposition, error, nativeStart }) =>
       Effect.gen(function* () {
         const nativeThreadId = "boundary-thread";
         const nativeTurnId = "boundary-turn";
@@ -3012,35 +3031,67 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           (disposition: string): ProviderContinuationRequests.AcknowledgeAgentMessages =>
           ({ offers }) =>
             Deferred.succeed(settled, { disposition, offers }).pipe(Effect.asVoid);
+        const preamble = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Work." });
         const harness = yield* makeCodexReplayHarness(
           makeCodexReplayTranscript({
             scenario: `passive-boundary-${disposition}`,
             entries: [
-              ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Work." }),
-              {
-                type: "emit_inbound",
-                frame: {
-                  method: "item/completed",
-                  params: {
-                    threadId: nativeThreadId,
-                    turnId: nativeTurnId,
-                    completedAtMs: 1782622445010,
-                    item: {
-                      type: "commandExecution",
-                      id: "boundary-command",
-                      command: "pwd",
-                      cwd: "/workspace",
-                      processId: "42",
-                      source: "unifiedExecStartup",
-                      status: "completed",
-                      commandActions: [{ type: "unknown", command: "pwd" }],
-                      aggregatedOutput: "/workspace",
-                      exitCode: 0,
-                      durationMs: 10,
+              ...(nativeStart
+                ? [
+                    ...preamble.slice(0, -2),
+                    {
+                      type: "emit_inbound" as const,
+                      label: "turn/start/queued",
+                      frame: {
+                        id: 3,
+                        result: {
+                          turn: {
+                            ...makeCodexReplayTurn({ id: nativeTurnId, status: "inProgress" }),
+                            startedAt: null,
+                          },
+                        },
+                      },
                     },
-                  },
-                },
-              },
+                    {
+                      type: "emit_inbound" as const,
+                      label: "turn/started",
+                      afterMs: 1_000,
+                      frame: {
+                        method: "turn/started",
+                        params: {
+                          threadId: nativeThreadId,
+                          turn: makeCodexReplayTurn({ id: nativeTurnId, status: "inProgress" }),
+                        },
+                      },
+                    },
+                  ]
+                : [
+                    ...preamble,
+                    {
+                      type: "emit_inbound" as const,
+                      frame: {
+                        method: "item/completed",
+                        params: {
+                          threadId: nativeThreadId,
+                          turnId: nativeTurnId,
+                          completedAtMs: 1782622445010,
+                          item: {
+                            type: "commandExecution",
+                            id: "boundary-command",
+                            command: "pwd",
+                            cwd: "/workspace",
+                            processId: "42",
+                            source: "unifiedExecStartup",
+                            status: "completed",
+                            commandActions: [{ type: "unknown", command: "pwd" }],
+                            aggregatedOutput: "/workspace",
+                            exitCode: 0,
+                            durationMs: 10,
+                          },
+                        },
+                      },
+                    },
+                  ]),
               ...(disposition === "fenced"
                 ? [
                     {
@@ -3115,6 +3166,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             text: "Work.",
           }),
         );
+        if (nativeStart) yield* TestClock.adjust("1 second");
         if (disposition === "fenced") {
           yield* harness.firstTerminal;
           yield* Deferred.succeed(releaseClaim, undefined);
@@ -3185,7 +3237,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 type: "emit_inbound" as const,
                 frame:
                   id === 4
-                    ? { id, error: { code: -32602, message: "Input declined" } }
+                    ? { id, error: { code: -32601, message: "Method not found" } }
                     : { id, result: { turnId: nativeTurnId } },
               },
             ]),
@@ -3219,11 +3271,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       });
       const flush = harness.runtime.flushAgentMessagesAtBoundary!(turnId);
       yield* flush;
-      assert.deepEqual(settlements, [{ kind: "withdraw", offerIds: ["offer-0", "offer-1"] }]);
+      assert.deepEqual(settlements, [{ kind: "withdraw", offerIds: offers.map(({ id }) => id) }]);
       yield* flush;
       assert.deepEqual(settlements, [
-        { kind: "withdraw", offerIds: ["offer-0", "offer-1"] },
-        { kind: "acknowledge", offerIds: ["offer-0", "offer-1"] },
+        { kind: "withdraw", offerIds: offers.map(({ id }) => id) },
+        { kind: "acknowledge", offerIds: offers.map(({ id }) => id) },
       ]);
     }).pipe(
       Effect.scoped,

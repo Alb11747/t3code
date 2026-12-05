@@ -22942,9 +22942,6 @@
   "9ed8825302b57337": "Konten, die über einen Router laufen, verwenden dessen Modus. Ein vorbereiteter Reset verwendet den Modus für Guthabenverbrauch.",
   "35b1d37e418c7be6": "Wird nach der Komprimierung gesendet",
   "7d7c22e7e6272e5d": "Als FYI gesendet: Dieser Chat blieb inaktiv. Die Nachricht wurde mit dem nächsten Zug zugestellt.",
-  "59e8053c137128d0": [
-    ["count", "plural", { "one": [["count"], " FYI"], "other": [["count"], " FYI-Nachrichten"] }]
-  ],
   "2cdddb48ebdfe8c0": [
     [
       "turns",
@@ -22978,5 +22975,8 @@
     ]
   ],
   "eb145efae3721880": [["title"], " · zugestellt ", ["delivered"]],
-  "53e1dc11aedad3d5": "Zug beendet"
+  "53e1dc11aedad3d5": "Zug beendet",
+  "353129e5b576e9ca": [
+    ["count", "plural", { "one": [["count"], " FYI"], "other": [["count"], " FYIs"] }]
+  ]
 }

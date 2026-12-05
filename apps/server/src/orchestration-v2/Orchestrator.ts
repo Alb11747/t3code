@@ -9918,7 +9918,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (dispatchMode.type === "queue_after_active" || dispatchMode.type === "start_immediately") &&
       command.createdBy === "agent" &&
       command.creationSource === "mcp" &&
-      !nowIntent &&
       command.deliveryIntent !== "restart" &&
       // A follow-up held for its failed compaction holds only itself.
       projection.runs.some(
@@ -10053,8 +10052,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? { explicitQueue: true as const }
         : command.inboxOnly !== true &&
             (command.nowDelivery === true ||
-              command.deliveryIntent === "auto" ||
-              command.deliveryIntent === "steer" ||
+              (mayDeferSteer &&
+                (command.deliveryIntent === "auto" || command.deliveryIntent === "steer")) ||
               command.steerFollowUpOfRunId !== undefined ||
               (notification !== undefined && !isBufferedProviderNotification(incomingMessage)))
           ? { nowDelivery: true as const }
@@ -10465,9 +10464,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...((compactionDeliveryIntent ?? startupDeliveryIntent) === undefined
           ? {}
           : { deliveryIntent: compactionDeliveryIntent ?? startupDeliveryIntent }),
-        ...(compactionDeliveryIntent === undefined
-          ? {}
-          : { nowDelivery: true as const, steerAfterCompactionMessageId: blockingCompactionId }),
+        ...(blockingCompactionId !== undefined &&
+        (nowIntent || compactionDeliveryIntent !== undefined)
+          ? { nowDelivery: true as const, steerAfterCompactionMessageId: blockingCompactionId }
+          : {}),
         ...(freshContext ? { freshContext: true } : {}),
         ...output,
       };
@@ -15245,7 +15245,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runId: run.id,
         providerInstanceId: run.providerInstanceId,
         occurredAt: now,
-        payload: { ...run, queueHeld: true, deliveryUncertain: true },
+        payload: {
+          ...run,
+          queueHeld: true,
+          deliveryUncertain: true,
+          ...(boundary.error === undefined ? {} : { deliveryError: boundary.error }),
+        },
       });
       const issue = yield* reportToMessageDeliveryFailure(
         projectionStore,
@@ -20581,7 +20586,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             payload: {
               ...run,
               queueHeld: false,
-              ...(run.deliveryUncertain === true ? { deliveryUncertain: undefined } : {}),
+              ...(run.deliveryUncertain === true
+                ? { deliveryUncertain: undefined, deliveryError: undefined }
+                : {}),
               ...(run.id === selectedRunId ? { inboxOnly: undefined } : {}),
               ...(command.type === "queued-run.start" &&
               command.requestedBy !== "agent" &&
@@ -21343,13 +21350,54 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // place ahead of later messages to the same thread.
     const message =
       command.type === "thread.metadata.update" ? metadataUpdateContinuation(command) : command;
-    if (message?.type === "message.dispatch")
-      return yield* messageIntake.withLock(
+    if (message?.type === "message.dispatch") {
+      const result = yield* messageIntake.withLock(
         message.threadId,
         mayStartSubagentFollowup(message)
           ? withSubagentParentLock(message.threadId, dispatch)
           : dispatch,
       );
+      if (
+        !result.replayed &&
+        result.storedEvents.some(
+          ({ event }) =>
+            event.type === "message.updated" &&
+            event.payload.id === message.messageId &&
+            event.payload.atToolBoundary === true,
+        )
+      ) {
+        // The boundary claim takes the thread lock, so wake it only after dispatch releases it.
+        yield* Effect.gen(function* () {
+          const { runs } = yield* loadProjectionForCommand(message, ["runs"], {
+            runStatuses: ["running", "waiting"],
+          });
+          const run = runs[0];
+          if (run === undefined || run.activeAttemptId === null || run.providerThreadId === null)
+            return;
+          const { providerThreads, providerTurns } = yield* loadProjectionForCommand(
+            message,
+            ["providerThreads", "providerTurns"],
+            { providerTurnAttemptIds: [run.activeAttemptId] },
+          );
+          const thread = providerThreads.find(({ id }) => id === run.providerThreadId);
+          if (thread?.driver !== "codex" || thread.providerSessionId === null) return;
+          const turn = latestProviderTurnForAttempt(providerTurns, run.activeAttemptId);
+          if (turn?.status !== "running") return;
+          const session = yield* providerSessions.get(thread.providerSessionId);
+          yield* (
+            Option.getOrUndefined(session)?.flushAgentMessagesAtBoundary?.(turn.id) ?? Effect.void
+          );
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Failed to wake Codex Now delivery", {
+              threadId: message.threadId,
+              cause,
+            }),
+          ),
+        );
+      }
+      return result;
+    }
     // Answering a message-mode question can also start a follow-up.
     return yield* command.type === "runtime-request.respond"
       ? withSubagentParentLock(command.threadId, dispatch)
@@ -21668,7 +21716,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               if (targetThread.providerSessionId === null) return;
               const session = yield* providerSessions.get(targetThread.providerSessionId);
               // Claims need the thread lock, so native delivery runs after this lock is released.
-              return Option.getOrUndefined(session)?.flushAgentMessagesAtBoundary?.(providerTurnId);
+              const flush = Option.getOrUndefined(session)?.flushAgentMessagesAtBoundary;
+              if (flush !== undefined) return flush(providerTurnId);
             }
             const promoted = yield* dispatchWithReceiptEffect({
               type: "queued-message.promote-to-steer",

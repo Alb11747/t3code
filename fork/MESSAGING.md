@@ -8,7 +8,7 @@ Numeric size and timing budgets live in [ReportInboxBatch.fork.ts](../apps/serve
 
 Every message enters one of three tiers, plus `restart` outside ordering:
 
-- **Now (`auto`, `steer`, and non-FYI notices, including `reportOn: "turn"` and `"settle"`):** Mid-turn, T3 steers a Now message into the running turn at the next steer boundary; if the turn no longer accepts steers or the thread is idle, it starts the next turn ahead of any queued work. Multiple waiting Now messages (human or agent) share that next turn in send order so urgent follow-ups do not wait behind a backlog. A Now message that cannot share a turn (slash command, skill mention, attachments, fresh context, or output schema) runs in its own Now turn in send order and is never demoted to Queue.
+- **Now (`auto`, `steer`, and non-FYI notices, including `reportOn: "turn"` and `"settle"`):** Mid-turn, T3 steers a Now message into the running turn immediately on Codex or at the next steer boundary on Claude; if the turn no longer accepts steers or the thread is idle, it starts the next turn ahead of any queued work. Multiple waiting Now messages (human or agent) share that next turn in send order so urgent follow-ups do not wait behind a backlog. A Now message that cannot share a turn (slash command, skill mention, attachments, fresh context, or output schema) runs in its own Now turn in send order and is never demoted to Queue.
 - **Queue (`queue`):** Each queued message runs in its own turn, in send order, after Now work. Queued messages are never batched together or folded into another turn so callers requesting separate turns get isolated execution.
 - **Passive (`priority: "fyi"` and `reportTo` completion notices in the default `reportOn: "fyi"` mode):** Passive items never wake an idle thread. They ride into a running turn at the next steer boundary, or into the next turn of any kind, avoiding quota spend on low-priority status updates.
 - **`restart`:** Interrupts the current turn and starts its own turn immediately, carrying earlier passive items first like any delivery, giving callers an explicit escape hatch when in-flight work must be abandoned. Waiting Now and Queue items keep their order after it, and `restart` does not bypass internal prerequisite orderings.
@@ -27,7 +27,7 @@ Every message enters one of three tiers, plus `restart` outside ordering:
 
 - **Exactly once or visibly undelivered:** Each message is delivered exactly once or is visibly recorded as not delivered, including across restarts, preventing silent drops and duplicate side effects.
 - **Hold on uncertainty:** An uncertain delivery is held visibly for inspection rather than retried blindly, and does not block later messages—the simplest safe handling of a rare case.
-- **Accurate receipts:** The sender's receipt states the actual outcome—`steered`, `started`, `queued`, `inbox` (passive send parked until the recipient's next turn), or `held`—so callers do not have to guess delivery state.
+- **Accurate receipts:** The sender's receipt states the actual outcome—`steered`, `started`, `queued`, `inbox` (passive send parked until the recipient's next turn), or `held`—so callers do not have to guess delivery state. A mid-turn Now send on Claude or Codex reports `queued` with “Pending Now delivery” while awaiting provider acknowledgement.
 
 ## Combined per-thread passive entries
 
@@ -35,7 +35,7 @@ All passive items from one sending thread in a delivery—with or without `repor
 
 Each combined entry renders agent-readable text in this order, bounded by the budgets in [ReportInboxBatch.fork.ts](../apps/server/src/orchestration-v2/ReportInboxBatch.fork.ts):
 
-1. **Header line:** Turn count, FYI count, and time span, giving immediate scope.
+1. **Header line:** Turn count, FYI count, and time span for an entry with turn reports. An FYI-only entry names the sender and FYI count.
 2. **Earlier entries as previews:** Each older turn shows a prompt line (`←`) and an answer line (`→`) using Markdown-block-aware previews from both ends with a named-skipped-headings marker, preserving structure while bounding context size.
 3. **Newest entries in full:** Included verbatim up to the budget so the latest state needs no extra read.
 4. **Read pointer:** Instructions to read the full turns with `t3_thread_read` when earlier content was trimmed.

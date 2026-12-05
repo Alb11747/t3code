@@ -24535,9 +24535,6 @@
   "9ed8825302b57337": "Konta obsługiwane przez router działają w jego trybie. Przygotowany reset korzysta z trybu zużycia kredytów.",
   "35b1d37e418c7be6": "Wysyłanie po kompresji",
   "7d7c22e7e6272e5d": "Wysłano jako FYI: ta wiadomość nie wznowiła wątku. Dostarczono ją wraz z następną turą.",
-  "59e8053c137128d0": [
-    ["count", "plural", { "one": [["count"], " FYI"], "other": [["count"], " wiadomości FYI"] }]
-  ],
   "2cdddb48ebdfe8c0": [
     [
       "turns",
@@ -24575,5 +24572,8 @@
     ]
   ],
   "eb145efae3721880": [["title"], " · dostarczono ", ["delivered"]],
-  "53e1dc11aedad3d5": "Tura zakończona"
+  "53e1dc11aedad3d5": "Tura zakończona",
+  "353129e5b576e9ca": [
+    ["count", "plural", { "one": [["count"], " FYI"], "other": [["count"], " FYI"] }]
+  ]
 }

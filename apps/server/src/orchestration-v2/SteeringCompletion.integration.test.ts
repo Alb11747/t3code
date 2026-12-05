@@ -3089,19 +3089,20 @@ it.effect.each([false, true])("steers after compaction (Cursor: %s)", (cursor) =
         const compact = harness.started[1]!;
         assert.equal(compact.message.messageId, compactId);
         const attachedId = MessageId.make("message:attachment-during-compact");
+        const autoId = MessageId.make("message:auto-during-compact");
+        const steerId = MessageId.make("message:steer-during-compact");
+        const fyiId = MessageId.make("message:fyi-during-compact");
+        const editedId = MessageId.make("message:edit-during-compact");
+        yield* send(autoId, "Auto update", { deliveryIntent: "auto" });
+        yield* send(steerId, "Explicit steer", { deliveryIntent: "steer" });
+        // Whole-turn Now work can wait here, but earlier whole-turn input would block these steers.
         if (cursor) {
           yield* send(attachedId, "Attached update", {
             deliveryIntent: "steer",
             attachments: [imageAttachment],
           });
         }
-        const autoId = MessageId.make("message:auto-during-compact");
-        const steerId = MessageId.make("message:steer-during-compact");
-        const fyiId = MessageId.make("message:fyi-during-compact");
-        const editedId = MessageId.make("message:edit-during-compact");
         yield* send(editedId, "Edit this", { deliveryIntent: "auto" });
-        yield* send(autoId, "Auto update", { deliveryIntent: "auto" });
-        yield* send(steerId, "Explicit steer", { deliveryIntent: "steer" });
         yield* send(fyiId, "FYI update", { inboxOnly: true });
         const before = yield* orchestrator.getThreadProjection(threadId);
         assert.equal(
@@ -7821,75 +7822,79 @@ it.effect.each(["restart", "steer"] as const)(
     ),
 );
 
-it.effect("starts a restart that stops the running turn ahead of an older held queue", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const { started, layer, startFirstTurn, send, read } =
-        yield* goalHarness("restart-past-held-queue");
-      yield* Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-        const threadId = yield* startFirstTurn;
-        yield* send("queued", "queued", "queue");
-        yield* orchestrator.dispatch({
-          type: "thread.stop",
-          commandId: CommandId.make("stop"),
-          threadId,
-        });
-        yield* worker.drain();
-        const secondRunning = yield* orchestrator.streamDomainEvents.pipe(
-          Stream.filter(
-            (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
-          ),
-          Stream.take(1),
-          Stream.runDrain,
-          Effect.forkScoped,
-        );
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make("second"),
-          threadId,
-          messageId: MessageId.make("message:second"),
-          text: "second",
-          attachments: [],
-          dispatchMode: { type: "start_immediately" },
-          // After Stop, only an agent's restart starts ahead of the held queue.
-          deliveryIntent: "restart",
-          createdBy: "agent",
-          creationSource: "mcp",
-        });
-        yield* worker.drain();
-        yield* Fiber.join(secondRunning);
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          commandId: CommandId.make("restart"),
-          threadId,
-          messageId: MessageId.make("message:restart"),
-          text: "do this instead",
-          attachments: [],
-          dispatchMode: { type: "restart_active", targetRunId: started[1]!.runId },
-          createdBy: "agent",
-          creationSource: "mcp",
-        });
-        yield* worker.drain();
+it.effect.each(["auto", "restart"] as const)(
+  "starts an idle %s ahead of an older held queue",
+  (mode) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { started, layer, startFirstTurn, send, read } =
+          yield* goalHarness("restart-past-held-queue");
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const threadId = yield* startFirstTurn;
+          yield* send("queued", "queued", "queue");
+          yield* orchestrator.dispatch({
+            type: "thread.stop",
+            commandId: CommandId.make("stop"),
+            threadId,
+          });
+          yield* worker.drain();
+          const secondRunning = yield* orchestrator.streamDomainEvents.pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "provider-turn.updated" && event.payload.status === "running",
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped,
+          );
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("second"),
+            threadId,
+            messageId: MessageId.make("message:second"),
+            text: "second",
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            deliveryIntent: mode,
+            ...(mode === "auto" ? { nowDelivery: true } : {}),
+            createdBy: "agent",
+            creationSource: "mcp",
+          });
+          yield* worker.drain();
+          assert.lengthOf(started, 2, "the held queue must not strand the send on an idle thread");
+          yield* Fiber.join(secondRunning);
+          yield* orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("restart"),
+            threadId,
+            messageId: MessageId.make("message:restart"),
+            text: "do this instead",
+            attachments: [],
+            dispatchMode: { type: "restart_active", targetRunId: started[1]!.runId },
+            createdBy: "agent",
+            creationSource: "mcp",
+          });
+          yield* worker.drain();
 
-        const { queue, started: startedTexts } = yield* read(threadId);
-        assert.deepEqual(
-          { queue, started: startedTexts },
-          {
-            queue: ["queued"],
-            started: [
-              "first",
-              ...["second", "do this instead"].map(
-                (text) =>
-                  `[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\n${text}`,
-              ),
-            ],
-          },
-        );
-      }).pipe(Effect.provide(layer));
-    }),
-  ),
+          const { queue, started: startedTexts } = yield* read(threadId);
+          assert.deepEqual(
+            { queue, started: startedTexts },
+            {
+              queue: ["queued"],
+              started: [
+                "first",
+                ...["second", "do this instead"].map(
+                  (text) =>
+                    `[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\n${text}`,
+                ),
+              ],
+            },
+          );
+        }).pipe(Effect.provide(layer));
+      }),
+    ),
 );
 
 it.effect("reports a restart that stops the running turn as restarted", () =>
@@ -9278,14 +9283,22 @@ it.effect("an agent's Now update joins the running turn ahead of its own Queue m
   }),
 );
 
-it.effect.each(["codex", "claudeAgent"] as const)(
-  "an agent Auto send reaches the running %s turn with earlier passive input",
-  (provider) =>
+it.effect.each([
+  { provider: "codex", sender: "agent" },
+  { provider: "codex", sender: "user" },
+  { provider: "claudeAgent", sender: "agent" },
+] as const)(
+  "a $sender Now send reaches the running $provider turn with earlier passive input",
+  ({ provider, sender }) =>
     Effect.scoped(
       Effect.gen(function* () {
         const name = `mcp-auto-live-${provider}`;
+        let flush: Effect.Effect<void> = Effect.void;
         const harness = yield* nextTurnSelectionHarness(name, {
           providerDriver: ProviderDriverKind.make(provider),
+          ...(provider === "codex"
+            ? { flushAgentMessagesAtBoundary: () => Effect.suspend(() => flush) }
+            : {}),
           ...(provider === "claudeAgent" ? { settingsLayer: claudeSteerSettings("upstream") } : {}),
         });
         yield* Effect.gen(function* () {
@@ -9319,29 +9332,59 @@ it.effect.each(["codex", "claudeAgent"] as const)(
             mode: "auto",
             inboxOnly: true,
           });
-          const received = yield* threads.sendToThread({
-            projectId: ProjectId.make(`project:${name}`),
-            commandId: CommandId.make("send-live"),
-            threadId,
-            messageId: MessageId.make("send-live"),
-            text: "Update the current work.",
-            attachments: [],
-            senderThreadId,
-            createdBy: "agent",
-            creationSource: "mcp",
-            mode: "auto",
-          });
-          yield* worker.drain();
           const activeRunId = harness.started[0]!.runId;
-          const offers = yield* offerAtToolBoundary(threadId, activeRunId);
-          assert.deepEqual(
-            offers.map(({ messageId }) => messageId),
-            ["fyi-before-live", received.message.id],
-          );
-          yield* receiveAtToolBoundary(threadId, activeRunId, offers);
+          const liveMessageId = MessageId.make("send-live");
+          const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+          const running = (yield* engine.getThreadProjection(threadId)).providerTurns.find(
+            (turn) => turn.status === "running",
+          )!;
+          const delivered: string[] = [];
+          flush = Effect.gen(function* () {
+            const target = { threadId, runId: activeRunId };
+            const offers = yield* requests.claimAgentMessages!({
+              ...target,
+              providerTurnId: running.id,
+            });
+            delivered.push(...offers.map(({ messageId }) => messageId));
+            yield* requests.acknowledgeAgentMessages!({ ...target, offers });
+          });
+          if (sender === "agent") {
+            yield* threads.sendToThread({
+              projectId: ProjectId.make(`project:${name}`),
+              commandId: CommandId.make("send-live"),
+              threadId,
+              messageId: liveMessageId,
+              text: "Update the current work.",
+              attachments: [],
+              senderThreadId,
+              createdBy: "agent",
+              creationSource: "mcp",
+              mode: "auto",
+            });
+          } else {
+            yield* engine.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make("send-live"),
+              threadId,
+              messageId: liveMessageId,
+              text: "Update the current work.",
+              attachments: [],
+              createdBy: "user",
+              creationSource: "web",
+              nowDelivery: true,
+              deliveryIntent: "steer",
+              dispatchMode: { type: "start_immediately" },
+            });
+          }
+          if (provider === "claudeAgent") {
+            assert.deepEqual(delivered, []);
+            yield* flush;
+          }
+          yield* worker.drain();
+          assert.deepEqual(delivered, ["fyi-before-live", liveMessageId]);
           const projection = yield* engine.getThreadProjection(threadId);
           assert.equal(
-            projection.messages.find(({ id }) => id === received.message.id)?.runId,
+            projection.messages.find(({ id }) => id === liveMessageId)?.runId,
             activeRunId,
           );
           assert.lengthOf(harness.started, 1);

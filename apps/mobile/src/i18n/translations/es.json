@@ -13242,9 +13242,6 @@
   "b29de1868d592224": "Modo de detención",
   "35b1d37e418c7be6": "Se enviará tras la compactación",
   "7d7c22e7e6272e5d": "Enviado como FYI: no activó este hilo y se entregó con el turno siguiente.",
-  "59e8053c137128d0": [
-    ["count", "plural", { "one": [["count"], " FYI"], "other": [["count"], " mensajes FYI"] }]
-  ],
   "2cdddb48ebdfe8c0": [
     [
       "turns",
@@ -13281,5 +13278,8 @@
     ]
   ],
   "eb145efae3721880": [["title"], " · entregado ", ["delivered"]],
-  "53e1dc11aedad3d5": "Turno finalizado"
+  "53e1dc11aedad3d5": "Turno finalizado",
+  "353129e5b576e9ca": [
+    ["count", "plural", { "one": [["count"], " FYI"], "other": [["count"], " FYI"] }]
+  ]
 }

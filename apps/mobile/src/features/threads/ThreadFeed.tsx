@@ -363,7 +363,7 @@ import {
   THREAD_FEED_MAINTAIN_SCROLL_AT_END,
   THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD,
 } from "./threadFeedEndFollow";
-import { useMessageTimeFormatter } from "./useMessageTimeFormatter";
+import { useInboxClockOptions, useMessageTimeFormatter } from "./useMessageTimeFormatter";
 import { perfProbe, type PerfProbe } from "../development/perf-probe-hooks";
 
 const linkedThreadEnvironmentIds = (markdown: string, environmentId: EnvironmentId) =>
@@ -2073,6 +2073,7 @@ function renderFeedEntry(
     readonly setupDetailsOpen: boolean;
     readonly onOpenSetupDetails: () => void;
     readonly pendingFoldMessageId: string | null;
+    readonly inboxClock: ReturnType<typeof useInboxClockOptions>;
     readonly formatMessageTime: (input: string) => string;
     readonly copiedRowId: string | null;
     readonly expandedWorkRows: Record<string, boolean>;
@@ -2385,7 +2386,13 @@ function renderFeedEntry(
     const isUser = message.role === "user";
     const item = message.projectedItem?.item;
     const timing = item?.type === "user_message" ? item.messageDelivery : undefined;
-    const deliveryLabel = inboxTimeLabel(timing?.sentAt, timing?.deliveredAt, m, true);
+    const deliveryLabel = inboxTimeLabel(
+      timing?.sentAt,
+      timing?.deliveredAt,
+      m,
+      true,
+      props.inboxClock,
+    );
     const presentation = resolveUserMessagePresentation(message);
     const renderedText = presentation.text;
     const styles = isUser ? markdownStyles.user : markdownStyles.assistant;
@@ -3256,6 +3263,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const locale = useLocale();
   const m = useMessages();
   const formatMessageTime = useMessageTimeFormatter();
+  const inboxClock = useInboxClockOptions();
   const { listRef, onIsAtEndChange, onHeaderMaterialVisibilityChange } = props;
   const workflowOpening = useWorkflowOpening(props.detailRef);
   const guestShare = useThreadGuestShare(props.detailRef);
@@ -3907,6 +3915,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     disclosureLayout,
     reduceMotion,
     onCiteAssistantText: props.onCiteAssistantText,
+    inboxClock,
     formatMessageTime,
     worktreeSetup: props.worktreeSetup,
     preparingWorktree: props.preparingWorktree,
@@ -4419,6 +4428,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           {renderFeedEntry(info, {
             m,
             userMessageGrouping: info.item.userMessageGrouping,
+            inboxClock,
             formatMessageTime,
             environmentId: props.environmentId,
             dispatchingMessageId: props.dispatchingMessageId,

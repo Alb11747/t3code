@@ -22907,9 +22907,6 @@
   "9ed8825302b57337": "Contas que passam pelo roteador seguem o modo dele. Uma redefinição preparada usa o modo de consumo de créditos.",
   "35b1d37e418c7be6": "Envio após a compactação",
   "7d7c22e7e6272e5d": "Enviado como FYI: a mensagem não ativou esta conversa e foi entregue junto com o turno seguinte.",
-  "59e8053c137128d0": [
-    ["count", "plural", { "one": [["count"], " FYI"], "other": [["count"], " mensagens FYI"] }]
-  ],
   "2cdddb48ebdfe8c0": [
     [
       "turns",
@@ -22946,5 +22943,8 @@
     ]
   ],
   "eb145efae3721880": [["title"], " · entregue às ", ["delivered"]],
-  "53e1dc11aedad3d5": "Turno concluído"
+  "53e1dc11aedad3d5": "Turno concluído",
+  "353129e5b576e9ca": [
+    ["count", "plural", { "one": [["count"], " FYI"], "other": [["count"], " FYIs"] }]
+  ]
 }

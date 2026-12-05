@@ -22590,16 +22590,6 @@
   "9ed8825302b57337": "Hub-routed accounts follow the router’s mode. A primed reset uses drain mode.",
   "35b1d37e418c7be6": "Sending after compaction",
   "7d7c22e7e6272e5d": "Sent as FYI: did not wake this thread, delivered with the next turn",
-  "59e8053c137128d0": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " FYI"],
-        "other": [["count"], " FYI messages"]
-      }
-    ]
-  ],
   "2cdddb48ebdfe8c0": [
     [
       "turns",
@@ -22628,5 +22618,15 @@
     ]
   ],
   "eb145efae3721880": [["title"], " · delivered ", ["delivered"]],
-  "53e1dc11aedad3d5": "Turn finished"
+  "53e1dc11aedad3d5": "Turn finished",
+  "353129e5b576e9ca": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " FYI"],
+        "other": [["count"], " FYIs"]
+      }
+    ]
+  ]
 }

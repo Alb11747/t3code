@@ -1,3 +1,4 @@
+import { useInboxClockOptions } from "./useMessageTimeFormatter";
 import {
   inboxDeliveryCountLabel,
   inboxDeliveryCounts,
@@ -522,6 +523,7 @@ interface ThreadWorkLogProps {
 
 export function ThreadWorkLog(props: ThreadWorkLogProps) {
   const messages = useMessages();
+  const clock = useInboxClockOptions();
   const inboxNotices = props.activities
     .map(({ projectedItem }) => projectedItem.item)
     .filter(isThreadInboxNotice)
@@ -577,7 +579,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
         >
           <SymbolView name="robot" size={13} tintColor={props.iconSubtleColor} />
           <Text className="min-w-0 flex-1 font-t3-medium text-sm text-foreground">
-            {threadInboxFoldLabel(inboxNotices, messages)}
+            {threadInboxFoldLabel(inboxNotices, messages, clock)}
             {countLabel ? (
               <Text className="text-xs text-foreground-muted">
                 {"\n"}
@@ -1032,6 +1034,7 @@ function ThreadInboxNoticeCard(props: {
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const clock = useInboxClockOptions();
   const openLinkedThread = useOpenLinkedThread();
   const source = props.notice.source;
   const threadId =
@@ -1061,6 +1064,7 @@ function ThreadInboxNoticeCard(props: {
     props.notice.inboxDeliveredAt,
     messages,
     standaloneFyi,
+    clock,
   );
   const canExpand =
     props.notice.detailTruncated === true ||
@@ -1170,7 +1174,13 @@ function ThreadInboxNoticeCard(props: {
                     </Text>
                   );
                 }
-                const time = inboxTimeLabel(entry.sentAt, props.notice.inboxDeliveredAt, messages);
+                const time = inboxTimeLabel(
+                  entry.sentAt,
+                  props.notice.inboxDeliveredAt,
+                  messages,
+                  false,
+                  clock,
+                );
                 return (
                   <View
                     key={entry.messageId}

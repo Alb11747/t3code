@@ -2,7 +2,7 @@ import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { T, useGT, useLocale, useMessages, Var } from "gt-react";
 import { findRevealRef } from "./markdownFindContext";
 import {
   type EnvironmentId,
@@ -511,6 +511,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const m = useMessages();
+  const locale = useLocale();
   const { onImageExpand, onFileOpen } = ctx;
   const coarsePointer = useMediaQuery({ pointer: "coarse" });
   // A linked environment's agent sent it from a thread there.
@@ -906,7 +907,10 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   const floatActions = row.groupedWithNext === true && !coarsePointer;
   const projected = row.projectedItem?.item;
   const timing = projected?.type === "user_message" ? projected.messageDelivery : undefined;
-  const delivered = inboxTimeLabel(timing?.sentAt, timing?.deliveredAt, m, true);
+  const delivered = inboxTimeLabel(timing?.sentAt, timing?.deliveredAt, m, true, {
+    locale,
+    timestampFormat: ctx.timestampFormat,
+  });
   const messageActions = (
     <div
       className={cn(

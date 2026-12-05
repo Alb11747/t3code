@@ -262,7 +262,7 @@ export function deriveThreadQueueWorkflowState(
       delivery,
       deliveryLabel:
         run.deliveryUncertain === true
-          ? resolve(msg("Delivery unconfirmed"))
+          ? (run.deliveryError ?? resolve(msg("Delivery unconfirmed")))
           : delivery === "delivering"
             ? resolve(msg("Delivering"))
             : waitsForCompaction
