@@ -1847,6 +1847,21 @@ const hasRunningDelegatedTasks = (subagents: ReadonlyArray<OrchestrationV2Subage
       isOrchestrationV2WorkActive(task.status),
   );
 
+// Codex can complete a turn before acknowledging the input offered to it.
+function unsettledCodexBoundaryRun(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "providerThreads">,
+) {
+  return projection.runs.find((run) => {
+    if (run.status !== "queued" || run.boundaryOffer === undefined) return false;
+    const target = projection.runs.find(({ id }) => id === run.boundaryOffer?.targetRunId);
+    return projection.providerThreads.some(
+      (thread) =>
+        thread.id === (target?.providerThreadId ?? run.providerThreadId) &&
+        thread.driver === "codex",
+    );
+  });
+}
+
 const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(function* () {
   const checkpointService = yield* CheckpointServiceV2;
   const codexPacing = yield* CodexPacing;
@@ -3219,19 +3234,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       }
 
-      // Codex may report completion before replying to turn/steer. The offer still
-      // owns its input until the reply, so later queue work must wait for settlement.
-      if (
-        projection.runs.some(
-          (run) =>
-            run.status === "queued" &&
-            run.boundaryOffer !== undefined &&
-            projection.providerThreads.some(
-              (thread) => thread.id === run.providerThreadId && thread.driver === "codex",
-            ),
-        )
-      )
-        return;
+      if (unsettledCodexBoundaryRun(projection) !== undefined) return;
 
       if (yield* cancelStaleQuestionWakes(projection)) {
         projection = yield* readCommandProjection(threadId, { recentCommandRuns: recentRuns });
@@ -9893,6 +9896,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       freshContext,
     );
     const activeRun = projection.runs.find(isActiveRun);
+    const fencedRun = activeRun === undefined ? unsettledCodexBoundaryRun(projection) : undefined;
+    const restartAfterFence =
+      fencedRun !== undefined &&
+      (command.dispatchMode.type === "restart_active" || command.deliveryIntent === "restart");
     // Messages after failed or stopped worktree setup must wait for a worktree,
     // rather than start in the project checkout.
     const latestRun = latestExecutedRun(projection.runs);
@@ -10037,6 +10044,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       dispatchMode.type !== "defer_start" &&
       !waitsForCompaction &&
       !startsAfterCompaction &&
+      fencedRun === undefined &&
       !isNativeMaintenanceCommand(command)
         ? inboxOverflowLead(
             projection,
@@ -10047,6 +10055,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : undefined;
     const queueBehindRun =
       activeRun ??
+      fencedRun ??
       worktreeMissingRun ??
       steerFollowUpSource ??
       stoppedQueueRun ??
@@ -10426,7 +10435,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : { afterCompactionMessageId: command.afterCompactionMessageId }),
         ...(command.keepFullHistory === true ? { keepFullHistory: true } : {}),
         ...sendTier,
-        ...(queuedRunStop?.restartDelivery === true ? { restartDelivery: true as const } : {}),
+        ...(restartAfterFence || queuedRunStop?.restartDelivery === true
+          ? { restartDelivery: true as const }
+          : {}),
         ...(command.queueIntent === "queue" ||
         (command.queueIntent === "auto" &&
           command.deliveryIntent === "auto" &&
@@ -10445,6 +10456,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           heldRunsToRelease.length === 0 &&
           queueIsHeld &&
           !wakeSkipsHold &&
+          !restartAfterFence &&
           queuedRunStop?.skipsHeldQueue !== true)
           ? { queueHeld: true }
           : {}),
@@ -20801,6 +20813,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
     if (Option.isSome(existingReceipt)) {
       return yield* replayCommandReceipt(command, existingReceipt.value);
+    }
+
+    if (command.type === "queued-run.start") {
+      const projection = yield* loadProjectionForCommand(command, ["runs", "providerThreads"], {
+        runStatuses: ["queued"],
+        includeLatestExecutedRun: true,
+      });
+      if (unsettledCodexBoundaryRun(projection) !== undefined) {
+        return yield* new OrchestratorCommandRejectedError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Wait for Codex to settle its pending steer, then try Send now again.",
+        });
+      }
     }
 
     if (

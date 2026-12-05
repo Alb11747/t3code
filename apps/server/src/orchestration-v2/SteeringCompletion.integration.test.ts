@@ -5811,7 +5811,7 @@ it.effect("Claude claims a shared passive entry ahead of its Now prompt at a too
   ),
 );
 
-it.effect.each(["bulk", "individual", "receipt", "hold"] as const)(
+it.effect.each(["bulk", "individual", "receipt", "hold", "restart", "timeout"] as const)(
   "keeps Queue behind claimed Codex FYI and Now input through $0 settlement after completion",
   (settlement) =>
     Effect.scoped(
@@ -5839,7 +5839,7 @@ it.effect.each(["bulk", "individual", "receipt", "hold"] as const)(
               creationSource: "mcp",
               ...(inboxOnly === undefined ? {} : { inboxOnly }),
             });
-          yield* send("Older Queue", "queue");
+          const older = yield* send("Older Queue", "queue");
           yield* send("Earlier FYI", "auto", true);
           yield* send("Now input", "auto");
           const offers = yield* offerAtToolBoundary(threadId, runId);
@@ -5850,8 +5850,45 @@ it.effect.each(["bulk", "individual", "receipt", "hold"] as const)(
           yield* finishBatchFixtureTurn(harness, threadId, 0);
           assert.lengthOf(harness.started, 1, "Queue must wait for the open offers");
 
-          if (settlement === "bulk") {
+          yield* send("New Queue", "queue");
+          const blockedSelection = yield* engine
+            .dispatch({
+              type: "queued-run.start",
+              commandId: CommandId.make("start-selected-while-fenced"),
+              threadId,
+              runId: older.run.id,
+            })
+            .pipe(Effect.flip);
+          assert.instanceOf(blockedSelection, Orchestrator.OrchestratorCommandRejectedError);
+          assert.include(
+            String("cause" in blockedSelection ? blockedSelection.cause : undefined),
+            "try Send now again",
+          );
+          if (settlement === "restart") {
+            yield* engine.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make("restart-while-fenced"),
+              messageId: MessageId.make("message:Restart input"),
+              threadId,
+              text: "Restart input",
+              attachments: [],
+              dispatchMode: { type: "restart_active", targetRunId: runId },
+              createdBy: "agent",
+              creationSource: "mcp",
+            });
+          }
+          yield* worker.drain();
+          assert.lengthOf(harness.started, 1, "New sends must respect the same fence");
+
+          if (settlement === "bulk" || settlement === "restart") {
             yield* requests.withdrawAgentMessages!({ threadId, runId, offers });
+          } else if (settlement === "timeout") {
+            yield* requests.abandonAgentMessages!({
+              threadId,
+              runId,
+              offers,
+              error: "Steer timed out",
+            });
           } else {
             yield* requests.withdrawAgentMessages!({ threadId, runId, offers: [offers[0]!] });
             yield* worker.drain();
@@ -5863,7 +5900,15 @@ it.effect.each(["bulk", "individual", "receipt", "hold"] as const)(
           }
           yield* worker.drain();
           const resumed = harness.started[1];
-          if (settlement === "receipt" || settlement === "hold") {
+          if (settlement === "timeout") {
+            assert.equal(resumed?.message.messageId, "message:Older Queue");
+            const { runs } = yield* engine.getThreadProjection(threadId);
+            for (const { queuedRunId } of offers) {
+              const held = runs.find(({ id }) => id === queuedRunId);
+              assert.isTrue(held?.deliveryUncertain);
+              assert.isUndefined(held?.boundaryOffer);
+            }
+          } else if (settlement === "receipt" || settlement === "hold") {
             assert.notInclude(resumed?.message.text, "Earlier FYI");
             assert.equal(resumed?.message.messageId, "message:Older Queue");
             const now = (yield* engine.getThreadProjection(threadId)).runs.find(
@@ -5872,11 +5917,22 @@ it.effect.each(["bulk", "individual", "receipt", "hold"] as const)(
             if (settlement === "hold") assert.isTrue(now?.deliveryUncertain);
             else assert.equal(now?.status, "cancelled");
           } else {
-            assert.equal(resumed?.message.messageId, "message:Now input");
+            assert.equal(
+              resumed?.message.messageId,
+              settlement === "restart" ? "message:Restart input" : "message:Now input",
+            );
             assert.include(resumed?.message.text, "Earlier FYI");
             assert.notInclude(resumed?.message.text, "Older Queue");
+            assert.notInclude(resumed?.message.text, "New Queue");
             yield* finishBatchFixtureTurn(harness, threadId, 1);
-            assert.equal(harness.started[2]?.message.messageId, "message:Older Queue");
+            if (settlement === "restart") {
+              assert.equal(harness.started[2]?.message.messageId, "message:Now input");
+              yield* finishBatchFixtureTurn(harness, threadId, 2);
+            }
+            const queueIndex = settlement === "restart" ? 3 : 2;
+            assert.equal(harness.started[queueIndex]?.message.messageId, "message:Older Queue");
+            yield* finishBatchFixtureTurn(harness, threadId, queueIndex);
+            assert.equal(harness.started[queueIndex + 1]?.message.messageId, "message:New Queue");
           }
         }).pipe(Effect.provide(harness.layer));
       }),
