@@ -7,11 +7,12 @@ import {
   isThreadInboxNotice,
   reportingThreadNoticePresentation,
 } from "@t3tools/client-runtime/work-log/presentation";
-import { T, useLocale, useMessages } from "gt-react";
+import { T, useMessages } from "gt-react";
 import { BotIcon, ChevronDownIcon, ExternalLinkIcon, InfoIcon } from "lucide-react";
 import { use, useState } from "react";
 
 import { cn } from "~/lib/utils";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { useThreadShell } from "../../state/entities";
 import { useTurnItemDetail } from "../../state/queries";
 import ChatMarkdown from "../ChatMarkdown";
@@ -47,7 +48,7 @@ export function ThreadInboxRow({
 }) {
   const ctx = use(TimelineRowCtx);
   const resolve = useMessages();
-  const locale = useLocale();
+  const locale = useFormattingLocale();
   const clock = { locale, timestampFormat: ctx.timestampFormat };
   const [expanded, setExpanded] = useState(false);
   const row = entry.projectedItem;

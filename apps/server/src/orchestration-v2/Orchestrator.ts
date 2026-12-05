@@ -3219,6 +3219,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return;
       }
 
+      // Codex may report completion before replying to turn/steer. The offer still
+      // owns its input until the reply, so later queue work must wait for settlement.
+      if (
+        projection.runs.some(
+          (run) =>
+            run.status === "queued" &&
+            run.boundaryOffer !== undefined &&
+            projection.providerThreads.some(
+              (thread) => thread.id === run.providerThreadId && thread.driver === "codex",
+            ),
+        )
+      )
+        return;
+
       if (yield* cancelStaleQuestionWakes(projection)) {
         projection = yield* readCommandProjection(threadId, { recentCommandRuns: recentRuns });
       }
@@ -21097,6 +21111,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     const queuedRunId = command.type === "queued-run.start" ? command.runId : plan.startQueuedRunId;
+    const settledBoundaryOffer =
+      command.type === "queued-message.promote-to-steer" &&
+      command.boundaryOffer !== undefined &&
+      command.boundaryOffer.step !== "offer" &&
+      committed.storedEvents.some(({ event }) => event.type === "run.updated");
     if (
       command.type === "queue.resume" ||
       queuedRunId !== undefined ||
@@ -21106,9 +21125,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ({ event }) => event.type === "run.updated" && event.payload.queueHeld === false,
         ) &&
         !committed.storedEvents.some(({ event }) => event.type === "run.created")) ||
-      // An offer Claude drops after its turn ended rejoins an idle queue.
-      (command.type === "queued-message.promote-to-steer" &&
-        command.boundaryOffer?.step === "withdraw") ||
+      settledBoundaryOffer ||
       command.type === "boundary-offers.withdraw" ||
       (command.type === "thread.runtime-mode.set" && runtimeModeCeiling !== undefined) ||
       // Fork: a paced hold that ends here (pacing off, or the account back on pace) frees the queue.
@@ -21116,13 +21133,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (command.paced === null || command.pacedUntil === null))
     ) {
       const automatic =
+        settledBoundaryOffer ||
         command.type === "thread.runtime-mode.set" ||
         command.type === "boundary-offers.withdraw" ||
         command.type === "thread.metadata.update";
       yield* mapDispatchError(command)(
         startNextQueuedRun(commandThreadId(command), {
           userStarted: !automatic,
-          ...(command.type === "boundary-offers.withdraw" ||
+          ...(settledBoundaryOffer ||
+          command.type === "boundary-offers.withdraw" ||
           command.type === "thread.metadata.update"
             ? { latestRunEnded: true }
             : {}),

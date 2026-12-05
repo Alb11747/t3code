@@ -238,17 +238,18 @@ export function deriveThreadQueueWorkflowState(
   ).map((run) => {
     const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
     const waitsForCompaction =
-      run.steerAfterCompactionMessageId !== undefined &&
+      (run.steerAfterCompactionMessageId !== undefined ||
+        run.afterCompactionMessageId !== undefined) &&
       projection.runs.some(
         (candidate) =>
-          candidate.userMessageId === run.steerAfterCompactionMessageId &&
+          (candidate.userMessageId === run.steerAfterCompactionMessageId ||
+            candidate.userMessageId === run.afterCompactionMessageId) &&
           (candidate.status === "queued" ||
             candidate.status === "preparing" ||
             candidate.status === "starting" ||
             candidate.status === "running" ||
             candidate.status === "waiting"),
       );
-    // The server settles every offer once Claude reports it started or never read it.
     const delivery =
       run.boundaryOffer !== undefined
         ? "delivering"
