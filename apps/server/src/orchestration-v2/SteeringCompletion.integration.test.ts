@@ -8411,7 +8411,9 @@ it.effect.each([
           const projection = yield* orchestrator.getThreadProjection(threadId);
           assert.deepEqual(steered, []);
           assert.isTrue(sent.run.nowDelivery);
-          assert.equal(started[1]?.message.messageId, sent.message.id);
+          const next = projection.runs.find((run) => run.id === sent.run.id);
+          assert.oneOf(next?.status, ["starting", "running"]);
+          assert.notEqual(next?.queueHeld, true);
           assert.include(
             projection.runs.find((run) => run.userMessageId === "message:queue-before-stop"),
             { status: "queued", queueHeld: true },
