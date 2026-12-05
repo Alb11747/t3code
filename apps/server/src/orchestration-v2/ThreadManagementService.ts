@@ -965,8 +965,6 @@ const make = Effect.gen(function* () {
   const sendToThread: ThreadManagementServiceShape["sendToThread"] = Effect.fn(
     "ThreadManagementService.sendToThread",
   )(function* (input) {
-    const requestedMode =
-      input.createdBy === "agent" && input.mode === "steer" ? "auto" : input.mode;
     const target = yield* getProjectThreadRecords(input, ["runs", "providerTurns"]);
     if (target.thread.archivedAt !== null) {
       return yield* new ThreadManagementThreadArchivedError({
@@ -981,8 +979,8 @@ const make = Effect.gen(function* () {
         input.maxPendingMessages !== undefined ||
         input.freshContext === true ||
         input.outputSchema !== undefined ||
-        requestedMode === "steer" ||
-        requestedMode === "restart")
+        (input.mode === "steer" && input.createdBy !== "agent") ||
+        input.mode === "restart")
     ) {
       return yield* new ThreadManagementContextPolicyError({
         threadId: input.threadId,
@@ -1072,9 +1070,9 @@ const make = Effect.gen(function* () {
       }
     }
     const nowDelivery =
-      input.inboxOnly !== true && (requestedMode === "auto" || requestedMode === "steer");
+      input.inboxOnly !== true && (input.mode === "auto" || input.mode === "steer");
     const autoTarget =
-      input.inboxOnly !== true && requestedMode === "auto"
+      input.inboxOnly !== true && input.mode === "auto"
         ? (steerableRun ?? latestActiveRun(target))
         : undefined;
     const held = autoTarget === undefined ? null : yield* keepWarm.find(input.threadId);
@@ -1094,9 +1092,9 @@ const make = Effect.gen(function* () {
       input.inboxOnly === true ||
       queuesForRouterHold ||
       input.outputSchema !== undefined ||
-      (input.freshContext && (requestedMode === "steer" || requestedMode === "restart"))
+      (input.freshContext && (input.mode === "steer" || input.mode === "restart"))
         ? "queue"
-        : requestedMode;
+        : input.mode;
     const explicitSteer = mode === "steer" || mode === "restart";
     const steeringTarget =
       mode === "steer" ? (steerableRun ?? latestActiveRun(target)) : steerableRun;
