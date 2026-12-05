@@ -4,7 +4,11 @@ import { backgroundWorkNotification } from "@t3tools/provider-core/server/notifi
 import * as DateTime from "effect/DateTime";
 import { expect, it } from "vite-plus/test";
 
-import { queuedAgentReportBatch, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
+import {
+  inboxOverflowLead,
+  queuedAgentReportBatch,
+  queuedRunsInDeliveryOrder,
+} from "./QueuedRunOrder.ts";
 
 const reportNotification = {
   source: { kind: "reporting_thread", childThreadId: "sender" },
@@ -13,7 +17,7 @@ const reportNotification = {
 };
 
 it.each([
-  { label: "follows the reordered queue", text: "Earlier report", expected: ["earlier"] },
+  { label: "uses arrival order for Now reports", text: "Earlier report", expected: ["earlier"] },
   {
     label: "joins a report that follows the thread's model while the models match",
     text: "Earlier report",
@@ -60,8 +64,8 @@ it.each([
     userMessageId: message.id,
     threadId: "receiver",
     providerThreadId: "provider",
-    ordinal: index + 1,
-    queuePosition: 2 - index,
+    ordinal: 2 - index,
+    queuePosition: index + 1,
     startedAt: null,
     requestedAt: DateTime.makeUnsafe("2026-01-01T00:00:00Z"),
     modelSelection: { instanceId: "claude", model: "model" },
@@ -124,15 +128,21 @@ it.each([
     joins: false,
   },
   {
-    label: "a person's message from a client without recorded intent",
+    label: "a person's Now message",
     message: { createdBy: "user", creationSource: "web", notification: undefined },
-    run: { deliveryIntent: "auto" },
-    joins: false,
+    run: { nowDelivery: true },
+    joins: true,
   },
   {
     label: "a person's Auto message from a capable client",
     message: { createdBy: "user", creationSource: "mobile", notification: undefined },
     run: { queueIntent: "auto" },
+    joins: false,
+  },
+  {
+    label: "an agent's explicit Queue",
+    message: { creationSource: "mcp", notification: undefined },
+    run: { explicitQueue: true },
     joins: false,
   },
   {
@@ -147,7 +157,6 @@ it.each([
     run: { queueIntent: "auto", deliveryIntent: "steer" },
     joins: false,
   },
-  { label: "an explicitly queued agent message", run: { explicitQueue: true }, joins: true },
   { label: "a slash command", message: { text: "/review" }, joins: false },
   { label: "a message with attachments", message: { attachments: [{ id: "a" }] }, joins: false },
   { label: "a fresh-context message", run: { freshContext: true }, joins: false },
@@ -286,7 +295,7 @@ it("lifts a missed-boundary steer past older messages without moving a completio
   ]);
 });
 
-it("admits passive messages on either side of a Claude skill lead", () => {
+it("admits only passive messages sent before a Claude skill lead", () => {
   const messages = ["early", "lead", "late"].map((id, index) => ({
     id,
     text: id === "lead" ? "Please $review the change." : "FYI " + id,
@@ -308,5 +317,31 @@ it("admits passive messages on either side of a Claude skill lead", () => {
     runs[1] as never,
     messages[1] as never,
   );
-  expect(batch.map(({ message }) => message.id)).toEqual(["early", "late"]);
+  expect(batch.map(({ message }) => message.id)).toEqual(["early"]);
+});
+
+it("selects only older passive overflow with a pending trigger", () => {
+  const messages = [
+    { id: "early", text: "build result ".repeat(6_000) },
+    { id: "prompt", text: "Next question ".repeat(4_000) },
+    { id: "late", text: "late detail ".repeat(7_000) },
+  ].map((message, index) => ({
+    ...message,
+    createdBy: "agent",
+    creationSource: "mcp",
+    createdAt: DateTime.makeUnsafe(index),
+    attachments: [],
+  }));
+  const runs = messages.map((message, index) => ({
+    id: message.id,
+    userMessageId: message.id,
+    threadId: "receiver",
+    status: "queued",
+    ordinal: index + 1,
+    inboxOnly: message.id !== "prompt",
+  }));
+  const projection = { runs, messages } as never;
+  const trigger = { run: runs[1]!, message: messages[1]! } as never;
+  expect(inboxOverflowLead(projection, messages[1]!.text.length, trigger)?.id).toBe("early");
+  expect(inboxOverflowLead(projection, 100, trigger)).toBeUndefined();
 });

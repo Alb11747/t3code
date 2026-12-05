@@ -2074,7 +2074,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       Effect.void,
     onRequest: (method: string, params: unknown) => Effect.Effect<void> = () => Effect.void,
     readChildMetadata?: Parameters<typeof withCodexReplayChildMetadata>[2],
-    adapterOptions: Partial<Pick<CodexAdapterV2.CodexAdapterV2Options, "settings">> = {},
+    adapterOptions: Partial<
+      Pick<CodexAdapterV2.CodexAdapterV2Options, "settings" | "continuationRequests">
+    > = {},
     decorateClient: (
       client: CodexClient.CodexAppServerClient["Service"],
     ) => CodexClient.CodexAppServerClient["Service"] = (client) => client,
@@ -2966,6 +2968,161 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         else yield* harness.runtime.startTurn(input);
         yield* harness.firstTerminal;
         assert.equal(harness.terminalEvents()[0]?.status, "completed");
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
+  it.effect.each([
+    { disposition: "acknowledge", error: undefined },
+    { disposition: "withdraw", error: { code: -32602, message: "Invalid parameters" } },
+    { disposition: "abandon", error: { code: -32000, message: "Outcome unknown" } },
+    { disposition: "fenced", error: undefined },
+  ] as const)(
+    "delivers passive input at a Codex tool boundary and calls $disposition",
+    ({ disposition, error }) =>
+      Effect.gen(function* () {
+        const nativeThreadId = "boundary-thread";
+        const nativeTurnId = "boundary-turn";
+        const offer = {
+          id: "10000000-0000-4000-8000-000000000000",
+          queuedRunId: RunId.make("passive-run"),
+          messageId: MessageId.make("passive-message"),
+          text: "The verification output is ready.",
+          attachments: [],
+          createdBy: "agent",
+          creationSource: "mcp",
+          batchable: true,
+        } as const satisfies ProviderContinuationRequests.AgentMessageOffer;
+        const settled = yield* Deferred.make<{
+          disposition: string;
+          offers: ReadonlyArray<ProviderContinuationRequests.AgentMessageOfferRef>;
+        }>();
+        const claimed = yield* Deferred.make<void>();
+        const releaseClaim = yield* Deferred.make<void>();
+        const record =
+          (disposition: string): ProviderContinuationRequests.AcknowledgeAgentMessages =>
+          ({ offers }) =>
+            Deferred.succeed(settled, { disposition, offers }).pipe(Effect.asVoid);
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: `passive-boundary-${disposition}`,
+            entries: [
+              ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Work." }),
+              {
+                type: "emit_inbound",
+                frame: {
+                  method: "item/completed",
+                  params: {
+                    threadId: nativeThreadId,
+                    turnId: nativeTurnId,
+                    completedAtMs: 1782622445010,
+                    item: {
+                      type: "commandExecution",
+                      id: "boundary-command",
+                      command: "pwd",
+                      cwd: "/workspace",
+                      processId: "42",
+                      source: "unifiedExecStartup",
+                      status: "completed",
+                      commandActions: [{ type: "unknown", command: "pwd" }],
+                      aggregatedOutput: "/workspace",
+                      exitCode: 0,
+                      durationMs: 10,
+                    },
+                  },
+                },
+              },
+              ...(disposition === "fenced"
+                ? [
+                    {
+                      type: "emit_inbound" as const,
+                      label: "turn/completed/after-claim",
+                      frame: {
+                        method: "turn/completed",
+                        params: {
+                          threadId: nativeThreadId,
+                          turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                        },
+                      },
+                    },
+                  ]
+                : [
+                    {
+                      type: "expect_outbound" as const,
+                      label: "turn/steer",
+                      frame: {
+                        id: 4,
+                        method: "turn/steer",
+                        params: {
+                          threadId: nativeThreadId,
+                          expectedTurnId: nativeTurnId,
+                          input: [
+                            {
+                              type: "text",
+                              text: "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\nThe verification output is ready.",
+                            },
+                          ],
+                        },
+                      },
+                    },
+                    {
+                      type: "emit_inbound" as const,
+                      frame:
+                        error === undefined
+                          ? { id: 4, result: { turnId: nativeTurnId } }
+                          : { id: 4, error },
+                    },
+                  ]),
+            ],
+          }),
+          undefined,
+          undefined,
+          undefined,
+          {
+            continuationRequests: {
+              offer: () => Effect.void,
+              claimAgentMessages: () =>
+                disposition === "fenced"
+                  ? Deferred.succeed(claimed, undefined).pipe(
+                      Effect.andThen(Deferred.await(releaseClaim)),
+                      Effect.as([offer]),
+                    )
+                  : Effect.succeed([offer]),
+              acknowledgeAgentMessages: record("acknowledge"),
+              withdrawAgentMessages: record("withdraw"),
+              abandonAgentMessages: record("abandon"),
+            },
+          },
+          undefined,
+          (entry) =>
+            entry.label === "turn/completed/after-claim" ? Deferred.await(claimed) : Effect.void,
+        );
+        yield* harness.runtime.startTurn(
+          makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("passive-boundary-attempt"),
+            text: "Work.",
+          }),
+        );
+        if (disposition === "fenced") {
+          yield* harness.firstTerminal;
+          yield* Deferred.succeed(releaseClaim, undefined);
+        }
+        assert.deepEqual(yield* Deferred.await(settled), {
+          disposition: disposition === "fenced" ? "withdraw" : disposition,
+          offers: [offer],
+        });
       }).pipe(
         Effect.scoped,
         Effect.provide(

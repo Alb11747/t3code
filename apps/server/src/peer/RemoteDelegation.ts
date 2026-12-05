@@ -537,7 +537,7 @@ const make = Effect.gen(function* () {
       if (
         request.priority === "fyi" ||
         scope.thread === undefined ||
-        (sent.delivery !== "started" && sent.delivery !== "queued")
+        (sent.delivery !== "started" && sent.delivery !== "queued" && sent.delivery !== "held")
       )
         return sent;
       const parentThreadId = scope.thread.threadId;

@@ -1,6 +1,7 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
 import {
+  inboxMessageCount,
   isThreadInboxNotice,
   reportingThreadNoticePresentation,
 } from "@t3tools/client-runtime/work-log/presentation";
@@ -77,7 +78,11 @@ export function ThreadInboxRow({ entry }: { readonly entry: TimelineWorkEntry })
                 <span className="font-medium">{title}</span> ·{" "}
               </>
             ) : null}
-            <T>FYI</T>
+            {notice.fyiCount === undefined ? (
+              <T>FYI</T>
+            ) : (
+              inboxMessageCount(notice.fyiCount, resolve)
+            )}
             {preview ? <> · {preview}</> : null}
           </span>
         ) : (

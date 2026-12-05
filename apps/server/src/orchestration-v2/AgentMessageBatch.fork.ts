@@ -30,7 +30,7 @@ export function isGeneratedReportText(
   );
 }
 
-function hasBatchableText(message: OrchestrationV2ConversationMessage): boolean {
+export function hasBatchableText(message: OrchestrationV2ConversationMessage): boolean {
   return (
     !isBufferedProviderNotification(message) &&
     message.attachments.length === 0 &&
@@ -130,6 +130,12 @@ export function groupAgentReportOffers(offers: ReadonlyArray<AgentMessageOffer>)
         createdAt: offer.createdAt ?? offer.report?.createdAt,
         notification: offer.report?.notification,
       })),
+      undefined,
+      group.offers.some((offer) => offer.passive !== undefined)
+        ? new Set(
+            group.offers.filter((offer) => offer.passive === true).map((offer) => offer.messageId),
+          )
+        : undefined,
     );
     const blocks = receipts.map(batchItemText);
     const size = blocks.join("\n\n").length;
@@ -165,7 +171,8 @@ export function groupAgentReportOffers(offers: ReadonlyArray<AgentMessageOffer>)
           const reportBatch =
             receipt === undefined
               ? ("omit" as const)
-              : receipt.notification?.completedTurns === undefined ||
+              : (receipt.notification?.completedTurns === undefined &&
+                    receipt.notification?.fyiCount === undefined) ||
                   receipt.notification.detail === undefined
                 ? undefined
                 : {
