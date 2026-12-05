@@ -672,6 +672,8 @@ class CodexAppServerUnresponsiveError extends Schema.TaggedError<CodexAppServerU
   }
 }
 
+const isCodexAppServerUnresponsiveError = Schema.is(CodexAppServerUnresponsiveError);
+
 class CodexAppServerRetiredError extends Schema.TaggedError<CodexAppServerRetiredError>()(
   "CodexAppServerRetiredError",
   {},
@@ -7033,7 +7035,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 yield* abandon({
                   ...target,
                   offers: group.offers,
-                  ...(error instanceof CodexAppServerUnresponsiveError ||
+                  ...(isCodexAppServerUnresponsiveError(error) ||
                   (isCodexAppServerRequestError(error) &&
                     (error.code === -32600 || error.code === -32602))
                     ? { error: error.message }
