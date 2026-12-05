@@ -54,8 +54,26 @@ export function queuedSteeringRunIds(
   );
 }
 
+export function queuedNowRunIds(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+) {
+  const ids = queuedSteeringRunIds(
+    projection.runs,
+    new Set(
+      projection.messages.filter((message) => message.atToolBoundary === true).map(({ id }) => id),
+    ),
+  );
+  for (const run of projection.runs) {
+    if (run.status === "queued" && !isPassiveInboxRun(run) && run.nowDelivery === true) {
+      ids.add(run.id);
+    }
+  }
+  return ids;
+}
+
 export function queuedRunsInDeliveryOrder(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+  agentNowArriving = false,
 ): ReadonlyArray<OrchestrationV2Run> {
   const goalMessageIds = new Set(
     projection.messages
@@ -75,6 +93,22 @@ export function queuedRunsInDeliveryOrder(
         (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
         left.ordinal - right.ordinal,
     );
+  const hasNewNow = agentNowArriving || queued.some((run) => run.nowDelivery === true);
+  const nowIds = hasNewNow ? queuedNowRunIds(projection) : steeringRunIds;
+  const prerequisites = new Set(
+    queued.flatMap((run) => [run.afterCompactionMessageId, run.steerAfterCompactionMessageId]),
+  );
+  const priority = (run: OrchestrationV2Run) =>
+    (run.queuePosition === 1 && goalMessageIds.has(run.userMessageId)) ||
+    (hasNewNow &&
+      (prerequisites.has(run.userMessageId) ||
+        run.manualContinuationOfRunId !== undefined ||
+        run.restartContinuationOfRunId !== undefined ||
+        run.usageLimitContinuationOfRunId !== undefined))
+      ? 2
+      : hasNewNow && nowIds.has(run.id)
+        ? 1
+        : 0;
   const completions = queued.filter((run) => automaticCompletionMessageIds.has(run.userMessageId));
   const messages = queued.filter((run) => !automaticCompletionMessageIds.has(run.userMessageId));
   // Completions and messages each keep their queue order and interleave by request time,
@@ -93,13 +127,15 @@ export function queuedRunsInDeliveryOrder(
           ...completions.slice(completionIndex),
           ...messages.slice(messageIndex),
         ]).toSorted((left, right) => {
-          const commandPriority =
-            Number(right.queuePosition === 1 && goalMessageIds.has(right.userMessageId)) -
-            Number(left.queuePosition === 1 && goalMessageIds.has(left.userMessageId));
-          return (
-            commandPriority ||
-            Number(steeringRunIds.has(right.id)) - Number(steeringRunIds.has(left.id))
-          );
+          const leftPriority = priority(left);
+          const ordering = priority(right) - leftPriority;
+          if (ordering !== 0) return ordering;
+          if (leftPriority === 1)
+            return (
+              DateTime.toEpochMillis(left.requestedAt) -
+                DateTime.toEpochMillis(right.requestedAt) || left.ordinal - right.ordinal
+            );
+          return Number(steeringRunIds.has(right.id)) - Number(steeringRunIds.has(left.id));
         }),
       );
     }
@@ -232,6 +268,11 @@ function blocksQueuedBatch(run: OrchestrationV2Run) {
 function canJoinQueuedBatch(first: OrchestrationV2Run, next: OrchestrationV2Run) {
   return (
     !blocksQueuedBatch(next) &&
+    ((first.nowDelivery !== true && next.nowDelivery !== true) ||
+      (first.explicitQueue !== true &&
+        first.queueIntent !== "queue" &&
+        next.explicitQueue !== true &&
+        next.queueIntent !== "queue")) &&
     next.providerThreadId === first.providerThreadId &&
     modelSelectionsEqual(next.modelSelection, first.modelSelection)
   );

@@ -263,6 +263,7 @@ import {
   withDirectBatch,
   queuedRunsInDeliveryOrder,
   queuedSteeringRunIds,
+  queuedNowRunIds,
 } from "./QueuedRunOrder.ts";
 import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
 import {
@@ -3184,6 +3185,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         /** Treat the latest executed run as the one that just ended, as its run-end handler would. */
         readonly latestRunEnded?: boolean;
         readonly userStarted?: boolean;
+        readonly beforeAgentNow?: boolean;
         /** The restart continuation of the latest run has finished deciding. */
         readonly continuationSettled?: boolean;
       },
@@ -3211,9 +3213,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         projection = yield* readCommandProjection(threadId, { recentCommandRuns: recentRuns });
       }
       let orderedQueue =
-        options?.queuedRunId === undefined ? queuedRunsInDeliveryOrder(projection) : [];
+        options?.queuedRunId === undefined
+          ? queuedRunsInDeliveryOrder(projection, options?.beforeAgentNow === true)
+          : [];
       const firstAvailable = (queue: ReadonlyArray<OrchestrationV2Run>) => {
-        return queue.find((run) => run.queueHeld !== true && run.boundaryOffer === undefined);
+        const now = options?.beforeAgentNow === true ? queuedNowRunIds(projection) : undefined;
+        const prerequisites = new Set(
+          queue.flatMap((run) => [run.afterCompactionMessageId, run.steerAfterCompactionMessageId]),
+        );
+        return queue.find(
+          (run) =>
+            run.queueHeld !== true &&
+            run.boundaryOffer === undefined &&
+            (options?.beforeAgentNow !== true ||
+              now?.has(run.id) === true ||
+              run.manualContinuationOfRunId !== undefined ||
+              run.restartContinuationOfRunId !== undefined ||
+              run.usageLimitContinuationOfRunId !== undefined ||
+              prerequisites.has(run.userMessageId) ||
+              (run.queuePosition === 1 &&
+                projection.messages.some(
+                  (message) =>
+                    message.id === run.userMessageId && parseGoalCommand(message) !== null,
+                ))),
+        );
       };
       let storedQueuedRun =
         options?.queuedRunId === undefined
@@ -3261,7 +3284,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           break;
         }
         projection = yield* readCommandProjection(threadId, { recentCommandRuns: recentRuns });
-        orderedQueue = queuedRunsInDeliveryOrder(projection);
+        orderedQueue = queuedRunsInDeliveryOrder(projection, options?.beforeAgentNow === true);
         storedQueuedRun = firstAvailable(orderedQueue);
       }
       // A wake that outlived some of its pull requests tells only the current ones.
@@ -9316,11 +9339,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const providerThread = projection.providerThreads.find(
           (candidate) => candidate.id === target?.providerThreadId,
         );
-        if (providerThread?.providerSessionId != null) {
+        if (providerThread?.providerSessionId == null && command.nowDelivery === true) {
+          dispatchMode = { type: "queue_after_active" };
+        } else if (providerThread?.providerSessionId != null) {
           const session = yield* providerSessions
             .get(providerThread.providerSessionId)
             .pipe(mapDispatchError(command));
-          if (
+          if (Option.isNone(session) && command.nowDelivery === true) {
+            dispatchMode = { type: "queue_after_active" };
+          } else if (
             Option.isSome(session) &&
             (yield* steeringWaitsForToolBoundary(session.value.providerSession).pipe(
               mapDispatchError(command),
@@ -9346,10 +9373,50 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       dispatchMode = { type: "queue_after_active" };
     }
+    // A new agent Now send may pass ordinary queued work. A waiting Now send
+    // or an earlier message from this sender with a compaction prerequisite keeps its place.
+    if (
+      command.nowDelivery === true &&
+      (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
+    ) {
+      const pending = projection.runs.filter(
+        (run) =>
+          run.status === "queued" &&
+          !isPassiveInboxRun(run) &&
+          run.queueHeld !== true &&
+          run.deliveryUncertain !== true,
+      );
+      const compactionFollowers = pending.filter(
+        (run) =>
+          run.afterCompactionMessageId !== undefined ||
+          run.steerAfterCompactionMessageId !== undefined,
+      );
+      const blockedByCompaction =
+        compactionFollowers.length > 0 &&
+        [
+          ...(yield* projectionStore
+            .getMessagesById(
+              command.threadId,
+              compactionFollowers.map(({ userMessageId }) => userMessageId),
+            )
+            .pipe(mapDispatchError(command))).values(),
+        ].some((message) =>
+          command.linkedSender !== undefined
+            ? message.linkedSender?.threadId === command.linkedSender.threadId &&
+              message.linkedSender?.environmentId === command.linkedSender.environmentId
+            : command.senderThreadId !== undefined &&
+              message.senderThreadId === command.senderThreadId,
+        );
+      const nowIds = queuedNowRunIds(projection);
+      if (blockedByCompaction || pending.some((run) => nowIds.has(run.id))) {
+        dispatchMode = { type: "queue_after_active" };
+      }
+    }
     // An agent's automatic send must not overtake its own earlier message still queued
     // (e.g. behind /compact), or the agent receives them out of send order. A message it
     // explicitly queued as a later turn is no such barrier.
     if (
+      command.nowDelivery !== true &&
       command.deliveryIntent === "auto" &&
       command.createdBy === "agent" &&
       (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
@@ -10252,6 +10319,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         activeAttemptId: attemptId,
         status: "queued",
         ...(command.inboxOnly === true ? { inboxOnly: true as const } : {}),
+        ...(command.nowDelivery === true ||
+        (command.steerFollowUpOfRunId !== undefined &&
+          command.createdBy === "agent" &&
+          command.creationSource === "mcp")
+          ? { nowDelivery: true as const }
+          : {}),
         ...(command.maxPendingMessages === undefined
           ? {}
           : { maxPendingMessages: command.maxPendingMessages }),
@@ -10725,6 +10798,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ? "queued"
               : "starting",
         queuePosition: null,
+        ...(command.nowDelivery === true ? { nowDelivery: true as const } : {}),
         ...(command.inboxOnly === true ? { inboxOnly: true as const } : {}),
         requestedAt: now,
         startedAt: null,
@@ -11551,6 +11625,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       rootNodeId,
       activeAttemptId: attemptId,
       status: queuesWithoutActiveRun ? "queued" : "starting",
+      ...(command.nowDelivery === true ? { nowDelivery: true as const } : {}),
       ...(command.inboxOnly === true ? { inboxOnly: true as const } : {}),
       queuePosition: null,
       requestedAt: now,
@@ -20664,7 +20739,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       yield* mapDispatchError(command)(
         requeueUnreadSteers(command.threadId).pipe(
-          Effect.andThen(startNextQueuedRun(command.threadId, { latestRunEnded: true })),
+          Effect.andThen(
+            startNextQueuedRun(command.threadId, {
+              latestRunEnded: true,
+              beforeAgentNow: command.nowDelivery === true,
+            }),
+          ),
         ),
       );
     }
