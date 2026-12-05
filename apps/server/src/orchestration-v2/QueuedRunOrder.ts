@@ -71,6 +71,51 @@ export function queuedNowRunIds(
   return ids;
 }
 
+export function queuedRunPriorities(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+) {
+  const nowIds = queuedNowRunIds(projection);
+  const messages = new Map(projection.messages.map((message) => [message.id, message]));
+  const byMessageId = new Map(projection.runs.map((run) => [run.userMessageId, run]));
+  const triggers = new Map<OrchestrationV2Run["id"], OrchestrationV2Run>();
+  const systemCompactions = new Set<OrchestrationV2Run["id"]>();
+  const compare = (a: OrchestrationV2Run, b: OrchestrationV2Run) =>
+    (messages.get(a.userMessageId)?.createdAt ?? a.requestedAt).epochMilliseconds -
+      (messages.get(b.userMessageId)?.createdAt ?? b.requestedAt).epochMilliseconds ||
+    a.ordinal - b.ordinal;
+  for (const run of projection.runs) {
+    if (run.status !== "queued" || run.queueHeld === true) continue;
+    const prerequisite = run.afterCompactionMessageId ?? run.steerAfterCompactionMessageId;
+    if (prerequisite === undefined) continue;
+    const compact = byMessageId.get(prerequisite);
+    if (compact?.status !== "queued") continue;
+    const message = messages.get(prerequisite);
+    if (message?.createdBy === "system" || message?.creationSource === "server") {
+      systemCompactions.add(compact.id);
+    } else if (run.nowDelivery === true) {
+      const previous = triggers.get(compact.id);
+      if (previous === undefined || compare(run, previous) < 0) triggers.set(compact.id, run);
+    }
+  }
+  return {
+    priority(run: OrchestrationV2Run) {
+      const message = messages.get(run.userMessageId);
+      if (
+        systemCompactions.has(run.id) ||
+        run.manualContinuationOfRunId !== undefined ||
+        run.restartContinuationOfRunId !== undefined ||
+        run.usageLimitContinuationOfRunId !== undefined ||
+        (run.queuePosition === 1 && message !== undefined && parseGoalCommand(message) !== null)
+      )
+        return 2;
+      return nowIds.has(run.id) || triggers.has(run.id) ? 1 : 0;
+    },
+    compareNow(a: OrchestrationV2Run, b: OrchestrationV2Run) {
+      return compare(triggers.get(a.id) ?? a, triggers.get(b.id) ?? b) || a.ordinal - b.ordinal;
+    },
+  };
+}
+
 export function queuedRunsInDeliveryOrder(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
   agentNowArriving = false,
@@ -94,21 +139,10 @@ export function queuedRunsInDeliveryOrder(
         left.ordinal - right.ordinal,
     );
   const hasNewNow = agentNowArriving || queued.some((run) => run.nowDelivery === true);
-  const nowIds = hasNewNow ? queuedNowRunIds(projection) : steeringRunIds;
-  const prerequisites = new Set(
-    queued.flatMap((run) => [run.afterCompactionMessageId, run.steerAfterCompactionMessageId]),
-  );
+  const tiers = hasNewNow ? queuedRunPriorities(projection) : undefined;
   const priority = (run: OrchestrationV2Run) =>
-    (run.queuePosition === 1 && goalMessageIds.has(run.userMessageId)) ||
-    (hasNewNow &&
-      (prerequisites.has(run.userMessageId) ||
-        run.manualContinuationOfRunId !== undefined ||
-        run.restartContinuationOfRunId !== undefined ||
-        run.usageLimitContinuationOfRunId !== undefined))
-      ? 2
-      : hasNewNow && nowIds.has(run.id)
-        ? 1
-        : 0;
+    tiers?.priority(run) ??
+    Number(run.queuePosition === 1 && goalMessageIds.has(run.userMessageId)) * 2;
   const completions = queued.filter((run) => automaticCompletionMessageIds.has(run.userMessageId));
   const messages = queued.filter((run) => !automaticCompletionMessageIds.has(run.userMessageId));
   // Completions and messages each keep their queue order and interleave by request time,
@@ -130,11 +164,7 @@ export function queuedRunsInDeliveryOrder(
           const leftPriority = priority(left);
           const ordering = priority(right) - leftPriority;
           if (ordering !== 0) return ordering;
-          if (leftPriority === 1)
-            return (
-              DateTime.toEpochMillis(left.requestedAt) -
-                DateTime.toEpochMillis(right.requestedAt) || left.ordinal - right.ordinal
-            );
+          if (leftPriority === 1 && tiers !== undefined) return tiers.compareNow(left, right);
           return Number(steeringRunIds.has(right.id)) - Number(steeringRunIds.has(left.id));
         }),
       );

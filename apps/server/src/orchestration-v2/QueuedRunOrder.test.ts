@@ -109,4 +109,32 @@ describe("queued run delivery order", () => {
       "run:completion",
     ]);
   });
+
+  it("orders an agent's compaction with its Now prompt and uses the original send time for requeued steers", () => {
+    const messages = [
+      { id: "queued", text: "Separate turn", createdAt: at("10:00:00") },
+      { id: "unread", text: "An unread steer", createdAt: at("10:01:00") },
+      { id: "compact", text: "/compact", createdBy: "agent", createdAt: at("10:02:00") },
+      { id: "after", text: "Resume after compaction", createdAt: at("10:02:01") },
+      { id: "later", text: "Later update", createdAt: at("10:03:00") },
+    ];
+    const runs = messages.map((message, index) => ({
+      id: "run:" + message.id,
+      userMessageId: message.id,
+      ordinal: index + 1,
+      status: "queued",
+      requestedAt: message.id === "unread" ? at("10:04:00") : message.createdAt,
+      ...(message.id === "queued" ? { explicitQueue: true } : {}),
+      ...(message.id !== "queued" && message.id !== "compact" ? { nowDelivery: true } : {}),
+      ...(message.id === "after" ? { afterCompactionMessageId: "compact" } : {}),
+    }));
+    const order = queuedRunsInDeliveryOrder({ runs, messages } as never);
+    expect(order.map(({ userMessageId }) => userMessageId)).toEqual([
+      "unread",
+      "compact",
+      "after",
+      "later",
+      "queued",
+    ]);
+  });
 });

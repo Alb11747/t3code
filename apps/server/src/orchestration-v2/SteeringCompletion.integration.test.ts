@@ -26,6 +26,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
@@ -8771,7 +8772,7 @@ it.effect("a waiting agent Auto send starts ahead of an older explicit Queue mes
   ),
 );
 
-it.effect.each(["whole-turn", "detached"] as const)(
+it.effect.each(["whole-turn", "earlier-now", "detached"] as const)(
   "an agent Auto preserves Now priority when steering waits on %s",
   (barrier) =>
     Effect.scoped(
@@ -8808,7 +8809,7 @@ it.effect.each(["whole-turn", "detached"] as const)(
                 ? { outputSchema: { type: "object", properties: {}, additionalProperties: false } }
                 : {}),
             });
-          if (barrier === "whole-turn") {
+          if (barrier !== "detached") {
             const structured = yield* send("Give a structured result.", true);
             assert.isTrue(structured.run.nowDelivery);
           } else {
@@ -8816,15 +8817,26 @@ it.effect.each(["whole-turn", "detached"] as const)(
             const provider = projection.providerThreads.find(
               ({ id }) => id === first.providerThread.id,
             )!;
+            const session = projection.providerSessions.find(
+              ({ id }) => id === provider.providerSessionId,
+            )!;
+            const absentId = ProviderSessionId.make("session:no-live-runtime");
             const now = yield* DateTime.now;
             yield* sink.write({
               events: [
+                {
+                  type: "provider-session.updated",
+                  id: EventId.make("event:stale-session"),
+                  threadId,
+                  occurredAt: now,
+                  payload: { ...session, id: absentId },
+                },
                 {
                   type: "provider-thread.updated",
                   id: EventId.make("event:provider-detached"),
                   threadId,
                   occurredAt: now,
-                  payload: { ...provider, providerSessionId: null, updatedAt: now },
+                  payload: { ...provider, providerSessionId: absentId, updatedAt: now },
                 },
               ],
             });
@@ -8842,67 +8854,104 @@ it.effect.each(["whole-turn", "detached"] as const)(
     ),
 );
 
-it.effect("drains an older unmarked steer before a new agent Auto can start an idle thread", () =>
+it.effect.each(["steer", "queue"] as const)(
+  "preserves priority over earlier %s before the idle queue drains",
+  (mode) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const name = "mcp-now-before-drain";
+        const harness = yield* nextTurnSelectionHarness(name);
+        yield* Effect.gen(function* () {
+          const engine = yield* Orchestrator.OrchestratorV2;
+          const sink = yield* EventSink.EventSinkV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const threadId = yield* harness.startFirstTurn;
+          const messageId = MessageId.make("old-steer");
+          yield* engine.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("old-steer"),
+            threadId,
+            messageId,
+            text: "Older steer.",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "queue_after_active" },
+          });
+          yield* engine.dispatch({
+            type: "thread.stop",
+            commandId: CommandId.make("stop-before-drain"),
+            threadId,
+          });
+          yield* worker.drain();
+          const snapshot = yield* engine.getThreadProjection(threadId);
+          const older = snapshot.runs.find((run) => run.userMessageId === messageId)!;
+          assert.include(older, { status: "queued", queueHeld: true });
+          const now = yield* DateTime.now;
+          // Model the idle snapshot between a steer becoming runnable and its wake draining the queue.
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make("event:older-steer-ready"),
+                type: "run.updated",
+                threadId,
+                runId: older.id,
+                occurredAt: now,
+                payload: {
+                  ...older,
+                  ...(mode === "steer" ? { deliveryIntent: "steer" } : { explicitQueue: true }),
+                  queueHeld: false,
+                },
+              },
+            ],
+          });
+          const newer = yield* threads.sendToThread({
+            projectId: ProjectId.make(`project:${name}`),
+            commandId: CommandId.make("new-now"),
+            threadId,
+            messageId: MessageId.make("new-now"),
+            text: "Newer Auto.",
+            attachments: [],
+            createdBy: "agent",
+            creationSource: "mcp",
+            mode: "auto",
+          });
+          yield* worker.drain();
+          assert.equal(harness.started[1]?.runId, mode === "steer" ? older.id : newer.run.id);
+          assert.equal(newer.delivery, mode === "steer" ? "queued" : "started");
+          assert.isTrue(newer.run.nowDelivery);
+        }).pipe(Effect.provide(harness.layer));
+      }),
+    ),
+);
+
+it.effect("resolves an agent Now startup against the provider turn that has since opened", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const name = "mcp-now-before-drain";
-      const harness = yield* nextTurnSelectionHarness(name);
+      const harness = yield* nextTurnSelectionHarness("mcp-now-racing-start");
       yield* Effect.gen(function* () {
         const engine = yield* Orchestrator.OrchestratorV2;
-        const sink = yield* EventSink.EventSinkV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-        const threads = yield* ThreadManagement.ThreadManagementService;
         const threadId = yield* harness.startFirstTurn;
-        const messageId = MessageId.make("old-steer");
         yield* engine.dispatch({
           type: "message.dispatch",
-          commandId: CommandId.make("old-steer"),
+          commandId: CommandId.make("now-racing-start"),
           threadId,
-          messageId,
-          text: "Older steer.",
-          attachments: [],
-          createdBy: "user",
-          creationSource: "web",
-          dispatchMode: { type: "queue_after_active" },
-        });
-        yield* engine.dispatch({
-          type: "thread.stop",
-          commandId: CommandId.make("stop-before-drain"),
-          threadId,
-        });
-        yield* worker.drain();
-        const snapshot = yield* engine.getThreadProjection(threadId);
-        const older = snapshot.runs.find((run) => run.userMessageId === messageId)!;
-        assert.include(older, { status: "queued", queueHeld: true });
-        const now = yield* DateTime.now;
-        // Model the idle snapshot between a steer becoming runnable and its wake draining the queue.
-        yield* sink.write({
-          events: [
-            {
-              id: EventId.make("event:older-steer-ready"),
-              type: "run.updated",
-              threadId,
-              runId: older.id,
-              occurredAt: now,
-              payload: { ...older, deliveryIntent: "steer", queueHeld: false },
-            },
-          ],
-        });
-        const newer = yield* threads.sendToThread({
-          projectId: ProjectId.make(`project:${name}`),
-          commandId: CommandId.make("new-now"),
-          threadId,
-          messageId: MessageId.make("new-now"),
-          text: "Newer Auto.",
+          messageId: MessageId.make("now-racing-start"),
+          text: "Update for the turn that just began.",
           attachments: [],
           createdBy: "agent",
           creationSource: "mcp",
-          mode: "auto",
+          nowDelivery: true,
+          dispatchMode: { type: "start_immediately" },
         });
         yield* worker.drain();
-        assert.equal(harness.started[1]?.runId, older.id);
-        assert.equal(newer.delivery, "queued");
-        assert.isTrue(newer.run.nowDelivery);
+        assert.lengthOf(harness.started, 1);
+        assert.deepEqual(
+          harness.steered.map((text) => text.split("\n").at(-1)),
+          ["Update for the turn that just began."],
+        );
       }).pipe(Effect.provide(harness.layer));
     }),
   ),

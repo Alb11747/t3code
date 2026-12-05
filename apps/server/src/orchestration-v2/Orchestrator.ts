@@ -264,6 +264,7 @@ import {
   queuedRunsInDeliveryOrder,
   queuedSteeringRunIds,
   queuedNowRunIds,
+  queuedRunPriorities,
 } from "./QueuedRunOrder.ts";
 import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
 import {
@@ -3217,25 +3218,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? queuedRunsInDeliveryOrder(projection, options?.beforeAgentNow === true)
           : [];
       const firstAvailable = (queue: ReadonlyArray<OrchestrationV2Run>) => {
-        const now = options?.beforeAgentNow === true ? queuedNowRunIds(projection) : undefined;
-        const prerequisites = new Set(
-          queue.flatMap((run) => [run.afterCompactionMessageId, run.steerAfterCompactionMessageId]),
-        );
+        const tiers =
+          options?.beforeAgentNow === true ? queuedRunPriorities(projection) : undefined;
         return queue.find(
           (run) =>
             run.queueHeld !== true &&
             run.boundaryOffer === undefined &&
-            (options?.beforeAgentNow !== true ||
-              now?.has(run.id) === true ||
-              run.manualContinuationOfRunId !== undefined ||
-              run.restartContinuationOfRunId !== undefined ||
-              run.usageLimitContinuationOfRunId !== undefined ||
-              prerequisites.has(run.userMessageId) ||
-              (run.queuePosition === 1 &&
-                projection.messages.some(
-                  (message) =>
-                    message.id === run.userMessageId && parseGoalCommand(message) !== null,
-                ))),
+            (tiers === undefined || tiers.priority(run) > 0),
         );
       };
       let storedQueuedRun =
@@ -9303,10 +9292,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? null
         : parsedGoalCommand;
     // A goal command keeps the run it was sent at; the goal handling below queues it.
+    const deliveryIntent =
+      command.deliveryIntent ??
+      (command.nowDelivery === true &&
+      command.dispatchMode.type === "start_immediately" &&
+      command.freshContext !== true &&
+      command.outputSchema === undefined &&
+      command.afterCompactionMessageId === undefined
+        ? "auto"
+        : undefined);
     let dispatchMode =
       goalCommand === null
-        ? resolveMessageDispatch(projection, command)
-        : resolveMessageDispatchIntent(projection, command.dispatchMode, command.deliveryIntent);
+        ? resolveMessageDispatch(projection, { ...command, deliveryIntent })
+        : resolveMessageDispatchIntent(projection, command.dispatchMode, deliveryIntent);
     let atToolBoundary = false;
     if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
       const targetRunId = dispatchMode.targetRunId;
@@ -10085,14 +10083,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             activeRun !== undefined &&
             !freshContext &&
             outputSchema === undefined &&
-            (command.deliveryIntent === "auto" || command.deliveryIntent === "steer") &&
+            (deliveryIntent === "auto" || deliveryIntent === "steer") &&
             goalCommand === null &&
             delegatedCompletion === undefined &&
             command.notification === undefined &&
             !isNativeMaintenanceCommand(command) &&
             (activeRunMessage === undefined || !isNativeMaintenanceCommand(activeRunMessage)) &&
             runLacksRunningProviderTurn(projection, activeRun)
-          ? command.deliveryIntent
+          ? deliveryIntent
           : undefined;
     if (
       startupDeliveryIntent !== undefined &&
@@ -20735,7 +20733,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.steerFollowUpOfRunId === undefined &&
       (command.dispatchMode.type === "start_immediately" ||
         command.dispatchMode.type === "queue_after_active" ||
-        command.dispatchMode.type === "defer_start")
+        command.dispatchMode.type === "defer_start" ||
+        (command.nowDelivery === true && command.dispatchMode.type === "steer_active"))
     ) {
       yield* mapDispatchError(command)(
         requeueUnreadSteers(command.threadId).pipe(
