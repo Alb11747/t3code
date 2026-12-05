@@ -1773,6 +1773,17 @@ const InboxDeliveryFields = {
   inboxEntries: Schema.optional(Schema.Array(OrchestrationV2InboxEntry)),
 } as const;
 
+const InboxDeliveryFieldsJson = {
+  inboxSentAt: Schema.optional(Schema.DateTimeUtcFromString),
+  inboxDeliveredAt: Schema.optional(Schema.DateTimeUtcFromString),
+  inboxEntries: Schema.optional(Schema.Array(Schema.toCodecJson(OrchestrationV2InboxEntry))),
+} as const;
+
+const MessageDelivery = Schema.Struct({
+  sentAt: Schema.DateTimeUtc,
+  deliveredAt: Schema.DateTimeUtc,
+});
+
 export const OrchestrationV2ReportBatchReceipt = Schema.Union([
   Schema.Literal("omit"),
   Schema.Struct({
@@ -2236,12 +2247,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     ...OrchestrationV2TurnItemBaseFields,
     ...OrchestrationV2CreationFields,
     type: Schema.Literal("user_message"),
-    messageDelivery: Schema.optional(
-      Schema.Struct({
-        sentAt: Schema.DateTimeUtc,
-        deliveredAt: Schema.DateTimeUtc,
-      }),
-    ),
+    messageDelivery: Schema.optional(MessageDelivery),
     messageId: MessageId,
     scheduledTaskId: Schema.optional(ScheduledTaskId),
     senderThreadId: Schema.optional(ThreadId),
@@ -3160,6 +3166,12 @@ export type OrchestrationV2RuntimeRequestJson = typeof OrchestrationV2RuntimeReq
 export const OrchestrationV2ConversationMessageJson = OrchestrationV2ConversationMessage.mapFields(
   (fields) => ({
     ...fields,
+    notification: Schema.optional(
+      OrchestrationV2Notification.mapFields((fields) => ({
+        ...fields,
+        ...InboxDeliveryFieldsJson,
+      })),
+    ),
     createdAt: Schema.DateTimeUtcFromString,
     updatedAt: Schema.DateTimeUtcFromString,
   }),
@@ -3191,12 +3203,14 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     ...OrchestrationV2TurnItemJsonBaseFields,
     type: Schema.Literal("notification"),
     ...OrchestrationV2Notification.fields,
+    ...InboxDeliveryFieldsJson,
     detailTruncated: Schema.optional(Schema.Boolean),
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
     ...OrchestrationV2CreationFields,
     type: Schema.Literal("user_message"),
+    messageDelivery: Schema.optional(Schema.toCodecJson(MessageDelivery)),
     messageId: MessageId,
     scheduledTaskId: Schema.optional(ScheduledTaskId),
     senderThreadId: Schema.optional(ThreadId),
