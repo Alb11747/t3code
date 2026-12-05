@@ -45,6 +45,14 @@ const staysTopLevel = (thread: EnvironmentThreadShell) => {
   return status === "approval" || status === "input" || status === "request";
 };
 
+function hasUnopenedActivity(thread: EnvironmentThreadShell & { lastVisitedAt?: string | null }) {
+  if (!thread.lastVisitedAt) return true;
+  const run = thread.latestRun;
+  const activityAt = run?.completedAt ?? run?.startedAt ?? run?.requestedAt;
+  if (!activityAt) return false;
+  return Date.parse(activityAt) > Date.parse(thread.lastVisitedAt);
+}
+
 /**
  * Splits a folder's on-screen children into current and done, and picks the dot its owner row
  * shows for the children the folder hides. Done uses the row status, so a failure the user has
@@ -70,7 +78,9 @@ export function splitReportFolder(
     }
     const completed =
       keyOf(child) !== input.routeThreadKey &&
-      (input.sectionOf(child) === "settled" || child.latestRun?.status === "completed") &&
+      (input.sectionOf(child) === "settled" ||
+        child.latestRun?.status === "completed" ||
+        child.latestRun?.status === "failed") &&
       resolveSidebarRowStatus(child) === "ready";
     if (completed) {
       done.push(child);
@@ -79,18 +89,21 @@ export function splitReportFolder(
       current.push(child);
     }
   }
-  // A settled child is finished business, so only unsettled ones light the dot.
-  const dot = resolveSidebarFolderDot(
-    hidden
-      .filter((thread) => input.sectionOf(thread) !== "settled")
-      .map((thread) => ({
-        ...thread,
-        lastVisitedAt: resolveThreadLastVisitedAt(
-          thread.lastVisitedAt,
-          input.localLastVisitedAtById[keyOf(thread)],
-        ),
-      })),
-  );
+  // Only an unsettled child with activity the user has not opened lights the dot.
+  const unopened = hidden
+    .filter((thread) => input.sectionOf(thread) !== "settled")
+    .map((thread) => ({
+      ...thread,
+      lastVisitedAt: resolveThreadLastVisitedAt(
+        thread.lastVisitedAt,
+        input.localLastVisitedAtById[keyOf(thread)],
+      ),
+    }))
+    .filter(hasUnopenedActivity);
+  // The shared helper needs a visit to call a completion unread; a never-opened child is unread too.
+  const dot =
+    resolveSidebarFolderDot(unopened) ??
+    (unopened.some((thread) => resolveSidebarRowStatus(thread) === "ready") ? "unread" : null);
   return { current, done, dot };
 }
 

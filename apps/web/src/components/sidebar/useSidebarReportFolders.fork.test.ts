@@ -16,9 +16,10 @@ const runtime = {
 
 function child(
   id: string,
-  overrides: { status?: "completed" | "failed"; lastVisitedAt?: string } = {},
+  overrides: { status?: "completed" | "failed" | "running"; lastVisitedAt?: string | null } = {},
 ): EnvironmentThreadShell {
   const status = overrides.status ?? "completed";
+  const running = status === "running";
   return {
     environmentId: EnvironmentId.make("env-1"),
     id: ThreadId.make(id),
@@ -32,10 +33,16 @@ function child(
       assistantMessageId: null,
       requestedAt: "2026-03-09T10:00:00.000Z",
       startedAt: "2026-03-09T10:00:00.000Z",
-      completedAt: "2026-03-09T10:05:00.000Z",
+      completedAt: running ? null : "2026-03-09T10:05:00.000Z",
     },
-    lastVisitedAt: overrides.lastVisitedAt ?? "2026-03-09T10:06:00.000Z",
-    runtime: status === "failed" ? { ...runtime, status: "failed" as const } : null,
+    lastVisitedAt:
+      overrides.lastVisitedAt === undefined ? "2026-03-09T10:06:00.000Z" : overrides.lastVisitedAt,
+    runtime:
+      status === "failed"
+        ? { ...runtime, status: "failed" as const }
+        : running
+          ? { ...runtime, status: "running" as const }
+          : null,
   } as unknown as EnvironmentThreadShell;
 }
 
@@ -70,6 +77,8 @@ describe("splitReportFolder", () => {
 
     expect(result.done).toEqual([seenFailure]);
     expect(result.current).toEqual([unseenFailure]);
+    // Opening a failure does not settle it, but it still folds away.
+    expect(split([seenFailure], { "seen-failure": "active" }).done).toEqual([seenFailure]);
   });
 
   it("lights the dot only for an unopened child that is not settled", () => {
@@ -85,5 +94,18 @@ describe("splitReportFolder", () => {
     expect(
       split([activeOpened, activeUnopened], { "active-unopened": "active" }, [activeOpened]).dot,
     ).toBe("unread");
+  });
+
+  it("counts never-opened children and ignores opened working ones", () => {
+    const shown = child("shown");
+    const hiddenBehind = (thread: EnvironmentThreadShell) =>
+      split([shown, thread], {}, [shown]).dot;
+    expect(hiddenBehind(child("never-opened", { lastVisitedAt: null }))).toBe("unread");
+    expect(hiddenBehind(child("opened-working", { status: "running" }))).toBeNull();
+    expect(
+      hiddenBehind(
+        child("unopened-working", { status: "running", lastVisitedAt: "2026-03-09T09:00:00.000Z" }),
+      ),
+    ).toBe("working");
   });
 });
