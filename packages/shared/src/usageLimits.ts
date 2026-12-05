@@ -1,4 +1,8 @@
 import {
+  DEFAULT_CODEX_EXHAUSTION_MODE,
+  type CodexCreditPolicy,
+  type CodexExhaustionMode,
+  type CodexPrimedReset,
   type CodexFunding,
   type EnvironmentId,
   type ModelSelection,
@@ -200,6 +204,7 @@ export type LimitPresentations = ReadonlyMap<
     readonly entry: { readonly target: { readonly label: string } };
     readonly serverConfig: {
       readonly providers: readonly ServerProvider[];
+      readonly settings?: Pick<ServerSettings, "codexExhaustionMode"> | undefined;
       readonly usageLimitSources?: UsageLimitSourceSnapshots | undefined;
     } | null;
   }
@@ -343,6 +348,16 @@ export interface LimitAccount {
     readonly input: ProviderConsumeResetCreditInput;
   } | null;
   readonly limits: ServerProviderUsageLimits;
+  readonly codexExhaustionMode?: CodexExhaustionMode | undefined;
+  readonly codexPrimedResets?: readonly CodexPrimedReset[] | undefined;
+}
+
+export function codexHubUsage(policy: CodexCreditPolicy | undefined, account: string | undefined) {
+  return {
+    codexExhaustionMode:
+      (account ? policy?.effective_modes?.[account] : undefined) ?? ("drain" as const),
+    codexPrimedResets: policy?.primed_resets?.filter((reset) => reset.account === account) ?? [],
+  };
 }
 
 export function groupHttpQuotaWindows(windows: ReadonlyArray<ServerProviderUsageWindow>) {
@@ -465,6 +480,10 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       accentColor: previous.accentColor ?? next.accentColor,
       environments,
       sourceLabel: environments.length > 0 ? null : (previous.sourceLabel ?? next.sourceLabel),
+      codexExhaustionMode:
+        (next.sourceLabel ? next : previous).codexExhaustionMode ?? winner.codexExhaustionMode,
+      codexPrimedResets:
+        (next.sourceLabel ? next : previous).codexPrimedResets ?? winner.codexPrimedResets,
       redeem:
         hubRedeems.get(key)?.redeem ??
         (creditSource ? creditSource.redeem : (winner.redeem ?? previous.redeem ?? next.redeem)),
@@ -510,6 +529,13 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         sourceLabel: null,
         redeem: { environmentId, input: { instanceId: provider.instanceId } },
         limits: provider.usageLimits,
+        ...(provider.driver === "codex"
+          ? {
+              codexExhaustionMode:
+                presentation.serverConfig?.settings?.codexExhaustionMode ??
+                DEFAULT_CODEX_EXHAUSTION_MODE,
+            }
+          : {}),
       });
     }
   }
@@ -561,6 +587,9 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
               }
             : null,
           limits: account.usageLimits,
+          ...(account.driver === "codex"
+            ? codexHubUsage(source.codexCreditPolicy, account.routerAlias)
+            : {}),
         });
       }
     }

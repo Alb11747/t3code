@@ -1,5 +1,7 @@
 import type {
   CodexCreditPolicy,
+  CodexExhaustionMode,
+  CodexPrimedReset,
   ProviderConsumeResetCreditInput,
   ServerProviderResetCredits,
   ServerProviderUsageCredits,
@@ -50,6 +52,31 @@ export function formatCodexExpectedReset(
     : formatter.resolvedOptions().timeZone;
   const window = resolve(reset.window === "5h" ? msg("5-hour window") : msg("Weekly window"));
   return resolve(msg`Expected reset ${{ date }} (${{ timezone }}) · ${{ window }}`);
+}
+
+export function formatCodexExhaustionMode(mode: CodexExhaustionMode, resolve: M = mFallback) {
+  return resolve(mode === "full" ? msg("Stop at 100%") : msg("Stop when credits drain"));
+}
+
+export function formatCodexPrimedReset(
+  reset: CodexPrimedReset,
+  locale: string,
+  resolve: M = mFallback,
+) {
+  const date = new Intl.DateTimeFormat(locale, {
+    timeZone: "America/New_York",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZoneName: "short",
+  }).format(Date.parse(reset.expires_at));
+  const count = reset.claims_remaining;
+  return resolve(
+    count === 1
+      ? msg`Reset primed until ${{ date }}, 1 claim`
+      : msg`Reset primed until ${{ date }}, ${{ count }} claims`,
+  );
 }
 
 /** @public */

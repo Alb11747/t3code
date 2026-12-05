@@ -13252,5 +13252,10 @@
   "629388ee9db5b3d9": "Para tu información",
   "a4ca8b45c2ea3abe": "Mensaje no disponible.",
   "adce986904f56c06": "1 turno terminado",
-  "ffcfc3d5389fdadb": "Abrir chat"
+  "ffcfc3d5389fdadb": "Abrir chat",
+  "bbede2549a0c133d": "Detener al 100 %",
+  "a1398e60303140c1": "Detener cuando empiecen a gastarse los créditos",
+  "c66a06d133a94895": ["Restablecimiento preparado hasta ", ["date"], ", 1 canje"],
+  "a8c0188a2427b22f": ["Restablecimiento preparado hasta ", ["date"], ", ", ["count"], " canjes"],
+  "b644d4efe89fd660": ["Modo de detención: ", ["mode"]]
 }

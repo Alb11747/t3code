@@ -1,5 +1,9 @@
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
-import { RouterAccountAlias } from "./providerUsageLimits.ts";
+import {
+  CodexExhaustionMode,
+  DEFAULT_CODEX_EXHAUSTION_MODE,
+  RouterAccountAlias,
+} from "./providerUsageLimits.ts";
 import {
   AuthOrchestrationOperateScope,
   AuthAccessWriteScope,
@@ -1878,6 +1882,9 @@ export const ServerSettings = Schema.Struct({
    */
   agentsCanRedeemResetCredits: Schema.optionalKey(Schema.Boolean),
   agentsCanAllowCodexCredits: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  codexExhaustionMode: CodexExhaustionMode.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_CODEX_EXHAUSTION_MODE)),
+  ),
   textGenerators: Schema.Record(ProviderInstanceId, TextGeneratorConfig).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
@@ -2353,6 +2360,7 @@ export const ServerSettingsPatch = Schema.Struct({
   ),
   agentsCanRedeemResetCredits: Schema.optionalKey(Schema.Boolean),
   agentsCanAllowCodexCredits: Schema.optionalKey(Schema.Boolean),
+  codexExhaustionMode: Schema.optionalKey(CodexExhaustionMode),
   // Merge per entry like usageLimitSources; null removes an entry.
   textGenerators: Schema.optionalKey(
     Schema.Record(ProviderInstanceId, Schema.NullOr(TextGeneratorConfig)),
@@ -2412,6 +2420,7 @@ export function requiredScopesForServerSettingsPatch(
       // Fork: as redeeming a reset yourself does.
       key === "agentsCanRedeemResetCredits" ||
       key === "agentsCanAllowCodexCredits" ||
+      key === "codexExhaustionMode" ||
       key === "textGenerators" ||
       key === "secretProviders" ||
       // A server is a command T3 runs for every agent, like a provider binary.

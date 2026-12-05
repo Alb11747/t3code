@@ -26,12 +26,14 @@ import {
   formatDuration,
   formatResetsIn,
   formatUsageCredits,
+  formatCodexExhaustionMode,
+  formatCodexPrimedReset,
   poolCapacityNote,
   resetCreditChoices,
 } from "@t3tools/shared/usageLimitsCopy";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import { T, Var, part, plural, useGT, useMessages } from "gt-react";
+import { T, Var, part, plural, useGT, useLocale, useMessages } from "gt-react";
 import { RotateCwIcon, TicketIcon } from "lucide-react";
 import {
   createContext,
@@ -140,6 +142,7 @@ function LimitCellCard({
   readonly onRedeem: (choice: ResetCreditChoice) => void;
 }) {
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
+  const locale = useLocale();
   const gt = useGT();
   const m = useMessages();
   const remaining = remainingPercent(window);
@@ -180,6 +183,18 @@ function LimitCellCard({
             {formatUpcomingTimestamp(account.subscriptionEndsAt, timestampFormat, now)}
           </DetailRow>
         ) : null}
+        {account.codexExhaustionMode ? (
+          <DetailRow label={gt`Exhaustion mode`}>
+            {formatCodexExhaustionMode(account.codexExhaustionMode, m)}
+          </DetailRow>
+        ) : null}
+        {account.codexPrimedResets
+          ?.filter((reset) => reset.claims_remaining > 0 && Date.parse(reset.expires_at) > now)
+          .map((reset) => (
+            <p key={reset.source} className="text-xs text-muted-foreground">
+              {formatCodexPrimedReset(reset, locale, m)}
+            </p>
+          ))}
         {account.limits.usageCredits ? (
           <DetailRow label={gt`Credits`}>
             {formatUsageCredits(account.limits.usageCredits, m)}

@@ -5,6 +5,8 @@ import { ModelSelection } from "./modelSelection.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
 import {
   CodexCreditPolicy,
+  CodexExhaustionMode,
+  CodexPrimedReset,
   RouterAccountAlias,
   ServerProviderUsageLimits,
   UsageLimitSourceAccount,
@@ -327,6 +329,8 @@ export const AccountUsageSummary = Schema.Struct({
   checkedAt: IsoDateTime,
   windows: Schema.Array(UsageWindowSummary),
   usageCredits: ServerProviderUsageLimits.fields.usageCredits,
+  codexExhaustionMode: Schema.optional(CodexExhaustionMode),
+  codexPrimedResets: Schema.optional(Schema.Array(CodexPrimedReset)),
   /** Banked rate-limit resets the account could redeem. */
   resetCredits: Schema.optional(Schema.Number),
   /** Present when resets differ in what they refill; redeem one by its `creditId`. */

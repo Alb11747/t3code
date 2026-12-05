@@ -1,4 +1,5 @@
 import type { AccountUsageSummary, ThreadAccountUsage } from "@t3tools/contracts";
+import { formatCodexPrimedReset } from "@t3tools/shared/usageLimitsCopy";
 import * as DateTime from "effect/DateTime";
 
 const minute = 60_000;
@@ -87,6 +88,12 @@ export function formatUsage(usage: ThreadAccountUsage, now: number): string {
       account.driver === "claudeAgent" || identity === account.driver ? "" : account.driver;
     const label = [driver, shortName(identity), account.plan ?? plan].filter(Boolean).join(" ");
     const parts = [label, ...account.windows.map(windowText)];
+    if (account.codexExhaustionMode) parts.push(`mode ${account.codexExhaustionMode}`);
+    for (const reset of account.codexPrimedResets ?? []) {
+      if (reset.claims_remaining > 0 && Date.parse(reset.expires_at) > now) {
+        parts.push(formatCodexPrimedReset(reset, "en-US"));
+      }
+    }
     if (account.unavailable) {
       const status = /\b[45]\d{2}\b/.exec(account.unavailable)?.[0];
       parts.push(status ? `unavailable (${status})` : "unavailable");

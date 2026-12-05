@@ -43,7 +43,7 @@ import {
   threadAccountChoiceFor,
   threadAccountChoiceStalls,
 } from "@t3tools/contracts";
-import { compareUsageWindowKinds } from "@t3tools/shared/usageLimits";
+import { codexHubUsage, compareUsageWindowKinds } from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
@@ -1436,10 +1436,10 @@ export const make = Effect.gen(function* () {
     return result;
   });
 
-  const agentsCanRedeem = settingsService.getSettings.pipe(
-    Effect.map(agentsCanRedeemResetCreditsOf),
+  const readUsageSettings = settingsService.getSettings.pipe(
     Effect.mapError(() => fail("Could not read settings.")),
   );
+  const agentsCanRedeem = readUsageSettings.pipe(Effect.map(agentsCanRedeemResetCreditsOf));
 
   const describeChoice = Effect.fn("ThreadAccounts.describeChoice")(function* (
     choice: ThreadAccountChoice,
@@ -1452,11 +1452,12 @@ export const make = Effect.gen(function* () {
   });
 
   const usage = Effect.fn("ThreadAccounts.usage")(function* (input: ThreadAccountUsageInput) {
-    const [providerList, snapshots, agentsCanRedeemResetCredits] = yield* Effect.all([
+    const [providerList, snapshots, settings] = yield* Effect.all([
       providers.getProviders,
       sources.current,
-      agentsCanRedeem,
+      readUsageSettings,
     ]);
+    const agentsCanRedeemResetCredits = agentsCanRedeemResetCreditsOf(settings);
     const native = providerList.flatMap((provider) =>
       provider.enabled && provider.usageLimits && !behindHub(provider)
         ? [
@@ -1465,6 +1466,9 @@ export const make = Effect.gen(function* () {
               driver: provider.driver,
               ...(provider.auth.email ? { email: provider.auth.email } : {}),
               ...usageSummary(provider.usageLimits),
+              ...(provider.driver === "codex"
+                ? { codexExhaustionMode: settings.codexExhaustionMode }
+                : {}),
             },
           ]
         : [],
@@ -1511,6 +1515,9 @@ export const make = Effect.gen(function* () {
                   ? { subscriptionEndsAt: account.subscriptionEndsAt }
                   : {}),
                 ...usageSummary(account.usageLimits),
+                ...(account.driver === "codex"
+                  ? codexHubUsage(source.codexCreditPolicy, account.routerAlias)
+                  : {}),
               })),
               ...(source.quotaAccounts
                 ? {

@@ -14305,5 +14305,10 @@
   "629388ee9db5b3d9": "Do wiadomości",
   "a4ca8b45c2ea3abe": "Wiadomość jest niedostępna.",
   "adce986904f56c06": "Ukończono 1 turę",
-  "ffcfc3d5389fdadb": "Otwórz czat"
+  "ffcfc3d5389fdadb": "Otwórz czat",
+  "bbede2549a0c133d": "Zatrzymaj przy 100%",
+  "a1398e60303140c1": "Zatrzymaj, gdy zacznie ubywać kredytów",
+  "c66a06d133a94895": ["Reset przygotowany do ", ["date"], ", 1 wykorzystanie"],
+  "a8c0188a2427b22f": ["Reset przygotowany do ", ["date"], ", ", ["count"], " wykorzystań"],
+  "b644d4efe89fd660": ["Tryb zatrzymania: ", ["mode"]]
 }

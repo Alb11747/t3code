@@ -11,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as Settings from "../serverSettings.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ThreadUsage from "./ThreadUsageCheck.fork.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
@@ -29,6 +30,13 @@ const window = (id: string, usedPercent: number, resetsAt = RESET): ServerProvid
 describe("thread usage checks", () => {
   it.effect.each([
     { name: "allows a full weekly bar without credit drain", balance: 20, limited: false },
+    {
+      name: "native full mode blocks without a drop",
+      mode: "full" as const,
+      initialPercent: 99,
+      balance: 20,
+      limited: true,
+    },
     { name: "holds after credits drain", balance: 19, limited: true },
     {
       name: "holds on five-hour drain while the weekly bar has room",
@@ -104,6 +112,7 @@ describe("thread usage checks", () => {
       gap = 1_000,
       initialPercent = 100,
       limited,
+      mode,
       percent = 100,
       plan = "plus",
       rebound,
@@ -142,6 +151,9 @@ describe("thread usage checks", () => {
           usageLimits: initial,
         } as unknown as ServerProvider;
         const layer = ThreadUsage.layer.pipe(
+          Layer.provide(
+            Settings.layerTest(mode === undefined ? {} : { codexExhaustionMode: mode }),
+          ),
           Layer.provide(
             Layer.mergeAll(
               Layer.mock(ProviderRegistry.ProviderRegistry)({
@@ -226,6 +238,7 @@ describe("thread usage checks", () => {
           },
         } as unknown as ServerProvider;
         const layer = ThreadUsage.layer.pipe(
+          Layer.provide(Settings.layerTest({})),
           Layer.provide(
             Layer.mergeAll(
               Layer.mock(ProviderRegistry.ProviderRegistry)({
@@ -325,6 +338,7 @@ it.effect.each([
       ].filter((account) => boundPresent || account.routerAlias !== boundAccount),
     } as unknown as UsageLimitSourceSnapshot;
     const layer = ThreadUsage.layer.pipe(
+      Layer.provide(Settings.layerTest({})),
       Layer.provide(
         Layer.mergeAll(
           Layer.mock(ProviderRegistry.ProviderRegistry)({
@@ -382,6 +396,7 @@ it.effect("uses scoped router quota for an expected reset and its early release"
     let exhausted = true;
     let previewCalls = 0;
     let expectationActive = false;
+    let effectiveMode: "full" | "drain" | undefined;
     const policy = {
       enabled: true,
       revision: "fixture",
@@ -408,6 +423,7 @@ it.effect("uses scoped router quota for an expected reset and its early release"
       ],
     } as unknown as UsageLimitSourceSnapshot;
     const layer = ThreadUsage.layer.pipe(
+      Layer.provide(Settings.layerTest({})),
       Layer.provide(
         Layer.mergeAll(
           Layer.mock(ProviderRegistry.ProviderRegistry)({
@@ -418,7 +434,14 @@ it.effect("uses scoped router quota for an expected reset and its early release"
             current: Effect.sync(() => [
               {
                 ...hub,
-                codexCreditPolicy: expectationActive ? policy : { ...policy, expected_resets: [] },
+                codexCreditPolicy: {
+                  ...policy,
+                  mode: "full",
+                  expected_resets: expectationActive ? policy.expected_resets : [],
+                  ...(effectiveMode === undefined
+                    ? {}
+                    : { effective_modes: { [account]: effectiveMode } }),
+                },
               },
             ]),
             refresh: Effect.void,
@@ -455,6 +478,10 @@ it.effect("uses scoped router quota for an expected reset and its early release"
     yield* Effect.gen(function* () {
       const usage = yield* ThreadUsage.ThreadUsageCheck;
       const modelSelection = { instanceId, model: "gpt-5" };
+      expect(yield* usage.check({ modelSelection })).toEqual({ status: "available" });
+      effectiveMode = "full";
+      expect(yield* usage.check({ modelSelection })).toEqual({ status: "limited", resetAt: RESET });
+      effectiveMode = "drain";
       expect(yield* usage.check({ modelSelection })).toEqual({ status: "available" });
       expect(previewCalls).toBe(0);
       expectationActive = true;

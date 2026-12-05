@@ -2,6 +2,7 @@ import {
   claudeWindowApplies,
   threadAccountChoiceFor,
   type ModelSelection,
+  type CodexExhaustionMode,
   type ServerProvider,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
@@ -16,6 +17,7 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as Settings from "../serverSettings.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
 import { accountResetAtMs } from "./usageResetSnooze.fork.ts";
 
@@ -115,6 +117,9 @@ function codexDrainingWindows(
   );
 }
 
+const hubCreditKey = (sourceId: string, accountId: string) =>
+  JSON.stringify(["hub", sourceId, accountId]);
+
 export class ThreadUsageCheck extends Context.Reference<{
   readonly changes: Stream.Stream<void>;
   readonly codexChanges?: Stream.Stream<void>;
@@ -145,6 +150,7 @@ function verdict(
   after: number,
   planOnly: boolean,
   retainCodexExhaustion: boolean,
+  codexMode: CodexExhaustionMode,
   codexDraining: (limits: ServerProviderUsageLimits) => ReadonlyArray<ServerProviderUsageWindow>,
 ): UsageVerdict {
   if (
@@ -172,11 +178,25 @@ function verdict(
         Date.parse(window.resetsAt) <= now,
     );
     const draining = codexDraining(scopedLimits);
-    const flagged = limits.rateLimitReached === true && block !== undefined && !weeklyReset;
-    if (draining.length > 0 || flagged) {
+    const flagged =
+      codexMode === "drain" &&
+      limits.rateLimitReached === true &&
+      block !== undefined &&
+      !weeklyReset;
+    const fullWindows =
+      codexMode === "full"
+        ? windows.filter((window) => window.kind === "session" || window.kind === "weekly")
+        : [];
+    const full =
+      exhaustedUsageWindow(
+        { ...provider, usageLimits: { ...scopedLimits, windows: fullWindows } },
+        now,
+        model,
+      ) !== undefined;
+    if (full || flagged || (codexMode === "drain" && draining.length > 0)) {
       const reset = accountResetAtMs(
         provider.driver,
-        flagged ? scopedLimits : { ...scopedLimits, windows: draining },
+        flagged ? scopedLimits : { ...scopedLimits, windows: full ? fullWindows : draining },
         model,
         now,
       );
@@ -217,6 +237,7 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const providers = yield* ProviderRegistry.ProviderRegistry;
     const sources = yield* UsageLimitSources.UsageLimitSources;
+    const settings = yield* Settings.ServerSettingsService;
     // A restart has no prior sample. A full bar alone still allows the first turn.
     const codexCreditReadings = new Map<string, CreditReading>();
     const changes = Stream.merge(
@@ -273,7 +294,14 @@ export const layer = Layer.effect(
     ).pipe(Stream.map(() => undefined));
     return {
       changes,
-      codexChanges,
+      codexChanges: Stream.merge(
+        codexChanges,
+        settings.streamChanges.pipe(
+          Stream.map((settings) => settings.codexExhaustionMode),
+          Stream.changes,
+          Stream.map(() => undefined),
+        ),
+      ),
       refreshCodexCreditPolicies: sources.refreshCodexCreditPolicies,
       check: Effect.fn("ThreadUsageCheck.check")(function* (input) {
         const { instanceId, model } = input.modelSelection;
@@ -327,7 +355,11 @@ export const layer = Layer.effect(
                 record.auth.workspaceId,
               ])
             : undefined;
-        const read = (limits: ServerProviderUsageLimits | undefined, account?: string) =>
+        const read = (
+          limits: ServerProviderUsageLimits | undefined,
+          account?: string,
+          codexMode: CodexExhaustionMode = "drain",
+        ) =>
           verdict(
             provider,
             model,
@@ -337,6 +369,7 @@ export const layer = Layer.effect(
             planOnly,
             provider.driver === "codex" &&
               (input.retainCodexExhaustion === true || routerProtected),
+            codexMode,
             (current) => codexDrainingWindows(codexCreditReadings, account, current, now),
           );
         if (!hubBacked) {
@@ -356,9 +389,18 @@ export const layer = Layer.effect(
               now,
             );
           }
-          return current === undefined
-            ? { status: "unknown" }
-            : read(current.usageLimits, nativeAccount(current));
+          if (current === undefined) return { status: "unknown" } as const;
+          if (provider.driver !== "codex" || !planOnly) return read(current.usageLimits);
+          const config = yield* settings.getSettings.pipe(
+            Effect.catch((error) =>
+              Effect.logWarning("Could not read Codex exhaustion mode", error).pipe(
+                Effect.as(undefined),
+              ),
+            ),
+          );
+          return config === undefined
+            ? ({ status: "unknown" } as const)
+            : read(current.usageLimits, nativeAccount(current), config.codexExhaustionMode);
         }
         if (provider.driver === "codex" && planOnly && !input.allowCodexCredits) {
           const possible = hubs.filter(
@@ -460,19 +502,29 @@ export const layer = Layer.effect(
         if (bindingUnknown && input.nativeSession !== undefined) {
           return { status: "unknown" } as const;
         }
-        const verdicts = selected.map(({ account, sourceId }) => {
-          const key = JSON.stringify(["hub", sourceId, account.id]);
-          const previous =
-            input.refresh && planOnly && provider.driver === "codex"
-              ? initialHubs
-                  .find((hub) => hub.id === sourceId)
-                  ?.accounts.find((entry) => entry.id === account.id)?.usageLimits
-              : undefined;
-          if (previous && !previous.unavailable && !previous.needsUsageAccess) {
-            codexDrainingWindows(codexCreditReadings, key, previous, now);
-          }
-          return read(account.usageLimits, key);
-        });
+        const verdicts = yield* Effect.forEach(
+          selected,
+          Effect.fnUntraced(function* ({ account, sourceId }) {
+            const key = hubCreditKey(sourceId, account.id);
+            const previous =
+              input.refresh && planOnly && provider.driver === "codex"
+                ? initialHubs
+                    .find((hub) => hub.id === sourceId)
+                    ?.accounts.find((entry) => entry.id === account.id)?.usageLimits
+                : undefined;
+            if (previous && !previous.unavailable && !previous.needsUsageAccess) {
+              codexDrainingWindows(codexCreditReadings, key, previous, now);
+            }
+            const effectiveModes = hubs.find((hub) => hub.id === sourceId)?.codexCreditPolicy
+              ?.effective_modes;
+            const alias = account.routerAlias;
+            const mode =
+              effectiveModes && alias
+                ? effectiveModes[(yield* sources.routerAlias(sourceId))(alias)]
+                : undefined;
+            return read(account.usageLimits, key, mode);
+          }),
+        );
         if (verdicts.some((entry) => entry.status === "available")) {
           return {
             status:

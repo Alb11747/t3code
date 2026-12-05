@@ -123,6 +123,16 @@ it.effect("publishes a Codex credit policy through the server config subscriptio
   const policy = {
     enabled: true,
     revision: "0",
+    mode: "full",
+    effective_modes: { [alias]: "drain" },
+    primed_resets: [
+      {
+        account: alias,
+        claims_remaining: 2,
+        expires_at: "2026-12-09T07:59:59Z",
+        source: "fixture",
+      },
+    ],
     expected_resets: [
       {
         account: alias,

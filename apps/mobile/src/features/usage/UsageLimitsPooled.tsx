@@ -22,6 +22,8 @@ import {
   collectLimitNotices,
   cursorUsageWindowDetails,
   formatCodexExpectedReset,
+  formatCodexExhaustionMode,
+  formatCodexPrimedReset,
   formatDuration,
   formatUsageCredits,
   poolCapacityNote,
@@ -827,6 +829,7 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
   const window = pool?.members.find((member) => member.account.key === accountKey)?.window;
   const evenPace = window ? paceRemainingPercent(window, now) : null;
   const reset = pool?.resets.find((candidate) => candidate.member.account.key === accountKey);
+  const locale = useLocale();
   const gt = useGT();
   const m = useMessages();
   return (
@@ -857,6 +860,20 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
                   {account.plan}
                 </Text>
               ) : null}
+              {account.codexExhaustionMode ? (
+                <Text className="text-sm text-foreground-muted">
+                  {gt`Exhaustion mode: ${{ mode: formatCodexExhaustionMode(account.codexExhaustionMode, m) }}`}
+                </Text>
+              ) : null}
+              {account.codexPrimedResets
+                ?.filter(
+                  (reset) => reset.claims_remaining > 0 && Date.parse(reset.expires_at) > now,
+                )
+                .map((reset) => (
+                  <Text key={reset.source} className="text-sm text-foreground-muted">
+                    {formatCodexPrimedReset(reset, locale, m)}
+                  </Text>
+                ))}
               {account.limits.usageCredits ? (
                 <Text selectable className="text-sm text-foreground-muted">
                   {gt`Credits ${{ value: formatUsageCredits(account.limits.usageCredits, m) }}`}

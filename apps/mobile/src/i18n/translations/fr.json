@@ -13312,5 +13312,16 @@
   "629388ee9db5b3d9": "Pour info",
   "a4ca8b45c2ea3abe": "Message indisponible.",
   "adce986904f56c06": "1 tour terminé",
-  "ffcfc3d5389fdadb": "Ouvrir la conversation"
+  "ffcfc3d5389fdadb": "Ouvrir la conversation",
+  "bbede2549a0c133d": "Arrêter à 100 %",
+  "a1398e60303140c1": "Arrêter dès que les crédits diminuent",
+  "c66a06d133a94895": ["Réinitialisation prête jusqu’au ", ["date"], ", 1 utilisation"],
+  "a8c0188a2427b22f": [
+    "Réinitialisation prête jusqu’au ",
+    ["date"],
+    ", ",
+    ["count"],
+    " utilisations"
+  ],
+  "b644d4efe89fd660": ["Mode d’arrêt : ", ["mode"]]
 }

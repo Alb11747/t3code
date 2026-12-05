@@ -163,10 +163,25 @@ export const CodexExpectedReset = Schema.Struct({
   timezone: Schema.optional(TrimmedNonEmptyString),
   source: TrimmedNonEmptyString,
 });
+export const CodexExhaustionMode = Schema.Literals(["full", "drain"]);
+export type CodexExhaustionMode = typeof CodexExhaustionMode.Type;
+export const DEFAULT_CODEX_EXHAUSTION_MODE: CodexExhaustionMode = "drain";
+
+export const CodexPrimedReset = Schema.Struct({
+  account: RouterAccountAlias,
+  claims_remaining: NonNegativeInt,
+  expires_at: IsoDateTime,
+  source: TrimmedNonEmptyString,
+});
+export type CodexPrimedReset = typeof CodexPrimedReset.Type;
+
 export const CodexCreditPolicy = Schema.Struct({
   enabled: Schema.Boolean,
   expected_resets: Schema.Array(CodexExpectedReset),
   revision: TrimmedNonEmptyString,
+  mode: Schema.optional(CodexExhaustionMode),
+  primed_resets: Schema.optional(Schema.Array(CodexPrimedReset)),
+  effective_modes: Schema.optional(Schema.Record(Schema.String, CodexExhaustionMode)),
 });
 export type CodexCreditPolicy = typeof CodexCreditPolicy.Type;
 export const CodexCreditProtectionInput = Schema.Struct({

@@ -13289,5 +13289,10 @@
   "629388ee9db5b3d9": "Zur Info",
   "a4ca8b45c2ea3abe": "Nachricht nicht verfügbar.",
   "adce986904f56c06": "1 Runde beendet",
-  "ffcfc3d5389fdadb": "Chat öffnen"
+  "ffcfc3d5389fdadb": "Chat öffnen",
+  "bbede2549a0c133d": "Bei 100 % stoppen",
+  "a1398e60303140c1": "Stoppen, sobald Guthaben verbraucht wird",
+  "c66a06d133a94895": ["Reset vorbereitet bis ", ["date"], ", 1 Einlösung"],
+  "a8c0188a2427b22f": ["Reset vorbereitet bis ", ["date"], ", ", ["count"], " Einlösungen"],
+  "b644d4efe89fd660": ["Stoppmodus: ", ["mode"]]
 }

@@ -13249,5 +13249,10 @@
   "629388ee9db5b3d9": "Para sua informação",
   "a4ca8b45c2ea3abe": "Mensagem indisponível.",
   "adce986904f56c06": "1 turno concluído",
-  "ffcfc3d5389fdadb": "Abrir conversa"
+  "ffcfc3d5389fdadb": "Abrir conversa",
+  "bbede2549a0c133d": "Parar a 100%",
+  "a1398e60303140c1": "Parar quando os créditos começarem a ser gastos",
+  "c66a06d133a94895": ["Redefinição preparada até ", ["date"], ", 1 resgate"],
+  "a8c0188a2427b22f": ["Redefinição preparada até ", ["date"], ", ", ["count"], " resgates"],
+  "b644d4efe89fd660": ["Modo de parada: ", ["mode"]]
 }

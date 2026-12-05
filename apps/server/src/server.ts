@@ -864,7 +864,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provideMerge(
       Layer.mergeAll(
         ThreadAccountRouting.layer,
-        ThreadUsageCheck.layer,
+        ThreadUsageCheck.layer.pipe(Layer.provide(layerServerSettings)),
         TurnNotices.layer,
         ClaudePacing.layer,
         CodexPacing.layer,
