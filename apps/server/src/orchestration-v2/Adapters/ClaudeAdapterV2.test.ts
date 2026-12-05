@@ -81,7 +81,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { Tool } from "effect/ai";
+import { McpSchema, Tool } from "effect/ai";
 import { formatClaudeResumeCompactionQuestion } from "@t3tools/shared/claudeCompaction";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -94,6 +94,7 @@ import { WorkflowAgentTranscriptReadObserver } from "../workflowAgentTranscript.
 import * as ServerConfig from "../../config.ts";
 import { T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH } from "@t3tools/provider-core/server/orchestrationInstructions";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import { linkedCallersOnly } from "../../mcp/McpInvocationContext.ts";
 import { PreviewControlsToolkit } from "../../mcp/toolkits/previewControls/tools.ts";
 import { HtmlToolkit } from "../../mcp/toolkits/html/tools.ts";
 import { MessageToolkit } from "../../mcp/toolkits/message/tools.ts";
@@ -946,7 +947,7 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
     assert.notEqual(clearedKey, initialKey);
   });
 
-  it("matches the read-only allowlist to the orchestrator toolkit annotations", () => {
+  it("matches the read-only allowlist to the tool annotations for Claude clients", () => {
     const readOnlyToolNames = [
       ...Object.values(OrchestratorToolkit.tools),
       ...Object.values(ThreadToolkit.tools),
@@ -959,7 +960,11 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
       ...Object.values(MessageToolkit.tools),
       ...Object.values(MessageSearchToolkit.tools),
     ]
-      .filter((tool) => Context.get(tool.annotations, Tool.Readonly))
+      .filter(
+        (tool) =>
+          Context.get(tool.annotations, Tool.Readonly) &&
+          Context.getOrUndefined(tool.annotations, McpSchema.EnabledWhen) !== linkedCallersOnly,
+      )
       .map((tool) => `mcp__t3-code__${tool.name}`)
       .sort();
 

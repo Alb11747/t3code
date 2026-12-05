@@ -38,9 +38,14 @@ it.effect("keeps hosts independent when serials collide and another host fails",
       ),
     );
     const host = (id: string, failed = false): DeviceHost.DeviceHost["Service"] => {
-      const run = (command: string) =>
+      const run: DeviceHost.DeviceHostAgentReady["run"] = (command, args) =>
         Effect.succeed({
-          stdout: command === "emulator" ? "" : " V....D libx264",
+          stdout:
+            command === "adb" && args[0] === "devices"
+              ? "List of devices attached\nemulator-5554\tdevice\n"
+              : command === "emulator"
+                ? ""
+                : " V....D libx264",
           stderr: "",
           code: 0,
         });
