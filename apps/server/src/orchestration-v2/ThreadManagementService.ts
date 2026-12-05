@@ -965,9 +965,8 @@ const make = Effect.gen(function* () {
   const sendToThread: ThreadManagementServiceShape["sendToThread"] = Effect.fn(
     "ThreadManagementService.sendToThread",
   )(function* (input) {
-    const agentMessage = input.createdBy === "agent" && input.creationSource === "mcp";
-    const nowDelivery =
-      agentMessage && (input.mode === "auto" || input.mode === "steer") && input.inboxOnly !== true;
+    const requestedMode =
+      input.createdBy === "agent" && input.mode === "steer" ? "auto" : input.mode;
     const target = yield* getProjectThreadRecords(input, ["runs", "providerTurns"]);
     if (target.thread.archivedAt !== null) {
       return yield* new ThreadManagementThreadArchivedError({
@@ -982,8 +981,8 @@ const make = Effect.gen(function* () {
         input.maxPendingMessages !== undefined ||
         input.freshContext === true ||
         input.outputSchema !== undefined ||
-        input.mode === "steer" ||
-        input.mode === "restart")
+        requestedMode === "steer" ||
+        requestedMode === "restart")
     ) {
       return yield* new ThreadManagementContextPolicyError({
         threadId: input.threadId,
@@ -1072,9 +1071,10 @@ const make = Effect.gen(function* () {
         });
       }
     }
+    const nowDelivery =
+      input.inboxOnly !== true && (requestedMode === "auto" || requestedMode === "steer");
     const autoTarget =
-      input.inboxOnly !== true &&
-      (input.mode === "auto" || (input.mode === "steer" && input.createdBy === "agent"))
+      input.inboxOnly !== true && requestedMode === "auto"
         ? (steerableRun ?? latestActiveRun(target))
         : undefined;
     const held = autoTarget === undefined ? null : yield* keepWarm.find(input.threadId);
@@ -1094,9 +1094,9 @@ const make = Effect.gen(function* () {
       input.inboxOnly === true ||
       queuesForRouterHold ||
       input.outputSchema !== undefined ||
-      (input.freshContext && (input.mode === "steer" || input.mode === "restart"))
+      (input.freshContext && (requestedMode === "steer" || requestedMode === "restart"))
         ? "queue"
-        : input.mode;
+        : requestedMode;
     const explicitSteer = mode === "steer" || mode === "restart";
     const steeringTarget =
       mode === "steer" ? (steerableRun ?? latestActiveRun(target)) : steerableRun;
@@ -1194,10 +1194,10 @@ const make = Effect.gen(function* () {
       ...(mode === "auto" && input.scheduledTaskId !== undefined
         ? { queueIntent: "auto" as const }
         : {}),
-      ...(nowDelivery ? { nowDelivery: true as const } : {}),
       ...(input.mode === "queue" && input.inboxOnly !== true
         ? { explicitQueue: true as const }
         : {}),
+      ...(nowDelivery ? { nowDelivery: true as const } : {}),
       createdBy: input.createdBy,
       creationSource: input.creationSource,
     }).pipe(
@@ -1224,7 +1224,9 @@ const make = Effect.gen(function* () {
     )?.event;
     const run =
       inboxReceipt?.type === "run.created"
-        ? inboxReceipt.payload
+        ? (projection.runs.find(
+            (run) => run.id === inboxReceipt.payload.id && run.deliveryUncertain === true,
+          ) ?? inboxReceipt.payload)
         : message?.runId === null || message?.runId === undefined
           ? undefined
           : projection.runs.find((candidate) => candidate.id === message.runId);

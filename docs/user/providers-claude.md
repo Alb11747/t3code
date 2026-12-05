@@ -84,7 +84,7 @@ its own thread once its current turn ends and then continue it with a message.
 
 ## Steering, usage limits, and tasks
 
-- **Steering**: Messages go to Claude's native queue by default and show as unread until Claude finishes the active tools and reads them. Select **Steer delivery → At tool boundary** in the provider settings to keep them editable in T3 Code until then. **Send now** makes Claude read the message immediately and may cancel active tool calls. If Claude drops an unread steer, it returns to the queue. If delivery is uncertain, T3 Code can show the text so you can decide whether to resend.
+- **Steering**: Regular follow-ups wait for Claude's next tool boundary, where pending reports and passive messages appear first. If the turn ends before they can join it, follow-ups start ahead of messages sent with **Queue**. **Send now** can still interrupt active tools. When T3 Code cannot confirm delivery, it holds the message for inspection.
 - **Usage limits**: Mid-turn limit hits display the window and reset time; Claude holds the turn until reset, or you can stop and resume later.
 - **Task lists**: Add `CLAUDE_CODE_ENABLE_TODO_TOOLS=1` in the instance's **Environment → Variables** to show Claude's task list progress in web and desktop threads.
 - **Auto mode**: Uses Claude Code's native auto mode (disabled if `disableAutoMode` is set in Claude's managed, user, or project settings). See [Permission modes](./permission-modes.md).

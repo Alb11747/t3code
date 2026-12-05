@@ -226,6 +226,7 @@ describe("routine command transport budget", () => {
       }
       const {
         deliveryIntent: _deliveryIntent,
+        nowDelivery: _nowDelivery,
         queueIntent: _queueIntent,
         ...formerCommand
       } = command;
@@ -270,6 +271,7 @@ describe("routine command transport budget", () => {
       expect(command).toMatchObject({
         type: "message.dispatch",
         deliveryIntent: "auto",
+        nowDelivery: true,
         queueIntent: "auto",
         dispatchMode: { type: "start_immediately" },
       });
