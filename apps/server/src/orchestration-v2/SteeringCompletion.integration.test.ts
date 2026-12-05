@@ -8877,21 +8877,37 @@ it.effect.each(["steer", "queue"] as const)(
             attachments: [],
             createdBy: "user",
             creationSource: "web",
+            ...(mode === "queue" ? { explicitQueue: true as const } : {}),
             dispatchMode: { type: "queue_after_active" },
           });
-          yield* engine.dispatch({
-            type: "thread.stop",
-            commandId: CommandId.make("stop-before-drain"),
-            threadId,
-          });
-          yield* worker.drain();
           const snapshot = yield* engine.getThreadProjection(threadId);
           const older = snapshot.runs.find((run) => run.userMessageId === messageId)!;
-          assert.include(older, { status: "queued", queueHeld: true });
+          const active = snapshot.runs.find((run) => run.id === harness.started[0]!.runId)!;
+          const turn = snapshot.providerTurns.find(
+            (turn) => turn.runAttemptId === active.activeAttemptId,
+          )!;
+          assert.equal(older.status, "queued");
           const now = yield* DateTime.now;
-          // Model the idle snapshot between a steer becoming runnable and its wake draining the queue.
+          // Reconciliation leaves an idle snapshot before its separate queue drain.
           yield* sink.write({
+            commandId: CommandId.make("command:runtime-reconcile:before-queue-drain"),
             events: [
+              {
+                id: EventId.make("event:previous-turn-ended"),
+                type: "provider-turn.updated",
+                threadId,
+                runId: active.id,
+                occurredAt: now,
+                payload: { ...turn, status: "interrupted", completedAt: now },
+              },
+              {
+                id: EventId.make("event:previous-run-ended"),
+                type: "run.updated",
+                threadId,
+                runId: active.id,
+                occurredAt: now,
+                payload: { ...active, status: "interrupted", completedAt: now },
+              },
               {
                 id: EventId.make("event:older-steer-ready"),
                 type: "run.updated",
@@ -8900,7 +8916,7 @@ it.effect.each(["steer", "queue"] as const)(
                 occurredAt: now,
                 payload: {
                   ...older,
-                  ...(mode === "steer" ? { deliveryIntent: "steer" } : { explicitQueue: true }),
+                  deliveryIntent: mode === "steer" ? "steer" : undefined,
                   queueHeld: false,
                 },
               },
