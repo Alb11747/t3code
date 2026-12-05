@@ -40,7 +40,7 @@ describe("codexRateLimitsToLimits", () => {
         snapshot: { limitId: "spark" },
         rateLimitsByLimitId: { codex: snapshot },
       }),
-    ).toEqual({ checkedAt, windows });
+    ).toEqual({ checkedAt, windows, planType: snapshot.planType });
     expect(codexRateLimitsToUpdate(snapshot)).toEqual({ windows });
   });
 
@@ -84,6 +84,7 @@ describe("codexRateLimitsToLimits", () => {
         checkedAt,
         snapshot: {
           planType: "plus",
+          rateLimitReachedType: "rate_limit_reached",
           primary: { usedPercent: 12, resetsAt: 1_784_000_000, windowDurationMins: 300 },
           secondary: { usedPercent: 47, resetsAt: 1_784_500_000, windowDurationMins: 10080 },
           credits: { hasCredits: true, unlimited: false, balance: "36120.76" },
@@ -91,6 +92,8 @@ describe("codexRateLimitsToLimits", () => {
       }),
     ).toEqual({
       checkedAt,
+      planType: "plus",
+      rateLimitReached: true,
       usageCredits: { hasCredits: true, unlimited: false, balance: 36120.76 },
       windows: [
         {

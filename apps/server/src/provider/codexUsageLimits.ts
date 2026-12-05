@@ -148,6 +148,8 @@ export function codexRateLimitsToLimits(input: {
   const general = input.rateLimitsByLimitId?.codex ?? input.snapshot;
   const windows = codexRateLimitsToWindows(general);
   const usageCredits = codexUsageCredits(general.credits ?? input.snapshot.credits);
+  const planType = general.planType ?? input.snapshot.planType;
+  const rateLimitReached = general.rateLimitReachedType ?? input.snapshot.rateLimitReachedType;
   return {
     ...makeUsageLimits({
       checkedAt: input.checkedAt,
@@ -155,6 +157,8 @@ export function codexRateLimitsToLimits(input: {
     }),
     ...(resetCredits ? { resetCredits } : {}),
     ...(usageCredits ? { usageCredits } : {}),
+    ...(planType ? { planType } : {}),
+    ...(rateLimitReached === "rate_limit_reached" ? { rateLimitReached: true } : {}),
   };
 }
 
