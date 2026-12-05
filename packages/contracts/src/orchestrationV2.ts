@@ -1013,6 +1013,7 @@ export const OrchestrationV2Run = Schema.Struct({
   keepFullHistory: Schema.optional(Schema.Literal(true)),
   /** The sender asked for a separate turn; it is not an ordering barrier for a later auto send. */
   explicitQueue: Schema.optional(Schema.Literal(true)),
+  nowDelivery: Schema.optional(Schema.Literal(true)),
   inboxOnly: Schema.optional(Schema.Literal(true)),
   /** Legacy sends omit this field and keep their independent queue delivery. */
   queueIntent: Schema.optionalKey(Schema.Literals(["auto", "queue"])),
@@ -4022,6 +4023,7 @@ export const OrchestrationV2Command = Schema.Union([
     usageLimitReady: Schema.optional(Schema.Literal(true)),
     deliveryIntent: Schema.optional(Schema.Literals(["auto", "steer", "restart"])),
     explicitQueue: Schema.optional(Schema.Literal(true)),
+    nowDelivery: Schema.optional(Schema.Literal(true)),
     inboxOnly: Schema.optional(Schema.Literal(true)),
     queueIntent: Schema.optionalKey(Schema.Literals(["auto", "queue"])),
     delegatedCompletion: Schema.optional(

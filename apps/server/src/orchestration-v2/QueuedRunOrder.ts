@@ -75,6 +75,19 @@ export function queuedRunsInDeliveryOrder(
         (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
         left.ordinal - right.ordinal,
     );
+  const prerequisites = new Set(
+    queued.flatMap((run) => [run.afterCompactionMessageId, run.steerAfterCompactionMessageId]),
+  );
+  const priority = (run: OrchestrationV2Run) =>
+    (run.queuePosition === 1 && goalMessageIds.has(run.userMessageId)) ||
+    prerequisites.has(run.userMessageId) ||
+    run.manualContinuationOfRunId !== undefined ||
+    run.restartContinuationOfRunId !== undefined ||
+    run.usageLimitContinuationOfRunId !== undefined
+      ? 2
+      : run.nowDelivery === true
+        ? 1
+        : 0;
   const completions = queued.filter((run) => automaticCompletionMessageIds.has(run.userMessageId));
   const messages = queued.filter((run) => !automaticCompletionMessageIds.has(run.userMessageId));
   // Completions and messages each keep their queue order and interleave by request time,
@@ -93,13 +106,14 @@ export function queuedRunsInDeliveryOrder(
           ...completions.slice(completionIndex),
           ...messages.slice(messageIndex),
         ]).toSorted((left, right) => {
-          const commandPriority =
-            Number(right.queuePosition === 1 && goalMessageIds.has(right.userMessageId)) -
-            Number(left.queuePosition === 1 && goalMessageIds.has(left.userMessageId));
-          return (
-            commandPriority ||
-            Number(steeringRunIds.has(right.id)) - Number(steeringRunIds.has(left.id))
-          );
+          const ordering = priority(right) - priority(left);
+          if (ordering !== 0) return ordering;
+          if (left.nowDelivery === true && right.nowDelivery === true)
+            return (
+              DateTime.toEpochMillis(left.requestedAt) -
+                DateTime.toEpochMillis(right.requestedAt) || left.ordinal - right.ordinal
+            );
+          return Number(steeringRunIds.has(right.id)) - Number(steeringRunIds.has(left.id));
         }),
       );
     }
@@ -232,6 +246,11 @@ function blocksQueuedBatch(run: OrchestrationV2Run) {
 function canJoinQueuedBatch(first: OrchestrationV2Run, next: OrchestrationV2Run) {
   return (
     !blocksQueuedBatch(next) &&
+    ((first.nowDelivery !== true && next.nowDelivery !== true) ||
+      (first.explicitQueue !== true &&
+        first.queueIntent !== "queue" &&
+        next.explicitQueue !== true &&
+        next.queueIntent !== "queue")) &&
     next.providerThreadId === first.providerThreadId &&
     modelSelectionsEqual(next.modelSelection, first.modelSelection)
   );
