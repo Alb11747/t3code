@@ -1884,6 +1884,10 @@ export const ServerSettings = Schema.Struct({
   agentsCanAllowCodexCredits: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   codexExhaustionMode: CodexExhaustionMode.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_CODEX_EXHAUSTION_MODE)),
+    Schema.annotate({
+      description:
+        "When native or direct plan-only Codex stops. Defaults to full (stop at 100%). Use drain to wait for credits to start draining. Linked quota routers supply their own effective mode.",
+    }),
   ),
   textGenerators: Schema.Record(ProviderInstanceId, TextGeneratorConfig).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),

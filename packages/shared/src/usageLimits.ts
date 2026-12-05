@@ -1,5 +1,6 @@
 import {
   DEFAULT_CODEX_EXHAUSTION_MODE,
+  LEGACY_CODEX_ROUTER_EXHAUSTION_MODE,
   type CodexCreditPolicy,
   type CodexExhaustionMode,
   type CodexPrimedReset,
@@ -355,7 +356,8 @@ export interface LimitAccount {
 export function codexHubUsage(policy: CodexCreditPolicy | undefined, account: string | undefined) {
   return {
     codexExhaustionMode:
-      (account ? policy?.effective_modes?.[account] : undefined) ?? ("drain" as const),
+      (account ? policy?.effective_modes?.[account] : undefined) ??
+      LEGACY_CODEX_ROUTER_EXHAUSTION_MODE,
     codexPrimedResets: policy?.primed_resets?.filter((reset) => reset.account === account) ?? [],
   };
 }

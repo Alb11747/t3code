@@ -31,8 +31,8 @@ describe("thread usage checks", () => {
   it.effect.each([
     { name: "allows a full weekly bar without credit drain", balance: 20, limited: false },
     {
-      name: "native full mode blocks without a drop",
-      mode: "full" as const,
+      name: "native default blocks without a drop",
+      useDefault: true,
       initialPercent: 99,
       balance: 20,
       limited: true,
@@ -112,13 +112,13 @@ describe("thread usage checks", () => {
       gap = 1_000,
       initialPercent = 100,
       limited,
-      mode,
       percent = 100,
       plan = "plus",
       rebound,
       reset = RESET,
       session,
       switched,
+      useDefault,
     }) =>
       Effect.gen(function* () {
         yield* TestClock.setTime(NOW);
@@ -151,9 +151,7 @@ describe("thread usage checks", () => {
           usageLimits: initial,
         } as unknown as ServerProvider;
         const layer = ThreadUsage.layer.pipe(
-          Layer.provide(
-            Settings.layerTest(mode === undefined ? {} : { codexExhaustionMode: mode }),
-          ),
+          Layer.provide(Settings.layerTest(useDefault ? {} : { codexExhaustionMode: "drain" })),
           Layer.provide(
             Layer.mergeAll(
               Layer.mock(ProviderRegistry.ProviderRegistry)({
@@ -257,9 +255,10 @@ describe("thread usage checks", () => {
           const usage = yield* ThreadUsage.ThreadUsageCheck;
           const modelSelection = { instanceId, model };
           expect(yield* usage.check({ modelSelection })).toEqual({ status: "available" });
-          expect(yield* usage.check({ modelSelection, planUsageOnly: true })).toEqual(
-            driver === "codex" ? { status: "available" } : { status: "limited", resetAt: RESET },
-          );
+          expect(yield* usage.check({ modelSelection, planUsageOnly: true })).toEqual({
+            status: "limited",
+            resetAt: RESET,
+          });
           yield* TestClock.adjust(1);
           expect(yield* usage.check({ modelSelection, refresh: true })).toEqual({
             status: "unknown",
@@ -272,7 +271,7 @@ describe("thread usage checks", () => {
                 refresh: true,
                 retainCodexExhaustion: true,
               }),
-            ).toEqual({ status: "unknown" });
+            ).toEqual({ status: "limited", resetAt: RESET });
           }
         }).pipe(Effect.provide(layer));
       }),

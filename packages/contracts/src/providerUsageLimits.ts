@@ -165,7 +165,9 @@ export const CodexExpectedReset = Schema.Struct({
 });
 export const CodexExhaustionMode = Schema.Literals(["full", "drain"]);
 export type CodexExhaustionMode = typeof CodexExhaustionMode.Type;
-export const DEFAULT_CODEX_EXHAUSTION_MODE: CodexExhaustionMode = "drain";
+export const DEFAULT_CODEX_EXHAUSTION_MODE: CodexExhaustionMode = "full";
+// Older routers use drain even when they do not expose an account's effective mode.
+export const LEGACY_CODEX_ROUTER_EXHAUSTION_MODE: CodexExhaustionMode = "drain";
 
 export const CodexPrimedReset = Schema.Struct({
   account: RouterAccountAlias,

@@ -1,4 +1,5 @@
 import {
+  LEGACY_CODEX_ROUTER_EXHAUSTION_MODE,
   claudeWindowApplies,
   threadAccountChoiceFor,
   type ModelSelection,
@@ -358,7 +359,7 @@ export const layer = Layer.effect(
         const read = (
           limits: ServerProviderUsageLimits | undefined,
           account?: string,
-          codexMode: CodexExhaustionMode = "drain",
+          codexMode: CodexExhaustionMode = LEGACY_CODEX_ROUTER_EXHAUSTION_MODE,
         ) =>
           verdict(
             provider,
