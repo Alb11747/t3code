@@ -6443,6 +6443,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             if (context !== undefined) {
               if (context.nativeStartReady !== undefined) {
                 yield* Deferred.succeed(context.nativeStartReady, undefined);
+                yield* drainBoundary(context, payload.threadId).pipe(Effect.forkIn(scope));
               }
               return;
             }
@@ -6955,6 +6956,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             acknowledge === undefined ||
             withdraw === undefined ||
             abandon === undefined ||
+            context.subagent !== null ||
+            (context.nativeStartReady !== undefined &&
+              !(yield* Deferred.isDone(context.nativeStartReady))) ||
             drainingBoundaryTurns.has(nativeTurnId)
           )
             return;
@@ -10264,6 +10268,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               ),
             );
           },
+          flushAgentMessagesAtBoundary: Effect.fnUntraced(function* (providerTurnId) {
+            const context = Array.from((yield* Ref.get(activeTurns)).values()).find(
+              (turn) => turn.providerTurnId === providerTurnId,
+            );
+            const nativeThreadId = context?.providerThread.nativeThreadRef?.nativeId;
+            if (context !== undefined && nativeThreadId !== undefined) {
+              yield* drainBoundary(context, nativeThreadId);
+            }
+          }),
           steerTurn: Effect.fn("CodexAdapterV2.steerTurn")(
             function* (turnInput) {
               const threadId = yield* getNativeThreadId(turnInput.providerThread);

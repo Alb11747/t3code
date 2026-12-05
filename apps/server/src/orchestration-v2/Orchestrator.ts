@@ -273,7 +273,7 @@ import {
   queuedSteeringRunIds,
   queuedRunPriorities,
 } from "./QueuedRunOrder.ts";
-import { compareInboxArrival, fyiNotification, isInboxFyi } from "./ReportInboxBatch.fork.ts";
+import { fyiNotification, isInboxFyi } from "./ReportInboxBatch.fork.ts";
 import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
 import {
   endOrphanedNativeSubagent,
@@ -10147,25 +10147,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       nowIntent &&
       activeRun !== undefined &&
       (yield* stopReachedRun(command, command.threadId, activeRun.id));
-    const startupDeliveryIntent = nowWaitsForStop
-      ? undefined
-      : steerWhenReadyRunId !== undefined
-        ? command.deliveryIntent === "auto"
-          ? "auto"
-          : "steer"
-        : mayParkSteer &&
-            activeRun !== undefined &&
-            !freshContext &&
-            outputSchema === undefined &&
-            (command.deliveryIntent === "auto" || command.deliveryIntent === "steer") &&
-            goalCommand === null &&
-            delegatedCompletion === undefined &&
-            command.notification === undefined &&
-            !isNativeMaintenanceCommand(command) &&
-            (activeRunMessage === undefined || !isNativeMaintenanceCommand(activeRunMessage)) &&
-            runLacksRunningProviderTurn(projection, activeRun)
-          ? command.deliveryIntent
-          : undefined;
+    const startupDeliveryIntent =
+      nowWaitsForStop || (nowIntent && hasOwnTurnInput)
+        ? undefined
+        : steerWhenReadyRunId !== undefined
+          ? command.deliveryIntent === "auto"
+            ? "auto"
+            : "steer"
+          : mayParkSteer &&
+              activeRun !== undefined &&
+              !freshContext &&
+              outputSchema === undefined &&
+              (command.deliveryIntent === "auto" || command.deliveryIntent === "steer") &&
+              goalCommand === null &&
+              delegatedCompletion === undefined &&
+              command.notification === undefined &&
+              !isNativeMaintenanceCommand(command) &&
+              (activeRunMessage === undefined || !isNativeMaintenanceCommand(activeRunMessage)) &&
+              runLacksRunningProviderTurn(projection, activeRun)
+            ? command.deliveryIntent
+            : undefined;
     if (
       startupDeliveryIntent !== undefined &&
       activeRun !== undefined &&
@@ -21580,10 +21581,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     function* (stored: OrchestrationV2StoredEvent) {
       if (stored.event.type !== "provider-turn.updated") return;
       const threadId = stored.event.threadId;
-      const providerTurnId = stored.event.payload.id;
+      const { id: providerTurnId, providerThreadId } = stored.event.payload;
       // Under the lock so a send still committing its queued run is seen. Each promotion can
       // restart the target, so the next one decides from fresh records.
-      yield* threadDispatch.withLock(
+      const flush = yield* threadDispatch.withLock(
         threadId,
         Effect.gen(function* () {
           const attempted = new Set<RunId>();
@@ -21605,7 +21606,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             );
             const projection = { ...records, runs };
             const messages = new Map(projection.messages.map((message) => [message.id, message]));
-            const passive = runs.filter(isPassiveInboxRun);
             const steeringRunIds = queuedSteeringRunIds(projection.runs);
             const waiting = queuedRunsInDeliveryOrder(projection).filter(
               (queued) =>
@@ -21643,21 +21643,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 const target = projection.runs.find((run) => run.id === mode.targetRunId);
                 if (target === undefined) return false;
                 const message = messages.get(queued.userMessageId);
-                // Codex's boundary claim combines a waiting steer with its earlier inbox items.
-                if (
-                  message?.atToolBoundary === true &&
-                  projection.providerThreads.some(
-                    (thread) => thread.id === target.providerThreadId && thread.driver === "codex",
-                  ) &&
-                  passive.some((run) => {
-                    const earlier = messages.get(run.userMessageId);
-                    if (earlier === undefined) return false;
-                    return (
-                      (compareInboxArrival(earlier, message) || run.ordinal - queued.ordinal) < 0
-                    );
-                  })
-                )
-                  return false;
                 if (queued.steerAfterCompactionMessageId !== undefined) {
                   const capabilities = providerTurnCapabilities(projection, target);
                   if (
@@ -21673,6 +21658,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   : modelSelectionsEqual(queued.modelSelection, target.modelSelection);
               });
             if (next?.mode.type !== "steer_active") return;
+            const targetThread = records.providerThreads.find(
+              (thread) => thread.id === providerThreadId,
+            );
+            if (
+              targetThread?.driver === "codex" &&
+              messages.get(next.queued.userMessageId)?.atToolBoundary === true
+            ) {
+              if (targetThread.providerSessionId === null) return;
+              const session = yield* providerSessions.get(targetThread.providerSessionId);
+              // Claims need the thread lock, so native delivery runs after this lock is released.
+              return Option.getOrUndefined(session)?.flushAgentMessagesAtBoundary?.(providerTurnId);
+            }
             const promoted = yield* dispatchWithReceiptEffect({
               type: "queued-message.promote-to-steer",
               commandId: CommandId.make(
@@ -21699,6 +21696,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }
         }),
       );
+      yield* flush ?? Effect.void;
     },
     (effect, stored) =>
       effect.pipe(

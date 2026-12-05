@@ -3136,6 +3136,108 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
   );
 
+  it.effect("keeps startup boundary messages together when Codex declines the input", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "startup-inbox-thread";
+      const nativeTurnId = "startup-inbox-turn";
+      const offers = ["Earlier Now", "Later Now"].map(
+        (text, index): ProviderContinuationRequests.AgentMessageOffer => ({
+          id: `offer-${index}`,
+          queuedRunId: RunId.make(`startup-inbox-run-${index}`),
+          messageId: MessageId.make(`startup-inbox-message-${index}`),
+          text,
+          attachments: [],
+          createdBy: "agent",
+          creationSource: "mcp",
+          batchable: true,
+        }),
+      );
+      const settlements: Array<{ kind: string; offerIds: string[] }> = [];
+      const record =
+        (kind: string): ProviderContinuationRequests.AcknowledgeAgentMessages =>
+        ({ offers }) =>
+          Effect.sync(() => {
+            settlements.push({ kind, offerIds: offers.map(({ id }) => id) });
+          });
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "startup-inbox-declined",
+          entries: [
+            ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Work." }),
+            ...[4, 5].flatMap((id) => [
+              {
+                type: "expect_outbound" as const,
+                label: "turn/steer",
+                frame: {
+                  id,
+                  method: "turn/steer",
+                  params: {
+                    threadId: nativeThreadId,
+                    expectedTurnId: nativeTurnId,
+                    input: offers.map(({ text }) => ({
+                      type: "text",
+                      text: `[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\n${text}`,
+                    })),
+                  },
+                },
+              },
+              {
+                type: "emit_inbound" as const,
+                frame:
+                  id === 4
+                    ? { id, error: { code: -32602, message: "Input declined" } }
+                    : { id, result: { turnId: nativeTurnId } },
+              },
+            ]),
+          ],
+        }),
+        undefined,
+        undefined,
+        undefined,
+        {
+          continuationRequests: {
+            offer: () => Effect.void,
+            claimAgentMessages: () => Effect.succeed(offers),
+            acknowledgeAgentMessages: record("acknowledge"),
+            withdrawAgentMessages: record("withdraw"),
+            abandonAgentMessages: record("abandon"),
+          },
+        },
+      );
+      yield* harness.runtime.startTurn(
+        makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("startup-inbox-attempt"),
+          text: "Work.",
+        }),
+      );
+      const turnId = (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
+        driver: harness.runtime.driver,
+        nativeTurnId,
+      });
+      const flush = harness.runtime.flushAgentMessagesAtBoundary!(turnId);
+      yield* flush;
+      assert.deepEqual(settlements, [{ kind: "withdraw", offerIds: ["offer-0", "offer-1"] }]);
+      yield* flush;
+      assert.deepEqual(settlements, [
+        { kind: "withdraw", offerIds: ["offer-0", "offer-1"] },
+        { kind: "acknowledge", offerIds: ["offer-0", "offer-1"] },
+      ]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect.each([
     { codex: "accepts", reply: { result: {} } },
     { codex: "rejects", reply: { error: { code: -32601, message: "Method not found" } } },
