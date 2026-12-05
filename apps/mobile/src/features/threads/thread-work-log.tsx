@@ -1,4 +1,5 @@
 import {
+  inboxMessageCount,
   reportingThreadNoticePresentation,
   isThreadInboxNotice,
   threadInboxFoldLabel,
@@ -1036,7 +1037,11 @@ function ThreadInboxNoticeCard(props: {
             {presentation === null ? (
               <Text numberOfLines={1} className="text-xs text-foreground">
                 {title ? <Text className="font-t3-medium">{title} · </Text> : null}
-                <T>FYI</T>
+                {props.notice.fyiCount === undefined ? (
+                  <T>FYI</T>
+                ) : (
+                  inboxMessageCount(props.notice.fyiCount, messages)
+                )}
                 {preview ? " · " + preview : ""}
               </Text>
             ) : (

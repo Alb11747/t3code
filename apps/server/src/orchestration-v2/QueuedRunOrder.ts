@@ -5,6 +5,7 @@ import {
   parseGoalCommand,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
 } from "@t3tools/contracts";
+import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
@@ -12,6 +13,7 @@ import { hasClaudeSkillMention } from "../provider/Drivers/ClaudeSkillDispatch.t
 import { coalesceInboxReports, compareInboxArrival } from "./ReportInboxBatch.fork.ts";
 import {
   batchItemText,
+  hasBatchableText,
   isBatchableAgentMessage,
   isGeneratedReportText,
 } from "./AgentMessageBatch.fork.ts";
@@ -86,21 +88,22 @@ export function queuedRunsInDeliveryOrder(
     const completion = completions[completionIndex];
     const message = messages[messageIndex];
     if (completion === undefined || message === undefined) {
+      const orderedWithSteers = withBoundarySteersFirst(projection, queued, steeringRunIds, [
+        ...ordered,
+        ...completions.slice(completionIndex),
+        ...messages.slice(messageIndex),
+      ]).toSorted((left, right) => {
+        const commandPriority =
+          Number(right.queuePosition === 1 && goalMessageIds.has(right.userMessageId)) -
+          Number(left.queuePosition === 1 && goalMessageIds.has(left.userMessageId));
+        return (
+          commandPriority ||
+          Number(steeringRunIds.has(right.id)) - Number(steeringRunIds.has(left.id))
+        );
+      });
       return withCompactionFollowUpsNext(
         projection.runs,
-        withBoundarySteersFirst(projection, queued, steeringRunIds, [
-          ...ordered,
-          ...completions.slice(completionIndex),
-          ...messages.slice(messageIndex),
-        ]).toSorted((left, right) => {
-          const commandPriority =
-            Number(right.queuePosition === 1 && goalMessageIds.has(right.userMessageId)) -
-            Number(left.queuePosition === 1 && goalMessageIds.has(left.userMessageId));
-          return (
-            commandPriority ||
-            Number(steeringRunIds.has(right.id)) - Number(steeringRunIds.has(left.id))
-          );
-        }),
+        withNowBeforeQueue(projection, orderedWithSteers),
       );
     }
     const completionAt = DateTime.toEpochMillis(completion.requestedAt);
@@ -119,6 +122,56 @@ export function queuedRunsInDeliveryOrder(
   }
 }
 
+export function isExplicitQueue(run: Pick<OrchestrationV2Run, "explicitQueue" | "queueIntent">) {
+  return run.explicitQueue === true || run.queueIntent === "queue";
+}
+
+export function isNowDelivery(
+  run: OrchestrationV2Run,
+  message?: OrchestrationV2ConversationMessage,
+) {
+  return (
+    run.inboxOnly !== true &&
+    !isExplicitQueue(run) &&
+    (run.nowDelivery === true ||
+      run.deliveryIntent !== undefined ||
+      run.queueIntent === "auto" ||
+      message?.atToolBoundary === true ||
+      message?.notification?.source.kind === "reporting_thread")
+  );
+}
+
+function withNowBeforeQueue(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+  ordered: ReadonlyArray<OrchestrationV2Run>,
+) {
+  const messages = new Map(projection.messages.map((message) => [message.id, message]));
+  const prerequisites = new Set(
+    ordered.flatMap((run) => [run.afterCompactionMessageId, run.steerAfterCompactionMessageId]),
+  );
+  const first: OrchestrationV2Run[] = [];
+  const now: OrchestrationV2Run[] = [];
+  const queued: OrchestrationV2Run[] = [];
+  for (const run of ordered) {
+    const message = messages.get(run.userMessageId);
+    if (
+      prerequisites.has(run.userMessageId) ||
+      run.restartContinuationOfRunId !== undefined ||
+      run.usageLimitContinuationOfRunId !== undefined ||
+      (run.queuePosition === 1 && message !== undefined && isSlashCommand(message))
+    )
+      first.push(run);
+    else if (isNowDelivery(run, message)) now.push(run);
+    else queued.push(run);
+  }
+  now.sort((a, b) => {
+    const first = messages.get(a.userMessageId);
+    const second = messages.get(b.userMessageId);
+    return (first && second ? compareInboxArrival(first, second) : 0) || a.ordinal - b.ordinal;
+  });
+  return [...first, ...now, ...queued];
+}
+
 export function orderQueuedBatchMessages(
   members: ReadonlyArray<{
     run: Pick<OrchestrationV2Run, "ordinal">;
@@ -128,6 +181,39 @@ export function orderQueuedBatchMessages(
   return members
     .toSorted((a, b) => compareInboxArrival(a.message, b.message) || a.run.ordinal - b.run.ordinal)
     .map(({ message }) => message);
+}
+
+type QueuedInput = { run: OrchestrationV2Run; message: OrchestrationV2ConversationMessage };
+
+function compareQueuedInputs(a: QueuedInput, b: QueuedInput) {
+  return compareInboxArrival(a.message, b.message) || a.run.ordinal - b.run.ordinal;
+}
+
+function pendingInbox(projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">) {
+  const messages = new Map(projection.messages.map((message) => [message.id, message]));
+  return projection.runs
+    .flatMap((run) => {
+      if (!isPassiveInboxRun(run) || run.boundaryOffer !== undefined) return [];
+      const message = messages.get(run.userMessageId);
+      return message === undefined ? [] : [{ run, message }];
+    })
+    .sort(compareQueuedInputs);
+}
+
+export function inboxOverflowLead(
+  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
+  triggerSize: number,
+  trigger?: QueuedInput,
+) {
+  const inbox = pendingInbox(projection).filter(
+    (item) => trigger === undefined || compareQueuedInputs(item, trigger) < 0,
+  );
+  if (inbox.length === 0) return undefined;
+  const messages = inbox.map(({ message }) => message);
+  const passiveIds = new Set(messages.map(({ id }) => id));
+  const context = coalesceInboxReports(messages, undefined, passiveIds);
+  const size = context.reduce((length, item) => length + batchItemText(item).length + 2, 0);
+  return size + triggerSize > PROVIDER_SEND_TURN_MAX_INPUT_CHARS ? inbox[0]?.run : undefined;
 }
 
 export function queuedAgentReportBatch(
@@ -148,21 +234,16 @@ export function queuedAgentReportBatch(
     size: number;
   }> = [];
   const includeQueuedReports =
+    first.inboxOnly !== true &&
     firstReport !== undefined &&
     (first.status === "queued" ? ordered[0]?.id === first.id : first.batchQueuedReports === true);
   const addCandidate = (run: OrchestrationV2Run, member: OrchestrationV2ConversationMessage) => {
     const text = projectComposerContextForProvider({ text: batchItemText(member), records: [] });
-    if (!isGeneratedReportText(member) && hasClaudeSkillMention(text)) return false;
+    if (!isPassiveInboxRun(run) && !isGeneratedReportText(member) && hasClaudeSkillMention(text))
+      return false;
     candidates.push({ run, message: member, size: text.length + 2 });
     return true;
   };
-  // Inbox items follow the receiving conversation across model and session changes.
-  for (const run of projection.runs) {
-    if (run.id === first.id || !isPassiveInboxRun(run)) continue;
-    const member = messages.get(run.userMessageId);
-    if (member !== undefined && isBatchableAgentMessage(member) && !addCandidate(run, member))
-      break;
-  }
   if (includeQueuedReports) {
     for (const run of first.status === "queued" ? ordered.slice(1) : ordered) {
       const member = messages.get(run.userMessageId);
@@ -171,18 +252,28 @@ export function queuedAgentReportBatch(
         !canJoinQueuedBatch(first, run) ||
         member === undefined ||
         !canBatchQueuedMessage(run, member) ||
+        (first.nowDelivery === true && !isNowDelivery(run, member)) ||
         !addCandidate(run, member)
       )
         break;
     }
   }
-  candidates.sort(
-    (a, b) =>
-      compareInboxArrival(a.message, b.message) ||
-      (a.message.createdAt === undefined || b.message.createdAt === undefined
-        ? 0
-        : a.run.ordinal - b.run.ordinal),
-  );
+  const prompts = candidates.toSorted(compareQueuedInputs);
+  const trigger =
+    first.inboxTriggerMessageId === undefined
+      ? undefined
+      : projection.runs.find((run) => run.userMessageId === first.inboxTriggerMessageId);
+  const triggerMessage = trigger === undefined ? undefined : messages.get(trigger.userMessageId);
+  const cutoff =
+    trigger !== undefined && triggerMessage !== undefined
+      ? { run: trigger, message: triggerMessage }
+      : (prompts.at(-1) ?? { run: first, message });
+  // A prompt may bring earlier inbox input from a previous provider session.
+  for (const item of pendingInbox(projection)) {
+    if (item.run.id !== first.id && compareQueuedInputs(item, cutoff) < 0)
+      addCandidate(item.run, item.message);
+  }
+  candidates.sort(compareQueuedInputs);
   // A collapsed report can add framing to a set of very short notices.
   const lead = providerText ?? firstReport ?? batchItemText(message);
   const members: Array<{ run: OrchestrationV2Run; message: OrchestrationV2ConversationMessage }> =
@@ -197,7 +288,11 @@ export function queuedAgentReportBatch(
     const delivery = coalesceInboxReports(
       orderQueuedBatchMessages([{ message, run: first }, ...members]),
       message.id,
-      new Set(members.flatMap(({ run, message }) => (isPassiveInboxRun(run) ? [message.id] : []))),
+      new Set(
+        [{ run: first, message }, ...members].flatMap(({ run, message }) =>
+          run.inboxOnly === true ? [message.id] : [],
+        ),
+      ),
     );
     const text = delivery
       .map((entry) => (entry === message ? lead : batchItemText(entry)))
@@ -212,6 +307,7 @@ export function queuedAgentReportBatch(
 // to one message. The caller checks model compatibility against the lead.
 function blocksQueuedBatch(run: OrchestrationV2Run) {
   return (
+    isExplicitQueue(run) ||
     run.startedAt !== null ||
     run.queuedReportMessageIds !== undefined ||
     run.queueHeld === true ||
@@ -252,7 +348,11 @@ export function canBatchQueuedMessage(
   return (
     !blocksQueuedBatch(run) &&
     (message.senderThreadId !== run.threadId || run.inboxOnly === true) &&
-    isBatchableAgentMessage(message)
+    (isBatchableAgentMessage(message) ||
+      (message.createdBy === "user" &&
+        message.scheduledTaskId === undefined &&
+        run.nowDelivery === true &&
+        hasBatchableText(message)))
   );
 }
 

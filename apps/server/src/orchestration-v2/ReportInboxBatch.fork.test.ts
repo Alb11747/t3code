@@ -718,3 +718,30 @@ it("orders inbox context before an agent lead and keeps batched prompts in send 
   expect(delivered[0]?.notification).toMatchObject({ completedTurns: 2, fyiCount: 1 });
   expect(delivered.slice(1)).toEqual([earlierPrompt, lead, laterPrompt]);
 });
+
+it("delivers multiple standalone FYIs from one sender in full and as one receipt", () => {
+  const message = (index: number, text: string) => ({
+    ...report(index, ""),
+    text,
+    senderThreadId: ThreadId.make("sender"),
+    creationSource: "mcp" as const,
+    notification: undefined,
+  });
+  const first = message(1, "An FYI with details. ".repeat(250));
+  const second = message(2, "Check the receipt when you next work here.");
+  const [merged, extra] = coalesceInboxReports(
+    [second, first],
+    first.id,
+    new Set([first.id, second.id]),
+  );
+  expect(extra).toBeUndefined();
+  expect(merged?.id).toBe(first.id);
+  expect(merged?.notification).toMatchObject({
+    fyiCount: 2,
+    source: { kind: "agent_fyi", threadId: first.senderThreadId },
+  });
+  expect(merged?.text).toContain(first.text);
+  expect(merged?.notification?.detail).toContain(first.text);
+  expect(merged?.text).toContain(second.text);
+  expect(merged!.text.indexOf(first.text)).toBeLessThan(merged!.text.indexOf(second.text));
+});
