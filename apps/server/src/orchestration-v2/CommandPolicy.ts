@@ -111,13 +111,14 @@ export function resolveMessageDispatch(
   projection: OrchestrationV2ThreadProjection,
   message: Pick<
     Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
-    "dispatchMode" | "deliveryIntent" | "text" | "attachments"
+    "dispatchMode" | "deliveryIntent" | "nowDelivery" | "text" | "attachments"
   >,
 ): MessageDispatchMode {
   const mode = resolveMessageDispatchIntent(
     projection,
     message.dispatchMode,
     message.deliveryIntent,
+    message.nowDelivery === true,
   );
   // A provider runs a steered command in place of the turn's task, so commands wait.
   return mode.type === "steer_active" && isSlashCommand(message)
@@ -130,8 +131,9 @@ export function resolveMessageDispatchIntent(
   projection: DeliveryIntentProjection,
   requestedMode: MessageDispatchMode,
   deliveryIntent?: "auto" | "steer" | "restart",
+  nowDelivery = false,
 ): MessageDispatchMode {
-  const mode = resolveDeliveryIntent(projection, requestedMode, deliveryIntent);
+  const mode = resolveDeliveryIntent(projection, requestedMode, deliveryIntent, nowDelivery);
   if (mode.type !== "steer_active") return mode;
   // Compaction and sign-out cannot accept steers; queue follow-ups.
   const target = projection.runs.find((run) => run.id === mode.targetRunId);
@@ -225,6 +227,7 @@ function resolveDeliveryIntent(
   projection: DeliveryIntentProjection,
   requestedMode: MessageDispatchMode,
   deliveryIntent?: "auto" | "steer" | "restart",
+  nowDelivery = false,
 ): MessageDispatchMode {
   if (deliveryIntent === undefined) return requestedMode;
 
@@ -242,7 +245,7 @@ function resolveDeliveryIntent(
   if (capabilities?.supportsActiveSteering === true) {
     return { type: "steer_active", targetRunId: activeRun.id };
   }
-  if (capabilities?.supportsQueuedMessages === true) {
+  if (nowDelivery || capabilities?.supportsQueuedMessages === true) {
     return { type: "queue_after_active" };
   }
   if (capabilities?.supportsSteeringByInterruptRestart === true) {

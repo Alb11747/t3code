@@ -3545,6 +3545,60 @@ it.effect(
     ),
 );
 
+it.effect.each([false, true])(
+  "delivers an earlier FYI before a prompt that only overflows with its sender note (queued: %s)",
+  (queued) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* nextTurnSelectionHarness("delivery-tier-sender-note-overflow");
+        yield* Effect.gen(function* () {
+          const engine = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const threadId = queued ? yield* harness.startFirstTurn : yield* harness.createThread;
+          const half = Math.floor(PROVIDER_SEND_TURN_MAX_INPUT_CHARS / 2);
+          const fyi = "a".repeat(half);
+          const prompt = "b".repeat(half - 500);
+          yield* engine.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("send:before-long-agent"),
+            messageId: MessageId.make("message:before-long-agent"),
+            threadId,
+            text: fyi,
+            attachments: [],
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: ThreadId.make("thread:passive-sender"),
+            dispatchMode: { type: "queue_after_active" },
+            inboxOnly: true,
+          });
+          yield* engine.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("send:long-agent"),
+            messageId: MessageId.make("message:long-agent"),
+            threadId,
+            text: prompt,
+            attachments: [],
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: ThreadId.make(`thread:${"agent-sender-".repeat(50)}`),
+            dispatchMode: { type: queued ? "queue_after_active" : "start_immediately" },
+          });
+          yield* worker.drain();
+          if (queued) yield* finishBatchFixtureTurn(harness, threadId, 0);
+          const firstDelivery = queued ? 1 : 0;
+          const first = harness.started[firstDelivery]!.message;
+          assert.equal(first.messageId, "message:before-long-agent");
+          assert.include(first.text, fyi);
+          yield* finishBatchFixtureTurn(harness, threadId, firstDelivery);
+          const second = harness.started[firstDelivery + 1]!.message;
+          assert.equal(second.messageId, "message:long-agent");
+          assert.isTrue(second.text.endsWith(prompt));
+          assert.notInclude(second.text, fyi);
+        }).pipe(Effect.provide(harness.layer));
+      }),
+    ),
+);
+
 it.effect("delivers two completions from one reporter as one inbox item and one prompt block", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -3681,36 +3735,55 @@ it.effect("removes a restored FYI from its rejected reporting receipt", () =>
   ),
 );
 
-it.effect("clears a withdrawn reporting FYI when its owner sends the next prompt", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const harness = yield* nextTurnSelectionHarness("withdrawn-inbox-fyi");
-      yield* Effect.gen(function* () {
-        const engine = yield* Orchestrator.OrchestratorV2;
-        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-        const threadId = yield* harness.createThread;
-        const messageId = MessageId.make("message:report-to:withdrawn-fyi");
-        const reporterId = yield* queueReportingNotice(threadId, messageId, "Withdrawn FYI", true);
-        assert.equal((yield* engine.getThreadShell(threadId))?.agentInbox?.count, 1);
-        yield* engine.dispatch({
-          type: "thread.metadata.update",
-          commandId: CommandId.make("clear:withdrawn-inbox-fyi"),
-          threadId: reporterId,
-          reportTo: null,
-        });
-        yield* sendBatchFixture(threadId, "Next prompt", "user", true);
-        yield* worker.drain();
-        assert.lengthOf(harness.started, 1);
-        assert.notInclude(harness.started[0]!.message.text, "Withdrawn FYI");
-        assert.isUndefined((yield* engine.getThreadShell(threadId))?.agentInbox);
-        const projection = yield* engine.getThreadProjection(threadId);
-        assert.equal(
-          projection.runs.find((run) => run.userMessageId === messageId)?.status,
-          "cancelled",
-        );
-      }).pipe(Effect.provide(harness.layer));
-    }),
-  ),
+it.effect.each(["normal", "overflow"] as const)(
+  "clears a withdrawn reporting FYI when its owner sends the next prompt (%s)",
+  (size) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* nextTurnSelectionHarness("withdrawn-inbox-fyi");
+        yield* Effect.gen(function* () {
+          const engine = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const threadId = yield* harness.createThread;
+          const messageId = MessageId.make("message:report-to:withdrawn-fyi");
+          const reporterId = yield* queueReportingNotice(
+            threadId,
+            messageId,
+            "Withdrawn FYI",
+            true,
+          );
+          assert.equal((yield* engine.getThreadShell(threadId))?.agentInbox?.count, 1);
+          yield* engine.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make("clear:withdrawn-inbox-fyi"),
+            threadId: reporterId,
+            reportTo: null,
+          });
+          yield* engine.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make("send:after-withdrawal"),
+            messageId: MessageId.make("message:after-withdrawal"),
+            threadId,
+            text:
+              size === "normal" ? "Next prompt" : "x".repeat(PROVIDER_SEND_TURN_MAX_INPUT_CHARS),
+            attachments: [],
+            dispatchMode: { type: "start_immediately" },
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* worker.drain();
+          assert.lengthOf(harness.started, 1);
+          assert.equal(harness.started[0]?.message.messageId, "message:after-withdrawal");
+          assert.notInclude(harness.started[0]!.message.text, "Withdrawn FYI");
+          assert.isUndefined((yield* engine.getThreadShell(threadId))?.agentInbox);
+          const projection = yield* engine.getThreadProjection(threadId);
+          assert.equal(
+            projection.runs.find((run) => run.userMessageId === messageId)?.status,
+            "cancelled",
+          );
+        }).pipe(Effect.provide(harness.layer));
+      }),
+    ),
 );
 
 it.effect.each([false, true])(
@@ -7583,19 +7656,26 @@ it.effect("restarts by stopping the running turn when the provider cannot interr
   ),
 );
 
-it.effect(
-  "a restart delivers the passive inbox before its own prompt and leaves waiting Now work alone",
-  () =>
+it.effect.each(["restart", "steer"] as const)(
+  "%s on an interrupt-restart provider delivers passive input before its prompt",
+  (mode) =>
     Effect.scoped(
       Effect.gen(function* () {
-        const harness = yield* nextTurnSelectionHarness("restart-with-inbox", { canRestart: true });
+        const harness = yield* nextTurnSelectionHarness("restart-with-inbox", {
+          canRestart: true,
+          canSteer: mode === "restart",
+        });
         yield* Effect.gen(function* () {
           const engine = yield* Orchestrator.OrchestratorV2;
           const threads = yield* ThreadManagement.ThreadManagementService;
           const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
           const threadId = yield* harness.startFirstTurn;
           const projectId = ProjectId.make("project:restart-with-inbox");
-          const send = (text: string, mode: "auto" | "restart", inboxOnly?: true) =>
+          const send = (
+            text: string,
+            mode: "auto" | "restart" | "steer" | "queue",
+            inboxOnly?: true,
+          ) =>
             threads.sendToThread({
               projectId,
               threadId,
@@ -7610,16 +7690,16 @@ it.effect(
               ...(inboxOnly === undefined ? {} : { inboxOnly }),
             });
           yield* send("Earlier FYI.", "auto", true);
-          const now = yield* send("A waiting Now message.", "auto");
-          const restart = yield* send("Restart using the background checks.", "restart");
-          assert.equal(restart.delivery, "restarted");
+          const waiting = yield* send("A waiting message.", mode === "restart" ? "auto" : "queue");
+          const update = yield* send("Restart using the background checks.", mode);
+          if (mode === "restart") assert.equal(update.delivery, "restarted");
           yield* worker.drain();
           const started = harness.started[1]!;
           assert.include(started.message.text, "Earlier FYI.");
           assert.isTrue(started.message.text.endsWith("Restart using the background checks."));
-          assert.notInclude(started.message.text, "A waiting Now message.");
+          assert.notInclude(started.message.text, "A waiting message.");
           const records = yield* engine.getThreadProjection(threadId);
-          assert.equal(records.runs.find(({ id }) => id === now.run.id)?.status, "queued");
+          assert.equal(records.runs.find(({ id }) => id === waiting.run.id)?.status, "queued");
         }).pipe(Effect.provide(harness.layer));
       }),
     ),
