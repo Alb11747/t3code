@@ -100,6 +100,27 @@ describe("thread workflows", () => {
     expect(metadataReads).toBe(0);
   });
 
+  it.each(["afterCompactionMessageId", "steerAfterCompactionMessageId"] as const)(
+    "labels Now input waiting on %s as sending after compaction",
+    (prerequisite) => {
+      const projection = {
+        thread: { id: "thread", activeProviderThreadId: null },
+        runs: [
+          { id: "compaction", status: "running", userMessageId: "compact", ordinal: 1 },
+          { id: "now", status: "queued", nowDelivery: true, ordinal: 2, [prerequisite]: "compact" },
+        ],
+        messages: [],
+        providerThreads: [],
+        providerSessions: [],
+        providerTurns: [],
+        turnItems: [],
+      } as unknown as OrchestrationV2ThreadProjection;
+      expect(deriveThreadQueueWorkflowState(projection).queuedRuns[0]?.deliveryLabel).toBe(
+        "Sending after compaction",
+      );
+    },
+  );
+
   it("keeps pending FYIs out of the queue while exposing uncertain deliveries", () => {
     const pending = { id: "pending", status: "queued", inboxOnly: true };
     const uncertain = { ...pending, id: "uncertain", deliveryUncertain: true };

@@ -3004,6 +3004,19 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       error: { code: -32000, message: "Outcome unknown" },
       nativeStart: false,
     },
+    {
+      disposition: "withdraw",
+      error: { code: -32600, message: "no active turn to steer" },
+      nativeStart: false,
+    },
+    {
+      disposition: "withdraw",
+      error: {
+        code: -32600,
+        message: "expected active turn id `boundary-turn` but found `new-turn`",
+      },
+      nativeStart: false,
+    },
     { disposition: "fenced", error: undefined, nativeStart: false },
   ] as const)(
     "delivers passive input at a Codex boundary and calls $disposition (native start: $nativeStart)",
@@ -3025,6 +3038,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           disposition: string;
           offers: ReadonlyArray<ProviderContinuationRequests.AgentMessageOfferRef>;
         }>();
+        const staleTurn = error?.message === "no active turn to steer";
+        const terminal = yield* Deferred.make<void>();
         const claimed = yield* Deferred.make<void>();
         const releaseClaim = yield* Deferred.make<void>();
         const record =
@@ -3125,8 +3140,26 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                         },
                       },
                     },
+                    ...(staleTurn
+                      ? [
+                          {
+                            type: "emit_inbound" as const,
+                            frame: {
+                              method: "turn/completed",
+                              params: {
+                                threadId: nativeThreadId,
+                                turn: makeCodexReplayTurn({
+                                  id: nativeTurnId,
+                                  status: "completed",
+                                }),
+                              },
+                            },
+                          },
+                        ]
+                      : []),
                     {
                       type: "emit_inbound" as const,
+                      label: "steer-reply",
                       frame:
                         error === undefined
                           ? { id: 4, result: { turnId: nativeTurnId } }
@@ -3155,7 +3188,11 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           },
           undefined,
           (entry) =>
-            entry.label === "turn/completed/after-claim" ? Deferred.await(claimed) : Effect.void,
+            entry.label === "turn/completed/after-claim"
+              ? Deferred.await(claimed)
+              : staleTurn && entry.label === "steer-reply"
+                ? Deferred.await(terminal)
+                : Effect.void,
         );
         yield* harness.runtime.startTurn(
           makeCodexTestTurnInput({
@@ -3167,6 +3204,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           }),
         );
         if (nativeStart) yield* TestClock.adjust("1 second");
+        if (staleTurn) {
+          yield* harness.firstTerminal;
+          yield* Deferred.succeed(terminal, undefined);
+        }
         if (disposition === "fenced") {
           yield* harness.firstTerminal;
           yield* Deferred.succeed(releaseClaim, undefined);
@@ -3186,6 +3227,120 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           ),
         ),
       ),
+  );
+
+  it.effect("drains a second Codex Now wake after the in-flight steer settles", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "concurrent-boundary-thread";
+      const nativeTurnId = "concurrent-boundary-turn";
+      const firstReplyWaiting = yield* Deferred.make<void>();
+      const releaseReply = yield* Deferred.make<void>();
+      const pending: ProviderContinuationRequests.AgentMessageOffer[] = [];
+      const received: MessageId[] = [];
+      const offers = ["first Now", "second Now"].map(
+        (text, index): ProviderContinuationRequests.AgentMessageOffer => ({
+          id: `00000000-0000-4000-8000-00000000000${index}`,
+          queuedRunId: RunId.make(`concurrent-run-${index}`),
+          messageId: MessageId.make(`concurrent-message-${index}`),
+          text,
+          attachments: [],
+          createdBy: "user",
+          creationSource: "web",
+          batchable: true,
+        }),
+      );
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "codex-now-during-boundary-steer",
+          entries: [
+            ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt: "Work." }),
+            ...offers.flatMap((offer, index) => [
+              {
+                type: "expect_outbound" as const,
+                frame: {
+                  id: 4 + index,
+                  method: "turn/steer",
+                  params: {
+                    threadId: nativeThreadId,
+                    expectedTurnId: nativeTurnId,
+                    input: [
+                      {
+                        type: "text",
+                        text: `[T3 Code: the user sent this message.]\n\n${offer.text}`,
+                      },
+                    ],
+                  },
+                },
+              },
+              {
+                type: "emit_inbound" as const,
+                label: index === 0 ? "first-reply" : "second-reply",
+                frame: { id: 4 + index, result: { turnId: nativeTurnId } },
+              },
+            ]),
+          ],
+        }),
+        undefined,
+        undefined,
+        undefined,
+        {
+          continuationRequests: {
+            offer: () => Effect.void,
+            claimAgentMessages: () => Effect.sync(() => pending.splice(0)),
+            acknowledgeAgentMessages: ({ offers: accepted }) =>
+              Effect.sync(() => {
+                received.push(
+                  ...accepted.map(({ id }) => offers.find((offer) => offer.id === id)!.messageId),
+                );
+              }),
+            withdrawAgentMessages: () => Effect.die("unexpected withdrawal"),
+            abandonAgentMessages: () => Effect.die("unexpected abandonment"),
+          },
+        },
+        undefined,
+        (entry) =>
+          entry.label === "first-reply"
+            ? Deferred.succeed(firstReplyWaiting, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseReply)),
+              )
+            : Effect.void,
+      );
+      yield* harness.runtime.startTurn(
+        makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("concurrent-boundary-attempt"),
+          text: "Work.",
+        }),
+      );
+      const turnId = (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
+        driver: harness.runtime.driver,
+        nativeTurnId,
+      });
+      const flush = harness.runtime.flushAgentMessagesAtBoundary!(turnId);
+      pending.push(offers[0]!);
+      const first = yield* flush.pipe(Effect.forkScoped);
+      yield* Deferred.await(firstReplyWaiting);
+      pending.push(offers[1]!);
+      yield* flush;
+      yield* Deferred.succeed(releaseReply, undefined);
+      yield* Fiber.join(first);
+      assert.deepEqual(
+        received,
+        offers.map(({ messageId }) => messageId),
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
   );
 
   it.effect("keeps startup boundary messages together when Codex declines the input", () =>

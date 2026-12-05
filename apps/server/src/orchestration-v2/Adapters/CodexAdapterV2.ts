@@ -6941,7 +6941,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           }).pipe(Effect.orDie, turnTerminalizationPermit.withPermits(1)),
         );
 
-        const drainingBoundaryTurns = new Set<string>();
+        const drainingBoundaryTurns = new Map<string, { pending: boolean }>();
         const drainBoundary = Effect.fnUntraced(function* (
           context: ActiveCodexTurnContext,
           nativeThreadId: string,
@@ -6958,11 +6958,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             abandon === undefined ||
             context.subagent !== null ||
             (context.nativeStartReady !== undefined &&
-              !(yield* Deferred.isDone(context.nativeStartReady))) ||
-            drainingBoundaryTurns.has(nativeTurnId)
+              !(yield* Deferred.isDone(context.nativeStartReady)))
           )
             return;
-          drainingBoundaryTurns.add(nativeTurnId);
+          const draining = drainingBoundaryTurns.get(nativeTurnId);
+          if (draining !== undefined) {
+            draining.pending = true;
+            return;
+          }
+          const state = { pending: false };
+          drainingBoundaryTurns.set(nativeTurnId, state);
           const stillActive = Effect.gen(function* () {
             return (
               (yield* Ref.get(activeTurns)).get(nativeTurnId) === context &&
@@ -6970,7 +6975,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               !(yield* codexPaused)
             );
           });
-          yield* Effect.uninterruptibleMask((restore) =>
+          const deliver = Effect.uninterruptibleMask((restore) =>
             Effect.gen(function* () {
               if (!(yield* stillActive)) return;
               const target = {
@@ -7006,7 +7011,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 return;
               }
               const error = Cause.squash(result.cause);
-              if (isCodexAppServerRequestError(error) && error.code === -32601) {
+              if (
+                isCodexAppServerRequestError(error) &&
+                (error.code === -32601 ||
+                  (error.code === -32600 &&
+                    (error.message === "no active turn to steer" ||
+                      /^expected active turn id `[^`]+` but found `[^`]+`$/.test(error.message))))
+              ) {
                 yield* withdraw({ ...target, offers: group.offers });
               } else {
                 yield* abandon({
@@ -7021,13 +7032,22 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   return yield* Effect.failCause(result.cause);
               }
             }),
-          ).pipe(
+          );
+          yield* Effect.gen(function* () {
+            do {
+              state.pending = false;
+              yield* deliver;
+            } while (state.pending);
+            // Retire the guard alongside the last wake check.
+            drainingBoundaryTurns.delete(nativeTurnId);
+          }).pipe(
             Effect.catch((cause) =>
               Effect.logWarning("Codex boundary message delivery failed", { nativeTurnId, cause }),
             ),
             Effect.ensuring(
               Effect.sync(() => {
-                drainingBoundaryTurns.delete(nativeTurnId);
+                if (drainingBoundaryTurns.get(nativeTurnId) === state)
+                  drainingBoundaryTurns.delete(nativeTurnId);
               }),
             ),
           );

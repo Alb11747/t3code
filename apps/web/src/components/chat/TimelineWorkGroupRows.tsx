@@ -16,8 +16,9 @@ import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/s
 import { useAssetUrls } from "~/assets/assetUrls";
 import { observeResize } from "~/lib/observeResize";
 import { tickTextContent } from "~/lib/tickTextContent";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
-import { T, useGT, useLocale, useMessages } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { memo, use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
@@ -145,7 +146,7 @@ function ThreadInboxFold({
 }) {
   const ctx = use(TimelineRowCtx);
   const resolve = useMessages();
-  const locale = useLocale();
+  const locale = useFormattingLocale();
   const groupId = `thread-inbox:${anchorKey}`;
   const [expanded, setExpanded] = useState(() =>
     ctx.workGroupViewState.expandedEntries.has(groupId),

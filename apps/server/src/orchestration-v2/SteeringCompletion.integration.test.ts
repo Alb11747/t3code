@@ -5811,6 +5811,78 @@ it.effect("Claude claims a shared passive entry ahead of its Now prompt at a too
   ),
 );
 
+it.effect.each(["bulk", "individual", "receipt", "hold"] as const)(
+  "keeps Queue behind claimed Codex FYI and Now input through $0 settlement after completion",
+  (settlement) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const name = "codex-stale-boundary-before-queue";
+        const harness = yield* nextTurnSelectionHarness(name);
+        yield* Effect.gen(function* () {
+          const engine = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+          const threadId = yield* harness.startFirstTurn;
+          const runId = harness.started[0]!.runId;
+          const send = (text: string, mode: "queue" | "auto", inboxOnly?: true) =>
+            threads.sendToThread({
+              projectId: ProjectId.make(`project:${name}`),
+              commandId: CommandId.make(`send:${text}`),
+              messageId: MessageId.make(`message:${text}`),
+              threadId,
+              text,
+              attachments: [],
+              senderThreadId: ThreadId.make("thread:reporter"),
+              mode,
+              createdBy: "agent",
+              creationSource: "mcp",
+              ...(inboxOnly === undefined ? {} : { inboxOnly }),
+            });
+          yield* send("Older Queue", "queue");
+          yield* send("Earlier FYI", "auto", true);
+          yield* send("Now input", "auto");
+          const offers = yield* offerAtToolBoundary(threadId, runId);
+          assert.deepEqual(
+            offers.map(({ text }) => text),
+            ["Earlier FYI", "Now input"],
+          );
+          yield* finishBatchFixtureTurn(harness, threadId, 0);
+          assert.lengthOf(harness.started, 1, "Queue must wait for the open offers");
+
+          if (settlement === "bulk") {
+            yield* requests.withdrawAgentMessages!({ threadId, runId, offers });
+          } else {
+            yield* requests.withdrawAgentMessages!({ threadId, runId, offers: [offers[0]!] });
+            yield* worker.drain();
+            assert.lengthOf(harness.started, 1, "Queue must wait for the last open offer");
+            const last = { threadId, runId, offers: [offers[1]!] };
+            if (settlement === "hold") yield* requests.abandonAgentMessages!(last);
+            else if (settlement === "receipt") yield* requests.acknowledgeAgentMessages!(last);
+            else yield* requests.withdrawAgentMessages!(last);
+          }
+          yield* worker.drain();
+          const resumed = harness.started[1];
+          if (settlement === "receipt" || settlement === "hold") {
+            assert.notInclude(resumed?.message.text, "Earlier FYI");
+            assert.equal(resumed?.message.messageId, "message:Older Queue");
+            const now = (yield* engine.getThreadProjection(threadId)).runs.find(
+              ({ userMessageId }) => userMessageId === "message:Now input",
+            );
+            if (settlement === "hold") assert.isTrue(now?.deliveryUncertain);
+            else assert.equal(now?.status, "cancelled");
+          } else {
+            assert.equal(resumed?.message.messageId, "message:Now input");
+            assert.include(resumed?.message.text, "Earlier FYI");
+            assert.notInclude(resumed?.message.text, "Older Queue");
+            yield* finishBatchFixtureTurn(harness, threadId, 1);
+            assert.equal(harness.started[2]?.message.messageId, "message:Older Queue");
+          }
+        }).pipe(Effect.provide(harness.layer));
+      }),
+    ),
+);
+
 it.effect("holds an open report offer on startup without a delivery receipt", () =>
   Effect.gen(function* () {
     const { databaseLayer, started, steered, layer, startFirstTurn } =
