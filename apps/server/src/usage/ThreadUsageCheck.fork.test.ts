@@ -5,6 +5,7 @@ import {
   type ServerProviderUsageWindow,
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
@@ -78,11 +79,11 @@ describe("thread usage checks", () => {
         yield* TestClock.adjust(gap);
         const next = {
           ...initial,
-          checkedAt: new Date(NOW + gap).toISOString(),
+          checkedAt: DateTime.formatIso(yield* DateTime.now),
           windows: [window("secondary", flag ? 99 : 100, reset)],
           planType: plan,
           usageCredits: { ...initial.usageCredits, balance },
-          ...(flag ? { rateLimitReached: true } : {}),
+          ...(flag ? { rateLimitReached: true as const } : {}),
         };
         provider = {
           ...provider,
