@@ -33,6 +33,7 @@ const now = DateTime.makeUnsafe("2026-04-20T00:00:00.000Z");
 
 const decodeOrchestrationV2TurnItemJson = Schema.decodeUnknownSync(OrchestrationV2TurnItemJson);
 const encodeOrchestrationV2TurnItemJson = Schema.encodeSync(OrchestrationV2TurnItemJson);
+const encodeTurnItemForWire = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2TurnItem));
 const decodeOrchestrationV2Subagent = Schema.decodeUnknownSync(OrchestrationV2Subagent);
 const decodeCheckpointFileSummary = Schema.decodeSync(OrchestrationV2CheckpointFileSummary);
 const encodeOrchestrationV2SubagentJson = Schema.encodeSync(OrchestrationV2SubagentJson);
@@ -589,6 +590,20 @@ describe("background work kinds from older or newer servers", () => {
     expect(sourceOf({ kind: "monitor" })).toEqual({ kind: "monitor" });
   });
 
+  it("round-trips delivery clocks and entry timestamps in stored inbox notices", () => {
+    const sentAt = "2026-09-08T23:57:00.000Z";
+    const deliveredAt = "2026-09-09T00:00:00.000Z";
+    const stored = {
+      ...storedNotification({ kind: "agent_fyi", threadId: "sender" }),
+      inboxSentAt: sentAt,
+      inboxDeliveredAt: deliveredAt,
+      inboxEntries: [{ kind: "fyi", messageId: "fyi-1", sentAt, text: "An update." }],
+    };
+    const notice = decodeOrchestrationV2TurnItemJson(stored);
+    expect(encodeOrchestrationV2TurnItemJson(notice)).toEqual(stored);
+    expect(encodeTurnItemForWire(notice)).toEqual(stored);
+  });
+
   it("sends and stores sources that clients from before specific kinds still decode", () => {
     const PreSpecificKindsNotification = Schema.Struct({
       type: Schema.Literal("notification"),
@@ -604,7 +619,6 @@ describe("background work kinds from older or newer servers", () => {
       detail: Schema.optional(Schema.String),
     });
     const decodePreSpecificKinds = Schema.decodeUnknownSync(PreSpecificKindsNotification);
-    const sendOverWire = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2TurnItem));
     const cases = [
       [{ kind: "subagent", childThreadId: "child" }, { kind: "background_task" }],
       [{ kind: "subagent" }, { kind: "background_task" }],
@@ -618,7 +632,10 @@ describe("background work kinds from older or newer servers", () => {
     ] as const;
     for (const [source, preSpecificKindsSource] of cases) {
       const item = decodeOrchestrationV2TurnItemJson(storedNotification(source));
-      for (const encoded of [encodeOrchestrationV2TurnItemJson(item), sendOverWire(item)]) {
+      for (const encoded of [
+        encodeOrchestrationV2TurnItemJson(item),
+        encodeTurnItemForWire(item),
+      ]) {
         expect(decodePreSpecificKinds(encoded).source).toEqual(preSpecificKindsSource);
         expect(decodeOrchestrationV2TurnItemJson(encoded)).toEqual(item);
       }
