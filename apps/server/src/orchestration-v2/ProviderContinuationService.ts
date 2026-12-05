@@ -322,14 +322,23 @@ export const layer = Layer.effectDiscard(
               run.boundaryOffer !== undefined ||
               run.queueHeld === true ||
               run.freshContext === true ||
+              run.outputSchema !== undefined ||
               run.delegatedTaskId !== undefined ||
               (run.startupSteerAtToolBoundary === true &&
                 (activeRun === undefined ||
                   !modelSelectionsEqual(run.modelSelection, activeRun.modelSelection))) ||
               isNativeMaintenanceCommand(message) ||
               parseGoalCommand(message) !== null
-            )
+            ) {
+              // A Now message that needs its own turn is a barrier for later Now steers.
+              if (
+                run.nowDelivery === true &&
+                run.queueHeld !== true &&
+                run.deliveryUncertain !== true
+              )
+                break;
               continue;
+            }
             const offerId = yield* randomUuidV4;
             unhanded.push({ id: offerId, queuedRunId: run.id });
             const offered = yield* Effect.gen(function* () {
