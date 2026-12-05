@@ -22850,5 +22850,30 @@
   "caff9f9f4fdae9a2": "Límites por cuenta",
   "b13ab3580544068d": "restante entre todas las cuentas",
   "b67d8567781a6a5e": [["share"], " % del total"],
-  "b236fb22b92e59b5": "restante en total"
+  "b236fb22b92e59b5": "restante en total",
+  "e901c4123735aae6": "Enviar después de compactar",
+  "c1b4db29107e67d8": [
+    "Haz clic para enviar después de compactar, ",
+    ["modifier"],
+    " + clic o ",
+    ["shortcut"],
+    " para poner en cola"
+  ],
+  "a6501f5b9e9aa326": [
+    "Haz clic para enviar después de compactar, ",
+    ["modifier"],
+    " + clic para poner en cola"
+  ],
+  "d3196a9b92638f49": [
+    "Haz clic para poner en cola, ",
+    ["modifier"],
+    " + clic o ",
+    ["shortcut"],
+    " para enviar después de compactar"
+  ],
+  "6934e14c5a568cef": [
+    "Haz clic para poner en cola, ",
+    ["modifier"],
+    " + clic para enviar después de compactar"
+  ]
 }

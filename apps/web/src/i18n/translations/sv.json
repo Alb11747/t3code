@@ -22702,5 +22702,30 @@
   "caff9f9f4fdae9a2": "Gränser per konto",
   "b13ab3580544068d": "kvar totalt för alla konton",
   "b67d8567781a6a5e": [["share"], " % av poolen"],
-  "b236fb22b92e59b5": "kvar i poolen"
+  "b236fb22b92e59b5": "kvar i poolen",
+  "e901c4123735aae6": "Skicka efter komprimering",
+  "c1b4db29107e67d8": [
+    "Klicka för att skicka efter komprimering, ",
+    ["modifier"],
+    "-klick eller ",
+    ["shortcut"],
+    " för att köa"
+  ],
+  "a6501f5b9e9aa326": [
+    "Klicka för att skicka efter komprimering, ",
+    ["modifier"],
+    "-klick för att köa"
+  ],
+  "d3196a9b92638f49": [
+    "Klicka för att köa, ",
+    ["modifier"],
+    "-klick eller ",
+    ["shortcut"],
+    " för att skicka efter komprimering"
+  ],
+  "6934e14c5a568cef": [
+    "Klicka för att köa, ",
+    ["modifier"],
+    "-klick för att skicka efter komprimering"
+  ]
 }

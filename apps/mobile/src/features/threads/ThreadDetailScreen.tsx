@@ -295,6 +295,7 @@ export interface ThreadDetailScreenProps {
   readonly composerDraftKey: string | null;
   readonly followUpBehavior: FollowUpBehavior;
   readonly canSteerActiveTurn: boolean;
+  readonly deferSteerForCompaction: boolean;
   readonly isSavingQueuedEdit: boolean;
   readonly onCancelQueuedRunEdit: () => void;
   readonly onRemoveQueuedEditAttachment: (attachmentId: string) => void;
@@ -2083,6 +2084,7 @@ function ThreadDetailBody(
                             : props.followUpBehavior
                         }
                         canSteerActiveTurn={props.canSteerActiveTurn}
+                        deferSteerForCompaction={props.deferSteerForCompaction}
                         hidden={composerSlotHidden}
                         queuedEdit={
                           props.queuedRunEdit === null

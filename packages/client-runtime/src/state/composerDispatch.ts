@@ -10,19 +10,20 @@ export function resolveComposerDispatchMode(input: {
   readonly running: boolean;
   readonly alternateModifier: boolean;
   readonly activeTurnDefault?: ActiveTurnComposerAction;
+  readonly actionOverride?: ComposerDispatchMode;
   /** False while the active turn cannot take steering input, such as an explicit /compact. */
   readonly canSteer?: boolean;
   readonly deferSteerForCompaction?: boolean;
 }): ComposerDispatchMode {
   if (!input.running) return "auto";
   const defaultAction = input.activeTurnDefault ?? "steer";
-  const action = input.alternateModifier
-    ? defaultAction === "queue"
-      ? "steer"
-      : "queue"
-    : defaultAction;
+  const action =
+    input.actionOverride ??
+    (input.alternateModifier ? (defaultAction === "queue" ? "steer" : "queue") : defaultAction);
   if (input.canSteer !== false) return action;
-  return input.deferSteerForCompaction && action === "steer" ? "auto" : "queue";
+  return input.deferSteerForCompaction && (action === "steer" || action === "auto")
+    ? "auto"
+    : "queue";
 }
 
 // Automatic compaction takes steers only where the provider says a steer leaves it running.
@@ -48,16 +49,6 @@ export function compactionBlocksSteering(input: {
     (message?.attachments?.length ?? 0) === 0 &&
     /^\/compact(?:\s|$)/i.test(message?.text.trim() ?? "")
   );
-}
-
-export function alternateComposerDispatchAction(
-  activeTurnDefault?: ActiveTurnComposerAction,
-): ActiveTurnComposerAction {
-  return resolveComposerDispatchMode({
-    running: true,
-    alternateModifier: true,
-    ...(activeTurnDefault === undefined ? {} : { activeTurnDefault }),
-  }) as ActiveTurnComposerAction;
 }
 
 /** The composer runs these drafts itself, so they never queue for or steer a running turn. */

@@ -101,7 +101,7 @@ import { Menu } from "../../components/ui/Menu";
 import type { ComposerSendChoice } from "../../state/use-thread-composer-state";
 import {
   composerRunsDraftLocally,
-  type ActiveTurnComposerAction,
+  type ComposerDispatchMode,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import type { FollowUpBehavior } from "../../lib/followUpBehavior";
 import {
@@ -180,6 +180,7 @@ export interface ThreadComposerProps {
   } | null;
   readonly followUpBehavior: FollowUpBehavior;
   readonly canSteerActiveTurn: boolean;
+  readonly deferSteerForCompaction: boolean;
   readonly hidden: boolean;
   readonly editorRef?: RefObject<ComposerEditorHandle | null>;
   readonly onChangeDraftMessage: (value: string) => void;
@@ -208,6 +209,7 @@ const COMPOSER_ATTACHMENT_ENTERING =
     : FadeIn.delay(COMPOSER_TRANSITION_DURATION_MS).duration(160).reduceMotion(ReduceMotion.System);
 
 const FOLLOW_UP_ACTION_LABEL = {
+  auto: msg("Send after compaction"),
   queue: msg({ context: "verb, send after the current turn" })`Queue`,
   steer: msg("Steer now"),
   restart: msg("Restart turn"),
@@ -243,7 +245,7 @@ function SendActionButton(props: {
   const actions =
     presentation.offersFollowUpChoice && presentation.action !== null
       ? [presentation.action, presentation.alternate].filter(
-          (action): action is ActiveTurnComposerAction => action !== null,
+          (action): action is ComposerDispatchMode => action !== null,
         )
       : [];
   if (props.disabled || (actions.length === 0 && !props.offersCompactAndSend)) {
@@ -257,7 +259,7 @@ function SendActionButton(props: {
         ...actions.map((action) => ({
           id: action,
           title: m(FOLLOW_UP_ACTION_LABEL[action]),
-          subtitle: m(FOLLOW_UP_ACTION_SUBTITLE[action]),
+          ...(action === "auto" ? {} : { subtitle: m(FOLLOW_UP_ACTION_SUBTITLE[action]) }),
           state: action === presentation.action ? ("on" as const) : ("off" as const),
         })),
         ...(props.offersCompactAndSend
@@ -421,6 +423,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       editingQueuedMessage: queuedEdit !== null,
       running: props.activeThreadBusy && !draftRunsLocally,
       canSteer: props.canSteerActiveTurn,
+      deferSteerForCompaction: props.deferSteerForCompaction,
       followUpBehavior: props.followUpBehavior,
       deliveryDeferred:
         !draftRunsLocally &&

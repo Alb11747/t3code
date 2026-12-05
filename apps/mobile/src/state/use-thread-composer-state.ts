@@ -115,11 +115,11 @@ import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2T
 import {
   compactionBlocksSteering,
   resolveComposerDispatchMode,
-  type ActiveTurnComposerAction,
+  type ComposerDispatchMode,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 
 /** How the composer sends: a follow-up action for a running turn, or `compact` to compact first. */
-export type ComposerSendChoice = ActiveTurnComposerAction | "compact";
+export type ComposerSendChoice = ComposerDispatchMode | "compact";
 import { Atom } from "effect/reactivity";
 import { AsyncResult } from "effect/reactivity";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -443,6 +443,7 @@ export function useThreadComposerState(input: {
     messages: selectedThreadMessages,
   });
   const runStopping = runStopRequested(selectedThreadProjection?.projection, activeRunId);
+  const deferSteerForCompaction = compactCommandIsActive && !runStopping;
   const canSteerActiveTurn =
     (queueWorkflow?.canPromoteToSteer === true || turnPending) &&
     !compactionBlocksSteer &&
@@ -891,10 +892,11 @@ export function useThreadComposerState(input: {
       running:
         turnPending ||
         (activeThreadBusy && (canSteerActiveTurn || compactCommandIsActive || runStopping)),
-      alternateModifier: followUpOverride !== undefined && followUpOverride !== activeTurnDefault,
+      alternateModifier: false,
+      ...(followUpOverride === undefined ? {} : { actionOverride: followUpOverride }),
       activeTurnDefault,
       canSteer: !compactionBlocksSteer && !runStopping,
-      deferSteerForCompaction: compactCommandIsActive && !runStopping,
+      deferSteerForCompaction,
     });
     const followUpDispatchMode =
       followUpAction === "auto" ? null : followUpAction === "queue" ? "queue" : "auto";
@@ -1105,6 +1107,7 @@ export function useThreadComposerState(input: {
     composerDraftKey,
     followUpBehavior,
     canSteerActiveTurn,
+    deferSteerForCompaction,
     queueHeld,
     resumableRunId,
     canResume,

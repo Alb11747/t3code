@@ -1,6 +1,6 @@
 import {
-  alternateComposerDispatchAction,
-  type ActiveTurnComposerAction,
+  resolveComposerDispatchMode,
+  type ComposerDispatchMode,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import { msg, type Msg } from "gt-react-native";
 
@@ -16,12 +16,13 @@ export interface ComposerSendPresentation {
     | "checkmark"
     | "list.number"
     | "arrow.turn.left.up";
-  readonly action: ActiveTurnComposerAction | null;
-  readonly alternate: ActiveTurnComposerAction | null;
+  readonly action: ComposerDispatchMode | null;
+  readonly alternate: ComposerDispatchMode | null;
   readonly offersFollowUpChoice: boolean;
 }
 
-const ACTION_LABEL: Record<ActiveTurnComposerAction, string | Msg> = {
+const ACTION_LABEL: Record<ComposerDispatchMode, string | Msg> = {
+  auto: msg("Send after compaction"),
   queue: msg({ context: "verb, sends the message after the current turn" })`Queue`,
   steer: msg({ context: "verb, sends the message into the running turn" })`Steer`,
   restart: msg({ context: "verb, restarts the turn with the message" })`Restart`,
@@ -32,6 +33,7 @@ export function resolveComposerSendPresentation(
     readonly editingQueuedMessage: boolean;
     readonly running: boolean;
     readonly canSteer: boolean;
+    readonly deferSteerForCompaction?: boolean;
     readonly followUpBehavior: FollowUpBehavior;
     readonly deliveryDeferred: boolean;
   },
@@ -57,13 +59,24 @@ export function resolveComposerSendPresentation(
       offersFollowUpChoice: false,
     };
   }
-  const action: ActiveTurnComposerAction = input.canSteer ? input.followUpBehavior : "queue";
-  const alternate = alternateComposerDispatchAction(action);
+  const sendIntent = {
+    running: input.running,
+    activeTurnDefault: input.followUpBehavior,
+    canSteer: input.canSteer,
+    deferSteerForCompaction: input.deferSteerForCompaction ?? false,
+  };
+  const action = resolveComposerDispatchMode({ ...sendIntent, alternateModifier: false });
+  const alternate = resolveComposerDispatchMode({ ...sendIntent, alternateModifier: true });
   return {
     label: resolve(ACTION_LABEL[action]),
-    icon: action === "steer" ? "arrow.turn.left.up" : "list.number",
+    icon:
+      action === "auto"
+        ? "tray.and.arrow.up"
+        : action === "steer"
+          ? "arrow.turn.left.up"
+          : "list.number",
     action,
-    alternate: input.canSteer ? alternate : null,
-    offersFollowUpChoice: input.canSteer,
+    alternate: alternate === action ? null : alternate,
+    offersFollowUpChoice: alternate !== action,
   };
 }

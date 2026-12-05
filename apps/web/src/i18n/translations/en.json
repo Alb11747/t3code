@@ -22556,5 +22556,22 @@
   "caff9f9f4fdae9a2": "Per-account caps",
   "b13ab3580544068d": "left across all accounts",
   "b67d8567781a6a5e": [["share"], "% of the pool"],
-  "b236fb22b92e59b5": "left in pool"
+  "b236fb22b92e59b5": "left in pool",
+  "e901c4123735aae6": "Send after compaction",
+  "c1b4db29107e67d8": [
+    "Click to send after compaction, ",
+    ["modifier"],
+    "-click or ",
+    ["shortcut"],
+    " to queue"
+  ],
+  "a6501f5b9e9aa326": ["Click to send after compaction, ", ["modifier"], "-click to queue"],
+  "d3196a9b92638f49": [
+    "Click to queue, ",
+    ["modifier"],
+    "-click or ",
+    ["shortcut"],
+    " to send after compaction"
+  ],
+  "6934e14c5a568cef": ["Click to queue, ", ["modifier"], "-click to send after compaction"]
 }

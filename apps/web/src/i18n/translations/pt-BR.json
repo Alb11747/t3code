@@ -22865,5 +22865,30 @@
   "caff9f9f4fdae9a2": "Limites por conta",
   "b13ab3580544068d": "restante em todas as contas",
   "b67d8567781a6a5e": [["share"], "% do pool"],
-  "b236fb22b92e59b5": "restante no pool"
+  "b236fb22b92e59b5": "restante no pool",
+  "e901c4123735aae6": "Enviar após a compactação",
+  "c1b4db29107e67d8": [
+    "Clique para enviar após a compactação, ",
+    ["modifier"],
+    " + clique ou ",
+    ["shortcut"],
+    " para colocar na fila"
+  ],
+  "a6501f5b9e9aa326": [
+    "Clique para enviar após a compactação, ",
+    ["modifier"],
+    " + clique para colocar na fila"
+  ],
+  "d3196a9b92638f49": [
+    "Clique para colocar na fila, ",
+    ["modifier"],
+    " + clique ou ",
+    ["shortcut"],
+    " para enviar após a compactação"
+  ],
+  "6934e14c5a568cef": [
+    "Clique para colocar na fila, ",
+    ["modifier"],
+    " + clique para enviar após a compactação"
+  ]
 }

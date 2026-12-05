@@ -26,10 +26,7 @@ import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import {
-  alternateComposerDispatchAction,
-  resolveComposerDispatchMode,
-} from "@t3tools/client-runtime/state/composer-dispatch";
+import { resolveComposerDispatchMode } from "@t3tools/client-runtime/state/composer-dispatch";
 
 interface PendingActionState {
   questionIndex: number;
@@ -50,6 +47,7 @@ interface ComposerPrimaryActionsProps {
   runId?: string | null;
   followUpBehavior?: "queue" | "steer";
   canSteer?: boolean;
+  deferSteerForCompaction?: boolean;
   alternateShortcutLabel?: string | null;
   /** Dictation is running; Send finishes it and submits once the transcript lands. */
   voiceInputActive?: boolean;
@@ -248,6 +246,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   runId = null,
   followUpBehavior = "steer",
   canSteer = true,
+  deferSteerForCompaction = false,
   alternateShortcutLabel = null,
   voiceInputActive = false,
   isSendBusy,
@@ -279,17 +278,20 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     : undefined;
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
   const shortcutModifiers = useShortcutModifierState();
-  const isQueuing =
-    !isEditingQueuedMessage &&
-    resolveComposerDispatchMode({
-      running: isRunning,
-      activeTurnDefault: followUpBehavior,
-      canSteer,
-      alternateModifier: isMacPlatform(navigator.platform)
-        ? shortcutModifiers.metaKey
-        : shortcutModifiers.ctrlKey,
-    }) === "queue";
-  const alternateAction = alternateComposerDispatchAction(followUpBehavior);
+  const sendIntent = {
+    running: isRunning,
+    activeTurnDefault: followUpBehavior,
+    canSteer,
+    deferSteerForCompaction,
+  };
+  const primaryAction = resolveComposerDispatchMode({ ...sendIntent, alternateModifier: false });
+  const alternateAction = resolveComposerDispatchMode({ ...sendIntent, alternateModifier: true });
+  const action = (
+    isMacPlatform(navigator.platform) ? shortcutModifiers.metaKey : shortcutModifiers.ctrlKey
+  )
+    ? alternateAction
+    : primaryAction;
+  const isQueuing = !isEditingQueuedMessage && action === "queue";
   const isSendDisabled = !canOperateThread || sendDisabledReason !== null;
   const stageBackdropVariant = useSidebarStageBackdropVariant(environmentIdentificationMode);
 
@@ -409,7 +411,9 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         : isQueuing
           ? gt`Queue message`
           : isRunning
-            ? gt`Steer message`
+            ? action === "auto"
+              ? gt`Send after compaction`
+              : gt`Steer message`
             : gt`Submit message`;
   const submitStatus = isEnvironmentUnavailable
     ? gt`Environment disconnected`
@@ -425,18 +429,26 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
             : null));
   const modifier = isMacPlatform(navigator.platform) ? "⌘" : "Ctrl";
   const dispatchTooltip =
-    alternateAction === "queue"
+    primaryAction === "auto"
       ? alternateShortcutLabel
-        ? gt`Click to steer, ${{ modifier }}-click or ${{ shortcut: alternateShortcutLabel }} to queue`
-        : gt`Click to steer, ${{ modifier }}-click to queue`
-      : alternateShortcutLabel
-        ? gt`Click to queue, ${{ modifier }}-click or ${{ shortcut: alternateShortcutLabel }} to steer`
-        : gt`Click to queue, ${{ modifier }}-click to steer`;
+        ? gt`Click to send after compaction, ${{ modifier }}-click or ${{ shortcut: alternateShortcutLabel }} to queue`
+        : gt`Click to send after compaction, ${{ modifier }}-click to queue`
+      : alternateAction === "auto"
+        ? alternateShortcutLabel
+          ? gt`Click to queue, ${{ modifier }}-click or ${{ shortcut: alternateShortcutLabel }} to send after compaction`
+          : gt`Click to queue, ${{ modifier }}-click to send after compaction`
+        : alternateAction === "queue"
+          ? alternateShortcutLabel
+            ? gt`Click to steer, ${{ modifier }}-click or ${{ shortcut: alternateShortcutLabel }} to queue`
+            : gt`Click to steer, ${{ modifier }}-click to queue`
+          : alternateShortcutLabel
+            ? gt`Click to queue, ${{ modifier }}-click or ${{ shortcut: alternateShortcutLabel }} to steer`
+            : gt`Click to queue, ${{ modifier }}-click to steer`;
   const submitTooltip =
     submitStatus ??
     (compactsBeforeSend
       ? gt`Summarize ${{ tokens: compactTokens }} tokens of history, then send`
-      : isRunning && !isEditingQueuedMessage && canSteer
+      : isRunning && !isEditingQueuedMessage && primaryAction !== alternateAction
         ? dispatchTooltip
         : submitLabel);
   // Already compacting first, the menu would only repeat the button.

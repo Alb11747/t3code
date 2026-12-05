@@ -2,6 +2,7 @@ import "~/index.css";
 
 import type { ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";
 
 vi.mock("~/hooks/useSettings", () => ({
@@ -217,3 +218,40 @@ it("previews Steer only for the modifier that sends the alternate action on macO
   await expect.element(screen.getByRole("button", { name: "Steer message" })).toBeVisible();
   await press("keyup", "Meta");
 });
+
+it.each([
+  { followUpBehavior: "steer", primary: "Send after compaction", alternate: "Queue message" },
+  { followUpBehavior: "queue", primary: "Queue message", alternate: "Send after compaction" },
+] as const)(
+  "labels both send actions during compaction with $followUpBehavior preferred",
+  async ({ followUpBehavior, primary, alternate }) => {
+    using _platform = (() => {
+      const spy = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+      return { [Symbol.dispose]: () => spy.mockRestore() };
+    })();
+    await using screen = await render(
+      <ComposerPrimaryActions
+        {...setup()}
+        followUpBehavior={followUpBehavior}
+        hasSendableContent
+        canSteer={false}
+        deferSteerForCompaction
+      />,
+    );
+    const primaryButton = screen.getByRole("button", { name: primary });
+    await expect.element(primaryButton).toBeVisible();
+    await userEvent.hover(primaryButton);
+    const tooltip =
+      followUpBehavior === "steer"
+        ? "Click to send after compaction, ⌘-click to queue"
+        : "Click to queue, ⌘-click to send after compaction";
+    await expect.element(page.getByText(tooltip, { exact: true })).toBeVisible();
+    await act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Meta", bubbles: true }));
+    });
+    await expect.element(screen.getByRole("button", { name: alternate })).toBeVisible();
+    await act(() => {
+      window.dispatchEvent(new KeyboardEvent("keyup", { key: "Meta", bubbles: true }));
+    });
+  },
+);

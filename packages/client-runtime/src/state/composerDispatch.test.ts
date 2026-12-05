@@ -96,3 +96,18 @@ it.each([
     ).toBe(expected);
   },
 );
+
+it.each(["steer", "queue"] as const)(
+  "keeps the selected mobile send action during compaction with %s preferred",
+  (activeTurnDefault) => {
+    const input = {
+      running: true,
+      canSteer: false,
+      deferSteerForCompaction: true,
+      activeTurnDefault,
+      alternateModifier: false,
+    };
+    expect(resolveComposerDispatchMode({ ...input, actionOverride: "queue" })).toBe("queue");
+    expect(resolveComposerDispatchMode({ ...input, actionOverride: "auto" })).toBe("auto");
+  },
+);
