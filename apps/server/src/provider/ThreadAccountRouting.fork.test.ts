@@ -85,6 +85,7 @@ function prepareTurn(input: {
   readonly instanceId?: string;
   readonly driver?: "claudeAgent" | "codex";
   readonly endpoint?: string;
+  readonly listUnavailable?: boolean;
   readonly pin?: Effect.Effect<undefined, UsageLimitSourceError>;
 }) {
   const pins: Pin[] = [];
@@ -136,7 +137,8 @@ function prepareTurn(input: {
               id: UsageLimitSourceId.make(CHOICE.sourceId),
               kind: "cliproxy",
               origin: HUB_ORIGIN,
-              accounts: [{ driver }],
+              accounts: input.listUnavailable ? [] : [{ driver }],
+              ...(input.listUnavailable ? { error: "Could not list hub accounts." } : {}),
             } as never,
           ]),
           hub: () => Effect.succeed({ url: HUB_ORIGIN, managementKey: "key" }),
@@ -227,6 +229,12 @@ describe("ThreadAccountRouting.prepareTurn", () => {
       drops: false,
     },
     {
+      name: "renews an existing pin while the matched hub's account list is unavailable",
+      input: { accountChoice: CHOICE, listUnavailable: true },
+      pins: [expect.objectContaining({ account: CHOICE.account, stall: true })],
+      drops: false,
+    },
+    {
       name: "does not renew a saved pin after the provider endpoint changes",
       input: { accountChoice: CHOICE, endpoint: "http://other.test" },
       pins: [],
@@ -280,6 +288,7 @@ describe("ThreadAccountRouting.prepareTurn", () => {
       name: "starts the turn when the pin fails, marking a waiting choice unpinned",
       input: {
         accountChoice: CHOICE,
+        listUnavailable: true,
         pin: Effect.fail(new UsageLimitSourceError({ detail: "503" })),
       },
       pins: [expect.objectContaining({ account: CHOICE.account })],

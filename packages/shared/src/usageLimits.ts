@@ -1318,15 +1318,14 @@ export function instanceHubs(
   return endpoint === undefined ? [] : sources.filter((source) => source.origin === endpoint);
 }
 
-/** Account controls require one hub at the provider's endpoint. */
+/** Validate the hub's identity even when its current account listing is unavailable. */
 export function instanceAccountHub(
   provider: ServerProvider,
   sources: UsageLimitSourceSnapshots,
 ): UsageLimitSourceSnapshot | null {
   if (!providerBehindHub(provider)) return null;
   const hubs = instanceHubs(provider, sources).filter((hub) => hub.kind === "cliproxy");
-  const hub = hubs.length === 1 ? hubs[0] : undefined;
-  return hub?.accounts.some((account) => account.driver === provider.driver) ? hub : null;
+  return hubs.length === 1 ? (hubs[0] ?? null) : null;
 }
 
 /** The hub accounts that serve a model: those that list it, else every account of the driver. */

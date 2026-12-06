@@ -119,7 +119,8 @@ const layerWithPolicy = (
             id: UsageLimitSourceId.make("hub"),
             kind: "cliproxy",
             origin: HUB_ORIGIN,
-            accounts: [{ driver: "codex" }],
+            accounts: [],
+            error: "Could not list hub accounts.",
           } as never,
         ]),
       }),
@@ -223,7 +224,7 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
     }),
   );
 
-  it.effect("tells the provider when the thread's account choice waits when out", () =>
+  it.effect("keeps wait-when-out during an account-list outage on the matched hub", () =>
     Effect.gen(function* () {
       const policy = yield* RuntimePolicy.RuntimePolicyV2;
       const now = yield* DateTime.now;
