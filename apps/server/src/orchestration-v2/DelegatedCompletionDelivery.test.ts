@@ -2087,6 +2087,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
       "holds a delegated completion with only an unrelated scheduled conversation",
       "holds a delegated completion with an unrelated active conversation",
       "notifies the reportTo owner of a hold with ordinary reporting disabled",
+      "notifies the nearest addressable ancestor when the parent is a subagent",
       "delivers a delegated completion to its exact scheduled conversation",
     ])("%s", (variant) =>
       Effect.gen(function* () {
@@ -2094,7 +2095,8 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         const sink = yield* EventSink.EventSinkV2;
         const now = yield* DateTime.now;
         const exactScheduled = variant.startsWith("delivers");
-        const reportingDisabled = variant.startsWith("notifies");
+        const reportingDisabled = variant.includes("reporting disabled");
+        const nested = variant.includes("nearest addressable ancestor");
         const scheduled = variant.includes("scheduled");
         const sideActive = scheduled || variant.includes("unrelated active");
         const suffix = variant.replaceAll(" ", "-");
@@ -2128,6 +2130,31 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           branch: null,
           worktreePath: null,
         });
+        const lineageParentId = nested
+          ? ThreadId.make(`thread:hold-subagent-parent:${suffix}`)
+          : ownerId;
+        if (nested) {
+          const { thread: owner } = yield* orchestrator.getThreadRecords(ownerId, ["runs"]);
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make(`event:hold-subagent-parent:${suffix}`),
+                type: "thread.created",
+                threadId: lineageParentId,
+                occurredAt: now,
+                payload: {
+                  ...owner,
+                  id: lineageParentId,
+                  lineage: {
+                    parentThreadId: ownerId,
+                    relationshipToParent: "subagent",
+                    rootThreadId: ownerId,
+                  },
+                },
+              },
+            ],
+          });
+        }
         const side = ProviderThreadId.make("native:unrelated-side");
         {
           const { thread, runs, providerThreads } = yield* orchestrator.getThreadRecords(threadId, [
@@ -2240,7 +2267,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
                     ? { reportTo: { threadId: ownerId, on: "never" as const } }
                     : sideActive
                       ? { reportTo: { threadId: ownerId } }
-                      : { lineage: { ...thread.lineage, parentThreadId: ownerId } }),
+                      : { lineage: { ...thread.lineage, parentThreadId: lineageParentId } }),
                 },
               },
             ],
@@ -2327,6 +2354,10 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         const reports = owner.messages.filter(
           (message) => message.notification?.summary === "Delegated completion held",
         );
+        if (nested) {
+          const directParent = yield* orchestrator.getThreadRecords(lineageParentId, ["messages"]);
+          assert.isEmpty(directParent.messages);
+        }
         assert.lengthOf(reports, 1);
         assert.include(reports[0]!.text, threadId);
         assert.isTrue(owner.runs.some((run) => run.userMessageId === reports[0]!.id));

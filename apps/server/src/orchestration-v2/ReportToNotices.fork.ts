@@ -48,7 +48,7 @@ import {
   reportPromptLine,
   reportPromptPreview,
 } from "./ReportInboxBatch.fork.ts";
-import { canDeliverReportTo } from "./DispatchModeLimit.ts";
+import { canDeliverReportTo, findLocalHoldRecipient } from "./DispatchModeLimit.ts";
 import { peerReportEffectPrefix } from "./EffectOutbox.ts";
 import { EventStoreV2 } from "./EventStore.ts";
 import { EventSinkV2 } from "./EventSink.ts";
@@ -210,10 +210,10 @@ const make = Effect.gen(function* () {
       yield* failed("The owner thread is unavailable.");
       return;
     }
-    if (
-      owner.archivedAt !== null ||
-      !canDeliverReportTo(input.thread, owner, isReportToHoldNotice(thread.id, ids.messageId))
-    ) {
+    const allowed = isReportToHoldNotice(thread.id, ids.messageId)
+      ? (yield* findLocalHoldRecipient(input.thread, projections.findThread)) === owner.id
+      : canDeliverReportTo(input.thread, owner);
+    if (owner.archivedAt !== null || !allowed) {
       yield* failed(
         owner.archivedAt !== null
           ? "The owner thread is archived."
@@ -582,8 +582,8 @@ const make = Effect.gen(function* () {
           if (item.type === "error" && item.id.startsWith(DELEGATED_COMPLETION_HOLD_PREFIX)) {
             const thread = yield* projections.findThread(event.threadId);
             if (thread == null || thread.reportTo?.environmentId !== undefined) return;
-            const ownerId = thread.reportTo?.threadId ?? thread.lineage.parentThreadId;
-            if (ownerId === null || ownerId === thread.id) return;
+            const ownerId = yield* findLocalHoldRecipient(thread, projections.findThread);
+            if (ownerId === undefined) return;
             return yield* send({
               thread,
               owner: { threadId: ownerId },

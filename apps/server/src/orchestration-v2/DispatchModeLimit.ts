@@ -9,6 +9,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 import type * as Ref from "effect/Ref";
 
 export interface DispatchModes {
@@ -68,6 +69,17 @@ export const isLiveReportToRecipient = (
   >,
 ) => thread.archivedAt === null && thread.deletedAt === null && isReportToRecipient(thread);
 
+type ReportRecipient = ReportingThread & Pick<OrchestrationV2ThreadShell, "delegatedFrom">;
+
+const canReportLocally = (sender: ReportingThread, recipient: ReportRecipient) =>
+  sender.archivedAt === null &&
+  sender.deletedAt === null &&
+  isLiveReportToRecipient(recipient) &&
+  sender.reportTo?.environmentId === undefined &&
+  (sender.linkOrigin === undefined ||
+    !linkOriginIsFenced(sender.linkOrigin) ||
+    sender.linkOrigin.sessionId === recipient.linkOrigin?.sessionId);
+
 /**
  * Whether a reportTo notice may still reach its owner. Authority was checked when the relationship
  * was saved, so modes are not rechecked here (a lower-mode worker reports to its higher-mode
@@ -75,19 +87,35 @@ export const isLiveReportToRecipient = (
  */
 export const canDeliverReportTo = (
   sender: ReportingThread,
-  recipient: ReportingThread & Pick<OrchestrationV2ThreadShell, "delegatedFrom">,
+  recipient: ReportRecipient,
   operationalHold = false,
 ) =>
-  sender.archivedAt === null &&
-  sender.deletedAt === null &&
-  isLiveReportToRecipient(recipient) &&
-  sender.reportTo?.environmentId === undefined &&
+  canReportLocally(sender, recipient) &&
   (operationalHold || sender.reportTo?.on !== "never") &&
-  (sender.reportTo?.threadId ?? (operationalHold ? sender.lineage.parentThreadId : undefined)) ===
-    recipient.id &&
-  (sender.linkOrigin === undefined ||
-    !linkOriginIsFenced(sender.linkOrigin) ||
-    sender.linkOrigin.sessionId === recipient.linkOrigin?.sessionId);
+  sender.reportTo?.threadId === recipient.id;
+
+export const findLocalHoldRecipient = Effect.fn("findLocalHoldRecipient")(function* <E, R>(
+  sender: ReportingThread,
+  lookup: (id: ThreadId) => Effect.Effect<ReportRecipient | null, E, R>,
+) {
+  if (sender.reportTo?.environmentId !== undefined) return undefined;
+  const explicitOwner = sender.reportTo?.threadId;
+  if (explicitOwner !== undefined) {
+    if (explicitOwner === sender.id) return undefined;
+    const owner = yield* lookup(explicitOwner);
+    return owner !== null && canDeliverReportTo(sender, owner, true) ? owner.id : undefined;
+  }
+  const visited = new Set([sender.id]);
+  let parentId = sender.lineage.parentThreadId;
+  while (parentId !== null && !visited.has(parentId)) {
+    visited.add(parentId);
+    const parent = yield* lookup(parentId);
+    if (parent === null) return undefined;
+    if (canReportLocally(sender, parent)) return parent.id;
+    parentId = parent.lineage.parentThreadId;
+  }
+  return undefined;
+});
 
 export const DispatchModeLimit = Context.Reference<DispatchModeLimitValue | undefined>(
   "t3/orchestration-v2/DispatchModeLimit",
