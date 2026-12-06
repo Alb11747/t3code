@@ -6,7 +6,6 @@ import {
   EnvironmentId,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadShell,
-  OrchestratorMcpFailure,
   type SourceControlCloneRepositoryInput,
   ProjectId,
   ProviderInstanceId,
@@ -848,6 +847,3 @@ it.effect("names a retry key when a link loses the answer to a send that may hav
     expect(interrupted.message).not.toContain("clientRequestId");
   }),
 );
-
-const refusedRead = (message: string) =>
-  new OrchestratorMcpFailure({ code: "invalid_request", message });

@@ -233,6 +233,7 @@ const desktopWindowBoundsEquivalence = Schema.toEquivalence(
 
 function layerTest(input: {
   readonly window: Electron.BrowserWindow;
+  readonly nextWindow?: Electron.BrowserWindow;
   readonly createCount: Ref.Ref<number>;
   readonly mainWindow: Ref.Ref<Option.Option<Electron.BrowserWindow>>;
   readonly createdWindowOptions?: Electron.BrowserWindowConstructorOptions[];
@@ -305,13 +306,12 @@ function layerTest(input: {
 
   const layerElectronWindow = Layer.succeed(ElectronWindow.ElectronWindow, {
     create: (options) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         input.createdWindowOptions?.push(options);
-      }).pipe(
-        Effect.andThen(Ref.update(input.createCount, (count) => count + 1)),
-        Effect.andThen(input.onWindowCreate ?? Effect.void),
-        Effect.as(input.window),
-      ),
+        const index = yield* Ref.getAndUpdate(input.createCount, (count) => count + 1);
+        yield* input.onWindowCreate ?? Effect.void;
+        return index === 0 ? input.window : (input.nextWindow ?? input.window);
+      }),
     main: Ref.get(input.mainWindow),
     currentMainOrFirst: Ref.get(input.mainWindow).pipe(
       Effect.map(Option.orElse(() => Option.fromNullishOr(input.fallbackWindow ?? null))),
@@ -806,7 +806,14 @@ describe("DesktopWindow", () => {
       Effect.gen(function* () {
         const splash = makeFakeBrowserWindow();
         const main = makeFakeBrowserWindow();
-        const scenario = yield* makeSplashScenario([splash.window, main.window]);
+        const createCount = yield* Ref.make(0);
+        const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+        const layer = layerTest({
+          window: splash.window,
+          nextWindow: main.window,
+          createCount,
+          mainWindow,
+        });
 
         yield* Effect.gen(function* () {
           const windows = yield* DesktopWindow.DesktopWindow;
@@ -814,10 +821,10 @@ describe("DesktopWindow", () => {
           yield* Ref.set(state.mainWindowHiddenToTray, true);
           yield* windows.activate;
           assert.isFalse(yield* Ref.get(state.mainWindowHiddenToTray));
-          assert.equal(yield* Ref.get(scenario.createCalls), 1);
+          assert.equal(yield* Ref.get(createCount), 1);
           yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
-          assert.equal(Option.getOrThrow(yield* Ref.get(scenario.mainWindow)), main.window);
-        }).pipe(Effect.provide(scenario.layer.pipe(Layer.merge(DesktopState.layer))));
+          assert.equal(Option.getOrThrow(yield* Ref.get(mainWindow)), main.window);
+        }).pipe(Effect.provide(layer));
       }),
   );
 
