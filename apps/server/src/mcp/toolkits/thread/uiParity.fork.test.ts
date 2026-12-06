@@ -67,6 +67,7 @@ const layerOrchestration = ThreadManagement.layer.pipe(
   ),
 );
 const resetWindows: Array<PacedWindow | undefined> = [];
+const accountCalls: Array<{ readonly method: "set" | "move"; readonly account: unknown }> = [];
 const layerTest = McpHttpServer.layerThreadToolkit.pipe(
   Layer.provide(Layer.mock(PeerForwarding)({})),
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
@@ -80,6 +81,12 @@ const layerTest = McpHttpServer.layerThreadToolkit.pipe(
   Layer.provide(
     Layer.mock(ThreadAccountService.ThreadAccounts)({
       state: () => Effect.succeed(null),
+      set: (input) =>
+        Effect.sync(() => void accountCalls.push({ method: "set", account: input.account })),
+      move: (input) =>
+        Effect.sync(() => accountCalls.push({ method: "move", account: input.account })).pipe(
+          Effect.as("pending" as const),
+        ),
       usageResetAt: (_threadId, window) =>
         Effect.sync(() => {
           resetWindows.push(window);
@@ -271,6 +278,36 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
       );
       expect(misplaced.isError).toBe(true);
       expect(misplaced.value.message).toContain("resetWindow");
+    }),
+  );
+
+  it.effect("switches accounts at once and leaves compact-then-move to the stall action", () =>
+    Effect.gen(function* () {
+      const accountThreadId = ThreadId.make("thread:ui-parity-account");
+      yield* (yield* ThreadManagement.ThreadManagementService).dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:ui-parity-account"),
+        projectId: ProjectId.make("project:ui-parity"),
+        threadId: accountThreadId,
+        title: "Account switch",
+        modelSelection: { instanceId, model: "test" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const switched = resultOf(
+        yield* call("t3_thread_configure", {
+          threadId: accountThreadId,
+          account: "spare@example.com",
+          dropThinking: true,
+        }),
+      );
+      expect(switched.isError).toBe(false);
+      expect(switched.value).not.toHaveProperty("accountMove");
+      expect(accountCalls).toEqual([{ method: "set", account: "spare@example.com" }]);
     }),
   );
 });

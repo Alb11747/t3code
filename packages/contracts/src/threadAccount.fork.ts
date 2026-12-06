@@ -179,8 +179,8 @@ export const ThreadAccountSetInput = Schema.Struct({
   /** Acknowledges THREAD_ACCOUNT_MOVE_WARNING; required to move an owned conversation. */
   dropThinking: Schema.optional(Schema.Boolean),
   /**
-   * Moving a large warm Claude conversation off its owner compacts it there first and moves when
-   * the compaction finishes; the result is then "pending". Otherwise the move applies at once.
+   * Opt in to compacting a large warm Claude conversation before the move. A queued compaction
+   * returns "pending" and applies the move after it finishes.
    */
   compactFirst: Schema.optional(Schema.Boolean),
   /** With `compactFirst`: refuse instead of moving at once when the move cannot compact first. */

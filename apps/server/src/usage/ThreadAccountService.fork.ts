@@ -290,9 +290,10 @@ export class ThreadAccounts extends Context.Reference<{
   ) => Effect.Effect<ThreadAccountPreview, ThreadAccountError>;
   readonly set: (input: ThreadAccountSetInput) => Effect.Effect<void, ThreadAccountError>;
   /**
-   * `set` for agents and the picker's "compact first": a move off the account that holds a large
-   * warm Claude conversation compacts it there first and applies when the compaction finishes
-   * ("pending"), so the new account writes only the compacted context. Other changes apply at once.
+   * Opt-in compact and switch (stall action `compact` with `account`, the picker's "compact
+   * first"): a move off the account that holds a large warm Claude conversation compacts it there
+   * first and applies when the compaction finishes ("pending"), so the new account writes only the
+   * compacted context. Other changes apply at once, as `set` always does.
    */
   readonly move: (
     input: ThreadAccountSetInput,
@@ -1015,6 +1016,7 @@ export const make = Effect.gen(function* () {
     // A warm stall's request stops and continues after the compaction, which the proxy sends
     // unheld to the warm account. Other holds need their account now: a compaction would wait too.
     const warmHeld =
+      options?.compactFirst === true &&
       held !== null &&
       held.turn.hold.released !== true &&
       held.turn.hold.kind !== "pin" &&
