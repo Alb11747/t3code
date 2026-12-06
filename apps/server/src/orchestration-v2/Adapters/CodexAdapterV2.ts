@@ -9441,7 +9441,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                             adapterOptions.settings.autoCompactLimits,
                             [turnInput.modelSelection.model],
                           ) ?? DEFAULT_ADVISORY_COMPACTION_THRESHOLD,
-                        hasT3Mcp: (yield* readMcpSession(turnInput.threadId)) !== undefined,
                       });
                 const preparedInput =
                   prepared === undefined ||

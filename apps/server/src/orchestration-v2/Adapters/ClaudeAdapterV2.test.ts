@@ -3939,6 +3939,97 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     });
   const makeWakeHarness = makeWakeHarnessWithOptions();
 
+  it.effect.each([
+    {
+      name: "default",
+      explicit: undefined,
+      nativeWindow: "",
+      window: undefined,
+      threshold: 200_000,
+    },
+    {
+      name: "explicit thread limit",
+      explicit: 150_000,
+      nativeWindow: "",
+      window: "183000",
+      threshold: 150_000,
+    },
+    {
+      name: "explicit provider window",
+      explicit: undefined,
+      nativeWindow: "193000",
+      window: "193000",
+      threshold: 200_000,
+    },
+  ])("reports the Claude advisory threshold and SDK window for $name", (entry) =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarnessWithOptions({
+        settings: { ...DEFAULT_CLAUDE_SETTINGS, autoCompactWindow: entry.nativeWindow },
+      });
+      const now = yield* DateTime.now;
+      let threshold: number | undefined;
+      yield* harness.runtime.startTurn({
+        ...makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-claude-advisory-threshold"),
+          text: "Work",
+          attachments: [],
+          providerTurnOrdinal: 1,
+          modelSelection: {
+            ...CLAUDE_TEST_MODEL_SELECTION,
+            options: [{ id: "contextWindow", value: "1m" }],
+          },
+        }),
+        runtimePolicy: {
+          ...CLAUDE_TEST_RUNTIME_POLICY,
+          ...(entry.explicit === undefined ? {} : { autoCompactLimit: entry.explicit }),
+        },
+        threadIdleBeforeMessageMs: null,
+        prepareTurnNotices: (input) =>
+          Effect.sync(() => {
+            threshold = input.threshold;
+            return undefined;
+          }),
+      });
+      const options = harness.getOpenedOptions()!;
+      assert.equal(
+        (typeof options.settings === "object"
+          ? options.settings.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW
+          : undefined) ?? options.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW,
+        entry.window,
+      );
+      const hook = options.hooks?.UserPromptSubmit?.[0]?.hooks[0];
+      assert.isDefined(hook);
+      yield* Effect.promise(() =>
+        hook!(
+          {
+            hook_event_name: "UserPromptSubmit",
+            session_id: WAKE_NATIVE_SESSION,
+            transcript_path: "",
+            cwd: "",
+            prompt: "Work",
+            source: "sdk",
+          },
+          undefined,
+          { signal: new AbortController().signal },
+        ),
+      );
+      assert.equal(threshold, entry.threshold);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("gives reused Claude queries only the current turn's reminder", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarnessWithOptions({
@@ -3987,7 +4078,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         threadIdleBeforeMessageMs: null,
         prepareTurnNotices: (context) =>
           Effect.succeed({
-            text: `${formatCompactionReminder(context, context.hasT3Mcp)}\n${firstUsage}`,
+            text: `${formatCompactionReminder(context)}\n${firstUsage}`,
             markSubmitted: Effect.void,
           }),
       });
@@ -4010,7 +4101,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         threadIdleBeforeMessageMs: 42_999,
         prepareTurnNotices: (context) =>
           Effect.succeed({
-            text: `${formatCompactionReminder(context, context.hasT3Mcp)}\n${secondUsage}`,
+            text: `${formatCompactionReminder(context)}\n${secondUsage}`,
             markSubmitted: Effect.void,
           }),
       });
@@ -4021,7 +4112,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       assert.deepEqual(yield* submit(hooks, "Request 2"), {
         hookSpecificOutput: {
           hookEventName: "UserPromptSubmit",
-          additionalContext: `Last reported context: 155123 tokens used. Advisory compaction threshold: 150000 tokens. Idle before this message: 42 seconds.\n${secondUsage}`,
+          additionalContext: `This thread's context is 155,123 tokens, past the ideal compaction threshold of 150,000 tokens. Consider compacting.\n${secondUsage}`,
         },
       });
       assert.deepEqual(
@@ -4049,7 +4140,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         hookSpecificOutput: {
           hookEventName: "UserPromptSubmit",
           additionalContext:
-            'Last reported context: unknown tokens used. Advisory compaction threshold: 100000 tokens. Idle before this message: 0 seconds. At a useful milestone, you can compact and continue by queuing a message to your own thread with contextPolicy:"compact".',
+            "Last reported context: unknown tokens used. Advisory compaction threshold: 100000 tokens. Idle before this message: 0 seconds.",
         },
       });
     }).pipe(
@@ -4221,7 +4312,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           hookSpecificOutput: {
             hookEventName: "UserPromptSubmit",
             additionalContext:
-              'Last reported context: unknown tokens used. Advisory compaction threshold: 120000 tokens. Idle before this message: no earlier turn recorded. At a useful milestone, you can compact and continue by queuing a message to your own thread with contextPolicy:"compact".',
+              "Last reported context: unknown tokens used. Advisory compaction threshold: 200000 tokens. Idle before this message: no earlier turn recorded.",
           },
         });
 
