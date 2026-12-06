@@ -671,6 +671,7 @@ export function Composer(props: {
       editingQueuedMessage: queuedEdit !== null,
       running: controls?.busy === true && !draftRunsLocally,
       canSteer: controls?.canSteer === true,
+      deferSteerForCompaction: controls?.deferSteerForCompaction === true,
       followUpBehavior: redirectsApproval ? "steer" : followUpBehavior,
       deliveryDeferred: !draftRunsLocally && (!connected || (controls?.queuedCount ?? 0) > 0),
     },

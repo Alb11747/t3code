@@ -2901,6 +2901,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return turnItems.some((item) => item.type === "compaction" && item.status === "completed");
   });
 
+  const runHasBlockingCompaction = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    projection: Parameters<typeof providerTurnCapabilities>[0],
+    run: OrchestrationV2Run,
+  ) {
+    if (providerTurnCapabilities(projection, run)?.activeSteeringDuringCompaction === true)
+      return false;
+    const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+      turnItemTypes: ["compaction"],
+      turnItemRunIds: [run.id],
+      turnItemStatuses: ["running"],
+    });
+    return turnItems.length > 0;
+  });
+
   // Queued messages waiting on a compaction: the compaction that can still let them run, and the
   // messages whose compaction ended without compacting.
   const compactionDependents = Effect.fn("Orchestrator.compactionDependents")(function* (
@@ -9424,6 +9439,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       goalCommand === null
         ? resolveMessageDispatch(projection, command)
         : resolveMessageDispatchIntent(projection, command.dispatchMode, command.deliveryIntent);
+    const compactionCandidate = projection.runs.findLast(isActiveRun);
+    const waitsForRunningCompaction =
+      compactionCandidate !== undefined &&
+      (command.deliveryIntent === "auto" ||
+        command.deliveryIntent === "steer" ||
+        command.dispatchMode.type === "steer_active") &&
+      goalCommand === null &&
+      !isSlashCommand(command) &&
+      (yield* runHasBlockingCompaction(command.threadId, projection, compactionCandidate).pipe(
+        mapDispatchError(command),
+      ));
+    if (waitsForRunningCompaction) {
+      const steerTarget =
+        dispatchMode.type === "steer_active"
+          ? dispatchMode.targetRunId
+          : command.deliveryIntent === undefined && command.dispatchMode.type === "steer_active"
+            ? command.dispatchMode.targetRunId
+            : compactionCandidate.id;
+      if (
+        command.deliveryIntent !== "auto" &&
+        (command.deliveryIntent === "steer" || command.dispatchMode.type === "steer_active") &&
+        (yield* stopReachedRun(command, command.threadId, steerTarget))
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Target run ${steerTarget} is stopping and cannot be steered.`,
+        });
+      }
+      dispatchMode = { type: "queue_after_active" };
+    }
     let atToolBoundary = false;
     if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
       const targetRunId = dispatchMode.targetRunId;
@@ -10144,8 +10190,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       steerFollowUpSource === undefined
         ? undefined
         : projection.messages.find((message) => message.id === compactionFollowUp?.userMessageId);
-    const blockingCompactionId =
-      activeRunMessage !== undefined && isCompactionCommandMessage(activeRunMessage)
+    const blockingCompactionId = waitsForRunningCompaction
+      ? compactionCandidate.userMessageId
+      : activeRunMessage !== undefined && isCompactionCommandMessage(activeRunMessage)
         ? activeRunMessage.id
         : startsAfterCompaction
           ? compactionFollowUp?.afterCompactionMessageId
@@ -21781,9 +21828,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const deliverStartupQueuedMessages = Effect.fn("Orchestrator.deliverStartupQueuedMessages")(
     function* (stored: OrchestrationV2StoredEvent) {
-      if (stored.event.type !== "provider-turn.updated") return;
-      const threadId = stored.event.threadId;
-      const providerTurnId = stored.event.payload.id;
+      const { event } = stored;
+      if (event.type !== "provider-turn.updated" && event.type !== "turn-item.updated") return;
+      const threadId = event.threadId;
+      const reactionId = event.type === "provider-turn.updated" ? event.payload.id : event.id;
       // Under the lock so a send still committing its queued run is seen. Each promotion can
       // restart the target, so the next one decides from fresh records.
       yield* threadDispatch.withLock(
@@ -21807,6 +21855,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               },
             );
             const projection = { ...records, runs };
+            const running = projection.runs.findLast(isActiveRun);
+            if (
+              running === undefined ||
+              (yield* runHasBlockingCompaction(threadId, projection, running))
+            )
+              return;
             const steeringRunIds = queuedSteeringRunIds(projection.runs);
             const next = queuedRunsInDeliveryOrder(projection)
               .filter((queued) => {
@@ -21855,7 +21909,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             yield* dispatchWithReceiptEffect({
               type: "queued-message.promote-to-steer",
               commandId: CommandId.make(
-                `command:system:startup-steer:${next.queued.id}:${providerTurnId}`,
+                `command:system:startup-steer:${next.queued.id}:${reactionId}`,
               ),
               threadId,
               queuedRunId: next.queued.id,
@@ -21887,20 +21941,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       ),
   );
-  yield* eventSink
-    .stream({ afterSequence: terminalEventsAfterSequence, eventType: "provider-turn.updated" })
-    .pipe(
-      Stream.filter(
-        (stored) =>
-          stored.event.type === "provider-turn.updated" &&
-          stored.event.payload.status === "running",
+  yield* Stream.merge(
+    eventSink
+      .stream({ afterSequence: terminalEventsAfterSequence, eventType: "provider-turn.updated" })
+      .pipe(
+        Stream.filter(
+          (stored) =>
+            stored.event.type === "provider-turn.updated" &&
+            stored.event.payload.status === "running",
+        ),
       ),
-      Stream.runForEach((stored) =>
-        threadReactions.run(stored.event.threadId, deliverStartupQueuedMessages(stored)),
+    eventSink
+      .stream({ afterSequence: terminalEventsAfterSequence, eventType: "turn-item.updated" })
+      .pipe(
+        Stream.filter(
+          (stored) =>
+            stored.event.type === "turn-item.updated" &&
+            stored.event.payload.type === "compaction" &&
+            (stored.event.payload.status === "completed" ||
+              stored.event.payload.status === "failed" ||
+              stored.event.payload.status === "interrupted" ||
+              stored.event.payload.status === "cancelled"),
+        ),
       ),
-      withoutParentSpan,
-      Effect.forkScoped,
-    );
+  ).pipe(
+    Stream.runForEach((stored) =>
+      threadReactions.run(stored.event.threadId, deliverStartupQueuedMessages(stored)),
+    ),
+    withoutParentSpan,
+    Effect.forkScoped,
+  );
 
   // A child whose run ends while its background tasks or its own subagents still run has no
   // result yet. When that work settles there is no run update to finalize it, so these events

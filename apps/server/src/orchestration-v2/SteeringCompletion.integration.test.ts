@@ -629,6 +629,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     canRestart = false,
     canSteer = true,
     activeSteeringInterruptsTools = false,
+    activeSteeringDuringCompaction = true,
     beforeInterrupt = Effect.void,
     interruptTurn = Effect.void,
     steeringAcceptsAttachments = true,
@@ -650,6 +651,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
     canRestart?: boolean;
     canSteer?: boolean;
     activeSteeringInterruptsTools?: boolean;
+    activeSteeringDuringCompaction?: boolean;
     beforeInterrupt?: Effect.Effect<void>;
     interruptTurn?: Effect.Effect<void>;
     steeringAcceptsAttachments?: boolean;
@@ -700,6 +702,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
       supportsActiveSteering: canSteer,
       supportsSteeringByInterruptRestart: canRestart,
       activeSteeringInterruptsTools,
+      activeSteeringDuringCompaction,
       activeSteeringAcceptsAttachments: steeringAcceptsAttachments,
       ...(nativeGoals === undefined ? {} : { supportsNativeGoals: nativeGoals }),
     },
@@ -2966,6 +2969,166 @@ const finishBatchFixtureTurn = Effect.fnUntraced(function* (
   yield* orchestrator.resumeQueuedRuns;
   yield* worker.drain();
 });
+
+it.effect.each([
+  { canSteer: true, terminalStatus: "interrupted", stopping: false },
+  { canSteer: false, terminalStatus: "completed", stopping: false },
+  { canSteer: true, terminalStatus: "completed", stopping: true },
+  { canSteer: false, terminalStatus: "completed", stopping: true },
+] as const)(
+  "handles automatic compaction sends (native steering: $canSteer, stopping: $stopping)",
+  ({ canSteer, terminalStatus, stopping }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* nextTurnSelectionHarness(`auto-compaction-send-${canSteer}`, {
+          canSteer,
+          activeSteeringDuringCompaction: false,
+        });
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const sink = yield* EventSink.EventSinkV2;
+          const threadId = yield* harness.startFirstTurn;
+          const turn = harness.started[0]!;
+          const now = yield* DateTime.now;
+          const compaction = {
+            id: TurnItemId.make("item:auto-compaction"),
+            type: "compaction" as const,
+            threadId,
+            runId: turn.runId,
+            nodeId: turn.rootNodeId,
+            providerThreadId: turn.providerThread.id,
+            providerTurnId: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            driver: turn.providerThread.driver,
+            title: "Compaction",
+            startedAt: now,
+            updatedAt: now,
+          };
+          yield* sink.write({
+            events: [
+              {
+                type: "turn-item.updated",
+                id: EventId.make("event:auto-compaction-running"),
+                threadId,
+                runId: turn.runId,
+                occurredAt: now,
+                payload: { ...compaction, status: "running", completedAt: null },
+              },
+            ],
+          });
+          const send = (text: string, queue: boolean) =>
+            orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make(`command:${text}`),
+              threadId,
+              messageId: MessageId.make(`message:${text}`),
+              text,
+              attachments: [],
+              dispatchMode: { type: "queue_after_active" },
+              ...(queue ? { explicitQueue: true as const } : { deliveryIntent: "auto" as const }),
+              createdBy: "user",
+              creationSource: "web",
+            });
+          yield* send("later", true);
+          if (stopping) {
+            yield* orchestrator.dispatch({
+              type: "run.interrupt",
+              commandId: CommandId.make("command:stop-compaction"),
+              threadId,
+              runId: turn.runId,
+              holdQueue: true,
+            });
+            for (const { creationSource, targetRunId, id } of [
+              { creationSource: "mcp", targetRunId: turn.runId, id: "current" },
+              { creationSource: "mcp", targetRunId: RunId.make("run:stale-target"), id: "stale" },
+              { creationSource: "web", targetRunId: turn.runId, id: "web" },
+            ] as const) {
+              const result = yield* orchestrator
+                .dispatch({
+                  type: "message.dispatch",
+                  commandId: CommandId.make(`command:steer-after-stop:${id}`),
+                  threadId,
+                  messageId: MessageId.make(`message:steer-after-stop:${id}`),
+                  text: "Explicit steer after Stop",
+                  attachments: [],
+                  deliveryIntent: "steer",
+                  dispatchMode:
+                    creationSource === "mcp"
+                      ? { type: "steer_active", targetRunId }
+                      : { type: "start_immediately" },
+                  createdBy: creationSource === "web" ? "user" : "agent",
+                  creationSource,
+                })
+                .pipe(Effect.result);
+              assert.equal(result._tag, "Failure");
+            }
+            const held = yield* orchestrator.getThreadProjection(threadId);
+            assert.equal(
+              held.runs.find((run) => run.userMessageId === "message:later")?.queueHeld,
+              true,
+            );
+            assert.equal(
+              held.messages.some((message) => message.text === "Explicit steer after Stop"),
+              false,
+            );
+            return;
+          }
+          yield* send("follow-up", false);
+          yield* worker.drain();
+          assert.deepEqual(harness.steered, []);
+          const before = yield* orchestrator.getThreadProjection(threadId);
+          assert.equal(
+            before.runs.find((run) => run.userMessageId === "message:follow-up")
+              ?.steerAfterCompactionMessageId,
+            turn.message.messageId,
+          );
+          const promoted = canSteer
+            ? yield* orchestrator.streamDomainEvents.pipe(
+                Stream.filter(
+                  (event) =>
+                    event.type === "run.updated" &&
+                    event.payload.userMessageId === "message:follow-up" &&
+                    event.payload.status === "cancelled",
+                ),
+                Stream.take(1),
+                Stream.runDrain,
+                Effect.forkScoped({ startImmediately: true }),
+              )
+            : null;
+          yield* sink.write({
+            events: [
+              {
+                type: "turn-item.updated",
+                id: EventId.make("event:auto-compaction-completed"),
+                threadId,
+                runId: turn.runId,
+                occurredAt: now,
+                payload: { ...compaction, status: terminalStatus, completedAt: now },
+              },
+            ],
+          });
+          if (promoted !== null) {
+            yield* Fiber.join(promoted);
+            yield* worker.drain();
+            assert.deepEqual(harness.steered, ["follow-up"]);
+            assert.equal(harness.started.length, 1);
+          } else {
+            yield* finishBatchFixtureTurn(harness, threadId, 0);
+            assert.deepEqual(harness.steered, []);
+            assert.equal(harness.started[1]?.message.messageId, "message:follow-up");
+          }
+          const after = yield* orchestrator.getThreadProjection(threadId);
+          assert.equal(
+            after.runs.find((run) => run.userMessageId === "message:later")?.status,
+            "queued",
+          );
+        }).pipe(Effect.provide(harness.layer));
+      }),
+    ),
+);
 
 it.effect.each([false, true])("steers after compaction (Cursor: %s)", (cursor) =>
   Effect.scoped(

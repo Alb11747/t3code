@@ -1,7 +1,4 @@
-import {
-  type ActiveTurnComposerAction,
-  resolveComposerDispatchMode,
-} from "@t3tools/client-runtime/state/composer-dispatch";
+import type { ActiveTurnComposerAction } from "@t3tools/client-runtime/state/composer-dispatch";
 import { createEnvironmentProjectAtoms } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { createChildThreadApprovalsAtom } from "@t3tools/client-runtime/state/thread-requests";
@@ -27,6 +24,7 @@ import { restoreAttachmentOnlyBootstrapPrompt } from "@t3tools/shared/composerCo
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { Atom } from "effect/reactivity";
 
+import { nitroDefersSendForCompaction, resolveNitroComposerDelivery } from "./composerDelivery.ts";
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { randomUUID } from "../platform/native.ts";
 import { environmentCatalog, environmentPresentations, environmentShell } from "./environments.ts";
@@ -164,17 +162,15 @@ export function sendMessage(
   const modelSelection =
     pick && !modelSelectionsEqual(pick, thread.projection.thread.modelSelection) ? pick : undefined;
   const running = thread.projection.runs.some((run) => BUSY_THREAD_STATUSES.has(run.status));
-  // Queued, since steering a running turn with a compaction is rejected.
-  const dispatchMode = input.compactFirst
-    ? ("queue" as const)
-    : running && input.followUp !== undefined
-      ? input.followUp
-      : resolveComposerDispatchMode({
-          running,
-          alternateModifier: false,
-          activeTurnDefault: readPreferences().followUpBehavior,
-          ...(input.canSteer === undefined ? {} : { canSteer: input.canSteer }),
-        });
+  const dispatchMode = resolveNitroComposerDelivery({
+    running,
+    followUpBehavior: readPreferences().followUpBehavior,
+    ...(input.followUp === undefined ? {} : { followUp: input.followUp }),
+    ...(input.canSteer === undefined ? {} : { canSteer: input.canSteer }),
+    ...(input.compactFirst === undefined ? {} : { compactFirst: input.compactFirst }),
+    deferSteerForCompaction:
+      input.canSteer === false && nitroDefersSendForCompaction(thread.projection),
+  });
   const runtimeMode = settings.runtimeMode ?? thread.projection.thread.runtimeMode;
   const interactionMode = thread.projection.thread.interactionMode;
   const compaction = input.compactFirst

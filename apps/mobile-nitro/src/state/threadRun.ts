@@ -29,6 +29,7 @@ import { msg } from "gt-i18n";
 import { m as mNow } from "../i18n/messages.ts";
 import { randomUUID } from "../platform/native.ts";
 import { appAtomRegistry } from "./registry.ts";
+import { nitroDefersSendForCompaction } from "./composerDelivery.ts";
 import { environmentThreadDetails, threadEnvironment } from "./threads.ts";
 
 type ThreadRef = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
@@ -40,6 +41,7 @@ export interface ThreadRunControls {
   readonly busy: boolean;
   readonly interruptibleRunId: RunId | null;
   readonly canSteer: boolean;
+  readonly deferSteerForCompaction: boolean;
   readonly canResume: boolean;
   readonly queuedCount: number;
 }
@@ -48,6 +50,7 @@ const IDLE: ThreadRunControls = {
   busy: false,
   interruptibleRunId: null,
   canSteer: false,
+  deferSteerForCompaction: false,
   canResume: false,
   queuedCount: 0,
 };
@@ -67,6 +70,7 @@ export function useThreadRunControls(ref: ThreadRef): ThreadRunControls {
       ? (runtime?.activeRunId ?? null)
       : null,
     canSteer: workflow?.canPromoteToSteer === true && !runStopRequested(projection, activeRunId),
+    deferSteerForCompaction: nitroDefersSendForCompaction(projection),
     canResume: canResumeThread(
       projection,
       deriveResumableRunId(projection, runtime),
