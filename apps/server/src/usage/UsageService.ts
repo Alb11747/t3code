@@ -988,7 +988,11 @@ export const make = Effect.gen(function* () {
       .sort(([a], [b]) => a.localeCompare(b)),
   });
 
-  const persistedSummaryKey = (input: UsageSummaryInput, settings: ServerSettingsValue) =>
+  const persistedSummaryKey = (
+    input: UsageSummaryInput,
+    settings: ServerSettingsValue,
+    hubAliasKey: string,
+  ) =>
     JSON.stringify([
       input.timeZone,
       input.sinceDay,
@@ -996,6 +1000,7 @@ export const make = Effect.gen(function* () {
       input.resolution ?? "day",
       input.modelFilter ?? null,
       persistedSummarySettings(settings),
+      hubAliasKey,
     ]);
 
   const rememberPersistedSummary = (
@@ -1574,6 +1579,18 @@ export const make = Effect.gen(function* () {
     return { scanned, effectiveScannedAtMs: oldestReusedScanAtMs };
   });
 
+  const readHubAliases = Effect.map(hubModelAliases.current, (aliases) => ({
+    aliases,
+    key: hashCacheDiscriminator(
+      JSON.stringify(
+        Array.from(
+          aliases,
+          ([instanceId, models]) => [instanceId, Object.entries(models).sort()] as const,
+        ).sort(([a], [b]) => a.localeCompare(b)),
+      ),
+    ),
+  }));
+
   const summaryCache = new Map<
     string,
     { readonly summary: UsageSummary; readonly scannedAtMs: number }
@@ -1582,6 +1599,7 @@ export const make = Effect.gen(function* () {
   const summaryCacheKey = (
     input: UsageSummaryInput,
     settings: ServerSettingsValue,
+    hubAliasKey: string,
     ratesVer: number,
     cacheVer: number,
   ) =>
@@ -1594,6 +1612,7 @@ export const make = Effect.gen(function* () {
       input.untilTime ?? null,
       input.modelFilter ?? null,
       settings,
+      hubAliasKey,
       ratesVer,
       cacheVer,
     ]);
@@ -1610,6 +1629,7 @@ export const make = Effect.gen(function* () {
   const scanSummary = Effect.fn("UsageService.scanSummary")(function* (
     input: UsageSummaryInput,
     settings: ServerSettingsValue,
+    hubAliases: Effect.Success<typeof readHubAliases>,
     provisional: boolean,
   ) {
     if (input.sinceDay > input.untilDay) {
@@ -1658,7 +1678,9 @@ export const make = Effect.gen(function* () {
     // and warm the raw caches in the background for the follow-up exact scan.
     if (provisional && input.resolution !== "hour" && !scanCacheLoaded) {
       yield* ensurePersistedSummariesLoaded;
-      const saved = persistedSummaries.get(persistedSummaryKey(input, settings))?.summary;
+      const saved = persistedSummaries.get(
+        persistedSummaryKey(input, settings, hubAliases.key),
+      )?.summary;
       if (saved !== undefined && persistedSummaryMeta !== null) {
         const [scanStat, ratesStat] = yield* Effect.all([
           statFingerprint(scanCachePath),
@@ -1711,7 +1733,7 @@ export const make = Effect.gen(function* () {
     if (maxStaleMs !== undefined && maxStaleMs > 0) {
       yield* loadSavedRates;
       const cachedSummary = summaryCache.get(
-        summaryCacheKey(input, settings, ratesVersion, fileCacheVersion),
+        summaryCacheKey(input, settings, hubAliases.key, ratesVersion, fileCacheVersion),
       );
       if (cachedSummary !== undefined && startedAtMs - cachedSummary.scannedAtMs <= maxStaleMs) {
         return {
@@ -1786,7 +1808,7 @@ export const make = Effect.gen(function* () {
     const priceOverrides = createOverrideRateTable(settings.usagePriceOverrides);
     const modelAliases = resolveModelAliases(settings.usageModelAliases);
     const servedModel = makeServedUsageModel(
-      yield* hubModelAliases.current,
+      hubAliases.aliases,
       (instanceId) =>
         usageProviderByDriver.get(settings.providerInstances[instanceId]?.driver ?? instanceId),
       fileCache.values(),
@@ -2312,13 +2334,13 @@ export const make = Effect.gen(function* () {
       );
     if (isSettledSummary) {
       rememberSummary(
-        summaryCacheKey(input, settings, scanRatesVersion, scanFileCacheVersion),
+        summaryCacheKey(input, settings, hubAliases.key, scanRatesVersion, scanFileCacheVersion),
         summary,
         effectiveScannedAtMs,
       );
       if (isDaily) {
         rememberPersistedSummary(
-          persistedSummaryKey(input, settings),
+          persistedSummaryKey(input, settings, hubAliases.key),
           summary,
           scanRatesVersion,
           scanFileCacheVersion,
@@ -2332,12 +2354,13 @@ export const make = Effect.gen(function* () {
   const readWindow = Effect.fn("UsageService.readWindow")(function* (
     input: UsageSummaryInput,
     settings: ServerSettingsValue,
+    hubAliases: Effect.Success<typeof readHubAliases>,
     provisional: boolean,
   ) {
-    const { summary, fromMemory } = yield* scanSummary(input, settings, provisional);
+    const { summary, fromMemory } = yield* scanSummary(input, settings, hubAliases, provisional);
     // With nothing marked refreshing the client would keep a saved answer as final.
     return fromMemory && !summary.sources.some((source) => source.refreshing === true)
-      ? (yield* scanSummary(input, settings, false)).summary
+      ? (yield* scanSummary(input, settings, hubAliases, false)).summary
       : summary;
   });
 
@@ -2346,6 +2369,7 @@ export const make = Effect.gen(function* () {
   const scanKey = (
     input: UsageSummaryInput,
     settings: ServerSettingsValue,
+    hubAliasKey: string,
     provisional: boolean,
   ): string =>
     JSON.stringify([
@@ -2357,6 +2381,7 @@ export const make = Effect.gen(function* () {
       input.untilTime ?? null,
       settings,
       input.awaitRefresh === true,
+      hubAliasKey,
       provisional,
       input.modelFilter ?? null,
       !provisional ? (input.maxStaleMs ?? 0) : 0,
@@ -2369,8 +2394,9 @@ export const make = Effect.gen(function* () {
     const modelFilter = canonicalModelFilter(requestedFilter);
     const input = modelFilter === undefined ? unfiltered : { ...unfiltered, modelFilter };
     const settings = yield* readSettings;
+    const hubAliases = yield* readHubAliases;
     const provisional = input.provisional === true && input.awaitRefresh !== true;
-    const key = scanKey(input, settings, provisional);
+    const key = scanKey(input, settings, hubAliases.key, provisional);
     const deferred = yield* Effect.uninterruptible(
       Effect.gen(function* () {
         const existing = inflightScans.get(key);
@@ -2381,7 +2407,7 @@ export const make = Effect.gen(function* () {
         inflightScans.set(key, created);
         // Detach so caller departure cannot cancel shared scans; finished scans warm the cache.
         // Register writes before releasing waiters, but start writing after delivering their summary.
-        yield* readWindow(input, settings, provisional).pipe(
+        yield* readWindow(input, settings, hubAliases, provisional).pipe(
           Effect.onExit((exit) =>
             Effect.sync(() => inflightScans.delete(key)).pipe(
               Effect.andThen(Exit.isSuccess(exit) ? schedulePersist : Effect.void),

@@ -2788,6 +2788,12 @@ describe("OrchestratorMcpService provider resolution", () => {
       alsoOnParent: true,
       twoClaudes: false,
     },
+    {
+      name: "keeps the ACP provider whose options expose it",
+      alsoOnParent: false,
+      twoClaudes: false,
+      switchCatalog: true,
+    },
     { name: "refuses when several providers offer it", alsoOnParent: false, twoClaudes: true },
     {
       name: "uses Claude Agent for an Opus family also advertised by Antigravity",
@@ -2812,6 +2818,8 @@ describe("OrchestratorMcpService provider resolution", () => {
     Effect.gen(function* () {
       const { alsoOnParent, twoClaudes, familyAlias } = testCase;
       const defaultRefusal = "defaultRefusal" in testCase ? testCase.defaultRefusal : undefined;
+      const switchCatalog = "switchCatalog" in testCase && testCase.switchCatalog === true;
+      const options = switchCatalog ? [{ id: "catalog", value: "remote" }] : undefined;
       const claudeInstanceId = ProviderInstanceId.make("claudeAgent");
       const otherClaudeInstanceId = ProviderInstanceId.make("claude_work");
       const dispatched = yield* Ref.make<ReadonlyArray<unknown>>([]);
@@ -2843,7 +2851,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         });
       const codex = providerSnapshot({
         instanceId: codexInstanceId,
-        driver: ProviderDriverKind.make("codex"),
+        driver: ProviderDriverKind.make(switchCatalog ? "acpRegistry" : "codex"),
         model: "gpt-5.4",
       });
       const otherProviders = [
@@ -2903,7 +2911,25 @@ describe("OrchestratorMcpService provider resolution", () => {
                   { slug: "claude-opus-5-5", name: "Opus", isCustom: false, capabilities: null },
                 ],
               }
-            : codex,
+            : switchCatalog
+              ? {
+                  ...codex,
+                  models: codex.models.map((model) => ({
+                    ...model,
+                    capabilities: {
+                      optionDescriptors: [
+                        {
+                          id: "catalog",
+                          label: "Catalog",
+                          type: "select" as const,
+                          currentValue: "local",
+                          options: [{ id: "remote", label: "Remote" }],
+                        },
+                      ],
+                    },
+                  })),
+                }
+              : codex,
           ...otherProviders,
         ]),
         adapterRegistryLayer([codexInstanceId, ...otherProviders.map((p) => p.instanceId)]),
@@ -2917,7 +2943,10 @@ describe("OrchestratorMcpService provider resolution", () => {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
         const delegate = service.delegateTask(scope, {
           task: "Summarize the diff.",
-          target: { model: familyAlias ? "claude-opus" : "claude-opus-5-5" },
+          target: {
+            model: familyAlias ? "claude-opus" : "claude-opus-5-5",
+            ...(options === undefined ? {} : { options }),
+          },
           mode: "async",
           clientRequestId: "delegate-model-only",
         });
@@ -2936,12 +2965,14 @@ describe("OrchestratorMcpService provider resolution", () => {
           { type: "delegated_task.request" }
         >;
         assert.deepEqual(request.modelSelection, {
-          instanceId: alsoOnParent
-            ? codexInstanceId
-            : defaultRefusal === undefined
-              ? claudeInstanceId
-              : otherClaudeInstanceId,
+          instanceId:
+            alsoOnParent || switchCatalog
+              ? codexInstanceId
+              : defaultRefusal === undefined
+                ? claudeInstanceId
+                : otherClaudeInstanceId,
           model: "claude-opus-5-5",
+          ...(options === undefined ? {} : { options }),
         });
       }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(layerDependencies))));
     }),

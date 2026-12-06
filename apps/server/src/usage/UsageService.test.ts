@@ -29,7 +29,6 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
-import * as Stream from "effect/Stream";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -1993,19 +1992,30 @@ describe("UsageService", () => {
         [ProviderInstanceId.make("claudeAgent"), { "orbit-short": "orbit-2" }],
       ]);
 
-      const summary = yield* Effect.gen(function* () {
+      const { initial, summary, cleared } = yield* Effect.gen(function* () {
         const service = yield* UsageService.make;
-        return yield* service.readSummary(WINDOW);
+        const hubAliases = yield* HubModelAliases.HubModelAliases;
+        const read = { ...WINDOW, maxStaleMs: 60_000 };
+        const initial = yield* service.readSummary(read);
+        yield* hubAliases.set(aliases);
+        const summary = yield* service.readSummary(read);
+        yield* hubAliases.set(new Map());
+        const cleared = yield* service.readSummary(read);
+        return { initial, summary, cleared };
       }).pipe(
-        Effect.provideService(HubModelAliases.HubModelAliases, {
-          current: Effect.succeed(aliases),
-          changes: Stream.empty,
-          set: () => Effect.void,
-        }),
+        Effect.provide(HubModelAliases.layer),
         Effect.scoped,
         Effect.provide(layerService({ prefix: "usage-service-hub-alias-test", home, settings })),
       );
 
+      assert.deepStrictEqual(
+        initial.buckets.map(({ model, records }) => ({ model, records })),
+        [
+          { model: "orbit-2", records: 1 },
+          { model: "orbit-short", records: 2 },
+        ],
+      );
+      assert.deepStrictEqual(cleared.buckets, initial.buckets);
       // The request before orbit-2 was in use keeps the ID it asked for.
       assert.deepStrictEqual(
         summary.buckets.map(({ model, records }) => ({ model, records })),

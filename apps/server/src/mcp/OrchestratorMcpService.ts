@@ -2308,6 +2308,7 @@ const make = Effect.gen(function* () {
   const inferInstanceForModel = Effect.fn("OrchestratorMcpService.inferInstanceForModel")(
     function* (input: {
       readonly model: string;
+      readonly options: ReadonlyArray<ProviderOptionSelection> | undefined;
       readonly inheritedInstanceId: ProviderInstanceId;
       readonly projectId: ProjectId;
       readonly providers: ReadonlyArray<ServerProvider>;
@@ -2320,7 +2321,8 @@ const make = Effect.gen(function* () {
       if (
         inherited === undefined ||
         inherited.models.length === 0 ||
-        offersModel(inherited, input.model)
+        offersModel(inherited, input.model) ||
+        modelCatalogSwitchedByOptions(inherited, input.model, input.options) !== undefined
       ) {
         return undefined;
       }
@@ -2438,6 +2440,7 @@ const make = Effect.gen(function* () {
           )
         : yield* inferInstanceForModel({
             model,
+            options: input.target.options,
             inheritedInstanceId,
             projectId,
             providers: input.providers,
