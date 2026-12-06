@@ -233,6 +233,7 @@ import {
   DispatchModeLimit,
   exceededDispatchModeLimit,
   canDeliverReportTo,
+  findLocalHoldRecipient,
   isReportToRecipient,
   isLiveReportToRecipient,
   isSubagentParentMessage,
@@ -3396,7 +3397,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const sender = yield* findThread(source.childThreadId);
     const operationalHold = isReportToHoldNotice(source.childThreadId, message.id);
     if (sender?.reportTo?.on === "never" && !operationalHold) return false;
-    if (sender !== null && canDeliverReportTo(sender, recipient, operationalHold)) {
+    if (
+      sender !== null &&
+      (operationalHold
+        ? (yield* findLocalHoldRecipient(sender, findThread)) === recipient.id
+        : canDeliverReportTo(sender, recipient))
+    ) {
       const prefix = reportToHoldNoticePrefix(source.childThreadId);
       return (
         !message.id.startsWith(prefix + CODEX_HOLD_KEY) ||

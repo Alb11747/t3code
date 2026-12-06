@@ -14,7 +14,11 @@ import * as Effect from "effect/Effect";
 import type { EventSinkV2Shape } from "./EventSink.ts";
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 import { batchItemText, batchLeadPrefix } from "./AgentMessageBatch.fork.ts";
-import { canDeliverReportTo, isLiveReportToRecipient } from "./DispatchModeLimit.ts";
+import {
+  canDeliverReportTo,
+  findLocalHoldRecipient,
+  isLiveReportToRecipient,
+} from "./DispatchModeLimit.ts";
 import { coalesceInboxReports, inboxTextPreview } from "./ReportInboxBatch.fork.ts";
 import {
   isReportToHoldNotice,
@@ -116,7 +120,9 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
         if (
           sender !== null &&
           recipient !== null &&
-          canDeliverReportTo(sender, recipient, operationalHold)
+          (operationalHold
+            ? (yield* findLocalHoldRecipient(sender, store.getThreadShell)) === recipient.id
+            : canDeliverReportTo(sender, recipient))
         ) {
           const prefix = reportToHoldNoticePrefix(source.childThreadId);
           return (
