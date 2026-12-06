@@ -81,9 +81,7 @@ export const layer = Layer.effect(
             reporter.deletedAt !== null ||
             reporter.archivedAt !== null ||
             reportTo == null ||
-            (reportTo.on === "never" &&
-              !operationalHold &&
-              !("send" in notice && notice.deliveryHold === true)) ||
+            (reportTo.on === "never" && !operationalHold) ||
             reportTo.threadId !== request.ownerId ||
             reportTo.environmentId !== request.environmentId ||
             (!operationalHold && reportTo.boundAt !== request.boundAt)

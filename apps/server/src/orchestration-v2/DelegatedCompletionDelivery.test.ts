@@ -28,6 +28,7 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -51,6 +52,9 @@ import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import * as RemoteReport from "../peer/RemoteReportToDelivery.fork.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ReportToNotices from "./ReportToNotices.fork.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
@@ -2242,6 +2246,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
             ],
           });
         }
+        const beforeRecovery = yield* sink.latestSequence();
         yield* orchestrator.recoverDelegatedTasks;
         if (exactScheduled) {
           const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
@@ -2283,15 +2288,48 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         assert.isUndefined(started);
         const parent = delivered.runs.find((run) => run.id === runId);
         assert.equal(parent?.delegatedCompletion?.delivery?.messageId, delivery.messageId);
-        for (const recipient of [threadId, ownerId]) {
-          const { turnItems } = yield* orchestrator.getThreadRecords(recipient, ["turnItems"]);
-          const held = turnItems.filter(
-            (item) =>
-              item.type === "error" &&
-              item.failure.message.includes("Delegated completion is held"),
+        const holdEvents = yield* sink
+          .stream({
+            afterSequence: beforeRecovery,
+            eventType: "turn-item.updated",
+          })
+          .pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "turn-item.updated" &&
+                event.threadId === threadId &&
+                event.payload.type === "error" &&
+                event.payload.title === "Delegated completion held",
+            ),
+            Stream.take(1),
+            Stream.runCollect,
           );
-          assert.lengthOf(held, 1);
-        }
+        assert.lengthOf(holdEvents, 1);
+        const notices = Context.get(
+          yield* Layer.build(
+            ReportToNotices.layer.pipe(
+              Layer.provide(
+                Layer.mergeAll(
+                  RuntimeLayer.layerEventStoreProvided,
+                  ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+                  Layer.mock(RemoteReport.RemoteReportToDelivery)({}),
+                  Layer.succeed(Orchestrator.OrchestratorV2, orchestrator),
+                  Layer.succeed(EventSink.EventSinkV2, sink),
+                ),
+              ),
+            ),
+          ),
+          ReportToNotices.ReportToNotices,
+        );
+        yield* notices.handle(holdEvents[0]!.event);
+        yield* notices.handle(holdEvents[0]!.event);
+        const owner = yield* orchestrator.getThreadRecords(ownerId, ["messages", "runs"]);
+        const reports = owner.messages.filter(
+          (message) => message.notification?.summary === "Delegated completion held",
+        );
+        assert.lengthOf(reports, 1);
+        assert.include(reports[0]!.text, threadId);
+        assert.isTrue(owner.runs.some((run) => run.userMessageId === reports[0]!.id));
       }),
     );
     it.effect("keeps a checkpoint completion committed between finalize's read and write", () =>

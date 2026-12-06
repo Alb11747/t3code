@@ -54,6 +54,7 @@ import { EventStoreV2 } from "./EventStore.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import {
+  DELEGATED_COMPLETION_HOLD_PREFIX,
   isReportToHoldNotice,
   REPORT_TO_DELIVERY_FAILURE_ITEM_PREFIX,
   REPORT_TO_NOTICE_MESSAGE_PREFIX,
@@ -578,6 +579,20 @@ const make = Effect.gen(function* () {
           return yield* onRequest(event.threadId, event.payload);
         case "turn-item.updated": {
           const item = event.payload;
+          if (item.type === "error" && item.id.startsWith(DELEGATED_COMPLETION_HOLD_PREFIX)) {
+            const thread = yield* projections.findThread(event.threadId);
+            if (thread == null || thread.reportTo?.environmentId !== undefined) return;
+            const ownerId = thread.reportTo?.threadId ?? thread.lineage.parentThreadId;
+            if (ownerId === null || ownerId === thread.id) return;
+            return yield* send({
+              thread,
+              owner: { threadId: ownerId },
+              key: `hold:${item.id}`,
+              text: `${item.failure.message} Open thread ${thread.id} to inspect the held result.`,
+              outcome: "failed",
+              summary: "Delegated completion held",
+            });
+          }
           if (item.type !== "system_notice" || item.keepWarm === undefined) return;
           if (item.status === "running" && !item.keepWarm.released)
             return yield* onHold(event.threadId, item.id, item.keepWarm);
@@ -703,7 +718,10 @@ const make = Effect.gen(function* () {
               (event.payload.status === "cancelled" && event.payload.startedAt === null))) ||
           event.type === "thread.settled" ||
           event.type === "runtime-request.updated" ||
-          (event.type === "turn-item.updated" && event.payload.type === "system_notice")
+          (event.type === "turn-item.updated" &&
+            (event.payload.type === "system_notice" ||
+              (event.payload.type === "error" &&
+                event.payload.id.startsWith(DELEGATED_COMPLETION_HOLD_PREFIX))))
             ? reactions.run(event.threadId, handle(event))
             : Effect.void,
         ).pipe(

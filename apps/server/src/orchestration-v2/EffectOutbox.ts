@@ -56,7 +56,6 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     notice: Schema.Union([
       Schema.Struct({
         send: ReportToNotice,
-        deliveryHold: Schema.optional(Schema.Literal(true)),
         active: Schema.optional(
           Schema.Union([
             Schema.Struct({ requestId: RuntimeRequestId }),
