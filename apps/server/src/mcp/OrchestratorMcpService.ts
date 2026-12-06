@@ -585,7 +585,7 @@ const withV = (version: string) => (version.startsWith("v") ? version : `v${vers
  * switch; the ACP session checks the model against the catalog the agent advertises after applying
  * it. Other drivers hand an unknown slug straight to their CLI, so they keep the up-front refusal.
  */
-export const modelCatalogSwitchedByOptions = (
+const modelCatalogSwitchedByOptions = (
   provider: ServerProvider,
   model: string,
   options: ReadonlyArray<ProviderOptionSelection> | undefined,
