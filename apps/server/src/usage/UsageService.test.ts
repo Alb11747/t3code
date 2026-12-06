@@ -2027,6 +2027,92 @@ describe("UsageService", () => {
     }),
   );
 
+  it.effect.each(["separate", "shared", "denied native", "disabled native"] as const)(
+    "keeps native Codex usage at its original rate with %s transcript directories",
+    (directories) =>
+      Effect.gen(function* () {
+        const { settings, home } = yield* setup;
+        const nativeHome = NodePath.join(home, "codex");
+        const hubHome = directories === "separate" ? NodePath.join(home, "codex-hub") : nativeHome;
+        const hub = ProviderInstanceId.make("codex-hub");
+        const write = async (root: string, id: string, model: string, timestamp: string) => {
+          const dir = NodePath.join(root, "sessions");
+          await NodeFSP.mkdir(dir, { recursive: true });
+          const entries = [
+            { type: "session_meta", payload: { id } },
+            { type: "turn_context", payload: { model } },
+            {
+              type: "event_msg",
+              timestamp,
+              payload: {
+                type: "token_count",
+                info: { last_token_usage: { input_tokens: 0, output_tokens: 1 } },
+              },
+            },
+          ];
+          await NodeFSP.writeFile(
+            NodePath.join(dir, `${id}.jsonl`),
+            entries.map((entry) => encodeUnknownJsonString(entry)).join("\n") + "\n",
+          );
+        };
+        yield* Effect.promise(() =>
+          Promise.all([
+            write(nativeHome, "native-request", "fixture-model", "2026-08-01T11:00:00Z"),
+            write(hubHome, "hub-target", "fixture-target", "2026-08-01T10:00:00Z"),
+            write(hubHome, "hub-request", "fixture-model", "2026-08-01T11:00:00Z"),
+          ]),
+        );
+
+        const summary = yield* Effect.gen(function* () {
+          const aliases = yield* HubModelAliases.HubModelAliases;
+          yield* aliases.set(new Map([[hub, { "fixture-model": "fixture-target" }]]));
+          const service = yield* UsageService.make;
+          return yield* service.readSummary(WINDOW);
+        }).pipe(
+          Effect.provide(HubModelAliases.layer),
+          Effect.scoped,
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-hub-alias-source-test",
+              home,
+              ratesDocument: {
+                "fixture-model": { input_cost_per_token: 1, output_cost_per_token: 1 },
+                "fixture-target": { input_cost_per_token: 10, output_cost_per_token: 10 },
+              },
+              settings: {
+                ...settings,
+                providerInstances: {
+                  ...settings.providerInstances,
+                  [ProviderInstanceId.make("codex")]: {
+                    driver: ProviderDriverKind.make("codex"),
+                    config: { homePath: nativeHome },
+                    ...(directories === "denied native" ? { usageAccess: "denied" as const } : {}),
+                    ...(directories === "disabled native" ? { enabled: false } : {}),
+                  },
+                  [hub]: {
+                    driver: ProviderDriverKind.make("codex"),
+                    config: { homePath: hubHome },
+                  },
+                },
+              },
+            }),
+          ),
+        );
+        assert.deepStrictEqual(
+          summary.buckets.map(({ model, records, costUsd }) => ({ model, records, costUsd })),
+          directories === "separate"
+            ? [
+                { model: "fixture-model", records: 1, costUsd: 1 },
+                { model: "fixture-target", records: 2, costUsd: 20 },
+              ]
+            : [
+                { model: "fixture-model", records: 2, costUsd: 2 },
+                { model: "fixture-target", records: 1, costUsd: 10 },
+              ],
+        );
+      }),
+  );
+
   it.effect("reprices unchanged transcripts when custom prices are added, edited, or removed", () =>
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;

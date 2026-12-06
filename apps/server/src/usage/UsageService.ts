@@ -119,16 +119,16 @@ const providerRateModels = new Map(
   ),
 );
 
-const usageProviderByDriver = new Map(
-  BUILT_IN_USAGE_DRIVERS.flatMap(({ driverKind, usage }) =>
-    usage === undefined ? [] : [[driverKind as string, usage.provider] as const],
-  ),
-);
-
 const transcriptFormats = new Map(
   transcriptReaders.map(({ reader }) => [reader.provider, reader.format] as const),
 );
 transcriptFormats.set("grok", grokUsageFormat);
+
+interface TranscriptOwner {
+  readonly provider: UsageProviderKind;
+  readonly dir: string;
+  readonly instanceId: ProviderInstanceId;
+}
 
 interface TranscriptSource {
   readonly provider: UsageProviderKind;
@@ -685,11 +685,11 @@ export const make = Effect.gen(function* () {
     ),
   );
 
-  // Only enabled instances, and only those the user allowed; the rest are never read.
+  // Only enabled, allowed instances can be scanned. Other modes only resolve source locations.
   const usageInstances = Effect.fn("UsageService.usageInstances")(function* <Config>(
     driver: ProviderDriver<Config, unknown, unknown>,
     settings: ServerSettingsValue,
-    access: "allowed" | "unasked" = "allowed",
+    access: "allowed" | "unasked" | "unscanned" = "allowed",
   ) {
     const entries = Object.entries(settings.providerInstances).filter(
       ([, instance]) => instance.driver === driver.driverKind,
@@ -703,13 +703,11 @@ export const make = Effect.gen(function* () {
     }
     const decodeConfig = Schema.decodeUnknownOption(driver.configSchema);
     return yield* Effect.forEach(
-      entries.filter(
-        ([, instance]) =>
-          resolveProviderInstanceEnabled(instance) &&
-          (access === "allowed"
-            ? instance.usageAccess === "allowed"
-            : instance.usageAccess === undefined),
-      ),
+      entries.filter(([, instance]) => {
+        const enabled = resolveProviderInstanceEnabled(instance);
+        if (access === "unscanned") return !enabled || instance.usageAccess !== "allowed";
+        return enabled && instance.usageAccess === (access === "allowed" ? "allowed" : undefined);
+      }),
       Effect.fnUntraced(function* ([id, instance]) {
         const instanceConfig: ProviderUsageInstance<Config> = {
           instanceId: ProviderInstanceId.make(id),
@@ -755,15 +753,35 @@ export const make = Effect.gen(function* () {
     settings: ServerSettingsValue,
     retentionCutoffMs: number,
     awaitRefresh: boolean,
+    aliases: HubModelAliases.HubModelAliasMap,
   ) {
     const dirs: Array<TranscriptSource> = [];
+    const transcriptOwners: TranscriptOwner[] = [];
     const pending: Array<ScannedDir> = [];
     const seen = new Set<string>();
     const sources = yield* Effect.forEach(transcriptReaders, ({ driver, reader }) =>
       Effect.gen(function* () {
+        const readable = yield* usageInstances(driver, settings);
+        // Codex and Claude resolve these paths from configuration without reading usage.
+        // An unscanned instance can still have written history into a scanned directory.
+        const otherOwners =
+          (reader.provider === "codex" || reader.provider === "claude") &&
+          readable.some(({ instanceId }) => aliases.has(instanceId))
+            ? yield* usageInstances(driver, settings, "unscanned")
+            : [];
         const directories = yield* Effect.forEach(
-          yield* usageInstances(driver, settings),
-          (instance) => reader.directories(instance, { awaitRefresh }),
+          [
+            ...readable.map((instance) => ({ instance, scan: true })),
+            ...otherOwners.map((instance) => ({ instance, scan: false })),
+          ],
+          ({ instance, scan }) =>
+            reader
+              .directories(instance, { awaitRefresh: scan && awaitRefresh })
+              .pipe(
+                Effect.map((entries) =>
+                  entries.map((entry) => ({ ...entry, instanceId: instance.instanceId, scan })),
+                ),
+              ),
         );
         return {
           provider: reader.provider,
@@ -774,13 +792,13 @@ export const make = Effect.gen(function* () {
     );
     // The retired ACP driver still has transcripts on disk. Honor existing usage grants.
     const grokDirectories = yield* Effect.forEach(
-      Object.values(settings.providerInstances).filter(
-        (instance) =>
+      Object.entries(settings.providerInstances).filter(
+        ([, instance]) =>
           instance.driver === "grok" &&
           instance.usageAccess === "allowed" &&
           grokInstanceEnabled(instance),
       ),
-      (instance) =>
+      ([instanceId, instance]) =>
         Effect.gen(function* () {
           const environment = yield* mergeProviderInstanceEnvironment(
             instance.environment?.filter(({ name }) => name.toUpperCase() === "GROK_HOME"),
@@ -793,13 +811,16 @@ export const make = Effect.gen(function* () {
               "sessions",
             ),
             fileName: "updates.jsonl",
+            instanceId: ProviderInstanceId.make(instanceId),
+            scan: true,
           };
         }),
     );
     sources.push({ provider: "grok", format: grokUsageFormat, directories: grokDirectories });
     for (const { provider, format, directories } of sources) {
-      for (const { dir: directory, fileName, refreshing } of directories) {
+      for (const { dir: directory, fileName, refreshing, instanceId, scan } of directories) {
         if (refreshing) {
+          if (!scan) continue;
           const key = `${provider}\0${directory}`;
           if (seen.has(key)) continue;
           seen.add(key);
@@ -811,6 +832,8 @@ export const make = Effect.gen(function* () {
         const dir = yield* fileSystem
           .realPath(directory)
           .pipe(Effect.orElseSucceed(() => previous?.dir ?? directory));
+        transcriptOwners.push({ provider, dir, instanceId });
+        if (!scan) continue;
         const currentVolumeId = yield* Effect.promise(() => readDirectoryVolumeId(dir));
         const needsHistoryCheck =
           previous?.dir === dir &&
@@ -851,7 +874,7 @@ export const make = Effect.gen(function* () {
         });
       }
     }
-    return { dirs, pending };
+    return { dirs, pending, transcriptOwners };
   });
 
   let scanCacheLoaded = false;
@@ -1582,12 +1605,13 @@ export const make = Effect.gen(function* () {
   const readHubAliases = Effect.map(hubModelAliases.current, (aliases) => ({
     aliases,
     key: hashCacheDiscriminator(
-      JSON.stringify(
+      JSON.stringify([
+        "instance-scoped",
         Array.from(
           aliases,
           ([instanceId, models]) => [instanceId, Object.entries(models).sort()] as const,
         ).sort(([a], [b]) => a.localeCompare(b)),
-      ),
+      ]),
     ),
   }));
 
@@ -1765,9 +1789,12 @@ export const make = Effect.gen(function* () {
 
     const awaitRefresh = input.awaitRefresh === true;
     const collect = Effect.gen(function* () {
-      const resolved = yield* resolveTranscriptDirs(settings, retentionCutoffMs, awaitRefresh).pipe(
-        Effect.provideContext(readerContext),
-      );
+      const resolved = yield* resolveTranscriptDirs(
+        settings,
+        retentionCutoffMs,
+        awaitRefresh,
+        hubAliases.aliases,
+      ).pipe(Effect.provideContext(readerContext));
       // A window no complete scan has read would show partial totals, so every directory must cover it.
       // Saved files are keyed by path, so two providers reading one directory keep only one parse.
       const fromMemory =
@@ -1796,23 +1823,42 @@ export const make = Effect.gen(function* () {
       );
       return {
         scannedDirs: collected.scanned,
+        transcriptOwners: resolved.transcriptOwners,
         effectiveScannedAtMs: collected.effectiveScannedAtMs,
         fromMemory,
       };
     });
-    const [{ scannedDirs, effectiveScannedAtMs, fromMemory }] = yield* Effect.all(
+    const [{ scannedDirs, transcriptOwners, effectiveScannedAtMs, fromMemory }] = yield* Effect.all(
       [collect, provisional ? Effect.void : ensureRates(false)],
       { concurrency: 2 },
     );
 
     const priceOverrides = createOverrideRateTable(settings.usagePriceOverrides);
     const modelAliases = resolveModelAliases(settings.usageModelAliases);
-    const servedModel = makeServedUsageModel(
-      hubAliases.aliases,
-      (instanceId) =>
-        usageProviderByDriver.get(settings.providerInstances[instanceId]?.driver ?? instanceId),
-      fileCache.values(),
-    );
+    const ownerByFolder = new Map<string, ProviderInstanceId | undefined>();
+    const instanceOf = (provider: UsageProviderKind, filePath: string) => {
+      const folder = path.dirname(filePath);
+      const key = `${provider}\0${folder}`;
+      if (ownerByFolder.has(key)) return ownerByFolder.get(key);
+      let owner: ProviderInstanceId | undefined;
+      for (const source of transcriptOwners) {
+        if (source.provider !== provider || !isWithinDirectory(folder, source.dir)) continue;
+        if (owner !== undefined && owner !== source.instanceId) {
+          owner = undefined;
+          break;
+        }
+        owner = source.instanceId;
+      }
+      ownerByFolder.set(key, owner);
+      return owner;
+    };
+    function* historyByInstance() {
+      for (const [filePath, entry] of fileCache) {
+        const instanceId = instanceOf(entry.provider, filePath);
+        if (instanceId !== undefined) yield { ...entry, instanceId };
+      }
+    }
+    const servedModel = makeServedUsageModel(hubAliases.aliases, historyByInstance());
     const sources: UsageSource[] = [];
     const isDaily = input.resolution !== "hour";
 
@@ -1933,7 +1979,7 @@ export const make = Effect.gen(function* () {
       if (priceOverrides.has(model.trim())) return;
       rateModels.add(alias === undefined ? (rateModel ?? model) : model);
     };
-    for (const files of filesByDir) {
+    for (const [index, files] of filesByDir.entries()) {
       for (const file of files) {
         if (
           servedModel === undefined &&
@@ -1956,8 +2002,10 @@ export const make = Effect.gen(function* () {
           }
           continue;
         }
+        const provider = scannedDirs[index]!.provider;
+        const instanceId = servedModel === undefined ? undefined : instanceOf(provider, file.path);
         for (const rawRecord of file.records) {
-          const record = servedModel?.(rawRecord) ?? rawRecord;
+          const record = servedModel?.(rawRecord, instanceId) ?? rawRecord;
           addRateModel(record.model, record.rateModel);
         }
       }
@@ -2198,9 +2246,10 @@ export const make = Effect.gen(function* () {
         }
         scannedFiles += 1;
         const eventOccurrences = new Map<string, number>();
+        const instanceId = servedModel === undefined ? undefined : instanceOf(provider, file.path);
         for (const rawRecord of records) {
           const corrected = correctedRecord(rawRecord);
-          const record = servedModel?.(corrected) ?? corrected;
+          const record = servedModel?.(corrected, instanceId) ?? corrected;
           let usageRecord = record;
           if (
             sharedSessionProviders.has(record.provider) &&

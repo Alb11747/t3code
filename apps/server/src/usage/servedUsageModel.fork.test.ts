@@ -20,62 +20,70 @@ const record = (
 });
 
 const codex = ProviderInstanceId.make("codex");
-const files = (records: readonly UsageRecord[]) =>
-  [...new Set(records.map((r) => r.provider))].map((provider) => ({
-    provider,
-    records: records.filter((r) => r.provider === provider),
-    tailRecords: [],
-  }));
-
-const providerOf = (id: ProviderInstanceId) =>
-  id === "codex" ? "codex" : id === "claudeAgent" ? "claude" : undefined;
+const claude = ProviderInstanceId.make("claudeAgent");
+const native = ProviderInstanceId.make("codex-native");
+const file = (instanceId: ProviderInstanceId, records: readonly UsageRecord[]) => ({
+  instanceId,
+  records,
+  tailRecords: [],
+});
 
 describe("makeServedUsageModel", () => {
   const aliases = new Map([
     [codex, { "gpt-sol": "gpt-6.2-sol", "gpt-6.1-sol": "gpt-6.2-sol" }],
-    [ProviderInstanceId.make("claudeAgent"), { "claude-fable-5": "claude-fable-5-2" }],
+    [claude, { "claude-fable-5": "claude-fable-5-2" }],
   ]);
   const history = [
-    record("gpt-6.1-sol", 100),
-    record("gpt-6.2-sol", 200),
-    record("claude-fable-5-2", 50, "claude"),
+    file(codex, [record("gpt-6.1-sol", 100), record("gpt-6.2-sol", 200)]),
+    file(claude, [record("claude-fable-5-2", 50, "claude")]),
   ];
-  const served = makeServedUsageModel(aliases, providerOf, files(history))!;
+  const served = makeServedUsageModel(aliases, history)!;
 
-  it("attributes a family name or retired ID to the model the hub answers it with", () => {
-    expect(served(record("gpt-sol", 300)).model).toBe("gpt-6.2-sol");
-    expect(served(record("gpt-6.1-sol", 250)).model).toBe("gpt-6.2-sol");
-    expect(served(record("claude-fable-5", 60, "claude")).model).toBe("claude-fable-5-2");
+  it("attributes a family name or retired ID to the model its hub answers it with", () => {
+    expect(served(record("gpt-sol", 300), codex).model).toBe("gpt-6.2-sol");
+    expect(served(record("gpt-6.1-sol", 250), codex).model).toBe("gpt-6.2-sol");
+    expect(served(record("claude-fable-5", 60, "claude"), claude).model).toBe("claude-fable-5-2");
   });
 
-  it("keeps records from before the target was in use", () => {
-    expect(served(record("gpt-6.1-sol", 150)).model).toBe("gpt-6.1-sol");
-    expect(served(record("gpt-6.1-sol", 200)).model).toBe("gpt-6.2-sol");
+  it("keeps records from before the target was in use on their instance", () => {
+    expect(served(record("gpt-6.1-sol", 150), codex).model).toBe("gpt-6.1-sol");
+    expect(served(record("gpt-6.1-sol", 200), codex).model).toBe("gpt-6.2-sol");
+    const unresolved = makeServedUsageModel(aliases, [
+      file(codex, [record("gpt-sol", 1)]),
+      file(native, [record("gpt-6.2-sol", 2)]),
+    ])!;
+    expect(unresolved(record("gpt-sol", 3), codex).model).toBe("gpt-sol");
   });
 
-  it("keeps IDs another provider's hub maps, or that no record of the target dates", () => {
-    expect(served(record("claude-fable-5", 60)).model).toBe("claude-fable-5");
-    const unseen = makeServedUsageModel(aliases, providerOf, files([record("gpt-sol", 1)]))!;
-    expect(unseen(record("gpt-sol", 2)).model).toBe("gpt-sol");
+  it("leaves unidentified and native records intact, including their original rate model", () => {
+    const withRate = {
+      ...record("gpt-sol", 300),
+      rateModel: "native-rate",
+      reportedCostUsd: 1,
+    };
+    expect(served(withRate, undefined)).toBe(withRate);
+    expect(served(withRate, native)).toBe(withRate);
+    expect(served(withRate, codex)).not.toHaveProperty("rateModel");
   });
 
-  it("drops the requested ID's rate model and leaves ambiguous IDs alone", () => {
-    const withRate = { ...record("gpt-sol", 300), rateModel: "gpt-sol" };
-    expect(served(withRate)).not.toHaveProperty("rateModel");
-    const conflicting = makeServedUsageModel(
+  it("keeps different alias targets for two hubs with the same driver", () => {
+    const backup = ProviderInstanceId.make("codex-backup");
+    const mapped = makeServedUsageModel(
       new Map([
         [codex, { "gpt-sol": "gpt-6.2-sol" }],
-        [ProviderInstanceId.make("codex-backup"), { "gpt-sol": "gpt-6.1-sol" }],
+        [backup, { "gpt-sol": "gpt-6.1-sol" }],
       ]),
-      (id) => (id.startsWith("codex") ? "codex" : undefined),
-      files(history),
-    );
-    expect(conflicting).toBeUndefined();
+      [...history, file(backup, [record("gpt-6.1-sol", 100)])],
+    )!;
+    const request = record("gpt-sol", 300);
+    expect(mapped(request, codex).model).toBe("gpt-6.2-sol");
+    expect(mapped(request, backup).model).toBe("gpt-6.1-sol");
+    expect(mapped(request, undefined)).toBe(request);
   });
 
   it("is absent without any hub aliases that move a record", () => {
-    expect(makeServedUsageModel(new Map(), providerOf, files(history))).toBeUndefined();
+    expect(makeServedUsageModel(new Map(), history)).toBeUndefined();
     const selfOnly = new Map([[codex, { "gpt-6.2-sol": "gpt-6.2-sol" }]]);
-    expect(makeServedUsageModel(selfOnly, providerOf, files(history))).toBeUndefined();
+    expect(makeServedUsageModel(selfOnly, history)).toBeUndefined();
   });
 });
