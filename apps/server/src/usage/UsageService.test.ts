@@ -1969,7 +1969,7 @@ describe("UsageService", () => {
     }),
   );
 
-  it.effect("attributes a hub alias to the model that answered it once that model is in use", () =>
+  it.effect("keeps transcript labels when the current hub aliases change", () =>
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;
       const line = (id: number, timestamp: string, model: string) =>
@@ -1992,16 +1992,19 @@ describe("UsageService", () => {
         [ProviderInstanceId.make("claudeAgent"), { "orbit-short": "orbit-2" }],
       ]);
 
-      const { initial, summary, cleared } = yield* Effect.gen(function* () {
+      const { initial, summary, cleared, explicitAlias } = yield* Effect.gen(function* () {
         const service = yield* UsageService.make;
         const hubAliases = yield* HubModelAliases.HubModelAliases;
+        const settingsService = yield* ServerSettings.ServerSettingsService;
         const read = { ...WINDOW, maxStaleMs: 60_000 };
         const initial = yield* service.readSummary(read);
         yield* hubAliases.set(aliases);
         const summary = yield* service.readSummary(read);
         yield* hubAliases.set(new Map());
         const cleared = yield* service.readSummary(read);
-        return { initial, summary, cleared };
+        yield* settingsService.updateSettings({ usageModelAliases: { "orbit-short": "orbit-2" } });
+        const explicitAlias = yield* service.readSummary(read);
+        return { initial, summary, cleared, explicitAlias };
       }).pipe(
         Effect.provide(HubModelAliases.layer),
         Effect.scoped,
@@ -2015,31 +2018,35 @@ describe("UsageService", () => {
           { model: "orbit-short", records: 2 },
         ],
       );
+      assert.deepStrictEqual(summary.buckets, initial.buckets);
       assert.deepStrictEqual(cleared.buckets, initial.buckets);
-      // The request before orbit-2 was in use keeps the ID it asked for.
       assert.deepStrictEqual(
-        summary.buckets.map(({ model, records }) => ({ model, records })),
-        [
-          { model: "orbit-2", records: 2 },
-          { model: "orbit-short", records: 1 },
-        ],
+        explicitAlias.buckets.map(({ model, records }) => ({ model, records })),
+        [{ model: "orbit-2", records: 3 }],
       );
     }),
   );
 
-  it.effect.each(["separate", "shared", "denied native", "disabled native"] as const)(
+  it.effect.each(["separate", "shared", "denied native", "disabled native", "reused"] as const)(
     "keeps native Codex usage at its original rate with %s transcript directories",
     (directories) =>
       Effect.gen(function* () {
         const { settings, home } = yield* setup;
         const nativeHome = NodePath.join(home, "codex");
         const hubHome = directories === "separate" ? NodePath.join(home, "codex-hub") : nativeHome;
-        const hub = ProviderInstanceId.make("codex-hub");
-        const write = async (root: string, id: string, model: string, timestamp: string) => {
+        const native = ProviderInstanceId.make("codex");
+        const hub = directories === "reused" ? native : ProviderInstanceId.make("codex-hub");
+        const write = async (
+          root: string,
+          id: string,
+          provider: string,
+          model: string,
+          timestamp: string,
+        ) => {
           const dir = NodePath.join(root, "sessions");
           await NodeFSP.mkdir(dir, { recursive: true });
           const entries = [
-            { type: "session_meta", payload: { id } },
+            { type: "session_meta", payload: { id, model_provider: provider } },
             { type: "turn_context", payload: { model } },
             {
               type: "event_msg",
@@ -2055,13 +2062,19 @@ describe("UsageService", () => {
             entries.map((entry) => encodeUnknownJsonString(entry)).join("\n") + "\n",
           );
         };
-        yield* Effect.promise(() =>
-          Promise.all([
-            write(nativeHome, "native-request", "fixture-model", "2026-08-01T11:00:00Z"),
-            write(hubHome, "hub-target", "fixture-target", "2026-08-01T10:00:00Z"),
-            write(hubHome, "hub-request", "fixture-model", "2026-08-01T11:00:00Z"),
-          ]),
-        );
+        yield* Effect.promise(async () => {
+          await Promise.all([
+            write(nativeHome, "native-request", "openai", "fixture-model", "2026-08-01T11:00:00Z"),
+            write(hubHome, "hub-target", "custom", "fixture-target", "2026-08-01T10:00:00Z"),
+            write(hubHome, "hub-request", "custom", "fixture-model", "2026-08-01T12:00:00Z"),
+          ]);
+          if (directories === "separate") {
+            await NodeFSP.copyFile(
+              NodePath.join(nativeHome, "sessions", "native-request.jsonl"),
+              NodePath.join(hubHome, "sessions", "copied-native-request.jsonl"),
+            );
+          }
+        });
 
         const summary = yield* Effect.gen(function* () {
           const aliases = yield* HubModelAliases.HubModelAliases;
@@ -2083,33 +2096,38 @@ describe("UsageService", () => {
                 ...settings,
                 providerInstances: {
                   ...settings.providerInstances,
-                  [ProviderInstanceId.make("codex")]: {
+                  [native]: {
                     driver: ProviderDriverKind.make("codex"),
                     config: { homePath: nativeHome },
                     ...(directories === "denied native" ? { usageAccess: "denied" as const } : {}),
                     ...(directories === "disabled native" ? { enabled: false } : {}),
                   },
-                  [hub]: {
-                    driver: ProviderDriverKind.make("codex"),
-                    config: { homePath: hubHome },
-                  },
+                  ...(directories === "reused"
+                    ? {}
+                    : {
+                        [hub]: {
+                          driver: ProviderDriverKind.make("codex"),
+                          config: { homePath: hubHome },
+                        },
+                      }),
                 },
               },
             }),
           ),
         );
-        assert.deepStrictEqual(
-          summary.buckets.map(({ model, records, costUsd }) => ({ model, records, costUsd })),
-          directories === "separate"
-            ? [
-                { model: "fixture-model", records: 1, costUsd: 1 },
-                { model: "fixture-target", records: 2, costUsd: 20 },
-              ]
-            : [
-                { model: "fixture-model", records: 2, costUsd: 2 },
-                { model: "fixture-target", records: 1, costUsd: 10 },
-              ],
-        );
+        const totalsFor = (model: string) =>
+          summary.buckets
+            .filter((bucket) => bucket.model === model)
+            .reduce(
+              (totals, bucket) => ({
+                records: totals.records + bucket.records,
+                costUsd: totals.costUsd + bucket.costUsd,
+              }),
+              { records: 0, costUsd: 0 },
+            );
+        assert.deepStrictEqual(totalsFor("fixture-model"), { records: 2, costUsd: 2 });
+        assert.deepStrictEqual(totalsFor("fixture-target"), { records: 1, costUsd: 10 });
+        assert.strictEqual(totalOutputTokens(summary), 3);
       }),
   );
 
@@ -3059,6 +3077,22 @@ describe("UsageService", () => {
           assert.notInclude(persistedText, "--no-mcp");
           assert.include(persistedText, piSessionDir);
           assert.include(persistedText, "sha256:");
+
+          // Old snapshots used the same transcript and rates fingerprints with inferred model labels.
+          const legacy = decodeUnknownJsonString(persistedText) as {
+            entries: Array<{ key: string; summary: UsageSummary }>;
+          };
+          for (const entry of legacy.entries) {
+            const [, ...legacyKey] = decodeUnknownJsonString(entry.key) as readonly unknown[];
+            entry.key = encodeUnknownJsonString(legacyKey);
+            entry.summary = { ...entry.summary, buckets: [] };
+          }
+          yield* fileSystem.writeFileString(summaryPath, encodeUnknownJsonString(legacy));
+          const legacyReader = yield* UsageService.make;
+          const rebuilt = yield* legacyReader.readSummary({ ...WINDOW, provisional: true });
+          assert.deepStrictEqual(rebuilt.buckets, initial.buckets);
+          yield* legacyReader.awaitPersisted;
+          yield* fileSystem.writeFileString(summaryPath, persistedText);
 
           // Restart serves provisional directly from usage-summary-cache-v1.json with refreshing: true.
           yield* Effect.promise(() => NodeFSP.appendFile(transcript, claudeLine(2, 9)));

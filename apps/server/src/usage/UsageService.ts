@@ -36,7 +36,6 @@ import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { formatMalformedUsageWarning } from "@t3tools/shared/usageFormat";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as HubModelAliases from "../provider/HubModelAliases.fork.ts";
 import { BUILT_IN_USAGE_DRIVERS, type BuiltInUsageReadersEnv } from "../provider/builtInDrivers.ts";
 import type { ProviderDriver } from "@t3tools/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
@@ -71,7 +70,6 @@ import {
   readPhysicalSourceId,
   readTranscriptRecords,
 } from "./usageTranscriptReader.ts";
-import { makeServedUsageModel } from "./servedUsageModel.fork.ts";
 import {
   decodeScanCache,
   dedupeWithinFile,
@@ -123,12 +121,6 @@ const transcriptFormats = new Map(
   transcriptReaders.map(({ reader }) => [reader.provider, reader.format] as const),
 );
 transcriptFormats.set("grok", grokUsageFormat);
-
-interface TranscriptOwner {
-  readonly provider: UsageProviderKind;
-  readonly dir: string;
-  readonly instanceId: ProviderInstanceId;
-}
 
 interface TranscriptSource {
   readonly provider: UsageProviderKind;
@@ -340,7 +332,6 @@ export const make = Effect.gen(function* () {
     });
   const hostname = yield* HostProcess.Hostname;
   const readerContext = yield* Effect.context<BuiltInUsageReadersEnv>();
-  const hubModelAliases = yield* HubModelAliases.HubModelAliases;
 
   const fileCache: ScanCache = new Map();
   let fileCacheVersion = 0;
@@ -685,11 +676,11 @@ export const make = Effect.gen(function* () {
     ),
   );
 
-  // Only enabled, allowed instances can be scanned. Other modes only resolve source locations.
+  // Only enabled instances, and only those the user allowed; the rest are never read.
   const usageInstances = Effect.fn("UsageService.usageInstances")(function* <Config>(
     driver: ProviderDriver<Config, unknown, unknown>,
     settings: ServerSettingsValue,
-    access: "allowed" | "unasked" | "unscanned" = "allowed",
+    access: "allowed" | "unasked" = "allowed",
   ) {
     const entries = Object.entries(settings.providerInstances).filter(
       ([, instance]) => instance.driver === driver.driverKind,
@@ -703,11 +694,13 @@ export const make = Effect.gen(function* () {
     }
     const decodeConfig = Schema.decodeUnknownOption(driver.configSchema);
     return yield* Effect.forEach(
-      entries.filter(([, instance]) => {
-        const enabled = resolveProviderInstanceEnabled(instance);
-        if (access === "unscanned") return !enabled || instance.usageAccess !== "allowed";
-        return enabled && instance.usageAccess === (access === "allowed" ? "allowed" : undefined);
-      }),
+      entries.filter(
+        ([, instance]) =>
+          resolveProviderInstanceEnabled(instance) &&
+          (access === "allowed"
+            ? instance.usageAccess === "allowed"
+            : instance.usageAccess === undefined),
+      ),
       Effect.fnUntraced(function* ([id, instance]) {
         const instanceConfig: ProviderUsageInstance<Config> = {
           instanceId: ProviderInstanceId.make(id),
@@ -753,35 +746,15 @@ export const make = Effect.gen(function* () {
     settings: ServerSettingsValue,
     retentionCutoffMs: number,
     awaitRefresh: boolean,
-    aliases: HubModelAliases.HubModelAliasMap,
   ) {
     const dirs: Array<TranscriptSource> = [];
-    const transcriptOwners: TranscriptOwner[] = [];
     const pending: Array<ScannedDir> = [];
     const seen = new Set<string>();
     const sources = yield* Effect.forEach(transcriptReaders, ({ driver, reader }) =>
       Effect.gen(function* () {
-        const readable = yield* usageInstances(driver, settings);
-        // Codex and Claude resolve these paths from configuration without reading usage.
-        // An unscanned instance can still have written history into a scanned directory.
-        const otherOwners =
-          (reader.provider === "codex" || reader.provider === "claude") &&
-          readable.some(({ instanceId }) => aliases.has(instanceId))
-            ? yield* usageInstances(driver, settings, "unscanned")
-            : [];
         const directories = yield* Effect.forEach(
-          [
-            ...readable.map((instance) => ({ instance, scan: true })),
-            ...otherOwners.map((instance) => ({ instance, scan: false })),
-          ],
-          ({ instance, scan }) =>
-            reader
-              .directories(instance, { awaitRefresh: scan && awaitRefresh })
-              .pipe(
-                Effect.map((entries) =>
-                  entries.map((entry) => ({ ...entry, instanceId: instance.instanceId, scan })),
-                ),
-              ),
+          yield* usageInstances(driver, settings),
+          (instance) => reader.directories(instance, { awaitRefresh }),
         );
         return {
           provider: reader.provider,
@@ -792,13 +765,13 @@ export const make = Effect.gen(function* () {
     );
     // The retired ACP driver still has transcripts on disk. Honor existing usage grants.
     const grokDirectories = yield* Effect.forEach(
-      Object.entries(settings.providerInstances).filter(
-        ([, instance]) =>
+      Object.values(settings.providerInstances).filter(
+        (instance) =>
           instance.driver === "grok" &&
           instance.usageAccess === "allowed" &&
           grokInstanceEnabled(instance),
       ),
-      ([instanceId, instance]) =>
+      (instance) =>
         Effect.gen(function* () {
           const environment = yield* mergeProviderInstanceEnvironment(
             instance.environment?.filter(({ name }) => name.toUpperCase() === "GROK_HOME"),
@@ -811,16 +784,13 @@ export const make = Effect.gen(function* () {
               "sessions",
             ),
             fileName: "updates.jsonl",
-            instanceId: ProviderInstanceId.make(instanceId),
-            scan: true,
           };
         }),
     );
     sources.push({ provider: "grok", format: grokUsageFormat, directories: grokDirectories });
     for (const { provider, format, directories } of sources) {
-      for (const { dir: directory, fileName, refreshing, instanceId, scan } of directories) {
+      for (const { dir: directory, fileName, refreshing } of directories) {
         if (refreshing) {
-          if (!scan) continue;
           const key = `${provider}\0${directory}`;
           if (seen.has(key)) continue;
           seen.add(key);
@@ -832,8 +802,6 @@ export const make = Effect.gen(function* () {
         const dir = yield* fileSystem
           .realPath(directory)
           .pipe(Effect.orElseSucceed(() => previous?.dir ?? directory));
-        transcriptOwners.push({ provider, dir, instanceId });
-        if (!scan) continue;
         const currentVolumeId = yield* Effect.promise(() => readDirectoryVolumeId(dir));
         const needsHistoryCheck =
           previous?.dir === dir &&
@@ -874,7 +842,7 @@ export const make = Effect.gen(function* () {
         });
       }
     }
-    return { dirs, pending, transcriptOwners };
+    return { dirs, pending };
   });
 
   let scanCacheLoaded = false;
@@ -1011,19 +979,16 @@ export const make = Effect.gen(function* () {
       .sort(([a], [b]) => a.localeCompare(b)),
   });
 
-  const persistedSummaryKey = (
-    input: UsageSummaryInput,
-    settings: ServerSettingsValue,
-    hubAliasKey: string,
-  ) =>
+  // Earlier summaries could include model names inferred from the current hub.
+  const persistedSummaryKey = (input: UsageSummaryInput, settings: ServerSettingsValue) =>
     JSON.stringify([
+      "transcript-model",
       input.timeZone,
       input.sinceDay,
       input.untilDay,
       input.resolution ?? "day",
       input.modelFilter ?? null,
       persistedSummarySettings(settings),
-      hubAliasKey,
     ]);
 
   const rememberPersistedSummary = (
@@ -1602,19 +1567,6 @@ export const make = Effect.gen(function* () {
     return { scanned, effectiveScannedAtMs: oldestReusedScanAtMs };
   });
 
-  const readHubAliases = Effect.map(hubModelAliases.current, (aliases) => ({
-    aliases,
-    key: hashCacheDiscriminator(
-      JSON.stringify([
-        "instance-scoped",
-        Array.from(
-          aliases,
-          ([instanceId, models]) => [instanceId, Object.entries(models).sort()] as const,
-        ).sort(([a], [b]) => a.localeCompare(b)),
-      ]),
-    ),
-  }));
-
   const summaryCache = new Map<
     string,
     { readonly summary: UsageSummary; readonly scannedAtMs: number }
@@ -1623,7 +1575,6 @@ export const make = Effect.gen(function* () {
   const summaryCacheKey = (
     input: UsageSummaryInput,
     settings: ServerSettingsValue,
-    hubAliasKey: string,
     ratesVer: number,
     cacheVer: number,
   ) =>
@@ -1636,7 +1587,6 @@ export const make = Effect.gen(function* () {
       input.untilTime ?? null,
       input.modelFilter ?? null,
       settings,
-      hubAliasKey,
       ratesVer,
       cacheVer,
     ]);
@@ -1653,7 +1603,6 @@ export const make = Effect.gen(function* () {
   const scanSummary = Effect.fn("UsageService.scanSummary")(function* (
     input: UsageSummaryInput,
     settings: ServerSettingsValue,
-    hubAliases: Effect.Success<typeof readHubAliases>,
     provisional: boolean,
   ) {
     if (input.sinceDay > input.untilDay) {
@@ -1702,9 +1651,7 @@ export const make = Effect.gen(function* () {
     // and warm the raw caches in the background for the follow-up exact scan.
     if (provisional && input.resolution !== "hour" && !scanCacheLoaded) {
       yield* ensurePersistedSummariesLoaded;
-      const saved = persistedSummaries.get(
-        persistedSummaryKey(input, settings, hubAliases.key),
-      )?.summary;
+      const saved = persistedSummaries.get(persistedSummaryKey(input, settings))?.summary;
       if (saved !== undefined && persistedSummaryMeta !== null) {
         const [scanStat, ratesStat] = yield* Effect.all([
           statFingerprint(scanCachePath),
@@ -1757,7 +1704,7 @@ export const make = Effect.gen(function* () {
     if (maxStaleMs !== undefined && maxStaleMs > 0) {
       yield* loadSavedRates;
       const cachedSummary = summaryCache.get(
-        summaryCacheKey(input, settings, hubAliases.key, ratesVersion, fileCacheVersion),
+        summaryCacheKey(input, settings, ratesVersion, fileCacheVersion),
       );
       if (cachedSummary !== undefined && startedAtMs - cachedSummary.scannedAtMs <= maxStaleMs) {
         return {
@@ -1789,12 +1736,9 @@ export const make = Effect.gen(function* () {
 
     const awaitRefresh = input.awaitRefresh === true;
     const collect = Effect.gen(function* () {
-      const resolved = yield* resolveTranscriptDirs(
-        settings,
-        retentionCutoffMs,
-        awaitRefresh,
-        hubAliases.aliases,
-      ).pipe(Effect.provideContext(readerContext));
+      const resolved = yield* resolveTranscriptDirs(settings, retentionCutoffMs, awaitRefresh).pipe(
+        Effect.provideContext(readerContext),
+      );
       // A window no complete scan has read would show partial totals, so every directory must cover it.
       // Saved files are keyed by path, so two providers reading one directory keep only one parse.
       const fromMemory =
@@ -1823,42 +1767,18 @@ export const make = Effect.gen(function* () {
       );
       return {
         scannedDirs: collected.scanned,
-        transcriptOwners: resolved.transcriptOwners,
         effectiveScannedAtMs: collected.effectiveScannedAtMs,
         fromMemory,
       };
     });
-    const [{ scannedDirs, transcriptOwners, effectiveScannedAtMs, fromMemory }] = yield* Effect.all(
+    const [{ scannedDirs, effectiveScannedAtMs, fromMemory }] = yield* Effect.all(
       [collect, provisional ? Effect.void : ensureRates(false)],
       { concurrency: 2 },
     );
 
     const priceOverrides = createOverrideRateTable(settings.usagePriceOverrides);
+    // A live hub alias cannot identify the endpoint that served a historical transcript record.
     const modelAliases = resolveModelAliases(settings.usageModelAliases);
-    const ownerByFolder = new Map<string, ProviderInstanceId | undefined>();
-    const instanceOf = (provider: UsageProviderKind, filePath: string) => {
-      const folder = path.dirname(filePath);
-      const key = `${provider}\0${folder}`;
-      if (ownerByFolder.has(key)) return ownerByFolder.get(key);
-      let owner: ProviderInstanceId | undefined;
-      for (const source of transcriptOwners) {
-        if (source.provider !== provider || !isWithinDirectory(folder, source.dir)) continue;
-        if (owner !== undefined && owner !== source.instanceId) {
-          owner = undefined;
-          break;
-        }
-        owner = source.instanceId;
-      }
-      ownerByFolder.set(key, owner);
-      return owner;
-    };
-    function* historyByInstance() {
-      for (const [filePath, entry] of fileCache) {
-        const instanceId = instanceOf(entry.provider, filePath);
-        if (instanceId !== undefined) yield { ...entry, instanceId };
-      }
-    }
-    const servedModel = makeServedUsageModel(hubAliases.aliases, historyByInstance());
     const sources: UsageSource[] = [];
     const isDaily = input.resolution !== "hour";
 
@@ -1979,10 +1899,9 @@ export const make = Effect.gen(function* () {
       if (priceOverrides.has(model.trim())) return;
       rateModels.add(alias === undefined ? (rateModel ?? model) : model);
     };
-    for (const [index, files] of filesByDir.entries()) {
+    for (const files of filesByDir) {
       for (const file of files) {
         if (
-          servedModel === undefined &&
           file.cached !== undefined &&
           !file.preFiltered &&
           !getFileMeta(file.cached).hasUnresolvedTier
@@ -2002,12 +1921,7 @@ export const make = Effect.gen(function* () {
           }
           continue;
         }
-        const provider = scannedDirs[index]!.provider;
-        const instanceId = servedModel === undefined ? undefined : instanceOf(provider, file.path);
-        for (const rawRecord of file.records) {
-          const record = servedModel?.(rawRecord, instanceId) ?? rawRecord;
-          addRateModel(record.model, record.rateModel);
-        }
+        for (const record of file.records) addRateModel(record.model, record.rateModel);
       }
     }
     // Capture fileCacheVersion before refreshForUnlistedModels or resolveServiceTiers can yield
@@ -2189,7 +2103,6 @@ export const make = Effect.gen(function* () {
       for (const file of filesByDir[index] ?? []) {
         const cached = activeCachedFiles.get(file);
         const canUseRollup =
-          servedModel === undefined &&
           isDaily &&
           cached !== undefined &&
           isIsolatedCachedFile(cached) &&
@@ -2246,10 +2159,8 @@ export const make = Effect.gen(function* () {
         }
         scannedFiles += 1;
         const eventOccurrences = new Map<string, number>();
-        const instanceId = servedModel === undefined ? undefined : instanceOf(provider, file.path);
         for (const rawRecord of records) {
-          const corrected = correctedRecord(rawRecord);
-          const record = servedModel?.(corrected, instanceId) ?? corrected;
+          const record = correctedRecord(rawRecord);
           let usageRecord = record;
           if (
             sharedSessionProviders.has(record.provider) &&
@@ -2383,13 +2294,13 @@ export const make = Effect.gen(function* () {
       );
     if (isSettledSummary) {
       rememberSummary(
-        summaryCacheKey(input, settings, hubAliases.key, scanRatesVersion, scanFileCacheVersion),
+        summaryCacheKey(input, settings, scanRatesVersion, scanFileCacheVersion),
         summary,
         effectiveScannedAtMs,
       );
       if (isDaily) {
         rememberPersistedSummary(
-          persistedSummaryKey(input, settings, hubAliases.key),
+          persistedSummaryKey(input, settings),
           summary,
           scanRatesVersion,
           scanFileCacheVersion,
@@ -2403,13 +2314,12 @@ export const make = Effect.gen(function* () {
   const readWindow = Effect.fn("UsageService.readWindow")(function* (
     input: UsageSummaryInput,
     settings: ServerSettingsValue,
-    hubAliases: Effect.Success<typeof readHubAliases>,
     provisional: boolean,
   ) {
-    const { summary, fromMemory } = yield* scanSummary(input, settings, hubAliases, provisional);
+    const { summary, fromMemory } = yield* scanSummary(input, settings, provisional);
     // With nothing marked refreshing the client would keep a saved answer as final.
     return fromMemory && !summary.sources.some((source) => source.refreshing === true)
-      ? (yield* scanSummary(input, settings, hubAliases, false)).summary
+      ? (yield* scanSummary(input, settings, false)).summary
       : summary;
   });
 
@@ -2418,7 +2328,6 @@ export const make = Effect.gen(function* () {
   const scanKey = (
     input: UsageSummaryInput,
     settings: ServerSettingsValue,
-    hubAliasKey: string,
     provisional: boolean,
   ): string =>
     JSON.stringify([
@@ -2430,7 +2339,6 @@ export const make = Effect.gen(function* () {
       input.untilTime ?? null,
       settings,
       input.awaitRefresh === true,
-      hubAliasKey,
       provisional,
       input.modelFilter ?? null,
       !provisional ? (input.maxStaleMs ?? 0) : 0,
@@ -2443,9 +2351,8 @@ export const make = Effect.gen(function* () {
     const modelFilter = canonicalModelFilter(requestedFilter);
     const input = modelFilter === undefined ? unfiltered : { ...unfiltered, modelFilter };
     const settings = yield* readSettings;
-    const hubAliases = yield* readHubAliases;
     const provisional = input.provisional === true && input.awaitRefresh !== true;
-    const key = scanKey(input, settings, hubAliases.key, provisional);
+    const key = scanKey(input, settings, provisional);
     const deferred = yield* Effect.uninterruptible(
       Effect.gen(function* () {
         const existing = inflightScans.get(key);
@@ -2456,7 +2363,7 @@ export const make = Effect.gen(function* () {
         inflightScans.set(key, created);
         // Detach so caller departure cannot cancel shared scans; finished scans warm the cache.
         // Register writes before releasing waiters, but start writing after delivering their summary.
-        yield* readWindow(input, settings, hubAliases, provisional).pipe(
+        yield* readWindow(input, settings, provisional).pipe(
           Effect.onExit((exit) =>
             Effect.sync(() => inflightScans.delete(key)).pipe(
               Effect.andThen(Exit.isSuccess(exit) ? schedulePersist : Effect.void),
