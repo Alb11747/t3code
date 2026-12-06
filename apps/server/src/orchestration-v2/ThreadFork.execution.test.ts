@@ -1473,7 +1473,11 @@ it.effect("merge-back rejects a second fork's context until the first is consume
  * Forks a settled source whose native fork fails `forkFailures` times: as a thread fork, or as
  * a task a caller outside the source's turns starts under it (`subagent`).
  */
-const runForkWithFailingNativeSource = (forkFailures: number, subagent = false) => {
+const runForkWithFailingNativeSource = (
+  forkFailures: number,
+  subagent = false,
+  replaceSource = false,
+) => {
   const driver = ProviderDriverKind.make("claudeAgent");
   const instanceId = ProviderInstanceId.make("claudeAgent");
   const modelSelection = { instanceId, model: "test-model" };
@@ -1678,6 +1682,12 @@ const runForkWithFailingNativeSource = (forkFailures: number, subagent = false) 
     });
     let childThreadId = targetThreadId;
     if (subagent) {
+      const forkSource = yield* orchestrator.getDelegatedForkSource(sourceThreadId);
+      assert.deepEqual(forkSource, {
+        runId: sourceRunId,
+        modelSelection,
+        nativeSession: "native-deleted-source",
+      });
       const delegate = (commandId: string, outsideParentTurn: boolean) =>
         orchestrator.dispatch({
           type: "delegated_task.request",
@@ -1691,6 +1701,7 @@ const runForkWithFailingNativeSource = (forkFailures: number, subagent = false) 
           interactionMode: "default",
           completionWake: "always",
           context: "fork",
+          forkSource: { runId: sourceRunId, nativeSession: "native-deleted-source" },
           ...(outsideParentTurn ? { outsideParentTurn } : {}),
           createdBy: "agent",
           creationSource: "mcp",
@@ -1717,6 +1728,25 @@ const runForkWithFailingNativeSource = (forkFailures: number, subagent = false) 
         [sourceRunId],
       );
       childThreadId = source.subagents[0]!.childThreadId!;
+      if (replaceSource) {
+        const sourceProviderThread = source.providerThreads.find(
+          (thread) => thread.id === providerThreadId,
+        )!;
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("fork-replace-source-session"),
+              type: "provider-thread.updated",
+              threadId: sourceThreadId,
+              occurredAt: now,
+              payload: {
+                ...sourceProviderThread,
+                nativeThreadRef: { driver, nativeId: "native-replacement", strength: "strong" },
+              },
+            },
+          ],
+        });
+      }
     } else {
       yield* orchestrator.dispatch({
         type: "thread.fork",
@@ -1748,7 +1778,8 @@ const runForkWithFailingNativeSource = (forkFailures: number, subagent = false) 
 
     const projection = yield* orchestrator.getThreadProjection(childThreadId);
     // A start that fails never reaches the provider, so there is no turn to wait for.
-    const turn = subagent && forkFailures > 0 ? undefined : yield* Deferred.await(started);
+    const turn =
+      subagent && (forkFailures > 0 || replaceSource) ? undefined : yield* Deferred.await(started);
     return { projection, turn, forkCalls, startCalls };
   }).pipe(
     Effect.provide(
@@ -1989,4 +2020,24 @@ it.effect(
         ),
       ),
     ),
+);
+
+it.effect("fails a delegated fork visibly when its native source changes after creation", () =>
+  Effect.gen(function* () {
+    const { projection, forkCalls, startCalls } = yield* runForkWithFailingNativeSource(
+      0,
+      true,
+      true,
+    );
+    assert.equal(projection.runs[0]?.status, "failed");
+    assert.equal(forkCalls, 0);
+    assert.equal(startCalls, 0);
+    const error = projection.turnItems.find(
+      (item) => item.type === "error" && item.title === "Fork source changed",
+    );
+    assert.equal(
+      error?.type === "error" ? error.failure.message : undefined,
+      "The parent's native session changed after the fork was created. Start a new fork with a fresh request ID.",
+    );
+  }),
 );

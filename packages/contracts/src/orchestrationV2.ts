@@ -4246,6 +4246,9 @@ export const OrchestrationV2Command = Schema.Union([
     outsideParentTurn: Schema.optional(Schema.Boolean),
     /** Fork: `fork` starts the child from a native fork of the parent's latest completed turn. */
     context: Schema.optional(Schema.Literals(["fresh", "fork"])),
+    forkSource: Schema.optional(
+      Schema.Struct({ runId: RunId, nativeSession: Schema.optional(Schema.String) }),
+    ),
     createdAt: Schema.optional(Schema.DateTimeUtc),
   }),
   Schema.Struct({

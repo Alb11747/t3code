@@ -2192,7 +2192,7 @@ it.effect("resolves a thread's account conversation without reading its history"
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("gives a delegated child its own account, never the parent's wait or move", () =>
+it.effect("routes a delegated child independently unless launch selects an account", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -2250,7 +2250,7 @@ it.effect("gives a delegated child its own account, never the parent's wait or m
     });
     const own = { ...waiting, account: RouterAccountAlias.make("account-2222222222222222") };
     const cases = [
-      { name: "none", expected: { ...waiting, stall: false } },
+      { name: "none", expected: null },
       { name: "automatic", accountChoice: null, expected: null },
       { name: "own", accountChoice: own, expected: own },
     ] as const;

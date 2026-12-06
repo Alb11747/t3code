@@ -299,7 +299,7 @@ export const OrchestratorMcpTarget = Schema.Struct({
   account: Schema.optional(
     Schema.NullOr(TrimmedNonEmptyString).annotate({
       description:
-        "CLI Proxy hub account (email or alias; `t3_usage` lists them), only when the user names one; the router balances quota itself. Omit: automatic; a child gets the parent's account, without waiting. null: automatic.",
+        "CLI Proxy hub account (email or alias; `t3_usage` lists them). Set only when the user names an account. Omit or pass null for an independent router pick.",
     }),
   ),
 });
@@ -505,7 +505,7 @@ export const OrchestratorMcpThreadDelegateInput = Schema.Struct({
   context: Schema.optional(
     Schema.Literals(["fresh", "fork"]).annotate({
       description:
-        "fresh (default): the child gets only `task`. fork: the child continues a native fork of the parent's conversation at its latest completed turn, on the parent's model and account, then gets `task`; omit `target`.",
+        "fresh (default): the child gets only `task`. fork: the child continues a native fork of the parent's conversation at its latest completed turn, then gets `task`. Omit `target`. The fork keeps the source thinking owner or a parent pin when present.",
     }),
   ),
   task: OrchestratorMcpDelegateTaskInput.fields.task,

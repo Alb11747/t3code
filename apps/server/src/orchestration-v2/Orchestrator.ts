@@ -624,6 +624,15 @@ export interface OrchestratorV2Shape {
     fields: ReadonlyArray<K>,
     filter?: ProjectionRecordFilter,
   ) => Effect.Effect<ProjectionRecords<K>, OrchestratorV2Error>;
+  readonly getDelegatedForkSource: (threadId: ThreadId) => Effect.Effect<
+    | {
+        readonly runId: RunId;
+        readonly modelSelection: ModelSelection;
+        readonly nativeSession?: string;
+      }
+    | undefined,
+    OrchestratorV2Error
+  >;
   readonly resolveMessageProviderThread: (
     threadId: ThreadId,
     modelSelection: ModelSelection,
@@ -12314,6 +12323,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return subagents.find((task) => task.id === taskId)?.notifyParent;
   });
 
+  const readDelegatedForkSource = Effect.fnUntraced(
+    function* (threadId: ThreadId) {
+      const source = yield* projectionStore.getThreadRecords(threadId, [
+        "runs",
+        "providerThreads",
+        "providerTurns",
+        "attempts",
+      ]);
+      // The latest turn its provider finished in the thread's own conversation: a turn still
+      // running is never forked, and a fresh scheduled run is a side conversation.
+      const finished = source.runs
+        .filter((run) => run.status === "completed" || run.status === "waiting")
+        .toSorted((left, right) => right.ordinal - left.ordinal);
+      const freshRunIds = finished.filter((run) => run.freshContext === true).map((run) => run.id);
+      const freshPrompts =
+        freshRunIds.length === 0
+          ? []
+          : (yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+              turnItemTypes: ["user_message"],
+              turnItemRunIds: freshRunIds,
+            })).turnItems;
+      const sourceRun = finished.find((run) => !isScheduledFreshRun(run, freshPrompts));
+      const sourceProviderThread =
+        sourceRun === undefined ? undefined : providerThreadForRun(source, sourceRun);
+      return { source, sourceRun, sourceProviderThread };
+    },
+    (effect, threadId) =>
+      effect.pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
+  );
+
   /** Adds the pending fork transfer the child's first run resolves into a native fork. */
   const forkParentConversation = Effect.fnUntraced(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "delegated_task.request" }>,
@@ -12329,39 +12368,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: "A forked task runs in its parent's checkout, not a new worktree.",
       });
     }
-    const source = yield* projectionStore
-      .getThreadRecords(command.parentThreadId, [
-        "runs",
-        "providerThreads",
-        "providerTurns",
-        "attempts",
-      ])
-      .pipe(
-        Effect.mapError(
-          (cause) => new OrchestratorProjectionError({ threadId: command.parentThreadId, cause }),
-        ),
-      );
-    // The latest turn its provider finished in the thread's own conversation: a turn still
-    // running is never forked, and a fresh scheduled run is a side conversation.
-    const finished = source.runs
-      .filter((run) => run.status === "completed" || run.status === "waiting")
-      .toSorted((left, right) => right.ordinal - left.ordinal);
-    const freshRunIds = finished.filter((run) => run.freshContext === true).map((run) => run.id);
-    const freshPrompts =
-      freshRunIds.length === 0
-        ? []
-        : (yield* projectionStore
-            .getThreadRecords(command.parentThreadId, ["turnItems"], {
-              turnItemTypes: ["user_message"],
-              turnItemRunIds: freshRunIds,
-            })
-            .pipe(
-              Effect.mapError(
-                (cause) =>
-                  new OrchestratorProjectionError({ threadId: command.parentThreadId, cause }),
-              ),
-            )).turnItems;
-    const sourceRun = finished.find((run) => !isScheduledFreshRun(run, freshPrompts));
+    const { source, sourceRun, sourceProviderThread } = yield* readDelegatedForkSource(
+      command.parentThreadId,
+    );
+    if (
+      command.forkSource !== undefined &&
+      (sourceRun?.id !== command.forkSource.runId ||
+        (sourceProviderThread?.nativeThreadRef?.nativeId ?? undefined) !==
+          command.forkSource.nativeSession)
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "The parent's fork source changed. Start the fork again with a fresh request ID.",
+      });
+    }
     if (
       sourceRun === undefined ||
       sourceRun.providerInstanceId !== command.modelSelection.instanceId
@@ -12393,7 +12414,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       payload: forkContextTransfer({
         sourceThread: source.thread,
         sourceRun,
-        sourceProviderThread: providerThreadForRun(source, sourceRun),
+        sourceProviderThread,
         sourceTokenUsage: providerTurnForRun(source, sourceRun)?.tokenUsage,
         sourcePoint: contextSourcePointForRun(source, sourceRun),
         transferId,
@@ -12541,7 +12562,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runtimeMode: command.runtimeMode,
         interactionMode: command.interactionMode,
         ...(command.workspaceStrategy === undefined ? {} : { branch: null, worktreePath: null }),
-        ...(command.accountChoice === undefined ? {} : { accountChoice: command.accountChoice }),
+        accountChoice: command.accountChoice ?? null,
         ...(command.paced == null ? {} : { paced: command.paced }),
         ...(command.compactAfterIdle === undefined
           ? {}
@@ -22453,6 +22474,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return projectionStore
           .getThreadRecords(threadId, fields, filter)
           .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+      },
+    ),
+    getDelegatedForkSource: Effect.fn("OrchestratorV2.getDelegatedForkSource")(
+      function* (threadId) {
+        const { sourceRun, sourceProviderThread } = yield* readDelegatedForkSource(threadId);
+        if (sourceRun === undefined) return undefined;
+        const nativeSession = sourceProviderThread?.nativeThreadRef?.nativeId ?? undefined;
+        return {
+          runId: sourceRun.id,
+          modelSelection: sourceRun.modelSelection,
+          ...(nativeSession === undefined ? {} : { nativeSession }),
+        };
       },
     ),
     resolveMessageProviderThread: Effect.fn("OrchestratorV2.resolveMessageProviderThread")(

@@ -96,8 +96,8 @@ export function makeSubagentChildThread(input: {
     providerInstanceId: input.providerInstanceId,
     modelSelection: input.modelSelection,
     activeProviderThreadId: input.activeProviderThreadId,
-    // Fork: the parent's account is only a suggestion here. Waiting for it belongs to threads
-    // that asked, and a new conversation has no moved thinking to drop.
+    // Native subagents share the parent's account-local prompt cache and any account-bound
+    // thinking. The projected choice carries no independent wait.
     accountChoice: suggestedAccountChoice(input.parentThread, input.providerInstanceId),
     accountMovedAt: null,
     accountMovedAtByProviderThread: undefined,

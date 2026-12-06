@@ -28,7 +28,6 @@ import {
   type OrchestratorMcpRunStartOutcome,
   type OrchestratorMcpThreadDelegateInput,
   type OrchestratorMcpThreadDelegateResult,
-  type ThreadAccountChoice,
   type OrchestratorMcpDeleteScheduledTaskInput,
   type OrchestratorMcpRequestSecretInput,
   type OrchestratorMcpRequestSecretResult,
@@ -2554,7 +2553,6 @@ const make = Effect.gen(function* () {
     clientRequestId === undefined ? random.uuidV4() : Effect.succeed(clientRequestId);
 
   // Fork: a new thread's account, resolved on its instance's hub before anything is created.
-  // Undefined leaves the default (a child's parent account, as a suggestion); null is Automatic.
   const launchAccountChoice = Effect.fn("OrchestratorMcpService.launchAccountChoice")(function* (
     instanceId: ProviderInstanceId,
     target: OrchestratorMcpTarget | undefined,
@@ -3363,7 +3361,7 @@ const make = Effect.gen(function* () {
       input,
       operation,
       outsideParentTurn = false,
-      fork,
+      fork = false,
     }: {
       readonly scope: McpInvocationScope;
       readonly parent: Effect.Success<ReturnType<typeof loadCallerRecords<"runs">>>;
@@ -3375,7 +3373,7 @@ const make = Effect.gen(function* () {
       readonly operation: string;
       readonly outsideParentTurn?: boolean;
       /** Starts the child from a native fork of the parent's conversation, on this account. */
-      readonly fork?: { readonly accountChoice: ThreadAccountChoice | undefined };
+      readonly fork?: boolean;
     },
     finish: (
       started: {
@@ -3404,6 +3402,15 @@ const make = Effect.gen(function* () {
       operation,
     });
     const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId, "accepted");
+    const forkSource =
+      fork && !isRetryOfAcceptedDelegation
+        ? yield* threadManagement
+            .getDelegatedForkSource(parent.thread.id)
+            .pipe(Effect.mapError(threadManagementFailure))
+        : undefined;
+    if (fork && !isRetryOfAcceptedDelegation && forkSource === undefined) {
+      return yield* failure("invalid_request", "The parent has no completed turn to fork.");
+    }
     const destination =
       crossProject && !isRetryOfAcceptedDelegation ? yield* requireProject(projectId) : undefined;
     let target: ResolvedTarget;
@@ -3423,7 +3430,15 @@ const make = Effect.gen(function* () {
       target = yield* resolveTargetRechecking({
         parent,
         projectId,
-        target: input.target,
+        target:
+          forkSource === undefined
+            ? input.target
+            : {
+                ...input.target,
+                providerInstanceId: forkSource.modelSelection.instanceId,
+                model: forkSource.modelSelection.model,
+                options: forkSource.modelSelection.options ?? [],
+              },
         providers: yield* loadProviders,
         cwd: destination?.workspaceRoot ?? (yield* parentWorkspaceCwd(parent)),
       });
@@ -3440,8 +3455,8 @@ const make = Effect.gen(function* () {
     // An explicit account gives the child its own pin; omitted, the child has no stored choice.
     const accountChoice = isRetryOfAcceptedDelegation
       ? undefined
-      : fork !== undefined
-        ? fork.accountChoice
+      : forkSource !== undefined
+        ? yield* forkAccountChoice(parent.thread, forkSource, input.target?.account)
         : yield* launchAccountChoice(target.modelSelection.instanceId, input.target);
     const needsWorktree = input.isolation === "worktree" && !isRetryOfAcceptedDelegation;
     const useRepositoryDefaults =
@@ -3590,7 +3605,17 @@ const make = Effect.gen(function* () {
             // gives up the wait (timeout, cancelled call) and upgrades the wake.
             completionWake: input.mode === "wait" ? "settled_only" : "always",
             ...(outsideParentTurn ? { outsideParentTurn } : {}),
-            ...(fork === undefined ? {} : { context: "fork" as const }),
+            ...(fork ? { context: "fork" as const } : {}),
+            ...(forkSource === undefined
+              ? {}
+              : {
+                  forkSource: {
+                    runId: forkSource.runId,
+                    ...(forkSource.nativeSession === undefined
+                      ? {}
+                      : { nativeSession: forkSource.nativeSession }),
+                  },
+                }),
           })
           .pipe(
             Effect.mapError((error) =>
@@ -3647,30 +3672,52 @@ const make = Effect.gen(function* () {
     );
   });
 
-  // Fork: a forked conversation stays on the account that owns it; its thinking is bound there.
+  // Signed thinking fixes the account for a native history fork. Otherwise only a parent pin carries over.
   const forkAccountChoice = Effect.fn("OrchestratorMcpService.forkAccountChoice")(function* (
     thread: OrchestrationV2ThreadProjection["thread"],
+    source: { readonly modelSelection: ModelSelection; readonly nativeSession?: string },
+    requestedAccount: string | null | undefined,
   ) {
-    const instanceId = thread.modelSelection.instanceId;
+    const instanceId = source.modelSelection.instanceId;
     const unavailable = (error: { readonly detail: string }) =>
       failure("orchestration_error", `${error.detail} Nothing was created.`);
-    const state = yield* threadAccounts
-      .state({ threadId: thread.id, modelSelection: thread.modelSelection })
-      .pipe(Effect.mapError(unavailable));
-    // Only an account known to own the conversation: pinning a guess would make the router
-    // treat it as the owner. Without one the fork stays unpinned and the router refuses it.
-    const account =
-      state?.owner ?? threadAccountChoiceFor(thread.accountChoice, instanceId)?.account;
-    if (!account) return undefined;
-    // Only Claude turns can wait for their account; Codex has no thinking bound to one.
-    const adapter = yield* providerAdapters
-      .get(instanceId)
-      .pipe(
-        Effect.mapError(() => failure("provider_unavailable", `${instanceId} is not available.`)),
-      );
-    return yield* threadAccounts
-      .launchChoice({ instanceId, account, stall: adapter.driver === "claudeAgent" })
-      .pipe(Effect.mapError(unavailable));
+    const owner =
+      source.nativeSession === undefined
+        ? null
+        : yield* threadAccounts
+            .forkSourceOwner(source.modelSelection, source.nativeSession)
+            .pipe(Effect.mapError(unavailable));
+    const parentPin = threadAccountChoiceFor(thread.accountChoice, instanceId);
+    const account = owner ?? parentPin?.account;
+    const stall =
+      owner === null
+        ? parentPin?.stall === true
+        : (yield* providerAdapters
+            .get(instanceId)
+            .pipe(
+              Effect.mapError(() =>
+                failure("provider_unavailable", `${instanceId} is not available.`),
+              ),
+            )).driver === "claudeAgent";
+    const choice =
+      account === undefined
+        ? undefined
+        : yield* threadAccounts
+            .launchChoice({ instanceId, account, stall })
+            .pipe(Effect.mapError(unavailable));
+    if (requestedAccount != null) {
+      const mismatch = () =>
+        failure(
+          "invalid_request",
+          "Start the fork with a fresh request ID and omit target.account, then move it with t3_thread_configure account. That tool handles dropThinking.",
+        );
+      if (choice === undefined) return yield* mismatch();
+      const requested = yield* threadAccounts
+        .launchChoice({ instanceId, account: requestedAccount, stall: false })
+        .pipe(Effect.mapError(mismatch));
+      if (requested.account !== choice.account) return yield* mismatch();
+    }
+    return choice;
   });
 
   const service = OrchestratorMcpService.of({
@@ -4367,10 +4414,14 @@ const make = Effect.gen(function* () {
             "A fork continues in the parent's checkout. Omit isolation or use shared.",
           );
         }
-        if (context === "fork" && input.target !== undefined) {
+        if (
+          context === "fork" &&
+          input.target !== undefined &&
+          Object.keys(input.target).some((key) => key !== "account")
+        ) {
           return yield* failure(
             "invalid_request",
-            "A fork runs on the parent's model, account and project. Omit target.",
+            "A fork uses the source model and project. Omit target.",
           );
         }
         const shell = yield* threadManagement
@@ -4404,19 +4455,10 @@ const make = Effect.gen(function* () {
             scope: { ...scope, requestNamespace: `thread-delegate:${input.threadId}` },
             parent,
             parentRun,
-            input: fork
-              ? {
-                  ...input,
-                  target: {
-                    providerInstanceId: parent.thread.modelSelection.instanceId,
-                    model: parent.thread.modelSelection.model,
-                    options: parent.thread.modelSelection.options ?? [],
-                  },
-                }
-              : input,
+            input,
             operation: "thread-delegate",
             outsideParentTurn: true,
-            ...(fork ? { fork: { accountChoice: yield* forkAccountChoice(parent.thread) } } : {}),
+            fork,
           },
           (started, restore) =>
             restore(
@@ -4791,6 +4833,7 @@ const make = Effect.gen(function* () {
                       threadId,
                       threads: threadManagement,
                     });
+              const accountChoice = accountChoices[index];
               const created = yield* threadManagement
                 .dispatch({
                   type: "thread.create",
@@ -4802,6 +4845,7 @@ const make = Effect.gen(function* () {
                   title,
                   ...(request.title?.trim() ? { titleRenamed: true } : {}),
                   modelSelection: target.modelSelection,
+                  ...(accountChoice == null ? {} : { accountChoice }),
                   runtimeMode,
                   interactionMode,
                   ...(request.target?.compactAfterIdle === undefined
@@ -4836,20 +4880,28 @@ const make = Effect.gen(function* () {
                   ),
                 );
               const accountCommandId = commandIdAt("account-thread", index);
-              const accountChoice =
-                accountChoices[index] ??
-                (isRetryOfAcceptedCreation &&
+              // Older receipts saved the choice in a separate command after creation.
+              const creation = created.storedEvents.find(
+                ({ event }) => event.type === "thread.created",
+              )?.event;
+              const legacyChoice =
+                created.replayed === true &&
                 request.target?.account &&
+                creation?.type === "thread.created" &&
+                creation.payload.accountChoice == null &&
                 !(yield* threadManagement.hasReceipt(accountCommandId))
-                  ? yield* launchAccountChoice(target.modelSelection.instanceId, request.target)
-                  : undefined);
-              if (accountChoice != null) {
+                  ? yield* launchAccountChoice(
+                      creation.payload.modelSelection.instanceId,
+                      request.target,
+                    )
+                  : undefined;
+              if (legacyChoice != null) {
                 yield* threadManagement
                   .dispatch({
                     type: "thread.account-choice.set",
                     commandId: accountCommandId,
                     threadId,
-                    accountChoice,
+                    accountChoice: legacyChoice,
                   })
                   .pipe(
                     Effect.mapError((error) =>
