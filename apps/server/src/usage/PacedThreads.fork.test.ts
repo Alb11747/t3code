@@ -44,6 +44,8 @@ const harness = (driver: "codex" | "claudeAgent", options: { readonly booting?: 
     paced: [] as Array<ReadonlyArray<string>>,
     unpaced: [] as Array<ReadonlyArray<string>>,
     unreachableHub: undefined as string | undefined,
+    hubReads: [] as UsageLimitSourceId[],
+    otherInstanceSession: false,
   };
   const layer = Layer.mergeAll(
     Layer.mock(ProjectionStore.ProjectionStoreV2)({
@@ -54,8 +56,19 @@ const harness = (driver: "codex" | "claudeAgent", options: { readonly booting?: 
             {
               id: ProviderThreadId.make("provider-thread"),
               driver: ProviderDriverKind.make(driver),
+              providerInstanceId: instanceId,
               nativeThreadRef: { nativeId: "native-session" },
             },
+            ...(state.otherInstanceSession
+              ? [
+                  {
+                    id: ProviderThreadId.make("other-thread"),
+                    driver: ProviderDriverKind.make(driver),
+                    providerInstanceId: ProviderInstanceId.make("other"),
+                    nativeThreadRef: { nativeId: "other-session" },
+                  },
+                ]
+              : []),
           ],
         } as never),
     }),
@@ -82,7 +95,11 @@ const harness = (driver: "codex" | "claudeAgent", options: { readonly booting?: 
         Effect.succeed(
           state.pickFails ? null : ({ account: "account-a", current: null, owner: null } as never),
         ),
-      hub: () => Effect.succeed(hub),
+      hub: (id) =>
+        Effect.sync(() => {
+          state.hubReads.push(id);
+          return id === sourceId ? hub : { ...hub, url: "http://old-hub.test" };
+        }),
       routerAlias: () => Effect.succeed((alias: string) => alias),
       control: () =>
         Effect.succeed({
@@ -165,6 +182,30 @@ it.effect("registers a paced Claude thread's sessions and removes them when paci
     expect(state.dispatched).toEqual([]);
   }).pipe(Effect.scoped, Effect.provide(layer));
 });
+
+it.effect.each(["claudeAgent", "codex"] as const)(
+  "uses the matched %s hub when a stored choice points elsewhere",
+  (driver) => {
+    const { state, layer } = harness(driver);
+    state.otherInstanceSession = true;
+    state.thread = {
+      ...state.thread,
+      accountChoice: {
+        sourceId: UsageLimitSourceId.make("old-hub"),
+        account: "account-1111111111111111" as never,
+        stall: false,
+        instanceId: state.thread.modelSelection.instanceId,
+      },
+    };
+    return Effect.gen(function* () {
+      yield* PacedThreads.make;
+      yield* TestClock.adjust("5 seconds");
+      expect(state.hubReads).toEqual([sourceId]);
+      if (driver === "claudeAgent") expect(state.paced).toEqual([["native-session"]]);
+      else expect(state.dispatched).toEqual(["1970-01-01T02:00:00.000Z"]);
+    }).pipe(Effect.scoped, Effect.provide(layer));
+  },
+);
 
 it.effect("keeps a Codex hold it cannot check yet, as at startup", () => {
   const { state, layer } = harness("codex", { booting: true });

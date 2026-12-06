@@ -4,6 +4,7 @@ import {
   type OrchestrationV2TurnItem,
   ProviderInstanceId,
   ProviderThreadId,
+  type ServerProvider,
   ThreadId,
   UsageLimitSourceError,
   UsageLimitSourceId,
@@ -22,6 +23,7 @@ import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import type { RouterListing } from "../usage/cliproxyApi.ts";
 import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
+import * as ProviderRegistry from "./ProviderRegistry.ts";
 import * as ThreadAccountRouting from "./ThreadAccountRouting.fork.ts";
 
 const PROVIDER_THREAD = ProviderThreadId.make("provider-thread-claude");
@@ -71,6 +73,7 @@ describe("accountMoveDropsThinking", () => {
 });
 
 type Pin = Parameters<UsageLimitSources.UsageLimitSources["Service"]["pin"]>[1];
+const HUB_ORIGIN = "http://hub.test";
 const CHOICE = { sourceId: "hub", account: "account-0123456789abcdef", stall: true };
 
 function prepareTurn(input: {
@@ -81,9 +84,12 @@ function prepareTurn(input: {
   readonly nativeThreadId?: string;
   readonly instanceId?: string;
   readonly driver?: "claudeAgent" | "codex";
+  readonly endpoint?: string;
   readonly pin?: Effect.Effect<undefined, UsageLimitSourceError>;
 }) {
   const pins: Pin[] = [];
+  const driver = input.driver ?? "claudeAgent";
+  const instanceId = input.instanceId ?? "claude";
   return Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse("2026-11-14T12:00:00.000Z"));
     const routing = yield* ThreadAccountRouting.make;
@@ -96,8 +102,8 @@ function prepareTurn(input: {
         } as never,
         providerThread: {
           id: PROVIDER_THREAD,
-          driver: input.driver ?? "claudeAgent",
-          providerInstanceId: input.instanceId ?? "claude",
+          driver,
+          providerInstanceId: instanceId,
           nativeThreadRef: { nativeId: input.nativeThreadId ?? "native" },
         } as never,
         loadCompactions: Effect.succeed([]),
@@ -115,8 +121,25 @@ function prepareTurn(input: {
     Effect.provide(
       Layer.mergeAll(
         ServerSettings.ServerSettingsService.layerTest({}),
+        Layer.mock(ProviderRegistry.ProviderRegistry)({
+          getProviders: Effect.succeed([
+            {
+              instanceId,
+              driver,
+              auth: { type: "customEndpoint", endpoint: input.endpoint ?? HUB_ORIGIN },
+            } as ServerProvider,
+          ]),
+        }),
         Layer.mock(UsageLimitSources.UsageLimitSources)({
-          hub: () => Effect.succeed({ url: "http://hub.test", managementKey: "key" }),
+          current: Effect.succeed([
+            {
+              id: UsageLimitSourceId.make(CHOICE.sourceId),
+              kind: "cliproxy",
+              origin: HUB_ORIGIN,
+              accounts: [{ driver }],
+            } as never,
+          ]),
+          hub: () => Effect.succeed({ url: HUB_ORIGIN, managementKey: "key" }),
           routerAlias: () => Effect.succeed((alias) => alias),
           pin: (_hub, pin) =>
             Effect.sync(() => void pins.push(pin)).pipe(
@@ -201,6 +224,12 @@ describe("ThreadAccountRouting.prepareTurn", () => {
         driver: "codex" as const,
       },
       pins: [expect.objectContaining({ account: CHOICE.account, stall: false })],
+      drops: false,
+    },
+    {
+      name: "does not renew a saved pin after the provider endpoint changes",
+      input: { accountChoice: CHOICE, endpoint: "http://other.test" },
+      pins: [],
       drops: false,
     },
     {
@@ -413,6 +442,15 @@ function aliasHub(router: {
       shouldRunScopeWork: () => Effect.succeed(false),
     }),
     Layer.succeed(HttpClient.HttpClient, http),
+    Layer.mock(ProviderRegistry.ProviderRegistry)({
+      getProviders: Effect.succeed([
+        {
+          instanceId: ProviderInstanceId.make("claude"),
+          driver: "claudeAgent",
+          auth: { type: "customEndpoint", endpoint: HUB_ORIGIN },
+        } as ServerProvider,
+      ]),
+    }),
     NodeCrypto.layer,
   );
   return { pins, layer };

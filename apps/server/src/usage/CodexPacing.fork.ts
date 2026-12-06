@@ -55,10 +55,12 @@ export const layer = Layer.effect(
           (yield* providers.getProviders).find((item) => item.instanceId === instanceId);
         if (provider === undefined) return kept;
         if (provider.driver !== "codex") return null;
-        const choice = threadAccountChoiceFor(thread.accountChoice, instanceId);
-        const sourceId = choice?.sourceId ?? hubSourceOf(provider, yield* sources.current)?.id;
-        const hub = sourceId === undefined ? null : yield* sources.hub(sourceId);
-        if (sourceId === undefined || hub === null) return kept;
+        const sourceId = hubSourceOf(provider, yield* sources.current)?.id;
+        if (sourceId === undefined) return kept;
+        const hub = yield* sources.hub(sourceId);
+        if (hub === null) return kept;
+        const saved = threadAccountChoiceFor(thread.accountChoice, instanceId);
+        const choice = saved?.sourceId === sourceId ? saved : null;
         const control = yield* options?.control?.(sourceId, hub) ?? sources.control(sourceId, hub);
         if (control === null) return kept;
         const session = options?.session;
@@ -71,7 +73,7 @@ export const layer = Layer.effect(
               })
             : null;
         const account = choice
-          ? (yield* sources.routerAlias(choice.sourceId))(choice.account)
+          ? (yield* sources.routerAlias(sourceId))(choice.account)
           : (pick?.current ?? pick?.owner ?? pick?.account ?? null);
         return account === null
           ? kept

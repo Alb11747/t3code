@@ -91,13 +91,17 @@ const make = Effect.gen(function* () {
       const session = providerThread?.nativeThreadRef?.nativeId;
       const routerProvider = providerThread && routerProviderOf(providerThread.driver);
       if (!session || !routerProvider) return 0;
-      // A chosen account is pinned, and the router never fails a pinned session over.
-      if (threadAccountChoiceFor(thread.accountChoice, providerThread.providerInstanceId)) return 0;
       const provider = (yield* providers.getProviders).find(
         (candidate) => candidate.instanceId === providerThread.providerInstanceId,
       );
       const source = provider ? hubSourceOf(provider, yield* sources.current) : null;
       if (!source) return 0;
+      // A chosen account is pinned only on the hub that its provider currently uses.
+      const choice = threadAccountChoiceFor(
+        thread.accountChoice,
+        providerThread.providerInstanceId,
+      );
+      if (choice?.sourceId === source.id) return 0;
       const hub = yield* sources.hub(source.id);
       if (hub === null) return 0;
       const switches = yield* sources.accountSwitches(hub, { provider: routerProvider, session });

@@ -3472,12 +3472,14 @@ effectIt.effect("registers a new Claude session's pacing before its first provid
                   {
                     instanceId: harness.newInstanceId,
                     driver,
-                    auth: { type: "customEndpoint" },
+                    auth: { type: "customEndpoint", endpoint: hub.url },
                   } as never,
                 ]),
               }),
               Layer.mock(UsageLimitSources.UsageLimitSources)({
-                current: Effect.succeed([{ id: hubId, accounts: [{ driver }] } as never]),
+                current: Effect.succeed([
+                  { id: hubId, kind: "cliproxy", origin: hub.url, accounts: [{ driver }] } as never,
+                ]),
                 hub: () => Effect.succeed(hub),
                 pace,
               }),

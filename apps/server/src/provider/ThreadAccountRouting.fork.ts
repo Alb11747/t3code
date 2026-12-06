@@ -12,6 +12,7 @@ import {
   type UsageLimitSourceId,
   threadAccountChoiceStalls,
 } from "@t3tools/contracts";
+import { instanceAccountHub } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -24,6 +25,7 @@ import type { EventSinkV2Shape } from "../orchestration-v2/EventSink.ts";
 import * as Settings from "../serverSettings.ts";
 import { routerProviderOf } from "../usage/cliproxyApi.ts";
 import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
+import * as ProviderRegistry from "./ProviderRegistry.ts";
 
 // The router rejects pins and steers that expire more than seven days ahead.
 const CONTROL_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000 - 60 * 60 * 1000;
@@ -221,6 +223,7 @@ export class ThreadAccountRouting extends Context.Reference<{
 /** @public */
 export const make = Effect.gen(function* () {
   const sources = yield* UsageLimitSources.UsageLimitSources;
+  const providers = yield* ProviderRegistry.ProviderRegistry;
   const settingsService = yield* Settings.ServerSettingsService;
   // In memory: a failed pin only matters until the next turn start pins again.
   const failedWaitingPins = new Set<ThreadId>();
@@ -297,6 +300,14 @@ export const make = Effect.gen(function* () {
       );
     const routerProvider = routerProviderOf(input.providerThread.driver);
     if (!choice || !session || !routerProvider) {
+      failedWaitingPins.delete(input.appThread.id);
+      return drops;
+    }
+    const provider = (yield* providers.getProviders).find(
+      (candidate) => candidate.instanceId === input.providerThread.providerInstanceId,
+    );
+    const hubSource = provider ? instanceAccountHub(provider, yield* sources.current) : null;
+    if (hubSource?.id !== choice.sourceId) {
       failedWaitingPins.delete(input.appThread.id);
       return drops;
     }

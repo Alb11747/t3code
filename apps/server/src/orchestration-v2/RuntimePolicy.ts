@@ -10,6 +10,7 @@ import {
   threadAccountChoiceFor,
   threadAccountChoiceStalls,
 } from "@t3tools/contracts";
+import { instanceAccountHub } from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -20,6 +21,7 @@ import * as Schema from "effect/Schema";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
+import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 
@@ -86,16 +88,6 @@ export class RuntimePolicyV2 extends Context.Service<RuntimePolicyV2, RuntimePol
 const threadAutoCompactLimit = (thread: OrchestrationV2AppThread) =>
   thread.autoCompactLimit == null ? {} : { autoCompactLimit: thread.autoCompactLimit };
 
-// Fork: resolved per turn start, so a stopped wait that resumes at a reset waits again then.
-const threadWaitsWhenOut = (
-  thread: OrchestrationV2AppThread,
-  modelSelection: ModelSelection,
-  now: number,
-) => {
-  const choice = threadAccountChoiceFor(thread.accountChoice, modelSelection.instanceId);
-  return choice !== null && threadAccountChoiceStalls(choice, now);
-};
-
 export function providerRuntimeMode(
   runtimeMode: RuntimeMode,
   supportedRuntimeModes: ReadonlyArray<RuntimeMode> | undefined,
@@ -158,6 +150,7 @@ export const layerFromProjectStore: Layer.Layer<
     const projects = yield* ProjectStore.ProjectStoreV2;
     const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+    const usageSources = yield* Effect.serviceOption(UsageLimitSources.UsageLimitSources);
     // The same ceiling the orchestrator enforces, fixed for the server's life.
     const { managedPolicy } = yield* ServerSettings.ServerSettingsService;
     const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
@@ -165,10 +158,17 @@ export const layerFromProjectStore: Layer.Layer<
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
         yield* refuseAboveCeiling(managedPolicy, input.thread);
         const instance = yield* providerInstances.getInstance(input.modelSelection.instanceId);
-        const supportedRuntimeModes =
-          instance === undefined
-            ? undefined
-            : (yield* instance.snapshot.getSnapshot).supportedRuntimeModes;
+        const provider = instance === undefined ? undefined : yield* instance.snapshot.getSnapshot;
+        const choice = threadAccountChoiceFor(
+          input.thread.accountChoice,
+          input.modelSelection.instanceId,
+        );
+        const waitsWhenOut =
+          choice !== null &&
+          provider !== undefined &&
+          Option.isSome(usageSources) &&
+          instanceAccountHub(provider, yield* usageSources.value.current)?.id === choice.sourceId &&
+          threadAccountChoiceStalls(choice, yield* Clock.currentTimeMillis);
         const cwd =
           input.thread.worktreePath ??
           (yield* projects.get(input.thread.projectId).pipe(
@@ -208,16 +208,17 @@ export const layerFromProjectStore: Layer.Layer<
             ),
           );
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-          runtimeMode: providerRuntimeMode(input.thread.runtimeMode, supportedRuntimeModes),
+          runtimeMode: providerRuntimeMode(
+            input.thread.runtimeMode,
+            provider?.supportedRuntimeModes,
+          ),
           interactionMode: input.thread.interactionMode,
           cwd,
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
           ...threadAutoCompactLimit(input.thread),
           ...(input.thread.planUsageOnly ? { planUsageOnly: true } : {}),
-          ...(threadWaitsWhenOut(input.thread, input.modelSelection, yield* Clock.currentTimeMillis)
-            ? { waitWhenOut: true }
-            : {}),
+          ...(waitsWhenOut ? { waitWhenOut: true } : {}),
         });
       }),
     });

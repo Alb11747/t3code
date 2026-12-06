@@ -5,6 +5,7 @@ import {
   type ModelSelection,
   type OrchestrationV2AppThread,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   type RuntimeMode,
   type ServerProvider,
@@ -22,6 +23,7 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import * as ProjectStore from "./ProjectStore.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -70,6 +72,7 @@ function makeThread(input: {
   };
 }
 
+const HUB_ORIGIN = "http://hub.test";
 const grokInstanceId = ProviderInstanceId.make("grok");
 const antigravityInstanceId = ProviderInstanceId.make("antigravity");
 const supportedRuntimeModesByInstance = new Map<ProviderInstanceId, ReadonlyArray<RuntimeMode>>([
@@ -81,6 +84,9 @@ const providerInstanceFor = (instanceId: ProviderInstanceId) =>
     snapshot: {
       getSnapshot: Effect.succeed({
         supportedRuntimeModes: supportedRuntimeModesByInstance.get(instanceId),
+        instanceId,
+        driver: ProviderDriverKind.make(instanceId),
+        auth: { type: "customEndpoint", endpoint: HUB_ORIGIN },
       } as ServerProvider),
     },
   }) as ProviderInstance;
@@ -106,6 +112,18 @@ const layerWithPolicy = (
   RuntimePolicy.layerFromProjectStore.pipe(
     Layer.provide(ServerSettings.layerTest({}, policy)),
     Layer.provide(layerWorkspaceFolders),
+    Layer.provide(
+      Layer.mock(UsageLimitSources.UsageLimitSources)({
+        current: Effect.succeed([
+          {
+            id: UsageLimitSourceId.make("hub"),
+            kind: "cliproxy",
+            origin: HUB_ORIGIN,
+            accounts: [{ driver: "codex" }],
+          } as never,
+        ]),
+      }),
+    ),
     Layer.provide(
       Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
         getInstance: (instanceId) => Effect.succeed(providerInstanceFor(instanceId)),
@@ -226,6 +244,9 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
       assert.isTrue(yield* waitsWith(choice));
       assert.isUndefined(yield* waitsWith({ ...choice, stall: false }));
       assert.isUndefined(yield* waitsWith(null));
+      assert.isUndefined(
+        yield* waitsWith({ ...choice, sourceId: UsageLimitSourceId.make("former-hub") }),
+      );
       // A choice made for another provider no longer applies.
       assert.isUndefined(
         yield* waitsWith({ ...choice, instanceId: ProviderInstanceId.make("claude") }),

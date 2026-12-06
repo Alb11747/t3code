@@ -938,7 +938,10 @@ export const make = Effect.gen(function* () {
       "on this thread's CLI Proxy hub",
     )).routerAlias as RouterAccountAlias;
     // Changing only the account keeps the stored wait-when-out setting.
-    const current = threadAccountChoiceFor(storedChoice, target.instanceId);
+    const current =
+      storedChoice?.sourceId === target.source.id
+        ? threadAccountChoiceFor(storedChoice, target.instanceId)
+        : null;
     const sameAccount = current !== null && rename(current.account) === account;
     if (input.requireCompaction === true && sameAccount) {
       return yield* fail("The thread already uses that account.");
@@ -1548,7 +1551,10 @@ export const make = Effect.gen(function* () {
     // Reuses the state's router read; adds the warm account and the pick's basis.
     const next = picked ? yield* preview({ ...ask, kind: "next" }) : null;
     const afterCompaction = picked ? yield* preview({ ...ask, kind: "compaction" }) : null;
-    const chosen = threadAccountChoiceFor(thread.accountChoice, thread.modelSelection.instanceId);
+    const chosen =
+      picked !== null && thread.accountChoice?.sourceId === picked.sourceId
+        ? threadAccountChoiceFor(thread.accountChoice, thread.modelSelection.instanceId)
+        : null;
     const name = namer(picked?.accounts ?? []);
     const afterCompactionName =
       afterCompaction?.account && !afterCompaction.approximate

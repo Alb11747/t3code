@@ -329,7 +329,8 @@ export const layer = Layer.effect(
           if (refreshed._tag === "None") return { status: "unknown" } as const;
         }
         const hubs = hubBacked ? yield* getHubs : [];
-        const choice = threadAccountChoiceFor(input.accountChoice, instanceId);
+        const savedChoice = threadAccountChoiceFor(input.accountChoice, instanceId);
+        const choice = hubs.some((hub) => hub.id === savedChoice?.sourceId) ? savedChoice : null;
         const routerProtected =
           provider.driver === "codex" &&
           !input.allowCodexCredits &&

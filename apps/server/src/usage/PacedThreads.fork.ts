@@ -1,6 +1,5 @@
 import {
   CommandId,
-  threadAccountChoiceFor,
   type OrchestrationV2AppThread,
   type UsageLimitSourceId,
 } from "@t3tools/contracts";
@@ -64,10 +63,10 @@ export const make = Effect.gen(function* () {
       .providerThreads;
 
     if (provider !== undefined && routerProvider === "claude" && paced !== null) {
-      const choice = threadAccountChoiceFor(thread.accountChoice, instanceId);
-      const sourceId = choice?.sourceId ?? hubSourceOf(provider, yield* sources.current)?.id;
+      const sourceId = hubSourceOf(provider, yield* sources.current)?.id;
       const hub = sourceId === undefined ? null : yield* sources.hub(sourceId);
       const sessions = providerThreads.flatMap((providerThread) =>
+        providerThread.providerInstanceId === instanceId &&
         routerProviderOf(providerThread.driver) === "claude" &&
         providerThread.nativeThreadRef?.nativeId != null
           ? [providerThread.nativeThreadRef.nativeId]
@@ -87,7 +86,9 @@ export const make = Effect.gen(function* () {
       until = kept;
     } else if (provider !== undefined && routerProvider === "codex" && paced !== null) {
       const session = providerThreads.find(
-        (providerThread) => providerThread.id === thread.activeProviderThreadId,
+        (providerThread) =>
+          providerThread.id === thread.activeProviderThreadId &&
+          providerThread.providerInstanceId === instanceId,
       )?.nativeThreadRef?.nativeId;
       until = yield* codexPacing.resolve(thread, {
         provider,

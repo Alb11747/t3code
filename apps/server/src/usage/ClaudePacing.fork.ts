@@ -1,5 +1,4 @@
 import {
-  threadAccountChoiceFor,
   type OrchestrationV2AppThread,
   type OrchestrationV2ProviderThread,
   type PacedWindow,
@@ -118,13 +117,10 @@ export const layer = Layer.effect(
         )
           return;
         const instanceId = providerThread.providerInstanceId;
-        const choice = threadAccountChoiceFor(thread.accountChoice, instanceId);
         const provider = (yield* providers.getProviders).find(
           (entry) => entry.instanceId === instanceId,
         );
-        const sourceId =
-          choice?.sourceId ??
-          (provider ? hubSourceOf(provider, yield* sources.current)?.id : undefined);
+        const sourceId = provider ? hubSourceOf(provider, yield* sources.current)?.id : undefined;
         const hub = sourceId === undefined ? null : yield* sources.hub(sourceId);
         if (hub !== null) yield* register(thread.id, hub, [nativeId], thread.paced.windows);
       },
