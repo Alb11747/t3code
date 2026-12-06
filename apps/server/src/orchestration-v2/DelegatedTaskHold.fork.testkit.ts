@@ -1,5 +1,6 @@
 import { assert } from "@effect/vitest";
 import {
+  type ClaudeKeepWarmHold,
   CommandId,
   EventId,
   MessageId,
@@ -15,6 +16,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Context from "effect/Context";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
@@ -24,6 +26,9 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as RemoteReport from "../peer/RemoteReportToDelivery.fork.ts";
+import * as ReportToNotices from "./ReportToNotices.fork.ts";
+import * as RuntimeLayer from "./runtimeLayer.ts";
 
 /** Seeds a parent whose delegated child has finished its original task. */
 export type SeedFinishedChild<E, R> = (
@@ -94,6 +99,20 @@ const heldWakes = (projection: Pick<OrchestrationV2ThreadProjection, "messages">
     (message) =>
       message.notification?.source.kind === "delegated_task" &&
       message.notification.source.taskIds.includes(taskId),
+  );
+
+/** Hold notices the owner received from either the delegated task or its reporting relationship. */
+const holdNotices = (
+  childThreadId: ThreadId,
+  projection: Pick<OrchestrationV2ThreadProjection, "messages">,
+  taskId: NodeId,
+) =>
+  projection.messages.filter(
+    (message) =>
+      (message.notification?.source.kind === "delegated_task" &&
+        message.notification.source.taskIds.includes(taskId)) ||
+      (message.notification?.source.kind === "reporting_thread" &&
+        message.notification.source.childThreadId === childThreadId),
   );
 
 export const verifyHeldFollowUpWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =>
@@ -218,6 +237,31 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
       parentBusy: true,
     });
     yield* orchestrator.recoverDelegatedTasks;
+    // The delegated parent is also the child's local reporting owner, with reporting off.
+    yield* orchestrator.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("command:delegated-usage-hold:report-to"),
+      threadId: childThreadId,
+      reportTo: { threadId: parentThreadId, on: "never" },
+    });
+    const notices = Context.get(
+      yield* Layer.build(
+        ReportToNotices.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              RuntimeLayer.layerEventStoreProvided,
+              ProjectionStore.layer,
+              Layer.mock(RemoteReport.RemoteReportToDelivery)({}),
+              Layer.succeed(Orchestrator.OrchestratorV2, orchestrator),
+              Layer.succeed(EventSink.EventSinkV2, eventSink),
+            ),
+          ),
+        ),
+      ),
+      ReportToNotices.ReportToNotices,
+    );
+    const observe = (event: Parameters<typeof reactor.handle>[0]) =>
+      Effect.andThen(reactor.handle(event), notices.handle(event));
     const messageId = MessageId.make("message:delegated-usage-hold:child");
     yield* orchestrator.dispatch({
       type: "message.dispatch",
@@ -314,6 +358,7 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
       },
     };
     yield* eventSink.write({ events: [stale] });
+    // Evidence from an earlier request is not this task's hold.
     yield* reactor.handle(stale);
     assert.lengthOf(
       heldWakes(yield* orchestrator.getThreadProjection(parentThreadId), run.delegatedTaskId!),
@@ -329,19 +374,72 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
         hold,
       ],
     });
-    yield* reactor.handle(hold);
-    yield* reactor.handle({
+    yield* observe(hold);
+    yield* observe({
       ...hold,
       payload: { ...hold.payload, keepWarm: { ...hold.payload.keepWarm, releaseAt: resetAt } },
     });
     const parent = yield* orchestrator.getThreadProjection(parentThreadId);
-    const wakes = heldWakes(parent, run.delegatedTaskId!);
+    const wakes = holdNotices(childThreadId, parent, run.delegatedTaskId!);
     assert.lengthOf(wakes, 1);
     const [wake] = wakes;
     assert.include(wake!.text, "protect its usage reserve");
     assert.include(wake!.text, resetAt);
     const firstWakeRun = parent.runs.find((row) => row.userMessageId === wake!.id)!;
     assert.equal(firstWakeRun.status, "queued");
+
+    // A router check ends the notice and reopens the same hold under a new item id.
+    const recycled = {
+      ...hold,
+      id: EventId.make("event:delegated-usage-hold:recycled"),
+      payload: {
+        ...hold.payload,
+        id: TurnItemId.make("item:delegated-usage-hold:recycled"),
+        keepWarm: { ...hold.payload.keepWarm, releaseAt: resetAt },
+      },
+    };
+    yield* eventSink.write({
+      events: [
+        {
+          ...hold,
+          id: EventId.make("event:delegated-usage-hold:checked"),
+          payload: { ...hold.payload, status: "completed", completedAt: now },
+        },
+        recycled,
+      ],
+    });
+    yield* observe(recycled);
+    assert.lengthOf(
+      holdNotices(
+        childThreadId,
+        yield* orchestrator.getThreadProjection(parentThreadId),
+        run.delegatedTaskId!,
+      ),
+      1,
+    );
+
+    // A cold admission recheck restarts the wait's start time; the hold is unchanged.
+    const coldRecheck = {
+      ...recycled,
+      id: EventId.make("event:delegated-usage-hold:cold-recheck"),
+      payload: {
+        ...recycled.payload,
+        keepWarm: {
+          ...recycled.payload.keepWarm,
+          quotaWaitSince: DateTime.formatIso(DateTime.add(now, { seconds: 1 })),
+        },
+      },
+    };
+    yield* eventSink.write({ events: [coldRecheck] });
+    yield* observe(coldRecheck);
+    assert.lengthOf(
+      holdNotices(
+        childThreadId,
+        yield* orchestrator.getThreadProjection(parentThreadId),
+        run.delegatedTaskId!,
+      ),
+      1,
+    );
 
     const reopened = {
       ...hold,
@@ -361,15 +459,15 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
     yield* eventSink.write({
       events: [
         {
-          ...hold,
+          ...recycled,
           id: EventId.make("event:delegated-usage-hold:cleared"),
-          payload: { ...hold.payload, status: "completed", completedAt: now },
+          payload: { ...recycled.payload, status: "completed", completedAt: now },
         },
         reopened,
       ],
     });
-    yield* reactor.handle(reopened);
-    yield* reactor.handle({
+    yield* observe(reopened);
+    yield* observe({
       ...reopened,
       payload: {
         ...reopened.payload,
@@ -377,7 +475,7 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
       },
     });
     const parentAfterReopen = yield* orchestrator.getThreadProjection(parentThreadId);
-    const wakesAfterReopen = heldWakes(parentAfterReopen, run.delegatedTaskId!);
+    const wakesAfterReopen = holdNotices(childThreadId, parentAfterReopen, run.delegatedTaskId!);
     assert.lengthOf(wakesAfterReopen, 2);
     const reopenedWake = wakesAfterReopen.find((row) => row.id !== wake!.id)!;
     assert.include(reopenedWake.text, "short-session cap");
@@ -385,6 +483,91 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
       (row) => row.userMessageId === reopenedWake.id,
     )!;
     assert.equal(reopenedWakeRun.status, "queued");
+
+    // Back to the first hold's details: the owner last heard of the second, so it hears again.
+    type HoldPayload = Omit<typeof reopened.payload, "keepWarm"> & {
+      readonly keepWarm: ClaudeKeepWarmHold;
+    };
+    let previous: { readonly id: EventId; readonly payload: HoldPayload } = reopened;
+    const observeHold = (name: string, keepWarm: ClaudeKeepWarmHold) =>
+      Effect.gen(function* () {
+        const next = {
+          ...reopened,
+          id: EventId.make(`event:delegated-usage-hold:${name}`),
+          payload: {
+            ...reopened.payload,
+            id: TurnItemId.make(`item:delegated-usage-hold:${name}`),
+            keepWarm,
+          },
+        };
+        yield* eventSink.write({
+          events: [
+            {
+              ...previous,
+              type: "turn-item.updated" as const,
+              threadId: childThreadId,
+              runId: run.id,
+              occurredAt: now,
+              id: EventId.make(`event:delegated-usage-hold:${name}-closes-previous`),
+              payload: { ...previous.payload, status: "completed", completedAt: now },
+            },
+            next,
+          ],
+        });
+        yield* observe(next);
+        previous = next;
+        return holdNotices(
+          childThreadId,
+          yield* orchestrator.getThreadProjection(parentThreadId),
+          run.delegatedTaskId!,
+        );
+      });
+    assert.lengthOf(yield* observeHold("first-again", hold.payload.keepWarm), 3);
+
+    // An unknown reset repeats each check time; only a known reset is new.
+    const unknown = { ...hold.payload.keepWarm, resetUnknown: true, resetAt: releaseAt };
+    assert.lengthOf(yield* observeHold("unknown-reset", unknown), 4);
+    const laterCheck = DateTime.formatIso(DateTime.add(now, { minutes: 10 }));
+    assert.lengthOf(
+      yield* observeHold("unknown-reset-checked", {
+        ...unknown,
+        releaseAt: laterCheck,
+        resetAt: laterCheck,
+      }),
+      4,
+    );
+    const laterResetAt = DateTime.formatIso(DateTime.add(now, { hours: 5 }));
+    const afterKnown = yield* observeHold("known-reset", {
+      ...hold.payload.keepWarm,
+      resetAt: laterResetAt,
+    });
+    assert.lengthOf(afterKnown, 5);
+    assert.isTrue(afterKnown.some((row) => row.text.includes(laterResetAt)));
+
+    // A notice discarded unread in a recheck gap is sent again on the next observation.
+    const pendingKnown = Effect.gen(function* () {
+      const owner = yield* orchestrator.getThreadProjection(parentThreadId);
+      return holdNotices(childThreadId, owner, run.delegatedTaskId!).flatMap((message) => {
+        const queued = owner.runs.find(
+          (row) => row.userMessageId === message.id && row.status === "queued",
+        );
+        return queued !== undefined && message.text.includes(laterResetAt) ? [queued] : [];
+      });
+    });
+    const known = previous.payload.keepWarm;
+    for (let round = 1; round <= 4; round++) {
+      const [pending, ...extra] = yield* pendingKnown;
+      assert.isDefined(pending);
+      assert.isEmpty(extra);
+      yield* orchestrator.dispatch({
+        type: "queued-run.cancel",
+        commandId: CommandId.make(`command:delegated-usage-hold:discard-${round}`),
+        threadId: parentThreadId,
+        runId: pending!.id,
+      });
+      assert.lengthOf(yield* observeHold(`rechecked-${round}`, known), 5 + round);
+    }
+    assert.lengthOf(yield* pendingKnown, 1);
 
     const endedSequence = yield* eventSink.latestSequence();
     const ownerRun = parent.runs.find((row) => row.status === "running")!;

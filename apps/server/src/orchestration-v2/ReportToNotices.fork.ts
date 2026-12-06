@@ -53,6 +53,7 @@ import { peerReportEffectPrefix } from "./EffectOutbox.ts";
 import { EventStoreV2 } from "./EventStore.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import { usageHoldDestination } from "./DelegatedTaskHoldReactor.fork.ts";
 import {
   isReportToHoldNotice,
   REPORT_TO_DELIVERY_FAILURE_ITEM_PREFIX,
@@ -441,13 +442,19 @@ const make = Effect.gen(function* () {
 
   const onHold = Effect.fnUntraced(function* (
     threadId: ThreadId,
-    itemId: string,
+    item: Extract<OrchestrationV2DomainEvent, { type: "turn-item.updated" }>["payload"],
     hold: ClaudeKeepWarmHold,
   ) {
     if (hold.released === true) return;
     const context = yield* reportingThread(threadId, true);
     if (context === undefined) return;
     const { thread, reportTo } = context;
+    const itemId = item.id;
+    if (
+      reportTo.environmentId === undefined &&
+      (yield* usageHoldDestination(projections, threadId, item))?.ownerId === reportTo.threadId
+    )
+      return;
     yield* send({
       thread,
       owner: reportTo,
@@ -580,7 +587,7 @@ const make = Effect.gen(function* () {
           const item = event.payload;
           if (item.type !== "system_notice" || item.keepWarm === undefined) return;
           if (item.status === "running" && !item.keepWarm.released)
-            return yield* onHold(event.threadId, item.id, item.keepWarm);
+            return yield* onHold(event.threadId, item, item.keepWarm);
           // A hold that ended before the owner read its notice no longer needs it.
           const context = yield* reportingThread(event.threadId, true);
           if (context !== undefined)
