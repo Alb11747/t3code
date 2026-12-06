@@ -16,6 +16,7 @@ import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2ExecutionNode,
+  OrchestrationV2ProviderRef,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   type OrchestrationV2RunAttempt,
@@ -108,6 +109,8 @@ import {
   restartCancelledBackgroundWorkNote,
   stoppedDelegatedTasksNote,
 } from "./RestartBackgroundNote.ts";
+
+const nativeThreadRefsEqual = Schema.toEquivalence(Schema.NullOr(OrchestrationV2ProviderRef));
 
 export class ProviderTurnStartError extends Schema.TaggedError<ProviderTurnStartError>()(
   "ProviderTurnStartError",
@@ -2214,6 +2217,34 @@ export const layer: Layer.Layer<
           // A subagent started as a fork asked for the parent's real conversation; a portable
           // summary in its place would be silent, so its start fails instead.
           const nativeOnly = projection.thread.lineage.relationshipToParent === "subagent";
+          if (
+            nativeOnly &&
+            !nativeThreadRefsEqual(
+              nativeForkTransfer.sourcePoint.providerThreadRef ?? null,
+              sourceProviderThread.nativeThreadRef,
+            )
+          ) {
+            yield* settleRunBeforeStart({
+              run,
+              rootNode,
+              attempt,
+              turnItems: projection.turnItems,
+              signal: "native-fork-source-changed",
+              status: "failed",
+              now: yield* DateTime.now,
+              providerInstanceId: run.providerInstanceId,
+              itemProviderThreadId: providerThread.id,
+              item: {
+                type: "error",
+                title: "Fork source changed",
+                failure: makeProviderFailure({
+                  message:
+                    "The parent's native session changed after the fork was created. Start a new fork with a fresh request ID.",
+                }),
+              },
+            });
+            return undefined;
+          }
           const canForkNatively =
             (sourceRun.status === "completed" || sourceRun.status === "waiting") &&
             (!sourceBusy ||

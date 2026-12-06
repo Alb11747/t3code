@@ -1577,7 +1577,10 @@ describe("OrchestratorMcpService provider resolution", () => {
       refreshInstance: () => Effect.succeed(providers),
     });
 
-  const adapterRegistryLayer = (instanceIds: ReadonlyArray<ProviderInstanceId>) =>
+  const adapterRegistryLayer = (
+    instanceIds: ReadonlyArray<ProviderInstanceId>,
+    driver?: ProviderDriverKind,
+  ) =>
     Layer.succeed(
       ProviderAdapterRegistry.ProviderAdapterRegistryV2,
       ProviderAdapterRegistry.ProviderAdapterRegistryV2.of({
@@ -1586,6 +1589,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           instanceIds.includes(instanceId)
             ? Effect.succeed({
                 instanceId,
+                ...(driver === undefined ? {} : { driver }),
               } as unknown as ProviderAdapter.ProviderAdapterV2["Service"])
             : Effect.fail(
                 new ProviderAdapterRegistry.ProviderAdapterRegistryLookupError({ instanceId }),
@@ -3660,13 +3664,41 @@ describe("OrchestratorMcpService provider resolution", () => {
       }),
   );
 
-  it.effect("starts a task under a named parent for outside callers within its modes", () =>
+  it.effect.each([
+    { name: "the thinking owner", stored: true, owned: true },
+    { name: "the parent pin", stored: true, owned: false },
+    { name: "automatic routing", stored: false, owned: false },
+  ])("starts a history fork on $name for authorized outside callers", (entry) =>
     Effect.gen(function* () {
       const dispatched = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
+      const owner = RouterAccountAlias.make("account-1111111111111111");
+      const stored = RouterAccountAlias.make("account-3333333333333333");
+      const forkSource = {
+        runId: parentRunId,
+        modelSelection: { instanceId: codexInstanceId, model: "claude-opus-4-6" },
+        nativeSession: "completed-source-session",
+      };
+      const explicit = RouterAccountAlias.make("account-4444444444444444");
+      const sourceId = UsageLimitSourceId.make("hub");
+      const driver = ProviderDriverKind.make("claudeAgent");
       const settledParent = (() => {
         const projection = parentProjection([]);
         return {
           ...projection,
+          thread: {
+            ...projection.thread,
+            modelSelection: { instanceId: codexInstanceId, model: "next-turn-model" },
+            ...(entry.stored
+              ? {
+                  accountChoice: {
+                    sourceId,
+                    account: stored,
+                    stall: false,
+                    instanceId: codexInstanceId,
+                  },
+                }
+              : {}),
+          },
           runs: projection.runs.map((run) => ({ ...run, status: "completed" })),
         } as OrchestrationV2ThreadProjection;
       })();
@@ -3680,7 +3712,6 @@ describe("OrchestratorMcpService provider resolution", () => {
         status: "running",
         result: null,
       };
-      const owner = RouterAccountAlias.make("account-1111111111111111");
       const toolkit = OrchestratorToolkitTestkit.layerOrchestratorToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(
@@ -3694,6 +3725,10 @@ describe("OrchestratorMcpService provider resolution", () => {
                   ...liveThreadShell(threadId, { activeRunId: null }),
                   latestRunId: parentRunId,
                 }),
+              getDelegatedForkSource: (threadId) => {
+                assert.equal(threadId, parentThreadId);
+                return Effect.succeed(forkSource);
+              },
               getThreadRecords: (threadId) =>
                 Effect.succeed(threadId === parentThreadId ? settledParent : childProjection),
               dispatch: (command) =>
@@ -3707,26 +3742,22 @@ describe("OrchestratorMcpService provider resolution", () => {
             providerRegistryLayer([
               providerSnapshot({
                 instanceId: codexInstanceId,
-                driver: ProviderDriverKind.make("codex"),
-                model: "gpt-5.4",
+                driver,
+                model: "claude-opus-4-6",
               }),
             ]),
-            adapterRegistryLayer([codexInstanceId]),
+            adapterRegistryLayer([codexInstanceId], driver),
             Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
             Layer.mock(SecretRequests.SecretRequests)({}),
             Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
             ServerSettings.layerTest(),
             Layer.succeed(ThreadAccountService.ThreadAccounts, {
               ...ThreadAccountService.ThreadAccounts.defaultValue(),
-              state: () =>
-                Effect.succeed({
-                  sourceId: UsageLimitSourceId.make("hub"),
-                  instanceId: codexInstanceId,
-                  accounts: [],
-                  next: null,
-                  steer: null,
-                  owner,
-                }),
+              forkSourceOwner: (modelSelection, nativeSession) => {
+                assert.deepEqual(modelSelection, forkSource.modelSelection);
+                assert.equal(nativeSession, forkSource.nativeSession);
+                return Effect.succeed(entry.owned ? owner : null);
+              },
               launchChoice: ({ instanceId, account, stall }) =>
                 Effect.succeed({
                   sourceId: UsageLimitSourceId.make("hub"),
@@ -3763,6 +3794,7 @@ describe("OrchestratorMcpService provider resolution", () => {
         task: "Fix it.",
         context: "fork",
         clientRequestId: "fixer-1",
+        ...(entry.owned ? { target: { account: owner } } : {}),
       };
 
       yield* Effect.gen(function* () {
@@ -3771,6 +3803,10 @@ describe("OrchestratorMcpService provider resolution", () => {
         assert.equal(yield* call(client("auto"), fork), "runtime_mode_escalation_denied");
         assert.equal(
           yield* call(client("full-access"), { ...fork, target: { model: "gpt-5.4" } }),
+          "invalid_request",
+        );
+        assert.equal(
+          yield* call(client("full-access"), { ...fork, target: { account: explicit } }),
           "invalid_request",
         );
         assert.deepEqual(yield* Ref.get(dispatched), []);
@@ -3784,17 +3820,22 @@ describe("OrchestratorMcpService provider resolution", () => {
           parentNodeId,
           outsideParentTurn: true,
           context: "fork",
-          modelSelection: { instanceId: codexInstanceId, model: "gpt-5.4", options: [] },
+          forkSource: { runId: parentRunId, nativeSession: forkSource.nativeSession },
+          modelSelection: { instanceId: codexInstanceId, model: "claude-opus-4-6", options: [] },
           runtimeMode: "full-access",
           completionWake: "always",
-          accountChoice: {
-            sourceId: UsageLimitSourceId.make("hub"),
-            account: owner,
-            // A Codex fork stays on its owner without waiting; only Claude turns can wait.
-            stall: false,
-            instanceId: codexInstanceId,
-          },
+          ...(entry.owned || entry.stored
+            ? {
+                accountChoice: {
+                  sourceId,
+                  account: entry.owned ? owner : stored,
+                  stall: entry.owned,
+                  instanceId: codexInstanceId,
+                },
+              }
+            : {}),
         });
+        if (!entry.owned && !entry.stored) assert.notProperty(command, "accountChoice");
         // A retry from a fresh sign-in, as the CLI and hooks make, names the same task.
         const resigned = { ...client("full-access"), requestNamespace: "client:fresh-session" };
         assert.equal(yield* call(resigned, fork), "started");
@@ -3910,6 +3951,24 @@ describe("OrchestratorMcpService provider resolution", () => {
           clientRequestId: "create-account",
         };
         const first = yield* createWithStoppedWorker(service.createThreads(scope, request), 2);
+        const createdThreadId = first.threads[0]!.threadId;
+        const [creationBatch, firstRun] = yield* orchestrator
+          .streamStoredEventsFrom({ threadId: createdThreadId })
+          .pipe(
+            Stream.filter(
+              ({ event }) => event.type === "thread.created" || event.type === "run.created",
+            ),
+            Stream.take(2),
+            Stream.runCollect,
+          );
+        assert.equal(creationBatch?.commandId, firstRun?.commandId);
+        assert.equal(firstRun?.event.type, "run.created");
+        assert.deepEqual(
+          creationBatch?.event.type === "thread.created"
+            ? creationBatch.event.payload.accountChoice
+            : undefined,
+          choice,
+        );
         const [chosen, automatic] = yield* Effect.forEach(first.threads, (thread) =>
           orchestrator.getThreadProjection(thread.threadId),
         );

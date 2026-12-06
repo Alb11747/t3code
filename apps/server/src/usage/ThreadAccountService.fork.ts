@@ -277,6 +277,10 @@ const usageSummary = (limits: ServerProviderUsageLimits) => ({
 
 /** Fork: which quota-router account a thread, or new threads of a provider, use. */
 export class ThreadAccounts extends Context.Reference<{
+  readonly forkSourceOwner: (
+    modelSelection: ModelSelection,
+    nativeSession: string,
+  ) => Effect.Effect<RouterAccountAlias | null, ThreadAccountError>;
   readonly state: (
     input: ThreadAccountStateInput,
   ) => Effect.Effect<ThreadAccountState, ThreadAccountError>;
@@ -335,6 +339,7 @@ export class ThreadAccounts extends Context.Reference<{
   ) => Effect.Effect<{ readonly account: RouterAccountAlias; readonly name: string }>;
 }>("t3/usage/ThreadAccounts", {
   defaultValue: () => ({
+    forkSourceOwner: () => Effect.succeed(null),
     state: () => Effect.succeed(null),
     preview: () => Effect.succeed(null),
     routing: () => Effect.succeed(null),
@@ -502,6 +507,22 @@ export const make = Effect.gen(function* () {
     const known = new Set(target.accounts.map((account) => account.routerAlias));
     return (value: string | null | undefined) =>
       value && known.has(rename(value)) ? (rename(value) as RouterAccountAlias) : null;
+  });
+
+  const forkSourceOwner = Effect.fn("ThreadAccounts.forkSourceOwner")(function* (
+    modelSelection: ModelSelection,
+    nativeSession: string,
+  ) {
+    const target = yield* resolveTarget(modelSelection.instanceId);
+    if (target === null) return null;
+    const pick = yield* sharedPick(
+      target,
+      { session: nativeSession, model: modelSelection.model },
+      "next",
+      true,
+    );
+    const alias = yield* aliasIn(target);
+    return alias(pick?.owner);
   });
 
   const preview = Effect.fn("ThreadAccounts.preview")(function* (
@@ -1771,6 +1792,8 @@ export const make = Effect.gen(function* () {
     );
 
   return {
+    forkSourceOwner: (modelSelection, nativeSession) =>
+      asThreadAccountError(forkSourceOwner(modelSelection, nativeSession)),
     state: (input: ThreadAccountStateInput) => asThreadAccountError(state(input)),
     preview: (input: ThreadAccountPreviewInput) => asThreadAccountError(preview(input)),
     // Pins, steers and margins change the pick, so the next preview reads the router again.

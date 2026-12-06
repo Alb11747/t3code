@@ -1733,6 +1733,21 @@ describe("ThreadAccountService.usage", () => {
 
 describe("ThreadAccountService.preview", () => {
   const selection = modelSelection as never;
+  it.effect("reads the fork source owner without adopting warm or next routing", () => {
+    const picks: Array<unknown> = [];
+    const ownerRef: { current: string | null } = { current: null };
+    return Effect.gen(function* () {
+      const service = yield* ThreadAccountService.make;
+      expect(yield* service.forkSourceOwner(selection, "copied-session")).toBeNull();
+      ownerRef.current = OTHER;
+      expect(yield* service.forkSourceOwner(selection, "copied-session")).toBe(OTHER);
+      expect(picks).toMatchObject([
+        { session: "copied-session", model: modelSelection.model },
+        { session: "copied-session", model: modelSelection.model },
+      ]);
+    }).pipe(Effect.provide(testLayer({ picks, ownerRef })));
+  });
+
   it.effect("shares one router read per session, model and kind until it ages out", () => {
     const picks: Array<unknown> = [];
     return Effect.gen(function* () {

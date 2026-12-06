@@ -108,10 +108,12 @@ another account (it asks you first when that drops the thread's earlier thinking
 threads to an account, to let a Claude thread use the router's spare safety margin for a while,
 to record the date an account's subscription ends, or to snooze a thread until its account has
 quota again. An agent that starts a thread or a child task can also give it an account, and have
-it wait for that account when it runs out; only that thread waits, not your other threads. A child
-task given no account prefers its parent's account but does not wait for it. Waiting is only
-for Claude threads. Name accounts by email address, or by the part before
-the `@` when no other account shares it.
+it wait for that account when it runs out. The wait applies to that thread. A fresh child
+task uses Automatic routing by default. A history fork keeps an account when its history carries
+account-bound thinking or the parent has an explicit pin. Other forks route automatically. To move
+the fork afterwards, use `t3_thread_configure` with `account`. Waiting is available for Claude
+threads. Name accounts by email address, or by the part before the `@` when no other account
+shares it.
 
 Agents can also redeem a banked reset credit for you, but only after you turn on **Settings** →
 **Threads** → **Usage limits** → **Let agents redeem reset credits**. It is off by default. An agent

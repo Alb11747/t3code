@@ -501,7 +501,7 @@ it.effect("a launch steps an inherited mode down to the provider's, and refuses 
   }),
 );
 
-it.effect("a worker launched by a thread starts with that thread's tool overrides", () =>
+it.effect("a worker inherits tool overrides and routes automatically", () =>
   Effect.gen(function* () {
     const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
     const toolOverrides = { mcpServers: { github: true }, skills: { "grill-me": false } };
@@ -518,6 +518,12 @@ it.effect("a worker launched by a thread starts with that thread's tool override
         runtimeMode: "full-access",
         interactionMode: "default",
         toolOverrides,
+        accountChoice: {
+          sourceId: UsageLimitSourceId.make("hub"),
+          account: RouterAccountAlias.make("account-1111111111111111"),
+          stall: true,
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+        },
         providerInstanceId: ProviderInstanceId.make("claudeAgent"),
         activeRunId: "run:bot",
         archivedAt: null,
@@ -535,6 +541,7 @@ it.effect("a worker launched by a thread starts with that thread's tool override
 
     expect(result.at(-1)?.result).toMatchObject({ projectId });
     expect(launched[0]?.toolOverrides).toEqual(toolOverrides);
+    expect(launched[0]).not.toHaveProperty("accountChoice");
   }),
 );
 
