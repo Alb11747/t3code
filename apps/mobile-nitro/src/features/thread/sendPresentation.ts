@@ -1,6 +1,6 @@
 import {
   type ActiveTurnComposerAction,
-  alternateComposerDispatchAction,
+  resolveComposerDispatchMode,
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import { msg, type Msg } from "gt-i18n";
 
@@ -67,10 +67,16 @@ export function resolveComposerSendPresentation(
         };
   }
   const action: ActiveTurnComposerAction = input.canSteer ? input.followUpBehavior : "queue";
+  const alternate = resolveComposerDispatchMode({
+    running: input.running,
+    alternateModifier: true,
+    activeTurnDefault: input.followUpBehavior,
+    canSteer: input.canSteer,
+  });
   return {
     label: resolve(ACTION_LABEL[action]),
     icon: action === "steer" ? "arrow.turn.left.up" : "list.number",
     action,
-    alternate: input.canSteer ? alternateComposerDispatchAction(action) : null,
+    alternate: alternate === "auto" || alternate === action ? null : alternate,
   };
 }
