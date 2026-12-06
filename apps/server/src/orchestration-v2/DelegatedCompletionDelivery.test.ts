@@ -64,6 +64,7 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { PROVIDER_STOP_REASON_SIGNAL } from "@t3tools/provider-core/server/subagentProjection";
 import * as ProviderContinuationService from "./ProviderContinuationService.ts";
 import {
+  verifyCodexHoldWakesOwner,
   verifyHeldFollowUpWakesOwner,
   verifyHoldBeforeActivation,
   verifyUsageHoldWakesOwner,
@@ -2214,6 +2215,9 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
     );
     it.effect("a delegated usage hold wakes its owner once", () =>
       verifyUsageHoldWakesOwner(seedFinishedChild).pipe(Effect.provide(NodeCrypto.layerDigest)),
+    );
+    it.effect("a delegated Codex admission hold wakes its owner until release", () =>
+      verifyCodexHoldWakesOwner(seedFinishedChild).pipe(Effect.provide(NodeCrypto.layerDigest)),
     );
     it.effect("a follow-up settled unread says it never ran", () =>
       verifySettledFollowUpSaysUnread(seedFinishedChild),

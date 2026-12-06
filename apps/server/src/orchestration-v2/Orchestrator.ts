@@ -203,10 +203,18 @@ import {
 } from "./NotificationMailbox.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import {
+  isReportToHoldNotice,
   recordReportToDeliveryFailure,
+  reportToHoldNoticePrefix,
   reportToDeliveryFailureEvent,
   reportToMessageDeliveryFailure,
 } from "./ReportToDeliveryFailure.fork.ts";
+import {
+  activeCodexHoldNotice,
+  CODEX_HOLD_KEY,
+  DELEGATED_HOLD_PREFIX,
+  DELEGATED_CODEX_HOLD_PREFIX,
+} from "./CodexHoldNotice.fork.ts";
 import {
   decideGuestMessageSend,
   guestShareAfterCancelledSend,
@@ -3096,6 +3104,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ["completed", "failed", "cancelled", "interrupted"].includes(task.status)
     )
       return true;
+    if (messageId.startsWith(DELEGATED_CODEX_HOLD_PREFIX)) {
+      if (task.completionDelivery?.state === "disposed") return true;
+      return !(yield* activeCodexHoldNotice(
+        projectionStore,
+        childThreadId,
+        messageId.slice(DELEGATED_HOLD_PREFIX.length),
+      ).pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: childThreadId, cause }),
+        ),
+      ));
+    }
     if (messageId.startsWith("message:delegated-task-held:usage:")) {
       if (task.completionDelivery?.state === "disposed") return true;
       const { turnItems } = yield* projectionStore
@@ -3191,8 +3211,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (source?.kind !== "reporting_thread" || message === undefined) return true;
     if (source.environmentId !== undefined) return isLiveReportToRecipient(recipient);
     const sender = yield* findThread(source.childThreadId);
-    if (sender?.reportTo?.on === "never") return false;
-    if (sender !== null && canDeliverReportTo(sender, recipient)) return true;
+    const operationalHold = isReportToHoldNotice(source.childThreadId, message.id);
+    if (sender?.reportTo?.on === "never" && !operationalHold) return false;
+    if (sender !== null && canDeliverReportTo(sender, recipient, operationalHold)) {
+      const prefix = reportToHoldNoticePrefix(source.childThreadId);
+      return (
+        !message.id.startsWith(prefix + CODEX_HOLD_KEY) ||
+        (yield* activeCodexHoldNotice(
+          projectionStore,
+          source.childThreadId,
+          message.id.slice(prefix.length),
+        ).pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: source.childThreadId, cause }),
+          ),
+        ))
+      );
+    }
     yield* recordReportToDeliveryFailure(projectionStore, eventSink, {
       reporterId: source.childThreadId,
       ownerId: recipient.id,
@@ -7047,7 +7082,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             reportTo == null
               ? "This thread no longer has a reporting thread."
               : reportTo.on === "never"
-                ? `This thread is grouped under ${link} for lineage. It sends no notices.`
+                ? `This thread is grouped under ${link} for lineage. It sends only hold and stall notices.`
                 : reportTo.on === "turn"
                   ? `This thread reports to ${link} after each turn.`
                   : reportTo.on === "settle"

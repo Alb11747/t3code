@@ -40,8 +40,12 @@ import * as SqlClient from "effect/sql/SqlClient";
 import { ReportToNotice } from "../peer/reportToNotice.fork.ts";
 import { forkParked } from "../serverActivation.ts";
 
-export const peerReportEffectPrefix = (owner: ThreadReportTo, action: "send" | "cancel") =>
-  `peer-report-to:${encodeURIComponent(owner.environmentId ?? "")}:${encodeURIComponent(owner.threadId)}:${owner.boundAt ?? ""}:${action}:`;
+export const peerReportEffectPrefix = (
+  owner: ThreadReportTo,
+  action: "send" | "cancel",
+  codexHold = false,
+) =>
+  `peer-report-to:${encodeURIComponent(owner.environmentId ?? "")}:${encodeURIComponent(owner.threadId)}:${codexHold ? "" : (owner.boundAt ?? "")}:${action}:`;
 
 export const OrchestrationEffectRequestV2 = Schema.Union([
   Schema.Struct({
@@ -1009,7 +1013,6 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               AND NOT (
                 effect_type = 'peer-report-to.deliver'
                 AND status = 'succeeded'
-                AND json_type(payload_json, '$.notice.send') = 'object'
                 AND EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_threads AS reporter
                   WHERE reporter.thread_id = orchestration_v2_effect_outbox.thread_id
@@ -1018,8 +1021,16 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                       json_extract(orchestration_v2_effect_outbox.payload_json, '$.ownerId')
                     AND json_extract(reporter.payload_json, '$.reportTo.environmentId') =
                       json_extract(orchestration_v2_effect_outbox.payload_json, '$.environmentId')
-                    AND json_extract(reporter.payload_json, '$.reportTo.boundAt') IS
-                      json_extract(orchestration_v2_effect_outbox.payload_json, '$.boundAt')
+                    AND (
+                      (json_type(orchestration_v2_effect_outbox.payload_json, '$.notice.send') = 'object'
+                        AND json_extract(reporter.payload_json, '$.reportTo.boundAt') IS
+                          json_extract(orchestration_v2_effect_outbox.payload_json, '$.boundAt'))
+                      -- Keep both receipts for Codex holds across changes to reportOn.
+                      OR COALESCE(
+                        json_extract(orchestration_v2_effect_outbox.payload_json, '$.notice.send.messageId'),
+                        json_extract(orchestration_v2_effect_outbox.payload_json, '$.notice.cancel')
+                      ) GLOB ${REPORT_TO_NOTICE_MESSAGE_PREFIX + "*:hold:codex:*"}
+                    )
                 )
               )
             LIMIT ${PRUNE_BATCH_SIZE}

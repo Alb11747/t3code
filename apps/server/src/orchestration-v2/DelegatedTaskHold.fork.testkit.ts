@@ -420,6 +420,71 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
     Effect.provide(DelegatedTaskHoldReactor.layer.pipe(Layer.provide(ProjectionStore.layer))),
   );
 
+export const verifyCodexHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const reactor = yield* DelegatedTaskHoldReactor.DelegatedTaskHoldReactor;
+    const { parentThreadId, childThreadId } = yield* seed("delegated-codex-hold", {
+      parentBusy: true,
+    });
+    yield* orchestrator.recoverDelegatedTasks;
+    const messageId = MessageId.make("message:delegated-codex-hold:child");
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("command:delegated-codex-hold:child"),
+      threadId: childThreadId,
+      messageId,
+      senderThreadId: parentThreadId,
+      text: "Run the checks.",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    const child = yield* orchestrator.getThreadProjection(childThreadId);
+    const run = child.runs.find((row) => row.userMessageId === messageId)!;
+    const taskId = run.delegatedTaskId!;
+    assert.isDefined(taskId);
+    const now = yield* DateTime.now;
+    const token = EventId.make("event:delegated-codex-hold");
+    const hold = {
+      id: token,
+      type: "run.updated" as const,
+      threadId: childThreadId,
+      runId: run.id,
+      occurredAt: now,
+      payload: {
+        ...run,
+        status: "starting" as const,
+        codexUsageHold: {
+          token,
+          reason: "usage-limit" as const,
+          resetAt: DateTime.formatIso(DateTime.add(now, { minutes: 30 })),
+        },
+      },
+    };
+    yield* sink.write({ events: [hold] });
+    yield* reactor.recover();
+    yield* reactor.handle(hold);
+    const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+    const wakes = heldWakes(parent, taskId);
+    assert.lengthOf(wakes, 1);
+    assert.include(wakes[0]!.text, hold.payload.codexUsageHold.resetAt);
+
+    const released = {
+      ...hold,
+      id: EventId.make("event:delegated-codex-hold:released"),
+      payload: { ...hold.payload, status: "running" as const, codexUsageHold: null },
+    };
+    yield* sink.write({ events: [released] });
+    yield* reactor.handle(released);
+    const after = yield* orchestrator.getThreadProjection(parentThreadId);
+    assert.equal(after.runs.find((row) => row.userMessageId === wakes[0]!.id)?.status, "cancelled");
+  }).pipe(
+    Effect.provide(DelegatedTaskHoldReactor.layer.pipe(Layer.provide(ProjectionStore.layer))),
+  );
+
 export const verifySettledFollowUpSaysUnread = <E, R>(seed: SeedFinishedChild<E, R>) =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;

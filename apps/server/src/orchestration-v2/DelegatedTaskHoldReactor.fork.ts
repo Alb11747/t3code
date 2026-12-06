@@ -1,8 +1,11 @@
 import {
   CommandId,
   MessageId,
+  type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
   type OrchestrationV2Subagent,
+  type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -17,6 +20,14 @@ import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 import { forkParked } from "../serverActivation.ts";
 import { routerHoldFollowsTurn, routerHoldOutcome } from "../provider/ClaudeKeepWarm.fork.ts";
+import {
+  activeCodexHold,
+  cancelQueuedCodexHoldNotices,
+  CODEX_HOLD_STATUSES,
+  codexHoldKey,
+  DELEGATED_HOLD_PREFIX,
+  describeCodexHold,
+} from "./CodexHoldNotice.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -27,6 +38,7 @@ export class DelegatedTaskHoldReactor extends Context.Service<
   DelegatedTaskHoldReactor,
   {
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
+    readonly recover: () => Effect.Effect<void>;
     readonly handle: (event: OrchestrationV2DomainEvent) => Effect.Effect<void>;
   }
 >()("t3/orchestration-v2/DelegatedTaskHoldReactor.fork/DelegatedTaskHoldReactor") {}
@@ -34,6 +46,42 @@ export class DelegatedTaskHoldReactor extends Context.Service<
 const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const holdReactions = yield* KeyedLock.make<ThreadId>();
+
+  const delegatedOwner = Effect.fnUntraced(function* (
+    child: OrchestrationV2AppThread,
+    run: OrchestrationV2Run,
+  ) {
+    // The initial delegated run inherits its task identity from the child's fork point.
+    const taskId =
+      run.delegatedTaskId ??
+      (child.forkedFrom?.type === "node" ? child.forkedFrom.nodeId : undefined);
+    const ownerId = child.lineage.parentThreadId;
+    if (
+      taskId === undefined ||
+      ownerId === null ||
+      child.lineage.relationshipToParent !== "subagent" ||
+      child.archivedAt !== null ||
+      child.deletedAt !== null
+    )
+      return;
+    const { thread: owner, subagents } = yield* projections.getThreadRecords(
+      ownerId,
+      ["subagents"],
+      {
+        subagentIds: [taskId],
+      },
+    );
+    const task = subagents[0];
+    if (
+      owner.archivedAt !== null ||
+      owner.deletedAt !== null ||
+      task?.origin !== "app_owned" ||
+      task.childThreadId !== child.id
+    )
+      return;
+    return { ownerId, task };
+  });
 
   const noticeKey = Effect.fnUntraced(function* (ownerThreadId: ThreadId, base: string) {
     for (let generation = 1; ; generation++) {
@@ -123,33 +171,10 @@ const make = Effect.gen(function* () {
       !routerHoldFollowsTurn(item.keepWarm, DateTime.toEpochMillis(turn.startedAt))
     )
       return;
-    // The initial delegated run inherits its task identity from the child's fork point.
-    const taskId =
-      run.delegatedTaskId ??
-      (child.forkedFrom?.type === "node" ? child.forkedFrom.nodeId : undefined);
-    const ownerId = child.lineage.parentThreadId;
-    if (
-      taskId === undefined ||
-      ownerId === null ||
-      child.lineage.relationshipToParent !== "subagent"
-    )
-      return;
-    const { thread: owner, subagents } = yield* projections.getThreadRecords(
-      ownerId,
-      ["subagents"],
-      {
-        subagentIds: [taskId],
-      },
-    );
-    const task = subagents[0];
-    if (
-      owner.archivedAt !== null ||
-      owner.deletedAt !== null ||
-      task?.origin !== "app_owned" ||
-      task.result !== null ||
-      task.completionDelivery?.state === "disposed"
-    )
-      return;
+    const destination = yield* delegatedOwner(child, run);
+    if (destination === undefined) return;
+    const { ownerId, task } = destination;
+    if (task.result !== null || task.completionDelivery?.state === "disposed") return;
     const outcome = routerHoldOutcome(child.id, item.keepWarm);
     yield* engine.dispatch({
       type: "message.dispatch",
@@ -169,8 +194,61 @@ const make = Effect.gen(function* () {
     });
   });
 
+  const reconcileCodexHold = Effect.fn("DelegatedTaskHoldReactor.reconcileCodexHold")(function* (
+    threadId: ThreadId,
+    runId: RunId,
+  ) {
+    const {
+      thread: child,
+      runs: [run],
+    } = yield* projections.getThreadRecords(threadId, ["runs"], {
+      runIds: [runId],
+    });
+    if (run === undefined) return;
+    const destination = yield* delegatedOwner(child, run);
+    if (destination === undefined) return;
+    const { ownerId, task } = destination;
+    const hold =
+      task.result === null && task.completionDelivery?.state !== "disposed"
+        ? activeCodexHold(run)
+        : undefined;
+    const key = codexHoldKey(run.id, hold);
+    const messageId = MessageId.make(DELEGATED_HOLD_PREFIX + key);
+    yield* cancelQueuedCodexHoldNotices(
+      projections,
+      engine,
+      ownerId,
+      DELEGATED_HOLD_PREFIX + codexHoldKey(run.id),
+      hold === undefined ? [] : [messageId],
+    );
+    if (hold === undefined) return;
+    yield* engine.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`server:delegated-task-held:${key}`),
+      threadId: ownerId,
+      messageId,
+      text: `Delegated task ${task.id} in thread ${child.id} is held. ${describeCodexHold(hold)}`,
+      notification: {
+        source: { kind: "delegated_task", taskIds: [task.id], childThreadId: child.id },
+        outcome: "updated",
+        summary: "Delegated task is waiting on Codex",
+      },
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: "agent",
+      creationSource: "server",
+    });
+  });
+
   const handle: DelegatedTaskHoldReactor["Service"]["handle"] = Effect.fnUntraced(
     function* (event) {
+      if (event.type === "run.updated" && event.payload.codexUsageHold !== undefined) {
+        yield* holdReactions.withLock(
+          event.threadId,
+          reconcileCodexHold(event.threadId, event.payload.id),
+        );
+        return;
+      }
       if (event.type === "turn-item.updated") {
         yield* wakeOwnerForUsageHold(event);
         return;
@@ -197,6 +275,32 @@ const make = Effect.gen(function* () {
       ),
   );
 
+  const recover = Effect.fn("DelegatedTaskHoldReactor.recover")(
+    function* () {
+      const threadIds = yield* projections.getRecoveryThreadIds("codex-usage-holds");
+      for (const threadId of threadIds) {
+        const { runs } = yield* projections.getThreadRecords(threadId, ["runs"], {
+          runStatuses: CODEX_HOLD_STATUSES,
+        });
+        for (const run of runs) {
+          if (activeCodexHold(run) !== undefined) {
+            yield* holdReactions.withLock(threadId, reconcileCodexHold(threadId, run.id)).pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Recovering a delegated Codex hold notice failed", {
+                  threadId,
+                  cause,
+                }),
+              ),
+            );
+          }
+        }
+      }
+    },
+    Effect.catchCause((cause) =>
+      Effect.logWarning("Recovering delegated Codex holds failed", { cause }),
+    ),
+  );
+
   const start: DelegatedTaskHoldReactor["Service"]["start"] = Effect.fn(
     "DelegatedTaskHoldReactor.start",
   )(function* () {
@@ -207,9 +311,10 @@ const make = Effect.gen(function* () {
       Stream.runForEach(events, (event) =>
         event.type === "subagent.updated"
           ? ownerReactions.run(event.payload.threadId, handle(event))
-          : event.type === "turn-item.updated" &&
-              event.payload.type === "system_notice" &&
-              event.payload.keepWarm !== undefined
+          : (event.type === "turn-item.updated" &&
+                event.payload.type === "system_notice" &&
+                event.payload.keepWarm !== undefined) ||
+              (event.type === "run.updated" && event.payload.codexUsageHold !== undefined)
             ? ownerReactions.run(event.threadId, handle(event))
             : Effect.void,
       ).pipe(
@@ -218,9 +323,10 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
+    yield* forkParked(recover());
   });
 
-  return { start, handle } satisfies DelegatedTaskHoldReactor["Service"];
+  return { start, handle, recover } satisfies DelegatedTaskHoldReactor["Service"];
 });
 
 export const layer = Layer.effect(DelegatedTaskHoldReactor, make);

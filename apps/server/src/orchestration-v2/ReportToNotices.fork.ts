@@ -8,6 +8,7 @@ import {
   type OrchestrationV2Notification,
   type OrchestrationV2Run,
   type OrchestrationV2RuntimeRequest,
+  type RunId,
   type ThreadId,
   type ThreadReportTo,
   TurnItemId,
@@ -28,9 +29,18 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import { RemoteReportToDelivery } from "../peer/RemoteReportToDelivery.fork.ts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 import { readScheduledTaskTitle } from "../scheduledTasks/ScheduledTaskService.ts";
 import { forkParked } from "../serverActivation.ts";
+import {
+  activeCodexHold,
+  cancelQueuedCodexHoldNotices,
+  CODEX_HOLD_KEY,
+  CODEX_HOLD_STATUSES,
+  codexHoldKey,
+  describeCodexHold,
+} from "./CodexHoldNotice.fork.ts";
 import {
   capLatestReportResult,
   inboxTextPreview,
@@ -44,6 +54,7 @@ import { EventStoreV2 } from "./EventStore.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import {
+  isReportToHoldNotice,
   REPORT_TO_DELIVERY_FAILURE_ITEM_PREFIX,
   REPORT_TO_NOTICE_MESSAGE_PREFIX,
   recordReportToDeliveryFailure,
@@ -120,10 +131,19 @@ const make = Effect.gen(function* () {
   const remote = yield* RemoteReportToDelivery;
   const sql = yield* SqlClient;
 
-  const reportingThread = Effect.fnUntraced(function* (threadId: ThreadId) {
+  const holdReactions = yield* KeyedLock.make<ThreadId>();
+  const reportingThread = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    operationalHold = false,
+  ) {
     const thread = yield* projections.findThread(threadId);
     const reportTo = thread?.reportTo;
-    if (thread == null || reportTo == null || reportTo.on === "never" || thread.deletedAt !== null)
+    if (
+      thread == null ||
+      reportTo == null ||
+      (!operationalHold && reportTo.on === "never") ||
+      thread.deletedAt !== null
+    )
       return undefined;
     return { thread, reportTo };
   });
@@ -189,7 +209,10 @@ const make = Effect.gen(function* () {
       yield* failed("The owner thread is unavailable.");
       return;
     }
-    if (owner.archivedAt !== null || !canDeliverReportTo(input.thread, owner)) {
+    if (
+      owner.archivedAt !== null ||
+      !canDeliverReportTo(input.thread, owner, isReportToHoldNotice(thread.id, ids.messageId))
+    ) {
       yield* failed(
         owner.archivedAt !== null
           ? "The owner thread is archived."
@@ -422,7 +445,7 @@ const make = Effect.gen(function* () {
     hold: ClaudeKeepWarmHold,
   ) {
     if (hold.released === true) return;
-    const context = yield* reportingThread(threadId);
+    const context = yield* reportingThread(threadId, true);
     if (context === undefined) return;
     const { thread, reportTo } = context;
     yield* send({
@@ -468,11 +491,84 @@ const make = Effect.gen(function* () {
     });
   });
 
+  const reconcileCodexHolds = Effect.fn("ReportToNotices.reconcileCodexHolds")(function* (
+    threadId: ThreadId,
+    runId?: RunId,
+  ) {
+    const context = yield* reportingThread(threadId, true);
+    if (context === undefined || context.thread.archivedAt !== null) return;
+    const { thread, reportTo } = context;
+    const { runs } = yield* projections.getThreadRecords(threadId, ["runs"], {
+      runStatuses: CODEX_HOLD_STATUSES,
+      ...(runId === undefined ? {} : { runIds: [runId] }),
+    });
+    const active = runs.flatMap((run) => {
+      const hold = activeCodexHold(run);
+      return hold === undefined ? [] : [{ hold, key: `hold:${codexHoldKey(run.id, hold)}` }];
+    });
+    const activeIds = active.map(({ key }) => reportToNoticeIds(threadId, key).messageId);
+    const keyPrefix = `hold:${runId === undefined ? CODEX_HOLD_KEY : codexHoldKey(runId)}`;
+    const { messageId: prefix } = reportToNoticeIds(threadId, keyPrefix);
+    if (reportTo.environmentId === undefined) {
+      yield* cancelQueuedCodexHoldNotices(
+        projections,
+        engine,
+        reportTo.threadId,
+        prefix,
+        activeIds,
+      );
+    } else {
+      const sendPrefix = peerReportEffectPrefix(reportTo, "send", true);
+      const cancelPrefix = peerReportEffectPrefix(reportTo, "cancel", true);
+      const from = sendPrefix + prefix;
+      // The send records retain the exact peer message IDs, including an unconfirmed send.
+      const rows = yield* sql<{ readonly message_id: string }>`
+        SELECT substr(sent.effect_id, ${sendPrefix.length + 1}) AS message_id
+        FROM orchestration_v2_effect_outbox AS sent
+        WHERE sent.effect_id >= ${from} AND sent.effect_id < ${from + "\uffff"}
+          AND sent.thread_id = ${threadId}
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_effect_outbox AS cancelled
+            WHERE cancelled.effect_id =
+              ${cancelPrefix} || substr(sent.effect_id, ${sendPrefix.length + 1})
+          )
+      `.pipe(NodeSqliteClient.readOnly);
+      for (const { message_id } of rows) {
+        const messageId = MessageId.make(message_id);
+        if (!activeIds.includes(messageId)) {
+          yield* remote.enqueue(
+            thread,
+            { ...reportTo, environmentId: reportTo.environmentId },
+            {
+              cancel: messageId,
+            },
+          );
+        }
+      }
+    }
+    for (const { hold, key } of active) {
+      yield* send({
+        thread,
+        owner: reportTo,
+        key,
+        text: `[T3 Code: ${threadName(thread)}, which reports to you, is held.]\n\n${describeCodexHold(hold)}`,
+        outcome: "updated",
+        summary: `${threadName(thread)} is held`,
+      });
+    }
+  });
+
   // Runs for every domain event; most return before any read.
   const handle: ReportToNotices["Service"]["handle"] = Effect.fnUntraced(
     function* (event) {
       switch (event.type) {
         case "run.updated":
+          if (event.payload.codexUsageHold !== undefined) {
+            yield* holdReactions.withLock(
+              event.threadId,
+              reconcileCodexHolds(event.threadId, event.payload.id),
+            );
+          }
           return yield* event.payload.status === "cancelled"
             ? onQueueCancelled(event.payload)
             : onRunEnded(event.payload);
@@ -483,10 +579,10 @@ const make = Effect.gen(function* () {
         case "turn-item.updated": {
           const item = event.payload;
           if (item.type !== "system_notice" || item.keepWarm === undefined) return;
-          if (item.status === "running")
+          if (item.status === "running" && !item.keepWarm.released)
             return yield* onHold(event.threadId, item.id, item.keepWarm);
           // A hold that ended before the owner read its notice no longer needs it.
-          const context = yield* reportingThread(event.threadId);
+          const context = yield* reportingThread(event.threadId, true);
           if (context !== undefined)
             yield* cancelQueued(context.reportTo, event.threadId, `hold:${item.id}`);
           return;
@@ -510,7 +606,6 @@ const make = Effect.gen(function* () {
     function* () {
       const threads = yield* projections.getReportingThreads();
       for (const thread of threads) {
-        if (thread.reportTo?.on === "never") continue;
         const keepGoing = <A, E>(effect: Effect.Effect<A, E>) =>
           effect.pipe(
             Effect.catchCause((cause) =>
@@ -520,6 +615,8 @@ const make = Effect.gen(function* () {
               }),
             ),
           );
+        yield* keepGoing(holdReactions.withLock(thread.id, reconcileCodexHolds(thread.id)));
+        if (thread.reportTo?.on === "never") continue;
         yield* keepGoing(
           Effect.gen(function* () {
             const reportTo = thread.reportTo;
@@ -595,10 +692,12 @@ const make = Effect.gen(function* () {
     function* () {
       // Keyed by the reporting thread, so its notices keep their order.
       const reactions = yield* KeyedLock.makeRunner<ThreadId>();
+      const events = yield* engine.domainEventsFromNow.pipe(Effect.orDie);
       yield* forkParked(
-        Stream.runForEach(engine.streamDomainEvents, (event) =>
+        Stream.runForEach(events, (event) =>
           (event.type === "run.updated" &&
-            (event.payload.status === "completed" ||
+            (event.payload.codexUsageHold !== undefined ||
+              event.payload.status === "completed" ||
               event.payload.status === "failed" ||
               event.payload.status === "interrupted" ||
               (event.payload.status === "cancelled" && event.payload.startedAt === null))) ||

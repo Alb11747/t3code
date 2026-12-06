@@ -50,7 +50,9 @@ import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import {
   REPORT_TO_DELIVERY_FAILURE_ITEM_PREFIX,
   reportToDeliveryFailureEvent,
+  reportToHoldNoticePrefix,
 } from "./ReportToDeliveryFailure.fork.ts";
+import { codexHoldKey } from "./CodexHoldNotice.fork.ts";
 import * as RemoteReport from "../peer/RemoteReportToDelivery.fork.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
@@ -164,6 +166,26 @@ const endRun = (
     return event;
   });
 
+const persistCodexHold = (run: OrchestrationV2Run) =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const token = EventId.make("event:codex-admission-hold");
+    const event = {
+      type: "run.updated",
+      id: token,
+      threadId: run.threadId,
+      runId: run.id,
+      occurredAt: yield* DateTime.now,
+      payload: {
+        ...run,
+        status: "starting",
+        codexUsageHold: { token, reason: "paused", resetAt: null },
+      },
+    } satisfies OrchestrationV2DomainEvent;
+    yield* sink.write({ events: [event] });
+    return event;
+  });
+
 const ownerNotices = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const { messages } = yield* orchestrator.getThreadProjection(ownerId);
@@ -262,7 +284,7 @@ const layerPeerReportMcp = McpHttpServer.toolkitRegistration(
 const decodePeerResult = <S extends Schema.Decoder<unknown>>(schema: S, result: unknown) =>
   Schema.decodeUnknownEffect(schema)(result).pipe(Effect.orDie);
 
-it.live.each(["turn", DEFAULT_THREAD_REPORT_ON] as const)(
+it.live.each(["turn", DEFAULT_THREAD_REPORT_ON, "never", "hold-mode-change"] as const)(
   "delivers a linked %s report once after an outage and a lost reply",
   (mode) =>
     Effect.gen(function* () {
@@ -272,7 +294,9 @@ it.live.each(["turn", DEFAULT_THREAD_REPORT_ON] as const)(
       yield* setup({
         threadId: ownerId,
         environmentId: destinationId,
-        ...(mode === "turn" ? { on: "turn" as const } : {}),
+        ...(mode === DEFAULT_THREAD_REPORT_ON
+          ? {}
+          : { on: mode === "hold-mode-change" ? "turn" : mode }),
       });
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       const engine = yield* Orchestrator.OrchestratorV2;
@@ -375,8 +399,10 @@ it.live.each(["turn", DEFAULT_THREAD_REPORT_ON] as const)(
       );
       yield* send(childId, "remote-work");
       const [run] = yield* childRuns;
-      const ended = yield* endRun(run!, "completed");
-      yield* notices.handle(ended);
+      const held =
+        mode === "never" || mode === "hold-mode-change" ? yield* persistCodexHold(run!) : undefined;
+      if (held !== undefined) yield* send(ownerId, "busy-linked-owner");
+      yield* notices.handle(held ?? (yield* endRun(run!, "completed")));
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const reporter = yield* projections.findThread(childId);
       expect(reporter?.reportTo?.environmentId).toBe(destinationId);
@@ -386,8 +412,16 @@ it.live.each(["turn", DEFAULT_THREAD_REPORT_ON] as const)(
       ).toEqual([childId]);
 
       // The same dedicated worker processes jobs already persisted before it starts.
-      const messageId = ReportToNotices.finishedReportToNoticeMessageId(childId, run!.id);
-      const effectId = EffectOutbox.peerReportEffectPrefix(reporter!.reportTo!, "send") + messageId;
+      const messageId =
+        held === undefined
+          ? ReportToNotices.finishedReportToNoticeMessageId(childId, run!.id)
+          : MessageId.make(
+              reportToHoldNoticePrefix(childId) +
+                codexHoldKey(run!.id, held.payload.codexUsageHold),
+            );
+      const effectId =
+        EffectOutbox.peerReportEffectPrefix(reporter!.reportTo!, "send", held !== undefined) +
+        messageId;
       expect(Option.getOrThrow(yield* outbox.get(effectId)).status).toBe("pending");
       yield* Effect.scoped(
         Effect.gen(function* () {
@@ -414,13 +448,33 @@ it.live.each(["turn", DEFAULT_THREAD_REPORT_ON] as const)(
           expect(delivered).toHaveLength(1);
           const { runs: receivingRuns } = yield* engine.getThreadProjection(ownerId);
           const receiving = receivingRuns.find((run) => run.userMessageId === delivered[0]?.id);
-          expect(receiving?.status).toBe(mode === DEFAULT_THREAD_REPORT_ON ? "queued" : "starting");
+          expect(receiving?.status).toBe(mode === "turn" ? "starting" : "queued");
           expect(receiving?.inboxOnly).toBe(mode === DEFAULT_THREAD_REPORT_ON ? true : undefined);
           expect(delivered[0]?.linkedSender).toMatchObject({
             environmentId: sourceId,
             threadId: childId,
           });
           expect(delivered[0]?.text).toContain("Reporting thread [Long-lived worker]");
+          if (held !== undefined) {
+            if (mode === "hold-mode-change") {
+              yield* engine.dispatch({
+                type: "thread.metadata.update",
+                commandId: CommandId.make("change-linked-reporting-mode"),
+                threadId: childId,
+                reportTo: { threadId: ownerId, environmentId: destinationId, on: "never" },
+              });
+            }
+            // Stop can preserve the token in the terminal event.
+            const released = yield* endRun(held.payload, "interrupted", false);
+            // After a restart the terminal transition may only be visible in the projection.
+            if (mode === "hold-mode-change") yield* notices.recover();
+            else yield* notices.handle(released);
+            const cancelId =
+              EffectOutbox.peerReportEffectPrefix(reporter!.reportTo!, "cancel", true) + messageId;
+            yield* outbox.awaitSettled(cancelId).pipe(Effect.timeout("5 seconds"));
+            const after = yield* engine.getThreadProjection(ownerId);
+            expect(after.runs.find((run) => run.id === receiving?.id)?.status).toBe("cancelled");
+          }
         }),
       );
     }).pipe(Effect.provide(Layer.merge(layerTest, NodeCrypto.layerDigest))),
@@ -915,14 +969,15 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("wakes an idle owner for a reporter's usage hold", () =>
+it.effect.each(["turn", "never"] as const)("notifies a %s owner of a reporter's usage hold", (on) =>
   Effect.gen(function* () {
     const notices = yield* ReportToNotices.ReportToNotices;
     const engine = yield* Orchestrator.OrchestratorV2;
-    yield* setup({ threadId: ownerId });
+    yield* setup({ threadId: ownerId, on });
+    if (on === "never") yield* send(ownerId, "busy-with-reporting-off");
     const now = yield* DateTime.now;
     const until = DateTime.formatIso(DateTime.add(now, { minutes: 10 }));
-    yield* notices.handle({
+    const hold = {
       type: "turn-item.updated",
       id: EventId.make("event:hold"),
       threadId: childId,
@@ -946,12 +1001,58 @@ it.effect("wakes an idle owner for a reporter's usage hold", () =>
         updatedAt: now,
         keepWarm: { kind: "pin", resetAt: until, releaseAt: until },
       },
-    });
-    expect((yield* ownerNotices)[0]?.text).toContain("is held");
+    } satisfies OrchestrationV2DomainEvent;
+    yield* notices.handle(hold);
+    const [notice] = yield* ownerNotices;
+    expect(notice?.text).toContain("is held");
     const { runs } = yield* engine.getThreadProjection(ownerId);
-    expect(runs[0]?.inboxOnly).toBeUndefined();
-    expect(runs[0]?.status).toBe("starting");
+    const noticeRun = runs.find((run) => run.userMessageId === notice?.id);
+    expect(noticeRun?.inboxOnly).toBeUndefined();
+    expect(noticeRun?.status).toBe(on === "never" ? "queued" : "starting");
+    if (on === "never") {
+      yield* notices.handle({
+        ...hold,
+        id: EventId.make("event:hold-released"),
+        payload: { ...hold.payload, status: "completed", completedAt: now },
+      });
+      const released = yield* engine.getThreadProjection(ownerId);
+      expect(released.runs.find((run) => run.id === noticeRun?.id)?.status).toBe("cancelled");
+    }
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each(["turn", "never"] as const)(
+  "notifies an owner in %s mode about a persisted Codex hold",
+  (on) =>
+    Effect.gen(function* () {
+      const notices = yield* ReportToNotices.ReportToNotices;
+      const engine = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      yield* setup({ threadId: ownerId, on });
+      yield* send(ownerId, "owner-working");
+      yield* send(childId, "held-codex-turn");
+      const [run] = yield* childRuns;
+      const held = yield* persistCodexHold(run!);
+      // Startup recovers the persisted hold before it saw any live event.
+      yield* notices.recover();
+      yield* notices.handle(held);
+      const received = yield* ownerNotices;
+      expect(received).toHaveLength(1);
+      expect(received[0]?.text).toContain("paused");
+
+      const released = {
+        ...held,
+        id: EventId.make("event:codex-admission-released"),
+        payload: { ...held.payload, status: "running", codexUsageHold: null },
+      } satisfies OrchestrationV2DomainEvent;
+      yield* sink.write({ events: [released] });
+      yield* notices.handle(released);
+      yield* notices.recover();
+      const { runs } = yield* engine.getThreadProjection(ownerId);
+      expect(runs.find((entry) => entry.userMessageId === received[0]?.id)?.status).toBe(
+        "cancelled",
+      );
+    }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("rejects the second reciprocal reportTo edge under concurrent updates", () =>

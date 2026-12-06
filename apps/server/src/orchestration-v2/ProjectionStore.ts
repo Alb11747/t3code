@@ -224,6 +224,7 @@ export type ProjectionRecoveryKind =
   | "subagent-results"
   | "delegated-completions"
   | "unread-steers"
+  | "codex-usage-holds"
   // Fork: threads whose prompt cache can still be warm, for idle compaction after a restart.
   | "idle-compactions";
 
@@ -6022,6 +6023,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const idleSince = DateTime.formatIso(DateTime.subtract(yield* DateTime.now, { hours: 1 }));
         const candidates = (() => {
           switch (kind) {
+            case "codex-usage-holds":
+              return sql`
+                SELECT thread_id FROM orchestration_v2_projection_runs
+                WHERE status IN ('starting', 'running')
+                  AND CASE WHEN json_valid(payload_json)
+                    THEN json_type(payload_json, '$.codexUsageHold') = 'object'
+                    ELSE 0 END
+              `;
             case "idle-compactions":
               return sql`
                 SELECT DISTINCT thread_id FROM orchestration_v2_projection_runs

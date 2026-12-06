@@ -76,12 +76,13 @@ export const isLiveReportToRecipient = (
 export const canDeliverReportTo = (
   sender: ReportingThread,
   recipient: ReportingThread & Pick<OrchestrationV2ThreadShell, "delegatedFrom">,
+  operationalHold = false,
 ) =>
   sender.archivedAt === null &&
   sender.deletedAt === null &&
   isLiveReportToRecipient(recipient) &&
   sender.reportTo?.environmentId === undefined &&
-  sender.reportTo?.on !== "never" &&
+  (operationalHold || sender.reportTo?.on !== "never") &&
   sender.reportTo?.threadId === recipient.id &&
   (sender.linkOrigin === undefined ||
     !linkOriginIsFenced(sender.linkOrigin) ||

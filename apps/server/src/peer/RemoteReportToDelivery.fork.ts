@@ -27,7 +27,12 @@ import {
 } from "../orchestration-v2/EffectWorker.ts";
 import { EventSinkV2 } from "../orchestration-v2/EventSink.ts";
 import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
-import { recordReportToDeliveryFailure } from "../orchestration-v2/ReportToDeliveryFailure.fork.ts";
+import {
+  isReportToHoldNotice,
+  recordReportToDeliveryFailure,
+  reportToHoldNoticePrefix,
+} from "../orchestration-v2/ReportToDeliveryFailure.fork.ts";
+import { activeCodexHoldNotice, CODEX_HOLD_KEY } from "../orchestration-v2/CodexHoldNotice.fork.ts";
 import { forkParked } from "../serverActivation.ts";
 import { PeerLinks } from "./PeerLinks.ts";
 import { PeerMcpClient, transportFailure, unconfirmedReplyDetail } from "./PeerMcpClient.ts";
@@ -65,6 +70,10 @@ export const layer = Layer.effect(
           const request = job.request;
           if (request.type !== "peer-report-to.deliver") return;
           const { notice } = request;
+          const messageId = "send" in notice ? notice.send.messageId : notice.cancel;
+          const holdPrefix = reportToHoldNoticePrefix(job.threadId);
+          const codexHold = messageId.startsWith(holdPrefix + CODEX_HOLD_KEY);
+          const operationalHold = isReportToHoldNotice(job.threadId, messageId);
           const reporter = yield* projections.findThread(job.threadId);
           const reportTo = reporter?.reportTo;
           if (
@@ -72,13 +81,23 @@ export const layer = Layer.effect(
             reporter.deletedAt !== null ||
             reporter.archivedAt !== null ||
             reportTo == null ||
-            reportTo.on === "never" ||
+            (reportTo.on === "never" && !operationalHold) ||
             reportTo.threadId !== request.ownerId ||
             reportTo.environmentId !== request.environmentId ||
-            reportTo.boundAt !== request.boundAt
+            (!operationalHold && reportTo.boundAt !== request.boundAt)
           )
             return;
 
+          if (
+            "send" in notice &&
+            codexHold &&
+            !(yield* activeCodexHoldNotice(
+              projections,
+              reporter.id,
+              messageId.slice(holdPrefix.length),
+            ))
+          )
+            return;
           const active = "send" in notice ? notice.active : undefined;
           if (active !== undefined) {
             if ("requestId" in active) {
@@ -189,7 +208,10 @@ export const layer = Layer.effect(
       enqueue: Effect.fn("RemoteReportToDelivery.enqueue")(function* (reporter, owner, notice) {
         const reason = "send" in notice ? "send" : "cancel";
         const messageId = "send" in notice ? notice.send.messageId : notice.cancel;
-        const id = peerReportEffectPrefix(owner, reason) + messageId;
+        const codexHold = messageId.startsWith(
+          reportToHoldNoticePrefix(reporter.id) + CODEX_HOLD_KEY,
+        );
+        const id = peerReportEffectPrefix(owner, reason, codexHold) + messageId;
         yield* outbox.enqueue([
           {
             id,

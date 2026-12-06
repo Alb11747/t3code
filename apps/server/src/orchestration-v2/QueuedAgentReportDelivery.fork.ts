@@ -16,7 +16,12 @@ import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 import { batchItemText, batchLeadPrefix } from "./AgentMessageBatch.fork.ts";
 import { canDeliverReportTo, isLiveReportToRecipient } from "./DispatchModeLimit.ts";
 import { coalesceInboxReports, inboxTextPreview } from "./ReportInboxBatch.fork.ts";
-import { recordReportToDeliveryFailure } from "./ReportToDeliveryFailure.fork.ts";
+import {
+  isReportToHoldNotice,
+  reportToHoldNoticePrefix,
+  recordReportToDeliveryFailure,
+} from "./ReportToDeliveryFailure.fork.ts";
+import { activeCodexHoldNotice, CODEX_HOLD_KEY } from "./CodexHoldNotice.fork.ts";
 import {
   isPassiveInboxRun,
   orderQueuedBatchMessages,
@@ -106,9 +111,23 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
         if (source.environmentId !== undefined)
           return recipient !== null && isLiveReportToRecipient(recipient);
         const sender = yield* store.getThreadShell(source.childThreadId);
-        if (sender?.reportTo?.on === "never") return false;
-        if (sender !== null && recipient !== null && canDeliverReportTo(sender, recipient))
-          return true;
+        const operationalHold = isReportToHoldNotice(source.childThreadId, message.id);
+        if (sender?.reportTo?.on === "never" && !operationalHold) return false;
+        if (
+          sender !== null &&
+          recipient !== null &&
+          canDeliverReportTo(sender, recipient, operationalHold)
+        ) {
+          const prefix = reportToHoldNoticePrefix(source.childThreadId);
+          return (
+            !message.id.startsWith(prefix + CODEX_HOLD_KEY) ||
+            (yield* activeCodexHoldNotice(
+              store,
+              source.childThreadId,
+              message.id.slice(prefix.length),
+            ))
+          );
+        }
         yield* recordReportToDeliveryFailure(store, sink, {
           reporterId: source.childThreadId,
           ownerId: threadId,

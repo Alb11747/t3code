@@ -2394,7 +2394,7 @@ export const layer: Layer.Layer<
             key: "t3_report_to",
             text:
               reportTo.on === "never"
-                ? `This thread is grouped under ${link} for lineage. It sends no notices.`
+                ? `This thread is grouped under ${link} for lineage. It sends only hold and stall notices.`
                 : `This thread reports to ${link}.`,
             updatedAt: reportTo.boundAt ?? DateTime.formatIso(input.appThread.updatedAt),
           });
