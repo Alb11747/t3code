@@ -4753,6 +4753,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     OR run_id IN (SELECT value FROM json_each(${recentRunIds}))
                   )`
               }
+              ${filter?.inboxRuns === "pending" ? sql`AND ${isPendingInboxRun()}` : sql``}
+              ${filter?.inboxRuns === "hide" ? sql`AND NOT ${isInboxStorageRun()}` : sql``}
               ${selectedRunIds === undefined ? sql`` : runIdsMatch(threadId, selectedRunIds, filter?.includeRestartContinuations)}
               ${
                 filter?.scheduledRunMessageId === undefined

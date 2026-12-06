@@ -1871,6 +1871,50 @@ it.effect("reads a delegated child's recent, unfinished and task runs without it
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("applies both inbox filters to status-scoped queue reads", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* addRolledBackRecoveryCandidate("inbox-queue-filters");
+    const {
+      runs: [previous],
+    } = yield* store.getThreadProjection(threadId);
+    const now = yield* DateTime.now;
+    const queued = { ...previous!, status: "queued" as const, startedAt: null, completedAt: null };
+    const work = { ...queued, id: RunId.make("run:inbox-queue:work"), ordinal: 2 };
+    const inbox = {
+      ...queued,
+      id: RunId.make("run:inbox-queue:pending"),
+      ordinal: 3,
+      inboxOnly: true as const,
+    };
+    const uncertain = {
+      ...inbox,
+      id: RunId.make("run:inbox-queue:uncertain"),
+      ordinal: 4,
+      deliveryUncertain: true as const,
+    };
+    for (const run of [work, inbox, uncertain]) {
+      yield* store.apply({
+        id: EventId.make(run.id),
+        type: "run.updated",
+        threadId,
+        occurredAt: now,
+        payload: run,
+      });
+    }
+    const read = (inboxRuns: "hide" | "pending") =>
+      store.getThreadRecords(threadId, ["runs"], { runStatuses: ["queued"], inboxRuns });
+    assert.deepEqual(
+      (yield* read("hide")).runs.map(({ id }) => id),
+      [work.id, uncertain.id],
+    );
+    assert.deepEqual(
+      (yield* read("pending")).runs.map(({ id }) => id),
+      [inbox.id],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("SQL queue readiness skips held runs without bypassing active work", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
