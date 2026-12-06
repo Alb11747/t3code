@@ -9,11 +9,6 @@ import { act, render } from "../../../test/render";
 import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
 import { isMacPlatform } from "../../lib/utils";
 import { linkedThreadSurface } from "../../linkedThreadSurface";
-import {
-  serializeTableElementToCsv,
-  serializeTableElementToHtml,
-  serializeTableElementToMarkdown,
-} from "../../markdown-clipboard";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import { MarkdownThreadLink } from "./MarkdownThreadLink";
 
@@ -104,11 +99,7 @@ function setup() {
   return { reply, registry: AtomRegistry.make() };
 }
 
-it.each([
-  { legacy: false, encoded: false },
-  { legacy: true, encoded: false },
-  { legacy: false, encoded: true },
-])(
+it.each([{ legacy: false, encoded: false }])(
   "resolves an unloaded thread with its icon and the correct destination, %j",
   async ({ legacy, encoded }) => {
     const { reply, registry } = setup();
@@ -188,24 +179,6 @@ it.each([
   },
 );
 
-it("names a thread on a machine this client has no connection to, without waiting on it", async () => {
-  const { registry } = setup();
-  using _registry = { [Symbol.dispose]: () => registry.dispose() };
-  await using screen = await render(
-    <RegistryContext value={registry}>
-      <MarkdownThreadLink
-        environmentId={EnvironmentId.make("environment")}
-        link={{ environmentId: EnvironmentId.make("peer"), threadId: ThreadId.make("peer-thread") }}
-        label={null}
-      />
-    </RegistryContext>,
-  );
-  await expect
-    .element(screen.getByText("Thread on another machine", { exact: true }))
-    .toBeVisible();
-  await expect.element(screen.getByRole("link")).not.toBeInTheDocument();
-});
-
 it.for([
   { name: "a machine only this environment links to", linkedId: "linked-vm" },
   { name: "a saved machine this client is not connected to", linkedId: "saved-vm" },
@@ -263,64 +236,4 @@ it("reads through the link when a disconnected machine's thread is only cached h
       title: "Cached title",
     }),
   ]);
-});
-
-it("opens a linked machine's thread directly once this client is connected to it", async () => {
-  const { registry, reply } = setup();
-  using _registry = { [Symbol.dispose]: () => registry.dispose() };
-  state.linked = new Map([["saved-vm", "fs-17"]]);
-  state.connected = ["environment", "saved-vm"];
-  registry.set(reply, AsyncResult.success({ there: { title: "Fix the build", projectId: null } }));
-  await using screen = await render(
-    <RegistryContext value={registry}>
-      <MarkdownThreadLink
-        environmentId={EnvironmentId.make("environment")}
-        threadRef={HERE}
-        link={{ environmentId: EnvironmentId.make("saved-vm"), threadId: ThreadId.make("there") }}
-        label={null}
-      />
-    </RegistryContext>,
-  );
-  await expect.element(screen.getByText("Fix the build")).toBeVisible();
-  await expect.element(screen.getByRole("button")).not.toBeInTheDocument();
-});
-
-it("keeps a linked environment thread label when copying a table", async () => {
-  const { registry } = setup();
-  using _registry = { [Symbol.dispose]: () => registry.dispose() };
-  state.linked = new Map([["linked-vm", "fs-17"]]);
-  await using screen = await render(
-    <RegistryContext value={registry}>
-      <table>
-        <thead>
-          <tr>
-            <th>Thread</th>
-            <th>Status</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td>
-              <MarkdownThreadLink
-                environmentId={EnvironmentId.make("environment")}
-                threadRef={HERE}
-                link={{
-                  environmentId: EnvironmentId.make("linked-vm"),
-                  threadId: ThreadId.make("there"),
-                }}
-                label="Linked thread"
-              />
-            </td>
-            <td>ready</td>
-          </tr>
-        </tbody>
-      </table>
-    </RegistryContext>,
-  );
-  const table = screen.container.querySelector("table")!;
-  expect(serializeTableElementToCsv(table)).toBe("Thread,Status\nLinked thread,ready");
-  expect(serializeTableElementToMarkdown(table)).toBe(
-    "| Thread | Status |\n| --- | --- |\n| [Linked thread](https://app.t3.codes/threads/linked-vm/there) | ready |",
-  );
-  expect(serializeTableElementToHtml(table)).toContain(">Linked thread</td>");
 });

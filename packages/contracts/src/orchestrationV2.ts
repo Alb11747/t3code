@@ -1824,6 +1824,8 @@ export const OrchestrationV2UserInputQuestion = Schema.Struct({
     }),
   ),
   multiSelect: Schema.optional(Schema.Boolean),
+  /** The fewest options a non-empty multi-select answer may check. */
+  minSelections: Schema.optional(PositiveInt),
   allowCustomAnswer: Schema.optional(Schema.Boolean),
   initialAnswer: Schema.optional(Schema.String),
   required: Schema.optional(Schema.Boolean),
@@ -2013,7 +2015,11 @@ export type OrchestrationV2UserMessageInputIntent =
 const OrchestrationV2SystemNoticeLevel = Schema.Literals(["info", "warning", "error"]);
 
 /** A notice about an MCP server that a sign-in from the thread would fix. */
-const OrchestrationV2McpSignIn = Schema.Struct({ server: Schema.String });
+const OrchestrationV2McpSignIn = Schema.Struct({
+  server: Schema.String,
+  /** An agent just added the server at the user's request, so this finishes that setup. */
+  requested: Schema.optionalKey(Schema.Literal(true)),
+});
 
 /**
  * Fork: a quota router moved the thread's requests to another account because `from` ran out of
@@ -4898,7 +4904,7 @@ export const OrchestrationV2OlderSettledThreadsPage = Schema.Struct({
 export type OrchestrationV2OlderSettledThreadsPage =
   typeof OrchestrationV2OlderSettledThreadsPage.Type;
 
-/** Active threads on a worktree path, including subagent children a shell may leave out. */
+/** Active and archived threads on a worktree path, including subagent children a shell may leave out. */
 export const OrchestrationV2WorktreeThreadIds = Schema.Struct({
   threadIds: Schema.Array(ThreadId),
 });
@@ -4969,6 +4975,8 @@ export const OrchestrationV2ThreadHistoryPage = withRecordIdTable(
     subagents: Schema.optionalKey(Schema.Array(OrchestrationV2Subagent)),
     /** The page ends before the request's cursor: rows between them are not in it. */
     detached: Schema.optionalKey(Schema.Literal(true)),
+    /** True when the page lacks a human user turn and an earlier human user message (or human user turn, if the page already includes a human steer) exists before `nextCursor`. */
+    hasEarlierUserMessage: Schema.optionalKey(Schema.Literal(true)),
     idTable: IdTableMarker,
   }),
   () => null,
@@ -5080,6 +5088,8 @@ export class OrchestrationV2ThreadLaunchError extends Schema.TaggedError<Orchest
     projectId: ProjectId,
     message: Schema.String,
     cause: Schema.optional(Schema.Defect()),
+    // Nothing was created: the requested thread id belongs to another thread, so retry with a new one.
+    threadIdTaken: Schema.optional(Schema.Literal(true)),
   },
 ) {}
 

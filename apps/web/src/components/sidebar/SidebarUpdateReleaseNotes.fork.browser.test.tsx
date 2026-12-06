@@ -41,10 +41,9 @@ function setup(repository = "pingdotgg/t3code"): Disposable {
 
 function renderNotes(state: DesktopUpdateState, openExternal = vi.fn().mockResolvedValue(true)) {
   // Release notes are standalone and use external links.
-  return render(
-    <SidebarUpdateReleaseNotes shell={{ openExternal }} state={state} tooltip="Update available" />,
-    { router: false },
-  );
+  return render(<SidebarUpdateReleaseNotes shell={{ openExternal }} state={state} />, {
+    router: false,
+  });
 }
 
 function releaseLinks(container: HTMLElement) {

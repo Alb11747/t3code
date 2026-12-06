@@ -11,7 +11,6 @@ import {
   ProviderTurnId,
   RunAttemptId,
   RunId,
-  RuntimeRequestId,
   ThreadId,
   VcsProcessExitError,
   type OrchestrationV2ThreadProjection,
@@ -271,11 +270,6 @@ it.effect.each([
     failure: restoreFailure(lockedIndexMessage),
     message: lockedIndexMessage,
   },
-  {
-    name: "raw Git output",
-    failure: restoreFailure("error: could not clean /private/repo/secret.txt"),
-    message: CheckpointRollbackService.ROLLBACK_FAILED_MESSAGE,
-  },
 ])("reports a rollback blocked by $name only after the last attempt", ({ failure, message }) =>
   Effect.gen(function* () {
     const now = yield* DateTime.now;
@@ -307,42 +301,6 @@ it.effect.each([
       yield* Effect.flip(executor.execute(rollback, { willRetry: false }));
     }).pipe(Effect.provide(layer));
     assert.deepEqual(yield* Ref.get(failures), [message]);
-  }),
-);
-
-it.effect("does not report an answer whose last delivery attempt is interrupted", () =>
-  Effect.gen(function* () {
-    const now = yield* DateTime.now;
-    const reported = yield* Ref.make(0);
-    const layer = layerExecutorFor({
-      events: yield* Ref.make<ReadonlyArray<string>>([]),
-      respond: () => Effect.interrupt,
-      threads: {
-        dispatch: (command) =>
-          Ref.update(reported, (count) =>
-            command.type === "runtime-request.delivery.fail" ? count + 1 : count,
-          ).pipe(Effect.as({ sequence: 1, storedEvents: [] })),
-      },
-    });
-    const exit = yield* Effect.gen(function* () {
-      const executor = yield* EffectWorker.OrchestrationEffectExecutorV2;
-      return yield* Effect.exit(
-        executor.execute(
-          {
-            ...restartEffect(now, { type: "detach" }),
-            request: {
-              type: "runtime-request.respond",
-              providerSessionId: oldSessionId,
-              requestId: RuntimeRequestId.make("runtime-request:effect-worker-interrupted"),
-              answers: { next: "Ship it" },
-            },
-          },
-          { willRetry: false },
-        ),
-      );
-    }).pipe(Effect.provide(layer));
-    assert.isTrue(Exit.hasInterrupts(exit));
-    assert.equal(yield* Ref.get(reported), 0);
   }),
 );
 

@@ -264,7 +264,10 @@ const make = Effect.gen(function* () {
         );
         // VACUUM renumbers implicit rowids, so the receipt scan mark no longer names a row.
         yield* sql`DELETE FROM orchestration_v2_projection_metadata
-          WHERE projection_name = ${ProjectionMaintenance.LEGACY_RECEIPTS_SCANNED_THROUGH}`;
+          WHERE projection_name IN (
+            ${ProjectionMaintenance.LEGACY_RECEIPTS_SCANNED_THROUGH},
+            ${ProjectionMaintenance.LEGACY_RECEIPTS_THROUGH}
+          )`;
         yield* onStep("rebuild-search");
         yield* rebuildMessageSearch(sql);
         yield* onStep("checkpoint");

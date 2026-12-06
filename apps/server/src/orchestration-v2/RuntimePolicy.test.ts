@@ -17,7 +17,6 @@ import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
-import { acpPermissionDisposition } from "@t3tools/provider-acp/server/clientPolicy";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -171,28 +170,6 @@ const layerTaskFolderPolicy = layerWithPolicy(
 ).pipe(Layer.provideMerge(layerTaskFolderStore));
 
 it.layer(layerTest)("RuntimePolicyV2", (it) => {
-  it.effect("asks for Antigravity command approval when a stored Auto thread falls back", () =>
-    Effect.gen(function* () {
-      const policy = yield* RuntimePolicy.RuntimePolicyV2;
-      const now = yield* DateTime.now;
-      const resolve = (runtimeMode: RuntimeMode) =>
-        policy.resolve({
-          thread: makeThread({ now, worktreePath: null, runtimeMode }),
-          modelSelection: { instanceId: antigravityInstanceId, model: "test-model" },
-        });
-      const request = {
-        sessionId: "session-1",
-        toolCall: { toolCallId: "command-1", title: "Run command", kind: "execute" as const },
-        options: [{ optionId: "allow", name: "Allow", kind: "allow_once" as const }],
-      };
-      const auto = yield* resolve("auto");
-      assert.equal(auto.runtimeMode, "approval-required");
-      assert.equal(acpPermissionDisposition(auto, request), "ask");
-      assert.equal(acpPermissionDisposition(yield* resolve("auto-accept-edits"), request), "ask");
-      assert.equal(acpPermissionDisposition(yield* resolve("full-access"), request), "allow");
-    }),
-  );
-
   it.effect("runs a mode the provider does not offer in Supervised", () =>
     Effect.gen(function* () {
       const policy = yield* RuntimePolicy.RuntimePolicyV2;

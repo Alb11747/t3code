@@ -1,7 +1,7 @@
 // @effect-diagnostics globalTimers:off - Shelf placement timers run in web and native clients, outside an Effect runtime.
 import { threadRuntimeIsActive, type EnvironmentThreadShell } from "./models.ts";
 import { toSortableTimestamp } from "./threadSort.ts";
-import { effectiveSnoozed } from "./threadSettled.ts";
+import { effectiveSnoozed, type ThreadSnoozeShell } from "./threadSettled.ts";
 
 type WorkingThreadInput = Pick<
   EnvironmentThreadShell,
@@ -13,8 +13,9 @@ type WorkingThreadInput = Pick<
   | "latestRun"
   | "runtime"
   | "remoteWorking"
-> &
-  Partial<Pick<EnvironmentThreadShell, "source">>;
+> & {
+  readonly source?: Pick<EnvironmentThreadShell["source"], "codexUsageHold"> | undefined;
+};
 
 export function isThreadWorking(thread: WorkingThreadInput): boolean {
   if (thread.hasPendingApprovals || thread.hasPendingUserInput) return false;
@@ -111,6 +112,7 @@ function sortNewestFirst<T extends Pick<EnvironmentThreadShell, "id" | "environm
 }
 
 type TrackedInboxThread = WorkingThreadInput &
+  Pick<ThreadSnoozeShell, "source"> &
   InboxThreadInput &
   Partial<
     Pick<

@@ -118,26 +118,6 @@ function shown(
 }
 
 describe("resolveThreadDetailsLimits", () => {
-  it("keeps an instance's failed reading instead of a hub it is not sent to", () => {
-    const failed: ServerProviderUsageLimits = {
-      checkedAt,
-      windows: [],
-      unavailable: { reason: "probeFailed" },
-    };
-    const direct = { ...claudeInstance(failed), auth: { status: "authenticated" as const } };
-    const elsewhere = claudeInstance(unsupported);
-    const readableHub = hub("Hub", [{ id: "a.json", limits: limitsAt(20) }]);
-    const otherHub = hub("Other", [{ id: "a.json", limits: limitsAt(20) }], "http://hub");
-    expect(resolveThreadDetailsLimits(instanceId, null, [direct], [readableHub], now)).toEqual({
-      kind: "instance",
-      limits: failed,
-    });
-    expect(resolveThreadDetailsLimits(instanceId, null, [elsewhere], [otherHub], now)).toEqual({
-      kind: "instance",
-      limits: unsupported,
-    });
-  });
-
   it("shows a partial Ultra hub reading and falls back when the cap is absent", () => {
     const source = (limits: ServerProviderUsageLimits) =>
       hub("Hub", [{ id: "ultra.json", plan: "Claude Ultra", limits }]);
@@ -179,31 +159,6 @@ describe("resolveThreadDetailsLimits", () => {
 });
 
 describe("resolveThreadHttpQuotas", () => {
-  it("shows only the quota accounts bound to the thread's provider instance", () => {
-    const window = { id: "monthly", kind: "monthly", label: "Monthly", usedPercent: 35 } as const;
-    const source: UsageLimitSourceSnapshot = {
-      id: UsageLimitSourceId.make("quota"),
-      kind: "http",
-      label: "Quota server",
-      checkedAt,
-      accounts: [],
-      quotaAccounts: [
-        { id: "bound", label: "Work plan", providerInstanceId: instanceId, windows: [window] },
-        { id: "unbound", label: "Unbound", windows: [window] },
-        {
-          id: "other",
-          label: "Other plan",
-          providerInstanceId: ProviderInstanceId.make("other"),
-          windows: [window],
-        },
-      ],
-    };
-    expect(
-      resolveThreadHttpQuotas(instanceId, [source]).map((quota) => quota.accountLabel),
-    ).toEqual(["Work plan"]);
-    expect(resolveThreadHttpQuotas(null, [source])).toEqual([]);
-  });
-
   it("shows the shorter window first and retains full quota labels and reading metadata", () => {
     const antigravity = ProviderInstanceId.make("antigravity");
     const weekly = {

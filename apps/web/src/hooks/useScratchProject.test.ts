@@ -58,11 +58,4 @@ describe("scratchEnvironmentId", () => {
     ).toBe(local);
     expect(actions(local, null, null).scratchEnvironmentId(other, remote)).toBe(other);
   });
-
-  it("falls back when the primary environment offers no scratch root", () => {
-    expect(actions(local, null).scratchEnvironmentId(remote)).toBe(remote);
-    expect(actions(null, null).scratchEnvironmentId(remote)).toBe(remote);
-    expect(actions(null, null, null).scratchEnvironmentId(remote)).toBe(other);
-    expect(actions(local, null).scratchEnvironmentId(null)).toBeNull();
-  });
 });

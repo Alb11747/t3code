@@ -5,6 +5,10 @@ import {
   toggleReportFolderExpanded,
   type ReportFolder,
 } from "@t3tools/client-runtime/state/report-folders";
+import {
+  resolveThreadListRowStatus,
+  resolveThreadListStatus,
+} from "@t3tools/client-runtime/state/thread-status";
 import * as Schema from "effect/Schema";
 import { useState } from "react";
 
@@ -13,8 +17,6 @@ import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useUiStateStore } from "../../uiStateStore";
 import {
   resolveSidebarFolderDot,
-  resolveSidebarRowStatus,
-  resolveSidebarThreadStatus,
   resolveThreadLastVisitedAt,
   type SidebarSection,
 } from "../Sidebar.logic";
@@ -28,11 +30,11 @@ const NO_SECTIONS: ReadonlyMap<string, SidebarSection> = new Map();
 const NO_DOTS: ReadonlyMap<string, SidebarReportFolderDot> = new Map();
 
 type SidebarSectionLists = {
-  readonly pinnedThreads: EnvironmentThreadShell[];
-  readonly activeThreads: EnvironmentThreadShell[];
-  readonly workingThreads: EnvironmentThreadShell[];
-  readonly snoozedThreads: EnvironmentThreadShell[];
-  readonly settledThreads: EnvironmentThreadShell[];
+  readonly pinnedThreads: readonly EnvironmentThreadShell[];
+  readonly activeThreads: readonly EnvironmentThreadShell[];
+  readonly workingThreads: readonly EnvironmentThreadShell[];
+  readonly snoozedThreads: readonly EnvironmentThreadShell[];
+  readonly settledThreads: readonly EnvironmentThreadShell[];
 };
 
 const keyOf = (thread: EnvironmentThreadShell) =>
@@ -41,7 +43,7 @@ const keyOf = (thread: EnvironmentThreadShell) =>
 // Pinned threads keep their place in Pinned; ones that need the user stay where they will see them.
 const staysTopLevel = (thread: EnvironmentThreadShell) => {
   if (thread.pinnedAt != null) return true;
-  const status = resolveSidebarThreadStatus(thread);
+  const status = resolveThreadListStatus(thread);
   return status === "approval" || status === "input" || status === "request";
 };
 
@@ -94,7 +96,7 @@ export function splitReportFolder(
       (input.sectionOf(child) === "settled" ||
         child.latestRun?.status === "completed" ||
         child.latestRun?.status === "failed") &&
-      resolveSidebarRowStatus(seen(child)) === "ready";
+      resolveThreadListRowStatus(seen(child)) === "ready";
     if (completed) {
       done.push(child);
       if (!input.doneExpanded) hidden.push(seen(child));
@@ -109,7 +111,9 @@ export function splitReportFolder(
   // The shared helper needs a visit to call a completion unread; a never-opened child is unread too.
   const dot =
     resolveSidebarFolderDot(unopened) ??
-    (unopened.some((thread) => !thread.lastVisitedAt && resolveSidebarRowStatus(thread) === "ready")
+    (unopened.some(
+      (thread) => !thread.lastVisitedAt && resolveThreadListRowStatus(thread) === "ready",
+    )
       ? "unread"
       : null);
   return { current, done, dot };
@@ -200,7 +204,7 @@ export function useSidebarReportFolders<Partition extends SidebarSectionLists>(
     }
   }
   // Lists keep their identity when nothing nests, so memoized consumers stay quiet.
-  const unnested = (threads: EnvironmentThreadShell[]) =>
+  const unnested = (threads: readonly EnvironmentThreadShell[]) =>
     nestedKeys === undefined || nestedKeys.size === 0
       ? threads
       : threads.filter((thread) => !nestedKeys.has(keyOf(thread)));

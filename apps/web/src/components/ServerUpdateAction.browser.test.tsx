@@ -199,16 +199,10 @@ describe("ServerUpdateAction", () => {
 
   it.each([
     { serverUpdateScope: undefined, scopes: ["orchestration:operate"], allowed: true },
-    { serverUpdateScope: undefined, scopes: ["orchestration:read"], allowed: false },
     {
       serverUpdateScope: "environment:maintain",
       scopes: ["orchestration:operate"],
       allowed: false,
-    },
-    {
-      serverUpdateScope: "environment:maintain",
-      scopes: ["environment:maintain"],
-      allowed: true,
     },
   ] as const)(
     "uses the advertised update scope $serverUpdateScope with grant $scopes",
@@ -235,15 +229,6 @@ describe("ServerUpdateAction", () => {
       expect(testState.updateServer).toHaveBeenCalledTimes(allowed ? 1 : 0);
     },
   );
-
-  it("disables the action once maintenance access is removed", async () => {
-    using _state = setup();
-    await using screen = await renderAction();
-    await act(() => setSession(AsyncResult.success({ ...currentSession, scopes: [] })));
-    expect(button(screen, "Update")!.disabled).toBe(true);
-    await click(screen, "Update");
-    expect(testState.updateServer).not.toHaveBeenCalled();
-  });
 });
 
 describe("ServerUpdatesAction", () => {

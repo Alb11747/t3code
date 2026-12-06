@@ -55,6 +55,7 @@ export const makeResolveAdvertisedModelSelection = (
   requireAdvertisedModel: (
     provider: ServerProvider,
     model: string,
+    options?: ModelSelection["options"],
   ) => Effect.Effect<string, OrchestratorMcpFailure>,
   resolveFamilyProvider: (
     model: string,
@@ -112,7 +113,7 @@ export const makeResolveAdvertisedModelSelection = (
       }
       return Effect.gen(function* () {
         const resolved =
-          provider === undefined ? model : yield* requireAdvertisedModel(provider, model);
+          provider === undefined ? model : yield* requireAdvertisedModel(provider, model, selection.options);
         const options =
           validateOptions === undefined
             ? selection.options

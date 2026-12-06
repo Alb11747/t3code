@@ -182,7 +182,10 @@ export function TurnForkButton({
       }
       label={label}
     >
-      <GitForkIcon aria-hidden="true" className="size-3" />
+      <GitForkIcon
+        aria-hidden="true"
+        className={cn("size-3", busy && "motion-safe:animate-pulse")}
+      />
       {isCompaction ? (busy ? gt`Forking…` : gt`Fork`) : null}
     </SharedTooltipTrigger>
   );

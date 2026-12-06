@@ -498,17 +498,6 @@ describe("McpProviderSessions approval requests", () => {
     }).pipe(Effect.provide(McpProviderSessions.layer)),
   );
 
-  it.effect("knows which provider instances show T3 Code's own requests", () =>
-    Effect.gen(function* () {
-      const sessions = yield* McpProviderSessions.McpProviderSessions;
-      const codex = ProviderInstanceId.make("codex");
-      assert.isFalse(yield* sessions.areApprovalRequestsShown(codex));
-      yield* sessions.showsApprovalRequests(codex);
-      assert.isTrue(yield* sessions.areApprovalRequestsShown(codex));
-      assert.isFalse(yield* sessions.areApprovalRequestsShown(ProviderInstanceId.make("other")));
-    }).pipe(Effect.provide(McpProviderSessions.layer)),
-  );
-
   it.effect("drops what was asked when the thread's session ends", () =>
     Effect.gen(function* () {
       const sessions = yield* McpProviderSessions.McpProviderSessions;

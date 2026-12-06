@@ -94,6 +94,8 @@ saving thread metadata or rebuilding its database views.
 - **Offline settle/snooze**: Queues locally (**Pending** / **Waiting to sync**) and syncs on reconnect; remote changes take precedence if the thread changed in the meantime.
 - **Worktree cleanup on settle**: Enable **Run in the thread's worktree when the thread settles** on a project action (or `"runOnSettle": true` in `t3.json`), e.g. `cargo clean`, to reclaim disk space automatically in worktree threads.
 
+![Dragging down from one thread's Settle button selects the threads below it; releasing settles all of them and the Settled count goes up](./images/drag-to-settle.webp)
+
 ### Snooze options
 
 Customize presets in **Settings → Threads → Snooze options** (durations like `3 hours` or times like `9:00 PM tomorrow`), or pick **Snooze → Custom…** for an exact date/time or duration. **Snooze → Indefinitely** keeps a thread snoozed until you wake it (it still wakes early on approvals, questions, errors, or new messages). Choose **Wake now** to bring a thread back early.
@@ -192,6 +194,8 @@ An agent can use `@coordinator` as the `threadId` in `t3_thread_send`, or set `b
 ## Open a thread beside the one you are in
 
 On web and desktop, clicking a subagent, a side chat, or a [thread on a linked machine](./remote-access.md#read-a-linked-machines-threads) opens it in the main view by default.
+
+![The right panel, highlighted, open beside a thread. Its + button opens a new tab: Browser, Terminal, Files, Diff, Pull request, Linked items, Device, or Side chat](./images/right-panel.webp)
 
 - Hold `Cmd`/`Ctrl` while clicking (or middle-click) to open in the side panel. On the keyboard, use `Enter` and `Cmd`/`Ctrl` + `Enter` to choose the two destinations.
 - Choose **Side panel** in **Settings → Chat → Open subagents and side chats in** to swap the two destinations.

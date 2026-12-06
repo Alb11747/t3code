@@ -32,8 +32,8 @@ import { Label } from "../ui/label";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Textarea } from "../ui/textarea";
 
-const OUTCOME_LABELS: Partial<Record<string, string>> = {
-  run: msg("Runs"),
+const OUTCOME_LABELS: Partial<Record<string, Parameters<MessageResolver>[0]>> = {
+  run: msg({ context: "verb, the scheduled task runs" })`Runs`,
   skip: msg("Skips"),
   error: msg("Failed"),
 };
