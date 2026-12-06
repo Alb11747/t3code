@@ -83,7 +83,8 @@ export const canDeliverReportTo = (
   isLiveReportToRecipient(recipient) &&
   sender.reportTo?.environmentId === undefined &&
   (operationalHold || sender.reportTo?.on !== "never") &&
-  sender.reportTo?.threadId === recipient.id &&
+  (sender.reportTo?.threadId ?? (operationalHold ? sender.lineage.parentThreadId : undefined)) ===
+    recipient.id &&
   (sender.linkOrigin === undefined ||
     !linkOriginIsFenced(sender.linkOrigin) ||
     sender.linkOrigin.sessionId === recipient.linkOrigin?.sessionId);

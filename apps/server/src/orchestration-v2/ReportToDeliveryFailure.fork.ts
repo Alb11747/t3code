@@ -23,6 +23,8 @@ type Failure = {
 export const REPORT_TO_DELIVERY_FAILURE_ITEM_PREFIX = "report-to-delivery-failed:";
 export const REPORT_TO_NOTICE_MESSAGE_PREFIX = "message:report-to:";
 
+export const DELEGATED_COMPLETION_HOLD_PREFIX = "delegated-completion-held:";
+
 export const reportToHoldNoticePrefix = (threadId: ThreadId) =>
   `${REPORT_TO_NOTICE_MESSAGE_PREFIX}${encodeURIComponent(threadId)}:hold:`;
 

@@ -203,6 +203,7 @@ import {
 } from "./NotificationMailbox.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import {
+  DELEGATED_COMPLETION_HOLD_PREFIX,
   isReportToHoldNotice,
   recordReportToDeliveryFailure,
   reportToHoldNoticePrefix,
@@ -2628,21 +2629,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     thread: OrchestrationV2AppThread,
     messageId: MessageId,
   ) {
-    const itemId = TurnItemId.make(`delegated-completion-held:${messageId}`);
+    const itemId = TurnItemId.make(`${DELEGATED_COMPLETION_HOLD_PREFIX}${messageId}`);
     if ((yield* projectionStore.getTurnItem({ threadId: thread.id, itemId })) != null) return;
     const now = yield* DateTime.now;
     const reason =
       "Delegated completion is held because its conversation binding could not be verified.";
-    const heldEvent = (
-      threadId: ThreadId,
-      message: string,
-    ): Omit<OrchestrationV2DomainEvent, "id"> => ({
+    const heldEvent = {
       type: "turn-item.updated",
-      threadId,
+      threadId: thread.id,
       occurredAt: now,
       payload: {
-        id: threadId === thread.id ? itemId : TurnItemId.make(`${itemId}:owner:${threadId}`),
-        threadId,
+        id: itemId,
+        threadId: thread.id,
         runId: null,
         nodeId: null,
         providerThreadId: null,
@@ -2653,21 +2651,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         status: "failed",
         type: "error",
         title: "Delegated completion held",
-        failure: makeProviderFailure({ message, class: "validation_error" }),
+        failure: makeProviderFailure({ message: reason, class: "validation_error" }),
         startedAt: now,
         completedAt: now,
         updatedAt: now,
       },
-    });
-    const events = [heldEvent(thread.id, reason)];
+    } satisfies Omit<Extract<OrchestrationV2DomainEvent, { type: "turn-item.updated" }>, "id">;
     const effects: PendingOrchestrationEffectV2[] = [];
     const reportTo = thread.reportTo;
     const ownerId = reportTo?.threadId ?? thread.lineage.parentThreadId;
     const ownerMessage = `${reason} Open thread ${thread.id} to inspect the held result.`;
+    // Local owners are woken by ReportToNotices; a linked owner's send is written with the item.
     if (reportTo?.environmentId !== undefined) {
-      const noticeId = MessageId.make(
-        `message:report-to:${encodeURIComponent(thread.id)}:${itemId}`,
-      );
+      const noticeId = MessageId.make(`${reportToHoldNoticePrefix(thread.id)}${itemId}`);
       const id = EffectOutbox.peerReportEffectPrefix(reportTo, "send") + noticeId;
       effects.push({
         id,
@@ -2679,7 +2675,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ownerId: reportTo.threadId,
           ...(reportTo.boundAt === undefined ? {} : { boundAt: reportTo.boundAt }),
           notice: {
-            deliveryHold: true,
             send: {
               messageId: noticeId,
               text: ownerMessage,
@@ -2689,19 +2684,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         },
       });
-    } else if (ownerId !== null && ownerId !== thread.id) {
-      const owner = yield* projectionStore.findThread(ownerId);
-      if (
-        owner != null &&
-        owner.deletedAt === null &&
-        owner.archivedAt === null &&
-        (reportTo == null || canDeliverReportTo(thread, owner, true))
-      ) {
-        events.push(heldEvent(ownerId, ownerMessage));
-      }
     }
     yield* Effect.logWarning(reason, { threadId: thread.id, messageId, ownerId });
-    yield* writeSystemEvents(events, effects);
+    yield* writeSystemEvents([heldEvent], effects);
   });
 
   const offerDelegatedCompletionDelivery =
