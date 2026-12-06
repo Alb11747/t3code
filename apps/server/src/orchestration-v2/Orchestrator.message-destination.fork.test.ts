@@ -9,6 +9,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
@@ -134,8 +135,11 @@ const scenarios = [
   "compatible-account",
   "retained-order",
   "same-instance-active",
+  "missing-session-binding",
+  "mismatched-session-binding",
   "missing-active",
   "busy-queue",
+  "missing-queued-provider-thread",
   "busy-same-conversation",
   "busy-self-compact",
   "compact-backlog-refused",
@@ -163,6 +167,9 @@ const scenarios = [
 
 it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, providerDriver }) =>
   Effect.gen(function* () {
+    const missingSession = scenario === "missing-session-binding";
+    const mismatchedSession = scenario === "mismatched-session-binding";
+    const brokenSessionId = ProviderSessionId.make("session:broken-destination");
     const queuedContextPolicies = scenario === "queued-context-policies";
     const busySameConversation = scenario === "busy-same-conversation";
     const usageLimited = scenario === "compact-backlog-usage-limit";
@@ -171,9 +178,11 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
       providerFailed ||
       scenario === "compact-backlog-refused" ||
       scenario === "compact-backlog-grew";
+    const missingQueuedProviderThread = scenario === "missing-queued-provider-thread";
     const busyQueue =
       guardedCompact ||
       scenario === "busy-queue" ||
+      missingQueuedProviderThread ||
       busySameConversation ||
       scenario === "busy-self-compact" ||
       queuedContextPolicies;
@@ -190,18 +199,21 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
       epoch,
       providerDriver,
     );
-    const retained = providerThread(
-      "native:retained",
-      targetInstanceId,
-      scenario === "small"
-        ? 199_999
-        : scenario === "busy-preparing" || queuedContextPolicies || guardedCompact
-          ? 1_000
-          : 500_000,
-      20,
-      epoch,
-      providerDriver,
-    );
+    const retained = {
+      ...providerThread(
+        "native:retained",
+        targetInstanceId,
+        scenario === "small"
+          ? 199_999
+          : scenario === "busy-preparing" || queuedContextPolicies || guardedCompact
+            ? 1_000
+            : 500_000,
+        20,
+        epoch,
+        providerDriver,
+      ),
+      ...(missingSession || mismatchedSession ? { providerSessionId: brokenSessionId } : {}),
+    };
     const recent = providerThread(
       "native:recent",
       targetInstanceId,
@@ -210,7 +222,10 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
       DateTime.makeUnsafe(69 * 60_000),
       providerDriver,
     );
-    const active = scenario === "same-instance-active" || providerFailed ? retained : first;
+    const active =
+      scenario === "same-instance-active" || providerFailed || missingSession || mismatchedSession
+        ? retained
+        : first;
     yield* orchestrator.dispatch({
       type: "thread.create",
       commandId: CommandId.make("create:message-destination"),
@@ -228,6 +243,28 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
     const { thread } = yield* orchestrator.getThreadRecords(threadId, []);
     yield* sink.write({
       events: [
+        ...(mismatchedSession
+          ? [
+              {
+                id: EventId.make("event:mismatched-session"),
+                type: "provider-session.attached" as const,
+                threadId,
+                occurredAt: epoch,
+                payload: {
+                  id: brokenSessionId,
+                  driver: providerDriver,
+                  providerInstanceId: firstInstanceId,
+                  status: "ready" as const,
+                  cwd: "/workspace",
+                  model: modelSelection.model,
+                  capabilities: ClaudeProviderCapabilitiesV2,
+                  createdAt: epoch,
+                  updatedAt: epoch,
+                  lastError: null,
+                },
+              },
+            ]
+          : []),
         ...[first, retained, recent].map((payload) => ({
           id: EventId.make(`event:${payload.id}`),
           type: "provider-thread.updated" as const,
@@ -345,6 +382,18 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
         ? { scheduledTaskId: ScheduledTaskId.make("scheduled:control") }
         : {}),
     };
+    if (missingSession || mismatchedSession) {
+      const sent = yield* messages.sendToThread(input);
+      expect(sent.delivery).toBe("started");
+      expect(sent.run.providerThreadId).toBe(retained.id);
+      const { providerThreads } = yield* orchestrator.getThreadRecords(threadId, [
+        "providerThreads",
+      ]);
+      expect(providerThreads.find((row) => row.id === retained.id)?.providerSessionId).not.toBe(
+        brokenSessionId,
+      );
+      return;
+    }
     if (scenario === "compact") {
       const fyi = yield* messages.sendToThread({
         ...input,
@@ -640,13 +689,28 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
     expect(sent.run.providerThreadId).toBe(
       scenario === "compatible-account" ? first.id : retained.id,
     );
-    if (scenario === "busy-queue") {
+    if (scenario === "busy-queue" || missingQueuedProviderThread) {
       expect(sent.delivery).toBe("queued");
       const { runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
       const busy = runs.find((run) => run.id !== sent.run.id)!;
       const now = yield* DateTime.now;
       yield* sink.write({
         events: [
+          ...(missingQueuedProviderThread
+            ? [
+                {
+                  id: EventId.make("event:queued-provider-thread-missing"),
+                  type: "run.updated" as const,
+                  threadId,
+                  runId: sent.run.id,
+                  occurredAt: now,
+                  payload: {
+                    ...sent.run,
+                    providerThreadId: ProviderThreadId.make("native:missing-queued"),
+                  },
+                },
+              ]
+            : []),
           {
             id: EventId.make("event:busy-work-ended"),
             type: "run.updated",
@@ -669,6 +733,7 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
       layerTest(
         scenario === "compatible-account" ||
           scenario === "busy-queue" ||
+          scenario === "missing-queued-provider-thread" ||
           scenario === "busy-same-conversation" ||
           scenario === "busy-self-compact" ||
           scenario === "busy-preparing",
