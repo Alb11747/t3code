@@ -139,6 +139,8 @@ const scenarios = [
   "mismatched-session-binding",
   "missing-active",
   "busy-queue",
+  "cold queued root without a predecessor binding",
+  "missing queued binding after confirmed compaction",
   "missing-queued-provider-thread",
   "busy-same-conversation",
   "busy-self-compact",
@@ -178,9 +180,13 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
       providerFailed ||
       scenario === "compact-backlog-refused" ||
       scenario === "compact-backlog-grew";
+    const coldQueuedRoot = scenario === "cold queued root without a predecessor binding";
+    const missingBindingAfterCompact =
+      scenario === "missing queued binding after confirmed compaction";
     const missingQueuedProviderThread = scenario === "missing-queued-provider-thread";
     const busyQueue =
       guardedCompact ||
+      coldQueuedRoot ||
       scenario === "busy-queue" ||
       missingQueuedProviderThread ||
       busySameConversation ||
@@ -394,7 +400,7 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
       );
       return;
     }
-    if (scenario === "compact") {
+    if (scenario === "compact" || missingBindingAfterCompact) {
       const fyi = yield* messages.sendToThread({
         ...input,
         commandId: CommandId.make("send:passive-inbox"),
@@ -410,6 +416,104 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
       const stored = yield* orchestrator.getThreadRecords(threadId, ["messages"]);
       expect(stored.messages.filter((message) => message.text === "/compact")).toHaveLength(1);
       expect(stored.messages.filter((message) => message.id === input.messageId)).toHaveLength(1);
+      if (!missingBindingAfterCompact) return;
+      const { thread, runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
+      const compact = runs.find((run) => run.userMessageId === sent.run.afterCompactionMessageId)!;
+      expect(compact.providerThreadId).toBe(retained.id);
+      const now = yield* DateTime.now;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("event:completed-compact"),
+            type: "run.updated",
+            threadId,
+            runId: compact.id,
+            occurredAt: now,
+            payload: { ...compact, status: "completed", completedAt: now },
+          },
+          {
+            id: EventId.make("event:compact-success"),
+            type: "turn-item.updated",
+            threadId,
+            runId: compact.id,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("item:compact-success"),
+              type: "compaction",
+              driver: providerDriver,
+              threadId,
+              runId: compact.id,
+              nodeId: compact.rootNodeId,
+              providerThreadId: compact.providerThreadId,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 50,
+              status: "completed",
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+            },
+          },
+          {
+            id: EventId.make("event:lost-queued-destination"),
+            type: "run.updated",
+            threadId,
+            runId: sent.run.id,
+            occurredAt: now,
+            payload: {
+              ...sent.run,
+              providerThreadId: ProviderThreadId.make("native:missing-queued"),
+            },
+          },
+          {
+            id: EventId.make("event:valid-uncompacted-destination"),
+            type: "thread.metadata-updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              ...thread,
+              activeProviderThreadId: recent.id,
+              modelSelection,
+              providerInstanceId: targetInstanceId,
+            },
+          },
+        ],
+      });
+      yield* orchestrator.resumeQueuedRuns;
+      const resumed = (yield* orchestrator.getThreadRecords(threadId, ["runs"])).runs.find(
+        (run) => run.id === sent.run.id,
+      );
+      expect(resumed).toMatchObject({ status: "starting", providerThreadId: retained.id });
+
+      return;
+    }
+    if (coldQueuedRoot) {
+      const { thread, runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
+      const busy = runs.find((run) => run.userMessageId === "message:busy-work")!;
+      const missing = ProviderThreadId.make("native:missing-busy");
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("event:missing-busy-thread"),
+            type: "run.updated",
+            threadId,
+            runId: busy.id,
+            occurredAt: epoch,
+            payload: { ...busy, providerThreadId: missing },
+          },
+          {
+            id: EventId.make("event:missing-active-pointer"),
+            type: "thread.metadata-updated",
+            threadId,
+            occurredAt: epoch,
+            payload: { ...thread, activeProviderThreadId: missing },
+          },
+        ],
+      });
+      const failure = yield* Effect.flip(messages.sendToThread(input));
+      expect(failure).toBeInstanceOf(ThreadManagement.ThreadManagementContextPolicyError);
       return;
     }
     if (queuedContextPolicies) {
