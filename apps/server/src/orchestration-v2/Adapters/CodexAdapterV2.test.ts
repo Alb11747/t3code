@@ -1035,7 +1035,7 @@ function withOrchestratorConfigReads(
               ...entry.frame.params.input,
               {
                 type: "text",
-                text: "<t3_code_turn_notices>\nLast reported context: unknown tokens used. Advisory compaction threshold: 120000 tokens. Idle before this message: no earlier turn recorded.\n</t3_code_turn_notices>",
+                text: "<t3_code_turn_notices>\nLast reported context: unknown tokens used. Advisory compaction threshold: 200000 tokens. Idle before this message: no earlier turn recorded.\n</t3_code_turn_notices>",
               },
             ],
           },

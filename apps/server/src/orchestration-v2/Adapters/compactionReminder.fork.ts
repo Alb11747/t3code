@@ -1,7 +1,8 @@
 import type { ProviderTurnNoticeInput } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 
-export const DEFAULT_ADVISORY_COMPACTION_THRESHOLD = 120_000;
+// Matches the coordinator milestone target; watch-only threads set their own lower limit.
+export const DEFAULT_ADVISORY_COMPACTION_THRESHOLD = 200_000;
 
 export interface CompactionReminder {
   readonly usedTokens: number | undefined;

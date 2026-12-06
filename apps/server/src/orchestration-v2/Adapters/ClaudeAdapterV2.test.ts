@@ -4859,7 +4859,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           hookSpecificOutput: {
             hookEventName: "UserPromptSubmit",
             additionalContext:
-              'Last reported context: unknown tokens used. Advisory compaction threshold: 120000 tokens. Idle before this message: no earlier turn recorded. At a useful milestone, you can compact and continue by queuing a message to your own thread with contextPolicy:"compact".',
+              'Last reported context: unknown tokens used. Advisory compaction threshold: 200000 tokens. Idle before this message: no earlier turn recorded. At a useful milestone, you can compact and continue by queuing a message to your own thread with contextPolicy:"compact".',
           },
         });
 
