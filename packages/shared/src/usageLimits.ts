@@ -89,14 +89,16 @@ export function exhaustedUsageWindow(
       return /^(auto|default|grok|composer)/.test(model) ? auto && api : api;
     }
     case "antigravity": {
-      // `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets.
+      // Older readings name the pool instead of listing the models it gates.
       const family = model.match(/^(gemini|claude|gpt)-/)?.[1];
       return exhausted.find((window) => {
-        const pool = window.id.match(/^(gemini|3p)-/)?.[1];
+        if (window.modelIds !== undefined || window.providerIds !== undefined) return true;
+        const pool = window.id.match(/^(gemini|claude|gpt|3p)-/)?.[1];
         return (
           pool === undefined ||
           family === undefined ||
-          (pool === "gemini") === (family === "gemini")
+          pool === family ||
+          (pool === "3p" && (family === "claude" || family === "gpt"))
         );
       });
     }

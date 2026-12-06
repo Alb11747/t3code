@@ -15394,8 +15394,15 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           }),
         );
         yield* Queue.take(harness.sessionInits);
-        yield* Queue.fail(harness.queryQueues[1]!, startupExitError());
-        yield* Queue.take(harness.terminals);
+        yield* Queue.fail(
+          harness.queryQueues[1]!,
+          new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+            method: "fromAsyncIterable",
+            cause: { status: 400 },
+          }),
+        );
+        const terminal2 = yield* Queue.take(harness.terminals);
+        assert.isUndefined(terminal2.promptDropped);
 
         yield* harness.startTurn(3);
         assert.deepStrictEqual(harness.openedResumes, [false, false, true]);

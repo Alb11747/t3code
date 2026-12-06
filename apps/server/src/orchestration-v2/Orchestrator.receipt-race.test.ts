@@ -378,21 +378,17 @@ it.effect.each([true, false])(
         assert.equal(providerStart.mock.calls.length, 0);
         yield* worker.runOnce();
       } else {
-        const getRun = projections.getRun;
-        let planned = false;
-        using _read = vi.spyOn(projections, "getRun").mockImplementation((...args) =>
-          getRun(...args).pipe(
-            Effect.tap(() =>
-              Effect.suspend(() => {
-                if (planned) return Effect.void;
-                planned = true;
-                return worker.runOnce().pipe(Effect.orDie, Effect.asVoid);
-              }),
-            ),
-          ),
-        );
+        const beforeClaim = yield* projections.getRun(threadId, run.id);
+        assert.equal(beforeClaim?.codexUsageHold?.token, token);
+        assert.isTrue(yield* worker.runOnce());
+        assert.equal((yield* projections.getRun(threadId, run.id))?.status, "running");
+
+        // Replay the grant's pre-claim read without holding the thread lock during submission.
+        using read = vi
+          .spyOn(projections, "getRun")
+          .mockImplementationOnce(() => Effect.succeed(beforeClaim));
         assert.isTrue(Exit.isFailure(yield* Effect.exit(grant)));
-        assert.isTrue(planned);
+        assert.isAtLeast(read.mock.calls.length, 2);
       }
       assert.equal(providerStart.mock.calls.length, 1);
       assert.equal(

@@ -2546,13 +2546,14 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
     );
 
     it.effect.each([
-      { initialized: false, stderr: "SyntaxError", recovers: false },
-      { initialized: true, stderr: "SyntaxError", recovers: true },
-      // Network evidence keeps a pre-init crash transient.
-      { initialized: false, stderr: "Error: connect ECONNREFUSED 127.0.0.1:443", recovers: true },
+      { initialized: false, stderr: "SyntaxError", recovers: false, wrapped: false },
+      { initialized: true, stderr: "SyntaxError", recovers: true, wrapped: false },
+      // Network evidence keeps a pre-init crash transient, including after the startup wrapper.
+      { initialized: false, stderr: "connect ECONNREFUSED", recovers: true, wrapped: false },
+      { initialized: false, stderr: "connect ECONNREFUSED", recovers: true, wrapped: true },
     ])(
-      "a nonzero process exit with $stderr retries when transient (received init: $initialized)",
-      ({ initialized, stderr, recovers }) =>
+      "a nonzero process exit with $stderr retries when transient (received init: $initialized, wrapped: $wrapped)",
+      ({ initialized, stderr, recovers, wrapped }) =>
         Effect.gen(function* () {
           const errors = yield* Queue.unbounded<ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>();
           const harness = yield* makeWakeHarnessWithOptions({
@@ -2565,17 +2566,21 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
           yield* TestClock.adjust(7_500);
           yield* harness.until(() => harness.offeredMessages.length === 2);
           if (initialized) yield* harness.offerAndWait(wakeTurnInit);
+          const nativeExit = Object.assign(
+            new Error(`Claude Code process exited with code 1. stderr: ${stderr}`),
+            { errorClass: "process_exited_nonzero", exitCode: 1 },
+          );
           yield* Queue.offer(
             errors,
             new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
               method: "fromAsyncIterable",
-              cause: Object.assign(
-                new Error(`Claude Code process exited with code 1. stderr: ${stderr}`),
-                {
-                  errorClass: "process_exited_nonzero",
-                  exitCode: 1,
-                },
-              ),
+              cause: wrapped
+                ? new ClaudeAdapterV2.ClaudeCodeStartupExitError({
+                    status: "Claude Code process exited with code 1",
+                    guidance: "Check the server logs, then retry the turn.",
+                    cause: nativeExit,
+                  })
+                : nativeExit,
             }),
           );
           yield* harness.until(
@@ -2934,6 +2939,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       Effect.gen(function* () {
         const harness = yield* makeWakeHarnessWithOptions({ freshQueueOnReopen: true });
         yield* start(harness);
+        yield* harness.offerAndWait(wakeTurnInit);
         yield* harness.offerAndWait(
           makeResultFrame({
             uuid: "00000000-0000-4000-8000-000000000911",

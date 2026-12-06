@@ -17311,12 +17311,29 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     // Also cover earlier cohorts whose parent run is no longer available.
-    yield* cancelQueuedDelegatedQuestions({
-      command: input.command,
-      events: input.events,
-      projection: yield* getProjectionWithPendingEvents(thread.id, input.events),
-      now: input.now,
-    });
+    if (queuedRuns.length > 0) {
+      const records = yield* loadProjectionForCommand(input.command, ["nodes", "attempts"], {
+        nodeIds: queuedRuns.flatMap((run) => (run.rootNodeId === null ? [] : [run.rootNodeId])),
+        attemptIds: queuedRuns.flatMap((run) =>
+          run.activeAttemptId === null ? [] : [run.activeAttemptId],
+        ),
+      });
+      const queuedProjection: OrchestrationV2ThreadProjection = {
+        ...emptyProjection({ payload: thread, occurredAt: thread.updatedAt }),
+        ...records,
+        runs: queuedRuns,
+        messages: queuedMessages,
+      };
+      const pending = (yield* Ref.get(input.events)).filter(
+        (event) => event.threadId === thread.id,
+      );
+      yield* cancelQueuedDelegatedQuestions({
+        command: input.command,
+        events: input.events,
+        projection: pending.reduce(applyToProjection, queuedProjection),
+        now: input.now,
+      });
+    }
     yield* closePendingLinkRequests({ ...input, threadId: thread.id });
   });
 

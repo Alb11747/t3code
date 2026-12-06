@@ -3579,6 +3579,7 @@ it.effect.each([true, false])(
 );
 
 // regression: #33454 a steer that restarts a completion wake run left its cohort claimed forever
+// These cases dispatch the first reserved wake directly, with the continuation worker off.
 const startCompletionWake = Effect.fn("startCompletionWake")(function* (
   harness: Pick<
     Effect.Success<ReturnType<typeof nextTurnSelectionHarness>>,
@@ -3872,6 +3873,7 @@ it.effect.each(["live", "restart", "accepted before restart", "rejected"] as con
     Effect.gen(function* () {
       const harness = yield* nextTurnSelectionHarness("joined-delegated-completion", {
         canSteer: false,
+        runContinuationWorker: false,
         rejectPrompt: (turn) => path === "rejected" && turn.runOrdinal === 3,
       });
       const store = ProjectionStore.layer.pipe(
@@ -4001,6 +4003,7 @@ it.effect("wakes the parent for a sibling result after a steer restarts the comp
       const harness = yield* nextTurnSelectionHarness("steered-completion-wake", {
         canRestart: true,
         canSteer: false,
+        runContinuationWorker: false,
       });
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -4071,7 +4074,7 @@ it.effect.each([false, true])(
       Effect.gen(function* () {
         const harness = yield* nextTurnSelectionHarness(
           `steered-wake-after-compaction-${intentNamesTarget}`,
-          { canRestart: true, canSteer: false },
+          { canRestart: true, canSteer: false, runContinuationWorker: false },
         );
         yield* Effect.gen(function* () {
           const orchestrator = yield* Orchestrator.OrchestratorV2;

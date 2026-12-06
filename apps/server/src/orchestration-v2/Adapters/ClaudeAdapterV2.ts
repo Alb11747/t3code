@@ -1172,6 +1172,7 @@ export interface ClaudeAgentSdkSubagentLookupInput {
 }
 
 const isClaudeAgentSdkQueryRunnerError = Schema.is(ClaudeAgentSdkQueryRunnerError);
+const isClaudeCodeStartupExitError = Schema.is(ClaudeCodeStartupExitError);
 
 const isClaudeConversationNotFound = (cause: Cause.Cause<ClaudeAgentSdkQueryRunnerError>) => {
   const error = Cause.squash(cause);
@@ -5793,8 +5794,32 @@ function isOverloadedResult(result: SDKResultMessage): boolean {
   return result.subtype === "success" && result.api_error_status === 529;
 }
 
-const providerFailureFromQueryError = (cause: unknown, receivedInit = false) =>
-  claudeQueryErrorFailure(cause, isClaudeAgentSdkQueryRunnerError(cause), receivedInit);
+function providerFailureFromQueryError(cause: unknown, receivedInit = false) {
+  const sdkError = isClaudeAgentSdkQueryRunnerError(cause);
+  if (!sdkError || !isClaudeCodeStartupExitError(cause.cause)) {
+    return claudeQueryErrorFailure(cause, sdkError, receivedInit);
+  }
+
+  // The startup wrapper hides stderr from users; the retry policy still needs its exit evidence.
+  const startup = cause.cause;
+  const errorClass = text(field(startup.cause, "errorClass")) ?? "process_exited_nonzero";
+  const failure = claudeQueryErrorFailure(
+    {
+      cause: {
+        errorClass,
+        code: field(startup.cause, "code"),
+        status: field(startup.cause, "status"),
+        message: text(field(startup.cause, "message")),
+        startupFatal:
+          errorClass === "process_killed_by_signal" ||
+          field(startup.cause, "startupFatal") === true,
+      },
+    },
+    true,
+    false,
+  );
+  return { ...failure, message: startup.message };
+}
 
 function terminalStatusFromResult(
   message: SDKResultMessage,
