@@ -449,7 +449,7 @@ export function useThreadComposerState(input: {
     messages: selectedThreadMessages,
   });
   const runStopping = runStopRequested(selectedThreadProjection?.projection, activeRunId);
-  const deferSteerForCompaction = compactCommandIsActive && !runStopping;
+  const deferSteerForCompaction = isCompacting && compactionBlocksSteer && !runStopping;
   const canSteerActiveTurn =
     (queueWorkflow?.canPromoteToSteer === true || turnPending) &&
     !compactionBlocksSteer &&
@@ -905,7 +905,7 @@ export function useThreadComposerState(input: {
     const followUpAction = resolveComposerDispatchMode({
       running:
         turnPending ||
-        (activeThreadBusy && (canSteerActiveTurn || compactCommandIsActive || runStopping)),
+        (activeThreadBusy && (canSteerActiveTurn || deferSteerForCompaction || runStopping)),
       alternateModifier: false,
       ...(followUpOverride === undefined ? {} : { actionOverride: followUpOverride }),
       activeTurnDefault,

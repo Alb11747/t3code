@@ -37,6 +37,7 @@ export function resolveComposerSendPresentation(
     readonly editingQueuedMessage: boolean;
     readonly running: boolean;
     readonly canSteer: boolean;
+    readonly deferSteerForCompaction?: boolean;
     readonly followUpBehavior: ActiveTurnComposerAction;
     /** The message waits before it is delivered: offline, or behind the thread's queue. */
     readonly deliveryDeferred: boolean;
@@ -66,17 +67,25 @@ export function resolveComposerSendPresentation(
           alternate: null,
         };
   }
-  const action: ActiveTurnComposerAction = input.canSteer ? input.followUpBehavior : "queue";
-  const alternate = resolveComposerDispatchMode({
-    running: input.running,
-    alternateModifier: true,
-    activeTurnDefault: input.followUpBehavior,
-    canSteer: input.canSteer,
-  });
+  const dispatch = (alternateModifier: boolean) =>
+    resolveComposerDispatchMode({
+      running: input.running,
+      alternateModifier,
+      activeTurnDefault: input.followUpBehavior,
+      canSteer: input.canSteer,
+      deferSteerForCompaction: input.deferSteerForCompaction ?? false,
+    });
+  const mode = dispatch(false);
+  const action = mode === "auto" ? "steer" : mode;
+  const alternateMode = dispatch(true);
+  const alternate = alternateMode === "auto" ? "steer" : alternateMode;
   return {
-    label: resolve(ACTION_LABEL[action]),
-    icon: action === "steer" ? "arrow.turn.left.up" : "list.number",
+    label:
+      mode === "auto"
+        ? resolve(msg({ context: "verb, sends the message" })`Send`)
+        : resolve(ACTION_LABEL[action]),
+    icon: mode === "auto" ? "arrow.up" : action === "steer" ? "arrow.turn.left.up" : "list.number",
     action,
-    alternate: alternate === "auto" || alternate === action ? null : alternate,
+    alternate: alternate === action ? null : alternate,
   };
 }

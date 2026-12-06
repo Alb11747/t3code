@@ -4289,7 +4289,8 @@ export default function ChatView(props: ChatViewProps) {
                                 sendQueuesBehindSetup={sendQueuesBehindSetup}
                                 canSteer={canSteer}
                                 deferSteerForCompaction={
-                                  compactCommandIsActive &&
+                                  isCompacting &&
+                                  !canSteer &&
                                   !runStopRequested(serverProjection, activeRuntime?.activeRunId)
                                 }
                                 canInterrupt={canInterruptRunningThread}
