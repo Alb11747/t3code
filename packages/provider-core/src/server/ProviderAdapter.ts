@@ -634,7 +634,6 @@ export interface ProviderTurnNoticeInput {
   readonly usedTokens: number | undefined;
   readonly threshold: number;
   readonly idleBeforeMessageMs: number | null;
-  readonly hasT3Mcp: boolean;
 }
 
 export interface PreparedProviderTurnNotices {

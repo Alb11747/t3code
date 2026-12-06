@@ -240,10 +240,7 @@ import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { resolveAutoCompactLimit } from "../../provider/autoCompactLimit.fork.ts";
-import {
-  DEFAULT_ADVISORY_COMPACTION_THRESHOLD,
-  prepareCompactionNotice,
-} from "./compactionReminder.fork.ts";
+import { prepareCompactionNotice } from "./compactionReminder.fork.ts";
 import * as ClaudeKeepWarm from "../../provider/ClaudeKeepWarm.fork.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
@@ -329,6 +326,7 @@ function claudePromptCacheTtlMs(
 
 // Claude Code accepts auto-compact windows from 100,000 tokens and caps one at the model's context.
 const CLAUDE_MIN_AUTO_COMPACT_WINDOW = 100_000;
+const CLAUDE_DEFAULT_ADVISORY_COMPACTION_THRESHOLD = 200_000;
 // Claude Code's upper bound for the window, used only when the model's own window is unknown.
 const CLAUDE_MAX_AUTO_COMPACT_WINDOW = 1_000_000;
 
@@ -16554,9 +16552,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 const noticeInput = {
                   usedTokens: context.input.providerThread.contextUsage?.usedTokens,
                   threshold:
-                    threadAutoCompactLimit(context.input) ?? DEFAULT_ADVISORY_COMPACTION_THRESHOLD,
+                    threadAutoCompactLimit(context.input) ??
+                    CLAUDE_DEFAULT_ADVISORY_COMPACTION_THRESHOLD,
                   idleBeforeMessageMs,
-                  hasT3Mcp: mcpSession !== undefined,
                 };
                 const notices = yield* (
                   context.input.prepareTurnNotices ?? prepareCompactionNotice

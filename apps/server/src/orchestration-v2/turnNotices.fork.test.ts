@@ -13,7 +13,6 @@ const CONTEXT = {
   usedTokens: 35_000,
   threshold: 120_000,
   idleBeforeMessageMs: 42_999,
-  hasT3Mcp: false,
 };
 const usage = (usedPercent: number, reset?: number) => ({
   text: `Usage: Codex (as of 2026-12-05T09:00Z) Pro 5h ${usedPercent}%`,
@@ -74,8 +73,8 @@ describe("turn notices", () => {
     ).toBeUndefined();
     const above = { ...grown, usedTokens: 120_000 };
     const atThreshold = selectTurnNotices(above, undefined, NOW, next!.shown)!;
-    expect(selectTurnNotices(above, undefined, NOW, atThreshold.shown)?.text).toContain(
-      "120000 tokens used",
+    expect(selectTurnNotices(above, undefined, NOW, atThreshold.shown)?.text).toBe(
+      "This thread's context is 120,000 tokens, at the ideal compaction threshold of 120,000 tokens. Consider compacting.",
     );
   });
 

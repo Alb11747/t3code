@@ -41,7 +41,7 @@ function contextNotice(context: ProviderTurnNoticeInput, previous: ShownNotices[
     (usedTokens >= threshold ||
       usedTokens - (previous?.usedTokens ?? 0) >= threshold * CONTEXT_NOTICE_MIN_GROWTH_FRACTION);
   if (previous === undefined || grew) {
-    return formatCompactionReminder(context, context.hasT3Mcp);
+    return formatCompactionReminder(context);
   }
 }
 

@@ -1318,7 +1318,7 @@ export const buildMessages = (sample: Sample) => {
       push(
         "user",
         reminder(
-          `UserPromptSubmit hook additional context: ${formatCompactionReminder(compaction, true)}`,
+          `UserPromptSubmit hook additional context: ${formatCompactionReminder(compaction)}`,
         ),
       );
     }

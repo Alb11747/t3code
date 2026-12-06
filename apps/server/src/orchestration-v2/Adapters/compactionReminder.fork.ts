@@ -9,26 +9,26 @@ export interface CompactionReminder {
   readonly idleBeforeMessageMs: number | null;
 }
 
-export function formatCompactionReminder(
-  { usedTokens, threshold, idleBeforeMessageMs }: CompactionReminder,
-  hasT3Mcp: boolean,
-): string {
+export function formatCompactionReminder({
+  usedTokens,
+  threshold,
+  idleBeforeMessageMs,
+}: CompactionReminder): string {
+  if (usedTokens !== undefined && usedTokens >= threshold) {
+    const position = usedTokens === threshold ? "at" : "past";
+    return `This thread's context is ${usedTokens.toLocaleString("en-US")} tokens, ${position} the ideal compaction threshold of ${threshold.toLocaleString("en-US")} tokens. Consider compacting.`;
+  }
   return [
     `Last reported context: ${usedTokens ?? "unknown"} tokens used.`,
     `Advisory compaction threshold: ${threshold} tokens.`,
     idleBeforeMessageMs === null
       ? "Idle before this message: no earlier turn recorded."
       : `Idle before this message: ${Math.floor(idleBeforeMessageMs / 1000)} seconds.`,
-    ...(hasT3Mcp
-      ? [
-          'At a useful milestone, you can compact and continue by queuing a message to your own thread with contextPolicy:"compact".',
-        ]
-      : []),
   ].join(" ");
 }
 
 export const prepareCompactionNotice = (context: ProviderTurnNoticeInput) =>
   Effect.succeed({
-    text: formatCompactionReminder(context, context.hasT3Mcp),
+    text: formatCompactionReminder(context),
     markSubmitted: Effect.void,
   });
