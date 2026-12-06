@@ -34,6 +34,7 @@ const snapshots = [
   {
     id: "hub",
     kind: "cliproxy",
+    origin: "http://hub.test",
     accounts: [
       { id: "a.json", driver: "claudeAgent", routerAlias: LEGACY_WORK, email: "work@example.com" },
       {
@@ -110,7 +111,11 @@ function testLayer(input: {
             {
               instanceId: "claude",
               driver: "claudeAgent",
-              auth: { status: "authenticated", type: "customEndpoint" },
+              auth: {
+                status: "authenticated",
+                type: "customEndpoint",
+                endpoint: "http://hub.test",
+              },
             } as unknown as ServerProvider,
           ]),
         }),

@@ -36,10 +36,12 @@ const RENAMED = { [LEGACY_OWNER]: OWNER, [LEGACY_OTHER]: OTHER };
 const NOW = Date.parse("2026-11-14T12:00:00.000Z");
 const threadId = "thread-1" as never;
 
+const HUB_ORIGIN = "http://hub.test";
+const CODEX_HUB_ORIGIN = "http://codex-hub.test";
 const provider = {
   instanceId: "claude",
   driver: "claudeAgent",
-  auth: { status: "authenticated", type: "customEndpoint" },
+  auth: { status: "authenticated", type: "customEndpoint", endpoint: HUB_ORIGIN },
 } as unknown as ServerProvider;
 const hubAccount = (routerAlias: string, email: string) => ({
   id: `${routerAlias}.json`,
@@ -56,6 +58,7 @@ const snapshots = [
   {
     id: "hub",
     kind: "cliproxy",
+    origin: HUB_ORIGIN,
     label: "Hub",
     checkedAt: "2026-11-14T12:00:00.000Z",
     accounts: [
@@ -71,7 +74,7 @@ const modelSelection = { instanceId: "claude", model: "claude-sonnet-5-5" };
 const codexProvider = {
   instanceId: "codex",
   driver: "codex",
-  auth: { status: "authenticated", type: "customEndpoint" },
+  auth: { status: "authenticated", type: "customEndpoint", endpoint: HUB_ORIGIN },
 } as unknown as ServerProvider;
 const withCodex = snapshots.map((source) => ({
   ...source,
@@ -114,6 +117,8 @@ function testLayer(input: {
   readonly choices?: Record<string, unknown>;
   readonly codex?: boolean;
   readonly separateCodexHub?: boolean;
+  readonly otherClaudeHub?: boolean;
+  readonly claudeEndpoint?: string;
   readonly unpinError?: UsageLimitSourceError;
   readonly previousHubUnavailable?: boolean;
   readonly providerTurns?: ReadonlyArray<unknown>;
@@ -135,13 +140,32 @@ function testLayer(input: {
         {
           ...withCodex[0]!,
           id: "codex-hub",
+          origin: CODEX_HUB_ORIGIN,
           accounts: withCodex[0]!.accounts.filter((account) => account.driver === "codex"),
         },
       ] as ReadonlyArray<UsageLimitSourceSnapshot>)
     : input.codex
       ? withCodex
       : snapshots;
-  const sources = input.quotaSource ? [...current, input.quotaSource] : current;
+  const sources = [
+    ...current,
+    ...(input.quotaSource ? [input.quotaSource] : []),
+    ...(input.otherClaudeHub
+      ? [
+          {
+            ...snapshots[0]!,
+            id: UsageLimitSourceId.make("other-hub"),
+            origin: "http://other.test",
+          },
+        ]
+      : []),
+  ];
+  const claude = input.claudeEndpoint
+    ? { ...provider, auth: { ...provider.auth, endpoint: input.claudeEndpoint } }
+    : provider;
+  const codex = input.separateCodexHub
+    ? { ...codexProvider, auth: { ...codexProvider.auth, endpoint: CODEX_HUB_ORIGIN } }
+    : codexProvider;
   return Layer.mergeAll(
     Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
       getInstance: () =>
@@ -155,7 +179,7 @@ function testLayer(input: {
         } as never),
     }),
     Layer.mock(ProviderRegistry.ProviderRegistry)({
-      getProviders: Effect.succeed(runsCodex ? [provider, codexProvider] : [provider]),
+      getProviders: Effect.succeed(runsCodex ? [claude, codex] : [claude]),
     }),
     Layer.mock(UsageLimitSources.UsageLimitSources)({
       current: Effect.succeed(sources),
@@ -1271,6 +1295,32 @@ describe("ThreadAccountService.move (unowned cache, after compaction)", () => {
 });
 
 describe("ThreadAccountService.launchChoice", () => {
+  it.effect("selects the account hub at the provider endpoint when both hubs list Claude", () =>
+    Effect.gen(function* () {
+      const service = yield* ThreadAccountService.make;
+      const choice = yield* service.launchChoice({
+        instanceId: provider.instanceId,
+        account: "spare@example.com",
+        stall: false,
+      });
+      expect(choice).toMatchObject({ sourceId: "hub", account: OTHER });
+    }).pipe(Effect.provide(testLayer({ otherClaudeHub: true }))),
+  );
+
+  it.effect("refuses an account on an unrelated hub even if it is the only hub", () =>
+    Effect.gen(function* () {
+      const service = yield* ThreadAccountService.make;
+      const choice = yield* service
+        .launchChoice({
+          instanceId: provider.instanceId,
+          account: "spare@example.com",
+          stall: false,
+        })
+        .pipe(Effect.result);
+      expect(Result.isFailure(choice)).toBe(true);
+    }).pipe(Effect.provide(testLayer({ claudeEndpoint: "http://other.test" }))),
+  );
+
   it.effect.each([
     {
       name: "stores a named account on the instance's hub, waiting when asked",

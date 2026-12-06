@@ -34,6 +34,7 @@ const hub = [
   {
     id: "hub",
     kind: "cliproxy",
+    origin: "http://hub.test",
     label: "Hub",
     checkedAt: at(0),
     accounts: [
@@ -121,7 +122,9 @@ describe("UsageResetSnoozeService", () => {
     Effect.gen(function* () {
       const { result, asked } = yield* resolve({
         // Streamed windows from the last account served must not win over the router.
-        provider: claude({ type: "customEndpoint" }, [window("five_hour", 10, at(2))]),
+        provider: claude({ type: "customEndpoint", endpoint: "http://hub.test" }, [
+          window("five_hour", 10, at(2)),
+        ]),
         pick: { resetsAt: at(4) },
       });
       expect(result).toMatchObject({
@@ -142,7 +145,7 @@ describe("UsageResetSnoozeService", () => {
   it.effect("falls back to the soonest hub reset when the hub cannot preview picks", () =>
     Effect.gen(function* () {
       const { result } = yield* resolve({
-        provider: claude({ type: "customEndpoint" }, []),
+        provider: claude({ type: "customEndpoint", endpoint: "http://hub.test" }, []),
         pick: null,
       });
       expect(result).toMatchObject({
@@ -155,7 +158,9 @@ describe("UsageResetSnoozeService", () => {
   it.effect("offers a lone hub account's windows when the hub cannot preview picks", () =>
     Effect.gen(function* () {
       const { result } = yield* resolve({
-        provider: claude({ type: "customEndpoint" }, [window("five_hour", 10, at(3))]),
+        provider: claude({ type: "customEndpoint", endpoint: "http://hub.test" }, [
+          window("five_hour", 10, at(3)),
+        ]),
         pick: null,
         hubs: [{ ...hub[0]!, accounts: [hub[0]!.accounts[2]!] }],
       });
@@ -169,7 +174,7 @@ describe("UsageResetSnoozeService", () => {
   it.effect("still offers known windows when the router's overall reset is unknown", () =>
     Effect.gen(function* () {
       const { result } = yield* resolve({
-        provider: claude({ type: "customEndpoint" }, []),
+        provider: claude({ type: "customEndpoint", endpoint: "http://hub.test" }, []),
         pick: { resetsAt: null, lastAccount: "last" },
       });
       expect(result._tag).toBe("Success");
@@ -185,7 +190,7 @@ describe("UsageResetSnoozeService", () => {
   it.effect("fails instead of substituting another account when the picked reset is unknown", () =>
     Effect.gen(function* () {
       const { result } = yield* resolve({
-        provider: claude({ type: "customEndpoint" }, []),
+        provider: claude({ type: "customEndpoint", endpoint: "http://hub.test" }, []),
         pick: { resetsAt: null },
       });
       expect(result._tag).toBe("Failure");
@@ -223,7 +228,9 @@ describe("UsageResetSnoozeService", () => {
   ] as const)("offers the windows of the hub account %s the thread is on", ([alias, windows]) =>
     Effect.gen(function* () {
       const { result } = yield* resolve({
-        provider: claude({ type: "customEndpoint" }, [window("five_hour", 10, at(3))]),
+        provider: claude({ type: "customEndpoint", endpoint: "http://hub.test" }, [
+          window("five_hour", 10, at(3)),
+        ]),
         pick: { resetsAt: at(4), lastAccount: alias },
       });
       expect(result).toMatchObject({
@@ -245,14 +252,40 @@ describe("UsageResetSnoozeService", () => {
     }),
   );
 
-  it.effect("cannot tell which of several hubs a provider uses, so takes the soonest", () =>
+  it.effect("asks the router at the provider endpoint when several hubs list its driver", () =>
     Effect.gen(function* () {
       const { result, asked } = yield* resolve({
-        provider: claude({ type: "customEndpoint" }, []),
+        provider: claude({ type: "customEndpoint", endpoint: "http://other.test" }, []),
+        pick: { resetsAt: at(4) },
+        hubs: [...hub, { ...hub[0]!, id: "other-hub" as never, origin: "http://other.test" }],
+      });
+      expect(result).toMatchObject({
+        _tag: "Success",
+        success: { resetsAt: at(4), basis: "router" },
+      });
+      expect(asked).toMatchObject([{ sourceId: "other-hub" }]);
+    }),
+  );
+
+  it.effect("ignores the only configured hub when its endpoint differs", () =>
+    Effect.gen(function* () {
+      const { result, asked } = yield* resolve({
+        provider: claude({ type: "customEndpoint", endpoint: "http://other.test" }, []),
+        pick: { resetsAt: at(4) },
+      });
+      expect(result._tag).toBe("Failure");
+      expect(asked).toEqual([]);
+    }),
+  );
+
+  it.effect("refuses a reset when two hubs share the provider endpoint", () =>
+    Effect.gen(function* () {
+      const { result, asked } = yield* resolve({
+        provider: claude({ type: "customEndpoint", endpoint: "http://hub.test" }, []),
         pick: { resetsAt: at(4) },
         hubs: [...hub, { ...hub[0]!, id: "other-hub" as never }],
       });
-      expect(result).toMatchObject({ _tag: "Success", success: { basis: "soonest" } });
+      expect(result._tag).toBe("Failure");
       expect(asked).toEqual([]);
     }),
   );

@@ -1,17 +1,18 @@
 import {
+  providerBehindHub,
   type UsageResetSnooze,
   UsageResetSnoozeError,
   type UsageResetSnoozeInput,
 } from "@t3tools/contracts";
+import { instanceAccountHub } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { routerProviderOf } from "./cliproxyApi.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
 import { accountResetAtMs, soonestHubReset, windowResets } from "./usageResetSnooze.fork.ts";
-
-const ROUTER_PROVIDERS = { claudeAgent: "claude", codex: "codex" } as const;
 
 /** Fork: when a thread's next message could run again, for "Snooze until usage resets". */
 export const make = Effect.gen(function* () {
@@ -49,10 +50,7 @@ export const make = Effect.gen(function* () {
     // the hub can say which account comes next. Claude marks a gateway as a custom endpoint;
     // Codex marks native usage unsupported for custom providers (not for direct API keys).
     const own = provider.usageLimits;
-    const behindHub =
-      provider.auth.type === "customEndpoint" ||
-      (own?.unavailable?.reason === "unsupported" && provider.auth.type !== "apiKey");
-    if (!behindHub) {
+    if (!providerBehindHub(provider)) {
       return yield* answer(
         own && own.windows.length > 0 ? accountResetAtMs(provider.driver, own, model, now) : null,
         { basis: "account", windows: windowResets(provider.driver, own, model, now) },
@@ -60,22 +58,21 @@ export const make = Effect.gen(function* () {
       );
     }
 
-    // Hub settings do not name the provider endpoint they serve, so only a single hub holding
-    // this provider's accounts identifies where the thread's requests go.
-    const hubs = (yield* sources.current).filter((source) =>
-      source.accounts.some((account) => account.driver === provider.driver),
-    );
-    const routerProvider = Object.hasOwn(ROUTER_PROVIDERS, provider.driver)
-      ? ROUTER_PROVIDERS[provider.driver as keyof typeof ROUTER_PROVIDERS]
-      : undefined;
-    if (hubs.length === 1 && routerProvider !== undefined) {
+    const hub = instanceAccountHub(provider, yield* sources.current);
+    if (hub === null) {
+      return yield* new UsageResetSnoozeError({
+        detail: "No usage reset time is known for this provider.",
+      });
+    }
+    const routerProvider = routerProviderOf(provider.driver);
+    if (routerProvider !== undefined) {
       // The router binds accounts to native sessions, so the session names the thread's account.
       const target = yield* orchestrator
         .resolveMessageProviderThread(input.threadId, input.modelSelection)
         .pipe(Effect.orElseSucceed(() => undefined));
       const session = target?.nativeThreadRef?.nativeId;
       const pick = yield* sources.nextPickReset({
-        sourceId: hubs[0]!.id,
+        sourceId: hub.id,
         provider: routerProvider,
         model,
         ...(session ? { session } : {}),
@@ -83,8 +80,8 @@ export const make = Effect.gen(function* () {
       if (pick !== null) {
         // Windows are those of the account the conversation is on, whose readings the hub has.
         // The router names accounts as it does now; the snapshot's aliases can trail it.
-        const rename = yield* sources.routerAlias(hubs[0]!.id);
-        const last = hubs[0]!.accounts.find(
+        const rename = yield* sources.routerAlias(hub.id);
+        const last = hub.accounts.find(
           (account) =>
             account.driver === provider.driver &&
             account.routerAlias !== undefined &&
@@ -102,9 +99,7 @@ export const make = Effect.gen(function* () {
       }
     }
 
-    const candidates = hubs.flatMap((source) =>
-      source.accounts.filter((account) => account.driver === provider.driver),
-    );
+    const candidates = hub.accounts.filter((account) => account.driver === provider.driver);
     const soonest = soonestHubReset(candidates, model, now);
     // Only a lone account is surely the thread's, so only its windows can be offered.
     return yield* answer(

@@ -18,7 +18,6 @@ import {
   RouterAccountAlias,
   RouterProvider,
   type RunId,
-  type ServerProvider,
   type ServerProviderUsageLimits,
   type ThreadAccountChoice,
   type ThreadAccountEndInput,
@@ -43,7 +42,11 @@ import {
   threadAccountChoiceFor,
   threadAccountChoiceStalls,
 } from "@t3tools/contracts";
-import { codexHubUsage, compareUsageWindowKinds } from "@t3tools/shared/usageLimits";
+import {
+  codexHubUsage,
+  compareUsageWindowKinds,
+  instanceAccountHub as hubSourceOf,
+} from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
@@ -223,18 +226,7 @@ const bareSession = (session: string) => session.replace(/^(claude|codex):/, "")
 // account served its last turn.
 export const behindHub = providerBehindHub;
 
-// Hub settings do not name the endpoint they serve, so only a single hub holding the provider's
-// accounts identifies where its requests go, as for "Snooze until usage resets".
-export const hubSourceOf = (
-  provider: ServerProvider,
-  sources: ReadonlyArray<UsageLimitSourceSnapshot>,
-): UsageLimitSourceSnapshot | null => {
-  if (!behindHub(provider)) return null;
-  const hubs = sources.filter((source) =>
-    source.accounts.some((account) => account.driver === provider.driver),
-  );
-  return hubs.length === 1 ? hubs[0]! : null;
-};
+export { hubSourceOf };
 
 // Fork: an HTTP quota reading with its age, since its source may read it only every few hours.
 const quotaSummary = (

@@ -26,7 +26,7 @@ export const hubModelAliasesOf = (
   for (const provider of providers) {
     const channel = routerProviderOf(provider.driver);
     const source = channel ? hubSourceOf(provider, sources) : null;
-    if (!channel || !source?.origin || source.origin !== provider.auth.endpoint) continue;
+    if (!channel || !source) continue;
     const aliases = source.modelAliases?.[channel];
     if (aliases && Object.keys(aliases).length > 0) out.set(provider.instanceId, aliases);
   }

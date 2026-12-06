@@ -71,7 +71,12 @@ const harness = (driver: "codex" | "claudeAgent", options: { readonly booting?: 
     }),
     Layer.mock(UsageLimitSources.UsageLimitSources)({
       current: Effect.succeed([
-        { id: sourceId, accounts: [{ driver: ProviderDriverKind.make(driver) }] } as never,
+        {
+          id: sourceId,
+          kind: "cliproxy",
+          origin: hub.url,
+          accounts: [{ driver: ProviderDriverKind.make(driver) }],
+        } as never,
       ]),
       nextPick: () =>
         Effect.succeed(
@@ -108,8 +113,7 @@ const harness = (driver: "codex" | "claudeAgent", options: { readonly booting?: 
                 {
                   instanceId,
                   driver: ProviderDriverKind.make(driver),
-                  // Behind a hub, as hubSourceOf requires.
-                  auth: { type: "customEndpoint" },
+                  auth: { type: "customEndpoint", endpoint: hub.url },
                 } as ServerProvider,
               ],
         ),
