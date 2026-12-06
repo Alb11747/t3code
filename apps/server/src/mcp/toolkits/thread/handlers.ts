@@ -473,7 +473,6 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           }
         }
         let sequence: number | undefined;
-        let accountMove: "applied" | "pending" | undefined;
         const forwarding = yield* PeerForwarding;
         const scope = yield* McpInvocationContext.McpInvocationContext;
         // Fork: reportOn alone changes when the current owner hears; null stops reporting.
@@ -576,7 +575,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           sequence = result.sequence;
         }
         if (input.account !== undefined) {
-          accountMove = yield* (yield* ThreadAccountService.ThreadAccounts).move({
+          yield* (yield* ThreadAccountService.ThreadAccounts).set({
             threadId: thread.id,
             account: input.account,
             ...(input.waitWhenOut === undefined ? {} : { stall: input.waitWhenOut }),
@@ -601,7 +600,6 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             sequence,
             "modelSelection`, `compactBeforeCacheExpires`, `compactAfterIdle`, `autoCompactLimit`, `paced`, `autoSettle`, `reportTo` or `account",
           ),
-          ...(accountMove === "pending" ? { accountMove } : {}),
           ...(modelSelection === undefined ? {} : { modelSelection }),
         };
       }),
