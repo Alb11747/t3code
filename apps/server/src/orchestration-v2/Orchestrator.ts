@@ -2054,6 +2054,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
+  const deliveryProviderSession = Effect.fnUntraced(function* (
+    projection: Pick<OrchestrationV2ThreadProjection, "thread" | "providerSessions">,
+    providerThread: OrchestrationV2ProviderThread | undefined,
+  ) {
+    if (providerThread === undefined || providerThread.providerSessionId === null)
+      return { sessionId: null, inconsistent: false };
+    const sessionId = providerThread.providerSessionId;
+    const session = projection.providerSessions.find((candidate) => candidate.id === sessionId);
+    if (session?.providerInstanceId === providerThread.providerInstanceId) {
+      return { sessionId, inconsistent: false };
+    }
+    yield* Effect.logWarning("Message destination has an inconsistent provider session", {
+      threadId: projection.thread.id,
+      providerThreadId: providerThread.id,
+      providerSessionId: sessionId,
+      providerInstanceId: providerThread.providerInstanceId,
+      sessionProviderInstanceId: session?.providerInstanceId,
+    });
+    return { sessionId: null, inconsistent: true };
+  });
+
   const resolveMessageDestination = Effect.fn("Orchestrator.resolveMessageDestination")(function* (
     projection: Pick<
       OrchestrationV2ThreadProjection,
@@ -2065,6 +2086,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const activeProviderThread = projection.providerThreads.find(
       (candidate) => candidate.id === projection.thread.activeProviderThreadId,
     );
+    if (activeProviderThread === undefined && projection.thread.activeProviderThreadId !== null) {
+      yield* Effect.logWarning("Message destination is missing its active provider thread", {
+        threadId: projection.thread.id,
+        activeProviderThreadId: projection.thread.activeProviderThreadId,
+        selectedProviderInstanceId: modelSelection.instanceId,
+      });
+    }
     const isProviderSwitch =
       activeProviderThread !== undefined &&
       activeProviderThread.providerInstanceId !== modelSelection.instanceId;
@@ -2126,7 +2154,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   const assertAgentContextChoice = Effect.fn("Orchestrator.assertAgentContextChoice")(function* (
     command: Extract<OrchestrationV2Command, { type: "message.dispatch" }>,
-    projection: Pick<OrchestrationV2ThreadProjection, "providerTurns" | "runs">,
+    projection: Pick<
+      OrchestrationV2ThreadProjection,
+      "thread" | "providerSessions" | "providerThreads" | "providerTurns" | "runs"
+    >,
     providerThread: OrchestrationV2ProviderThread | undefined,
   ) {
     if (
@@ -2143,14 +2174,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const prerequisite = projection.runs.find(
         (run) => run.userMessageId === command.afterCompactionMessageId,
       );
-      if (prerequisite?.providerThreadId === providerThread?.id && providerThread !== undefined)
+      if (
+        providerThread === undefined ||
+        !projection.providerThreads.some((thread) => thread.id === prerequisite?.providerThreadId)
+      ) {
+        yield* Effect.logWarning("Cannot classify the destination of a compaction follow-up", {
+          threadId: command.threadId,
+          commandId: command.commandId,
+          compactionMessageId: command.afterCompactionMessageId,
+          compactionRunId: prerequisite?.id,
+          providerThreadId: providerThread?.id,
+        });
         return;
+      }
+      if (prerequisite?.providerThreadId === providerThread.id) return;
       return yield* new OrchestratorContextPolicyRequiredError({
         threadId: command.threadId,
         message:
           'The destination conversation changed after compaction was requested. Retry with a new clientRequestId and contextPolicy:"compact", or contextPolicy:"keep" to retain its full history. No message was sent.',
       });
     }
+    if ((yield* deliveryProviderSession(projection, providerThread)).inconsistent) return;
     // A turn still active on this conversation (even one stalled behind the quota router)
     // re-reads the history on its next request, so a steer or a message queued behind it
     // adds no cold re-read. Refusing here also left no option but keep: compact is refused
@@ -2599,12 +2643,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               (candidate) => candidate.id === parentRun.providerThreadId,
             );
       if (providerThread === undefined) {
-        return;
+        yield* Effect.logWarning("Delegated completion lost its parent provider thread binding", {
+          threadId,
+          parentRunId,
+          providerThreadId: parentRun.providerThreadId,
+          messageId: delivery.messageId,
+        });
       }
+      const driver =
+        providerThread?.driver ??
+        (yield* providerAdapters
+          .get(controls.thread.modelSelection.instanceId)
+          .pipe(mapDelegatedCompletionError)).driver;
       yield* continuationRequests.offer({
         threadId,
-        providerThreadId: providerThread.id,
-        driver: providerThread.driver,
+        providerThreadId:
+          parentRun.providerThreadId ??
+          idAllocator.derive.providerThread({
+            driver,
+            nativeThreadId: `pending:${parentRunId}:completion`,
+          }),
+        driver,
         detail: null,
         delivery: "message_text",
         delegatedCompletion: {
@@ -3051,7 +3110,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection,
       modelSelection,
     ).pipe(mapDispatchError(command));
-    return yield* isColdLargeClaudeConversation(projection, targetProviderThread);
+    return (
+      !(yield* deliveryProviderSession(projection, targetProviderThread)).inconsistent &&
+      (yield* isColdLargeClaudeConversation(projection, targetProviderThread))
+    );
   });
 
   const dispatchCompactBeforeServerWake = Effect.fn("Orchestrator.dispatchCompactBeforeServerWake")(
@@ -3567,7 +3629,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const rootNodeId = queuedRun.rootNodeId;
       const attemptId = queuedRun.activeAttemptId;
       const providerThreadId = queuedRun.providerThreadId;
-      if (rootNodeId === null || attemptId === null || providerThreadId === null) {
+      if (rootNodeId === null || attemptId === null) {
         return yield* new OrchestratorDispatchError({
           commandId,
           commandType: "message.dispatch",
@@ -3595,7 +3657,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         rootNode === undefined ||
         attempt === undefined ||
         queuedMessage === undefined ||
-        storedProviderThread === undefined ||
         (rootNode.checkpointScopeId !== null && storedCheckpointScope === undefined)
       ) {
         return yield* new OrchestratorDispatchError({
@@ -3622,6 +3683,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }),
         ),
       );
+      if (storedProviderThread === undefined) {
+        yield* Effect.logWarning("Queued message lost its provider thread binding", {
+          threadId,
+          runId: queuedRun.id,
+          providerThreadId,
+          providerInstanceId: queuedRun.providerInstanceId,
+        });
+      }
       const followsCurrent = followsCurrentConversation(queuedMessage);
       const freshContext = queuedRun.freshContext === true;
       // A scheduled fresh run is a side conversation, so it must not drop the fork's context.
@@ -3635,6 +3704,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const followsLatestContext =
         !freshContext &&
         (followsCurrent ||
+          storedProviderThread === undefined ||
           storedProviderThread.providerInstanceId !== queuedRun.providerInstanceId ||
           providerThreadPredatesBoundary(storedProviderThread, contextBoundary));
       const targetProviderThread = followsLatestContext
@@ -3643,6 +3713,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? activeProviderThread
           : rootProviderThreadsForProvider(projection, queuedRun.providerInstanceId)[0]
         : freshContext &&
+            storedProviderThread !== undefined &&
             // The reserved row belongs to the instance the run queued on, which may have changed.
             (storedProviderThread.providerInstanceId !== queuedRun.providerInstanceId ||
               storedProviderThread.firstRunOrdinal !== null ||
@@ -3656,7 +3727,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // that moved the run to another instance of the same driver must not replace that row.
           nativeThreadId: freshContext
             ? `pending:${queuedRun.id}:fresh`
-            : storedProviderThread.providerInstanceId === queuedRun.providerInstanceId
+            : storedProviderThread?.providerInstanceId === queuedRun.providerInstanceId
               ? `pending:${queuedRun.id}`
               : `pending:${queuedRun.id}:${queuedRun.providerInstanceId}`,
         }),
@@ -3959,11 +4030,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             createdAt: now,
           })
           .pipe(mapQueuedStartError));
+      const queuedSessionId = (yield* deliveryProviderSession(projection, queuedProviderThread))
+        .sessionId;
       const providerSessionId =
         (!canResumeAcrossInstances &&
-        queuedProviderThread.providerSessionId !== null &&
-        !switchPlan?.releaseProviderSessionIds.includes(queuedProviderThread.providerSessionId)
-          ? queuedProviderThread.providerSessionId
+        queuedSessionId !== null &&
+        !switchPlan?.releaseProviderSessionIds.includes(queuedSessionId)
+          ? queuedSessionId
           : null) ??
         (yield* providerAdapters.get(queuedRun.providerInstanceId).pipe(
           Effect.flatMap((adapter) =>
@@ -4120,7 +4193,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             };
       const executionIdentityEvents: ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">> =
         reusableCheckpointScope === undefined ||
-        storedProviderThread.id !== queuedProviderThread.id ||
+        storedProviderThread?.id !== queuedProviderThread.id ||
         attempt.providerInstanceId !== queuedRun.providerInstanceId
           ? [
               {
@@ -9511,16 +9584,41 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const providerThread = projection.providerThreads.find(
           (candidate) => candidate.id === target?.providerThreadId,
         );
-        if (providerThread?.providerSessionId == null && command.nowDelivery === true) {
+        if (
+          providerThread?.providerSessionId == null &&
+          target?.status === "running" &&
+          !runLacksRunningProviderTurn(projection, target)
+        ) {
+          yield* Effect.logWarning("Steer is missing its running provider thread or session", {
+            threadId: command.threadId,
+            commandId: command.commandId,
+            runId: target.id,
+            providerThreadId: target.providerThreadId,
+          });
+          dispatchMode = { type: "queue_after_active" };
+        } else if (providerThread?.providerSessionId == null && command.nowDelivery === true) {
           dispatchMode = { type: "queue_after_active" };
         } else if (providerThread?.providerSessionId != null) {
           const session = yield* providerSessions
             .get(providerThread.providerSessionId)
             .pipe(mapDispatchError(command));
-          if (Option.isNone(session) && command.nowDelivery === true) {
-            dispatchMode = { type: "queue_after_active" };
+          if (
+            Option.isNone(session) ||
+            session.value.providerSession.providerInstanceId !== target?.providerInstanceId
+          ) {
+            if (target?.status === "running" && !runLacksRunningProviderTurn(projection, target)) {
+              yield* Effect.logWarning("Steer cannot bind to the running provider session", {
+                threadId: command.threadId,
+                commandId: command.commandId,
+                runId: target.id,
+                providerThreadId: providerThread.id,
+                providerSessionId: providerThread.providerSessionId,
+              });
+              dispatchMode = { type: "queue_after_active" };
+            } else if (command.nowDelivery === true) {
+              dispatchMode = { type: "queue_after_active" };
+            }
           } else if (
-            Option.isSome(session) &&
             (yield* steeringWaitsForToolBoundary(session.value.providerSession).pipe(
               mapDispatchError(command),
             )) &&
@@ -10318,10 +10416,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (candidate) => candidate.id === queueBehindRun.providerThreadId,
         );
       if (queueProviderThread === undefined) {
-        return yield* new OrchestratorDispatchError({
+        yield* Effect.logWarning("Queued message has no provider thread to follow", {
+          threadId: command.threadId,
           commandId: command.commandId,
-          commandType: command.type,
-          cause: `Active run ${queueBehindRun.id} has no provider thread for queued dispatch.`,
+          runId: queueBehindRun.id,
+          providerThreadId: queueBehindRun.providerThreadId,
         });
       }
       const now = yield* DateTime.now;
@@ -10329,10 +10428,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const runId = idAllocator.derive.run({ threadId: command.threadId, ordinal });
       const targetProviderThread = freshContext
         ? undefined
-        : modelSelection.instanceId === queueProviderThread.providerInstanceId
+        : modelSelection.instanceId === queueProviderThread?.providerInstanceId
           ? queueProviderThread
           : rootProviderThreadsForProvider(projection, modelSelection.instanceId)[0];
-      yield* assertAgentContextChoice(command, projection, targetProviderThread);
+      if (queueProviderThread !== undefined)
+        yield* assertAgentContextChoice(command, projection, targetProviderThread);
       if (deliverAtToolBoundary) {
         yield* assertAgentContextChoice(
           command,
@@ -10343,13 +10443,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const queuedAdapter = yield* providerAdapters
         .get(modelSelection.instanceId)
         .pipe(mapDispatchError(command));
-      const selectedProviderSession =
-        targetProviderThread?.providerSessionId === null ||
-        targetProviderThread?.providerSessionId === undefined
-          ? undefined
-          : projection.providerSessions.find(
-              (candidate) => candidate.id === targetProviderThread.providerSessionId,
-            );
+      const queuedSessionId = (yield* deliveryProviderSession(projection, targetProviderThread))
+        .sessionId;
+      const selectedProviderSession = projection.providerSessions.find(
+        (candidate) => candidate.id === queuedSessionId,
+      );
       const queuedCapabilities =
         selectedProviderSession?.capabilities ??
         (yield* queuedAdapter.getCapabilities().pipe(mapDispatchError(command)));
@@ -10842,7 +10940,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
       const providerSessionId =
-        reusableProviderThread?.providerSessionId ??
+        (yield* deliveryProviderSession(projection, reusableProviderThread)).sessionId ??
         (yield* mapDispatchError(command)(
           providerSessionIdFor({
             adapter,
@@ -11307,7 +11405,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
     const providerSessionId =
-      (canResumeAcrossInstances ? undefined : targetProviderThread?.providerSessionId) ??
+      (canResumeAcrossInstances
+        ? undefined
+        : (yield* deliveryProviderSession(projection, targetProviderThread)).sessionId) ??
       (yield* mapDispatchError(command)(
         providerSessionIdFor({
           adapter,

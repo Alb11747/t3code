@@ -1965,75 +1965,105 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
       }),
     );
 
-    it.effect("recovers a reserved delivery without loading conversation history", () =>
-      Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const sink = yield* EventSink.EventSinkV2;
-        const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-        const now = yield* DateTime.now;
-        const threadId = ThreadId.make("thread:bounded-delivery-recovery");
-        const runId = RunId.make("run:bounded-delivery-recovery");
-        const taskId = NodeId.make("task:bounded-delivery-recovery");
-        yield* seedParentWithTerminalTask({
-          threadId,
-          runId,
-          taskId,
-          projectId: ProjectId.make("project:bounded-delivery-recovery"),
-          rootNodeId: NodeId.make("node:bounded-delivery-recovery"),
-          deliveryState: "claimed",
-          deliveryTaskIds: [taskId],
-          completionWake: "always",
-          now,
-        });
-        for (const suffix of ["first", "second"]) {
-          yield* sink.write({
-            events: [
-              {
-                id: EventId.make(`event:bounded-delivery-history:${suffix}`),
-                type: "message.updated",
-                threadId,
-                occurredAt: now,
-                payload: {
-                  id: MessageId.make(`message:bounded-delivery-history:${suffix}`),
-                  threadId,
-                  runId: null,
-                  nodeId: null,
-                  createdBy: "user",
-                  creationSource: "web",
-                  role: "user",
-                  text: "Unrelated historical input",
-                  attachments: [],
-                  streaming: false,
-                  createdAt: now,
-                  updatedAt: now,
-                },
-              },
-            ],
+    it.effect.each([false, true])(
+      "recovers a reserved delivery without loading conversation history (missing parent binding: %s)",
+      (missingBinding) =>
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const sink = yield* EventSink.EventSinkV2;
+          const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+          const now = yield* DateTime.now;
+          const suffix = missingBinding ? "missing-provider-thread" : "bound-provider-thread";
+          const threadId = ThreadId.make(`thread:bounded-delivery-recovery:${suffix}`);
+          const runId = RunId.make(`run:bounded-delivery-recovery:${suffix}`);
+          const taskId = NodeId.make(`task:bounded-delivery-recovery:${suffix}`);
+          yield* seedParentWithTerminalTask({
+            threadId,
+            runId,
+            taskId,
+            projectId: ProjectId.make(`project:bounded-delivery-recovery:${suffix}`),
+            rootNodeId: NodeId.make(`node:bounded-delivery-recovery:${suffix}`),
+            deliveryState: "claimed",
+            deliveryTaskIds: [taskId],
+            completionWake: "always",
+            now,
           });
-        }
-        const statements: string[] = [];
-        const tracer = Tracer.make({
-          span(options) {
-            const span = new Tracer.NativeSpan(options);
-            const end = span.end.bind(span);
-            span.end = (time, exit) => {
-              end(time, exit);
-              const query = span.attributes.get("db.query.text");
-              if (typeof query === "string") statements.push(query);
-            };
-            return span;
-          },
-        });
-        yield* orchestrator.recoverDelegatedTasks.pipe(Effect.withTracer(tracer));
-        assert.isFalse(statements.some((query) => query.includes("MIN(ordinal)")));
-        const messageReads = statements.filter((query) =>
-          query.includes("FROM orchestration_v2_projection_messages"),
-        );
-        assert.isNotEmpty(messageReads);
-        assert.isTrue(messageReads.every((query) => query.includes("message_id IN")));
-        const wake = yield* requests.take;
-        assert.equal(wake.delegatedCompletion?.parentRunId, runId);
-      }),
+          if (missingBinding) {
+            const { thread, runs } = yield* orchestrator.getThreadRecords(threadId, ["runs"]);
+            const parent = runs.find((run) => run.id === runId)!;
+            yield* sink.write({
+              events: [
+                {
+                  id: EventId.make("event:missing-wake-provider-thread"),
+                  type: "run.updated",
+                  threadId,
+                  runId,
+                  occurredAt: now,
+                  payload: {
+                    ...parent,
+                    providerThreadId: ProviderThreadId.make("thread:missing-parent-provider"),
+                  },
+                },
+                {
+                  id: EventId.make("event:missing-wake-active-pointer"),
+                  type: "thread.metadata-updated",
+                  threadId,
+                  occurredAt: now,
+                  payload: { ...thread, activeProviderThreadId: null },
+                },
+              ],
+            });
+          }
+          for (const message of ["first", "second"]) {
+            yield* sink.write({
+              events: [
+                {
+                  id: EventId.make(`event:bounded-delivery-history:${suffix}:${message}`),
+                  type: "message.updated",
+                  threadId,
+                  occurredAt: now,
+                  payload: {
+                    id: MessageId.make(`message:bounded-delivery-history:${suffix}:${message}`),
+                    threadId,
+                    runId: null,
+                    nodeId: null,
+                    createdBy: "user",
+                    creationSource: "web",
+                    role: "user",
+                    text: "Unrelated historical input",
+                    attachments: [],
+                    streaming: false,
+                    createdAt: now,
+                    updatedAt: now,
+                  },
+                },
+              ],
+            });
+          }
+          const statements: string[] = [];
+          const tracer = Tracer.make({
+            span(options) {
+              const span = new Tracer.NativeSpan(options);
+              const end = span.end.bind(span);
+              span.end = (time, exit) => {
+                end(time, exit);
+                const query = span.attributes.get("db.query.text");
+                if (typeof query === "string") statements.push(query);
+              };
+              return span;
+            },
+          });
+          yield* orchestrator.recoverDelegatedTasks.pipe(Effect.withTracer(tracer));
+          assert.isFalse(statements.some((query) => query.includes("MIN(ordinal)")));
+          const messageReads = statements.filter((query) =>
+            query.includes("FROM orchestration_v2_projection_messages"),
+          );
+          assert.isNotEmpty(messageReads);
+          assert.isTrue(messageReads.every((query) => query.includes("message_id IN")));
+          let wake = yield* requests.take;
+          while (wake.threadId !== threadId) wake = yield* requests.take;
+          assert.equal(wake.delegatedCompletion?.parentRunId, runId);
+        }),
     );
     it.effect("keeps a checkpoint completion committed between finalize's read and write", () =>
       Effect.gen(function* () {
