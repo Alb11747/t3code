@@ -1383,14 +1383,29 @@ const make = Effect.gen(function* () {
     const afterSequence = yield* orchestrator
       .getThreadEventSequence(input.threadId)
       .pipe(Effect.mapError(loadError));
-    const readRuns = getProjectThreadRecords(
-      input,
-      ["runs"],
-      input.runId === undefined
-        ? undefined
-        : { runIds: [input.runId], includeRestartContinuations: true },
-    ).pipe(Effect.map(({ runs }) => runs));
-    const runs = yield* readRuns;
+    const readAllRuns = getProjectThreadRecords(input, ["runs"]).pipe(
+      Effect.map(({ runs }) => runs),
+    );
+    const readRuns = Effect.fnUntraced(function* (targetRunId = input.runId) {
+      const { runId } = input;
+      if (runId === undefined || targetRunId !== runId) return yield* readAllRuns;
+      const { runs } = yield* getProjectThreadRecords(input, ["runs"], {
+        runIds: [runId],
+        includeRestartContinuations: true,
+      });
+      // A pre-start cancellation can point to a receiving run. A held follow-up
+      // can refer to a cancelled prerequisite compaction. Neither is a restart continuation.
+      return runs.some(
+        (run) =>
+          (run.status === "cancelled" && run.startedAt === null) ||
+          (run.status === "queued" &&
+            run.queueHeld === true &&
+            run.afterCompactionMessageId !== undefined),
+      )
+        ? yield* readAllRuns
+        : runs;
+    });
+    const runs = yield* readRuns();
     const selectedRun =
       input.runId === undefined
         ? (latestUnheldRun(runs) ?? undefined)
@@ -1608,7 +1623,7 @@ const make = Effect.gen(function* () {
         ? Stream.fromEffect(orchestrator.awaitRestartContinuation(initial.run))
         : Stream.empty,
     ).pipe(
-      Stream.mapEffect(() => readRuns.pipe(Effect.flatMap(evaluate))),
+      Stream.mapEffect(() => readRuns(targetRunId).pipe(Effect.flatMap(evaluate))),
       Stream.filter((current) => current.settled),
       Stream.runHead,
       Effect.timeoutOption(Duration.millis(Math.max(1, input.timeoutMs))),
@@ -1618,7 +1633,7 @@ const make = Effect.gen(function* () {
     // The run may have reached a terminal status while the timeout was
     // winning the race; the final projection read decides what actually
     // happened, so only a still-active run counts as timed out.
-    return settledResult(yield* readRuns.pipe(Effect.flatMap(evaluate)));
+    return settledResult(yield* readRuns(targetRunId).pipe(Effect.flatMap(evaluate)));
   });
 
   const settleAfterRun: ThreadManagementServiceShape["settleAfterRun"] = Effect.fn(

@@ -2542,7 +2542,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
               assert.equal(committed.result, "The background command finished cleanly.");
               yield* worker.drain();
               assert.lengthOf(
-                offer.mock.calls.filter(([request]) => request.threadId === child.childThreadId),
+                offer.mock.calls.filter(([request]) => request.threadId === parentThreadId),
                 2,
               );
             } else {
