@@ -23,6 +23,7 @@ import {
   ProviderTurnId,
   RunAttemptId,
   RunId,
+  ScheduledTaskId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
@@ -2009,7 +2010,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
                   type: "thread.metadata-updated",
                   threadId,
                   occurredAt: now,
-                  payload: { ...thread, activeProviderThreadId: null },
+                  payload: { ...thread, activeProviderThreadId: parent.providerThreadId },
                 },
               ],
             });
@@ -2060,10 +2061,238 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           );
           assert.isNotEmpty(messageReads);
           assert.isTrue(messageReads.every((query) => query.includes("message_id IN")));
+          if (missingBinding) {
+            const { turnItems } = yield* orchestrator.getThreadRecords(threadId, ["turnItems"]);
+            assert.isTrue(turnItems.some((item) => item.title === "Delegated completion held"));
+          } else {
+            let wake = yield* requests.take;
+            while (wake.threadId !== threadId) wake = yield* requests.take;
+            assert.equal(wake.delegatedCompletion?.parentRunId, runId);
+          }
+          yield* orchestrator.dispatch({
+            type: "delegated_task.completion-delivery.acknowledge",
+            commandId: CommandId.make(`command:ack-bounded-delivery:${suffix}`),
+            parentThreadId: threadId,
+            taskId,
+            observedByRunId: runId,
+          });
+        }),
+    );
+    it.effect.each([
+      "holds a delegated completion with no authorized conversation",
+      "holds a delegated completion with only an unrelated scheduled conversation",
+      "holds a delegated completion with an unrelated active conversation",
+      "notifies the reportTo owner of a hold with ordinary reporting disabled",
+      "delivers a delegated completion to its exact scheduled conversation",
+    ])("%s", (variant) =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const now = yield* DateTime.now;
+        const exactScheduled = variant.startsWith("delivers");
+        const reportingDisabled = variant.startsWith("notifies");
+        const scheduled = variant.includes("scheduled");
+        const sideActive = scheduled || variant.includes("unrelated active");
+        const suffix = variant.replaceAll(" ", "-");
+        const threadId = ThreadId.make(`thread:bounded-delivery-recovery:${suffix}`);
+        const runId = RunId.make(`run:bounded-delivery-recovery:${suffix}`);
+        const taskId = NodeId.make(`task:bounded-delivery-recovery:${suffix}`);
+        yield* seedParentWithTerminalTask({
+          threadId,
+          runId,
+          taskId,
+          projectId: ProjectId.make(`project:bounded-delivery-recovery:${suffix}`),
+          rootNodeId: NodeId.make(`node:bounded-delivery-recovery:${suffix}`),
+          deliveryState: "claimed",
+          deliveryTaskIds: [taskId],
+          completionWake: "always",
+          parentRunStatus: "completed",
+          now,
+        });
+        const ownerId = ThreadId.make(`thread:held-completion-owner:${suffix}`);
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make(`command:create-held-completion-owner:${suffix}`),
+          threadId: ownerId,
+          projectId: ProjectId.make(`project:bounded-delivery-recovery:${suffix}`),
+          title: "Wake owner",
+          createdBy: "user",
+          creationSource: "web",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        const side = ProviderThreadId.make("native:unrelated-side");
+        {
+          const { thread, runs, providerThreads } = yield* orchestrator.getThreadRecords(threadId, [
+            "runs",
+            "providerThreads",
+          ]);
+          const parent = runs.find((run) => run.id === runId)!;
+          const sourceNative = providerThreads.find((row) => row.id === parent.providerThreadId)!;
+          const sideRun = RunId.make(`run:unrelated-side:${suffix}`);
+          const sideMessage = MessageId.make(`message:unrelated-scheduled-side:${suffix}`);
+          if (sideActive) {
+            yield* sink.write({
+              commandId: CommandId.make(`command:part-a-side-events:${suffix}`),
+              events: [
+                {
+                  id: EventId.make(`event:part-a-probe-unrelated-side-provider:${suffix}`),
+                  type: "provider-thread.updated",
+                  threadId,
+                  occurredAt: now,
+                  payload: {
+                    ...sourceNative,
+                    id: side,
+                    ownerNodeId: null,
+                    firstRunOrdinal: 2,
+                    lastRunOrdinal: 2,
+                    nativeThreadRef: {
+                      driver,
+                      nativeId: "native:unrelated-side",
+                      strength: "strong",
+                    },
+                  },
+                },
+                {
+                  id: EventId.make(`event:part-a-probe-unrelated-side-run:${suffix}`),
+                  type: "run.updated",
+                  threadId,
+                  runId: sideRun,
+                  occurredAt: now,
+                  payload: {
+                    ...parent,
+                    id: sideRun,
+                    rootNodeId: null,
+                    providerThreadId: side,
+                    ordinal: 2,
+                    freshContext: scheduled,
+                    delegatedCompletion: undefined,
+                    userMessageId: sideMessage,
+                  },
+                },
+                {
+                  id: EventId.make(`event:part-a-probe-unrelated-side-prompt:${suffix}`),
+                  type: "turn-item.updated",
+                  threadId,
+                  runId: sideRun,
+                  occurredAt: now,
+                  payload: {
+                    id: TurnItemId.make(`item:unrelated-side-prompt:${suffix}`),
+                    type: "user_message",
+                    threadId,
+                    runId: sideRun,
+                    providerThreadId: side,
+                    providerTurnId: null,
+                    nodeId: null,
+                    nativeItemRef: null,
+                    parentItemId: null,
+                    ordinal: 2,
+                    status: "completed",
+                    title: null,
+                    text: "Scheduled work",
+                    messageId: sideMessage,
+                    inputIntent: "turn_start",
+                    attachments: [],
+                    createdBy: "agent",
+                    creationSource: "server",
+                    ...(scheduled
+                      ? { scheduledTaskId: ScheduledTaskId.make("schedule:side") }
+                      : {}),
+                    startedAt: now,
+                    completedAt: now,
+                    updatedAt: now,
+                  },
+                },
+              ],
+            });
+          }
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make(`event:missing-wake-provider-thread:${suffix}`),
+                type: "run.updated",
+                threadId,
+                runId,
+                occurredAt: now,
+                payload: {
+                  ...parent,
+                  providerThreadId: exactScheduled
+                    ? side
+                    : ProviderThreadId.make("thread:missing-parent-provider"),
+                },
+              },
+              {
+                id: EventId.make(`event:missing-wake-active-pointer:${suffix}`),
+                type: "thread.metadata-updated",
+                threadId,
+                occurredAt: now,
+                payload: {
+                  ...thread,
+                  activeProviderThreadId: sideActive ? side : null,
+                  ...(reportingDisabled
+                    ? { reportTo: { threadId: ownerId, on: "never" as const } }
+                    : sideActive
+                      ? { reportTo: { threadId: ownerId } }
+                      : { lineage: { ...thread.lineage, parentThreadId: ownerId } }),
+                },
+              },
+            ],
+          });
+        }
+        yield* orchestrator.recoverDelegatedTasks;
+        if (exactScheduled) {
+          const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
           let wake = yield* requests.take;
           while (wake.threadId !== threadId) wake = yield* requests.take;
-          assert.equal(wake.delegatedCompletion?.parentRunId, runId);
-        }),
+          assert.equal(wake.providerThreadId, side);
+        }
+        const delivery = {
+          parentRunId: runId,
+          generation: 1,
+          messageId: MessageId.make(`message:delegated-delivery:${threadId}`),
+        };
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`command:attempt-held-wake:${suffix}`),
+          threadId,
+          messageId: delivery.messageId,
+          text: "Delegated result ready",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+          delegatedCompletion: {
+            parentRunId: delivery.parentRunId,
+            generation: delivery.generation,
+            taskIds: [taskId],
+          },
+        });
+        const delivered = yield* orchestrator.getThreadRecords(threadId, [
+          "messages",
+          "runs",
+          "providerThreads",
+        ]);
+        const started = delivered.runs.find((run) => run.userMessageId === delivery.messageId);
+        if (exactScheduled) {
+          assert.equal(started?.providerThreadId, side);
+          return;
+        }
+        assert.isUndefined(started);
+        const parent = delivered.runs.find((run) => run.id === runId);
+        assert.equal(parent?.delegatedCompletion?.delivery?.messageId, delivery.messageId);
+        for (const recipient of [threadId, ownerId]) {
+          const { turnItems } = yield* orchestrator.getThreadRecords(recipient, ["turnItems"]);
+          const held = turnItems.filter(
+            (item) =>
+              item.type === "error" &&
+              item.failure.message.includes("Delegated completion is held"),
+          );
+          assert.lengthOf(held, 1);
+        }
+      }),
     );
     it.effect("keeps a checkpoint completion committed between finalize's read and write", () =>
       Effect.gen(function* () {

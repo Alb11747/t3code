@@ -464,6 +464,7 @@ export interface ProjectionRecordFilter {
   readonly turnItemRunIds?: ReadonlyArray<RunId | null>;
   readonly turnItemNodeIds?: ReadonlyArray<NodeId>;
   readonly runIds?: ReadonlyArray<RunId>;
+  readonly freshContextRunsOnly?: true;
   /** Stop keeps the live queue, latest runs, and older runs with work it still owns. */
   readonly stopRunIds?: ReadonlyArray<RunId>;
   /** For each run in `runIds`, follows its earliest restart continuation at each hop. */
@@ -4757,6 +4758,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ${filter?.inboxRuns === "pending" ? sql`AND ${isPendingInboxRun()}` : sql``}
               ${filter?.inboxRuns === "hide" ? sql`AND NOT ${isInboxStorageRun()}` : sql``}
               ${selectedRunIds === undefined ? sql`` : runIdsMatch(threadId, selectedRunIds, filter?.includeRestartContinuations)}
+              ${
+                filter?.freshContextRunsOnly === true
+                  ? sql`AND CASE WHEN json_valid(payload_json)
+                    THEN json_extract(payload_json, '$.freshContext') = 1
+                    ELSE 0 END`
+                  : sql``
+              }
               ${
                 filter?.scheduledRunMessageId === undefined
                   ? sql``

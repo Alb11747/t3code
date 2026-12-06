@@ -1777,6 +1777,28 @@ function conversationProviderThread(
   );
 }
 
+function authorizedCompletionThread(
+  projection: Pick<
+    OrchestrationV2ThreadProjection,
+    "thread" | "providerThreads" | "runs" | "turnItems"
+  >,
+  parentRun: OrchestrationV2Run,
+  instanceId: ProviderInstanceId,
+): OrchestrationV2ProviderThread | undefined {
+  const parent = projection.providerThreads.find(
+    (thread) => thread.id === parentRun.providerThreadId,
+  );
+  if (
+    parent === undefined ||
+    parent.appThreadId !== projection.thread.id ||
+    parent.providerInstanceId !== instanceId ||
+    (parent.ownerNodeId !== null && parent.ownerNodeId !== parentRun.rootNodeId) ||
+    providerThreadPredatesBoundary(parent, contextBoundaryOrdinal(projection))
+  )
+    return undefined;
+  return parent;
+}
+
 /**
  * Wakes and fresh starts act on the active session; a message continues the conversation. A
  * delegated task's completion goes back to the session its dispatching run ran on.
@@ -2082,10 +2104,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     >,
     modelSelection: ModelSelection,
     freshContext = false,
+    authorizedWakeThread?: OrchestrationV2ProviderThread,
   ) {
-    const activeProviderThread = projection.providerThreads.find(
-      (candidate) => candidate.id === projection.thread.activeProviderThreadId,
-    );
+    const activeProviderThread =
+      authorizedWakeThread ??
+      projection.providerThreads.find(
+        (candidate) => candidate.id === projection.thread.activeProviderThreadId,
+      );
     if (activeProviderThread === undefined && projection.thread.activeProviderThreadId !== null) {
       yield* Effect.logWarning("Message destination is missing its active provider thread", {
         threadId: projection.thread.id,
@@ -2599,6 +2624,86 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return { thread, parentRun, runs, messages, subagents };
     });
 
+  const recordHeldDelegatedCompletion = Effect.fnUntraced(function* (
+    thread: OrchestrationV2AppThread,
+    messageId: MessageId,
+  ) {
+    const itemId = TurnItemId.make(`delegated-completion-held:${messageId}`);
+    if ((yield* projectionStore.getTurnItem({ threadId: thread.id, itemId })) != null) return;
+    const now = yield* DateTime.now;
+    const reason =
+      "Delegated completion is held because its conversation binding could not be verified.";
+    const heldEvent = (
+      threadId: ThreadId,
+      message: string,
+    ): Omit<OrchestrationV2DomainEvent, "id"> => ({
+      type: "turn-item.updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: threadId === thread.id ? itemId : TurnItemId.make(`${itemId}:owner:${threadId}`),
+        threadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "failed",
+        type: "error",
+        title: "Delegated completion held",
+        failure: makeProviderFailure({ message, class: "validation_error" }),
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      },
+    });
+    const events = [heldEvent(thread.id, reason)];
+    const effects: PendingOrchestrationEffectV2[] = [];
+    const reportTo = thread.reportTo;
+    const ownerId = reportTo?.threadId ?? thread.lineage.parentThreadId;
+    const ownerMessage = `${reason} Open thread ${thread.id} to inspect the held result.`;
+    if (reportTo?.environmentId !== undefined) {
+      const noticeId = MessageId.make(
+        `message:report-to:${encodeURIComponent(thread.id)}:${itemId}`,
+      );
+      const id = EffectOutbox.peerReportEffectPrefix(reportTo, "send") + noticeId;
+      effects.push({
+        id,
+        commandId: CommandId.make(id),
+        threadId: thread.id,
+        request: {
+          type: "peer-report-to.deliver",
+          environmentId: reportTo.environmentId,
+          ownerId: reportTo.threadId,
+          ...(reportTo.boundAt === undefined ? {} : { boundAt: reportTo.boundAt }),
+          notice: {
+            deliveryHold: true,
+            send: {
+              messageId: noticeId,
+              text: ownerMessage,
+              outcome: "failed",
+              summary: "Delegated completion held",
+            },
+          },
+        },
+      });
+    } else if (ownerId !== null && ownerId !== thread.id) {
+      const owner = yield* projectionStore.findThread(ownerId);
+      if (
+        owner != null &&
+        owner.deletedAt === null &&
+        owner.archivedAt === null &&
+        (reportTo == null || canDeliverReportTo(thread, owner, true))
+      ) {
+        events.push(heldEvent(ownerId, ownerMessage));
+      }
+    }
+    yield* Effect.logWarning(reason, { threadId: thread.id, messageId, ownerId });
+    yield* writeSystemEvents(events, effects);
+  });
+
   const offerDelegatedCompletionDelivery =
     /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
     Effect.fnUntraced(function* (threadId: ThreadId, parentRunId: RunId) {
@@ -2633,37 +2738,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         if (!isUndeliveredMailboxSteer({ ...messages, ...runs, ...turns }, delivery.messageId))
           return;
       }
-      const projection = yield* projectionStore.getThreadRecords(threadId, ["providerThreads"], {
-        providerThreadIds: parentRun.providerThreadId === null ? [] : [parentRun.providerThreadId],
+      const projection = yield* projectionStore.getThreadRecords(
+        threadId,
+        ["providerThreads", "runs"],
+        {
+          providerThreadIds:
+            parentRun.providerThreadId === null ? [] : [parentRun.providerThreadId],
+          freshContextRunsOnly: true,
+        },
+      );
+      const { turnItems } = yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+        turnItemTypes: ["user_message"],
+        turnItemRunIds: projection.runs.map((run) => run.id),
       });
-      const providerThread =
-        parentRun.providerThreadId === null
-          ? undefined
-          : projection.providerThreads.find(
-              (candidate) => candidate.id === parentRun.providerThreadId,
-            );
+      const providerThread = authorizedCompletionThread(
+        { ...projection, turnItems },
+        parentRun,
+        controls.thread.modelSelection.instanceId,
+      );
       if (providerThread === undefined) {
-        yield* Effect.logWarning("Delegated completion lost its parent provider thread binding", {
-          threadId,
-          parentRunId,
-          providerThreadId: parentRun.providerThreadId,
-          messageId: delivery.messageId,
-        });
+        yield* recordHeldDelegatedCompletion(controls.thread, delivery.messageId);
+        return;
       }
-      const driver =
-        providerThread?.driver ??
-        (yield* providerAdapters
-          .get(controls.thread.modelSelection.instanceId)
-          .pipe(mapDelegatedCompletionError)).driver;
       yield* continuationRequests.offer({
         threadId,
-        providerThreadId:
-          parentRun.providerThreadId ??
-          idAllocator.derive.providerThread({
-            driver,
-            nativeThreadId: `pending:${parentRunId}:completion`,
-          }),
-        driver,
+        providerThreadId: providerThread.id,
+        driver: providerThread.driver,
         detail: null,
         delivery: "message_text",
         delegatedCompletion: {
@@ -2907,7 +3007,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               payload: { ...rootNode, status, completedAt: now },
             },
           ]),
-      ...(rootNode === undefined || providerThread === undefined
+      ...(rootNode === undefined
         ? []
         : [
             {
@@ -2918,14 +3018,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               providerInstanceId: queuedRun.providerInstanceId,
               occurredAt: now,
               payload: {
-                id: idAllocator.derive.turnItemFromProviderItem({
-                  driver: providerThread.driver,
-                  nativeItemId: `queued-start-failure:${queuedRun.id}`,
-                }),
+                id:
+                  providerThread === undefined
+                    ? TurnItemId.make(`queued-start-failure:${queuedRun.id}`)
+                    : idAllocator.derive.turnItemFromProviderItem({
+                        driver: providerThread.driver,
+                        nativeItemId: `queued-start-failure:${queuedRun.id}`,
+                      }),
                 threadId,
                 runId: queuedRun.id,
                 nodeId: rootNode.id,
-                providerThreadId: providerThread.id,
+                providerThreadId: providerThread?.id ?? null,
                 providerTurnId: null,
                 nativeItemRef: null,
                 parentItemId: null,
@@ -3092,7 +3195,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return false;
     const projection = yield* getProjectionWithPendingEvents(command.threadId, events, {
       omitNodes: true,
-      recentCommandRuns: { keepRunIds: [], keepMessageId: command.messageId },
+      recentCommandRuns: {
+        keepRunIds:
+          command.delegatedCompletion === undefined
+            ? []
+            : [command.delegatedCompletion.parentRunId],
+        keepMessageId: command.messageId,
+      },
     });
     // Only a wake that starts a turn on its own; a busy or held thread keeps its order.
     if (
@@ -3110,6 +3219,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection,
       modelSelection,
     ).pipe(mapDispatchError(command));
+    if (command.delegatedCompletion !== undefined) {
+      const parent = projection.runs.find(
+        (run) => run.id === command.delegatedCompletion?.parentRunId,
+      );
+      if (
+        parent === undefined ||
+        targetProviderThread === undefined ||
+        authorizedCompletionThread(projection, parent, modelSelection.instanceId)?.id !==
+          targetProviderThread.id
+      )
+        return false;
+    }
     return (
       !(yield* deliveryProviderSession(projection, targetProviderThread)).inconsistent &&
       (yield* isColdLargeClaudeConversation(projection, targetProviderThread))
@@ -3698,28 +3819,77 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         freshContext && queuedMessage.scheduledTaskId === undefined
           ? pendingForkTransferForThread(projection)
           : undefined;
-      const activeProviderThread = dispatchProviderThread(projection, queuedMessage, freshContext);
+      const dispatchThread = dispatchProviderThread(projection, queuedMessage, freshContext);
       const contextBoundary = freshContext ? ordinal : contextBoundaryOrdinal(projection);
       // A run queued before a fresh run started is bound to the conversation that run left behind.
+      const compactedRun =
+        queuedRun.afterCompactionMessageId === undefined
+          ? undefined
+          : projection.runs.find((run) => run.userMessageId === queuedRun.afterCompactionMessageId);
+      const compactedThread =
+        compactedRun === undefined
+          ? undefined
+          : projection.providerThreads.find(
+              (thread) =>
+                thread.id === compactedRun.providerThreadId &&
+                thread.providerInstanceId === queuedRun.providerInstanceId &&
+                !providerThreadPredatesBoundary(thread, contextBoundary),
+            );
+      if (queuedRun.afterCompactionMessageId !== undefined && compactedThread === undefined) {
+        yield* failQueuedRunStart(
+          threadId,
+          "The confirmed compaction conversation is no longer available. Compact again or explicitly keep the destination's history.",
+          queuedRun.id,
+        );
+        return;
+      }
+      const completionParentId = queuedMessage.delegatedCompletion?.parentRunId;
+      const completionParent =
+        completionParentId === undefined
+          ? undefined
+          : (projection.runs.find((run) => run.id === completionParentId) ??
+            (yield* projectionStore.getRun(threadId, completionParentId)));
+      const authorizedWakeThread =
+        completionParent === undefined
+          ? undefined
+          : authorizedCompletionThread(projection, completionParent, queuedRun.providerInstanceId);
+      if (queuedMessage.delegatedCompletion !== undefined && authorizedWakeThread === undefined) {
+        yield* recordHeldDelegatedCompletion(projection.thread, queuedMessage.id);
+        yield* writeSystemEvents([
+          {
+            type: "run.updated",
+            threadId,
+            runId: queuedRun.id,
+            providerInstanceId: queuedRun.providerInstanceId,
+            occurredAt: now,
+            payload: { ...queuedRun, queueHeld: true },
+          },
+        ]);
+        return;
+      }
+      const activeProviderThread = compactedThread ?? authorizedWakeThread ?? dispatchThread;
       const followsLatestContext =
         !freshContext &&
         (followsCurrent ||
           storedProviderThread === undefined ||
           storedProviderThread.providerInstanceId !== queuedRun.providerInstanceId ||
           providerThreadPredatesBoundary(storedProviderThread, contextBoundary));
-      const targetProviderThread = followsLatestContext
-        ? activeProviderThread?.providerInstanceId === queuedRun.providerInstanceId &&
-          !providerThreadPredatesBoundary(activeProviderThread, contextBoundary)
-          ? activeProviderThread
-          : rootProviderThreadsForProvider(projection, queuedRun.providerInstanceId)[0]
-        : freshContext &&
-            storedProviderThread !== undefined &&
-            // The reserved row belongs to the instance the run queued on, which may have changed.
-            (storedProviderThread.providerInstanceId !== queuedRun.providerInstanceId ||
-              storedProviderThread.firstRunOrdinal !== null ||
-              storedProviderThread.nativeThreadRef !== null)
-          ? undefined
-          : storedProviderThread;
+      const targetProviderThread =
+        compactedThread ??
+        authorizedWakeThread ??
+        (followsLatestContext
+          ? activeProviderThread?.providerInstanceId === queuedRun.providerInstanceId &&
+            !providerThreadPredatesBoundary(activeProviderThread, contextBoundary)
+            ? activeProviderThread
+            : rootProviderThreadsForProvider(projection, queuedRun.providerInstanceId)[0]
+          : freshContext &&
+              storedProviderThread !== undefined &&
+              // The reserved row belongs to the instance the run queued on, which may have changed.
+              (storedProviderThread.providerInstanceId !== queuedRun.providerInstanceId ||
+                storedProviderThread.firstRunOrdinal !== null ||
+                storedProviderThread.nativeThreadRef !== null)
+            ? undefined
+            : storedProviderThread);
       const queuedProviderThread: OrchestrationV2ProviderThread = targetProviderThread ?? {
         id: idAllocator.derive.providerThread({
           driver: targetAdapter.driver,
@@ -9786,6 +9956,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     let delegatedCompletion: OrchestrationV2ConversationMessage["delegatedCompletion"] | undefined;
+    let authorizedWakeThread: OrchestrationV2ProviderThread | undefined;
     if (command.delegatedCompletion !== undefined) {
       const requestedCompletion = command.delegatedCompletion;
       if (
@@ -9818,6 +9989,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandType: command.type,
           cause: "Delegated completion delivery is no longer dispatchable.",
         });
+      }
+      authorizedWakeThread = authorizedCompletionThread(
+        projection,
+        parentRun,
+        modelSelection.instanceId,
+      );
+      if (authorizedWakeThread === undefined) {
+        yield* recordHeldDelegatedCompletion(projection.thread, command.messageId).pipe(
+          mapDispatchError(command),
+        );
+        return;
       }
       delegatedCompletion = {
         parentRunId: requestedCompletion.parentRunId,
@@ -9913,6 +10095,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         active !== undefined &&
         activeTurn !== undefined &&
         providerThread?.providerSessionId != null &&
+        (authorizedWakeThread === undefined || providerThread.id === authorizedWakeThread.id) &&
         (!commandNotice || providerThread.goal?.status === "active") &&
         (activeMessage === undefined || !isNativeMaintenanceCommand(activeMessage))
       ) {
@@ -10086,11 +10269,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return;
     }
 
-    const activeProviderThread = dispatchProviderThread(
-      projection,
-      { ...command, delegatedCompletion },
-      freshContext,
-    );
+    const activeProviderThread =
+      authorizedWakeThread ??
+      dispatchProviderThread(projection, { ...command, delegatedCompletion }, freshContext);
     const activeRun = projection.runs.find(isActiveRun);
     // Messages after failed or stopped worktree setup must wait for a worktree,
     // rather than start in the project checkout.
@@ -10384,6 +10565,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         outputSchema === undefined &&
         !waitsForFreshContext &&
         modelSelection.instanceId === activeRun?.providerInstanceId &&
+        (authorizedWakeThread === undefined ||
+          activeRun.providerThreadId === authorizedWakeThread.id) &&
         command.afterCompactionMessageId === undefined &&
         goalCommand === null &&
         !isSlashCommand(command) &&
@@ -10431,8 +10614,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         : modelSelection.instanceId === queueProviderThread?.providerInstanceId
           ? queueProviderThread
           : rootProviderThreadsForProvider(projection, modelSelection.instanceId)[0];
-      if (queueProviderThread !== undefined)
-        yield* assertAgentContextChoice(command, projection, targetProviderThread);
+      yield* assertAgentContextChoice(command, projection, targetProviderThread);
       if (deliverAtToolBoundary) {
         yield* assertAgentContextChoice(
           command,
@@ -10889,9 +11071,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? yield* readHandoffItems(command.threadId, [null])
         : [];
     const { isProviderSwitch, canResumeAcrossInstances, targetProviderThread, providerSwitchPlan } =
-      yield* resolveMessageDestination(projection, modelSelection, freshContext).pipe(
-        mapDispatchError(command),
-      );
+      yield* resolveMessageDestination(
+        projection,
+        modelSelection,
+        freshContext,
+        authorizedWakeThread,
+      ).pipe(mapDispatchError(command));
     yield* assertAgentContextChoice(command, projection, targetProviderThread);
     const releasableSessions = uniqueSessions([
       ...projection.providerSessions.filter(
@@ -15500,6 +15685,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const targetRun = projection.runs.find((run) => run.id === command.targetRunId);
     if (command.boundaryOffer?.step === "offer") {
+      if (
+        queuedMessage.delegatedCompletion !== undefined &&
+        (queuedRun.providerThreadId === null ||
+          targetRun?.providerThreadId !== queuedRun.providerThreadId)
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "The delegated completion is reserved for a different conversation.",
+        });
+      }
+
       if (
         queuedMessage.notification?.source.kind === "reporting_thread" &&
         !(yield* reportToNoticeIsAllowed(queuedMessage, projection.thread))
