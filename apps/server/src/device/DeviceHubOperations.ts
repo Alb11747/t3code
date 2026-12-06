@@ -578,11 +578,7 @@ export const makeDeviceHubOperations = (options: {
     const bootedId = result.serial ?? result.id ?? device.id;
     if (device.platform === "ios") {
       yield* attachIosStream(device.id, "boot");
-    } else if (
-      device.platform === "android" &&
-      !device.physical &&
-      isEmulatorSerial(bootedId)
-    ) {
+    } else if (device.platform === "android" && !device.physical && isEmulatorSerial(bootedId)) {
       const bootDeadlineMs =
         (yield* Clock.currentTimeMillis) + Duration.toMillis(ANDROID_BOOT_COMPLETED_TIMEOUT);
       const bootCompleted = yield* waitForAndroidBootCompleted(device, bootedId, bootDeadlineMs);

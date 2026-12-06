@@ -13,12 +13,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
-import {
-  directImporterTests,
-  runSteps,
-  splitTests,
-  type Step,
-} from "./check-changed.ts";
+import { directImporterTests, runSteps, splitTests, type Step } from "./check-changed.ts";
 import { decide, readWorkspace } from "../.github/scripts/ci-changes.cjs";
 
 describe("check:changed", () => {

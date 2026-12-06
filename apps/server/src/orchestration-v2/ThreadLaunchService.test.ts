@@ -14,7 +14,26 @@ import { createPendingAttachmentId, resolveAttachmentPath } from "../attachmentS
 import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
 import { assert, it, vi } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import { ChatAttachmentId, ComposerContextId, CommandId, DEFAULT_SERVER_SETTINGS, EnvironmentId, EventId, GitCommandError, MessageId, ProjectId, ProviderDriverKind, ProviderInstanceId, OrchestrationV2ThreadProjectionJson, RouterAccountAlias, ScheduledTaskId, ThreadId, TextGenerationError, UsageLimitSourceId, VcsProcessExitError } from "@t3tools/contracts";
+import {
+  ChatAttachmentId,
+  ComposerContextId,
+  CommandId,
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  EventId,
+  GitCommandError,
+  MessageId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  OrchestrationV2ThreadProjectionJson,
+  RouterAccountAlias,
+  ScheduledTaskId,
+  ThreadId,
+  TextGenerationError,
+  UsageLimitSourceId,
+  VcsProcessExitError,
+} from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";

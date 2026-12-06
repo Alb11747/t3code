@@ -623,7 +623,9 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
         const legacy = yield* pruneImportedLegacyHistory(
           head,
           Math.min(receiptRowId, legacyReceiptsThrough ?? receiptRowId),
-          legacyReceiptsThrough === undefined ? 0 : (read(LEGACY_RECEIPTS_SCANNED_THROUGH)?.last_sequence ?? 0),
+          legacyReceiptsThrough === undefined
+            ? 0
+            : (read(LEGACY_RECEIPTS_SCANNED_THROUGH)?.last_sequence ?? 0),
           now,
           betweenPages,
         );

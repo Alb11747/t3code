@@ -478,7 +478,6 @@ describe("isBackgroundWorkStopPending", () => {
       false,
     );
   });
-
 });
 
 describe("presentPendingBackgroundWork", () => {

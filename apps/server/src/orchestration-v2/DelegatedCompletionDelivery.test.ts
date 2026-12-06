@@ -1852,7 +1852,6 @@ it.layer(layerContinuationWorkerTest)("interrupted completion wakes", (it) => {
       );
     }),
   );
-
 });
 
 it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
@@ -4328,7 +4327,6 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         assert.isNull(followup?.result);
       }),
     );
-
   },
 );
 

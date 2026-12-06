@@ -18338,9 +18338,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ["runs", "providerThreads", "turnItems", "subagents", "messages"],
       { ...activeItems, messageRoles: ["user"] },
     );
-    const projection = yield* (cancellingTask === undefined
+    const projection = yield* cancellingTask === undefined
       ? Effect.gen(function* () {
-          const { turnItems } = yield* loadProjectionForCommand(command, ["turnItems"], activeItems);
+          const { turnItems } = yield* loadProjectionForCommand(
+            command,
+            ["turnItems"],
+            activeItems,
+          );
           const records = yield* loadProjectionForCommand(
             command,
             ["runs", "providerThreads", "subagents"],
@@ -18352,7 +18356,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           Effect.mapError(
             (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
           ),
-        ));
+        );
     if (projection.thread.deletedAt !== null) return undefined;
     // Queued after the interrupt, since a thread's effects run in order.
     const stopDelegatedTasks =

@@ -113,7 +113,9 @@ export const makeResolveAdvertisedModelSelection = (
       }
       return Effect.gen(function* () {
         const resolved =
-          provider === undefined ? model : yield* requireAdvertisedModel(provider, model, selection.options);
+          provider === undefined
+            ? model
+            : yield* requireAdvertisedModel(provider, model, selection.options);
         const options =
           validateOptions === undefined
             ? selection.options

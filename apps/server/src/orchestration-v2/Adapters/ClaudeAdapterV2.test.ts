@@ -916,7 +916,6 @@ describe("ClaudeAdapterV2 context usage", () => {
     );
     assert.strictEqual(usage.promptCacheExpiresAt, "2026-08-29T00:05:00.000Z");
   });
-
 });
 
 describe("ClaudeAdapterV2 approval presentation", () => {

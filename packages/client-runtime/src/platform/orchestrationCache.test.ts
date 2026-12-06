@@ -12,11 +12,7 @@ import {
   StoredOrchestrationThreadSnapshot,
   decodeOrDiscardOrchestrationCache,
 } from "./orchestrationCache.ts";
-import {
-  v2Projection,
-  v2ShellSnapshot,
-  v2ThreadId,
-} from "../state/orchestrationV2TestFixtures.ts";
+import { v2Projection, v2ShellSnapshot, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
 
 import {
   COMPACT_THREAD_CACHE_SCHEMA_VERSION,

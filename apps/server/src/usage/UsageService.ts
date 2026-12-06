@@ -1786,10 +1786,10 @@ export const make = Effect.gen(function* () {
     const priceOverrides = createOverrideRateTable(settings.usagePriceOverrides);
     const modelAliases = resolveModelAliases(settings.usageModelAliases);
     const servedModel = makeServedUsageModel(
-        yield* hubModelAliases.current,
-        (instanceId) =>
-          usageProviderByDriver.get(settings.providerInstances[instanceId]?.driver ?? instanceId),
-        fileCache.values(),
+      yield* hubModelAliases.current,
+      (instanceId) =>
+        usageProviderByDriver.get(settings.providerInstances[instanceId]?.driver ?? instanceId),
+      fileCache.values(),
     );
     const sources: UsageSource[] = [];
     const isDaily = input.resolution !== "hour";

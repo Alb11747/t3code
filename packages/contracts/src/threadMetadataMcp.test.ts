@@ -36,5 +36,4 @@ describe("ThreadMetadataMcpUpdateInput", () => {
       "prepend",
     );
   });
-
 });

@@ -37,5 +37,4 @@ describe("orchestrator MCP contracts", () => {
       ).toEqual(schedule);
     },
   );
-
 });

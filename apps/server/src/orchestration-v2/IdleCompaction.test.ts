@@ -443,7 +443,6 @@ describe("idleCompactionWindow", () => {
       }),
     ).toBeNull();
   });
-
 });
 
 const noScheduledTasks = Layer.mock(ScheduledTaskService)({

@@ -626,7 +626,9 @@ const requireAdvertisedModel = Effect.fn("mcp.requireAdvertisedModel")(function*
 ) {
   const resolved = isModelFamilyAlias(model)
     ? resolveFamilyAlias(model, provider.models)
-    : provider.models.length === 0 || advertisedModel(provider, model) !== undefined || modelCatalogSwitchedByOptions(provider, model, options) !== undefined
+    : provider.models.length === 0 ||
+        advertisedModel(provider, model) !== undefined ||
+        modelCatalogSwitchedByOptions(provider, model, options) !== undefined
       ? model
       : null;
   if (resolved !== null) return resolved;
@@ -748,7 +750,9 @@ export const validateModelOptions = (
   options: ReadonlyArray<ProviderOptionSelection> | undefined,
   descriptorModel: ServerProviderModel | undefined = advertisedModel(provider, model),
 ): Effect.Effect<ReadonlyArray<ProviderOptionSelection> | undefined, OrchestratorMcpFailure> => {
-  const descriptors = descriptorModel?.capabilities?.optionDescriptors ?? modelOptionDescriptors(provider, model, options);
+  const descriptors =
+    descriptorModel?.capabilities?.optionDescriptors ??
+    modelOptionDescriptors(provider, model, options);
   const codexEffortAlias =
     provider.driver === "codex" &&
     descriptors?.some((descriptor) => descriptor.id === "reasoningEffort") === true &&

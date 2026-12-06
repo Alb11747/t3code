@@ -935,14 +935,16 @@ export const layerWithOptions = (
                   // Only this provider's credential rotates. Another provider's
                   // session may still be attached to the thread with its MCP
                   // client built around its own credential.
-                  yield* mcpSessionRegistry.revokeProviderSession(existing.providerSessionId).pipe(
-                    Effect.andThen(
-                      Option.isSome(mcpGateway)
-                        ? mcpGateway.value.revokeCredential(existing.providerSessionId)
-                        : Effect.void,
-                    ),
-                    Effect.uninterruptible,
-                  );
+                  yield* mcpSessionRegistry
+                    .revokeProviderSession(existing.providerSessionId)
+                    .pipe(
+                      Effect.andThen(
+                        Option.isSome(mcpGateway)
+                          ? mcpGateway.value.revokeCredential(existing.providerSessionId)
+                          : Effect.void,
+                      ),
+                      Effect.uninterruptible,
+                    );
                 }
                 const credential = yield* mcpSessionRegistry.issue({
                   threadId,
@@ -2387,7 +2389,8 @@ export const layerWithOptions = (
                               Array.from(current.values()).some(
                                 (other) =>
                                   other.runtime !== attachedRuntime &&
-                                  ((other.runtime.instanceId === input.providerInstanceId && other.attachedThreadIds.has(input.threadId)) ||
+                                  ((other.runtime.instanceId === input.providerInstanceId &&
+                                    other.attachedThreadIds.has(input.threadId)) ||
                                     (mcpCredentialId !== undefined &&
                                       other.mcpCredentialIdByThread.get(input.threadId) ===
                                         mcpCredentialId)),

@@ -11197,13 +11197,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       function* (threadId?: ThreadId) {
         const { threadRows, providerThreadRows, pendingTurnItemRows } = yield* sql.withTransaction(
           Effect.gen(function* () {
-            const threadRows = yield* selectShellThreadRows(
-              threadId,
-              {
-                ...(threadId === undefined ? { location: "active", listedOnly: true } : {}),
-                includeAgentInbox: false,
-              },
-            );
+            const threadRows = yield* selectShellThreadRows(threadId, {
+              ...(threadId === undefined ? { location: "active", listedOnly: true } : {}),
+              includeAgentInbox: false,
+            });
             const ids = threadRows.map((row) => ThreadId.make(row.thread_id));
             const providerThreadRows =
               ids.length === 0 ? [] : yield* selectShellProviderThreadRows(ids);

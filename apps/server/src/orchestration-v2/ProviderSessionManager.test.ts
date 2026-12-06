@@ -814,7 +814,9 @@ function layerTest(input: {
     ...(input.startTurn === undefined ? {} : { startTurn: input.startTurn }),
     ...(input.interruptTurn === undefined ? {} : { interruptTurn: input.interruptTurn }),
     ...(input.beforeUnload === undefined ? {} : { beforeUnload: input.beforeUnload }),
-    ...(input.canResumeAfterRestart === undefined ? {} : { canResumeAfterRestart: input.canResumeAfterRestart }),
+    ...(input.canResumeAfterRestart === undefined
+      ? {}
+      : { canResumeAfterRestart: input.canResumeAfterRestart }),
     ...(input.unloads === undefined ? {} : { unloads: input.unloads }),
     ...(input.archive === undefined ? {} : { archive: input.archive }),
     ...(input.spawnBeforeOpen === undefined ? {} : { spawnBeforeOpen: input.spawnBeforeOpen }),

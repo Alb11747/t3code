@@ -8192,7 +8192,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           if (providerRetry === undefined) {
             return;
           }
-          if (providerRetry.expiryWatch !== undefined) yield* Fiber.interrupt(providerRetry.expiryWatch);
+          if (providerRetry.expiryWatch !== undefined)
+            yield* Fiber.interrupt(providerRetry.expiryWatch);
           yield* emitProviderRetry(context, providerRetry, "completed", updatedAt).pipe(
             Effect.withSpan("ClaudeAdapterV2.completeProviderRetry"),
           );
@@ -8232,7 +8233,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               const retry = (yield* Ref.get(providerRetries)).get(context.providerTurnId);
               return (yield* Ref.get(activeTurn)) === context ? retry : undefined;
             });
-            if (!(yield* waitForRouterHold(context, Effect.map(currentRetry, (retry) => retry?.lastAttemptAt === attemptAt)))) return;
+            if (
+              !(yield* waitForRouterHold(
+                context,
+                Effect.map(currentRetry, (retry) => retry?.lastAttemptAt === attemptAt),
+              ))
+            )
+              return;
             const retry = yield* currentRetry;
             if (retry?.lastAttemptAt !== attemptAt) return;
             // Once the stop is sent, a later attempt in the same window must not skip forced settlement.
@@ -11860,7 +11867,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             updated.delete(input.context.providerTurnId);
             return [retry, updated] as const;
           });
-          if (providerRetry?.expiryWatch !== undefined) yield* Fiber.interrupt(providerRetry.expiryWatch);
+          if (providerRetry?.expiryWatch !== undefined)
+            yield* Fiber.interrupt(providerRetry.expiryWatch);
           if (providerRetry !== undefined && input.status !== "failed") {
             yield* emitProviderEvent({
               type: "turn_item.updated",
@@ -16476,9 +16484,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             if (replacedTurn !== null) yield* abandonSteersOfQuery(replacedTurn, closingExisting);
             if (closingExisting.nativeThreadId !== nativeThreadId) {
               yield* clearWakeStateForNativeThread(closingExisting.nativeThreadId);
-              yield* resetBackgroundTaskStateForNativeThreadProcess(closingExisting.nativeThreadId, {
-                status: "idle",
-              });
+              yield* resetBackgroundTaskStateForNativeThreadProcess(
+                closingExisting.nativeThreadId,
+                {
+                  status: "idle",
+                },
+              );
             }
           }
 
@@ -17107,7 +17118,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                         context.modelLedger = new Map();
                       }
                     }
-                    if (!context.stopping && message.type === "system" && message.subtype === "init") {
+                    if (
+                      !context.stopping &&
+                      message.type === "system" &&
+                      message.subtype === "init"
+                    ) {
                       for (const server of message.mcp_servers ?? []) {
                         if (server.status === "connected") {
                           announcedMcpSignIns.delete(
@@ -17118,7 +17133,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       // Recorded frames from older CLIs can omit the list.
                       context.checkMcpSignIns = (message.mcp_servers ?? []).some(
                         (server) =>
-                          (server.status === "pending" || server.status === "needs-auth" || server.status === "failed") &&
+                          (server.status === "pending" ||
+                            server.status === "needs-auth" ||
+                            server.status === "failed") &&
                           // claude.ai connectors the user never connected need a sign-in too.
                           !server.name.startsWith("claude.ai "),
                       );
