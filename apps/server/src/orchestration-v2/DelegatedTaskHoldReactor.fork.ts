@@ -1,9 +1,7 @@
 import {
   CommandId,
   MessageId,
-  type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
-  type OrchestrationV2Run,
   type OrchestrationV2Subagent,
   type RunId,
   type ThreadId,
@@ -34,6 +32,7 @@ import {
   describeCodexHold,
   parseDelegatedUsageHoldNotice,
 } from "./CodexHoldNotice.fork.ts";
+import { delegatedOwner } from "./DelegatedRunOwner.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -48,38 +47,6 @@ export class DelegatedTaskHoldReactor extends Context.Service<
     readonly handle: (event: OrchestrationV2DomainEvent) => Effect.Effect<void>;
   }
 >()("t3/orchestration-v2/DelegatedTaskHoldReactor.fork/DelegatedTaskHoldReactor") {}
-
-const delegatedOwner = Effect.fnUntraced(function* (
-  projections: Pick<ProjectionStore.ProjectionStoreV2Shape, "getThreadRecords">,
-  child: OrchestrationV2AppThread,
-  run: OrchestrationV2Run,
-) {
-  // The initial delegated run inherits its task identity from the child's fork point.
-  const taskId =
-    run.delegatedTaskId ??
-    (child.forkedFrom?.type === "node" ? child.forkedFrom.nodeId : undefined);
-  const ownerId = child.lineage.parentThreadId;
-  if (
-    taskId === undefined ||
-    ownerId === null ||
-    child.lineage.relationshipToParent !== "subagent" ||
-    child.archivedAt !== null ||
-    child.deletedAt !== null
-  )
-    return;
-  const { thread: owner, subagents } = yield* projections.getThreadRecords(ownerId, ["subagents"], {
-    subagentIds: [taskId],
-  });
-  const task = subagents[0];
-  if (
-    owner.archivedAt !== null ||
-    owner.deletedAt !== null ||
-    task?.origin !== "app_owned" ||
-    task.childThreadId !== child.id
-  )
-    return;
-  return { ownerId, task };
-});
 
 /**
  * The delegated owner this reactor wakes for a router usage hold. ReportToNotices leaves that

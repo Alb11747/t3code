@@ -95,6 +95,10 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
    * not fail its requests over to another account.
    */
   waitWhenOut: Schema.optional(Schema.Boolean),
+  /** Fork: delegated work, which a quota router pauses like a usage-limited thread. */
+  routerDelegate: Schema.optional(Schema.Boolean),
+  /** Fork: agent-started work, which a quota router's background cap and reserve apply to. */
+  routerBackground: Schema.optional(Schema.Boolean),
 });
 export type ProviderAdapterV2RuntimePolicy = typeof ProviderAdapterV2RuntimePolicy.Type;
 

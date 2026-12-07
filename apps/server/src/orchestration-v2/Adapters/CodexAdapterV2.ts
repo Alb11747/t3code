@@ -45,8 +45,6 @@ import {
   buildCodexInitializeParams,
   codexAppServerEnvironment,
   codexAccountEmail,
-  codexFundingConfig,
-  type CodexRequestFunding,
   codexDefaultReasoningEffortOverride,
   resolveCodexAppServerArgs,
 } from "../../provider/CodexProvider.ts";
@@ -198,6 +196,13 @@ import {
   subagentThreadTitle,
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import {
+  codexKeyAllowsCredits,
+  codexRouterHeaderKey,
+  codexRouterHeaderKeyFromConfig,
+  codexRouterHeadersConfig,
+  type CodexRouterHeaderKey,
+} from "../../provider/CodexRouterHeaders.fork.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { buildWorkspaceInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 
@@ -2599,10 +2604,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 },
               }),
             );
-        const requestedFunding = (
-          policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy | undefined,
-        ): CodexRequestFunding | null =>
-          policy?.planUsageOnly ? "plan-only" : policy?.allowCodexCredits ? "allow-credits" : null;
+        // Fork: funding and T3's router work marks share one header key per loaded thread.
+        const requestedFunding = codexRouterHeaderKey;
         // Fork: an admitted turn launches from the config admission read, never its own read.
         const workspaceConfig = Effect.fn("CodexAdapterV2.workspaceConfig")(function* (
           cwd: string | null | undefined,
@@ -2631,7 +2634,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             Effect.andThen(workspaceConfig(cwd, policy?.codexAdmission)),
             Effect.map((config) => ({
               stdioMcpServers: codexStdioMcpServerNames(config.mcp_servers),
-              planOnlyConfig: funding === null ? undefined : codexFundingConfig(config, funding),
+              planOnlyConfig:
+                funding === null ? undefined : codexRouterHeadersConfig(config, funding),
             })),
             Effect.catch((cause) =>
               funding !== null
@@ -2643,25 +2647,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             withAppServerDeadline("config/read"),
           );
         };
-        const loadedFunding = new Map<string, CodexRequestFunding | null>();
-        const fundingFromConfig = (config: unknown): CodexRequestFunding | null => {
-          if (config == null || typeof config !== "object") return null;
-          const provider = Reflect.get(config, "model_provider");
-          const keys = Object.keys(config);
-          if (
-            provider === "t3-plan-only-openai" ||
-            keys.some((key) => key.endsWith(".http_headers.X-T3-Plan-Only"))
-          ) {
-            return "plan-only";
-          }
-          if (
-            provider === "t3-allow-credits-openai" ||
-            keys.some((key) => key.endsWith(".http_headers.X-T3-Allow-Credits"))
-          ) {
-            return "allow-credits";
-          }
-          return null;
-        };
+        const loadedFunding = new Map<string, CodexRouterHeaderKey>();
+        const fundingFromConfig = codexRouterHeaderKeyFromConfig;
         const now = yield* DateTime.now;
         const session = providerSession({
           providerSessionId: input.providerSessionId,
@@ -9292,7 +9279,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             turnInput.runtimePolicy.codexAdmission,
           ).pipe(
             Effect.catch((cause) =>
-              funding !== previous && (funding !== null || previous === "allow-credits")
+              funding !== previous && (funding !== null || codexKeyAllowsCredits(previous))
                 ? Effect.fail(cause)
                 : Effect.logDebug("Codex config read failed.").pipe(Effect.as(undefined)),
             ),
@@ -9309,7 +9296,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           const pinned = pinnedStdioMcpServers.get(threadId);
           const planConfig =
             funding !== null && config !== undefined
-              ? codexFundingConfig(config, funding)
+              ? codexRouterHeadersConfig(config, funding)
               : undefined;
           const planChanged =
             (funding === null || config !== undefined) &&

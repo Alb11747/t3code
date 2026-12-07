@@ -2139,6 +2139,65 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
     ),
   );
 
+  it.effect.each([
+    { baseUrl: "https://gateway.example/api", router: true },
+    { baseUrl: "https://api.anthropic.com", router: false },
+  ])("marks agent-started runs for a quota router only ($baseUrl)", ({ baseUrl, router }) =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarnessWithOptions({
+        settings: {
+          ...DEFAULT_CLAUDE_SETTINGS,
+          launchArgs: `--settings '{"env":{"ANTHROPIC_BASE_URL":"${baseUrl}","ANTHROPIC_CUSTOM_HEADERS":"X-Team: blue\\nX-T3-Router-Delegate: 0\\nX-T3-Router-Background: 0"}}'`,
+        },
+        freshQueueOnReopen: true,
+      });
+      const now = yield* DateTime.now;
+      const turn = (ordinal: number, delegated: boolean) =>
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make(`attempt-router-delegate-${ordinal}`),
+          text: "Continue",
+          attachments: [],
+          providerTurnOrdinal: ordinal,
+          nativeThreadHasTurns: ordinal > 1,
+          runtimePolicy: {
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: "/workspace",
+            ...(delegated ? { routerDelegate: true, routerBackground: true } : {}),
+          },
+        });
+
+      yield* harness.runtime.startTurn(turn(1, true));
+      const delegatedHeaders = harness.getOpenedOptions()?.env?.ANTHROPIC_CUSTOM_HEADERS ?? "";
+      if (router)
+        assert.equal(
+          delegatedHeaders,
+          "X-Team: blue\nX-T3-Router-Delegate: 1\nX-T3-Router-Background: 1",
+        );
+      else assert.notInclude(delegatedHeaders, ": 1");
+      yield* Queue.offer(harness.sdkMessages, turnOneResult);
+      yield* Queue.take(harness.terminalReceipts);
+
+      // A user's turn on the same thread reopens the query without either mark.
+      yield* harness.runtime.startTurn(turn(2, false));
+      assert.lengthOf(harness.processQueues, 2);
+      assert.notInclude(harness.getOpenedOptions()?.env?.ANTHROPIC_CUSTOM_HEADERS ?? "", ": 1");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+        ),
+      ),
+    ),
+  );
+
   describe("compaction", () => {
     const compactInput = (
       harness: {

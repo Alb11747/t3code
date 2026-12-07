@@ -6257,6 +6257,94 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  it.effect("marks agent-started Codex runs for a quota router and reloads for a user run", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const nativeThreadId = "warm-router-marks-thread";
+        const result = codexReplayThreadResult({ nativeThreadId, forkedFromId: null });
+        const entries = codexReplayPreamble({
+          nativeThreadId,
+          nativeTurnId: "unused-turn",
+          prompt: "unused-prompt",
+        }).slice(0, 5);
+        let id = 3;
+        const exchange = (method: string, params: unknown, result: unknown) => {
+          entries.push(
+            { type: "expect_outbound", label: method, frame: { id, method, params } },
+            { type: "emit_inbound", label: method, frame: { id, result } },
+          );
+          id += 1;
+        };
+        const configRead = { cwd: CODEX_TEST_RUNTIME_POLICY.cwd, includeLayers: false };
+        const proxyConfig = {
+          config: {
+            model_provider: "fixture",
+            model_providers: { fixture: { base_url: "http://127.0.0.1:8899/v1" } },
+          },
+          origins: {},
+        };
+        for (const [index, agentRun] of [false, true, false].entries()) {
+          exchange("config/read", configRead, proxyConfig);
+          if (index > 0) {
+            exchange(
+              "thread/unsubscribe",
+              { threadId: nativeThreadId },
+              { status: "unsubscribed" },
+            );
+            entries.push({
+              type: "emit_inbound",
+              label: "thread closed",
+              frame: { method: "thread/closed", params: { threadId: nativeThreadId } },
+            });
+          }
+          exchange(
+            "thread/resume",
+            {
+              threadId: nativeThreadId,
+              excludeTurns: true,
+              cwd: CODEX_TEST_RUNTIME_POLICY.cwd,
+              model: CODEX_TEST_MODEL_SELECTION.model,
+              config: {
+                ...CodexAdapterV2.CODEX_THREAD_CONFIG,
+                ...(agentRun
+                  ? {
+                      "model_providers.fixture.http_headers.X-T3-Router-Background": "1",
+                      "model_providers.fixture.http_headers.X-T3-Router-Delegate": "1",
+                    }
+                  : {}),
+              },
+            },
+            result,
+          );
+        }
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({ scenario: "warm-router-marks", entries }),
+        );
+        // A delegated run is also background; the user's next run drops both marks.
+        for (const agentRun of [false, true, false]) {
+          const resumed = yield* harness.runtime.resumeThread({
+            providerThread: harness.providerThread,
+            modelSelection: CODEX_TEST_MODEL_SELECTION,
+            runtimePolicy: {
+              ...CODEX_TEST_RUNTIME_POLICY,
+              ...(agentRun ? { routerDelegate: true, routerBackground: true } : {}),
+            },
+          });
+          assert.equal(resumed.nativeThreadRef?.nativeId, nativeThreadId);
+        }
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    ),
+  );
+
   it.effect.each(["turn/start", "thread/compact/start"] as const)(
     "drops a granted Codex credits header before an ungranted %s",
     (nextMethod) =>

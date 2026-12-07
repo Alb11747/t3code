@@ -7050,6 +7050,14 @@ export interface ClaudeAdapterV2Options {
   readonly installationGate?: ProviderInstallationGate.ProviderInstallationGate["Service"];
 }
 
+/** Fork: quota-router headers T3 sets per run from its own state (`RouterWorkClass.fork.ts`). */
+const ROUTER_WORK_MARK = /^\s*x-t3-router-(?:delegate|background):/im;
+const withoutRouterWorkMarks = (headers: string) =>
+  headers
+    .split(/\r?\n/)
+    .filter((line) => !ROUTER_WORK_MARK.test(line))
+    .join("\n");
+
 export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   adapterOptions: ClaudeAdapterV2Options,
 ) {
@@ -16280,6 +16288,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             (turnInput.runtimePolicy.planUsageOnly ? ":plan-usage-only" : "") +
             // The router reads wait-when-out per request, so a changed choice reopens the query.
             (turnInput.runtimePolicy.waitWhenOut ? ":wait-when-out" : "") +
+            // Fork: the router work marks are per process too, so a changed class reopens it.
+            (turnInput.runtimePolicy.routerDelegate ? ":router-delegate" : "") +
+            (turnInput.runtimePolicy.routerBackground ? ":router-background" : "") +
             (turnInput.recovery === "drop_thinking"
               ? `:drop-thinking:${turnInput.attemptId}`
               : "") +
@@ -16854,11 +16865,23 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           });
           const dropThinking =
             turnInput.recovery === "drop_thinking" || turnInput.dropMismatchedThinking;
+          // Fork: T3 sets the router work marks from its own state, never from an inherited copy.
+          const inheritedHeaders = queryOptions.env?.ANTHROPIC_CUSTOM_HEADERS;
+          if (inheritedHeaders !== undefined && ROUTER_WORK_MARK.test(inheritedHeaders))
+            queryOptions = {
+              ...queryOptions,
+              env: {
+                ...queryOptions.env,
+                ANTHROPIC_CUSTOM_HEADERS: withoutRouterWorkMarks(inheritedHeaders),
+              },
+            };
           if (
             dropThinking ||
             idleCompaction !== undefined ||
             turnInput.runtimePolicy.planUsageOnly ||
-            turnInput.runtimePolicy.waitWhenOut
+            turnInput.runtimePolicy.waitWhenOut ||
+            turnInput.runtimePolicy.routerDelegate ||
+            turnInput.runtimePolicy.routerBackground
           ) {
             const settingsEnv = yield* recoverySettingsEnvironment(
               turnInput.runtimePolicy.cwd,
@@ -16919,7 +16942,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               turnInput.runtimePolicy.waitWhenOut === true &&
               baseUrl !== undefined &&
               customClaudeApiEndpointHost(baseUrl) !== undefined;
-            if (routerIdleCompaction || routerPlanOnly || routerWaitWhenOut) {
+            const router =
+              baseUrl !== undefined && customClaudeApiEndpointHost(baseUrl) !== undefined;
+            const routerDelegate = router && turnInput.runtimePolicy.routerDelegate === true;
+            const routerBackground = router && turnInput.runtimePolicy.routerBackground === true;
+            if (routerIdleCompaction || routerPlanOnly || routerWaitWhenOut || router) {
               const configuredHeaders = settingsEnv.ANTHROPIC_CUSTOM_HEADERS;
               const original =
                 typeof configuredHeaders === "string"
@@ -16932,16 +16959,25 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     line.trim() &&
                     !(routerIdleCompaction && /^\s*x-t3-idle-compaction:/i.test(line)) &&
                     !(routerPlanOnly && /^\s*x-t3-plan-only:/i.test(line)) &&
-                    !(routerWaitWhenOut && /^\s*x-t3-wait-when-out:/i.test(line)),
+                    !(routerWaitWhenOut && /^\s*x-t3-wait-when-out:/i.test(line)) &&
+                    !(router && ROUTER_WORK_MARK.test(line)),
                 );
               scopedEnv.ANTHROPIC_CUSTOM_HEADERS = [
                 ...headers,
                 ...(routerIdleCompaction ? [`X-T3-Idle-Compaction: ${idleDeadline ?? "1"}`] : []),
                 ...(routerPlanOnly ? ["X-T3-Plan-Only: 1"] : []),
                 ...(routerWaitWhenOut ? ["X-T3-Wait-When-Out: 1"] : []),
+                ...(routerDelegate ? ["X-T3-Router-Delegate: 1"] : []),
+                ...(routerBackground ? ["X-T3-Router-Background: 1"] : []),
               ].join("\n");
             }
-            if (dropThinking || routerIdleCompaction || routerPlanOnly || routerWaitWhenOut) {
+            if (
+              dropThinking ||
+              routerIdleCompaction ||
+              routerPlanOnly ||
+              routerWaitWhenOut ||
+              router
+            ) {
               // Flag settings outrank settings files; nothing is written to those files.
               const flags = typeof queryOptions.settings === "object" ? queryOptions.settings : {};
               queryOptions = {

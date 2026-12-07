@@ -1269,6 +1269,8 @@ export const makeCliproxyApi = Effect.gen(function* () {
       readonly model?: string;
       readonly kind?: "compaction";
       readonly keepWarm?: boolean;
+      /** Fork: preview for an agent-started run (`X-T3-Router-Background`); absent means user work. */
+      readonly background?: boolean;
       readonly codexAdmission?: {
         readonly planOnly: boolean;
         readonly allowCredits: boolean;
@@ -1283,6 +1285,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
     if (input.model) query.set("model", input.model);
     if (input.kind) query.set("kind", input.kind);
     if (input.keepWarm) query.set("keep_warm", "1");
+    if (input.background) query.set("background", "1");
     if (input.codexAdmission) {
       query.set("admission_version", "1");
       query.set("plan_only", input.codexAdmission.planOnly ? "1" : "0");

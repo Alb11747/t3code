@@ -87,6 +87,8 @@ export class ThreadUsageCheck extends Context.Reference<{
     readonly planUsageOnly?: boolean | undefined;
     readonly allowCodexCredits?: boolean | undefined;
     readonly nativeSession?: string | undefined;
+    /** Fork: an agent-started run, previewed as the router routes its requests. */
+    readonly background?: boolean | undefined;
     readonly after?: number | undefined;
     readonly refresh?: boolean | undefined;
     readonly retry?: boolean | undefined;
@@ -229,6 +231,7 @@ export const layer = Layer.effect(
                       model,
                       ...(pin ? { account: pin } : {}),
                       ...(input.nativeSession ? { session: input.nativeSession } : {}),
+                      ...(input.background ? { background: true } : {}),
                       codexAdmission: {
                         planOnly,
                         allowCredits,
@@ -381,6 +384,7 @@ export const layer = Layer.effect(
                         ...(input.nativeSession === undefined
                           ? {}
                           : { session: input.nativeSession }),
+                        ...(input.background ? { background: true } : {}),
                       })
                       .pipe(
                         Effect.timeoutOption("3 seconds"),

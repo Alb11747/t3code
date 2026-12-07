@@ -53,6 +53,8 @@ import * as EffectAcpErrors from "effect-acp/errors";
 import { CLAUDE_AUTO_COMPACT_RESERVE_TOKENS } from "../claudeModelOptions.ts";
 import * as ServerConfig from "../config.ts";
 import { refusedBeforePrompt } from "./ProviderPromptRefusal.fork.ts";
+import { isRouterDelegateRun } from "./DelegatedRunOwner.fork.ts";
+import { isRouterBackgroundRun } from "./RouterWorkClass.fork.ts";
 import { withTurnStartReservation, withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -521,6 +523,7 @@ export const layer: Layer.Layer<
         readonly modelSelection: OrchestrationV2Run["modelSelection"];
         readonly allowCredits?: boolean | undefined;
         readonly nativeSession?: string | undefined;
+        readonly background?: boolean;
         readonly refresh?: boolean | undefined;
         readonly cwd?: string | undefined;
         readonly retry?: boolean | undefined;
@@ -545,6 +548,7 @@ export const layer: Layer.Layer<
               cwd: input.cwd,
               retry: input.retry,
               nativeSession: input.nativeSession,
+              ...(input.background ? { background: true } : {}),
               refresh: input.refresh,
             });
         const now = DateTime.toEpochMillis(yield* DateTime.now);
@@ -893,6 +897,18 @@ export const layer: Layer.Layer<
       ) {
         return;
       }
+      // Fork: computed per turn, so retries and continuations keep the quota router's marks.
+      const routerDelegate = yield* isRouterDelegateRun(projectionStore, projection.thread, run);
+      const routerBackground = yield* isRouterBackgroundRun(
+        (messageIds) =>
+          projectionStore
+            .getThreadRecords(projection.thread.id, ["messages"], { messageIds })
+            .pipe(Effect.map((records) => records.messages)),
+        projection.thread,
+        projection.runs,
+        run,
+        routerDelegate,
+      );
       captureStartingRun(run);
       const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
       const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
@@ -1388,7 +1404,12 @@ export const layer: Layer.Layer<
         });
         return;
       }
-      let resolvedRuntimePolicy = resolvedPolicy.success;
+      let resolvedRuntimePolicy = {
+        ...resolvedPolicy.success,
+        // Fork: the quota router's marks for this run; see RouterWorkClass.fork.ts.
+        ...(routerDelegate ? { routerDelegate: true } : {}),
+        ...(routerBackground ? { routerBackground: true } : {}),
+      };
       // The route a refusal before acceptance holds against, so a restored hold can match it.
       let admittedCodexContext: CodexAdmissionContext | undefined;
       // What Codex admission checked, compared once with the session the start actually gets.
@@ -1414,6 +1435,7 @@ export const layer: Layer.Layer<
           modelSelection: run.modelSelection,
           allowCredits: run.allowCodexCredits,
           nativeSession: providerThread.nativeThreadRef?.nativeId ?? undefined,
+          background: routerBackground,
           cwd: resolvedRuntimePolicy.cwd ?? undefined,
           // Native holds reuse the broker's evidence while it still limits; any check that would
           // admit reads the account first (see CodexAdmissionProbe.check).
@@ -1529,6 +1551,7 @@ export const layer: Layer.Layer<
           accountChoice: projection.thread.accountChoice,
           planUsageOnly: true,
           nativeSession: providerThread.nativeThreadRef?.nativeId ?? undefined,
+          background: routerBackground,
         });
         if (reading.status === "limited") {
           yield* settleRunBeforeStart({
