@@ -2375,8 +2375,11 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       assert.isTrue(yield* pending(true));
       yield* finish("00000000-0000-4000-8000-000000000a22");
 
-      // Once the task settles, Delegate is a real drop and reopens at once while still warm.
-      yield* harness.runtime.startTurn(turn(3, { routerCoordinator: true }));
+      // Once the task settles, Delegate is a real drop and reopens at once while still warm; the
+      // agent-started thread is still worker work under the Coordinator mark.
+      yield* harness.runtime.startTurn(
+        turn(3, { routerCoordinator: true, routerWorkerUnderCoordinator: true }),
+      );
       assert.lengthOf(harness.processQueues, 2);
       assert.equal(headers(), "X-Team: blue\nX-T3-Router-Coordinator: 1");
       assert.isFalse(yield* pending(true));
