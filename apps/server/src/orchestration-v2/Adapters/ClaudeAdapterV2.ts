@@ -33,6 +33,7 @@ import {
   claudeQuestionWaitWindow,
   formatClaudeQuestionNoAnswer,
   interruptClaudeQuestionWait,
+  isAgentRunThread,
   makeClaudeQuestionWait,
   type ClaudeQuestionInterrupter,
   type ClaudeQuestionWait,
@@ -15626,6 +15627,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const answers = yield* Deferred.make<ProviderUserInputAnswers, never>();
             const askedAtMs = yield* Clock.currentTimeMillis;
             const requestedAt = context.streamUsage?.requestedAt;
+            const agentRun = isAgentRunThread(context.input.appThread);
             const wait =
               options?.untimed === true
                 ? undefined
@@ -15640,6 +15642,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                         context.input.previousPromptCacheTtlMs,
                       minWaitMinutes: adapterOptions.settings.questionMinWaitMinutes,
                       maxWaitMinutes: adapterOptions.settings.questionMaxWaitMinutes,
+                      agentRun,
                     }),
                   });
             yield* Ref.update(pendingRuntimeRequests, (current) => {
@@ -15711,6 +15714,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 message: formatClaudeQuestionNoAnswer({
                   waitedMs: (yield* Clock.currentTimeMillis) - wait.askedAtMs,
                   interrupter: wait.interrupter,
+                  agentRun,
                 }),
                 toolUseID: callbackOptions.toolUseID,
               } satisfies PermissionResult;
@@ -18485,7 +18489,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             context.boundaryMessageSenders.set(input.message.messageId, input.message);
             yield* interruptPendingQuestions(input.message);
           }
-          if (live === null) return;
+          if (live === null || input.questionsOnly === true) return;
           yield* backgroundForegroundSubagents(live, deadline);
         });
 
@@ -18537,7 +18541,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               });
             }
             // A steer read now would cancel a waiting question; end its wait so the card stays open.
-            if (turnInput.interrupt === true) {
+            // Fork: an agent's or T3's steer sits in Claude's queue behind the question, so it ends
+            // the wait once the minimum passes; otherwise reports to a waiting coordinator stall.
+            if (turnInput.interrupt === true || turnInput.message.createdBy !== "user") {
               yield* interruptPendingQuestions(turnInput.message);
             }
             const steerUuid = yield* random.uuidV4().pipe(

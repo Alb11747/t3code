@@ -6569,6 +6569,54 @@ it.effect.each(["no blocker", "foreground subagent", "live question"] as const)(
     ),
 );
 
+it.effect("an agent message queued behind a Claude turn ends a waiting question's wait", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { started, steered, backgrounded, layer, startFirstTurn } =
+        yield* nextTurnSelectionHarness("queued-agent-message-question-wait", {
+          providerDriver: ProviderDriverKind.make("claudeAgent"),
+          runContinuationWorker: false,
+          settingsLayer: claudeSteerSettings("upstream"),
+        });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadId = yield* startFirstTurn;
+        const providerTurnId = ProviderTurnId.make(`provider-turn:${started[0]!.attemptId}`);
+        const senderThreadId = ThreadId.make("thread:delegate");
+        const dispatchQueued = (id: string, createdBy: "agent" | "user") =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(id),
+            threadId,
+            messageId: MessageId.make(`message:${id}`),
+            text: "Report.",
+            attachments: [],
+            dispatchMode: { type: "queue_after_active" },
+            createdBy,
+            creationSource: createdBy === "agent" ? "mcp" : "web",
+            ...(createdBy === "agent" ? { senderThreadId } : {}),
+          });
+        yield* dispatchQueued("from-agent", "agent");
+        // A person's queued message waits for their answer as before.
+        yield* dispatchQueued("from-user", "user");
+        yield* (yield* EffectWorker.OrchestrationEffectWorkerV2).drain();
+        assert.deepEqual(steered, []);
+        assert.deepEqual(backgrounded, [
+          {
+            providerTurnId,
+            message: {
+              messageId: MessageId.make("message:from-agent"),
+              createdBy: "agent",
+              senderThreadId,
+            },
+            questionsOnly: true,
+          },
+        ]);
+      }).pipe(Effect.provide(layer));
+    }),
+  ),
+);
+
 it.effect.each([
   { steerDelivery: "toolBoundary", differentModel: false, compactFirst: false },
   { steerDelivery: "upstream", differentModel: false, compactFirst: false },

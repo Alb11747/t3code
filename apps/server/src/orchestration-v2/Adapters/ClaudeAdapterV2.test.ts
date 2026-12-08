@@ -15968,6 +15968,27 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     { scenario: "no activity", sentAt: null, createdBy: null, waitsFor: 59 },
     { scenario: "an early agent message", sentAt: 2, createdBy: "agent", waitsFor: 5 },
     { scenario: "a late agent message", sentAt: 7, createdBy: "agent", waitsFor: 7 },
+    {
+      scenario: "a late agent message queued after the turn",
+      sentAt: 7,
+      createdBy: "agent",
+      waitsFor: 7,
+      via: "queued",
+    },
+    {
+      scenario: "an early agent steer in Claude's queue",
+      sentAt: 2,
+      createdBy: "agent",
+      waitsFor: 5,
+      via: "steer",
+    },
+    {
+      scenario: "no activity on an agent-run thread",
+      sentAt: null,
+      createdBy: null,
+      waitsFor: 10,
+      agentRun: true,
+    },
     { scenario: "a user message", sentAt: 2, createdBy: "user", waitsFor: 2 },
     {
       scenario: "an agent message before the question",
@@ -16008,6 +16029,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     Effect.gen(function* () {
       const { sentAt, createdBy, waitsFor } = row;
       const rootBoundary = "rootBoundary" in row ? row.rootBoundary : undefined;
+      const via = "via" in row ? row.via : "boundary";
+      const agentRun = "agentRun" in row && row.agentRun;
       const messageCanInterrupt = rootBoundary === undefined || rootBoundary === "aborted";
       const messageId = MessageId.make("message-before-question");
       const boundaryOffers = [
@@ -16030,15 +16053,18 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           : undefined,
       );
       const attemptId = RunAttemptId.make("attempt-claude-question-wait");
+      const turnInput = makeClaudeTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId,
+        text: "Ask what to deploy.",
+        attachments: [],
+      });
       yield* harness.runtime.startTurn(
-        makeClaudeTestTurnInput({
-          threadId: harness.threadId,
-          providerThread: harness.providerThread,
-          now: yield* DateTime.now,
-          attemptId,
-          text: "Ask what to deploy.",
-          attachments: [],
-        }),
+        agentRun
+          ? { ...turnInput, appThread: { ...turnInput.appThread, createdBy: "agent" } }
+          : turnInput,
       );
       const providerTurnId = (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
         driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
@@ -16046,14 +16072,30 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       });
       const senderThreadId = ThreadId.make("thread-sending-update");
       const signalMessage = (actor: "agent" | "user") =>
-        harness.runtime.backgroundSubagents!({
-          providerTurnId,
-          message: {
-            messageId,
-            createdBy: actor,
-            ...(actor === "agent" ? { senderThreadId } : {}),
-          },
-        });
+        via === "steer"
+          ? harness.runtime.steerTurn({
+              threadId: harness.threadId,
+              runId: turnInput.runId,
+              providerThread: harness.providerThread,
+              providerTurnId,
+              message: {
+                messageId,
+                createdBy: actor,
+                creationSource: "mcp",
+                text: "A delegate's report.",
+                attachments: [],
+                ...(actor === "agent" ? { senderThreadId } : {}),
+              },
+            })
+          : harness.runtime.backgroundSubagents!({
+              providerTurnId,
+              message: {
+                messageId,
+                createdBy: actor,
+                ...(actor === "agent" ? { senderThreadId } : {}),
+              },
+              ...(via === "queued" ? { questionsOnly: true as const } : {}),
+            });
       if (rootBoundary) {
         yield* harness.offerAndWait(
           claudeSdkFrame({
@@ -16142,6 +16184,10 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             : "the user sent a message",
       );
       assert.notInclude(result.message, "That message is delivered next");
+      assert.equal(
+        result.message.includes("Continue with your recommended default and ask again"),
+        agentRun,
+      );
       const { runtimeRequest: converted } = yield* Queue.take(harness.runtimeRequestReceipts);
       assert.deepEqual(converted, { ...opened, responseCapability: { type: "message" } });
     }).pipe(

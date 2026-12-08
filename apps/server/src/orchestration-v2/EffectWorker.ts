@@ -290,8 +290,14 @@ export const layerExecutor: Layer.Layer<
                 ),
               );
           case "provider-turn.background-subagents": {
-            const { providerSessionId, providerTurnId, messageId, createdBy, senderThreadId } =
-              effect.request;
+            const {
+              providerSessionId,
+              providerTurnId,
+              messageId,
+              createdBy,
+              senderThreadId,
+              questionsOnly,
+            } = effect.request;
             // Only a hint: when it cannot run, the input waits for the next boundary as before.
             return providerSessions.get(providerSessionId).pipe(
               Effect.flatMap((session) =>
@@ -307,6 +313,7 @@ export const layerExecutor: Layer.Layer<
                               ...(senderThreadId === undefined ? {} : { senderThreadId }),
                             },
                           }),
+                      ...(questionsOnly === true ? { questionsOnly } : {}),
                     })
                   : Effect.void,
               ),

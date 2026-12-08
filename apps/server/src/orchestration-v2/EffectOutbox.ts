@@ -101,6 +101,8 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     messageId: Schema.optional(MessageId),
     createdBy: Schema.optional(OrchestrationV2Actor),
     senderThreadId: Schema.optional(ThreadId),
+    // Fork: a message queued for after the turn only ends a waiting question's wait.
+    questionsOnly: Schema.optional(Schema.Literal(true)),
   }),
   Schema.Struct({
     type: Schema.Literal("provider-turn.start"),

@@ -2,7 +2,12 @@
  * Fork: a Claude question holds its turn open between a minimum and a maximum wait. The maximum
  * stays a minute short of the prompt cache's expiry, so the request that follows still reads it.
  */
-import type { OrchestrationV2Actor, ThreadId } from "@t3tools/contracts";
+import {
+  isDelegatedAppThread,
+  type OrchestrationV2Actor,
+  type OrchestrationV2AppThread,
+  type ThreadId,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -12,6 +17,24 @@ const MINUTE_MS = 60_000;
 const CACHE_EXPIRY_MARGIN_MS = MINUTE_MS;
 // Claude normally caches the main conversation for an hour.
 const ASSUMED_PROMPT_CACHE_TTL_MS = 60 * MINUTE_MS;
+/**
+ * A thread an agent or T3 runs usually has no person watching, and its parent, delegates and
+ * scheduled checks queue behind the open turn, so its questions give up sooner. A constant rather
+ * than a setting: it only shortens the configured maximum, and nobody has needed to tune it.
+ */
+const AGENT_RUN_QUESTION_MAX_WAIT_MINUTES = 10;
+
+/** Threads an agent or T3 started or drives: delegates, MCP launches, scheduled runs, workflow steps. */
+export function isAgentRunThread(
+  thread: Pick<OrchestrationV2AppThread, "createdBy" | "lineage" | "delegatedFrom" | "reportTo">,
+): boolean {
+  return (
+    thread.createdBy !== "user" ||
+    isDelegatedAppThread(thread) ||
+    thread.reportTo != null ||
+    thread.lineage.workflowStep === true
+  );
+}
 
 export interface ClaudeQuestionInterrupter {
   readonly createdBy: OrchestrationV2Actor;
@@ -33,8 +56,13 @@ export function claudeQuestionWaitWindow(input: {
   readonly promptCacheTtlMs: number | undefined;
   readonly minWaitMinutes: number;
   readonly maxWaitMinutes: number;
+  readonly agentRun?: boolean;
 }): { readonly minAtMs: number; readonly maxAtMs: number } {
-  const configuredMaxAtMs = input.askedAtMs + input.maxWaitMinutes * MINUTE_MS;
+  const maxWaitMinutes =
+    input.agentRun === true
+      ? Math.min(input.maxWaitMinutes, AGENT_RUN_QUESTION_MAX_WAIT_MINUTES)
+      : input.maxWaitMinutes;
+  const configuredMaxAtMs = input.askedAtMs + maxWaitMinutes * MINUTE_MS;
   const cacheExpiresAtMs =
     (input.requestedAtMs ?? input.askedAtMs) +
     (input.promptCacheTtlMs ?? ASSUMED_PROMPT_CACHE_TTL_MS);
@@ -128,10 +156,14 @@ function interrupterDescription(interrupter: ClaudeQuestionInterrupter | undefin
 export function formatClaudeQuestionNoAnswer(input: {
   readonly waitedMs: number;
   readonly interrupter: ClaudeQuestionInterrupter | undefined;
+  readonly agentRun?: boolean;
 }): string {
   return [
     `No answer after ${formatWaitDuration(input.waitedMs)}: ${interrupterDescription(input.interrupter)}.`,
     " The question stays open in T3 Code, and the user's answer will arrive later as a user message.",
-    " Continue with work that does not depend on the answer, or end your turn if the answer is essential.",
+    // Ending the turn would stall whoever waits on an agent-run thread, so it keeps going.
+    input.agentRun === true
+      ? " Continue with your recommended default and ask again in your reply."
+      : " Continue with work that does not depend on the answer, or end your turn if the answer is essential.",
   ].join("");
 }

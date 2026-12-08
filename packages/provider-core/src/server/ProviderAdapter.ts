@@ -991,6 +991,8 @@ export interface ProviderAdapterV2SessionRuntime {
       ProviderAdapterV2TurnMessage,
       "messageId" | "createdBy" | "senderThreadId"
     >;
+    /** Fork: only end a waiting question's wait by the sender's rules; leave subagents alone. */
+    readonly questionsOnly?: true;
   }) => Effect.Effect<void>;
   /** Applies a thread's new selection to its running process where the provider can; otherwise it waits for the next turn. */
   readonly applyModelSelection?: (input: {

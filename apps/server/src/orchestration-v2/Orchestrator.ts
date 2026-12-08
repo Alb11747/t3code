@@ -9168,6 +9168,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       threadId: ThreadId,
       run: OrchestrationV2Run,
       message: Pick<OrchestrationV2ConversationMessage, "id" | "createdBy" | "senderThreadId">,
+      options?: { readonly questionsOnly?: true },
     ) {
       const records = yield* projectionStore
         .getThreadRecords(threadId, ["providerTurns", "providerThreads"])
@@ -9202,6 +9203,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(message.senderThreadId === undefined
               ? {}
               : { senderThreadId: message.senderThreadId }),
+            ...(options?.questionsOnly === true ? { questionsOnly: true as const } : {}),
           },
         } satisfies PendingOrchestrationEffectV2,
       ]);
@@ -11071,6 +11073,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         run.queueHeld !== true
       ) {
         yield* requestSubagentsBackground(command, effects, command.threadId, activeRun, message);
+      } else if (activeRun !== undefined && message.createdBy !== "user") {
+        // Fork: an agent's or T3's message queued behind a waiting question (a delegate's report,
+        // a scheduled check) ends its wait once the minimum passes, so the turn can reach it.
+        yield* requestSubagentsBackground(command, effects, command.threadId, activeRun, message, {
+          questionsOnly: true,
+        });
       }
       if (queuedRunStop !== undefined) {
         return yield* stopRunForQueuedCommand({
