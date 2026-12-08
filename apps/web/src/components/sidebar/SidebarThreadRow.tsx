@@ -372,7 +372,7 @@ function SidebarThreadTooltip({
           ) : null
         }
       >
-        {thread.keepWarmHold?.protectedReserve ? (
+        {thread.keepWarmHold?.protectedReserve && thread.keepWarmHold.kind === "pin" ? (
           <div className="text-warning-foreground">
             <T>Held by the router’s usage reserve.</T>
           </div>
