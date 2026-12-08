@@ -3469,8 +3469,18 @@ it.effect(
       yield* create(tombstone, true);
       yield* create(liveAlternate);
       assert.isNull(yield* store.getThreadShell(tombstone));
+      // A thread-delegate child's id nests its owner's id encoded twice; its task UUID ends it.
+      const nested = ThreadId.make(
+        "thread:delegated-task:command%3Amcp%3Athread-delegate%253Amcp%253Alaunch%253Aabc123%3Athread-delegate%3A7285057e-5bb2-47cb-8445-0bc409f0d51e",
+      );
+      yield* create(nested);
       const resolved = yield* Effect.forEach(
-        [`t3-thread://v1/${tombstone}`, tombstone.slice("thread:".length)],
+        [
+          `t3-thread://v1/${tombstone}`,
+          tombstone.slice("thread:".length),
+          "7285057e-5bb2-47cb-8445-0bc409f0d51e",
+          "7285057E-5bb2",
+        ],
         (threadId) => resolveThreadAddresses({ threadId }),
       ).pipe(
         Effect.provideService(McpInvocationContext.McpInvocationContext, {
@@ -3485,12 +3495,14 @@ it.effect(
           Layer.mock(ThreadManagement.ThreadManagementService)({
             findThreadIdentity: (id) => store.findThread(id).pipe(Effect.orDie),
             getThreadShell: (id) => store.getThreadShell(id).pipe(Effect.orDie),
+            findThreadIdsContaining: (hex, nativeOwner) =>
+              store.findThreadIdsContaining(hex, nativeOwner).pipe(Effect.orDie),
           }),
         ),
       );
       assert.deepEqual(
         resolved.map((params) => params.threadId),
-        [tombstone, tombstone],
+        [tombstone, tombstone, nested, nested],
       );
     }).pipe(Effect.provide(layerTest)),
 );

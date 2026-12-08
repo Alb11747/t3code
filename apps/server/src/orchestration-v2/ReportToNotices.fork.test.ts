@@ -1097,6 +1097,40 @@ it.effect.each(["turn", "never"] as const)("notifies a %s owner of a reporter's 
   }).pipe(Effect.provide(layerTest)),
 );
 
+// Fork: a warm stall's notice once told an owner to move it, which rewrote its whole cache cold.
+it.each([
+  {
+    name: "a warm reserve stall",
+    hold: { protectedReserve: true, account: "a@example.com", resetAt: "2026-12-08T05:00:00.000Z" },
+    state: "stalled",
+    says: ["kept warm", "Do not move it", "2026-12-08T05:00:00.000Z"],
+  },
+  {
+    name: "a cold pin hold with no known reset",
+    hold: {
+      kind: "pin",
+      resetUnknown: true,
+      account: "a@example.com",
+      resetAt: "2026-12-08T03:00:00.000Z",
+    },
+    state: "held",
+    says: [
+      "which the router cannot use right now",
+      "checks again at 2026-12-08T03:00:00.000Z",
+      "then move it",
+    ],
+  },
+] as const)("describes $name as $state", ({ hold, state, says }) => {
+  const notice = ReportToNotices.keepWarmHoldNotice({
+    releaseAt: "2026-12-08T03:00:00.000Z",
+    ...hold,
+  });
+  expect(notice.state).toBe(state);
+  for (const text of says) expect(notice.body).toContain(text);
+  expect(notice.body).not.toContain("unknown");
+  if (state === "stalled") expect(notice.body).not.toContain("then move it");
+});
+
 it.effect.each(["turn", "never"] as const)(
   "notifies an owner in %s mode about a persisted Codex hold",
   (on) =>

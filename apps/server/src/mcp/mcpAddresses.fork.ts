@@ -80,9 +80,14 @@ export const delegatedTaskAddresses = (address: string, kind: "thread" | "node")
   return [...addresses];
 };
 
-/** The lowercase hex prefix a short id names, or null when the text is not one. */
+/**
+ * The lowercase prefix a short id names, or null when the text is not one. Hyphens may stay in,
+ * so a whole trailing UUID (`mcp:<uuid>`, a delegate's task UUID) or a copied part of one resolves.
+ */
 const shortThreadIdPrefix = (text: string): string | null =>
-  text.length >= SHORT_THREAD_ID_MIN_HEX && !/[^0-9a-f]/i.test(text) ? text.toLowerCase() : null;
+  /^[0-9a-f][0-9a-f-]*$/i.test(text) && text.replaceAll("-", "").length >= SHORT_THREAD_ID_MIN_HEX
+    ? text.toLowerCase()
+    : null;
 
 /** The uuid or hash a thread id ends with, decoded and lowercase. */
 const trailingThreadIdToken = (threadId: string): string =>
@@ -160,9 +165,7 @@ export const resolveThreadAddresses = Effect.fn("mcp.resolveThreadAddresses")(fu
     const isTaskHandle =
       decoded.startsWith(delegatedTaskNodePrefix) || decoded.startsWith(delegatedTaskItemPrefix);
     const alternates = isTaskHandle ? [] : delegatedTaskAddresses(address, "thread");
-    const prefix = shortThreadIdPrefix(address);
-    const uuid = UUID.test(address) ? address.toLowerCase() : null;
-    const search = prefix ?? uuid;
+    const search = shortThreadIdPrefix(address);
     const hasAlternate = decoded !== address || alternates.some((id) => id !== address);
     if (search === null && restoredId === undefined && !hasAlternate && !isTaskHandle) continue;
     // Toolkits that never read threads do not provide the service; their ids stay as given.
@@ -251,8 +254,9 @@ export const resolveThreadAddresses = Effect.fn("mcp.resolveThreadAddresses")(fu
     }
     if (search === null) continue;
     // Uniqueness is checked at lookup. Dispatch uses the selected exact ID even if a new prefix match appears.
-    const nativeOwner =
-      uuid === null ? undefined : (yield* McpInvocationContext.McpInvocationContext).thread;
+    const nativeOwner = UUID.test(address)
+      ? (yield* McpInvocationContext.McpInvocationContext).thread
+      : undefined;
     const contained = yield* threads.value
       .findThreadIdsContaining(search, nativeOwner)
       .pipe(Effect.mapError(unavailable));
@@ -264,9 +268,7 @@ export const resolveThreadAddresses = Effect.fn("mcp.resolveThreadAddresses")(fu
         (row) =>
           !row.nativeMatch &&
           !row.deleted &&
-          (prefix === null
-            ? row.threadId.toLowerCase() === uuid
-            : trailingThreadIdToken(row.threadId).startsWith(prefix)),
+          trailingThreadIdToken(row.threadId).startsWith(search),
       )
       .map((row) => row.threadId);
     if (matches.length > 1) {
