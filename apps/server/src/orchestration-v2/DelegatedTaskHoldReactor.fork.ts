@@ -28,7 +28,7 @@ import {
   CODEX_HOLD_STATUSES,
   codexHoldKey,
   DELEGATED_HOLD_PREFIX,
-  delegatedUsageHoldDetails,
+  sameDelegatedUsageHold,
   delegatedUsageHoldMessageId,
   delegatedUsageHoldPrefix,
   describeCodexHold,
@@ -206,8 +206,7 @@ const make = Effect.gen(function* () {
       })
       .toSorted((left, right) => right.attempt - left.attempt);
     const latest = notices[0];
-    const details = delegatedUsageHoldDetails(hold);
-    if (latest?.details === details) {
+    if (latest !== undefined && sameDelegatedUsageHold(latest.details, hold)) {
       // The owner has or will read this hold, unless that notice was discarded unread.
       const { runs } = yield* projections.getThreadRecords(ownerId, ["runs"], {
         runIds: latest.runId === null ? [] : [latest.runId],

@@ -1,3 +1,4 @@
+import { delegatedUsageHoldDetails, sameDelegatedUsageHold } from "./CodexHoldNotice.fork.ts";
 import { assert } from "@effect/vitest";
 import {
   type ClaudeKeepWarmHold,
@@ -440,6 +441,44 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
       ),
       1,
     );
+
+    // Router rechecks re-derive the reset; sub-second jitter across a minute boundary is the
+    // same hold, as is a new release time.
+    for (const [label, shiftMs] of [
+      ["early", -200],
+      ["late", 200],
+    ] as const) {
+      const jittered = {
+        ...coldRecheck,
+        id: EventId.make(`event:delegated-usage-hold:jitter-${label}`),
+        // The same notice item, so clearing it below ends the hold.
+        payload: {
+          ...coldRecheck.payload,
+          keepWarm: {
+            ...coldRecheck.payload.keepWarm,
+            resetAt: DateTime.formatIso(DateTime.add(now, { hours: 4, milliseconds: shiftMs })),
+            releaseAt: DateTime.formatIso(DateTime.add(now, { seconds: 90 })),
+          },
+        },
+      };
+      yield* eventSink.write({ events: [jittered] });
+      yield* observe(jittered);
+      assert.lengthOf(
+        holdNotices(
+          childThreadId,
+          yield* orchestrator.getThreadProjection(parentThreadId),
+          run.delegatedTaskId!,
+        ),
+        1,
+      );
+    }
+
+    // A reset that moved by minutes, or another account, is a new hold state.
+    const sentDetails = delegatedUsageHoldDetails(coldRecheck.payload.keepWarm);
+    const keepWarm = coldRecheck.payload.keepWarm;
+    const later = DateTime.formatIso(DateTime.add(now, { hours: 4, minutes: 2 }));
+    assert.isFalse(sameDelegatedUsageHold(sentDetails, { ...keepWarm, resetAt: later }));
+    assert.isFalse(sameDelegatedUsageHold(sentDetails, { ...keepWarm, account: "other" }));
 
     const reopened = {
       ...hold,

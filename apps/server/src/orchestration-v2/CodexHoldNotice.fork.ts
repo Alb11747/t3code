@@ -29,8 +29,9 @@ export const codexHoldKey = (runId: RunId, hold?: CodexUsageHold) =>
   `${CODEX_HOLD_KEY}${encodeURIComponent(runId)}:${hold === undefined ? "" : encodeURIComponent(hold.token)}`;
 
 /**
- * A hold notice's identity is only the hold state the owner sees, not item ids, wait starts or a
- * moving unknown reset. Limitation: a hold that ends and recurs in one run with identical details
+ * A hold notice's identity is only the hold state the owner sees, not item ids, wait starts, the
+ * next release or check time, or a moving unknown reset; `sameDelegatedUsageHold` also absorbs
+ * sub-minute jitter in a known reset. Limitation: a hold that ends and recurs in one run with identical details
  * sends no second notice; the owner's last notice still describes it.
  */
 export const delegatedUsageHoldDetails = (hold: ClaudeKeepWarmHold) =>
@@ -69,14 +70,41 @@ export function parseDelegatedUsageHoldNotice(messageId: string, prefix: string)
     : undefined;
 }
 
+// The router re-derives a reset on each recheck, so the same reset can differ by sub-second
+// jitter and straddle a minute boundary. A reset that moves less than this is the same hold.
+const SAME_RESET_TOLERANCE_MS = 60_000;
+
+/**
+ * Whether a sent notice's details describe `hold`: every field equal, except a known reset may
+ * differ by under a minute. Comparing with the last notice sent keeps a slow drift from hiding a
+ * reset that moved by minutes.
+ */
+export function sameDelegatedUsageHold(details: string, hold: ClaudeKeepWarmHold) {
+  const sent = details.split(":");
+  const current = delegatedUsageHoldDetails(hold).split(":");
+  if (sent.length !== current.length) return false;
+  return sent.every((part, index) => {
+    if (part === current[index]) return true;
+    if (index !== 1) return false;
+    const previous = Date.parse(decodeURIComponent(part));
+    const next = Date.parse(decodeURIComponent(current[index] ?? ""));
+    return (
+      Number.isFinite(previous) &&
+      Number.isFinite(next) &&
+      Math.abs(previous - next) < SAME_RESET_TOLERANCE_MS
+    );
+  });
+}
+
 export const isDelegatedUsageHoldNotice = (
   messageId: string,
   taskId: string,
   runId: RunId,
   hold: ClaudeKeepWarmHold,
-) =>
-  parseDelegatedUsageHoldNotice(messageId, delegatedUsageHoldPrefix(taskId, runId))?.details ===
-  delegatedUsageHoldDetails(hold);
+) => {
+  const notice = parseDelegatedUsageHoldNotice(messageId, delegatedUsageHoldPrefix(taskId, runId));
+  return notice !== undefined && sameDelegatedUsageHold(notice.details, hold);
+};
 
 export function describeCodexHold(hold: CodexUsageHold) {
   if (hold.reason === "paused") return "Codex is paused and will continue when it is unpaused.";
