@@ -44,7 +44,7 @@ const lineage = { parentThreadId: null, relationshipToParent: null, rootThreadId
 it.each([
   { name: "a person's thread", thread: { createdBy: "user" }, expected: false },
   { name: "an agent's launch", thread: { createdBy: "agent" }, expected: true },
-  { name: "a scheduled run", thread: { createdBy: "system" }, expected: true },
+  { name: "an imported v1 thread", thread: { createdBy: "system" }, expected: false },
   { name: "a reporting thread", thread: { createdBy: "user", reportTo: {} }, expected: true },
   { name: "a delegated task", thread: { createdBy: "user", delegatedFrom: {} }, expected: true },
 ] as const)("classifies $name", ({ thread, expected }) => {

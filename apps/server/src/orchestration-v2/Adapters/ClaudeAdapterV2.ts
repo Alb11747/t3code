@@ -6338,6 +6338,8 @@ interface ActiveClaudeTurnContext {
   readonly itemOrdinals: Map<string, number>;
   // A null sender records a message already taken at a boundary, even if its signal arrives later.
   readonly boundaryMessageSenders: Map<MessageId, ClaudeQuestionInterrupter | null>;
+  // Fork: messages queued for after the turn; they still wait, so tool boundaries never expire them.
+  readonly queuedMessageSignals: Set<MessageId>;
   readonly planIds: Map<string, OrchestrationV2PlanArtifact["id"]>;
   readonly assistant: {
     fallbackText: string;
@@ -16647,7 +16649,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       return {};
                     // Only a live root boundary can expire signals for input it does not take.
                     for (const [messageId, sender] of context.boundaryMessageSenders) {
-                      if (sender !== null) context.boundaryMessageSenders.delete(messageId);
+                      if (sender !== null && !context.queuedMessageSignals.has(messageId))
+                        context.boundaryMessageSenders.delete(messageId);
                     }
                     const neverHandedOff = new Set<string>();
                     const withdrawn = new Set<string>();
@@ -17835,6 +17838,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               startedAt,
               itemOrdinals: new Map(),
               boundaryMessageSenders: new Map(),
+              queuedMessageSignals: new Set(),
               planIds: new Map(),
               assistant: {
                 fallbackText: "",
@@ -18485,9 +18489,25 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const context = yield* Ref.get(activeTurn);
           if (context?.providerTurnId !== input.providerTurnId) return;
           if (input.message !== undefined) {
-            if (context.boundaryMessageSenders.has(input.message.messageId)) return;
-            context.boundaryMessageSenders.set(input.message.messageId, input.message);
-            yield* interruptPendingQuestions(input.message);
+            const { messageId } = input.message;
+            // A queued message's signal ended question waits already; its promotion still backgrounds.
+            const signaledWhileQueued = context.queuedMessageSignals.has(messageId);
+            if (input.questionsOnly === true) {
+              if (context.boundaryMessageSenders.has(messageId)) return;
+              context.queuedMessageSignals.add(messageId);
+            } else {
+              // Null: Claude already took the message at a boundary.
+              if (
+                context.boundaryMessageSenders.has(messageId) &&
+                (!signaledWhileQueued || context.boundaryMessageSenders.get(messageId) === null)
+              )
+                return;
+              context.queuedMessageSignals.delete(messageId);
+            }
+            if (!signaledWhileQueued) {
+              context.boundaryMessageSenders.set(messageId, input.message);
+              yield* interruptPendingQuestions(input.message);
+            }
           }
           if (live === null || input.questionsOnly === true) return;
           yield* backgroundForegroundSubagents(live, deadline);

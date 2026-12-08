@@ -6617,6 +6617,57 @@ it.effect("an agent message queued behind a Claude turn ends a waiting question'
   ),
 );
 
+it.effect("a queued agent message promoted to a steer still signals its boundary", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { started, backgrounded, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
+        "queued-agent-message-promoted",
+        {
+          providerDriver: ProviderDriverKind.make("claudeAgent"),
+          runContinuationWorker: false,
+          settingsLayer: claudeSteerSettings("toolBoundary"),
+        },
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = yield* startFirstTurn;
+        const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+        const providerTurnId = ProviderTurnId.make(`provider-turn:${started[0]!.attemptId}`);
+        const messageId = MessageId.make("message:queued-report");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("queued-report"),
+          threadId,
+          messageId,
+          text: "Report.",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        yield* worker.drain();
+        const queuedRun = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (candidate) => candidate.userMessageId === messageId,
+        )!;
+        yield* orchestrator.dispatch({
+          type: "queued-message.promote-to-steer",
+          commandId: CommandId.make("promote-report"),
+          threadId,
+          queuedRunId: queuedRun.id,
+          targetRunId: run.id,
+        });
+        yield* worker.drain();
+        const message = { messageId, createdBy: "agent" } as const;
+        assert.deepEqual(backgrounded, [
+          { providerTurnId, message, questionsOnly: true },
+          { providerTurnId, message },
+        ]);
+      }).pipe(Effect.provide(layer));
+    }),
+  ),
+);
+
 it.effect.each([
   { steerDelivery: "toolBoundary", differentModel: false, compactFirst: false },
   { steerDelivery: "upstream", differentModel: false, compactFirst: false },

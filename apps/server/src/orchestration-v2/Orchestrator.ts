@@ -9191,7 +9191,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...existing,
         {
           // A message promoted again to a later turn signals that turn too.
-          id: `effect:background-subagents:${message.id}:${turn.id}`,
+          id: `effect:background-subagents:${message.id}:${turn.id}${options?.questionsOnly === true ? ":questions" : ""}`,
           commandId: command.commandId,
           threadId,
           request: {
@@ -11073,7 +11073,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         run.queueHeld !== true
       ) {
         yield* requestSubagentsBackground(command, effects, command.threadId, activeRun, message);
-      } else if (activeRun !== undefined && message.createdBy !== "user") {
+      } else if (
+        activeRun !== undefined &&
+        message.createdBy !== "user" &&
+        run.queueHeld !== true
+      ) {
         // Fork: an agent's or T3's message queued behind a waiting question (a delegate's report,
         // a scheduled check) ends its wait once the minimum passes, so the turn can reach it.
         yield* requestSubagentsBackground(command, effects, command.threadId, activeRun, message, {

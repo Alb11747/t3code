@@ -24,12 +24,13 @@ const ASSUMED_PROMPT_CACHE_TTL_MS = 60 * MINUTE_MS;
  */
 const AGENT_RUN_QUESTION_MAX_WAIT_MINUTES = 10;
 
-/** Threads an agent or T3 started or drives: delegates, MCP launches, scheduled runs, workflow steps. */
+/** Threads an agent started or drives: delegates, MCP launches, workflow steps, reporting threads. */
 export function isAgentRunThread(
   thread: Pick<OrchestrationV2AppThread, "createdBy" | "lineage" | "delegatedFrom" | "reportTo">,
 ): boolean {
   return (
-    thread.createdBy !== "user" ||
+    // Not "system": the v1 importer stores a person's old threads that way.
+    thread.createdBy === "agent" ||
     isDelegatedAppThread(thread) ||
     thread.reportTo != null ||
     thread.lineage.workflowStep === true

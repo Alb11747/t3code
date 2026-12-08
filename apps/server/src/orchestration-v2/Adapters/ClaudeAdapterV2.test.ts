@@ -16019,6 +16019,14 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       rootBoundary: "empty",
     },
     {
+      scenario: "a tool boundary after an agent message queued for after the turn",
+      sentAt: 0,
+      createdBy: "agent",
+      waitsFor: 5,
+      rootBoundary: "empty",
+      via: "queued",
+    },
+    {
       scenario: "an aborted root tool boundary with a pending user message",
       sentAt: 0,
       createdBy: "user",
@@ -16029,9 +16037,11 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     Effect.gen(function* () {
       const { sentAt, createdBy, waitsFor } = row;
       const rootBoundary = "rootBoundary" in row ? row.rootBoundary : undefined;
-      const via = "via" in row ? row.via : "boundary";
       const agentRun = "agentRun" in row && row.agentRun;
-      const messageCanInterrupt = rootBoundary === undefined || rootBoundary === "aborted";
+      const via = "via" in row ? row.via : "boundary";
+      // A queued message still waits for the turn, so a tool boundary does not expire its signal.
+      const messageCanInterrupt =
+        rootBoundary === undefined || rootBoundary === "aborted" || via === "queued";
       const messageId = MessageId.make("message-before-question");
       const boundaryOffers = [
         {
@@ -21383,7 +21393,18 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           providerTurnId: ProviderTurnId.make("provider-turn:stale"),
         });
         assert.deepEqual(calls, []);
-        yield* harness.runtime.backgroundSubagents!({ providerTurnId });
+        // A message queued for after the turn only ends question waits; its promotion still moves.
+        const queuedMessage = {
+          messageId: MessageId.make("message-queued-report"),
+          createdBy: "agent",
+        } as const;
+        yield* harness.runtime.backgroundSubagents!({
+          providerTurnId,
+          message: queuedMessage,
+          questionsOnly: true,
+        });
+        assert.deepEqual(calls, []);
+        yield* harness.runtime.backgroundSubagents!({ providerTurnId, message: queuedMessage });
         assert.deepEqual(calls, [TOOL_USE_ID]);
         assert.equal(harness.offeredMessages.length, offered);
 
