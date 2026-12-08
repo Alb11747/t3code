@@ -21924,6 +21924,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return swapped;
   });
 
+  // Fork: archive and settle stop limit recovery from resuming a paused worker run, so its task ends
+  // now with the failure (routerWorkQuotaPending). Runs once the child's lock is released, since the
+  // parent's lock comes first (cancelDelegatedTask). One-way: unsettling the child later does not
+  // reopen the task; a resumed run's result reaches the parent as an ordinary message.
+  const finalizeExitedDelegatedChild = (childThreadId: ThreadId): Effect.Effect<void> =>
+    appOwnedSubagentParentThreadId(childThreadId).pipe(
+      Effect.flatMap((parentThreadId) =>
+        parentThreadId === undefined
+          ? Effect.void
+          : threadDispatch.withLock(parentThreadId, finalizeAppOwnedSubagent(childThreadId)),
+      ),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Failed to finalize a delegated task after its child exited", {
+          childThreadId,
+          cause,
+        }),
+      ),
+    );
+
   // dispatchCommandWithReceipt owns the dispatch span; this wrapper selects the thread locks.
   const dispatchWithReceipt = Effect.fnUntraced(function* (input: DispatchCommand) {
     // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
@@ -22069,9 +22088,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
         ),
       );
-      return yield* command.type === "thread.delete"
-        ? threadDispatch.withDeletionLock(cascade)
-        : cascade;
+      if (command.type === "thread.delete") return yield* threadDispatch.withDeletionLock(cascade);
+      const result = yield* cascade;
+      if (command.type === "thread.archive") yield* finalizeExitedDelegatedChild(command.threadId);
+      return result;
+    }
+    if (command.type === "thread.settle" || command.type === "thread.auto-settle") {
+      const result = yield* dispatch;
+      yield* finalizeExitedDelegatedChild(command.threadId);
+      return result;
     }
     // Taken before the lineage read, so a message whose read yields keeps its
     // place ahead of later messages to the same thread.

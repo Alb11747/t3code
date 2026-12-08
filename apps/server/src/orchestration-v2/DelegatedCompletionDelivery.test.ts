@@ -4700,6 +4700,102 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
           ),
         ),
     );
+
+    it.effect.each(["thread.settle", "thread.archive"] as const)(
+      "ends a router-paused child's task once %s stops its recovery",
+      (exit) =>
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const eventSink = yield* EventSink.EventSinkV2;
+          const now = yield* DateTime.now;
+          const name = `router-pause-exit-${exit}`;
+          const parentThreadId = ThreadId.make(`thread:${name}-parent`);
+          const projectId = ProjectId.make(`project:${name}`);
+          const parentRunId = RunId.make(`run:${name}-parent`);
+          const rootNodeId = NodeId.make(`node:${name}-parent`);
+          yield* seedParentWithTerminalTask({
+            threadId: parentThreadId,
+            projectId,
+            runId: parentRunId,
+            rootNodeId,
+            taskId: NodeId.make(`node:${name}-seed`),
+            deliveryState: "acknowledged",
+            now,
+          });
+          const child = yield* seedRestartCancelledChild({
+            parentThreadId,
+            projectId,
+            parentRunId,
+            rootNodeId,
+            name: `${name}-child`,
+            completionWake: "always",
+            continuationPending: false,
+            runStatus: "running",
+            now,
+          });
+          const childRun = (yield* orchestrator.getThreadProjection(child.childThreadId)).runs[0]!;
+          yield* eventSink.write({
+            commandId: reconcileCommandId(`${name}-limited`),
+            events: [
+              {
+                id: EventId.make(`event:${name}-failed`),
+                type: "run.updated",
+                threadId: child.childThreadId,
+                runId: childRun.id,
+                occurredAt: now,
+                payload: { ...childRun, status: "failed", completedAt: now },
+              },
+              {
+                id: EventId.make(`event:${name}-error`),
+                type: "turn-item.updated",
+                threadId: child.childThreadId,
+                occurredAt: now,
+                payload: {
+                  id: TurnItemId.make(`turn-item:${name}-error`),
+                  type: "error",
+                  threadId: child.childThreadId,
+                  runId: childRun.id,
+                  nodeId: childRun.rootNodeId,
+                  providerThreadId: null,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: 1,
+                  status: "failed",
+                  title: "Usage limit reached",
+                  startedAt: now,
+                  completedAt: now,
+                  updatedAt: now,
+                  failure: {
+                    class: "usage_limit",
+                    message: "Plan limit reached.",
+                    code: ROUTER_WORK_QUOTA_PAUSE,
+                    retryable: null,
+                    resetAt: DateTime.formatIso(DateTime.add(now, { hours: 1 })),
+                  },
+                },
+              },
+            ],
+          });
+          yield* orchestrator.recoverDelegatedTasks;
+          const taskResult = orchestrator
+            .getThreadProjection(parentThreadId)
+            .pipe(
+              Effect.map(
+                (parent) => parent.subagents.find((task) => task.id === child.taskId)?.result,
+              ),
+            );
+          assert.isNull(yield* taskResult);
+
+          yield* orchestrator.dispatch({
+            type: exit,
+            commandId: CommandId.make(`command:${name}`),
+            threadId: child.childThreadId,
+          });
+          // Nothing reads the task again; the exit itself must end it with the failure.
+          assert.isNotNull(yield* taskResult);
+        }),
+    );
   },
 );
 
