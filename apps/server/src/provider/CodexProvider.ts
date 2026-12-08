@@ -1095,13 +1095,15 @@ export const probeCodexUsageLimits = Effect.fn("probeCodexUsageLimits")(function
           verifiedLogin.account?.type === "chatgpt" && verifiedLogin.account.planType !== "unknown"
             ? verifiedLogin.account.planType
             : undefined;
-        const planType =
+        const observedPlan =
           general.planType && general.planType !== "unknown"
             ? general.planType
             : identity
-              ? (loginPlan ??
-                (identity === input.inheritedIdentity ? input.inheritedPlan : undefined))
+              ? loginPlan
               : undefined;
+        const planType =
+          observedPlan ??
+          (identity && identity === input.inheritedIdentity ? input.inheritedPlan : undefined);
         const label = codexAccountAuthLabel(accountResponse.account, rateLimits.snapshot.planType);
         return {
           usageLimits: codexRateLimitsToLimits({
@@ -1110,6 +1112,7 @@ export const probeCodexUsageLimits = Effect.fn("probeCodexUsageLimits")(function
             resetCredits: rateLimits.resetCredits,
             checkedAt,
           }),
+          drainPlan: observedPlan ?? null,
           auth: {
             ...(email ? { email } : {}),
             ...(workspaceId ? { workspaceId } : {}),

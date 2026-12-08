@@ -8,21 +8,26 @@ export const CODEX_DRAIN_SAMPLE_GAP_MS = 120_000;
 const RESET_DRIFT = 60_000;
 
 type Kind = "session" | "weekly" | "monthly";
-type Sample = { readonly reset: number; readonly requestedAt: number; readonly balance: number };
+type Sample = {
+  readonly reset: number;
+  readonly requestedAt: number;
+  readonly watermark: number;
+  readonly balance: number | undefined;
+};
+type DrainLatch = { readonly reset: number; readonly establishedAt: number };
+export type CodexDrainEvidence = ReadonlyMap<Kind, Sample | DrainLatch>;
 /**
  * `until` ends the evidence. `reset` is when the limit itself resets: absent when that is `until`,
- * later for a drain, and null when nothing reported one and `until` is only the next recheck.
+ * and null when nothing reported one and `until` is only the next recheck.
  */
 type Blocker = {
   readonly until: number;
   readonly kind?: Kind | undefined;
-  readonly reset?: number | null | undefined;
+  readonly reset?: null;
 };
 type WindowState = {
   readonly watermark?: number | undefined;
   readonly full?: boolean | undefined;
-  readonly sample?: Sample | undefined;
-  readonly drain?: Blocker | undefined;
   readonly paid?: Blocker | undefined;
 };
 export const codexDispatchRejectionId = (input: {
@@ -83,6 +88,77 @@ function planWindow(
 
 const resetOf = (window: ServerProviderUsageWindow) =>
   window.resetsAt === undefined ? undefined : Date.parse(window.resetsAt);
+
+export function activeCodexDrains(evidence: CodexDrainEvidence, now: number) {
+  const active = new Map<Kind, number>();
+  for (const [kind, entry] of evidence) {
+    if ("establishedAt" in entry && now < entry.reset) active.set(kind, entry.reset);
+  }
+  return active;
+}
+
+export function pruneCodexDrainEvidence(evidence: CodexDrainEvidence, now: number) {
+  return new Map([...evidence].filter(([, entry]) => now < entry.reset));
+}
+
+export function invalidateCodexDrainSamples(evidence: CodexDrainEvidence, requestedAt: number) {
+  return new Map(
+    [...evidence].map(([kind, entry]) => [
+      kind,
+      "requestedAt" in entry && requestedAt > entry.requestedAt
+        ? { ...entry, requestedAt, balance: undefined }
+        : entry,
+    ]),
+  );
+}
+
+/** Apply an identity- and plan-verified reading to that account's drain evidence. */
+export function acceptCodexDrainProbe(previous: CodexDrainEvidence, probe: CodexProbe) {
+  const { limits, requestedAt, observedAt, verified } = probe;
+  if (!verified || limits.unavailable || limits.needsUsageAccess) return previous;
+
+  const windows = new Map(previous);
+  for (const row of limits.windows.filter(planWindow)) {
+    const reset = resetOf(row);
+    if (reset === undefined || !Number.isFinite(reset)) continue;
+    const old = windows.get(row.kind);
+    const latch = old && "establishedAt" in old ? old : undefined;
+    if (latch && observedAt < latch.reset) {
+      if (
+        requestedAt <= latch.establishedAt ||
+        reset < latch.reset - RESET_DRIFT ||
+        !(row.usedPercent < 100)
+      )
+        continue;
+    }
+    const sample = old && "requestedAt" in old ? old : undefined;
+    if (sample && (requestedAt <= sample.requestedAt || reset < sample.watermark - RESET_DRIFT))
+      continue;
+    const balance = limits.usageCredits?.balance;
+    const comparable =
+      sample?.balance !== undefined &&
+      sample.reset > observedAt &&
+      requestedAt - sample.requestedAt <= CODEX_DRAIN_SAMPLE_GAP_MS &&
+      Math.abs(reset - sample.reset) <= RESET_DRIFT;
+    windows.set(
+      row.kind,
+      reset > observedAt &&
+        row.usedPercent >= 100 &&
+        comparable &&
+        balance != null &&
+        Number.isFinite(balance) &&
+        balance < sample.balance
+        ? { reset, establishedAt: observedAt }
+        : {
+            reset,
+            requestedAt,
+            watermark: Math.max(reset, sample?.watermark ?? reset),
+            balance: balance != null && Number.isFinite(balance) ? balance : undefined,
+          },
+    );
+  }
+  return windows;
+}
 
 export function codexPaidFallback(limits: ServerProviderUsageLimits, now: number) {
   const caps = limits.windows.filter(
@@ -151,6 +227,7 @@ export function acceptCodexRejection(
 export function acceptCodexProbe(
   previous: CodexAdmissionState,
   probe: CodexProbe,
+  activeDrains: ReadonlyMap<Kind, number> = new Map(),
 ): CodexAdmissionState {
   const { limits, requestedAt, observedAt, verified } = probe;
   const times = { requestedAt, observedAt };
@@ -161,7 +238,7 @@ export function acceptCodexProbe(
       followUpAt: undefined,
       firstFull: undefined,
     };
-  const plan = limits.planType ?? previous.plan;
+  const plan = verified ? (limits.planType ?? previous.plan) : previous.plan;
   const state =
     plan === previous.plan
       ? previous
@@ -177,11 +254,6 @@ export function acceptCodexProbe(
   let flagWindow: Blocker | undefined;
   let followUpAt: number | undefined;
   let firstFull = false;
-  if (!verified) {
-    for (const [kind, window] of windows) {
-      windows.set(kind, { ...window, drain: undefined, sample: undefined });
-    }
-  }
   for (const row of limits.windows.filter(planWindow)) {
     const kind = row.kind;
     const old = windows.get(kind);
@@ -189,30 +261,16 @@ export function acceptCodexProbe(
     const watermark = old?.watermark;
     if (reset !== undefined && watermark !== undefined && reset < watermark - RESET_DRIFT) continue;
     const rollover =
-      reset !== undefined && watermark !== undefined && reset > watermark + RESET_DRIFT;
+      verified && reset !== undefined && watermark !== undefined && reset > watermark + RESET_DRIFT;
     if (rollover) {
       rollovers.set(kind, reset);
       rolloverBases.set(kind, watermark);
     }
     const live = reset === undefined || reset > observedAt;
     const full = live && row.usedPercent >= 100;
-    firstFull ||= full && !limits.rateLimitReached && (rollover || !old?.full);
-    const balance = limits.usageCredits?.balance;
-    const sample = !rollover ? old?.sample : undefined;
-    const comparable =
-      verified &&
-      plan !== undefined &&
-      sample !== undefined &&
-      reset !== undefined &&
-      Math.abs(reset - sample.reset) <= RESET_DRIFT &&
-      requestedAt - sample.requestedAt <= CODEX_DRAIN_SAMPLE_GAP_MS;
+    firstFull ||=
+      full && !activeDrains.has(kind) && !limits.rateLimitReached && (rollover || !old?.full);
     const deadline = reset ?? observedAt + RECHECK;
-    const drain =
-      !full || rollover || (comparable && balance != null)
-        ? comparable && full && balance != null && balance < sample.balance
-          ? { until: Math.min(deadline, requestedAt + CODEX_DRAIN_SAMPLE_GAP_MS), reset: deadline }
-          : undefined
-        : old?.drain;
     // The window's reset, or a recheck time (`reset: null`) when it reported none.
     const windowEnd: Blocker =
       reset === undefined ? { until: deadline, reset: null } : { until: deadline };
@@ -237,18 +295,14 @@ export function acceptCodexProbe(
           : undefined;
     windows.set(kind, {
       full,
-      watermark: reset === undefined ? watermark : Math.max(reset, watermark ?? -Infinity),
-      sample:
-        verified && plan !== undefined && live && reset !== undefined && balance != null
-          ? { reset, balance, requestedAt }
-          : sample,
-      drain,
+      watermark:
+        verified && reset !== undefined ? Math.max(reset, watermark ?? -Infinity) : watermark,
       paid,
     });
     if (full && reset !== undefined && (!flagWindow || flagWindow.until < reset)) {
       flagWindow = { kind, until: reset };
     }
-    if (full)
+    if (full && !activeDrains.has(kind))
       followUpAt = Math.min(
         followUpAt ?? Infinity,
         requestedAt + CODEX_DRAIN_SAMPLE_GAP_MS / 2,
@@ -290,20 +344,24 @@ export function acceptCodexProbe(
   };
 }
 
-export function codexAdmissionVerdict(state: CodexAdmissionState, now: number, planOnly: boolean) {
+export function codexAdmissionVerdict(
+  state: CodexAdmissionState,
+  now: number,
+  planOnly: boolean,
+  drainResets: Iterable<number> = [],
+) {
   const blockers = [
     state.flag,
     ...state.rejections.values(),
-    ...[...state.windows.values()].map((value) => (planOnly ? value.drain : value.paid)),
+    ...(planOnly
+      ? Array.from(drainResets, (until) => ({ until }))
+      : [...state.windows.values()].map((value) => value.paid)),
   ].filter((value): value is Blocker => value !== undefined && value.until > now);
   if (blockers.length === 0)
     return { status: state.latest?.ok ? ("available" as const) : ("unknown" as const) };
   const until = Math.max(...blockers.map((value) => value.until));
-  // A drain's evidence lasts one sample gap, but the window it proved spent resets later. A
-  // recheck time is no reset: only blockers with a reported one count.
-  const resets = blockers.flatMap((value) =>
-    value.reset === null ? [] : [value.reset ?? value.until],
-  );
+  // A recheck time is no reset: only blockers with a reported one count.
+  const resets = blockers.flatMap((value) => (value.reset === null ? [] : [value.until]));
   if (resets.length === 0) return { status: "limited" as const, until, resetsAt: null };
   const reset = Math.max(...resets);
   return reset !== until

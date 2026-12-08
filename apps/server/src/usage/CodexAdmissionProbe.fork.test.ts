@@ -7,6 +7,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { CodexAdmissionProbe, layer } from "./CodexAdmissionProbe.fork.ts";
@@ -172,35 +173,6 @@ describe("Codex native admission broker", () => {
         })
         .pipe(Effect.as(reads));
     };
-
-    it.effect("reads again when a drain ends, even with RPC latency", () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          yield* TestClock.setTime(now);
-          const broker = yield* CodexAdmissionProbe;
-          let balance = 20;
-          yield* register(broker, "drain-latency", () => reading(balance), 5_000);
-          const checked = (refresh: boolean) =>
-            broker.check(instance, true, refresh, true).pipe(Effect.forkChild);
-          const first = yield* checked(true);
-          yield* TestClock.adjust("5 seconds");
-          yield* Fiber.join(first);
-          balance = 19;
-          yield* TestClock.adjust("25 seconds");
-          const draining = yield* checked(true);
-          yield* TestClock.adjust("5 seconds");
-          expect((yield* Fiber.join(draining))?.status).toBe("limited");
-          // Run to the drain's end (one sample gap after its request), letting its follow-up
-          // probe land; that reading is then under two minutes old. Credits drop again only
-          // now, so only a read at the wake can see it, and the old reading would admit.
-          yield* TestClock.adjust("115 seconds");
-          balance = 18;
-          const wake = yield* checked(false);
-          yield* TestClock.adjust("5 seconds");
-          expect((yield* Fiber.join(wake))?.status).toBe("limited");
-        }),
-      ).pipe(Effect.provide(testLayer)),
-    );
 
     it.effect("reads again when a limit resets within two minutes of its reading", () =>
       Effect.scoped(
@@ -412,6 +384,142 @@ describe("Codex native admission broker", () => {
         expect((yield* broker.check(instance, true, false))?.status).toBe("limited");
       }),
     ).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect("shares a latch across homes, epoch and plan changes until a verified refill", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(now);
+        const broker = yield* CodexAdmissionProbe;
+        let epoch = "first";
+        let first = reading(20);
+        let other = reading(19);
+        yield* broker.register(instance, {
+          key: "home-one",
+          configuration: "native",
+          epoch: Effect.sync(() => epoch),
+          read: () => Effect.sync(() => first),
+        });
+        yield* broker.register(sibling, {
+          key: "home-two",
+          configuration: "native",
+          epoch: Effect.succeed("sibling"),
+          read: () => Effect.sync(() => other),
+        });
+        const check = (id = instance) => broker.check(id, true, true, true);
+        expect((yield* check())?.status).toBe("available");
+        yield* TestClock.adjust(1);
+        expect((yield* check(sibling))?.status).toBe("limited");
+        epoch = "rewritten";
+        first = reading(19, "one@example.test", null);
+        expect((yield* check())?.status).toBe("unknown");
+        first = reading(19, "two@example.test");
+        expect((yield* check())?.status).toBe("available");
+        const original = reading(19);
+        first = { ...original, usageLimits: { ...original.usageLimits, planType: "free" } };
+        expect((yield* check())?.status).toBe("available");
+        first = original;
+        expect((yield* check())?.status).toBe("limited");
+        yield* TestClock.adjust(1);
+        const refill = {
+          ...original,
+          usageLimits: {
+            ...original.usageLimits,
+            windows: original.usageLimits.windows.map((w) => ({ ...w, usedPercent: 0 })),
+          },
+        };
+        const inheritedPlan = { ...refill, drainPlan: null };
+        yield* broker.register(sibling, {
+          key: "home-two",
+          configuration: "native",
+          epoch: Effect.succeed("sibling"),
+          read: () => Effect.succeed(inheritedPlan),
+        });
+        expect((yield* check(sibling))?.status).toBe("limited");
+        first = refill;
+        const wake = yield* broker.changes.pipe(
+          Stream.runHead,
+          Effect.forkChild({ startImmediately: true }),
+        );
+        expect((yield* check())?.status).toBe("available");
+        expect(Option.getOrUndefined(yield* Fiber.join(wake))).toEqual([instance, sibling]);
+      }),
+    ).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect(
+    "samples a newly full weekly window alongside a session latch, then rechecks without a lease",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(now);
+          const broker = yield* CodexAdmissionProbe;
+          const reads: number[] = [];
+          const usage = (balance: number, weekly: number, session = 100) => {
+            const base = reading(balance);
+            const row = base.usageLimits.windows[0]!;
+            return {
+              ...base,
+              usageLimits: {
+                ...base.usageLimits,
+                windows: [
+                  {
+                    ...row,
+                    id: "primary",
+                    kind: "session" as const,
+                    usedPercent: session,
+                    resetsAt: iso(now + 20 * 60_000),
+                  },
+                  { ...row, usedPercent: weekly, resetsAt: iso(now + 7 * 24 * 3_600_000) },
+                ],
+              },
+            };
+          };
+          const baseline = usage(20, 90);
+          let current: ReturnType<typeof usage> | undefined = {
+            ...baseline,
+            usageLimits: {
+              ...baseline.usageLimits,
+              windows: baseline.usageLimits.windows.slice(0, 1),
+            },
+          };
+          yield* broker.register(instance, {
+            key: "home",
+            configuration: "native",
+            epoch: Effect.succeed("login"),
+            read: () =>
+              Clock.currentTimeMillis.pipe(
+                Effect.map((at) => {
+                  reads.push(at);
+                  return current;
+                }),
+              ),
+          });
+          const check = (refresh: boolean) => broker.check(instance, true, refresh, true);
+          expect((yield* check(true))?.status).toBe("available");
+          current = usage(19, 100);
+          yield* TestClock.adjust("1 minute");
+          expect((yield* check(false))?.status).toBe("limited");
+          current = usage(18, 100);
+          yield* TestClock.adjust("1 minute");
+          expect(reads).toEqual([now, now + 60_000, now + 120_000]);
+          expect(yield* check(false)).toMatchObject({ until: now + 7 * 24 * 3_600_000 });
+          current = undefined;
+          yield* TestClock.adjust("15 minutes");
+          expect(reads.at(-1)).toBe(now + 17 * 60_000);
+          yield* TestClock.adjust("14 minutes");
+          expect(reads).toHaveLength(4);
+          current = usage(18, 0, 0);
+          const wake = yield* broker.changes.pipe(
+            Stream.runHead,
+            Effect.forkChild({ startImmediately: true }),
+          );
+          yield* TestClock.adjust("1 minute");
+          expect(Option.getOrUndefined(yield* Fiber.join(wake))).toEqual([instance]);
+          expect(reads.at(-1)).toBe(now + 32 * 60_000);
+          expect((yield* check(false))?.status).toBe("available");
+        }),
+      ).pipe(Effect.provide(testLayer)),
   );
 
   it.effect("does not borrow a balance or plan across an unidentified workspace read", () =>

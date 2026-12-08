@@ -422,6 +422,14 @@ export class ProviderTurnStartServiceV2 extends Context.Service<
   ProviderTurnStartServiceV2Shape
 >()("t3/orchestration-v2/ProviderTurnStartService/ProviderTurnStartServiceV2") {}
 
+function hubCodexEvidenceDeadline(now: number, deadline?: string | null) {
+  return DateTime.formatIso(
+    DateTime.makeUnsafe(
+      Math.min(deadline == null ? Infinity : Date.parse(deadline), now + CODEX_USAGE_RECHECK_MS),
+    ),
+  );
+}
+
 const CODEX_RECONFIGURED_DETAIL = "Codex was reconfigured during start";
 const isProviderAdapterProtocolError = Schema.is(ProviderAdapter.ProviderAdapterProtocolError);
 
@@ -543,8 +551,14 @@ export const layer: Layer.Layer<
         // A run already waiting on quota keeps waiting on a new limited reading (base behavior);
         // only an unknown reading needs the stored evidence, and only until its deadline.
         const wasQuotaHeld = prior?.reason === "usage-limit" || prior?.quotaLimited === true;
-        const priorExpiry =
+        const savedExpiry =
           prior?.evidenceExpiresAt ?? prior?.expectedResetExpiresAt ?? prior?.resetAt;
+        const evidenceExpiresAt =
+          prior?.admissionContext?.route === "hub" &&
+          prior.admissionContext.generation === "unverified"
+            ? hubCodexEvidenceDeadline(now, savedExpiry)
+            : prior?.evidenceExpiresAt;
+        const priorExpiry = evidenceExpiresAt ?? savedExpiry;
         const keepPrior =
           wasQuotaHeld &&
           priorExpiry != null &&
@@ -577,9 +591,7 @@ export const layer: Layer.Layer<
                       prior.expectedResetAt === undefined
                         ? (prior.resetAt ?? null)
                         : (prior.reportedResetAt ?? null),
-                    ...(prior.evidenceExpiresAt
-                      ? { evidenceExpiresAt: prior.evidenceExpiresAt }
-                      : {}),
+                    ...(evidenceExpiresAt !== undefined ? { evidenceExpiresAt } : {}),
                     ...(prior.expectedResetAt !== undefined &&
                     prior.expectedResetExpiresAt !== undefined
                       ? {
@@ -3612,6 +3624,10 @@ export const layer: Layer.Layer<
             paused: preferences.codexPaused,
             wait: thread.codexQuotaWait,
             legacyPlanOnly: thread.codexFunding === undefined && thread.planUsageOnly,
+            priorQuotaHold:
+              run.codexUsageHold?.expectedResetAt === undefined &&
+              (run.codexUsageHold?.reason === "usage-limit" ||
+                run.codexUsageHold?.quotaLimited === true),
             quota: {
               status: "limited",
               resetAt: rejection.resetAt,
@@ -3621,8 +3637,10 @@ export const layer: Layer.Layer<
                     context: admittedCodexContext,
                     // The refusal is the evidence: it lasts to its reset, or one recheck.
                     evidenceExpiresAt:
-                      rejection.resetAt ??
-                      DateTime.formatIso(DateTime.makeUnsafe(now + CODEX_USAGE_RECHECK_MS)),
+                      admittedCodexContext.route === "hub"
+                        ? hubCodexEvidenceDeadline(now, rejection.resetAt)
+                        : (rejection.resetAt ??
+                          DateTime.formatIso(DateTime.makeUnsafe(now + CODEX_USAGE_RECHECK_MS))),
                   }),
             },
           });

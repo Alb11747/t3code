@@ -1470,6 +1470,16 @@ function codexTerminalErrorNeedsEvidence(
   );
 }
 
+function codexGatewayQuotaFailure(message: string, now: number) {
+  const tagged = gatewayQuotaFailure(message, now);
+  if (tagged !== null) return tagged;
+  // The deployed router emits a native usage_limit_reached envelope with this message.
+  const hint = /Usage limit reached[^"\r\n]*CLIProxyQuotaRouter refused the request:[^"\r\n]*/.exec(
+    message,
+  );
+  return hint ? gatewayQuotaFailure(`quota_admission_limited: ${hint[0]}`, now) : null;
+}
+
 /**
  * Codex wraps structured service failures in generic turn errors. Preserve the
  * inner code and safe message; sharing allowance limits also change the class.
@@ -2306,7 +2316,7 @@ export interface CodexAdapterV2Options {
   readonly models?: Effect.Effect<ReadonlyArray<ServerProviderModel>>;
   readonly resolveRuntime?: Effect.Effect<CodexEffectiveRuntime, ProviderSetupError, Scope.Scope>;
   /** Fork: the resolved auth home a session spends, compared with what admission checked. */
-  readonly nativeCredentialKey?: Effect.Effect<string>;
+  readonly nativeCredentialKey?: string;
   readonly compatibility?: (
     version: string,
   ) => Effect.Effect<ServerProviderCompatibilityAdvisory | undefined>;
@@ -2408,9 +2418,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         });
         const codexZone = codexTimeZone(resolvedRuntime?.environment ?? adapterOptions.environment);
         const credentialKey =
-          resolvedRuntime === undefined
-            ? yield* adapterOptions.nativeCredentialKey ?? Effect.undefined
-            : undefined;
+          resolvedRuntime === undefined ? adapterOptions.nativeCredentialKey : undefined;
         const additionalContextByThread = yield* Ref.make(
           new Map<string, NonNullable<CodexTurnStartParams["additionalContext"]>>(),
         );
@@ -9415,8 +9423,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               // Codex never accepted this turn, so it can wait like an admission hold.
               const park = acceptance?.input.parkCodexSubmission;
               if (park !== undefined && !stopped() && acceptance?.nativeStarted !== true) {
-                const refusal = yield* usageLimitRefusal(result.failure);
-                if (refusal !== undefined) yield* park({ resetAt: refusal.resetAt });
+                const gateway =
+                  isCodexAppServerRequestError(result.failure) &&
+                  acceptance?.input.runtimePolicy.codexAdmission?.nativeRoute === false
+                    ? codexGatewayQuotaFailure(
+                        result.failure.errorMessage,
+                        DateTime.toEpochMillis(yield* DateTime.now),
+                      )
+                    : null;
+                const refusal = gateway ?? (yield* usageLimitRefusal(result.failure));
+                if (refusal !== undefined) yield* park({ resetAt: refusal.resetAt ?? null });
               }
               return yield* result.failure;
             }

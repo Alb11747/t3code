@@ -10,6 +10,7 @@ import {
   ContextTransferId,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  EventId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   GitCommandError,
   MessageId,
@@ -114,6 +115,7 @@ const layerWorktreeLocation = (
   worktreesDir = managedWorktreesDir,
   path?: Path.Path,
   codexPaused?: () => boolean,
+  usageLimitSources?: (typeof DEFAULT_SERVER_SETTINGS)["usageLimitSources"],
 ) =>
   Layer.mergeAll(
     path === undefined ? Path.layer : Layer.succeed(Path.Path, path),
@@ -122,12 +124,13 @@ const layerWorktreeLocation = (
       worktreesDir,
       stateDir: "/tmp/provider-turn-start-state",
     } as ServerConfig.ServerConfig["Service"]),
-    codexPaused === undefined
+    codexPaused === undefined && usageLimitSources === undefined
       ? ServerSettings.layerTest()
       : Layer.mock(ServerSettings.ServerSettingsService)({
           getSettings: Effect.sync(() => ({
             ...DEFAULT_SERVER_SETTINGS,
-            codexPaused: codexPaused(),
+            codexPaused: codexPaused?.() ?? DEFAULT_SERVER_SETTINGS.codexPaused,
+            usageLimitSources: usageLimitSources ?? DEFAULT_SERVER_SETTINGS.usageLimitSources,
           })),
         }),
   );
@@ -544,6 +547,7 @@ it.each([
 
 function makeLocalCommandHarness(input: {
   readonly checkUsage?: (typeof ThreadUsage.ThreadUsageCheck)["Service"]["check"];
+  readonly usageLimitSources?: (typeof DEFAULT_SERVER_SETTINGS)["usageLimitSources"];
   /** What each opened Codex session reports for its runtime, in open order. */
   readonly staleSessionKept?: boolean;
   readonly refuseStartWithLimit?: string | null;
@@ -1566,7 +1570,12 @@ function makeLocalCommandHarness(input: {
               };
             }),
         }),
-        layerWorktreeLocation(input.worktreesDir, input.path, input.codexPaused),
+        layerWorktreeLocation(
+          input.worktreesDir,
+          input.path,
+          input.codexPaused,
+          input.usageLimitSources,
+        ),
         layerNoTaskFolders,
         input.fileSystem === undefined
           ? FileSystem.layerNoop({ exists: () => Effect.succeed(true) })
@@ -1930,6 +1939,69 @@ effectIt.effect("keeps a held default run held on a new reset-less limit at its 
     expect(harness.projection().runs[0]?.status).toBe("starting");
     expect(harness.projection().runs[0]?.codexUsageHold).toMatchObject({ resetAt: null });
     expect(harness.startRootRun).not.toHaveBeenCalled();
+  }),
+);
+
+effectIt.effect("bounds a restored legacy hub refusal without extending it on unknown", () =>
+  Effect.gen(function* () {
+    const now = Date.parse("2026-12-02T12:00:00Z");
+    const resetAt = "2026-12-03T12:00:00.000Z";
+    yield* TestClock.setTime(now);
+    const sourceId = UsageLimitSourceId.make("hub");
+    const context = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5",
+      route: "hub" as const,
+      sourceId,
+      funding: "plan-only" as const,
+      generation: "unverified",
+    };
+    const harness = makeLocalCommandHarness({
+      text: "Wait on the router.",
+      nativeTurn: true,
+      usageLimitSources: {
+        [sourceId]: {
+          kind: "cliproxy",
+          enabled: true,
+          url: "https://fixture.test",
+          managementKey: "",
+        },
+      },
+      checkUsage: () => Effect.succeed({ status: "unknown", route: "hub", context }),
+    });
+    harness.updateProjection((projection) => ({
+      ...projection,
+      thread: { ...projection.thread, planUsageOnly: true },
+      runs: projection.runs.map((run) => ({
+        ...run,
+        codexUsageHold: {
+          token: EventId.make("legacy-hold"),
+          reason: "usage-limit",
+          resetAt,
+          evidenceExpiresAt: resetAt,
+          admissionContext: context,
+        },
+      })),
+    }));
+    const held = harness.projection().runs[0]!;
+    const input = { threadId: held.threadId, runId: held.id, codexHoldToken: "legacy-hold" };
+    const start = ProviderTurnStart.ProviderTurnStartServiceV2.use((service) =>
+      service.start(input),
+    );
+    const expiry = DateTime.makeUnsafe(now + CODEX_USAGE_RECHECK_MS);
+    yield* Effect.gen(function* () {
+      expect(yield* start).toMatchObject({ availableAt: expiry });
+      expect(harness.projection().runs[0]?.codexUsageHold).toMatchObject({
+        resetAt,
+        evidenceExpiresAt: DateTime.formatIso(expiry),
+      });
+      yield* TestClock.adjust("5 minutes");
+      expect(yield* start).toMatchObject({ availableAt: expiry });
+      expect(harness.startRootRun).not.toHaveBeenCalled();
+      yield* TestClock.setTime(DateTime.toEpochMillis(expiry));
+      yield* start;
+      expect(harness.startRootRun).toHaveBeenCalledTimes(1);
+    }).pipe(Effect.provide(harness.layer));
   }),
 );
 

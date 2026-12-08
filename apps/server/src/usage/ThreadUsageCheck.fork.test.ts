@@ -271,9 +271,9 @@ it.effect(
                         ? {
                             codexQuota: {
                               protected: true,
-                              state: "limited" as const,
+                              state: "available" as const,
                               hold_for_expectation: false,
-                              revision: "old",
+                              revision: "flat-credit-sample",
                             },
                           }
                         : {

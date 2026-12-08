@@ -3,6 +3,8 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 import { codexRateLimitsToLimits } from "../provider/codexUsageLimits.ts";
 import {
+  acceptCodexDrainProbe,
+  activeCodexDrains,
   acceptCodexProbe,
   acceptCodexRejection,
   codexAdmissionVerdict,
@@ -10,6 +12,7 @@ import {
   codexPaidFallback,
   emptyCodexAdmission,
   type CodexAdmissionState,
+  type CodexDrainEvidence,
 } from "./codexAdmission.fork.ts";
 
 const time = Date.parse("2026-12-06T06:00:00Z");
@@ -33,23 +36,35 @@ const credit = (balance?: number, hasCredits = true, unlimited = false) => ({
   unlimited,
   ...(balance === undefined ? {} : { balance }),
 });
-const start = () => emptyCodexAdmission("login");
+type State = CodexAdmissionState & { readonly drainEvidence?: CodexDrainEvidence };
+const start = (): State => emptyCodexAdmission("login");
 function read(
-  state: CodexAdmissionState,
+  state: State,
   offset: number,
   windows: readonly ServerProviderUsageWindow[],
   evidence: Partial<ServerProviderUsageLimits> = {},
   verified = true,
-) {
-  return acceptCodexProbe(state, {
-    requestedAt: time + offset,
+  requestedOffset = offset,
+): State {
+  const probe = {
+    requestedAt: time + requestedOffset,
     observedAt: time + offset,
     limits: { checkedAt: iso(time + offset), planType: "plus", windows, ...evidence },
     verified,
-  });
+  };
+  const drainEvidence = acceptCodexDrainProbe(state.drainEvidence ?? new Map(), probe);
+  return {
+    ...acceptCodexProbe(state, probe, activeCodexDrains(drainEvidence, time + offset)),
+    drainEvidence,
+  };
 }
-const check = (state: CodexAdmissionState, after = 0, planOnly = true) =>
-  codexAdmissionVerdict(state, time + after, planOnly);
+const check = (state: State, after = 0, planOnly = true) =>
+  codexAdmissionVerdict(
+    state,
+    time + after,
+    planOnly,
+    activeCodexDrains(state.drainEvidence ?? new Map(), time + after).values(),
+  );
 const failed = { unavailable: { reason: "probeFailed" } } as const;
 const flag = { rateLimitReached: true } as const;
 
@@ -63,31 +78,48 @@ describe("Codex admission blockers", () => {
     },
   );
 
-  it.each([19, 21])(
-    "limits a fresh plan drain, then admits when the next balance is %s",
-    (balance) => {
-      const initial = read(start(), 0, [row("weekly", 99)], { usageCredits: credit(20) });
-      const draining = read(initial, 30_000, [row()], { usageCredits: credit(19) });
-      expect(check(draining, 30_000)).toEqual({
-        status: "limited",
-        until: time + 150_000,
-        resetsAt: time + hour,
-      });
-      expect(check(draining, 30_000, false).status).toBe("available");
-      expect(
-        check(read(draining, 60_000, [row()], { usageCredits: credit(balance) }), 60_000).status,
-      ).toBe("available");
-    },
-  );
+  it.each([19, 21])("keeps a full window latched even when its next balance is %s", (balance) => {
+    const initial = read(start(), 0, [row("weekly", 99)], { usageCredits: credit(20) });
+    const draining = read(initial, 30_000, [row()], { usageCredits: credit(19) });
+    expect(check(draining, 30_000)).toEqual({
+      status: "limited",
+      until: time + hour,
+    });
+    expect(check(draining, 30_000, false).status).toBe("available");
+    expect(
+      check(read(draining, 60_000, [row()], { usageCredits: credit(balance) }), 60_000).status,
+    ).toBe("limited");
+  });
+
+  it("keeps the anchored reset until a fresh verified refill and drops the old baseline", () => {
+    const initial = read(start(), 0, [row()], { usageCredits: credit(20) });
+    const drain = read(initial, 30_000, [row()], { usageCredits: credit(19) });
+    const staleRefills = [
+      read(drain, minute, [row("weekly", 0)], {}, false),
+      read(drain, minute, [row("weekly", 0)], {}, true, 30_000),
+      read(drain, minute, [row("weekly", 0, hour - minute - 1)]),
+      read(drain, minute, [row("weekly", 0, null)]),
+      read(drain, minute, [row("session", 0)]),
+      read(drain, minute, [row("weekly", 100, 2 * hour)]),
+    ];
+    for (const stillLatched of staleRefills) {
+      expect(check(stillLatched, minute)).toEqual({ status: "limited", until: time + hour });
+    }
+    const refill = read(drain, minute, [row("weekly", 0, hour - minute)]);
+    expect(check(refill, minute).status).toBe("available");
+    expect(
+      check(read(refill, minute + 1, [row()], { usageCredits: credit(18) }), minute + 1).status,
+    ).toBe("available");
+  });
 
   it("expires a drain at its deadline and leaves it in force during an earlier timeout", () => {
     const initial = read(start(), 0, [row()], { usageCredits: credit(20) });
     const draining = read(initial, 30_000, [row()], { usageCredits: credit(19) });
     const down = read(draining, 90_000, [], failed);
-    expect(check(down, 149_999).status).toBe("limited");
-    expect(check(down, 150_000).status).toBe("unknown");
-    expect(check(read(down, 151_000, [], failed), 151_000).status).toBe("unknown");
-    expect(check(draining, 150_000).status).toBe("available");
+    expect(check(down, hour - 1).status).toBe("limited");
+    expect(check(down, hour).status).toBe("unknown");
+    expect(check(read(down, hour + 1, [], failed), hour + 1).status).toBe("unknown");
+    expect(check(draining, hour).status).toBe("available");
   });
 
   it.each([
@@ -143,7 +175,7 @@ describe("Codex admission blockers", () => {
       usageCredits: credit(19),
     });
     expect(second.rejections.has(rejection.id)).toBe(true);
-    expect(second.windows.get("weekly")?.drain?.until).toBe(time + 180_000);
+    expect(check(second, 60_000)).toEqual({ status: "limited", until: time + hour + 90_000 });
     const driftBack = read(old, 1, [row("weekly", 90, hour - 45_000)], {
       usageCredits: credit(20),
     });
@@ -201,8 +233,7 @@ describe("Codex admission blockers", () => {
     const unflagged = read(flagged, 119_000, [row()], { usageCredits: credit(18) });
     expect(check(unflagged, 119_000)).toEqual({
       status: "limited",
-      until: time + 239_000,
-      resetsAt: time + hour,
+      until: time + hour,
     });
   });
 
@@ -213,8 +244,7 @@ describe("Codex admission blockers", () => {
       usageCredits: credit(19),
     });
     const verdict = check(draining, 30_000);
-    // The drain's evidence still lasts one sample gap; only the reported reset changes.
-    expect(verdict).toEqual({ status: "limited", until: time + 150_000, resetsAt: time + week });
+    expect(verdict).toEqual({ status: "limited", until: time + week });
   });
 
   it("replaces a weekly-bound flag after rollover with the new session deadline", () => {

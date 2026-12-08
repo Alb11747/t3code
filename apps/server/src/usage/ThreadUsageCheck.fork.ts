@@ -312,7 +312,7 @@ export const layer = Layer.effect(
             ? ({
                 ...routed,
                 status: "limited",
-                // A drain's window resets after its evidence; a reset-less limit has no reset.
+                // A reset-less blocker may extend the evidence past the reported reset.
                 resetAt: !("resetsAt" in result)
                   ? expiresAt
                   : result.resetsAt === null

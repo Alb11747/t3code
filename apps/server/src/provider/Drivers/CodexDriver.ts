@@ -272,7 +272,7 @@ export const CodexDriver: ProviderDriver<
         ),
         Effect.orElseSucceed(() => "missing"),
       );
-    const credentialKey = fileSystem
+    const credentialKey = yield* fileSystem
       .realPath(accountKey)
       .pipe(Effect.orElseSucceed(() => accountKey));
     const credentialEpoch = Effect.zipWith(
@@ -344,9 +344,8 @@ export const CodexDriver: ProviderDriver<
         );
     let publishReading: ((reading: CodexAdmissionReading) => Effect.Effect<void>) | undefined;
     if (effectiveConfig.enabled) {
-      const key = yield* credentialKey;
       yield* admissionProbe.register(instanceId, {
-        key,
+        key: credentialKey,
         configuration: yield* (yield* Digest.Digest)
           .digestHex(
             Digest.sha256,
