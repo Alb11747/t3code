@@ -26,6 +26,8 @@ import {
   type CodexRejection,
 } from "./codexAdmission.fork.ts";
 
+const CODEX_ADMISSION_READ_TIMEOUT = "8 seconds";
+
 const identityParts = (values: readonly (string | undefined)[]) =>
   values.map((part) => (part === undefined ? "-" : `${part.length}:${part}`)).join("");
 
@@ -154,11 +156,10 @@ export const layer = Layer.effect(
         drainEvidence.get(cell.drainIdentity ?? "")?.get(cell.drainPlan ?? "") ?? new Map(),
         now,
       );
-    // An unbound cell can use the previous identity to target a recheck, but only verified
-    // account and plan bindings can supply a limited verdict.
-    const latestPossibleDrainReset = (cell: Cell, now: number) => {
+    // An unbound cell can match any live latch until it verifies an identity.
+    const latestPossibleDrainReset = (cell: Cell | undefined, now: number) => {
       const plans =
-        cell.drainIdentity === undefined
+        cell?.drainIdentity === undefined
           ? [...drainEvidence.values()].flatMap((plans) => [...plans.values()])
           : [...(drainEvidence.get(cell.drainIdentity)?.values() ?? [])];
       return Math.max(
@@ -166,6 +167,54 @@ export const layer = Layer.effect(
         ...plans.flatMap((evidence) => [...activeCodexDrains(evidence, now).values()]),
       );
     };
+    const latchResetFor = (cell: Cell | undefined, now: number, nativeRoute = false) => {
+      if (cell?.native === false && !nativeRoute) return -Infinity;
+      return cell?.drainPlan !== undefined
+        ? Math.max(-Infinity, ...drainsFor(cell, now).values())
+        : latestPossibleDrainReset(cell, now);
+    };
+    const pendingLatchRechecks = new Map<string, { nativeRoute: boolean }>();
+    // The latch outlives cells and short sampling watches. Only this timer owns its re-arm.
+    const armLatchRecheck: (key: string, nativeRoute?: boolean) => Effect.Effect<void> =
+      Effect.fnUntraced(function* (key, nativeRoute = false) {
+        const now = yield* Clock.currentTimeMillis;
+        const cell = cells.get(key);
+        nativeRoute ||= cell?.native === true;
+        const pending = pendingLatchRechecks.get(key);
+        if (pending) {
+          pending.nativeRoute ||= nativeRoute;
+          return;
+        }
+        const activeId = () => [...sources].find(([, source]) => source.key === key)?.[0];
+        if (
+          activeId() === undefined ||
+          now + CODEX_USAGE_RECHECK_MS >= latchResetFor(cell, now, nativeRoute)
+        )
+          return;
+
+        const recheck = { nativeRoute };
+        pendingLatchRechecks.set(key, recheck);
+        yield* Effect.gen(function* () {
+          yield* Effect.sleep(CODEX_USAGE_RECHECK_MS);
+          const id = activeId();
+          const at = yield* Clock.currentTimeMillis;
+          if (id === undefined || at >= latchResetFor(cells.get(key), at, recheck.nativeRoute))
+            return;
+          yield* read(id, recheck.nativeRoute).pipe(
+            Effect.timeoutOption(CODEX_ADMISSION_READ_TIMEOUT),
+          );
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              pendingLatchRechecks.delete(key);
+            }),
+          ),
+          Effect.andThen(Effect.suspend(() => armLatchRecheck(key, recheck.nativeRoute))),
+          Effect.interruptible,
+          Effect.forkIn(scope),
+          Effect.asVoid,
+        );
+      }, Effect.uninterruptible);
     const verdictFor = (cell: Cell, now: number, planOnly: boolean) => {
       const verdict = codexAdmissionVerdict(
         cell.state,
@@ -184,15 +233,18 @@ export const layer = Layer.effect(
       string,
       { readonly cell: Cell; readonly result: Deferred.Deferred<CodexAdmissionReading | undefined> }
     >();
-    const notifyCredential = (source: Source, account?: Cell) =>
+    const notifyCredential = (source: Source, account?: Cell, includeUnbound = false) =>
       PubSub.publish(
         changes,
         Array.from(sources).flatMap(([id, candidate]) => {
           const bound = cells.get(candidate.key);
-          return candidate.key === source.key ||
-            (account?.drainIdentity !== undefined &&
-              bound?.drainIdentity === account.drainIdentity &&
-              bound.drainPlan === account.drainPlan)
+          const sameIdentity =
+            account?.drainIdentity !== undefined && bound?.drainIdentity === account.drainIdentity;
+          const matches = sameIdentity && bound?.drainPlan === account?.drainPlan;
+          const couldMatch =
+            bound?.native !== false &&
+            (bound?.drainIdentity === undefined || (sameIdentity && bound.drainPlan === undefined));
+          return candidate.key === source.key || matches || (includeUnbound && couldMatch)
             ? [id]
             : [];
         }),
@@ -210,9 +262,10 @@ export const layer = Layer.effect(
       now: number,
       prior: string,
       drainChanged = false,
+      drainCleared = false,
     ) {
       if (drainChanged || prior !== verdictKey(cell, now))
-        yield* notifyCredential(source, drainChanged ? cell : undefined);
+        yield* notifyCredential(source, drainChanged ? cell : undefined, drainCleared);
     });
     const credentialLocks = new Map<string, Semaphore.Semaphore>();
     const cellFor = Effect.fnUntraced(function* (source: Source) {
@@ -233,12 +286,12 @@ export const layer = Layer.effect(
             epoch,
             epochId,
             state: emptyCodexAdmission(epochId),
-            drainIdentity: old?.drainIdentity,
             version: 0,
             watchUntil: 0,
             running: new Set(),
           };
           cells.set(source.key, cell);
+          yield* armLatchRecheck(source.key, old?.native === true);
           if (old) {
             yield* notifyCredential(source);
           }
@@ -353,6 +406,7 @@ export const layer = Layer.effect(
                 cell.drainPlan = undefined;
               }
               let drainChanged = false;
+              let drainCleared = false;
               if (
                 identity &&
                 observedPlan &&
@@ -377,9 +431,8 @@ export const layer = Layer.effect(
                 drainEvidence.set(identity, plans);
                 const oldDrains = activeCodexDrains(before, observedAt);
                 const newDrains = activeCodexDrains(after, observedAt);
-                drainChanged =
-                  oldDrains.size !== newDrains.size ||
-                  [...oldDrains].some(([kind, reset]) => newDrains.get(kind) !== reset);
+                drainCleared = [...oldDrains.keys()].some((kind) => !newDrains.has(kind));
+                drainChanged = drainCleared || oldDrains.size !== newDrains.size;
               }
               if (!identity && cell.drainIdentity && cell.drainPlan) {
                 const plans = drainEvidence.get(cell.drainIdentity);
@@ -389,7 +442,12 @@ export const layer = Layer.effect(
               }
               const activeDrains = drainsFor(cell, observedAt);
               cell.state = acceptCodexProbe(cell.state, probe, activeDrains);
-              yield* afterStateChange(source, cell, observedAt, prior, drainChanged);
+              if (drainChanged) {
+                for (const registered of sources.values()) yield* armLatchRecheck(registered.key);
+              } else {
+                yield* armLatchRecheck(source.key);
+              }
+              yield* afterStateChange(source, cell, observedAt, prior, drainChanged, drainCleared);
               flights.delete(source.key);
               yield* Deferred.succeed(flight, reading);
               if (reading) {
@@ -403,18 +461,11 @@ export const layer = Layer.effect(
                 }
               }
               const limited = verdictFor(cell, observedAt, true);
-              const latchReset =
-                cell.native === false
-                  ? -Infinity
-                  : cell.drainPlan !== undefined
-                    ? Math.max(-Infinity, ...activeDrains.values())
-                    : latestPossibleDrainReset(cell, observedAt);
-              const latchFollowUp = observedAt + CODEX_USAGE_RECHECK_MS;
               const nextAttempt =
                 cell.state.followUpAt ??
                 (limited.status === "limited" &&
                 !cell.state.latest?.ok &&
-                !Number.isFinite(latchReset)
+                !Number.isFinite(latchResetFor(cell, observedAt))
                   ? observedAt + 30_000
                   : undefined);
               const followUpAt =
@@ -427,31 +478,20 @@ export const layer = Layer.effect(
                         limited.status === "limited" ? limited.until - 1 : Infinity,
                       ),
                     );
-              const sampleAt =
+              if (
                 followUpAt !== undefined &&
                 (cell.state.firstFull || followUpAt < cell.watchUntil || cell.running.size > 0) &&
                 (limited.status !== "limited" || followUpAt < limited.until)
-                  ? followUpAt
-                  : Infinity;
-              const latchedAt = latchFollowUp < latchReset ? latchFollowUp : Infinity;
-              const nextAt = Math.min(sampleAt, latchedAt);
-              if (Number.isFinite(nextAt)) {
+              ) {
                 yield* Effect.gen(function* () {
-                  yield* Effect.sleep(Math.max(0, nextAt - observedAt));
-                  const current = cells.get(source.key);
+                  yield* Effect.sleep(followUpAt - observedAt);
                   const now = yield* Clock.currentTimeMillis;
-                  if (version !== cell.version || current === undefined) return;
-                  const watch =
-                    current === cell &&
-                    nextAt === sampleAt &&
-                    (cell.state.firstFull || cell.running.size > 0 || now < cell.watchUntil);
-                  const latched =
-                    nextAt === latchedAt &&
-                    (current === cell || current.version === 0) &&
-                    (current.drainPlan !== undefined
-                      ? drainsFor(current, now).size > 0
-                      : Number.isFinite(latestPossibleDrainReset(current, now)));
-                  if (!watch && !latched) return;
+                  if (
+                    cells.get(source.key) !== cell ||
+                    cell.version !== version ||
+                    !(cell.state.firstFull || cell.running.size > 0 || now < cell.watchUntil)
+                  )
+                    return;
                   const activeId = [...sources].find(
                     ([, registered]) =>
                       registered.key === source.key &&
@@ -480,7 +520,7 @@ export const layer = Layer.effect(
         Effect.acquireRelease(
           Effect.sync(() => {
             sources.set(id, source);
-          }),
+          }).pipe(Effect.andThen(armLatchRecheck(source.key))),
           () =>
             Effect.sync(() => {
               if (sources.get(id) === source) sources.delete(id);
@@ -522,7 +562,7 @@ export const layer = Layer.effect(
         if (planOnly)
           initial.watchUntil = Math.max(initial.watchUntil, now + CODEX_DRAIN_SAMPLE_GAP_MS);
         const timedOut = Option.isNone(
-          yield* read(id, nativeRoute).pipe(Effect.timeoutOption("8 seconds")),
+          yield* read(id, nativeRoute).pipe(Effect.timeoutOption(CODEX_ADMISSION_READ_TIMEOUT)),
         );
         const current = sources.get(id);
         if (!current) return undefined;

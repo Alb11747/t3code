@@ -112,6 +112,16 @@ describe("Codex admission blockers", () => {
     ).toBe("available");
   });
 
+  it("breaks a potential sample pair on a verified reading without a balance", () => {
+    const initial = read(start(), 0, [row()], { usageCredits: credit(20) });
+    const withoutBalance = read(initial, 1, [row()], { usageCredits: credit() });
+    const newSample = read(withoutBalance, 2, [row()], { usageCredits: credit(19) });
+    expect(check(newSample, 2).status).toBe("available");
+    expect(check(read(newSample, 3, [row()], { usageCredits: credit(18) }), 3).status).toBe(
+      "limited",
+    );
+  });
+
   it("expires a drain at its deadline and leaves it in force during an earlier timeout", () => {
     const initial = read(start(), 0, [row()], { usageCredits: credit(20) });
     const draining = read(initial, 30_000, [row()], { usageCredits: credit(19) });

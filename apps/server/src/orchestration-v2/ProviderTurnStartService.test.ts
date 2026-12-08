@@ -1856,35 +1856,84 @@ effectIt.effect.each([
   }),
 );
 
-effectIt.effect("parks a start Codex refused before accepting it on its admitted route", () =>
-  Effect.gen(function* () {
-    const context = {
-      instanceId: ProviderInstanceId.make("codex"),
-      model: "gpt-5",
-      route: "hub" as const,
-      funding: "plan-only" as const,
-      generation: "router-1",
-      sourceId: UsageLimitSourceId.make("hub"),
-      sourceIdentity: "identity-a",
-    };
-    const harness = makeLocalCommandHarness({
-      text: "Start before the router refuses.",
-      nativeTurn: true,
-      refuseStartWithLimit: null,
-      checkUsage: () => Effect.succeed({ status: "available", context }),
-    });
-    harness.updateProjection((projection) => ({
-      ...projection,
-      thread: { ...projection.thread, planUsageOnly: true, codexQuotaWait: "until-reset" },
-    }));
-    yield* Effect.exit(harness.start);
-    // Keeping the route lets a restored hold wait out an unknown preview instead of releasing.
-    expect(harness.projection().runs[0]?.codexUsageHold).toMatchObject({
-      reason: "usage-limit",
-      admissionContext: context,
-      evidenceExpiresAt: expect.any(String),
-    });
-  }),
+effectIt.effect(
+  "rechecks a parked gateway refusal at its evidence deadline and keeps the default retry held",
+  () =>
+    Effect.gen(function* () {
+      const now = Date.parse("2026-12-02T12:00:00Z");
+      const resetAt = "2026-12-03T12:00:00.000Z";
+      yield* TestClock.setTime(now);
+      const sourceId = UsageLimitSourceId.make("hub");
+      const context = {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "gpt-5",
+        route: "hub" as const,
+        funding: "plan-only" as const,
+        generation: "unverified",
+        sourceId,
+        sourceIdentity: "identity-a",
+      };
+      const harness = makeLocalCommandHarness({
+        text: "Start before the router refuses.",
+        nativeTurn: true,
+        refuseStartWithLimit: resetAt,
+        usageLimitSources: {
+          [sourceId]: {
+            kind: "cliproxy",
+            enabled: true,
+            url: "https://fixture.test",
+            managementKey: "",
+          },
+        },
+        checkUsage: () => Effect.succeed({ status: "unknown", route: "hub", context }),
+      });
+      harness.updateProjection((projection) => ({
+        ...projection,
+        thread: { ...projection.thread, planUsageOnly: true, codexQuotaWait: "until-reset" },
+      }));
+      const execute = harness.startRootRun.getMockImplementation()!;
+      harness.startRootRun.mockImplementation((turn) =>
+        execute(turn).pipe(
+          Effect.catchIf(
+            () => turn.isCodexSubmissionHeld?.() === true,
+            () => Effect.void,
+          ),
+        ),
+      );
+      yield* harness.start;
+      const held = harness.projection().runs[0]!;
+      const deadline = DateTime.makeUnsafe(now + CODEX_USAGE_RECHECK_MS);
+      expect(held.codexUsageHold).toMatchObject({
+        reason: "usage-limit",
+        admissionContext: context,
+        resetAt,
+        evidenceExpiresAt: DateTime.formatIso(deadline),
+      });
+      harness.updateProjection((projection) => ({
+        ...projection,
+        thread: { ...projection.thread, codexQuotaWait: "default" },
+      }));
+      const start = ProviderTurnStart.ProviderTurnStartServiceV2.use((service) =>
+        service.start({
+          threadId: held.threadId,
+          runId: held.id,
+          codexHoldToken: held.codexUsageHold!.token,
+        }),
+      ).pipe(Effect.provide(harness.layer));
+      yield* TestClock.adjust("5 minutes");
+      expect(yield* start).toMatchObject({ availableAt: deadline });
+      expect(harness.startRootRun).toHaveBeenCalledTimes(1);
+      yield* TestClock.setTime(DateTime.toEpochMillis(deadline));
+      const nextDeadline = DateTime.makeUnsafe(now + 2 * CODEX_USAGE_RECHECK_MS);
+      expect(yield* start).toMatchObject({ availableAt: nextDeadline });
+      expect(harness.startRootRun).toHaveBeenCalledTimes(2);
+      expect(harness.startTurn).not.toHaveBeenCalled();
+      expect(harness.projection().runs[0]?.codexUsageHold).toMatchObject({
+        token: held.codexUsageHold!.token,
+        resetAt,
+        evidenceExpiresAt: DateTime.formatIso(nextDeadline),
+      });
+    }),
 );
 
 // Regression: a held default-policy run failed for good when its wake read a new limit without
@@ -1942,7 +1991,11 @@ effectIt.effect("keeps a held default run held on a new reset-less limit at its 
   }),
 );
 
-effectIt.effect("bounds a restored legacy hub refusal without extending it on unknown", () =>
+effectIt.effect.each([
+  { name: "reported deadline", saved: "2026-12-03T12:00:00.000Z" },
+  { name: "malformed evidence deadline", saved: "invalid" },
+  { name: "no deadline", saved: null },
+])("rechecks a restored legacy hub refusal with $name", ({ saved }) =>
   Effect.gen(function* () {
     const now = Date.parse("2026-12-02T12:00:00Z");
     const resetAt = "2026-12-03T12:00:00.000Z";
@@ -1977,8 +2030,8 @@ effectIt.effect("bounds a restored legacy hub refusal without extending it on un
         codexUsageHold: {
           token: EventId.make("legacy-hold"),
           reason: "usage-limit",
-          resetAt,
-          evidenceExpiresAt: resetAt,
+          resetAt: saved === null ? null : resetAt,
+          ...(saved === null ? {} : { evidenceExpiresAt: saved }),
           admissionContext: context,
         },
       })),
@@ -1990,6 +2043,12 @@ effectIt.effect("bounds a restored legacy hub refusal without extending it on un
     );
     const expiry = DateTime.makeUnsafe(now + CODEX_USAGE_RECHECK_MS);
     yield* Effect.gen(function* () {
+      if (saved === null) {
+        yield* start;
+        expect(harness.startRootRun).toHaveBeenCalledTimes(1);
+        expect(harness.projection().runs[0]?.codexUsageHold).toBeNull();
+        return;
+      }
       expect(yield* start).toMatchObject({ availableAt: expiry });
       expect(harness.projection().runs[0]?.codexUsageHold).toMatchObject({
         resetAt,

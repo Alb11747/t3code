@@ -392,6 +392,7 @@ describe("Codex native admission broker", () => {
         yield* TestClock.setTime(now);
         const broker = yield* CodexAdmissionProbe;
         let epoch = "first";
+        let siblingEpoch = "sibling";
         let first = reading(20);
         let other = reading(19);
         yield* broker.register(instance, {
@@ -403,7 +404,7 @@ describe("Codex native admission broker", () => {
         yield* broker.register(sibling, {
           key: "home-two",
           configuration: "native",
-          epoch: Effect.succeed("sibling"),
+          epoch: Effect.sync(() => siblingEpoch),
           read: () => Effect.sync(() => other),
         });
         const check = (id = instance) => broker.check(id, true, true, true);
@@ -432,10 +433,12 @@ describe("Codex native admission broker", () => {
         yield* broker.register(sibling, {
           key: "home-two",
           configuration: "native",
-          epoch: Effect.succeed("sibling"),
+          epoch: Effect.sync(() => siblingEpoch),
           read: () => Effect.succeed(inheritedPlan),
         });
         expect((yield* check(sibling))?.status).toBe("limited");
+        siblingEpoch = "unbound";
+        expect(yield* broker.capture(sibling, true)).toMatchObject({ plan: undefined });
         first = refill;
         const wake = yield* broker.changes.pipe(
           Stream.runHead,
@@ -505,8 +508,8 @@ describe("Codex native admission broker", () => {
           expect(reads).toEqual([now, now + 60_000, now + 120_000]);
           expect(yield* check(false)).toMatchObject({ until: now + 7 * 24 * 3_600_000 });
           current = undefined;
-          yield* TestClock.adjust("15 minutes");
-          expect(reads.at(-1)).toBe(now + 17 * 60_000);
+          yield* TestClock.adjust("14 minutes");
+          expect(reads.at(-1)).toBe(now + 16 * 60_000);
           yield* TestClock.adjust("14 minutes");
           expect(reads).toHaveLength(4);
           current = usage(18, 0, 0);
@@ -516,8 +519,188 @@ describe("Codex native admission broker", () => {
           );
           yield* TestClock.adjust("1 minute");
           expect(Option.getOrUndefined(yield* Fiber.join(wake))).toEqual([instance]);
-          expect(reads.at(-1)).toBe(now + 32 * 60_000);
+          expect(reads.at(-1)).toBe(now + 31 * 60_000);
           expect((yield* check(false))?.status).toBe("available");
+        }),
+      ).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect("keeps the latch recheck when a short sampling watch ends", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(now);
+        const broker = yield* CodexAdmissionProbe;
+        const reads: number[] = [];
+        const usage = (balance: number, sessionReset: number, weekly = 100) => {
+          const base = reading(balance);
+          const week = { ...base.usageLimits.windows[0]!, usedPercent: weekly };
+          const session = {
+            ...week,
+            kind: "session" as const,
+            id: "primary",
+            usedPercent: 100,
+            resetsAt: iso(sessionReset),
+          };
+          return { ...base, usageLimits: { ...base.usageLimits, windows: [week, session] } };
+        };
+        let current = usage(20, now + 1_200_000);
+        yield* broker.register(instance, {
+          key: "home",
+          configuration: "native",
+          epoch: Effect.succeed("login"),
+          read: () =>
+            Clock.currentTimeMillis.pipe(
+              Effect.map((at) => {
+                reads.push(at);
+                return current;
+              }),
+            ),
+        });
+        yield* broker.read(instance, true);
+        yield* TestClock.adjust(1);
+        current = usage(19, now + 1_500_000);
+        yield* broker.read(instance, true);
+        expect(yield* broker.check(instance, true, false, true)).toMatchObject({
+          status: "limited",
+        });
+        const receipt = (yield* broker.capture(instance, true))!;
+        yield* broker.setRunning(instance, receipt, "turn", true);
+        yield* TestClock.adjust(1);
+        yield* broker.read(instance, true);
+        yield* broker.setRunning(instance, receipt, "turn", false);
+        yield* TestClock.adjust(60_000);
+        expect(reads).toEqual([now, now + 1, now + 2]);
+        current = usage(19, now + 1_500_000, 0);
+        const wake = yield* broker.changes.pipe(
+          Stream.runHead,
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* TestClock.adjust(839_999);
+        expect(reads).toEqual([now, now + 1, now + 2, now + 900_001]);
+        expect(Option.getOrUndefined(yield* Fiber.join(wake))).toEqual([instance]);
+      }),
+    ).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect("re-arms headless latch reads across repeated mid-read auth rewrites", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(now);
+        const broker = yield* CodexAdmissionProbe;
+        const reads: number[] = [];
+        let epoch = 0;
+        yield* broker.register(instance, {
+          key: "home",
+          configuration: "native",
+          epoch: Effect.sync(() => String(epoch)),
+          read: () =>
+            Clock.currentTimeMillis.pipe(
+              Effect.map((at) => {
+                reads.push(at);
+                if (reads.length === 3 || reads.length === 4) epoch++;
+                const base = reading(reads.length === 1 ? 20 : 19);
+                return reads.length !== 5
+                  ? base
+                  : {
+                      ...base,
+                      usageLimits: {
+                        ...base.usageLimits,
+                        windows: base.usageLimits.windows.map((window) => ({
+                          ...window,
+                          usedPercent: 0,
+                        })),
+                      },
+                    };
+              }),
+            ),
+        });
+        yield* broker.read(instance, true);
+        yield* TestClock.adjust(1);
+        yield* broker.read(instance, true);
+        yield* TestClock.adjust("30 minutes");
+        expect(reads).toEqual([now, now + 1, now + 900_001, now + 1_800_001]);
+        const wake = yield* broker.changes.pipe(
+          Stream.runHead,
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* TestClock.adjust("15 minutes");
+        expect(reads).toHaveLength(5);
+        expect(reads.at(-1)).toBe(now + 2_700_001);
+        expect(Option.getOrUndefined(yield* Fiber.join(wake))).toEqual([instance]);
+        yield* TestClock.adjust("15 minutes");
+        expect(reads).toHaveLength(5);
+      }),
+    ).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect("lets the normal due check read when a latch expires at the next interval", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(now);
+        const broker = yield* CodexAdmissionProbe;
+        const reset = now + 900_001;
+        let reads = 0;
+        yield* broker.register(instance, {
+          key: "home",
+          configuration: "native",
+          epoch: Effect.succeed("login"),
+          read: () =>
+            Effect.sync(() => {
+              const base = reading(++reads === 1 ? 20 : 19);
+              return {
+                ...base,
+                usageLimits: {
+                  ...base.usageLimits,
+                  windows: base.usageLimits.windows.map((window) => ({
+                    ...window,
+                    resetsAt: iso(reset),
+                  })),
+                },
+              };
+            }),
+        });
+        yield* broker.read(instance, true);
+        yield* TestClock.adjust(1);
+        yield* broker.read(instance, true);
+        yield* TestClock.adjust("15 minutes");
+        expect(reads).toBe(2);
+        expect(yield* broker.check(instance, true, false, true)).toMatchObject({
+          status: "available",
+        });
+        expect(reads).toBe(3);
+      }),
+    ).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect(
+    "treats a replacement's unverified first read as potentially matching another account",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(now);
+          const broker = yield* CodexAdmissionProbe;
+          let rewritten = false;
+          let siblingReading = reading(20, "two@example.test");
+          yield* broker.register(instance, {
+            key: "home-one",
+            configuration: "native",
+            epoch: Effect.sync(() => (rewritten ? "second" : "first")),
+            read: () =>
+              Effect.sync(() => (rewritten ? reading(19, "two@example.test", null) : reading(20))),
+          });
+          yield* broker.register(sibling, {
+            key: "home-two",
+            configuration: "native",
+            epoch: Effect.succeed("login"),
+            read: () => Effect.sync(() => siblingReading),
+          });
+          expect(yield* broker.check(instance, true, true)).toMatchObject({ status: "available" });
+          yield* broker.read(sibling, true);
+          yield* TestClock.adjust(1);
+          siblingReading = reading(19, "two@example.test");
+          expect(yield* broker.check(sibling, true, true)).toMatchObject({ status: "limited" });
+          rewritten = true;
+          expect(yield* broker.check(instance, true, true)).toMatchObject({ status: "unknown" });
         }),
       ).pipe(Effect.provide(testLayer)),
   );

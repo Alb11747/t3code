@@ -105,70 +105,75 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
     withReplayRequestId,
   } = input;
 
-  it.effect("parks a typed gateway refusal before the app-server accepts a turn", () =>
-    Effect.gen(function* () {
-      const prompt = "Wait for the router.";
-      const nativeThreadId = "gateway-limited-thread";
-      const resetAt = "2099-05-19T12:03:00.000Z";
-      const preamble = codexReplayPreamble({ nativeThreadId, nativeTurnId: "unused", prompt });
-      const transcript = makeCodexReplayTranscript({
-        scenario: "pre-acceptance-gateway-limit",
-        entries: preamble.slice(0, -2),
-      });
-      const harness = yield* makeCodexReplayHarness(
-        transcript,
-        undefined,
-        undefined,
-        undefined,
-        undefined,
-        (client) => ({
-          ...client,
-          request: (method, params, onEnqueued) =>
-            method === "turn/start"
-              ? Effect.fail(
-                  new CodexAppServerRequestError({
-                    code: -32000,
-                    errorMessage: `Usage limit reached (7d); resets at ${resetAt}. Retry after this reset. CLIProxyQuotaRouter refused the request: usage credits are draining.`,
-                    data: { codexErrorInfo: "usageLimitExceeded" },
-                  }),
-                )
-              : client.request(method, params, onEnqueued),
-        }),
-      );
-      const turn = makeCodexTestTurnInput({
-        threadId: harness.threadId,
-        providerThread: harness.providerThread,
-        now: yield* DateTime.now,
-        attemptId: RunAttemptId.make("gateway-refused-attempt"),
-        text: prompt,
-      });
-      const parked: Array<string | null> = [];
-      const exit = yield* Effect.exit(
-        harness.runtime.startTurn({
-          ...turn,
-          runtimePolicy: {
-            ...turn.runtimePolicy,
-            codexAdmission: { nativeRoute: false },
-          },
-          parkCodexSubmission: ({ resetAt }) =>
-            Effect.sync(() => {
-              parked.push(resetAt);
-            }),
-        }),
-      );
-      if (!Exit.isFailure(exit)) return assert.fail("Expected gateway refusal");
-      assert.deepEqual(parked, [resetAt], Cause.pretty(exit.cause));
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-          NodeServices.layer,
-          NodeCrypto.layer,
+  it.effect.each(["native-shaped", "tagged"] as const)(
+    "parks a %s gateway refusal before the app-server accepts a turn",
+    (shape) =>
+      Effect.gen(function* () {
+        const prompt = "Wait for the router.";
+        const nativeThreadId = "gateway-limited-thread";
+        const resetAt = "2099-05-19T12:03:00.000Z";
+        const preamble = codexReplayPreamble({ nativeThreadId, nativeTurnId: "unused", prompt });
+        const transcript = makeCodexReplayTranscript({
+          scenario: "pre-acceptance-gateway-limit",
+          entries: preamble.slice(0, -2),
+        });
+        const harness = yield* makeCodexReplayHarness(
+          transcript,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          (client) => ({
+            ...client,
+            request: (method, params, onEnqueued) =>
+              method === "turn/start"
+                ? Effect.fail(
+                    new CodexAppServerRequestError({
+                      code: -32000,
+                      errorMessage:
+                        shape === "native-shaped"
+                          ? `Usage limit reached (7d); resets at ${resetAt}. Retry after this reset. CLIProxyQuotaRouter refused the request: usage credits are draining.`
+                          : `quota_admission_limited: Usage limit reached (7d); resets at ${resetAt}.`,
+                      data: { codexErrorInfo: "usageLimitExceeded" },
+                    }),
+                  )
+                : client.request(method, params, onEnqueued),
+          }),
+        );
+        const turn = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("gateway-refused-attempt"),
+          text: prompt,
+        });
+        const parked: Array<string | null> = [];
+        const exit = yield* Effect.exit(
+          harness.runtime.startTurn({
+            ...turn,
+            runtimePolicy: {
+              ...turn.runtimePolicy,
+              codexAdmission: { nativeRoute: false },
+            },
+            parkCodexSubmission: ({ resetAt }) =>
+              Effect.sync(() => {
+                parked.push(resetAt);
+              }),
+          }),
+        );
+        if (!Exit.isFailure(exit)) return assert.fail("Expected gateway refusal");
+        assert.deepEqual(parked, [resetAt], Cause.pretty(exit.cause));
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
         ),
       ),
-    ),
   );
 
   it.effect("skips two cancelled queued starts and waits for an abandoned turn to complete", () =>

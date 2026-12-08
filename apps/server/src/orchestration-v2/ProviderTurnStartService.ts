@@ -423,9 +423,10 @@ export class ProviderTurnStartServiceV2 extends Context.Service<
 >()("t3/orchestration-v2/ProviderTurnStartService/ProviderTurnStartServiceV2") {}
 
 function hubCodexEvidenceDeadline(now: number, deadline?: string | null) {
+  const reported = deadline == null ? NaN : Date.parse(deadline);
   return DateTime.formatIso(
     DateTime.makeUnsafe(
-      Math.min(deadline == null ? Infinity : Date.parse(deadline), now + CODEX_USAGE_RECHECK_MS),
+      Math.min(Number.isFinite(reported) ? reported : Infinity, now + CODEX_USAGE_RECHECK_MS),
     ),
   );
 }
@@ -554,6 +555,7 @@ export const layer: Layer.Layer<
         const savedExpiry =
           prior?.evidenceExpiresAt ?? prior?.expectedResetExpiresAt ?? prior?.resetAt;
         const evidenceExpiresAt =
+          savedExpiry != null &&
           prior?.admissionContext?.route === "hub" &&
           prior.admissionContext.generation === "unverified"
             ? hubCodexEvidenceDeadline(now, savedExpiry)
