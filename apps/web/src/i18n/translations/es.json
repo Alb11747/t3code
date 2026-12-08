@@ -23409,5 +23409,6 @@
     ]
   ],
   "4ffc7bec32e0b867": ["Elementos de navegación: ", ["enabled"], " de ", ["total"], " activados"],
-  "000873b74cd6eb82": "Se ejecuta"
+  "000873b74cd6eb82": "Se ejecuta",
+  "fe7cca7715ae4ad7": "Se actualizó la elección del hilo. Es posible que la fijación de cuenta anterior siga activa en el router."
 }

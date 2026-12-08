@@ -7408,7 +7408,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
     const none = { routerDelegate: false, routerWorker: false };
     if (!policy.routerDelegate && !policy.routerWorker) return none;
     if (Option.isNone(serverSettings)) return none;
-    const baseUrl = yield* configuredBaseUrl(policy.cwd);
+    // An unreadable settings file must not fail a turn that could reuse its live process.
+    const baseUrl = yield* configuredBaseUrl(policy.cwd).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not read Claude settings for router work marks.", {
+          cwd: policy.cwd,
+          cause,
+        }).pipe(Effect.as(undefined)),
+      ),
+    );
     if (baseUrl === undefined || customClaudeApiEndpointHost(baseUrl) === undefined) return none;
     const hub = yield* serverSettings.value.getSettings.pipe(
       Effect.map(({ usageLimitSources }) => isConfiguredRouterHub(baseUrl, usageLimitSources)),

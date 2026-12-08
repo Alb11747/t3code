@@ -154,7 +154,10 @@ function StallActions({
       setPending(false);
       return;
     }
-    const result = await runAction({ environmentId, input: { threadId, action, ...timing } });
+    const result = await runAction({
+      environmentId,
+      input: { threadId, action, ...timing, reportPinWarning: true },
+    });
     setPending(false);
     if (result._tag === "Failure") {
       const cause = squashAtomCommandFailure(result);
@@ -162,6 +165,11 @@ function StallActions({
         type: "error",
         title: m(ACTION_FAILURES[action]),
         description: cause instanceof Error ? cause.message : m(msg("An error occurred.")),
+      });
+    } else if (result.value === "pin-may-linger") {
+      toastManager.add({
+        type: "warning",
+        title: gt`The thread’s choice was updated. The previous account pin may still be active on the router.`,
       });
     }
   }

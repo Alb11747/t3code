@@ -168,6 +168,7 @@ export const ThreadAccountPreview = Schema.NullOr(
 );
 export type ThreadAccountPreview = typeof ThreadAccountPreview.Type;
 
+/** Agent-facing; web and mobile show their own translated copy of this text. */
 export const ROUTER_PIN_MAY_LINGER =
   "The thread’s choice was updated. The previous account pin may still be active on the router.";
 

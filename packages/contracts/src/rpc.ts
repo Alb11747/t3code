@@ -6,7 +6,7 @@ import {
   OrchestrationV2SearchThreadsResult,
 } from "./orchestrationV2.ts";
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
-import { ClaudeKeepWarmActionError, ClaudeKeepWarmActionInput } from "./claudeKeepWarm.fork.ts";
+import { ClaudeKeepWarmActionError, ClaudeKeepWarmActionRpcInput } from "./claudeKeepWarm.fork.ts";
 import {
   ThreadAccountError,
   ThreadAccountPreview,
@@ -934,8 +934,8 @@ const WsProviderResolveUsageResetSnoozeRpc = Rpc.make(WS_METHODS.providerResolve
 });
 
 const WsClaudeKeepWarmActionRpc = Rpc.make(WS_METHODS.claudeKeepWarmAction, {
-  payload: ClaudeKeepWarmActionInput,
-  success: Schema.Void,
+  payload: ClaudeKeepWarmActionRpcInput,
+  success: Schema.UndefinedOr(Schema.Literal("pin-may-linger")),
   error: Schema.Union([ClaudeKeepWarmActionError, EnvironmentAuthorizationError]),
 });
 

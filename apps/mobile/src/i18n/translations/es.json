@@ -13985,5 +13985,6 @@
   "adce986904f56c06": "1 turno terminado",
   "ffcfc3d5389fdadb": "Abrir chat",
   "c66a06d133a94895": ["Restablecimiento preparado hasta ", ["date"], ", 1 canje"],
-  "a8c0188a2427b22f": ["Restablecimiento preparado hasta ", ["date"], ", ", ["count"], " canjes"]
+  "a8c0188a2427b22f": ["Restablecimiento preparado hasta ", ["date"], ", ", ["count"], " canjes"],
+  "fe7cca7715ae4ad7": "Se actualizó la elección del hilo. Es posible que la fijación de cuenta anterior siga activa en el router."
 }

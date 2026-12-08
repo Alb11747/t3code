@@ -354,6 +354,56 @@ describe("ThreadAccountRouting.prepareTurn", () => {
       expect(result.pinFailed).toBe(pinFailed === true);
     }),
   );
+
+  it.effect("retries an unpin owed from going back to Automatic until control answers", () => {
+    const unpins: Array<ReadonlyArray<string>> = [];
+    let controlDown = true;
+    return Effect.gen(function* () {
+      const routing = yield* ThreadAccountRouting.make;
+      const threadId = ThreadId.make("thread-1");
+      yield* routing.oweUnpin(threadId, [
+        { sourceId: UsageLimitSourceId.make(CHOICE.sourceId), sessions: ["native", "older"] },
+      ]);
+      const turn = routing.prepareTurn({
+        appThread: { id: threadId, accountChoice: null } as never,
+        providerThread: {
+          id: PROVIDER_THREAD,
+          driver: "claudeAgent",
+          providerInstanceId: "claude",
+          nativeThreadRef: { nativeId: "native" },
+        } as never,
+        loadCompactions: Effect.succeed([]),
+      });
+      // A hub that still fails costs the turn nothing but a warning.
+      expect(yield* turn).toBe(false);
+      controlDown = false;
+      yield* turn;
+      yield* turn;
+      expect(unpins).toEqual([
+        ["native", "older"],
+        ["native", "older"],
+      ]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          ServerSettings.ServerSettingsService.layerTest({}),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+          Layer.mock(UsageLimitSources.UsageLimitSources)({
+            hub: () => Effect.succeed({ url: HUB_ORIGIN, managementKey: "key" }),
+            unpin: (_hub, sessions) =>
+              Effect.sync(() => void unpins.push(sessions)).pipe(
+                Effect.andThen(
+                  controlDown
+                    ? Effect.fail(new UsageLimitSourceError({ detail: "401" }))
+                    : Effect.void,
+                ),
+              ),
+          }),
+        ),
+      ),
+    );
+  });
 });
 
 it.effect.each([

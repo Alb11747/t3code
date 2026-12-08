@@ -15054,5 +15054,6 @@
   "adce986904f56c06": "Ukończono 1 turę",
   "ffcfc3d5389fdadb": "Otwórz czat",
   "c66a06d133a94895": ["Reset przygotowany do ", ["date"], ", 1 wykorzystanie"],
-  "a8c0188a2427b22f": ["Reset przygotowany do ", ["date"], ", ", ["count"], " wykorzystań"]
+  "a8c0188a2427b22f": ["Reset przygotowany do ", ["date"], ", ", ["count"], " wykorzystań"],
+  "fe7cca7715ae4ad7": "Wybór wątku został zaktualizowany. Poprzednie przypięcie konta może być nadal aktywne na routerze."
 }

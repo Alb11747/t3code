@@ -203,6 +203,12 @@ interface PrepareTurnInput<E> {
   readonly loadCompactions: Effect.Effect<ReadonlyArray<OrchestrationV2TurnItem>, E>;
 }
 
+/** Router pins that going back to Automatic could not remove. */
+export interface OwedUnpin {
+  readonly sourceId: UsageLimitSourceId;
+  readonly sessions: ReadonlyArray<string>;
+}
+
 /** Fork: renews a thread's quota-router account choice when a turn starts. */
 export class ThreadAccountRouting extends Context.Reference<{
   /** Pins the thread's chosen account; returns whether the turn must drop moved thinking. */
@@ -225,6 +231,12 @@ export class ThreadAccountRouting extends Context.Reference<{
   /** Drops the thread's pending move if it still waits on that compaction. */
   readonly cancelMove: (threadId: ThreadId, compactionMessageId: MessageId) => Effect.Effect<void>;
   readonly pendingMove: (threadId: ThreadId) => Effect.Effect<DeferredAccountMove | undefined>;
+  /**
+   * Replaces the thread's unpins still owed to the router, which each turn start retries until
+   * control answers; an empty list clears them. In memory: a pin only holds requests its thread
+   * sends, so only this process's turns need it gone, and a restart leaves the warning shown.
+   */
+  readonly oweUnpin: (threadId: ThreadId, owed: ReadonlyArray<OwedUnpin>) => Effect.Effect<void>;
 }>("t3/provider/ThreadAccountRouting", {
   defaultValue: () => ({
     prepareTurn: () => Effect.succeed(false),
@@ -233,6 +245,7 @@ export class ThreadAccountRouting extends Context.Reference<{
     markDispatched: () => Effect.void,
     cancelMove: () => Effect.void,
     pendingMove: () => Effect.undefined,
+    oweUnpin: () => Effect.void,
   }),
 }) {}
 
@@ -244,6 +257,48 @@ export const make = Effect.gen(function* () {
   // In memory: a failed pin only matters until the next turn start pins again.
   const failedWaitingPins = new Set<ThreadId>();
   const pendingMoves = new Map<ThreadId, DeferredAccountMove>();
+  const owedUnpins = new Map<ThreadId, ReadonlyArray<OwedUnpin>>();
+
+  // A pin left behind by going back to Automatic keeps the thread waiting on its old account, so
+  // each turn retries it; a hub that still does not answer costs the turn at most the pin timeout.
+  const settleOwedUnpins = Effect.fn("ThreadAccountRouting.settleOwedUnpins")(function* (
+    threadId: ThreadId,
+    // A choice's own pin replaces the old one on that source.
+    chosenSource: UsageLimitSourceId | undefined,
+  ) {
+    const owed = owedUnpins.get(threadId);
+    if (owed === undefined) return;
+    const still = yield* Effect.forEach(
+      owed,
+      (entry) =>
+        entry.sourceId === chosenSource
+          ? Effect.succeed([])
+          : Effect.gen(function* () {
+              const hub = yield* sources.hub(entry.sourceId);
+              if (hub === null) return yield* Effect.fail("Router control is unavailable.");
+              yield* sources.unpin(hub, entry.sessions);
+              yield* Effect.logInfo("Removed a router pin left from going back to Automatic.", {
+                threadId,
+                sourceId: entry.sourceId,
+              });
+              return [];
+            }).pipe(
+              Effect.timeout(TURN_PIN_TIMEOUT),
+              Effect.catchCause((cause) =>
+                Effect.logWarning("Could not remove a router pin this thread no longer uses.", {
+                  threadId,
+                  sourceId: entry.sourceId,
+                  cause,
+                }).pipe(Effect.as([entry])),
+              ),
+            ),
+      { concurrency: "unbounded" },
+    ).pipe(Effect.map((entries) => entries.flat()));
+    // A choice saved meanwhile settled the debt itself.
+    if (owedUnpins.get(threadId) !== owed) return;
+    if (still.length === 0) owedUnpins.delete(threadId);
+    else owedUnpins.set(threadId, still);
+  });
 
   // Applies a pending move once its own compaction completed; null unless it pinned the new account,
   // else whether that turn drops the old account's thinking.
@@ -286,6 +341,11 @@ export const make = Effect.gen(function* () {
   const prepareTurn = Effect.fn("ThreadAccountRouting.prepareTurn")(function* <E>(
     input: PrepareTurnInput<E>,
   ) {
+    yield* settleOwedUnpins(
+      input.appThread.id,
+      threadAccountChoiceFor(input.appThread.accountChoice, input.providerThread.providerInstanceId)
+        ?.sourceId,
+    );
     // The move pinned and recorded the new account itself; this turn's thread record predates it.
     // Like any move's next turn, it drops thinking the old account signed, if it had an owner.
     const moved = input.stallOnly
@@ -442,6 +502,11 @@ export const make = Effect.gen(function* () {
         pendingMoves.delete(threadId);
     });
   const pendingMove = (threadId: ThreadId) => Effect.sync(() => pendingMoves.get(threadId));
+  const oweUnpin = (threadId: ThreadId, owed: ReadonlyArray<OwedUnpin>) =>
+    Effect.sync(() => {
+      if (owed.length === 0) owedUnpins.delete(threadId);
+      else owedUnpins.set(threadId, owed);
+    });
 
   return {
     prepareTurn,
@@ -450,6 +515,7 @@ export const make = Effect.gen(function* () {
     markDispatched,
     cancelMove,
     pendingMove,
+    oweUnpin,
   } satisfies (typeof ThreadAccountRouting)["Service"];
 });
 

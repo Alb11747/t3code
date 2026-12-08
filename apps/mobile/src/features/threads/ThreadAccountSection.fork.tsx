@@ -12,7 +12,6 @@ import {
   type ThreadAccountState,
   type ThreadId,
   type UsageLimitSourceAccount,
-  ROUTER_PIN_MAY_LINGER,
   threadAccountChoiceFor,
   threadAccountChoiceResumesAt,
 } from "@t3tools/contracts";
@@ -143,7 +142,9 @@ export function ThreadAccountSection(props: {
       if (onMoveRefused && isMoveRefusal(cause)) onMoveRefused();
       else setError(cause instanceof Error ? cause.message : gt`Could not change the account.`);
     } else if (AsyncResult.isSuccess(result) && result.value === "pin-may-linger") {
-      setError(ROUTER_PIN_MAY_LINGER);
+      setError(
+        gt`The thread’s choice was updated. The previous account pin may still be active on the router.`,
+      );
     }
     query.refresh();
     nextPreview.refresh();

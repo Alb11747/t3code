@@ -14023,5 +14023,6 @@
   "adce986904f56c06": "1 Runde beendet",
   "ffcfc3d5389fdadb": "Chat öffnen",
   "c66a06d133a94895": ["Reset vorbereitet bis ", ["date"], ", 1 Einlösung"],
-  "a8c0188a2427b22f": ["Reset vorbereitet bis ", ["date"], ", ", ["count"], " Einlösungen"]
+  "a8c0188a2427b22f": ["Reset vorbereitet bis ", ["date"], ", ", ["count"], " Einlösungen"],
+  "fe7cca7715ae4ad7": "Die Auswahl des Threads wurde aktualisiert. Die vorherige Konto-Bindung ist auf dem Router möglicherweise noch aktiv."
 }

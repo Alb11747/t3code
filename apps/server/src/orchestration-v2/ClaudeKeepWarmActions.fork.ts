@@ -268,7 +268,7 @@ export const make = Effect.gen(function* () {
           chosen === null || threadAccountChoiceStalls(chosen, now)
             ? stallResumesAt
             : chosen.stallResumesAt;
-        yield* threadAccounts
+        return yield* threadAccounts
           .set({
             threadId,
             account: chosen ? (yield* threadAccounts.describeChoice(chosen)).account : account,
@@ -286,7 +286,6 @@ export const make = Effect.gen(function* () {
                 : failWith(error),
             ),
           );
-        return;
       }
       case "pause":
         if (turn.hold.resetUnknown === true) {

@@ -19793,7 +19793,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (
         task.cancelledRunId === undefined &&
         task.completionDelivery?.state !== "disposed" &&
-        routerWorkQuotaPending(childRun, childResult.thread, childResult.turnItems)
+        routerWorkQuotaPending(
+          childRun,
+          childResult.thread,
+          childResult.turnItems,
+          DateTime.toEpochMillis(yield* DateTime.now),
+        )
       )
         return;
       // A cancelled task's completed run ends it interrupted, as does one whose provider turn its
@@ -22686,7 +22691,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             turnItemTypes: ["error"],
           },
         );
-        if (routerWorkQuotaPending(resultRun, thread, turnItems)) {
+        if (
+          routerWorkQuotaPending(
+            resultRun,
+            thread,
+            turnItems,
+            DateTime.toEpochMillis(yield* DateTime.now),
+          )
+        ) {
           return { messages: child.messages, pending: true };
         }
       }

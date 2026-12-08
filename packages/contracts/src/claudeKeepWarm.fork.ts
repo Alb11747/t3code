@@ -165,6 +165,12 @@ export const ClaudeKeepWarmActionInput = Schema.Struct({
 });
 export type ClaudeKeepWarmActionInput = typeof ClaudeKeepWarmActionInput.Type;
 
+/** The client RPC's input: older clients expect no result, so only a flagged call gets warnings. */
+export const ClaudeKeepWarmActionRpcInput = Schema.Struct({
+  ...ClaudeKeepWarmActionInput.fields,
+  reportPinWarning: Schema.optional(Schema.Literal(true)),
+});
+
 export class ClaudeKeepWarmActionError extends Schema.TaggedError<ClaudeKeepWarmActionError>()(
   "ClaudeKeepWarmActionError",
   {

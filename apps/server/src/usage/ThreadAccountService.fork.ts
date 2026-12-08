@@ -962,22 +962,28 @@ export const make = Effect.gen(function* () {
       )
         return "applied";
       const affectedSources = new Set([storedSourceId, target?.source.id]);
-      const warnings = yield* Effect.forEach(affectedSources, (id) =>
+      const unconfirmed = yield* Effect.forEach(affectedSources, (id) =>
         Effect.gen(function* () {
-          if (id === undefined || (yield* unpinSource(id, sessions))) return;
+          if (id === undefined || (yield* unpinSource(id, sessions))) return [];
           return yield* saveWithoutConfirmedPin("Router control is unavailable.");
-        }).pipe(Effect.catch(saveWithoutConfirmedPin)),
-      );
+        }).pipe(
+          Effect.catch(saveWithoutConfirmedPin),
+          Effect.map((result) => (result === "pin-may-linger" && id !== undefined ? [id] : [])),
+        ),
+      ).pipe(Effect.map((ids) => ids.flat()));
       yield* orchestrator.dispatch({
         type: "thread.account-choice.set",
         commandId,
         threadId: input.threadId,
         accountChoice: null,
       });
+      // The next turn retries what this could not unpin; a clean unpin clears an older debt.
+      yield* accountRouting.oweUnpin(
+        input.threadId,
+        unconfirmed.map((sourceId) => ({ sourceId, sessions })),
+      );
       yield* keepWarm.forget;
-      return warnings.includes("pin-may-linger")
-        ? ("pin-may-linger" as const)
-        : ("applied" as const);
+      return unconfirmed.length > 0 ? ("pin-may-linger" as const) : ("applied" as const);
     }
     const saved = threadAccountChoiceFor(storedChoice, thread.modelSelection.instanceId);
     if (

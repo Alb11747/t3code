@@ -23459,5 +23459,6 @@
     ]
   ],
   "4ffc7bec32e0b867": ["Navigationseinträge: ", ["enabled"], " von ", ["total"], " an"],
-  "000873b74cd6eb82": "Wird ausgeführt"
+  "000873b74cd6eb82": "Wird ausgeführt",
+  "fe7cca7715ae4ad7": "Die Auswahl des Threads wurde aktualisiert. Die vorherige Konto-Bindung ist auf dem Router möglicherweise noch aktiv."
 }

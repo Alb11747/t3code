@@ -25082,5 +25082,6 @@
     ]
   ],
   "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]],
-  "000873b74cd6eb82": "Uruchomienia"
+  "000873b74cd6eb82": "Uruchomienia",
+  "fe7cca7715ae4ad7": "Wybór wątku został zaktualizowany. Poprzednie przypięcie konta może być nadal aktywne na routerze."
 }

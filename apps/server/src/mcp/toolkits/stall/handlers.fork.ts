@@ -1,4 +1,4 @@
-import { ClaudeKeepWarmActionError } from "@t3tools/contracts";
+import { ClaudeKeepWarmActionError, ROUTER_PIN_MAY_LINGER } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import * as ClaudeKeepWarmActions from "../../../orchestration-v2/ClaudeKeepWarmActions.fork.ts";
@@ -33,22 +33,23 @@ const make = Effect.gen(function* () {
             });
             return { threadId: input.threadId, action: input.action, accountMove };
           }
-          if (
+          const warning =
             input.action === "switch" &&
             input.account !== undefined &&
             input.forMinutes === undefined &&
             input.untilReset !== true
-          ) {
-            // A keep-warm hold's turn stops and continues there; a pin hold's request just moves.
-            yield* threadAccounts.set({
-              threadId: input.threadId,
-              account: input.account,
-              ...(input.dropThinking === undefined ? {} : { dropThinking: input.dropThinking }),
-            });
-          } else {
-            yield* keepWarmActions.run(input);
-          }
-          return { threadId: input.threadId, action: input.action };
+              ? // A keep-warm hold's turn stops and continues there; a pin hold's request just moves.
+                yield* threadAccounts.set({
+                  threadId: input.threadId,
+                  account: input.account,
+                  ...(input.dropThinking === undefined ? {} : { dropThinking: input.dropThinking }),
+                })
+              : yield* keepWarmActions.run(input);
+          return {
+            threadId: input.threadId,
+            action: input.action,
+            ...(warning === "pin-may-linger" ? { accountWarning: ROUTER_PIN_MAY_LINGER } : {}),
+          };
         }),
     ),
   } satisfies McpToolAccess.Handlers<typeof StallToolkit.tools>;

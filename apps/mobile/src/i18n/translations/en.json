@@ -13764,5 +13764,6 @@
   "adce986904f56c06": "Finished 1 turn",
   "ffcfc3d5389fdadb": "Open chat",
   "c66a06d133a94895": ["Reset primed until ", ["date"], ", 1 claim"],
-  "a8c0188a2427b22f": ["Reset primed until ", ["date"], ", ", ["count"], " claims"]
+  "a8c0188a2427b22f": ["Reset primed until ", ["date"], ", ", ["count"], " claims"],
+  "fe7cca7715ae4ad7": "The thread’s choice was updated. The previous account pin may still be active on the router."
 }

@@ -2920,7 +2920,10 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.serverUpdateProvider]: (input) =>
           providerMaintenanceRunner.updateProvider(input),
-        [WS_METHODS.claudeKeepWarmAction]: (input) => keepWarmActions.run(input),
+        [WS_METHODS.claudeKeepWarmAction]: ({ reportPinWarning, ...input }) =>
+          keepWarmActions
+            .run(input)
+            .pipe(Effect.map((warning) => (reportPinWarning ? warning : undefined))),
         [WS_METHODS.providerResolveUsageResetSnooze]: (input) => usageResetSnooze.resolve(input),
         [WS_METHODS.threadAccountState]: (input) => threadAccounts.state(input),
         [WS_METHODS.threadAccountPreview]: (input) => threadAccounts.preview(input),

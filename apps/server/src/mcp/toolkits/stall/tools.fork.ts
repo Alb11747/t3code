@@ -30,6 +30,8 @@ const ThreadStallActionTool = Tool.make("t3_thread_stall_action", {
     action: ClaudeKeepWarmAction,
     /** Compact with account: pending until the compaction runs, or applied at once. */
     accountMove: Schema.optional(Schema.Literals(["pending", "applied"])),
+    /** The choice was saved, but the router's control API could not confirm the pin. */
+    accountWarning: Schema.optional(Schema.String),
   }),
   failure: Schema.Union([OrchestratorMcpFailure, ClaudeKeepWarmActionError, ThreadAccountError]),
   failureMode: "return" as const,

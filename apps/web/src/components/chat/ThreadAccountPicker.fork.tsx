@@ -13,7 +13,6 @@ import {
   type ThreadAccountState,
   type ThreadId,
   type UsageLimitSourceAccount,
-  ROUTER_PIN_MAY_LINGER,
   THREAD_ACCOUNT_MOVE_COMPACTION_MIN_TOKENS,
   threadAccountChoiceFor,
   threadAccountChoiceResumesAt,
@@ -292,7 +291,10 @@ function ThreadAccountPickerChip(
       accountSendGuard.noteOwnChange(threadKey);
       const target = byAlias(account);
       if (result.value === "pin-may-linger") {
-        toastManager.add({ type: "warning", title: ROUTER_PIN_MAY_LINGER });
+        toastManager.add({
+          type: "warning",
+          title: gt`The thread’s choice was updated. The previous account pin may still be active on the router.`,
+        });
       } else if (result.value === "pending" && target) {
         toastManager.add({
           type: "info",

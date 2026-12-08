@@ -23426,5 +23426,6 @@
     ]
   ],
   "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"],
-  "000873b74cd6eb82": "Executa"
+  "000873b74cd6eb82": "Executa",
+  "fe7cca7715ae4ad7": "A escolha do thread foi atualizada. A fixação de conta anterior ainda pode estar ativa no roteador."
 }

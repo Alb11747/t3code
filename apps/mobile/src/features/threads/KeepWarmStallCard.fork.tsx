@@ -105,6 +105,10 @@ export function KeepWarmStallCard({
     if (AsyncResult.isFailure(result)) {
       const cause = squashAtomCommandFailure(result);
       setError(cause instanceof Error ? cause.message : failure);
+    } else if (AsyncResult.isSuccess(result) && result.value === "pin-may-linger") {
+      setError(
+        gt`The thread’s choice was updated. The previous account pin may still be active on the router.`,
+      );
     }
   }
   const act = async (
@@ -125,7 +129,11 @@ export function KeepWarmStallCard({
       return;
     }
     await run(
-      () => runAction({ environmentId, input: { threadId: thread.id, action, ...timing } }),
+      () =>
+        runAction({
+          environmentId,
+          input: { threadId: thread.id, action, ...timing, reportPinWarning: true },
+        }),
       gt`Could not change the stalled thread.`,
     );
   };
