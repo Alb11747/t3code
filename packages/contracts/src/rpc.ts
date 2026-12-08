@@ -956,7 +956,7 @@ const WsThreadAccountPreviewRpc = Rpc.make(WS_METHODS.threadAccountPreview, {
 const WsThreadAccountSetRpc = Rpc.make(WS_METHODS.threadAccountSet, {
   payload: ThreadAccountSetInput,
   // "pending" only answers `compactFirst`, which older clients never send.
-  success: Schema.UndefinedOr(Schema.Literal("pending")),
+  success: Schema.UndefinedOr(Schema.Literals(["pending", "pin-may-linger"])),
   error: ThreadAccountRpcError,
 });
 

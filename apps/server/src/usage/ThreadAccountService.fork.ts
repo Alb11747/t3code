@@ -288,7 +288,9 @@ export class ThreadAccounts extends Context.Reference<{
   readonly preview: (
     input: ThreadAccountPreviewInput,
   ) => Effect.Effect<ThreadAccountPreview, ThreadAccountError>;
-  readonly set: (input: ThreadAccountSetInput) => Effect.Effect<void, ThreadAccountError>;
+  readonly set: (
+    input: ThreadAccountSetInput,
+  ) => Effect.Effect<"pin-may-linger" | undefined, ThreadAccountError>;
   /**
    * Opt-in compact and switch (stall action `compact` with `account`, the picker's "compact
    * first"): a move off the account that holds a large warm Claude conversation compacts it there
@@ -556,7 +558,23 @@ export const make = Effect.gen(function* () {
     input: ThreadAccountStateInput,
   ): Effect.fn.Return<ThreadAccountState> {
     const target = yield* resolveTarget(input.modelSelection.instanceId);
-    if (target === null) return null;
+    if (target === null) {
+      const thread =
+        input.threadId === undefined
+          ? undefined
+          : yield* threadOf(input.threadId).pipe(Effect.orElseSucceed(() => undefined));
+      const choice = threadAccountChoiceFor(thread?.accountChoice, input.modelSelection.instanceId);
+      return choice === null
+        ? null
+        : {
+            sourceId: choice.sourceId,
+            instanceId: input.modelSelection.instanceId,
+            accounts: [],
+            next: null,
+            steer: null,
+            owner: null,
+          };
+    }
     const session = input.threadId
       ? yield* sessionOf(input.threadId, input.modelSelection)
       : undefined;
@@ -929,6 +947,11 @@ export const make = Effect.gen(function* () {
     if (input.requireCompaction === true && (input.account === null || !options?.compactFirst)) {
       return yield* fail("Compacting before a move needs an account to move to.");
     }
+    const saveWithoutConfirmedPin = (error: unknown) =>
+      Effect.logWarning("Could not update the router pin for this thread.", {
+        threadId: input.threadId,
+        error,
+      }).pipe(Effect.as("pin-may-linger" as const));
     if (input.account === null) {
       if (target === null && storedSourceId === undefined) return yield* fail(NOT_ROUTED);
       const sessions = yield* threadSessions(input.threadId, session);
@@ -938,8 +961,13 @@ export const make = Effect.gen(function* () {
         (sessions.length === 0 || (yield* matchingPins(target, sessions))?.length === 0)
       )
         return "applied";
-      if (previousSourceId !== undefined) yield* unpinSource(previousSourceId, sessions);
-      if (target !== null && sessions.length > 0) yield* api.unpin(target.hub, sessions);
+      const affectedSources = new Set([storedSourceId, target?.source.id]);
+      const warnings = yield* Effect.forEach(affectedSources, (id) =>
+        Effect.gen(function* () {
+          if (id === undefined || (yield* unpinSource(id, sessions))) return;
+          return yield* saveWithoutConfirmedPin("Router control is unavailable.");
+        }).pipe(Effect.catch(saveWithoutConfirmedPin)),
+      );
       yield* orchestrator.dispatch({
         type: "thread.account-choice.set",
         commandId,
@@ -947,7 +975,49 @@ export const make = Effect.gen(function* () {
         accountChoice: null,
       });
       yield* keepWarm.forget;
-      return "applied";
+      return warnings.includes("pin-may-linger")
+        ? ("pin-may-linger" as const)
+        : ("applied" as const);
+    }
+    const saved = threadAccountChoiceFor(storedChoice, thread.modelSelection.instanceId);
+    if (
+      saved &&
+      input.stall === false &&
+      !options?.compactFirst &&
+      threadAccountChoiceStalls(saved, DateTime.toEpochMillis(now))
+    ) {
+      const rename = yield* sources.routerAlias(saved.sourceId);
+      if (rename(input.account) === rename(saved.account)) {
+        const warning = session
+          ? yield* Effect.gen(function* () {
+              if (target?.source.id !== saved.sourceId) {
+                return yield* saveWithoutConfirmedPin(
+                  "The saved router account could not be verified.",
+                );
+              }
+              yield* api.pin(target.hub, {
+                sessions: [session],
+                account: rename(saved.account),
+                stall: false,
+                expiresAt: controlExpiry(now),
+              });
+              return "applied" as const;
+            }).pipe(Effect.catch(saveWithoutConfirmedPin))
+          : "applied";
+        const { stallResumesAt: _oldReset, ...choice } = saved;
+        yield* orchestrator.dispatch({
+          type: "thread.account-choice.set",
+          commandId,
+          threadId: input.threadId,
+          accountChoice: {
+            ...choice,
+            stall: false,
+            ...(input.stallResumesAt === undefined ? {} : { stallResumesAt: input.stallResumesAt }),
+          },
+        });
+        yield* keepWarm.forget;
+        return warning;
+      }
     }
     if (target === null) return yield* fail(NOT_ROUTED);
     const canWait = target.routerProvider === "claude";
@@ -1797,7 +1867,10 @@ export const make = Effect.gen(function* () {
     preview: (input: ThreadAccountPreviewInput) => asThreadAccountError(preview(input)),
     // Pins, steers and margins change the pick, so the next preview reads the router again.
     set: (input: ThreadAccountSetInput) =>
-      asThreadAccountError(change(input)).pipe(Effect.asVoid, Effect.ensuring(forgetPicks)),
+      asThreadAccountError(change(input)).pipe(
+        Effect.map((result) => (result === "pin-may-linger" ? result : undefined)),
+        Effect.ensuring(forgetPicks),
+      ),
     move: (input: ThreadAccountSetInput) =>
       asThreadAccountError(change(input, { compactFirst: true })).pipe(
         Effect.map((result) => (result === "pending" ? result : ("applied" as const))),

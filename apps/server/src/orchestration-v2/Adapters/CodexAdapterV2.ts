@@ -1,3 +1,4 @@
+import { isConfiguredRouterHub } from "../../usage/ConfiguredRouterHub.fork.ts";
 import { codexDispatchRejectionId } from "../../usage/codexAdmission.fork.ts";
 import { codexRouteKey } from "../../usage/CodexRouteAdmission.fork.ts";
 import { pipe } from "effect/Function";
@@ -45,6 +46,7 @@ import {
   buildCodexInitializeParams,
   codexAppServerEnvironment,
   codexAccountEmail,
+  codexRouteBaseUrl,
   codexDefaultReasoningEffortOverride,
   resolveCodexAppServerArgs,
 } from "../../provider/CodexProvider.ts";
@@ -2606,6 +2608,22 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             );
         // Fork: funding and T3's router work marks share one header key per loaded thread.
         const requestedFunding = codexRouterHeaderKey;
+        const verifiedFunding = Effect.fnUntraced(function* (
+          policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy | undefined,
+          config: unknown,
+        ) {
+          const marked = policy?.routerDelegate || policy?.routerWorker;
+          const hub =
+            marked && settings !== undefined
+              ? yield* settings.getSettings.pipe(
+                  Effect.map(({ usageLimitSources }) =>
+                    isConfiguredRouterHub(codexRouteBaseUrl(config), usageLimitSources),
+                  ),
+                  Effect.orElseSucceed(() => false),
+                )
+              : false;
+          return requestedFunding(policy, hub);
+        });
         // Fork: an admitted turn launches from the config admission read, never its own read.
         const workspaceConfig = Effect.fn("CodexAdapterV2.workspaceConfig")(function* (
           cwd: string | null | undefined,
@@ -2625,20 +2643,24 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           );
         });
         // The effective workspace config sets both thread-local MCP servers and proxy funding.
-        const readThreadConfig = (
+        const readThreadConfig = Effect.fn("CodexAdapterV2.readThreadConfig")(function* (
           cwd: string | null | undefined,
           policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy | undefined,
-        ) => {
-          const funding = requestedFunding(policy);
-          return ensureInitialized.pipe(
+        ) {
+          const requiredFunding = yield* verifiedFunding(policy, policy?.codexAdmission?.config);
+          return yield* ensureInitialized.pipe(
             Effect.andThen(workspaceConfig(cwd, policy?.codexAdmission)),
-            Effect.map((config) => ({
-              stdioMcpServers: codexStdioMcpServerNames(config.mcp_servers),
-              planOnlyConfig:
-                funding === null ? undefined : codexRouterHeadersConfig(config, funding),
-            })),
+            Effect.flatMap((config) =>
+              verifiedFunding(policy, config).pipe(
+                Effect.map((funding) => ({
+                  stdioMcpServers: codexStdioMcpServerNames(config.mcp_servers),
+                  planOnlyConfig:
+                    funding === null ? undefined : codexRouterHeadersConfig(config, funding),
+                })),
+              ),
+            ),
             Effect.catch((cause) =>
-              funding !== null
+              requiredFunding !== null
                 ? Effect.fail(cause)
                 : Effect.logDebug("Codex config read failed.").pipe(
                     Effect.as({ stdioMcpServers: [], planOnlyConfig: undefined }),
@@ -2646,7 +2668,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             ),
             withAppServerDeadline("config/read"),
           );
-        };
+        });
         const loadedFunding = new Map<string, CodexRouterHeaderKey>();
         const fundingFromConfig = codexRouterHeaderKeyFromConfig;
         const now = yield* DateTime.now;
@@ -9272,20 +9294,25 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           const threadId = yield* getNativeThreadId(turnInput.providerThread);
           const mcpSession = yield* readMcpSession(turnInput.threadId);
           const models = adapterOptions.models === undefined ? [] : yield* adapterOptions.models;
-          const funding = requestedFunding(turnInput.runtimePolicy);
+          const requiredFunding = yield* verifiedFunding(
+            turnInput.runtimePolicy,
+            turnInput.runtimePolicy.codexAdmission?.config,
+          );
           const previous = loadedFunding.get(threadId) ?? null;
           const config = yield* workspaceConfig(
             turnInput.runtimePolicy.cwd,
             turnInput.runtimePolicy.codexAdmission,
           ).pipe(
             Effect.catch((cause) =>
-              funding !== previous && (funding !== null || codexKeyAllowsCredits(previous))
+              requiredFunding !== previous &&
+              (requiredFunding !== null || codexKeyAllowsCredits(previous))
                 ? Effect.fail(cause)
                 : Effect.logDebug("Codex config read failed.").pipe(Effect.as(undefined)),
             ),
             // An unanswered read retires the app-server and fails, as before admission.
             withAppServerDeadline("config/read"),
           );
+          const funding = yield* verifiedFunding(turnInput.runtimePolicy, config);
           const configuredReasoningSummary = isCodexReasoningSummary(
             config?.model_reasoning_summary,
           )

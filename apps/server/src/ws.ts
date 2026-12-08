@@ -2929,7 +2929,9 @@ export const layerWsRpc = (
             ? threadAccounts
                 .move(input)
                 .pipe(Effect.map((result) => (result === "pending" ? result : undefined)))
-            : threadAccounts.set(input).pipe(Effect.as(undefined)),
+            : threadAccounts
+                .set(input)
+                .pipe(Effect.map((warning) => (input.reportPinWarning ? warning : undefined))),
         [WS_METHODS.threadAccountSteer]: (input) => threadAccounts.steer(input),
         [WS_METHODS.threadAccountRouting]: (input) => threadAccounts.routing(input),
         [WS_METHODS.refreshHttpQuota]: usageLimitSources.refreshHttpQuota,

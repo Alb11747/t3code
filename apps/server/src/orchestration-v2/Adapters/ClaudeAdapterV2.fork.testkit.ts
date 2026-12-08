@@ -1,3 +1,4 @@
+import { ServerSettingsService } from "../../serverSettings.ts";
 import type {
   SDKMessage,
   SDKRateLimitInfo,
@@ -19,6 +20,7 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
+  UsageLimitSourceId,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -1975,11 +1977,17 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
     );
   });
 
-  it.effect.each([true, false])(
-    "uses a gateway's assigned-account reset (known: %s) instead of a retained account reset",
-    (known) =>
+  it.effect.each([
+    { known: true, marked: true },
+    { known: true, marked: false },
+    { known: false, marked: true },
+  ])(
+    "uses a gateway's assigned-account reset (known: $known, marked: $marked) instead of a retained account reset",
+    ({ known, marked }) =>
       Effect.gen(function* () {
-        const harness = yield* makeWakeHarness;
+        const harness = yield* makeWakeHarnessWithOptions({
+          environment: { ANTHROPIC_BASE_URL: "https://gateway.example/api" },
+        });
         const now = yield* DateTime.now;
         const ownerReset = DateTime.formatIso(
           DateTime.makeUnsafe(DateTime.toEpochMillis(now) + 3_600_000),
@@ -1991,6 +1999,17 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
             now,
             attemptId: RunAttemptId.make("attempt-assigned-account-limit"),
             text: "Continue.",
+            ...(marked
+              ? {
+                  runtimePolicy: {
+                    cwd: "/workspace",
+                    runtimeMode: "full-access" as const,
+                    interactionMode: "default" as const,
+                    routerDelegate: true,
+                    routerWorker: true,
+                  },
+                }
+              : {}),
             attachments: [],
           }),
         );
@@ -2035,8 +2054,14 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         assert.equal(terminal.status, "failed");
         if (terminal.status !== "failed") return;
         assert.equal(terminal.failure.class, "usage_limit");
+        assert.equal(
+          terminal.failure.code,
+          known && marked ? "router_work_quota_pause" : "quota_admission_limited",
+        );
         assert.equal(terminal.failure.resetAt, known ? ownerReset : null);
         assert.equal(terminal.failure.message, explanation);
+
+        if (marked) return;
 
         yield* harness.runtime.startTurn(
           makeClaudeTestTurnInput({
@@ -2074,6 +2099,16 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
+            ServerSettingsService.layerTest({
+              usageLimitSources: {
+                [UsageLimitSourceId.make("gateway")]: {
+                  kind: "cliproxy",
+                  enabled: true,
+                  url: "https://gateway.example/api",
+                  managementKey: "",
+                },
+              },
+            }),
             IdAllocator.layer,
             McpProviderSessions.layer,
             NodeServices.layer,
@@ -2128,6 +2163,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
 
   it.effect.each([
     { baseUrl: "https://gateway.example/api", router: true },
+    { baseUrl: "https://other.example/api", router: false },
     { baseUrl: "https://api.anthropic.com", router: false },
   ])("marks agent-started runs for a quota router only ($baseUrl)", ({ baseUrl, router }) =>
     Effect.gen(function* () {
@@ -2176,6 +2212,16 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       Effect.scoped,
       Effect.provide(
         Layer.mergeAll(
+          ServerSettingsService.layerTest({
+            usageLimitSources: {
+              [UsageLimitSourceId.make("gateway")]: {
+                kind: "cliproxy",
+                enabled: true,
+                url: "https://gateway.example/api",
+                managementKey: "",
+              },
+            },
+          }),
           NodeServices.layer,
           NodeCrypto.layer,
           IdAllocator.layer,

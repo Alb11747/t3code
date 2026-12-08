@@ -13,6 +13,7 @@ import {
   type ThreadAccountState,
   type ThreadId,
   type UsageLimitSourceAccount,
+  ROUTER_PIN_MAY_LINGER,
   THREAD_ACCOUNT_MOVE_COMPACTION_MIN_TOKENS,
   threadAccountChoiceFor,
   threadAccountChoiceResumesAt,
@@ -110,7 +111,11 @@ export function useThreadAccountState(input: {
 export function ThreadAccountPicker(props: PickerProps) {
   const query = useThreadAccountState(props);
   const state = query.data;
-  if (!state || state.accounts.length < 2) return null;
+  const shell = useQuietThreadShell(
+    props.isDraft ? null : scopeThreadRef(props.environmentId, props.threadId),
+  );
+  const choice = threadAccountChoiceFor(shell?.accountChoice, props.modelSelection.instanceId);
+  if (!state || (state.accounts.length < 2 && choice === null)) return null;
   return <ThreadAccountPickerChip {...props} state={state} refresh={query.refresh} />;
 }
 
@@ -208,7 +213,7 @@ function ThreadAccountPickerChip(
   const driver = state.accounts[0]?.driver;
   const provider = PROVIDER_NAMES[driver ?? ""] ?? gt`Provider`;
   const triggerLabel = [
-    gt`${{ provider }} account: ${{ account: chosen ? accountLabel(chosen) : gt`Automatic` }}`,
+    gt`${{ provider }} account: ${{ account: chosen ? accountLabel(chosen) : choice ? choice.account : gt`Automatic` }}`,
     next ? gt`Next request: ${{ account: accountLabel(next) }}` : undefined,
     compactionNote,
   ]
@@ -268,6 +273,7 @@ function ThreadAccountPickerChip(
         threadId,
         account,
         stall,
+        reportPinWarning: true,
         ...(dropThinking ? { dropThinking } : {}),
         ...(compactFirst ? { compactFirst } : {}),
       },
@@ -285,7 +291,9 @@ function ThreadAccountPickerChip(
     } else {
       accountSendGuard.noteOwnChange(threadKey);
       const target = byAlias(account);
-      if (result.value === "pending" && target) {
+      if (result.value === "pin-may-linger") {
+        toastManager.add({ type: "warning", title: ROUTER_PIN_MAY_LINGER });
+      } else if (result.value === "pending" && target) {
         toastManager.add({
           type: "info",
           title: gt`Compacting first`,
@@ -368,6 +376,8 @@ function ThreadAccountPickerChip(
               ) : (
                 accountShortLabel(chosen, state.accounts)
               )
+            ) : choice ? (
+              choice.account
             ) : next ? (
               gt`Auto · ${{ account: accountShortLabel(next, state.accounts) }}`
             ) : (
@@ -391,7 +401,7 @@ function ThreadAccountPickerChip(
               </span>
             </div>
             <AccountOption
-              selected={chosen === undefined}
+              selected={choice === null}
               disabled={busy || (!isDraft && !permitted)}
               title={gt`Automatic`}
               detail={

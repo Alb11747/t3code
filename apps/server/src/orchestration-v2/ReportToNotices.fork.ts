@@ -1,3 +1,6 @@
+import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
+import { routerWorkQuotaNotice, routerWorkQuotaReset } from "./RouterQuotaPause.fork.ts";
+import { delegatedOwner } from "./DelegatedRunOwner.fork.ts";
 import {
   type ClaudeKeepWarmHold,
   DEFAULT_THREAD_REPORT_ON,
@@ -285,7 +288,20 @@ const make = Effect.gen(function* () {
 
   const onRunEnded = Effect.fnUntraced(function* (run: OrchestrationV2Run) {
     if (!isReportableRun(run)) return;
-    const context = yield* reportingThread(run.threadId);
+    const reset =
+      run.status === "failed"
+        ? yield* projections
+            .getThreadRecords(run.threadId, ["turnItems"], {
+              turnItemRunIds: [run.id],
+              turnItemTypes: ["error"],
+            })
+            .pipe(
+              Effect.map(({ turnItems }) =>
+                routerWorkQuotaReset(latestRootProviderFailure(run, turnItems)),
+              ),
+            )
+        : undefined;
+    const context = yield* reportingThread(run.threadId, reset !== undefined);
     if (context === undefined) return;
     const { thread, reportTo } = context;
     const reportOn = reportTo.on ?? DEFAULT_THREAD_REPORT_ON;
@@ -351,6 +367,22 @@ const make = Effect.gen(function* () {
         preview: inboxTextPreview(finalMessage),
         outcome: run.status === "interrupted" ? "cancelled" : "completed",
         summary: `${threadName(thread)} ${run.status === "interrupted" ? "was stopped" : "finished"}`,
+      });
+      return;
+    }
+    if (reset !== undefined) {
+      if (
+        reportTo.environmentId === undefined &&
+        (yield* delegatedOwner(projections, thread, run))?.ownerId === reportTo.threadId
+      )
+        return;
+      yield* send({
+        thread,
+        owner: reportTo,
+        key: `hold:router-quota-pause:${run.id}`,
+        text: `[T3 Code: ${threadName(thread)}, which reports to you, ${routerWorkQuotaNotice(reset)}]`,
+        outcome: "updated",
+        summary: `${threadName(thread)} is paused until its quota resets`,
       });
       return;
     }

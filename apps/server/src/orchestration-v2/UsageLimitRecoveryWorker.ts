@@ -64,7 +64,7 @@ export function limitRecoveryCommand(
   ) {
     if (nowMs - resetMs > MAX_OVERDUE_ARM_MS) return null;
     // "Pause until reset" promises a resume, whatever the global setting.
-    autoResume ||= thread.pausedUntilReset === true;
+    autoResume ||= thread.pausedUntilReset === true || thread.routerQuotaPause === true;
     if (!autoResume && (resetAt === null || !snooze || resetMs <= nowMs)) return null;
     return {
       type: "thread.metadata.update",
@@ -195,6 +195,7 @@ const makeSweep = Effect.gen(function* () {
       );
       const recovery = thread.limitRecovery;
       if (
+        thread.routerQuotaPause !== true &&
         command?.type !== "thread.metadata.update" &&
         recovery?.autoResume &&
         thread.modelSelection !== undefined

@@ -1,3 +1,5 @@
+import { ROUTER_WORK_QUOTA_PAUSE } from "../RouterQuotaPause.fork.ts";
+import { isConfiguredRouterHub } from "../../usage/ConfiguredRouterHub.fork.ts";
 import {
   IDLE_COMPACTION_SEND_MARGIN_MS,
   idleCompactionRefusal,
@@ -6517,6 +6519,7 @@ const claudeQueryLeftNoSession = (query: ClaudeLiveQueryContext) =>
   !query.resumed && !query.receivedInit;
 
 interface ClaudeLiveQueryContext {
+  readonly routerWorkMarked: boolean;
   readonly queryPolicy: ClaudeRuntimeQueryPolicy;
   readonly nativeThreadId: string;
   readonly settingsCwd: string | null;
@@ -14977,6 +14980,12 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               resultFailure?.class === "usage_limit"
                 ? {
                     ...resultFailure,
+                    ...(liveQuery.routerWorkMarked &&
+                    resultFailure.code === "quota_admission_limited" &&
+                    resultFailure.resetAt != null &&
+                    Date.parse(resultFailure.resetAt) > DateTime.toEpochMillis(completedAt)
+                      ? { code: ROUTER_WORK_QUOTA_PAUSE }
+                      : {}),
                     resetAt:
                       resultFailure.code === "quota_admission_limited"
                         ? (resultFailure.resetAt ?? null)
@@ -16863,6 +16872,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           });
           const dropThinking =
             turnInput.recovery === "drop_thinking" || turnInput.dropMismatchedThinking;
+          let routerWorkMarked = false;
           const inheritedHeaders = queryOptions.env?.ANTHROPIC_CUSTOM_HEADERS;
           if (inheritedHeaders !== undefined && T3_ROUTER_HEADER.test(inheritedHeaders))
             queryOptions = {
@@ -16945,8 +16955,20 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               });
             }
             const routerPlanOnly = router && turnInput.runtimePolicy.planUsageOnly === true;
-            const routerDelegate = router && turnInput.runtimePolicy.routerDelegate === true;
-            const routerWorker = router && turnInput.runtimePolicy.routerWorker === true;
+            const wantsMarks =
+              turnInput.runtimePolicy.routerDelegate || turnInput.runtimePolicy.routerWorker;
+            const hub =
+              router && wantsMarks && Option.isSome(serverSettings)
+                ? yield* serverSettings.value.getSettings.pipe(
+                    Effect.map(({ usageLimitSources }) =>
+                      isConfiguredRouterHub(baseUrl, usageLimitSources),
+                    ),
+                    Effect.orElseSucceed(() => false),
+                  )
+                : false;
+            const routerDelegate = hub && turnInput.runtimePolicy.routerDelegate === true;
+            const routerWorker = hub && turnInput.runtimePolicy.routerWorker === true;
+            routerWorkMarked = routerDelegate || routerWorker;
             if (router) {
               const configuredHeaders = settingsEnv.ANTHROPIC_CUSTOM_HEADERS;
               const original =
@@ -17085,6 +17107,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const closed = yield* Deferred.make<void, never>();
             const context: ClaudeLiveQueryContext = {
               queryPolicy,
+              routerWorkMarked,
               nativeThreadId,
               settingsCwd: turnInput.runtimePolicy.cwd,
               launchArgSettings,

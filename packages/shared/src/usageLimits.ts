@@ -1244,10 +1244,10 @@ export function withUsageLimitsCommands(
 }
 
 /** The hubs an instance sends its requests through: those whose address is its endpoint. */
-export function instanceHubs(
-  provider: ServerProvider,
-  sources: UsageLimitSourceSnapshots,
-): UsageLimitSourceSnapshots {
+export function instanceHubs<T extends Pick<UsageLimitSourceSnapshot, "endpoint" | "origin">>(
+  provider: Pick<ServerProvider, "auth">,
+  sources: ReadonlyArray<T>,
+): ReadonlyArray<T> {
   const endpoint = provider.auth.endpoint?.replace(/\/+$/, "");
   if (endpoint === undefined) return [];
   const fullMatches = sources.filter((source) => source.endpoint?.replace(/\/+$/, "") === endpoint);
@@ -1257,10 +1257,9 @@ export function instanceHubs(
 }
 
 /** Validate the hub's identity even when its current account listing is unavailable. */
-export function instanceAccountHub(
-  provider: ServerProvider,
-  sources: UsageLimitSourceSnapshots,
-): UsageLimitSourceSnapshot | null {
+export function instanceAccountHub<
+  T extends Pick<UsageLimitSourceSnapshot, "endpoint" | "origin" | "kind">,
+>(provider: Pick<ServerProvider, "auth" | "usageLimits">, sources: ReadonlyArray<T>): T | null {
   if (!providerBehindHub(provider)) return null;
   const hubs = instanceHubs(provider, sources).filter((hub) => hub.kind === "cliproxy");
   return hubs.length === 1 ? (hubs[0] ?? null) : null;

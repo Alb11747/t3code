@@ -2860,7 +2860,7 @@ it.effect("records a provider's input rejection at turn start in the terminal er
   }),
 );
 
-it.effect("keeps the stall pin error visible when the native session changes during start", () =>
+it.effect("records a wrapped stall pin failure in the terminal error", () =>
   Effect.gen(function* () {
     const { written, observed } = yield* captureRootRunTermination({
       key: "start-failure:replacement-pin",

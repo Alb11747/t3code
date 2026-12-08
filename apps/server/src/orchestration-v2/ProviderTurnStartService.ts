@@ -898,6 +898,7 @@ export const layer: Layer.Layer<
       ) {
         return;
       }
+      captureStartingRun(run);
       // Fork: computed per turn, so retries and continuations keep the quota router's marks.
       const routerDelegate = yield* isRouterDelegateRun(projectionStore, projection.thread, run);
       const routerWorker = yield* isRouterWorkerRun(
@@ -910,7 +911,6 @@ export const layer: Layer.Layer<
         run,
         routerDelegate,
       );
-      captureStartingRun(run);
       const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
       const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
       const providerThread = projection.providerThreads.find(
@@ -1408,8 +1408,10 @@ export const layer: Layer.Layer<
       let resolvedRuntimePolicy = {
         ...resolvedPolicy.success,
         // Fork: the quota router's marks for this run; see RouterWorkClass.fork.ts.
-        ...(routerDelegate ? { routerDelegate: true } : {}),
-        ...(routerWorker ? { routerWorker: true } : {}),
+        ...(providerThread.driver === "claudeAgent" && routerDelegate
+          ? { routerDelegate: true }
+          : {}),
+        ...(providerThread.driver === "claudeAgent" && routerWorker ? { routerWorker: true } : {}),
       };
       // The route a refusal before acceptance holds against, so a restored hold can match it.
       let admittedCodexContext: CodexAdmissionContext | undefined;
@@ -1447,6 +1449,8 @@ export const layer: Layer.Layer<
           ...resolvedRuntimePolicy,
           planUsageOnly,
           allowCodexCredits,
+          ...(admittedRoute === "hub" && routerDelegate ? { routerDelegate: true } : {}),
+          ...(admittedRoute === "hub" && routerWorker ? { routerWorker: true } : {}),
           ...(codexAdmission === undefined ? {} : { codexAdmission }),
         };
         admittedCodexContext = admittedContext;

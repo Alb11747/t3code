@@ -168,11 +168,15 @@ export const ThreadAccountPreview = Schema.NullOr(
 );
 export type ThreadAccountPreview = typeof ThreadAccountPreview.Type;
 
+export const ROUTER_PIN_MAY_LINGER =
+  "The thread’s choice was updated. The previous account pin may still be active on the router.";
+
 /** `account: null` returns the thread to automatic routing. */
 export const ThreadAccountSetInput = Schema.Struct({
   threadId: ThreadId,
   account: Schema.NullOr(RouterAccountAlias),
   stall: Schema.optional(Schema.Boolean),
+  reportPinWarning: Schema.optional(Schema.Literal(true)),
   /** Fork: with `stall: false`, the reset after which the thread waits when out again. */
   stallResumesAt: Schema.optional(IsoDateTime),
   /** Acknowledges THREAD_ACCOUNT_MOVE_WARNING; required to move an owned conversation. */

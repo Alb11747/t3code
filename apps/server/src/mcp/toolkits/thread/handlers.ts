@@ -1,3 +1,4 @@
+import { ROUTER_PIN_MAY_LINGER } from "@t3tools/contracts";
 import {
   type CommandId,
   type ModelSelection,
@@ -574,13 +575,17 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             .pipe(Effect.mapError(dispatchFailure));
           sequence = result.sequence;
         }
+        let accountWarning: string | undefined;
         if (input.account !== undefined) {
-          yield* (yield* ThreadAccountService.ThreadAccounts).set({
+          const result = yield* (yield* ThreadAccountService.ThreadAccounts).set({
             threadId: thread.id,
             account: input.account,
             ...(input.waitWhenOut === undefined ? {} : { stall: input.waitWhenOut }),
             ...(input.dropThinking === undefined ? {} : { dropThinking: input.dropThinking }),
           });
+          if (result === "pin-may-linger") {
+            accountWarning = ROUTER_PIN_MAY_LINGER;
+          }
           sequence ??= 0;
         }
         if (modelSelection !== undefined) {
@@ -601,6 +606,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             "modelSelection`, `compactBeforeCacheExpires`, `compactAfterIdle`, `autoCompactLimit`, `paced`, `autoSettle`, `reportTo` or `account",
           ),
           ...(modelSelection === undefined ? {} : { modelSelection }),
+          ...(accountWarning === undefined ? {} : { accountWarning }),
         };
       }),
     ),

@@ -12,6 +12,7 @@ import {
   type ThreadAccountState,
   type ThreadId,
   type UsageLimitSourceAccount,
+  ROUTER_PIN_MAY_LINGER,
   threadAccountChoiceFor,
   threadAccountChoiceResumesAt,
 } from "@t3tools/contracts";
@@ -115,11 +116,11 @@ export function ThreadAccountSection(props: {
   const resumesAt = threadAccountChoiceResumesAt(props.choice);
   const stallResumed = useDeadlinePassed(resumesAt);
   const now = useNowMinuteMs();
-  if (!state || state.accounts.length < 2) return null;
+  const choice = threadAccountChoiceFor(props.choice, props.modelSelection.instanceId);
+  if (!state || (state.accounts.length < 2 && (threadId === null || choice === null))) return null;
 
   const byAlias = (alias: string | null | undefined) =>
     alias ? state.accounts.find((account) => account.routerAlias === alias) : undefined;
-  const choice = threadAccountChoiceFor(props.choice, state.instanceId);
   const chosen = byAlias(choice?.account);
   const owner = byAlias(state.owner);
   const steered = byAlias(state.steer);
@@ -141,6 +142,8 @@ export function ThreadAccountSection(props: {
       // The owner can change after the sheet loaded; ask instead of showing the refusal.
       if (onMoveRefused && isMoveRefusal(cause)) onMoveRefused();
       else setError(cause instanceof Error ? cause.message : gt`Could not change the account.`);
+    } else if (AsyncResult.isSuccess(result) && result.value === "pin-may-linger") {
+      setError(ROUTER_PIN_MAY_LINGER);
     }
     query.refresh();
     nextPreview.refresh();
@@ -177,7 +180,13 @@ export function ThreadAccountSection(props: {
       () =>
         runSet({
           environmentId: props.environmentId,
-          input: { threadId, account, stall, ...(dropThinking ? { dropThinking } : {}) },
+          input: {
+            threadId,
+            account,
+            stall,
+            reportPinWarning: true,
+            ...(dropThinking ? { dropThinking } : {}),
+          },
         }),
       target && account && !dropThinking ? () => confirmMove(target, account, stall) : undefined,
     );
@@ -229,7 +238,7 @@ export function ThreadAccountSection(props: {
       </Text>
       <View className="mx-4 overflow-hidden rounded-2xl bg-grouped-card">
         {rows.map((row) => {
-          const selected = (row.account?.routerAlias ?? null) === (chosen?.routerAlias ?? null);
+          const selected = (row.account?.routerAlias ?? null) === (choice?.account ?? null);
           return (
             <Pressable
               key={row.key}

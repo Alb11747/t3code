@@ -15,6 +15,7 @@ import {
   exhaustedUsageWindow,
   hubRoutes,
   instanceHubs,
+  instanceAccountHub,
 } from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -231,7 +232,7 @@ export const layer = Layer.effect(
                       model,
                       ...(pin ? { account: pin } : {}),
                       ...(input.nativeSession ? { session: input.nativeSession } : {}),
-                      ...(input.worker ? { worker: true } : {}),
+                      ...(input.worker && hubs.length === 1 ? { worker: true } : {}),
                       codexAdmission: {
                         planOnly,
                         allowCredits,
@@ -384,7 +385,9 @@ export const layer = Layer.effect(
                         ...(input.nativeSession === undefined
                           ? {}
                           : { session: input.nativeSession }),
-                        ...(input.worker ? { worker: true } : {}),
+                        ...(input.worker && instanceAccountHub(provider, hubs)?.id === hub.id
+                          ? { worker: true }
+                          : {}),
                       })
                       .pipe(
                         Effect.timeoutOption("3 seconds"),

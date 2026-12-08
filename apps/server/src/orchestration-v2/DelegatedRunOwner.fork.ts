@@ -7,6 +7,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
 
 type OwnerTask = Pick<
   OrchestrationV2Subagent,
@@ -57,9 +58,18 @@ export const delegatedOwner = Effect.fnUntraced(function* <T extends OwnerTask, 
     child.deletedAt !== null
   )
     return;
-  const { thread: owner, subagents } = yield* projections.getThreadRecords(ownerId, ["subagents"], {
-    subagentIds: [taskId],
-  });
+  const records = yield* projections
+    .getThreadRecords(ownerId, ["subagents"], {
+      subagentIds: [taskId],
+    })
+    .pipe(
+      Effect.catchIf(
+        (error) => Predicate.isTagged(error, "ProjectionStoreThreadNotFoundError"),
+        () => Effect.undefined,
+      ),
+    );
+  if (records === undefined) return;
+  const { thread: owner, subagents } = records;
   const task = subagents[0];
   if (
     owner.archivedAt !== null ||

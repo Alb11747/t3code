@@ -1,3 +1,4 @@
+import { ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
 import { assert, it } from "@effect/vitest";
 import {
   NodeId,
@@ -53,6 +54,17 @@ it.effect("marks a child's runs as delegated only while they work for a task", (
       "delegatedTaskId" | "usageLimitContinuationOfRunId"
     > = { usageLimitContinuationOfRunId: RunId.make("run-first") };
     assert.isTrue(yield* delegated(continuation));
+
+    assert.isFalse(
+      yield* isRouterDelegateRun(
+        {
+          getThreadRecords: (threadId) =>
+            Effect.fail(new ProjectionStoreThreadNotFoundError({ threadId })),
+        },
+        child,
+        {},
+      ),
+    );
 
     original = { ...original, result: "Done.", status: "completed" };
     // Once the task settles, the user's next turn in the child is interactive.

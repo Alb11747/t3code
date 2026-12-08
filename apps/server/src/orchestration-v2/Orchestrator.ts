@@ -1,3 +1,8 @@
+import {
+  DELEGATED_ROUTER_PAUSE_PREFIX,
+  routerWorkQuotaPending,
+  routerWorkQuotaReset,
+} from "./RouterQuotaPause.fork.ts";
 import type {
   OrchestrationV2ThreadLinkMetadata,
   GuestShareId,
@@ -3352,6 +3357,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ["completed", "failed", "cancelled", "interrupted"].includes(task.status)
     )
       return true;
+    if (messageId.startsWith(DELEGATED_ROUTER_PAUSE_PREFIX)) {
+      if (task.completionDelivery?.state === "disposed") return true;
+      const runId = RunId.make(messageId.slice(DELEGATED_ROUTER_PAUSE_PREFIX.length));
+      const { thread, runs, turnItems } = yield* projectionStore
+        .getThreadRecords(childThreadId, ["runs", "turnItems"], {
+          runIds: [runId],
+          turnItemRunIds: [runId],
+          turnItemTypes: ["error"],
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: childThreadId, cause }),
+          ),
+        );
+      if (thread.limitRecovery?.runId === runId && !thread.limitRecovery.autoResume) return true;
+      const reset = routerWorkQuotaReset(latestRootProviderFailure(runs[0] ?? null, turnItems));
+      return (
+        reset === undefined || Date.parse(reset) <= DateTime.toEpochMillis(yield* DateTime.now)
+      );
+    }
     if (messageId.startsWith(DELEGATED_CODEX_HOLD_PREFIX)) {
       if (task.completionDelivery?.state === "disposed") return true;
       return !(yield* activeCodexHoldNotice(
@@ -4651,7 +4676,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       { turnItemTypes: ["error"], turnItemRunIds: [runId] },
     );
     const run = projection.runs.find((candidate) => candidate.id === runId);
-    if (run === undefined) return;
+    if (
+      run === undefined ||
+      routerWorkQuotaReset(latestRootProviderFailure(run, projection.turnItems)) !== undefined
+    )
+      return;
     const delayMs = continuationStartRetryDelayMs(run, projection);
     if (delayMs !== undefined) return { run, delayMs };
   });
@@ -9387,6 +9416,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
     }
+    let routerQuotaContinuationTaskId: NodeId | undefined;
     if (command.usageLimitContinuationOfRunId !== undefined) {
       const run = usageLimitBlockedRun(projection.runs, projection.turnItems, null);
       const failure = latestRootProviderFailure(run, projection.turnItems);
@@ -9445,6 +9475,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
         return;
       }
+      if (routerWorkQuotaReset(failure) !== undefined)
+        routerQuotaContinuationTaskId = run.delegatedTaskId;
     }
 
     if (command.restartContinuationOfRunId !== undefined) {
@@ -9599,11 +9631,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     // A run the thread queues for itself continues the task of the run that sent it.
-    const continuedTaskId = projection.runs.find((run) =>
-      command.restartContinuationOfRunId === undefined
-        ? command.senderThreadId === command.threadId && isActiveRun(run)
-        : run.id === command.restartContinuationOfRunId,
-    )?.delegatedTaskId;
+    const continuedTaskId =
+      routerQuotaContinuationTaskId ??
+      projection.runs.find((run) =>
+        command.restartContinuationOfRunId === undefined
+          ? command.senderThreadId === command.threadId && isActiveRun(run)
+          : run.id === command.restartContinuationOfRunId,
+      )?.delegatedTaskId;
 
     // Fork: idle compaction of a settled thread keeps it settled.
     const serverIdleCompaction =
@@ -19755,6 +19789,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (task === undefined) {
         return;
       }
+      // The quota recovery worker owns this continuation. Keep the task open for its result.
+      if (
+        task.cancelledRunId === undefined &&
+        task.completionDelivery?.state !== "disposed" &&
+        routerWorkQuotaPending(childRun, childResult.thread, childResult.turnItems)
+      )
+        return;
       // A cancelled task's completed run ends it interrupted, as does one whose provider turn its
       // parent's Stop interrupted to kill background work. Stop's marker on an idle run names no
       // provider turn and interrupted nothing.
@@ -22635,6 +22676,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           delegatedTaskAwaitsWork(runs, child)
         )
           return { messages: child.messages, pending: true };
+      }
+      if (resultRun?.status === "failed") {
+        const { thread, turnItems } = yield* projectionStore.getThreadRecords(
+          childThreadId,
+          ["turnItems"],
+          {
+            turnItemRunIds: [resultRun.id],
+            turnItemTypes: ["error"],
+          },
+        );
+        if (routerWorkQuotaPending(resultRun, thread, turnItems)) {
+          return { messages: child.messages, pending: true };
+        }
       }
       const pending =
         resultRun !== undefined && (yield* childAwaitsRestartContinuation(runs, resultRun));

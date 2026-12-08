@@ -189,7 +189,7 @@ export class RouterStallPinError extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("RouterStallPinError", { threadId: ThreadId, cause: Schema.optional(Schema.Defect()) }) {
   override get message(): string {
-    return "The quota router could not confirm the waiting account pin. Retry the turn or change its account choice.";
+    return "The quota router could not confirm the waiting account pin. Retry the turn or choose Automatic in the thread’s account picker.";
   }
 }
 
@@ -324,15 +324,23 @@ export const make = Effect.gen(function* () {
     const provider = (yield* providers.getProviders).find(
       (candidate) => candidate.instanceId === input.providerThread.providerInstanceId,
     );
-    const hubSource = provider ? instanceAccountHub(provider, yield* sources.current) : null;
+    const stall =
+      routerProvider === "claude" &&
+      threadAccountChoiceStalls(choice, yield* Clock.currentTimeMillis);
+    let snapshots = yield* sources.current;
+    if (stall && snapshots.length === 0) {
+      const ready = yield* sources.firstRefreshDone.pipe(Effect.timeoutOption(TURN_PIN_TIMEOUT));
+      if (Option.isNone(ready)) {
+        failedWaitingPins.add(input.appThread.id);
+        return yield* new RouterStallPinError({ threadId: input.appThread.id });
+      }
+      snapshots = yield* sources.current;
+    }
+    const hubSource = provider ? instanceAccountHub(provider, snapshots) : null;
     if (hubSource?.id !== choice.sourceId) {
       failedWaitingPins.delete(input.appThread.id);
       return drops;
     }
-    // A stopped wait ends at the hold's reset; this turn's pin then waits again.
-    const stall =
-      routerProvider === "claude" &&
-      threadAccountChoiceStalls(choice, yield* Clock.currentTimeMillis);
     if (!stall) failedWaitingPins.delete(input.appThread.id);
     if (input.stallOnly && !stall) return drops;
     const pin = yield* Effect.gen(function* () {

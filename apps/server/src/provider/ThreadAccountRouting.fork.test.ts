@@ -83,6 +83,7 @@ function prepareTurn(input: {
   >;
   readonly nativeThreadId?: string | null;
   readonly missingHubConfig?: boolean;
+  readonly unprimed?: boolean;
   readonly instanceId?: string;
   readonly driver?: "claudeAgent" | "codex";
   readonly endpoint?: string;
@@ -134,15 +135,20 @@ function prepareTurn(input: {
           ]),
         }),
         Layer.mock(UsageLimitSources.UsageLimitSources)({
-          current: Effect.succeed([
-            {
-              id: UsageLimitSourceId.make(CHOICE.sourceId),
-              kind: "cliproxy",
-              origin: HUB_ORIGIN,
-              accounts: input.listUnavailable ? [] : [{ driver }],
-              ...(input.listUnavailable ? { error: "Could not list hub accounts." } : {}),
-            } as never,
-          ]),
+          firstRefreshDone: input.unprimed ? Effect.never : Effect.void,
+          current: Effect.succeed(
+            input.unprimed
+              ? []
+              : [
+                  {
+                    id: UsageLimitSourceId.make(CHOICE.sourceId),
+                    kind: "cliproxy",
+                    origin: HUB_ORIGIN,
+                    accounts: input.listUnavailable ? [] : [{ driver }],
+                    ...(input.listUnavailable ? { error: "Could not list hub accounts." } : {}),
+                  } as never,
+                ],
+          ),
           hub: () =>
             Effect.succeed(
               input.missingHubConfig ? null : { url: HUB_ORIGIN, managementKey: "key" },
@@ -316,6 +322,12 @@ describe("ThreadAccountRouting.prepareTurn", () => {
         pin: Effect.never,
       },
       pins: [expect.objectContaining({ account: CHOICE.account })],
+      pinFailed: true,
+    },
+    {
+      name: "fails closed before the first hub refresh if it does not finish",
+      input: { accountChoice: CHOICE, unprimed: true },
+      pins: [],
       pinFailed: true,
     },
     {

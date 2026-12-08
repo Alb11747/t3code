@@ -1,3 +1,4 @@
+import { ROUTER_WORK_QUOTA_PAUSE, routerWorkQuotaReset } from "./RouterQuotaPause.fork.ts";
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
   applyOrchestrationV2ThreadVisit,
@@ -253,6 +254,7 @@ export type ProjectionLimitRecoveryCandidate = Pick<
   readonly nativeSession?: string | undefined;
   /** Fork: the user paused a held Claude turn until its reset, which resumes it then. */
   readonly pausedUntilReset?: boolean | undefined;
+  readonly routerQuotaPause?: true;
 };
 
 /** Fork: a thread whose latest run failed because the provider could not be reached. */
@@ -5832,7 +5834,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 )
                 AND (
                   ${booleanInt(options.autoResume)}
-                  OR json_extract(item.payload_json, '$.failure.code') IS 'keep_warm_paused'
+                  OR json_extract(item.payload_json, '$.failure.code') IN ('keep_warm_paused', ${ROUTER_WORK_QUOTA_PAUSE})
                   OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
                   OR json_extract(native.payload_json, '$.driver') IS 'codex'
                 )
@@ -5890,6 +5892,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ...(row.native_session === null ? {} : { nativeSession: row.native_session }),
             ...(item.type === "error" && item.failure?.code === "keep_warm_paused"
               ? { pausedUntilReset: true }
+              : {}),
+            ...(item.type === "error" && routerWorkQuotaReset(item.failure) !== undefined
+              ? { routerQuotaPause: true as const }
               : {}),
             limitRecovery: thread.limitRecovery ?? null,
             snoozedUntil: thread.snoozedUntil ?? null,

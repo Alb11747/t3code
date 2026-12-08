@@ -20,11 +20,12 @@ export function codexRouterHeaderKey(
         readonly routerWorker?: boolean | undefined;
       }
     | undefined,
+  hub = true,
 ): CodexRouterHeaderKey {
   const headers = [
     ...(policy?.planUsageOnly ? [PLAN_ONLY] : policy?.allowCodexCredits ? [ALLOW_CREDITS] : []),
-    ...(policy?.routerDelegate ? ["X-T3-Router-Delegate"] : []),
-    ...(policy?.routerWorker ? ["X-T3-Router-Worker"] : []),
+    ...(hub && policy?.routerDelegate ? ["X-T3-Router-Delegate"] : []),
+    ...(hub && policy?.routerWorker ? ["X-T3-Router-Worker"] : []),
   ];
   return headers.length === 0 ? null : headers.toSorted().join(",");
 }

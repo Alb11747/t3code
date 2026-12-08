@@ -1,4 +1,9 @@
 import {
+  DELEGATED_ROUTER_PAUSE_PREFIX,
+  routerWorkQuotaNotice,
+  routerWorkQuotaReset,
+} from "./RouterQuotaPause.fork.ts";
+import {
   CommandId,
   MessageId,
   type OrchestrationV2DomainEvent,
@@ -257,6 +262,41 @@ const make = Effect.gen(function* () {
         );
         return;
       }
+      if (event.type === "turn-item.updated" && event.payload.type === "error") {
+        const reset = routerWorkQuotaReset(event.payload.failure);
+        if (reset === undefined || event.payload.runId === null) return;
+        const {
+          thread,
+          runs: [run],
+        } = yield* projections.getThreadRecords(event.threadId, ["runs"], {
+          runIds: [event.payload.runId],
+        });
+        if (run === undefined || event.payload.nodeId !== run.rootNodeId) return;
+        const owner = yield* delegatedOwner(projections, thread, run);
+        if (
+          !owner ||
+          owner.task.result !== null ||
+          owner.task.completionDelivery?.state === "disposed"
+        )
+          return;
+        yield* engine.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`server:delegated-router-quota-pause:${run.id}`),
+          messageId: MessageId.make(`${DELEGATED_ROUTER_PAUSE_PREFIX}${run.id}`),
+          threadId: owner.ownerId,
+          text: `Delegated task ${owner.task.id} in thread ${thread.id} ${routerWorkQuotaNotice(reset)}`,
+          notification: {
+            source: { kind: "delegated_task", taskIds: [owner.task.id], childThreadId: thread.id },
+            outcome: "updated",
+            summary: "Delegated task is paused until its quota resets",
+          },
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+        });
+        return;
+      }
       if (event.type === "turn-item.updated") {
         yield* wakeOwnerForUsageHold(event);
         return;
@@ -320,8 +360,9 @@ const make = Effect.gen(function* () {
         event.type === "subagent.updated"
           ? ownerReactions.run(event.payload.threadId, handle(event))
           : (event.type === "turn-item.updated" &&
-                event.payload.type === "system_notice" &&
-                event.payload.keepWarm !== undefined) ||
+                ((event.payload.type === "system_notice" && event.payload.keepWarm !== undefined) ||
+                  (event.payload.type === "error" &&
+                    routerWorkQuotaReset(event.payload.failure) !== undefined))) ||
               (event.type === "run.updated" && event.payload.codexUsageHold !== undefined)
             ? ownerReactions.run(event.threadId, handle(event))
             : Effect.void,

@@ -1,3 +1,4 @@
+import { AcpTransportError } from "effect-acp/errors";
 import { CODEX_USAGE_RECHECK_MS } from "@t3tools/shared/usageLimits";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -589,6 +590,7 @@ function makeLocalCommandHarness(input: {
   readonly failReadsAfterRunning?: boolean;
   readonly nativeTurn?: boolean;
   readonly newClaudeSession?: string;
+  readonly recoveryClaudeSession?: string;
   readonly missingProviderSession?: boolean;
   readonly recoveryReadFailure?: string;
   readonly previousTurn?: {
@@ -1317,7 +1319,9 @@ function makeLocalCommandHarness(input: {
                       (lastOpened = {
                         driver: providerThread.driver,
                         providerSession,
-                        ensureThread: () =>
+                        ensureThread: ({
+                          forceNewNativeThread,
+                        }: ProviderAdapter.ProviderAdapterV2EnsureThreadInput) =>
                           Effect.succeed(
                             input.newClaudeSession === undefined
                               ? providerThread
@@ -1325,7 +1329,10 @@ function makeLocalCommandHarness(input: {
                                   ...providerThread,
                                   nativeThreadRef: {
                                     driver: providerThread.driver,
-                                    nativeId: input.newClaudeSession,
+                                    nativeId:
+                                      (forceNewNativeThread
+                                        ? input.recoveryClaudeSession
+                                        : undefined) ?? input.newClaudeSession,
                                     strength: "strong",
                                   },
                                 },
@@ -1888,6 +1895,58 @@ effectIt.effect("shows a refused stall pin on the thread without dispatching the
         }),
       ]),
     );
+  }),
+);
+
+effectIt.effect("does not publish or dispatch a replacement session when its stall pin fails", () =>
+  Effect.gen(function* () {
+    const prepareAccountPin = vi.fn<
+      NonNullable<Parameters<typeof makeLocalCommandHarness>[0]["prepareAccountPin"]>
+    >(({ appThread, stallOnly }) =>
+      stallOnly
+        ? Effect.fail(new ThreadAccountRouting.RouterStallPinError({ threadId: appThread.id }))
+        : Effect.succeed(false),
+    );
+    const harness = makeLocalCommandHarness({
+      text: "Continue.",
+      nativeTurn: true,
+      newClaudeSession: "original-waiting-account",
+      recoveryClaudeSession: "replacement-waiting-account",
+      prepareAccountPin,
+    });
+    harness.startRootRun.mockImplementationOnce((turn) =>
+      Effect.gen(function* () {
+        const result = yield* turn.recoverLostNativeSession!(
+          { ...turn, threadId: turn.run.threadId, runId: turn.run.id } as never,
+          new ProviderAdapter.ProviderAdapterTurnStartError({
+            driver: turn.providerThread.driver,
+            threadId: turn.run.threadId,
+            providerThreadId: turn.providerThread.id,
+            runId: turn.run.id,
+            cause: new AcpTransportError({ cause: "lost session" }),
+          }),
+        ).pipe(Effect.result);
+        expect(result).toMatchObject({
+          _tag: "Failure",
+          failure: { refusedBeforePrompt: true, cause: { _tag: "RouterStallPinError" } },
+        });
+      }),
+    );
+    yield* harness.start;
+    expect(prepareAccountPin).toHaveBeenCalledWith(
+      expect.objectContaining({
+        stallOnly: true,
+        providerThread: expect.objectContaining({
+          nativeThreadRef: expect.objectContaining({ nativeId: "replacement-waiting-account" }),
+        }),
+      }),
+    );
+    expect(harness.startTurn).not.toHaveBeenCalled();
+    expect(
+      harness.events
+        .filter((event) => event.type === "provider-thread.updated")
+        .map((event) => event.payload.nativeThreadRef?.nativeId),
+    ).not.toContain("replacement-waiting-account");
   }),
 );
 

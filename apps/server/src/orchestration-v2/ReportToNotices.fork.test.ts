@@ -1,3 +1,5 @@
+import { limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
+import { ROUTER_WORK_QUOTA_PAUSE } from "./RouterQuotaPause.fork.ts";
 import { expect, it } from "@effect/vitest";
 import {
   CommandId,
@@ -860,6 +862,80 @@ it.effect("with on: turn, tells the owner after every turn, and failures at once
     expect(sent[0]!.text).toContain("finished a turn and has more queued");
     expect(sent[1]!.text).toContain("failed its turn");
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "a router worker 503 arms default recovery at reset and tells the owner it will resume",
+  () =>
+    Effect.gen(function* () {
+      yield* setup({ threadId: ownerId, on: "never" });
+      yield* send(childId, "Continue");
+      const [run] = yield* childRuns;
+      const notices = yield* ReportToNotices.ReportToNotices;
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 5 }));
+      yield* sink.write({
+        events: [
+          {
+            type: "turn-item.updated",
+            id: EventId.make("event:router-work-quota-pause"),
+            threadId: childId,
+            runId: run!.id,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make("item:router-work-quota-pause"),
+              type: "error",
+              threadId: childId,
+              runId: run!.id,
+              nodeId: run!.rootNodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "failed",
+              title: "Usage limit reached",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              failure: {
+                class: "usage_limit",
+                code: ROUTER_WORK_QUOTA_PAUSE,
+                message: "Quota exhausted.",
+                resetAt,
+                retryable: true,
+              },
+            },
+          },
+        ],
+      });
+      yield* notices.handle(yield* endRun(run!, "failed"));
+      const candidate = (yield* store.getLimitRecoveryCandidates({
+        now,
+        autoResume: false,
+        snooze: false,
+      })).find(({ id }) => id === childId)!;
+      const arm = limitRecoveryCommand(candidate, false, DateTime.toEpochMillis(now));
+      expect(arm).toMatchObject({
+        type: "thread.metadata.update",
+        limitRecovery: { autoResume: true, resetAt },
+      });
+      if (arm?.type !== "thread.metadata.update" || arm.limitRecovery == null) return;
+      const waiting = {
+        ...candidate,
+        limitRecovery: { ...arm.limitRecovery, autoResume: true, snooze: false },
+      };
+      expect(limitRecoveryCommand(waiting, false, Date.parse(resetAt) - 1)).toBeNull();
+      expect(limitRecoveryCommand(waiting, false, Date.parse(resetAt))).toMatchObject({
+        type: "message.dispatch",
+        usageLimitContinuationOfRunId: run!.id,
+      });
+      const [notice] = yield* ownerNotices;
+      expect(notice?.notification?.outcome).toBe("updated");
+      expect(notice?.text).toContain(`is paused until ${resetAt} and will resume automatically.`);
+    }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("reports a workspace preparation failure before the provider starts", () =>

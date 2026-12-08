@@ -564,6 +564,27 @@ describe("ThreadAccountService.set", () => {
     }),
   );
 
+  it.effect.each([null, OTHER])(
+    "saves %s when the waiting account's control API is unavailable",
+    (account) =>
+      Effect.gen(function* () {
+        const { commands, result } = yield* setAccount({
+          owner: null,
+          account,
+          stall: false,
+          accountChoice: { sourceId: "hub", account: OTHER, stall: true },
+          previousHubUnavailable: true,
+        });
+        expect(result).toMatchObject({ _tag: "Success", success: "pin-may-linger" });
+        expect(commands).toMatchObject([
+          {
+            type: "thread.account-choice.set",
+            accountChoice: account === null ? null : { account, stall: false },
+          },
+        ]);
+      }),
+  );
+
   it.effect("rejects Codex wait before changing either hub", () =>
     Effect.gen(function* () {
       const { result, pins, commands, controls } = yield* setAccount({

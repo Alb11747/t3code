@@ -284,6 +284,7 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
     Schema.Struct({
       sequence: NonNegativeInt,
       modelSelection: Schema.optional(ModelSelection),
+      accountWarning: Schema.optional(Schema.String),
     }),
   ]),
   failure: Schema.Union([OrchestratorMcpFailure, ThreadAccountError]),
