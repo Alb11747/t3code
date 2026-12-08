@@ -2204,9 +2204,9 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       yield* Queue.offer(harness.sdkMessages, turnOneResult);
       yield* Queue.take(harness.terminalReceipts);
 
-      // A user's turn on the same thread reopens the query without either mark.
+      // A user's turn reopens a marked query without either mark; marks no hub gets keep it live.
       yield* harness.runtime.startTurn(turn(2, false));
-      assert.lengthOf(harness.processQueues, 2);
+      assert.lengthOf(harness.processQueues, router ? 2 : 1);
       assert.notInclude(harness.getOpenedOptions()?.env?.ANTHROPIC_CUSTOM_HEADERS ?? "", ": 1");
     }).pipe(
       Effect.scoped,

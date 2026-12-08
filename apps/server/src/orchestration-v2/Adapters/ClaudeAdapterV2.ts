@@ -7400,6 +7400,28 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
       : adapterOptions.environment.ANTHROPIC_BASE_URL;
   });
 
+  // Fork: the router work marks this turn's process would send. Only a configured hub gets them,
+  // so a mark without one must not change the query key and replace a live process for nothing.
+  const effectiveRouterWorkMarks = Effect.fnUntraced(function* (
+    policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+  ) {
+    const none = { routerDelegate: false, routerWorker: false };
+    if (!policy.routerDelegate && !policy.routerWorker) return none;
+    if (Option.isNone(serverSettings)) return none;
+    const baseUrl = yield* configuredBaseUrl(policy.cwd);
+    if (baseUrl === undefined || customClaudeApiEndpointHost(baseUrl) === undefined) return none;
+    const hub = yield* serverSettings.value.getSettings.pipe(
+      Effect.map(({ usageLimitSources }) => isConfiguredRouterHub(baseUrl, usageLimitSources)),
+      Effect.orElseSucceed(() => false),
+    );
+    return hub
+      ? {
+          routerDelegate: policy.routerDelegate === true,
+          routerWorker: policy.routerWorker === true,
+        }
+      : none;
+  });
+
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
     driver: CLAUDE_PROVIDER,
@@ -16288,6 +16310,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             idleCompaction !== undefined && turnInput.promptCacheExpiresAt
               ? DateTime.formatIso(turnInput.promptCacheExpiresAt)
               : undefined;
+          const routerWorkMarks = yield* effectiveRouterWorkMarks(turnInput.runtimePolicy);
           const queryPolicyKey =
             claudeEffectiveQueryPolicyKey(
               queryPolicy,
@@ -16296,8 +16319,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ) +
             (turnInput.runtimePolicy.planUsageOnly ? ":plan-usage-only" : "") +
             // Fork: the router work marks are per process too, so a changed class reopens it.
-            (turnInput.runtimePolicy.routerDelegate ? ":router-delegate" : "") +
-            (turnInput.runtimePolicy.routerWorker ? ":router-worker" : "") +
+            (routerWorkMarks.routerDelegate ? ":router-delegate" : "") +
+            (routerWorkMarks.routerWorker ? ":router-worker" : "") +
             (turnInput.recovery === "drop_thinking"
               ? `:drop-thinking:${turnInput.attemptId}`
               : "") +
@@ -16901,8 +16924,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             dropThinking ||
             idleCompaction !== undefined ||
             turnInput.runtimePolicy.planUsageOnly ||
-            turnInput.runtimePolicy.routerDelegate ||
-            turnInput.runtimePolicy.routerWorker
+            routerWorkMarks.routerDelegate ||
+            routerWorkMarks.routerWorker
           ) {
             const settingsEnv = yield* recoverySettingsEnvironment(
               turnInput.runtimePolicy.cwd,
@@ -16955,19 +16978,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               });
             }
             const routerPlanOnly = router && turnInput.runtimePolicy.planUsageOnly === true;
-            const wantsMarks =
-              turnInput.runtimePolicy.routerDelegate || turnInput.runtimePolicy.routerWorker;
-            const hub =
-              router && wantsMarks && Option.isSome(serverSettings)
-                ? yield* serverSettings.value.getSettings.pipe(
-                    Effect.map(({ usageLimitSources }) =>
-                      isConfiguredRouterHub(baseUrl, usageLimitSources),
-                    ),
-                    Effect.orElseSucceed(() => false),
-                  )
-                : false;
-            const routerDelegate = hub && turnInput.runtimePolicy.routerDelegate === true;
-            const routerWorker = hub && turnInput.runtimePolicy.routerWorker === true;
+            const routerDelegate = router && routerWorkMarks.routerDelegate;
+            const routerWorker = router && routerWorkMarks.routerWorker;
             routerWorkMarked = routerDelegate || routerWorker;
             if (router) {
               const configuredHeaders = settingsEnv.ANTHROPIC_CUSTOM_HEADERS;
