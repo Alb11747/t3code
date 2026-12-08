@@ -5521,6 +5521,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       interactionMode: command.interactionMode,
       ...(command.accountChoice === undefined ? {} : { accountChoice: command.accountChoice }),
       ...(command.paced == null ? {} : { paced: command.paced }),
+      ...(command.routerCoordinator === true ? { routerCoordinator: true } : {}),
       ...(command.reportTo == null
         ? {}
         : {
@@ -6833,6 +6834,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ? {}
               : { paced: command.paced, ...(command.paced === null ? { pacedUntil: null } : {}) }),
             ...(command.pacedUntil === undefined ? {} : { pacedUntil: command.pacedUntil }),
+            ...(command.routerCoordinator === undefined
+              ? {}
+              : { routerCoordinator: command.routerCoordinator }),
             ...(command.reportTo === undefined
               ? {}
               : {

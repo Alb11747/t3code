@@ -550,6 +550,7 @@ export const layer: Layer.Layer<
               retry: input.retry,
               nativeSession: input.nativeSession,
               ...(input.worker ? { worker: true } : {}),
+              ...(input.thread.routerCoordinator === true ? { coordinator: true } : {}),
               refresh: input.refresh,
             });
         const now = DateTime.toEpochMillis(yield* DateTime.now);
@@ -900,6 +901,8 @@ export const layer: Layer.Layer<
       }
       captureStartingRun(run);
       // Fork: computed per turn, so retries and continuations keep the quota router's marks.
+      // A coordinator thread sends neither Delegate nor Worker (see RouterWorkClass.fork.ts).
+      const routerCoordinator = projection.thread.routerCoordinator === true;
       const routerDelegate = yield* isRouterDelegateRun(projectionStore, projection.thread, run);
       const routerWorker = yield* isRouterWorkerRun(
         (messageIds) =>
@@ -1412,6 +1415,9 @@ export const layer: Layer.Layer<
           ? { routerDelegate: true }
           : {}),
         ...(providerThread.driver === "claudeAgent" && routerWorker ? { routerWorker: true } : {}),
+        ...(providerThread.driver === "claudeAgent" && routerCoordinator
+          ? { routerCoordinator: true }
+          : {}),
       };
       // The route a refusal before acceptance holds against, so a restored hold can match it.
       let admittedCodexContext: CodexAdmissionContext | undefined;
@@ -1557,6 +1563,7 @@ export const layer: Layer.Layer<
           planUsageOnly: true,
           nativeSession: providerThread.nativeThreadRef?.nativeId ?? undefined,
           worker: routerWorker,
+          ...(routerCoordinator ? { coordinator: true } : {}),
         });
         if (reading.status === "limited") {
           yield* settleRunBeforeStart({

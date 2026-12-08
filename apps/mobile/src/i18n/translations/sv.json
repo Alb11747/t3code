@@ -13849,5 +13849,6 @@
   "ffcfc3d5389fdadb": "Öppna chatt",
   "c66a06d133a94895": ["Återställning förberedd till ", ["date"], ", 1 inlösen"],
   "a8c0188a2427b22f": ["Återställning förberedd till ", ["date"], ", ", ["count"], " inlösen"],
-  "fe7cca7715ae4ad7": "Trådens val har uppdaterats. Den tidigare kontofästningen kan fortfarande vara aktiv på routern."
+  "fe7cca7715ae4ad7": "Trådens val har uppdaterats. Den tidigare kontofästningen kan fortfarande vara aktiv på routern.",
+  "b8e15ffa86e0063f": "Koordinator"
 }

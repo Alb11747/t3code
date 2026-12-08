@@ -71,5 +71,13 @@ it.effect("marks a child's runs as delegated only while they work for a task", (
     assert.isFalse(yield* delegated({}));
     // A follow-up task names itself on its runs, and its continuations copy it.
     assert.isTrue(yield* delegated({ delegatedTaskId: NodeId.make("task-follow-up") }));
+    // A coordinator's turns are never delegated work, even for a task it runs.
+    assert.isFalse(
+      yield* isRouterDelegateRun(
+        projections,
+        { ...child, routerCoordinator: true },
+        { delegatedTaskId: NodeId.make("task-follow-up") },
+      ),
+    );
   }),
 );

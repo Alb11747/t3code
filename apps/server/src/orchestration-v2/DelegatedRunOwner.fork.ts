@@ -31,7 +31,7 @@ export interface TaskRecords<T extends OwnerTask, E> {
 
 export type DelegatedChild = Pick<
   OrchestrationV2AppThread,
-  "id" | "forkedFrom" | "archivedAt" | "deletedAt"
+  "id" | "forkedFrom" | "archivedAt" | "deletedAt" | "routerCoordinator"
 > & {
   readonly lineage: Pick<
     OrchestrationV2AppThread["lineage"],
@@ -83,15 +83,15 @@ export const delegatedOwner = Effect.fnUntraced(function* <T extends OwnerTask, 
 
 /**
  * Whether the quota router should treat this run as delegated work (`X-T3-Router-Delegate`).
- * Follow-ups carry their task on the run. The first task's runs, including its restart and
- * usage-limit continuations, are untagged and count only while that task is open, so a turn
- * after the task settled stays interactive.
+ * Follow-ups carry their task on the run; the first task's untagged runs count while it is open.
+ * A coordinator thread never does: the router's delegate pause would end its warm turns.
  */
 export const isRouterDelegateRun = Effect.fnUntraced(function* <T extends OwnerTask, E>(
   projections: TaskRecords<T, E>,
   child: DelegatedChild,
   run: Pick<OrchestrationV2Run, "delegatedTaskId">,
 ) {
+  if (child.routerCoordinator === true) return false;
   if (run.delegatedTaskId !== undefined) return true;
   const owner = yield* delegatedOwner(projections, child, run);
   return (

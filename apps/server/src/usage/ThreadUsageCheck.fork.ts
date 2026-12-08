@@ -90,6 +90,8 @@ export class ThreadUsageCheck extends Context.Reference<{
     readonly nativeSession?: string | undefined;
     /** Fork: an agent-started run, previewed as the router routes its requests. */
     readonly worker?: boolean | undefined;
+    /** Fork: a coordinator thread's run, previewed in the router's top tier. */
+    readonly coordinator?: boolean | undefined;
     readonly after?: number | undefined;
     readonly refresh?: boolean | undefined;
     readonly retry?: boolean | undefined;
@@ -233,6 +235,7 @@ export const layer = Layer.effect(
                       ...(pin ? { account: pin } : {}),
                       ...(input.nativeSession ? { session: input.nativeSession } : {}),
                       ...(input.worker && hubs.length === 1 ? { worker: true } : {}),
+                      ...(input.coordinator && hubs.length === 1 ? { coordinator: true } : {}),
                       codexAdmission: {
                         planOnly,
                         allowCredits,
@@ -387,6 +390,9 @@ export const layer = Layer.effect(
                           : { session: input.nativeSession }),
                         ...(input.worker && instanceAccountHub(provider, hubs)?.id === hub.id
                           ? { worker: true }
+                          : {}),
+                        ...(input.coordinator && instanceAccountHub(provider, hubs)?.id === hub.id
+                          ? { coordinator: true }
                           : {}),
                       })
                       .pipe(

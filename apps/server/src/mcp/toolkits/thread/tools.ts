@@ -27,6 +27,7 @@ import {
   PositiveInt,
   OrchestratorMcpBooleanOrOnce,
   OrchestratorMcpCompactAfterIdle,
+  OrchestratorMcpConfigureCoordinator,
   OrchestratorMcpPaced,
   OrchestratorMcpFoldChildren,
   OrchestratorMcpReportOn,
@@ -203,6 +204,9 @@ const threadConfiguration = Schema.Struct({
   codexFunding: Schema.optional(CodexFunding),
   codexQuotaWait: Schema.optional(CodexQuotaWait),
   paced: OrchestratorMcpPacedChoice,
+  coordinator: Schema.optional(Schema.Boolean),
+  // Fork: the live Claude process still sends the other mark; it applies when the process restarts.
+  coordinatorPending: Schema.optional(Schema.Boolean),
   autoSettle: OrchestratorMcpAutoSettleChoice,
   // Fork: the thread this one reports to, and when it hears of finished work.
   reportTo: Schema.optional(Schema.NullOr(ThreadId)),
@@ -234,7 +238,7 @@ const CompactBeforeCacheExpires = CompactBeforeCacheExpiresValue.annotate({
 const ThreadConfigureTool = Tool.make("t3_thread_configure", {
   ...commandTool,
   description:
-    "Read a thread's provider, model, and modes, or set options such as `modelSelection`, `compactBeforeCacheExpires`, `autoCompactLimit`, `paced` (wait while usage is ahead of pace), or `autoSettle`. Set `reportTo` to route notices to another thread (null stops). `environmentId` selects the thread being configured. For a linked reportTo owner, pass its thread link or its thread id and `reportToEnvironmentId`. Set `reportOn: \"never\"` for lineage and sidebar nesting with no notices. Omit `threadId` for this thread. For Codex, set `codexFunding` and `codexQuotaWait` separately. Legacy `planUsageOnly:true` uses subscription quota and waits at exhaustion on Codex, or protects subscription quota on Claude. Permission modes stay. Behind a CLI Proxy hub, the read lists `accounts`; `account` (email or alias) sends the thread's requests to one (null: automatic), and `waitWhenOut` waits for it instead of falling back; a request already waiting follows a change at once, so don't interrupt it. A switch applies at once and rewrites the context cache once; to compact on the warm account first instead, use t3_thread_stall_action `compact` with `account`. Moving off an `owner` account drops the conversation's earlier thinking: pass `dropThinking: true` to move anyway, and say in your reply that its earlier thinking was dropped.",
+    "Read a thread's provider, model, and modes, or set options such as `modelSelection`, `compactBeforeCacheExpires`, `autoCompactLimit`, `paced` (wait while usage is ahead of pace), `coordinator`, or `autoSettle`. Set `reportTo` to route notices to another thread (null stops). `environmentId` selects the thread being configured. For a linked reportTo owner, pass its thread link or its thread id and `reportToEnvironmentId`. Set `reportOn: \"never\"` for lineage and sidebar nesting with no notices. Omit `threadId` for this thread. For Codex, set `codexFunding` and `codexQuotaWait` separately. Legacy `planUsageOnly:true` uses subscription quota and waits at exhaustion on Codex, or protects subscription quota on Claude. Permission modes stay. Behind a CLI Proxy hub, the read lists `accounts`; `account` (email or alias) sends the thread's requests to one (null: automatic), and `waitWhenOut` waits for it instead of falling back; a request already waiting follows a change at once, so don't interrupt it. A switch applies at once and rewrites the context cache once; to compact on the warm account first instead, use t3_thread_stall_action `compact` with `account`. Moving off an `owner` account drops the conversation's earlier thinking: pass `dropThinking: true` to move anyway, and say in your reply that its earlier thinking was dropped.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
@@ -261,6 +265,7 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
       }),
     ),
     paced: OrchestratorMcpPaced,
+    coordinator: OrchestratorMcpConfigureCoordinator,
     autoSettle: OrchestratorMcpAutoSettle,
     reportTo: OrchestratorMcpReportToUpdate,
     reportToEnvironmentId: Schema.optional(EnvironmentId).annotate({

@@ -623,6 +623,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   accountChoice: Schema.optional(Schema.NullOr(ThreadAccountChoice)),
   /** Fork: low importance; null or absent runs at full speed. */
   paced: Schema.optional(Schema.NullOr(ThreadPaced)),
+  /** Fork: coordinates other agents; the quota router's top tier. Absent: false. */
+  routerCoordinator: Schema.optional(Schema.Boolean),
   /** Fork: the thread this one reports to, like a delegated child to its parent, without lineage. */
   reportTo: Schema.optional(Schema.NullOr(ThreadReportTo)),
   /** Time of an explicit unbind, since a fork can also start with reportTo set to null. */
@@ -2729,6 +2731,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   compactOnce: Schema.optional(Schema.Boolean),
   accountChoice: Schema.optional(Schema.NullOr(ThreadAccountChoice)),
   paced: Schema.optional(Schema.NullOr(ThreadPaced)),
+  /** Fork: always sent by servers that support it, so absent means unsupported. */
+  routerCoordinator: Schema.optional(Schema.Boolean),
   reportTo: Schema.optional(Schema.NullOr(ThreadReportTo)),
   foldChildren: Schema.optional(Schema.Boolean),
   planUsageOnly: Schema.optional(Schema.Boolean),
@@ -3679,6 +3683,7 @@ export const OrchestrationV2Command = Schema.Union([
     interactionMode: ProviderInteractionMode,
     accountChoice: Schema.optional(Schema.NullOr(ThreadAccountChoice)),
     paced: Schema.optional(Schema.NullOr(ThreadPaced)),
+    routerCoordinator: Schema.optional(Schema.Boolean),
     reportTo: Schema.optional(Schema.NullOr(ThreadReportTo)),
     foldChildren: Schema.optional(Schema.Boolean),
     planUsageOnly: Schema.optional(Schema.Boolean),
@@ -3858,6 +3863,8 @@ export const OrchestrationV2Command = Schema.Union([
     autoCompactLimit: Schema.optional(Schema.NullOr(PositiveInt)),
     /** Fork: null turns pacing off. */
     paced: Schema.optional(Schema.NullOr(ThreadPaced)),
+    /** Fork: marks or clears the thread as a coordinator for the quota router. */
+    routerCoordinator: Schema.optional(Schema.Boolean),
     /** Fork: null stops reporting. */
     reportTo: Schema.optional(Schema.NullOr(ThreadReportTo)),
     /** Fork: false shows the threads that report to this one at top level; null resets. */
@@ -4766,6 +4773,8 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   /** Fork: a draft's account choice, stored before its first message starts. */
   accountChoice: Schema.optional(ThreadAccountChoice),
   paced: Schema.optional(ThreadPaced),
+  /** Fork: a coordinator for the quota router from its first turn. */
+  routerCoordinator: Schema.optional(Schema.Boolean),
   /** Fork: the thread this one reports to; it gets lifecycle notices. */
   reportTo: Schema.optional(ThreadReportTo),
   foldChildren: Schema.optional(Schema.Boolean),

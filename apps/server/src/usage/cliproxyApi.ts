@@ -1271,6 +1271,8 @@ export const makeCliproxyApi = Effect.gen(function* () {
       readonly keepWarm?: boolean;
       /** Fork: preview for an agent-started run (`X-T3-Router-Worker`); absent means user work. */
       readonly worker?: boolean;
+      /** Fork: preview for a coordinator thread (`X-T3-Router-Coordinator`), the top tier. */
+      readonly coordinator?: boolean;
       readonly codexAdmission?: {
         readonly planOnly: boolean;
         readonly allowCredits: boolean;
@@ -1286,6 +1288,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
     if (input.kind) query.set("kind", input.kind);
     if (input.keepWarm) query.set("keep_warm", "1");
     if (input.worker) query.set("worker", "1");
+    if (input.coordinator) query.set("coordinator", "1");
     if (input.codexAdmission) {
       query.set("admission_version", "1");
       query.set("plan_only", input.codexAdmission.planOnly ? "1" : "0");

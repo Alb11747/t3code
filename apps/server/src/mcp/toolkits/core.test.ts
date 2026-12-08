@@ -775,6 +775,7 @@ it.effect("a client caller targets any thread within its ceiling and cannot act 
                   interactionMode: "default",
                   deletedAt: null,
                 },
+                providerThreads: [],
               } as never),
             listActiveShellIndex: () => Effect.succeed([]),
             dispatch: () => Effect.succeed({ sequence: 7, storedEvents: [] }),
@@ -898,6 +899,7 @@ it.effect("a read-only client reads threads and is refused every write before it
                   interactionMode: "default",
                   deletedAt: null,
                 },
+                providerThreads: [],
               } as never),
             dispatch: () =>
               Effect.sync(() => {

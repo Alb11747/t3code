@@ -82,6 +82,8 @@ it.effect("a persisted fork leaves PR watching with its parent until explicitly 
       modelSelection,
       runtimeMode: "full-access",
       interactionMode: "default",
+      // Fork: a coordinator's forks are not coordinators.
+      routerCoordinator: true,
       branch: null,
       worktreePath: null,
       createdBy: "user",
@@ -139,6 +141,8 @@ it.effect("a persisted fork leaves PR watching with its parent until explicitly 
     });
     const fork = yield* orchestrator.getThreadShell(targetThreadId);
     assert.isNotNull(fork);
+    assert.isTrue(parentBefore?.routerCoordinator);
+    assert.isFalse(fork.routerCoordinator);
     assert.deepEqual(fork.pullRequests, [
       {
         ...key,
@@ -203,6 +207,14 @@ it.effect("a persisted fork leaves PR watching with its parent until explicitly 
     ]);
     assert.deepEqual(stoppedFork?.pendingBackgroundTasks, []);
     assert.deepEqual(yield* orchestrator.getThreadShell(sourceThreadId), parentBefore);
+
+    yield* orchestrator.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("fork-watch-clear-coordinator"),
+      threadId: sourceThreadId,
+      routerCoordinator: false,
+    });
+    assert.isFalse((yield* orchestrator.getThreadShell(sourceThreadId))?.routerCoordinator);
   }).pipe(Effect.provide(forkCases[0]!.layer)),
 );
 

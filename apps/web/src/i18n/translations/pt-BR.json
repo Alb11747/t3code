@@ -23427,5 +23427,9 @@
   ],
   "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"],
   "000873b74cd6eb82": "Executa",
-  "fe7cca7715ae4ad7": "A escolha do thread foi atualizada. A fixação de conta anterior ainda pode estar ativa no roteador."
+  "fe7cca7715ae4ad7": "A escolha do thread foi atualizada. A fixação de conta anterior ainda pode estar ativa no roteador.",
+  "b8e15ffa86e0063f": "Coordenador",
+  "8690b1b034af8eb5": "Sem limites de worker",
+  "74fd54dade282225": "Prioridade do roteador",
+  "e7ddebd0d371082e": "Não foi possível atualizar a marcação de coordenador"
 }

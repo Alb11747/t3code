@@ -174,6 +174,23 @@ export const pacedFromChoice = (choice: OrchestratorMcpPacedChoice): ThreadPaced
 export const pacedChoiceOf = (paced: ThreadPaced | null | undefined): OrchestratorMcpPacedChoice =>
   !paced ? "off" : paced.windows.length > 1 ? "both" : paced.windows[0];
 
+/**
+ * Fork: marks the thread a coordinator for the quota router (`X-T3-Router-Coordinator`), which
+ * replaces its Worker and Delegate marks. Agents must not mark themselves to escape a hold.
+ */
+const coordinatorGuard =
+  "only for a thread that coordinates other agents. Never set it to get past a hold, pause or worker limit.";
+export const OrchestratorMcpLaunchCoordinator = Schema.optional(
+  Schema.Boolean.annotate({
+    description: `Quota router coordinator tier from the first turn, ${coordinatorGuard}`,
+  }),
+);
+export const OrchestratorMcpConfigureCoordinator = Schema.optional(
+  Schema.Boolean.annotate({
+    description: `Quota router coordinator tier, ${coordinatorGuard} Set it on a coordinator, its standby or one taking over; false clears it, as on an outgoing coordinator. It can move a warm thread to another account instead of waiting. A live Claude process keeps its old mark until it restarts (cold cache, compaction); the read's coordinatorPending is true until then.`,
+  }),
+);
+
 /** Fork: the thread menu's auto-settle choice (Follow settings, When done, Never). */
 export const OrchestratorMcpAutoSettleChoice = Schema.Literals(["settings", "when_done", "never"]);
 export type OrchestratorMcpAutoSettleChoice = typeof OrchestratorMcpAutoSettleChoice.Type;

@@ -13979,5 +13979,6 @@
   "ffcfc3d5389fdadb": "Abrir conversa",
   "c66a06d133a94895": ["Redefinição preparada até ", ["date"], ", 1 resgate"],
   "a8c0188a2427b22f": ["Redefinição preparada até ", ["date"], ", ", ["count"], " resgates"],
-  "fe7cca7715ae4ad7": "A escolha do thread foi atualizada. A fixação de conta anterior ainda pode estar ativa no roteador."
+  "fe7cca7715ae4ad7": "A escolha do thread foi atualizada. A fixação de conta anterior ainda pode estar ativa no roteador.",
+  "b8e15ffa86e0063f": "Coordenador"
 }

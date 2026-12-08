@@ -47,6 +47,7 @@ export type ThreadActionMenuId =
   | "paced:5h"
   | "paced:7d"
   | "paced:both"
+  | "router-coordinator"
   | "report-top-level"
   | "snooze"
   | `snooze:${string}`
@@ -150,6 +151,10 @@ export interface ThreadActionMenuState {
   readonly compactOnce?: boolean | undefined;
   /** Undefined when the server does not support paced threads. */
   readonly paced?: ThreadPaced | null | undefined;
+  /** Fork: undefined where the quota router's Coordinator mark does nothing; see coordinatorForMenu. */
+  readonly routerCoordinator?: boolean | undefined;
+  /** Fork: the router applies no tiers to Codex, so there the mark only drops worker limits. */
+  readonly routerCoordinatorCodex?: boolean | undefined;
   readonly planUsageOnly?: boolean | undefined;
   /** Fork: whether reporting threads show at the top level; undefined when nothing reports here. */
   readonly reportTopLevel?: boolean | undefined;
@@ -499,6 +504,24 @@ export function buildThreadActionMenuItems(
           },
         ]
       : []),
+    ...(state.routerCoordinator === undefined
+      ? []
+      : [
+          {
+            id: "router-coordinator" as const,
+            label: resolve(
+              msg({
+                context: "marks the thread as a coordinator of other agents for the quota router",
+              })`Coordinator`,
+            ),
+            detail: resolve(
+              state.routerCoordinatorCodex === true
+                ? msg("No worker limits")
+                : msg({ context: "quota router tier" })`Router priority`,
+            ),
+            checked: state.routerCoordinator,
+          },
+        ]),
     ...(state.reportTopLevel === undefined
       ? []
       : [

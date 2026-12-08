@@ -128,6 +128,8 @@ export interface ThreadLaunchInput {
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
   readonly accountChoice?: ThreadAccountChoice;
   readonly paced?: ThreadPaced;
+  /** Fork: a coordinator for the quota router from its first turn. */
+  readonly routerCoordinator?: boolean;
   readonly reportTo?: ThreadReportTo;
   /** Fork: false shows the threads that report to this one at top level in the sidebar. */
   readonly foldChildren?: boolean;
@@ -1718,6 +1720,7 @@ const make = Effect.gen(function* () {
                 threadId: candidateThreadId,
                 expectedEmpty: true,
                 ...(input.paced === undefined ? {} : { paced: input.paced }),
+                ...(input.routerCoordinator === true ? { routerCoordinator: true } : {}),
                 ...(input.reportTo === undefined ? {} : { reportTo: input.reportTo }),
                 ...(input.foldChildren === false ? { foldChildren: false } : {}),
                 ...(input.compactAfterIdle === undefined
@@ -1743,6 +1746,7 @@ const make = Effect.gen(function* () {
                 interactionMode: input.interactionMode,
                 ...(launchAccountChoice === null ? {} : { accountChoice: launchAccountChoice }),
                 ...(input.paced === undefined ? {} : { paced: input.paced }),
+                ...(input.routerCoordinator === true ? { routerCoordinator: true } : {}),
                 ...(input.reportTo === undefined ? {} : { reportTo: input.reportTo }),
                 ...(input.foldChildren === false ? { foldChildren: false } : {}),
                 ...(input.compactAfterIdle === undefined

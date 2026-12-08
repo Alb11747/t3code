@@ -6,7 +6,10 @@ import type {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
-export type BackgroundThread = Pick<OrchestrationV2AppThread, "createdBy" | "workflowRun"> & {
+export type BackgroundThread = Pick<
+  OrchestrationV2AppThread,
+  "createdBy" | "workflowRun" | "routerCoordinator"
+> & {
   readonly lineage: Pick<OrchestrationV2AppThread["lineage"], "relationshipToParent">;
 };
 
@@ -42,7 +45,8 @@ function continuationSource<R extends BackgroundRun>(runs: ReadonlyArray<R>, run
 /**
  * Agent-started work for the quota router (`X-T3-Router-Worker`): every run of a thread an
  * agent made or a scheduled task opened; in a user's thread, only a run a scheduled task or a
- * delegated task started. Steers and replies never reclassify either.
+ * delegated task started. Steers and replies never reclassify either. A coordinator thread
+ * (`X-T3-Router-Coordinator`) is never worker work, however it started.
  */
 export const isRouterWorkerRun = Effect.fnUntraced(function* <E>(
   readMessages: (
@@ -53,6 +57,7 @@ export const isRouterWorkerRun = Effect.fnUntraced(function* <E>(
   run: BackgroundRun,
   delegate: boolean,
 ) {
+  if (thread.routerCoordinator === true) return false;
   if (delegate || agentThread(thread)) return true;
   const source = continuationSource(runs, run);
   if (source.delegatedTaskId !== undefined) return true;

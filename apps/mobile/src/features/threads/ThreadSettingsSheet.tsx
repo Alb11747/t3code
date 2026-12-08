@@ -11,6 +11,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   pacedChoiceOf,
   pacedForMenu,
+  coordinatorForMenu,
   pacedFromChoice,
   ProviderInstanceId,
 } from "@t3tools/contracts";
@@ -332,6 +333,9 @@ type ThreadSettingsSessionProps = {
   /** Fork: low-importance pacing windows; undefined when the server does not support pacing. */
   readonly paced?: ThreadPaced | null | undefined;
   readonly onUpdatePaced?: ((paced: ThreadPaced | null) => void) | undefined;
+  /** Fork: the quota router's Coordinator mark; undefined where it does nothing (coordinatorForMenu). */
+  readonly routerCoordinator?: boolean | undefined;
+  readonly onUpdateRouterCoordinator?: ((routerCoordinator: boolean) => void) | undefined;
   /** Fork: requests use plan quota only; undefined where the provider or server lacks it. */
   readonly planUsageOnly?: boolean | undefined;
   readonly onUpdatePlanUsageOnly?: ((planUsageOnly: boolean) => void) | undefined;
@@ -363,6 +367,8 @@ type ThreadSettingsSessionValue = {
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
   readonly paced: ThreadPaced | null | undefined;
   readonly onUpdatePaced: ((paced: ThreadPaced | null) => void) | undefined;
+  readonly routerCoordinator: boolean | undefined;
+  readonly onUpdateRouterCoordinator: ((routerCoordinator: boolean) => void) | undefined;
   readonly planUsageOnly: boolean | undefined;
   readonly onUpdatePlanUsageOnly: ((planUsageOnly: boolean) => void) | undefined;
   readonly displayedDescriptors: ReadonlyArray<ProviderOptionDescriptor>;
@@ -701,6 +707,8 @@ function ThreadSettingsSessionProvider(
     onUpdateRuntimeMode: props.onUpdateRuntimeMode,
     paced: props.paced,
     onUpdatePaced: props.onUpdatePaced,
+    routerCoordinator: props.routerCoordinator,
+    onUpdateRouterCoordinator: props.onUpdateRouterCoordinator,
     planUsageOnly: props.planUsageOnly,
     onUpdatePlanUsageOnly: props.onUpdatePlanUsageOnly,
     displayedDescriptors,
@@ -1093,6 +1101,8 @@ function ThreadSettingsOptionsItem(props: {
   const m = useMessages();
   const session = useThreadSettingsSession();
   const showsPaced = session.paced !== undefined && session.onUpdatePaced !== undefined;
+  const showsCoordinator =
+    session.routerCoordinator !== undefined && session.onUpdateRouterCoordinator !== undefined;
   const showsPlanUsageOnly =
     session.planUsageOnly !== undefined && session.onUpdatePlanUsageOnly !== undefined;
   const configs = useAtomValue(environmentServerConfigsAtom);
@@ -1157,7 +1167,7 @@ function ThreadSettingsOptionsItem(props: {
         })}
         <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
           <DisclosureRow
-            isLast={!showsPaced && !showsPlanUsageOnly}
+            isLast={!showsPaced && !showsCoordinator && !showsPlanUsageOnly}
             label={gt({ context: "agent permission mode setting" })`Runtime`}
             value={(() => {
               const label = session.runtimeModeChoices.find(
@@ -1171,10 +1181,22 @@ function ThreadSettingsOptionsItem(props: {
         {showsPaced ? (
           <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
             <DisclosureRow
-              isLast={!showsPlanUsageOnly}
+              isLast={!showsCoordinator && !showsPlanUsageOnly}
               label={gt({ context: "thread setting for pacing to usage windows" })`Paced`}
               value={m(PACED_CHOICE_LABELS[pacedChoiceOf(session.paced)])}
               onPress={() => props.onOpenSubmenu({ kind: "paced" })}
+            />
+          </Animated.View>
+        ) : null}
+        {showsCoordinator ? (
+          <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
+            <SwitchRow
+              isLast={!showsPlanUsageOnly}
+              label={gt({
+                context: "marks the thread as a coordinator of other agents for the quota router",
+              })`Coordinator`}
+              value={session.routerCoordinator === true}
+              onValueChange={(value) => session.onUpdateRouterCoordinator?.(value)}
             />
           </Animated.View>
         ) : null}
@@ -1758,6 +1780,13 @@ export function ExistingThreadSettingsRouteScreen({
         void updateMetadata({
           environmentId: selectedThread.environmentId,
           input: { threadId: selectedThread.id, paced },
+        });
+      }}
+      routerCoordinator={coordinatorForMenu(selectedThread.routerCoordinator, threadProvider)}
+      onUpdateRouterCoordinator={(routerCoordinator) => {
+        void updateMetadata({
+          environmentId: selectedThread.environmentId,
+          input: { threadId: selectedThread.id, routerCoordinator },
         });
       }}
       planUsageOnly={

@@ -23539,5 +23539,9 @@
   ],
   "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"],
   "000873b74cd6eb82": "S’exécute",
-  "fe7cca7715ae4ad7": "Le choix du fil a été mis à jour. L’épinglage du compte précédent est peut-être encore actif sur le routeur."
+  "fe7cca7715ae4ad7": "Le choix du fil a été mis à jour. L’épinglage du compte précédent est peut-être encore actif sur le routeur.",
+  "b8e15ffa86e0063f": "Coordinateur",
+  "8690b1b034af8eb5": "Sans limites de worker",
+  "74fd54dade282225": "Priorité du routeur",
+  "e7ddebd0d371082e": "Impossible de mettre à jour la marque de coordinateur"
 }

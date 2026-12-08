@@ -63,6 +63,7 @@ import {
   startupOutcomeInEnvironment,
 } from "../../RunStartOutcome.fork.ts";
 import { ThreadToolkit } from "./tools.ts";
+import { routerCoordinatorPending } from "../../../orchestration-v2/RouterCoordinator.fork.ts";
 
 function queueEntry(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
@@ -316,6 +317,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       input.codexFunding === undefined &&
       input.codexQuotaWait === undefined &&
       input.paced === undefined &&
+      input.coordinator === undefined &&
       input.autoSettle === undefined &&
       input.reportTo === undefined &&
       input.reportToEnvironmentId === undefined &&
@@ -324,10 +326,8 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       input.account === undefined,
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
-        const {
-          shell,
-          projection: { thread },
-        } = yield* readThread(input.threadId);
+        const { shell, projection } = yield* readThread(input.threadId, ["providerThreads"]);
+        const { thread } = projection;
         const threadAccounts = yield* ThreadAccountService.ThreadAccounts;
         const accounts = yield* threadAccounts
           .state({ threadId: thread.id, modelSelection: thread.modelSelection })
@@ -353,6 +353,8 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           ...(shell.codexFunding === undefined ? {} : { codexFunding: shell.codexFunding }),
           ...(shell.codexQuotaWait === undefined ? {} : { codexQuotaWait: shell.codexQuotaWait }),
           paced: pacedChoiceOf(thread.paced),
+          coordinator: thread.routerCoordinator === true,
+          ...((yield* routerCoordinatorPending(projection)) ? { coordinatorPending: true } : {}),
           autoSettle: autoSettleChoiceOf(thread),
           reportTo: thread.reportTo?.threadId ?? null,
           ...(thread.reportTo?.environmentId === undefined
@@ -535,6 +537,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           input.codexFunding !== undefined ||
           input.codexQuotaWait !== undefined ||
           input.paced !== undefined ||
+          input.coordinator !== undefined ||
           reportTo !== undefined ||
           input.foldChildren !== undefined
         ) {
@@ -558,6 +561,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
                 ? {}
                 : { codexQuotaWait: input.codexQuotaWait }),
               ...(input.paced === undefined ? {} : { paced: pacedFromChoice(input.paced) }),
+              ...(input.coordinator === undefined ? {} : { routerCoordinator: input.coordinator }),
               ...(reportTo === undefined ? {} : { reportTo }),
               ...(input.foldChildren === undefined ? {} : { foldChildren: input.foldChildren }),
             })
@@ -603,7 +607,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         return {
           sequence: yield* required(
             sequence,
-            "modelSelection`, `compactBeforeCacheExpires`, `compactAfterIdle`, `autoCompactLimit`, `paced`, `autoSettle`, `reportTo` or `account",
+            "modelSelection`, `compactBeforeCacheExpires`, `compactAfterIdle`, `autoCompactLimit`, `paced`, `coordinator`, `autoSettle`, `reportTo` or `account",
           ),
           ...(modelSelection === undefined ? {} : { modelSelection }),
           ...(accountWarning === undefined ? {} : { accountWarning }),

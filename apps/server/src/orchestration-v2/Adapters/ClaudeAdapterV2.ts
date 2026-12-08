@@ -6523,6 +6523,10 @@ const claudeQueryLeftNoSession = (query: ClaudeLiveQueryContext) =>
 
 interface ClaudeLiveQueryContext {
   readonly routerWorkMarked: boolean;
+  /** Fork: the router marks this process sends; see `effectiveRouterWorkMarks`. */
+  readonly routerMarks: ClaudeRouterMarks;
+  /** Fork: when the prompt cache of this process's last request expires, as last reported. */
+  promptCacheExpiresAt: string | undefined;
   readonly queryPolicy: ClaudeRuntimeQueryPolicy;
   readonly nativeThreadId: string;
   readonly settingsCwd: string | null;
@@ -7057,7 +7061,16 @@ export interface ClaudeAdapterV2Options {
 }
 
 // Fork: T3 owns the work marks and handles wait-when-out through control/pin.
-const T3_ROUTER_HEADER = /^\s*x-t3-(?:router-(?:delegate|worker)|wait-when-out):/im;
+const T3_ROUTER_HEADER = /^\s*x-t3-(?:router-(?:delegate|worker|coordinator)|wait-when-out):/im;
+interface ClaudeRouterMarks {
+  readonly routerDelegate: boolean;
+  readonly routerWorker: boolean;
+  readonly routerCoordinator: boolean;
+}
+const claudeRouterMarksKey = (marks: ClaudeRouterMarks) =>
+  (marks.routerDelegate ? ":router-delegate" : "") +
+  (marks.routerWorker ? ":router-worker" : "") +
+  (marks.routerCoordinator ? ":router-coordinator" : "");
 const withoutT3RouterHeaders = (headers: string) =>
   headers
     .split(/\r?\n/)
@@ -7406,10 +7419,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   // Fork: the router work marks this turn's process would send. Only a configured hub gets them,
   // so a mark without one must not change the query key and replace a live process for nothing.
   const effectiveRouterWorkMarks = Effect.fnUntraced(function* (
-    policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+    policy: Pick<
+      ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+      "cwd" | "routerDelegate" | "routerWorker" | "routerCoordinator"
+    >,
   ) {
-    const none = { routerDelegate: false, routerWorker: false };
-    if (!policy.routerDelegate && !policy.routerWorker) return none;
+    const none: ClaudeRouterMarks = {
+      routerDelegate: false,
+      routerWorker: false,
+      routerCoordinator: false,
+    };
+    if (!policy.routerDelegate && !policy.routerWorker && !policy.routerCoordinator) return none;
     if (Option.isNone(serverSettings)) return none;
     // An unreadable settings file must not fail a turn that could reuse its live process.
     const baseUrl = yield* configuredBaseUrl(policy.cwd).pipe(
@@ -7429,6 +7449,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
       ? {
           routerDelegate: policy.routerDelegate === true,
           routerWorker: policy.routerWorker === true,
+          routerCoordinator: policy.routerCoordinator === true,
         }
       : none;
   });
@@ -8152,6 +8173,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           });
         });
 
+        // Fork: kept on the live process, so a router-marks change reopens it only once cold.
+        const notePromptCacheExpiry = Effect.fnUntraced(function* (
+          nativeThreadId: string,
+          expiresAt: string | undefined,
+        ) {
+          const live = yield* Ref.get(queryContext);
+          if (expiresAt !== undefined && live?.nativeThreadId === nativeThreadId && !live.stopping)
+            live.promptCacheExpiresAt = expiresAt;
+        });
         // Usage without input is a placeholder, not a context measurement.
         const emitContextUsage = Effect.fnUntraced(function* (
           context: ActiveClaudeTurnContext,
@@ -8185,6 +8215,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             context.compactionTokens = undefined;
             if ("promptCacheTtlMs" in tokenUsage && tokenUsage.promptCacheTtlMs !== undefined)
               lastPromptCacheTtlMs.set(context.nativeThreadId, tokenUsage.promptCacheTtlMs);
+            if ("promptCacheExpiresAt" in tokenUsage)
+              yield* notePromptCacheExpiry(context.nativeThreadId, tokenUsage.promptCacheExpiresAt);
           }
           yield* emitProviderEvent({
             type: "provider_turn.updated",
@@ -12069,6 +12101,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 ...evidence,
               };
               lastPromptCacheTtlMs.set(nativeThreadId, evidence.promptCacheTtlMs);
+              yield* notePromptCacheExpiry(nativeThreadId, evidence.promptCacheExpiresAt);
             }
           }
           yield* Effect.all(
@@ -16133,6 +16166,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }),
           );
 
+        // Fork: only an expiry already past is cold; with none reported, keeping the process is safe.
+        const promptCacheCold = Effect.fnUntraced(function* (live: ClaudeLiveQueryContext) {
+          return (
+            live.promptCacheExpiresAt !== undefined &&
+            Date.parse(live.promptCacheExpiresAt) <= DateTime.toEpochMillis(yield* DateTime.now)
+          );
+        });
         const liveProcessRunsBackgroundWork = Effect.fnUntraced(function* (
           live: ClaudeLiveQueryContext,
           options?: { readonly forGoalCheck?: boolean },
@@ -16324,17 +16364,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             idleCompaction !== undefined && turnInput.promptCacheExpiresAt
               ? DateTime.formatIso(turnInput.promptCacheExpiresAt)
               : undefined;
-          const routerWorkMarks = yield* effectiveRouterWorkMarks(turnInput.runtimePolicy);
-          const queryPolicyKey =
+          const requestedRouterMarks = yield* effectiveRouterWorkMarks(turnInput.runtimePolicy);
+          const queryPolicyKeyWith = (marks: ClaudeRouterMarks) =>
             claudeEffectiveQueryPolicyKey(
               queryPolicy,
               mcpOverrides,
               turnInput.runtimePolicy.workspace,
             ) +
             (turnInput.runtimePolicy.planUsageOnly ? ":plan-usage-only" : "") +
-            // Fork: the router work marks are per process too, so a changed class reopens it.
-            (routerWorkMarks.routerDelegate ? ":router-delegate" : "") +
-            (routerWorkMarks.routerWorker ? ":router-worker" : "") +
+            // Fork: the router marks are per process too, so a changed class reopens it.
+            claudeRouterMarksKey(marks) +
             (turnInput.recovery === "drop_thinking"
               ? `:drop-thinking:${turnInput.attemptId}`
               : "") +
@@ -16347,6 +16386,25 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? undefined
               : yield* getNativeConversationHeadId(turnInput.providerThread);
           const existing = yield* Ref.get(queryContext);
+          // Fork: a change in router marks alone keeps a live process whose prompt cache is warm or
+          // that runs background work. A new process recomputes its per-launch context (git status,
+          // date, CLAUDE.md, tool listings) at the front of the request, which can rewrite a large
+          // warm cache. The marks apply at the next reopen; any reopen below sends the new ones.
+          let routerWorkMarks = requestedRouterMarks;
+          if (
+            !turnInput.resume &&
+            existing !== null &&
+            existing.nativeThreadId === nativeThreadId &&
+            !existing.stopping &&
+            claudeRouterMarksKey(existing.routerMarks) !==
+              claudeRouterMarksKey(requestedRouterMarks) &&
+            existing.queryPolicyKey === queryPolicyKeyWith(existing.routerMarks) &&
+            (!(yield* promptCacheCold(existing)) ||
+              (yield* liveProcessRunsBackgroundWork(existing)))
+          ) {
+            routerWorkMarks = existing.routerMarks;
+          }
+          let queryPolicyKey = queryPolicyKeyWith(routerWorkMarks);
           // Continuations keep the live process regardless of selection; one the process can
           // run live still applies, so a thread that only wakes follows its model change.
           if (
@@ -16509,6 +16567,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               return existing;
             }
           }
+
+          // Fork: a process opened from here on sends the marks this turn asked for.
+          routerWorkMarks = requestedRouterMarks;
+          queryPolicyKey = queryPolicyKeyWith(requestedRouterMarks);
 
           // Replacing this thread's process kills its background work, even with a new native identity.
           if (
@@ -16940,7 +17002,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             idleCompaction !== undefined ||
             turnInput.runtimePolicy.planUsageOnly ||
             routerWorkMarks.routerDelegate ||
-            routerWorkMarks.routerWorker
+            routerWorkMarks.routerWorker ||
+            routerWorkMarks.routerCoordinator
           ) {
             const settingsEnv = yield* recoverySettingsEnvironment(
               turnInput.runtimePolicy.cwd,
@@ -16995,6 +17058,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const routerPlanOnly = router && turnInput.runtimePolicy.planUsageOnly === true;
             const routerDelegate = router && routerWorkMarks.routerDelegate;
             const routerWorker = router && routerWorkMarks.routerWorker;
+            const routerCoordinator = router && routerWorkMarks.routerCoordinator;
             routerWorkMarked = routerDelegate || routerWorker;
             if (router) {
               const configuredHeaders = settingsEnv.ANTHROPIC_CUSTOM_HEADERS;
@@ -17017,6 +17081,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 ...(routerPlanOnly ? ["X-T3-Plan-Only: 1"] : []),
                 ...(routerDelegate ? ["X-T3-Router-Delegate: 1"] : []),
                 ...(routerWorker ? ["X-T3-Router-Worker: 1"] : []),
+                ...(routerCoordinator ? ["X-T3-Router-Coordinator: 1"] : []),
               ].join("\n");
             }
             if (dropThinking || router) {
@@ -17135,6 +17200,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const context: ClaudeLiveQueryContext = {
               queryPolicy,
               routerWorkMarked,
+              routerMarks: routerWorkMarks,
+              promptCacheExpiresAt: undefined,
               nativeThreadId,
               settingsCwd: turnInput.runtimePolicy.cwd,
               launchArgSettings,
@@ -18804,6 +18871,24 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             return false;
           }),
+          routerCoordinatorPendingForThread: Effect.fnUntraced(
+            function* (providerThread, coordinator) {
+              const live = yield* Ref.get(queryContext);
+              if (
+                live === null ||
+                live.stopping ||
+                live.nativeThreadId !== providerThread.nativeThreadRef?.nativeId
+              )
+                return false;
+              // Off a hub the mark is never sent, so nothing waits for a restart.
+              const wanted = yield* effectiveRouterWorkMarks({
+                cwd: live.settingsCwd,
+                routerCoordinator: coordinator,
+              });
+              return wanted.routerCoordinator !== live.routerMarks.routerCoordinator;
+            },
+            Effect.orElseSucceed(() => false),
+          ),
           // Untraced: the run's event stream calls this once per provider event.
           hasPendingBackgroundWorkForThread: Effect.fnUntraced(function* (providerThread, options) {
             const nativeThreadId = providerThread.nativeThreadRef?.nativeId;

@@ -20,6 +20,7 @@ import {
   type ThreadId,
   type ContextMenuSource,
   pacedForMenu,
+  coordinatorForMenu,
 } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { useEffect } from "react";
@@ -190,6 +191,8 @@ export function useThreadActionMenu(input: {
       compactBeforeCacheExpires: thread.compactBeforeCacheExpires,
       compactOnce: thread.compactOnce,
       paced: pacedForMenu(thread.paced, threadProvider),
+      routerCoordinator: coordinatorForMenu(thread.routerCoordinator, threadProvider),
+      routerCoordinatorCodex: providerDriver === "codex",
       reportTopLevel: reportFoldMenuState(thread, readThreadShells()),
       codexFunding: providerDriver === "codex" ? thread.source.codexFunding : undefined,
       codexQuotaWait: providerDriver === "codex" ? thread.source.codexQuotaWait : undefined,
@@ -358,6 +361,14 @@ export function useThreadActionMenu(input: {
             updateThreadMetadata({
               environmentId: threadRef.environmentId,
               input: { threadId: threadRef.threadId, planUsageOnly: !thread.planUsageOnly },
+            }),
+          );
+          return;
+        case "router-coordinator":
+          await reportFailure(m(msg("Failed to update the Coordinator mark")), () =>
+            updateThreadMetadata({
+              environmentId: threadRef.environmentId,
+              input: { threadId: threadRef.threadId, routerCoordinator: !thread.routerCoordinator },
             }),
           );
           return;

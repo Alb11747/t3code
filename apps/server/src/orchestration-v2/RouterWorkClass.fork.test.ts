@@ -84,5 +84,16 @@ it.effect("classifies runs for the quota router by who started the thread and ru
     assert.isTrue(yield* delegated.worker(userThread, delegated.runs[0]!, { delegate: true }));
     const followUp = { ...delegated.runs[0]!, delegatedTaskId: NodeId.make("task-follow-up") };
     assert.isTrue(yield* delegated.worker(userThread, followUp, { all: [followUp] }));
+
+    // A coordinator is never worker, however it or its run started.
+    const coordinator = { routerCoordinator: true };
+    assert.isFalse(yield* agentMade.worker({ ...agentThread, ...coordinator }, agentMade.runs[1]!));
+    assert.isFalse(yield* userMade.worker({ ...userThread, ...coordinator }, scheduled!));
+    assert.isFalse(
+      yield* delegated.worker({ ...delegateChild, ...coordinator }, followUp, {
+        delegate: true,
+        all: [followUp],
+      }),
+    );
   }),
 );

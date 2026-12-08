@@ -94,6 +94,8 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   routerDelegate: Schema.optional(Schema.Boolean),
   /** Fork: agent-started work, which a quota router's worker cap and reserve apply to. */
   routerWorker: Schema.optional(Schema.Boolean),
+  /** Fork: a coordinator thread, the quota router's top tier; never sent with the two above. */
+  routerCoordinator: Schema.optional(Schema.Boolean),
 });
 export type ProviderAdapterV2RuntimePolicy = typeof ProviderAdapterV2RuntimePolicy.Type;
 
@@ -918,6 +920,14 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly hasPendingBackgroundWorkForThread?: (
     providerThread: OrchestrationV2ProviderThread,
     options?: { readonly includeSubagents?: boolean },
+  ) => Effect.Effect<boolean>;
+  /**
+   * Fork: whether the live process for this thread sends a Coordinator mark other than
+   * `coordinator`, so the change waits for its next restart. False without a live process.
+   */
+  readonly routerCoordinatorPendingForThread?: (
+    providerThread: OrchestrationV2ProviderThread,
+    coordinator: boolean,
   ) => Effect.Effect<boolean>;
   /**
    * Set only if all session background tasks and tool calls end with its process. Releasing the

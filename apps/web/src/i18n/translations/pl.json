@@ -25083,5 +25083,9 @@
   ],
   "4ffc7bec32e0b867": ["Elementy nawigacji: włączone ", ["enabled"], " z ", ["total"]],
   "000873b74cd6eb82": "Uruchomienia",
-  "fe7cca7715ae4ad7": "Wybór wątku został zaktualizowany. Poprzednie przypięcie konta może być nadal aktywne na routerze."
+  "fe7cca7715ae4ad7": "Wybór wątku został zaktualizowany. Poprzednie przypięcie konta może być nadal aktywne na routerze.",
+  "b8e15ffa86e0063f": "Koordynator",
+  "8690b1b034af8eb5": "Bez limitów workera",
+  "74fd54dade282225": "Priorytet routera",
+  "e7ddebd0d371082e": "Nie udało się zaktualizować oznaczenia koordynatora"
 }

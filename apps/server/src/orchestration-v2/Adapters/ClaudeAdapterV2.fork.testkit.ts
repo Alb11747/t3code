@@ -2161,26 +2161,63 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       ),
   );
 
-  it.effect.each([
-    { baseUrl: "https://gateway.example/api", router: true },
-    { baseUrl: "https://other.example/api", router: false },
-    { baseUrl: "https://api.anthropic.com", router: false },
-  ])("marks agent-started runs for a quota router only ($baseUrl)", ({ baseUrl, router }) =>
+  const routerHubLayer = Layer.mergeAll(
+    ServerSettingsService.layerTest({
+      usageLimitSources: {
+        [UsageLimitSourceId.make("gateway")]: {
+          kind: "cliproxy",
+          enabled: true,
+          url: "https://gateway.example/api",
+          managementKey: "",
+        },
+      },
+    }),
+    NodeServices.layer,
+    NodeCrypto.layer,
+    IdAllocator.layer,
+    McpProviderSessions.layer,
+  );
+  // A request that writes a 5-minute prompt cache, so the live process knows when it goes cold.
+  const cacheWrite = (uuid: string) =>
+    claudeSdkFrame({
+      type: "stream_event",
+      event: {
+        type: "message_start",
+        message: {
+          id: `message-${uuid}`,
+          usage: {
+            input_tokens: 10,
+            cache_creation_input_tokens: 1_000,
+            cache_creation: { ephemeral_5m_input_tokens: 1_000, ephemeral_1h_input_tokens: 0 },
+          },
+        },
+      },
+      parent_tool_use_id: null,
+      uuid,
+      session_id: WAKE_NATIVE_SESSION,
+    });
+  const routerMarksHarness = (baseUrl: string) =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarnessWithOptions({
         settings: {
           ...DEFAULT_CLAUDE_SETTINGS,
-          launchArgs: `--settings '{"env":{"ANTHROPIC_BASE_URL":"${baseUrl}","ANTHROPIC_CUSTOM_HEADERS":"X-Team: blue\\nX-T3-Router-Delegate: 0\\nX-T3-Router-Worker: 0"}}'`,
+          launchArgs: `--settings '{"env":{"ANTHROPIC_BASE_URL":"${baseUrl}","ANTHROPIC_CUSTOM_HEADERS":"X-Team: blue\\nX-T3-Router-Delegate: 0\\nX-T3-Router-Worker: 0\\nX-T3-Router-Coordinator: 0"}}'`,
         },
         freshQueueOnReopen: true,
       });
       const now = yield* DateTime.now;
-      const turn = (ordinal: number, delegated: boolean) =>
+      const turn = (
+        ordinal: number,
+        marks: Pick<
+          ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+          "routerDelegate" | "routerWorker" | "routerCoordinator"
+        >,
+      ) =>
         makeClaudeTestTurnInput({
           threadId: harness.threadId,
           providerThread: harness.providerThread,
           now,
-          attemptId: RunAttemptId.make(`attempt-router-delegate-${ordinal}`),
+          attemptId: RunAttemptId.make(`attempt-router-marks-${ordinal}`),
           text: "Continue",
           attachments: [],
           providerTurnOrdinal: ordinal,
@@ -2189,46 +2226,75 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
             runtimeMode: "full-access",
             interactionMode: "default",
             cwd: "/workspace",
-            ...(delegated ? { routerDelegate: true, routerWorker: true } : {}),
+            ...marks,
           },
         });
+      const finish = (uuid: string) =>
+        Effect.gen(function* () {
+          yield* Queue.offerAll(harness.sdkMessages, [
+            cacheWrite(`${uuid}-start`),
+            makeResultFrame({ uuid, result: "Done." }),
+          ]);
+          yield* Queue.take(harness.terminalReceipts);
+        });
+      const pending = (coordinator: boolean) =>
+        harness.runtime.routerCoordinatorPendingForThread!(harness.providerThread, coordinator);
+      const headers = () => harness.getOpenedOptions()?.env?.ANTHROPIC_CUSTOM_HEADERS ?? "";
+      return { harness, turn, finish, pending, headers };
+    });
 
-      yield* harness.runtime.startTurn(turn(1, true));
-      const delegatedHeaders = harness.getOpenedOptions()?.env?.ANTHROPIC_CUSTOM_HEADERS ?? "";
+  it.effect.each([
+    { baseUrl: "https://gateway.example/api", router: true },
+    { baseUrl: "https://other.example/api", router: false },
+    { baseUrl: "https://api.anthropic.com", router: false },
+  ])("marks runs for a quota router only ($baseUrl)", ({ baseUrl, router }) =>
+    Effect.gen(function* () {
+      const { harness, turn, finish, pending, headers } = yield* routerMarksHarness(baseUrl);
+
+      yield* harness.runtime.startTurn(turn(1, { routerDelegate: true, routerWorker: true }));
       if (router)
-        assert.equal(
-          delegatedHeaders,
-          "X-Team: blue\nX-T3-Router-Delegate: 1\nX-T3-Router-Worker: 1",
-        );
-      else assert.notInclude(delegatedHeaders, ": 1");
-      yield* Queue.offer(harness.sdkMessages, turnOneResult);
-      yield* Queue.take(harness.terminalReceipts);
+        assert.equal(headers(), "X-Team: blue\nX-T3-Router-Delegate: 1\nX-T3-Router-Worker: 1");
+      else assert.notInclude(headers(), ": 1");
+      yield* finish("00000000-0000-4000-8000-000000000a01");
 
-      // A user's turn reopens a marked query without either mark; marks no hub gets keep it live.
-      yield* harness.runtime.startTurn(turn(2, false));
+      // A marks-only change keeps a process whose cache is warm: a reopen recomputes per-launch
+      // context at the front of the request and could rewrite the whole cache.
+      yield* harness.runtime.startTurn(turn(2, { routerCoordinator: true }));
+      assert.lengthOf(harness.processQueues, 1);
+      assert.equal(yield* pending(true), router);
+      assert.isFalse(yield* pending(false));
+      yield* finish("00000000-0000-4000-8000-000000000a02");
+
+      // Once the cache is cold, the next turn reopens with the new marks.
+      yield* TestClock.adjust("6 minutes");
+      yield* harness.runtime.startTurn(turn(3, { routerCoordinator: true }));
       assert.lengthOf(harness.processQueues, router ? 2 : 1);
-      assert.notInclude(harness.getOpenedOptions()?.env?.ANTHROPIC_CUSTOM_HEADERS ?? "", ": 1");
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          ServerSettingsService.layerTest({
-            usageLimitSources: {
-              [UsageLimitSourceId.make("gateway")]: {
-                kind: "cliproxy",
-                enabled: true,
-                url: "https://gateway.example/api",
-                managementKey: "",
-              },
-            },
-          }),
-          NodeServices.layer,
-          NodeCrypto.layer,
-          IdAllocator.layer,
-          McpProviderSessions.layer,
-        ),
-      ),
-    ),
+      if (router) assert.equal(headers(), "X-Team: blue\nX-T3-Router-Coordinator: 1");
+      else assert.notInclude(headers(), ": 1");
+      assert.isFalse(yield* pending(true));
+    }).pipe(Effect.scoped, Effect.provide(routerHubLayer)),
+  );
+
+  it.effect("keeps a cold process with background work when only its router marks change", () =>
+    Effect.gen(function* () {
+      const { harness, turn, pending, headers } = yield* routerMarksHarness(
+        "https://gateway.example/api",
+      );
+      yield* harness.runtime.startTurn(turn(1, { routerWorker: true }));
+      yield* harness.offerAndWait(wakeTaskStarted);
+      yield* harness.offerAndWait(cacheWrite("00000000-0000-4000-8000-000000000a11"));
+      yield* harness.offerAndWait(turnOneResult);
+      yield* Queue.take(harness.terminalReceipts);
+      assert.isTrue(yield* harness.hasPendingBackgroundWork);
+
+      yield* TestClock.adjust("6 minutes");
+      // Never refused for a marks-only change: the mark waits for the next reopen.
+      yield* harness.runtime.startTurn(turn(2, { routerCoordinator: true }));
+      assert.lengthOf(harness.processQueues, 1);
+      assert.include(headers(), "X-T3-Router-Worker: 1");
+      assert.isTrue(yield* pending(true));
+      assert.isTrue(yield* harness.hasPendingBackgroundWork);
+    }).pipe(Effect.scoped, Effect.provide(routerHubLayer)),
   );
 
   describe("compaction", () => {

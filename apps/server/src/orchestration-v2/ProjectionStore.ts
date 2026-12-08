@@ -2237,6 +2237,7 @@ export function threadShellFromProjection(
     ...(projection.thread.accountChoice ? { accountChoice: projection.thread.accountChoice } : {}),
     // Always sent, so clients can tell a server without pacing (absent) from an unpaced thread.
     paced: projection.thread.paced ?? null,
+    routerCoordinator: projection.thread.routerCoordinator === true,
     ...(projection.thread.pacedUntil ? { pacedUntil: projection.thread.pacedUntil } : {}),
     ...(projection.thread.reportTo ? { reportTo: projection.thread.reportTo } : {}),
     ...(projection.thread.foldChildren === false ? { foldChildren: false } : {}),
@@ -2605,6 +2606,7 @@ function shellFromState(input: {
       ? { accountChoice: input.state.thread.accountChoice }
       : {}),
     paced: input.state.thread.paced ?? null,
+    routerCoordinator: input.state.thread.routerCoordinator === true,
     ...(input.state.thread.pacedUntil ? { pacedUntil: input.state.thread.pacedUntil } : {}),
     ...(input.state.thread.reportTo ? { reportTo: input.state.thread.reportTo } : {}),
     ...(input.state.thread.foldChildren === false ? { foldChildren: false } : {}),

@@ -88,6 +88,19 @@ export const pacedForMenu = (
     ? paced
     : undefined;
 
+/**
+ * Fork: the Coordinator mark as menus offer it: undefined (hidden) off a hub, where nothing reads
+ * it, unless it is already set, so it can still be cleared, or the server does not support it.
+ */
+export const coordinatorForMenu = (
+  coordinator: boolean | undefined,
+  provider: Pick<ServerProvider, "driver" | "auth" | "usageLimits"> | undefined,
+): boolean | undefined =>
+  coordinator === true ||
+  (coordinator === false && provider !== undefined && providerSupportsPacing(provider))
+    ? coordinator
+    : undefined;
+
 /** The choice when it applies to `instanceId`; a provider or model switch leaves it stale. */
 export const threadAccountChoiceFor = (
   choice: ThreadAccountChoice | null | undefined,

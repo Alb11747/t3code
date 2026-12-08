@@ -23106,5 +23106,9 @@
   ],
   "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"],
   "000873b74cd6eb82": "Runs",
-  "fe7cca7715ae4ad7": "The thread’s choice was updated. The previous account pin may still be active on the router."
+  "fe7cca7715ae4ad7": "The thread’s choice was updated. The previous account pin may still be active on the router.",
+  "b8e15ffa86e0063f": "Coordinator",
+  "8690b1b034af8eb5": "No worker limits",
+  "74fd54dade282225": "Router priority",
+  "e7ddebd0d371082e": "Failed to update the Coordinator mark"
 }
