@@ -76,6 +76,42 @@ describe("Codex native admission broker", () => {
     ).pipe(Effect.provide(testLayer)),
   );
 
+  // Regression: a read abandoned by re-registration answered from the cell's older evidence.
+  it.effect("answers unknown when a re-registration abandons the read", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(now);
+        const broker = yield* CodexAdmissionProbe;
+        const started = yield* Deferred.make<void>();
+        const gate = yield* Deferred.make<void>();
+        let reads = 0;
+        const available = {
+          ...reading(20),
+          usageLimits: { ...reading(20).usageLimits, windows: [] },
+        };
+        const source = {
+          key: "reregistered",
+          configuration: "native",
+          epoch: Effect.succeed("login"),
+          read: () =>
+            ++reads === 1
+              ? Effect.succeed(available)
+              : Deferred.succeed(started, undefined).pipe(
+                  Effect.andThen(Deferred.await(gate)),
+                  Effect.as(available),
+                ),
+        };
+        yield* broker.register(instance, source);
+        expect((yield* broker.check(instance, false, true))?.status).toBe("available");
+        const pending = yield* broker.check(instance, false, true).pipe(Effect.forkChild);
+        yield* Deferred.await(started);
+        yield* broker.register(instance, { ...source, configuration: "changed" });
+        yield* Deferred.succeed(gate, undefined);
+        expect((yield* Fiber.join(pending))?.status).toBe("unknown");
+      }),
+    ).pipe(Effect.provide(testLayer)),
+  );
+
   // Regression: a held native run woke on a credential change and was admitted without a probe.
   it.effect("probes a credential with no evidence even when a wake asks not to refresh", () =>
     Effect.scoped(

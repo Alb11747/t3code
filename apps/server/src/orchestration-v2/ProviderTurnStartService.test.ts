@@ -547,17 +547,21 @@ it.each([
   expect(makeDirectory).toHaveBeenCalledTimes(input.recreated ? 1 : 0);
 });
 
+type CodexRouteReport = {
+  readonly route: string;
+  readonly credential?: { readonly key: string; readonly login?: string };
+};
+
 function makeLocalCommandHarness(input: {
   readonly prepareAccountPin?: (typeof ThreadAccountRouting.ThreadAccountRouting)["Service"]["prepareTurn"];
   readonly checkUsage?: (typeof ThreadUsage.ThreadUsageCheck)["Service"]["check"];
   readonly usageLimitSources?: (typeof DEFAULT_SERVER_SETTINGS)["usageLimitSources"];
-  /** What each opened Codex session reports for its runtime, in open order. */
   readonly staleSessionKept?: boolean;
   readonly refuseStartWithLimit?: string | null;
-  readonly codexRoutes?: ReadonlyArray<{
-    readonly route: string;
-    readonly credential?: { readonly key: string; readonly login?: string };
-  }>;
+  /** What each opened Codex session reports for its runtime, in open order; a list is per read. */
+  readonly codexRoutes?: ReadonlyArray<
+    CodexRouteReport | ReadonlyArray<CodexRouteReport | undefined>
+  >;
   readonly codexPaused?: () => boolean;
   readonly text: string;
   readonly manualContinuation?: boolean;
@@ -1344,7 +1348,9 @@ function makeLocalCommandHarness(input: {
                           : {
                               codexRoute: (() => {
                                 const reported = input.codexRoutes[open.mock.calls.length - 1];
-                                return () => Effect.succeed(reported);
+                                const reads = Array.isArray(reported) ? [...reported] : [reported];
+                                return () =>
+                                  Effect.sync(() => (reads.length > 1 ? reads.shift() : reads[0]));
                               })(),
                             }),
                       }) as never,
@@ -1835,9 +1841,16 @@ effectIt.effect.each([
     started: 0,
     kept: true,
   },
+  {
+    name: "rereads a busy runtime once after an unreadable route",
+    reports: [[null, "b"]],
+    opens: 1,
+    started: 1,
+    kept: true,
+  },
 ] as ReadonlyArray<{
   readonly name: string;
-  readonly reports: ReadonlyArray<string>;
+  readonly reports: ReadonlyArray<string | ReadonlyArray<string | null>>;
   readonly opens: number;
   readonly started: number;
   readonly kept?: boolean;
@@ -1849,10 +1862,13 @@ effectIt.effect.each([
       text: "Start on the admitted login.",
       nativeTurn: true,
       ...(scenario.kept ? { staleSessionKept: true } : {}),
-      codexRoutes: scenario.reports.map((login) => ({
-        route,
-        credential: { key: "/home/codex", login: `${login}@example.test` },
-      })),
+      codexRoutes: scenario.reports.map((reads) =>
+        (typeof reads === "string" ? [reads] : reads).map((login) =>
+          login === null
+            ? undefined
+            : { route, credential: { key: "/home/codex", login: `${login}@example.test` } },
+        ),
+      ),
       checkUsage: () =>
         Effect.succeed({
           status: "available",
@@ -1864,7 +1880,8 @@ effectIt.effect.each([
     });
     yield* Effect.exit(harness.start);
     expect(harness.open).toHaveBeenCalledTimes(scenario.opens);
-    expect(harness.releaseUnlessBusy).toHaveBeenCalledTimes(scenario.reports[0] === "b" ? 0 : 1);
+    const firstMatches = [scenario.reports[0]].flat().includes("b");
+    expect(harness.releaseUnlessBusy).toHaveBeenCalledTimes(firstMatches ? 0 : 1);
     expect(harness.startRootRun).toHaveBeenCalledTimes(scenario.started);
     if (scenario.started === 0) {
       expect(harness.projection().runs[0]?.status).toBe("failed");

@@ -1725,7 +1725,15 @@ export const layer: Layer.Layer<
             (reported.credential?.key === admitted.credential.key &&
               (admitted.credential.login === undefined ||
                 reported.credential.login === admitted.credential.login)));
-        if (!matches(yield* readRoute(session))) {
+        let reported = yield* readRoute(session);
+        // An unreadable route is not a mismatch; reread once so a busy shared runtime, which
+        // cannot be retired and reopened, doesn't fail the start over one transient read.
+        if (
+          reported === undefined ||
+          (admitted.credential?.login !== undefined && reported.credential?.login === undefined)
+        )
+          reported = yield* readRoute(session);
+        if (!matches(reported)) {
           const stale = session;
           const liveRuntime = providerSessions
             .get(providerSessionId)

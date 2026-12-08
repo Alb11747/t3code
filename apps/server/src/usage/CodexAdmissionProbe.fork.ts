@@ -209,6 +209,8 @@ export const layer = Layer.effect(
               pendingLatchRechecks.delete(key);
             }),
           ),
+          // A defect in the body would skip this re-arm and stop the key's chain; `read` has no
+          // failure channel and only its orDie digests can die, so that is accepted.
           Effect.andThen(Effect.suspend(() => armLatchRecheck(key, recheck.nativeRoute))),
           Effect.interruptible,
           Effect.forkIn(scope),
@@ -561,15 +563,18 @@ export const layer = Layer.effect(
         if (!probe) return { ...captured, ...describe(initial, source.key) };
         if (planOnly)
           initial.watchUntil = Math.max(initial.watchUntil, now + CODEX_DRAIN_SAMPLE_GAP_MS);
-        const timedOut = Option.isNone(
-          yield* read(id, nativeRoute).pipe(Effect.timeoutOption(CODEX_ADMISSION_READ_TIMEOUT)),
+        const reading = yield* read(id, nativeRoute).pipe(
+          Effect.timeoutOption(CODEX_ADMISSION_READ_TIMEOUT),
         );
+        // A failed read already leaves the cell unknown; an abandoned one (the source re-registered
+        // mid-read) leaves its older state, which must not admit without a fresh reading.
+        const unread = Option.isNone(reading) || reading.value === undefined;
         const current = sources.get(id);
         if (!current) return undefined;
         const cell = yield* cellFor(current);
         const verdict = verdictFor(cell, yield* Clock.currentTimeMillis, planOnly);
         return {
-          ...(timedOut && verdict.status !== "limited" ? { status: "unknown" as const } : verdict),
+          ...(unread && verdict.status !== "limited" ? { status: "unknown" as const } : verdict),
           ...describe(cell, current.key),
         };
       }),
