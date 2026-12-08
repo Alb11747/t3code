@@ -98,18 +98,47 @@ export const finishedReportToNoticeMessageId = (
   runId: OrchestrationV2Run["id"],
 ) => reportToNoticeIds(childThreadId, `${runId}:finished`).messageId;
 
-/** Words for a router or usage hold, naming why the thread waits and whether it waits on its own. */
-function describeKeepWarmHold(hold: ClaudeKeepWarmHold): string {
+/**
+ * A reportTo notice for a router or usage wait. A keep-warm wait (any kind but `pin`) is stalled:
+ * its cache stays warm and a move would rewrite it cold, so the notice must never suggest one. A
+ * pin wait is held cold, where moving to an account with quota costs nothing extra.
+ */
+export function keepWarmHoldNotice(hold: ClaudeKeepWarmHold): {
+  readonly state: "stalled" | "held";
+  readonly body: string;
+} {
   const account = hold.account === undefined ? "its account" : `account ${hold.account}`;
-  const until = hold.resetUnknown === true ? "an unknown time" : hold.resetAt;
   const window = hold.window === "7d" ? "weekly" : "5-hour";
-  if (hold.paced === true)
-    return `The usage router is pacing it: ${account} is ahead of its ${window} usage pace until ${until}.`;
-  if (hold.reason === "short_cap")
-    return `${account} reached its short-session cap; the router holds it until ${until}.`;
-  if (hold.kind === "pin")
-    return `It is pinned to ${account}, which is out of quota in its ${window} window, and waits for it until ${until}.`;
-  return `The usage router holds its requests while ${account} is out of quota in its ${window} window, until ${until}.`;
+  if (hold.kind !== "pin") {
+    const why = hold.paced
+      ? `${account} is ahead of its ${window} usage pace until ${hold.resetAt}`
+      : hold.protectedReserve
+        ? `the usage router is protecting ${account}'s usage reserve until ${hold.resetAt}`
+        : hold.reason === "short_cap"
+          ? `${account} reached its short-session cap until ${hold.resetAt}`
+          : `${account} is nearly out of its ${window} quota until ${hold.resetAt}`;
+    return {
+      state: "stalled",
+      body: `It is stalled because ${why}. Its prompt cache is kept warm, and it resumes on its own by then; just wait for it. Do not move it to another account (t3_thread_configure or a stall switch): a move rewrites its whole cache cold.`,
+    };
+  }
+  // The router reports no reset for an account it cannot use right now; it names the next check.
+  const until = hold.resetUnknown
+    ? `until the router can use ${account} again (it checks again at ${hold.releaseAt})`
+    : `until ${hold.resetAt}`;
+  const why = hold.paced
+    ? `The usage router is pacing it: ${account} is ahead of its ${window} usage pace`
+    : hold.protectedReserve
+      ? `The usage router is protecting ${account}'s usage reserve`
+      : hold.reason === "short_cap"
+        ? `${account} reached its short-session cap`
+        : hold.resetUnknown
+          ? `It is pinned to ${account}, which the router cannot use right now, and waits`
+          : `It is pinned to ${account}, which is out of quota in its ${window} window, and waits for it`;
+  return {
+    state: "held",
+    body: `${why} ${until}. Its prompt cache is cold. It continues on its own when the hold ends; you need not act unless the work cannot wait (then move it to another account with t3_thread_configure).`,
+  };
 }
 
 function threadName(thread: Pick<OrchestrationV2AppThread, "id" | "title">) {
@@ -488,14 +517,15 @@ const make = Effect.gen(function* () {
       (yield* usageHoldDestination(projections, threadId, item))?.ownerId === reportTo.threadId
     )
       return;
+    const notice = keepWarmHoldNotice(hold);
     yield* send({
       thread,
       owner: reportTo,
       key: `hold:${itemId}`,
       active: { holdId: TurnItemId.make(itemId) },
-      text: `[T3 Code: ${threadName(thread)}, which reports to you, is held.]\n\n${describeKeepWarmHold(hold)} It continues on its own when the hold ends; you need not act unless the work cannot wait (then move it to another account with t3_thread_configure).`,
+      text: `[T3 Code: ${threadName(thread)}, which reports to you, is ${notice.state}.]\n\n${notice.body}`,
       outcome: "updated",
-      summary: `${threadName(thread)} is held`,
+      summary: `${threadName(thread)} is ${notice.state}`,
     });
   });
 

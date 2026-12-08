@@ -436,6 +436,12 @@ it.effect.each([
   ],
   ["a Markdown link", `[Review](t3-thread://v1/${delegatedId})`, "runtime_mode_escalation_denied"],
   ["a hyphenated and escaped prefix", "60114142-4ad8%2D4dea", "ran"],
+  ["a hyphenated prefix", "60114142-4ad8-4dea", "runtime_mode_escalation_denied"],
+  [
+    "the whole trailing uuid of an id",
+    twinIds[0]!.slice("mcp:".length),
+    "runtime_mode_escalation_denied",
+  ],
   ["an archived thread's hash prefix", "5DF7ED4E96", "runtime_mode_escalation_denied"],
   ["an ambiguous short id", "abcdef12", "invalid_request"],
   ["a uuid that is not the trailing one", "b362d26a", "ran"],

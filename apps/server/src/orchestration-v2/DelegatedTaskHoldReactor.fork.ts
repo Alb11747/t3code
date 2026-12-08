@@ -194,7 +194,7 @@ const make = Effect.gen(function* () {
       commandId: CommandId.make(`server:${messageId}`),
       threadId: ownerId,
       messageId,
-      text: `Delegated task ${task.id} in thread ${child.id} is waiting on a usage hold. ${outcome.reason} The next router release or check is at ${hold.releaseAt}. ${outcome.next}`,
+      text: `Delegated task ${task.id} in thread ${child.id} ${hold.kind === "pin" ? "is waiting on a usage hold" : "is stalled on a usage limit"}. ${outcome.reason} The next router release or check is at ${hold.releaseAt}. ${outcome.next}`,
       notification: {
         source: { kind: "delegated_task", taskIds: [task.id], childThreadId: child.id },
         outcome: "updated",

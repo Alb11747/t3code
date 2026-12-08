@@ -534,11 +534,13 @@ export function describeKeepWarmHold(hold: ClaudeKeepWarmHold): string {
   const timing = hold.resetUnknown
     ? `The router checks again at ${hold.releaseAt}.`
     : `The usage window resets at ${hold.resetAt}.`;
+  // A keep-warm wait is a stall, never a hold: its cache is warm, and moving it rewrites it cold.
+  const warm = hold.kind === "pin" ? "" : " Stalled with the prompt cache kept warm.";
   if (hold.protectedReserve) {
-    return `The router is holding requests on ${account} to protect its usage reserve. ${timing}`;
+    return `The router is holding requests on ${account} to protect its usage reserve.${warm} ${timing}`;
   }
   if (hold.reason === "short_cap") {
-    return `${hold.account ?? "This account"} reached its short-session cap, which keeps the rest of its 5-hour limit for long-running threads. ${timing}`;
+    return `${hold.account ?? "This account"} reached its short-session cap, which keeps the rest of its 5-hour limit for long-running threads.${warm} ${timing}`;
   }
   // The account has quota left; the router spreads it over the window, whatever the thread's pin.
   if (hold.paced) {
@@ -594,7 +596,10 @@ export function routerHoldOutcome(
       releaseAt: hold.releaseAt,
       action,
     },
-    next: `The run is held. To unblock it early, use t3_thread_stall_action { threadId: ${JSON.stringify(threadId)}, action: ${JSON.stringify(action)}${requirement} }.${fallback}`,
+    next:
+      hold.kind === "pin"
+        ? `The run is held. To unblock it early, use t3_thread_stall_action { threadId: ${JSON.stringify(threadId)}, action: ${JSON.stringify(action)}${requirement} }.${fallback}`
+        : `The run is stalled with its prompt cache kept warm and resumes on its own; do not move it to another account, which rewrites its cache cold. To run it now anyway, use t3_thread_stall_action { threadId: ${JSON.stringify(threadId)}, action: ${JSON.stringify(action)} }.`,
   };
 }
 
