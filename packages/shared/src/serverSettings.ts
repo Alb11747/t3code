@@ -72,12 +72,25 @@ const TEXT_GENERATION_FALLBACK_DRIVERS = [
   "antigravity",
 ].map((driver) => ProviderDriverKind.make(driver));
 
-/** Configured instances come after every default instance, so they only win when no default qualifies. */
 export function fallbackTextGenerationModelSelection(
   providerInstances: ServerSettings["providerInstances"],
   isEnabled: (instanceId: ProviderInstanceId, driver: ProviderDriverKind, model: string) => boolean,
   options?: { readonly defaultModelSelection?: ModelSelection | null },
 ): ModelSelection | null {
+  for (const { selection, driver } of textGenerationFallbackCandidates(
+    providerInstances,
+    options,
+  )) {
+    if (isEnabled(selection.instanceId, driver, selection.model)) return selection;
+  }
+  return null;
+}
+
+/** Configured instances come after every default instance, so they only win when no default qualifies. */
+export function* textGenerationFallbackCandidates(
+  providerInstances: ServerSettings["providerInstances"],
+  options?: { readonly defaultModelSelection?: ModelSelection | null },
+) {
   const threadDefault = options?.defaultModelSelection;
   // The thread default's custom model wins on its instance; the driver default still serves when that model is unusable.
   const selectionsFor = (instanceId: ProviderInstanceId, driver: ProviderDriverKind) => {
@@ -104,10 +117,9 @@ export function fallbackTextGenerationModelSelection(
   ];
   for (const [instanceId, driver] of candidates) {
     for (const selection of selectionsFor(instanceId, driver)) {
-      if (isEnabled(instanceId, driver, selection.model)) return selection;
+      yield { driver, selection };
     }
   }
-  return null;
 }
 
 function defaultTextGenerationModel(driver: ProviderDriverKind): string {

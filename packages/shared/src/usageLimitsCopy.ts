@@ -1,6 +1,5 @@
 import type {
   CodexCreditPolicy,
-  CodexExhaustionMode,
   CodexPrimedReset,
   ProviderConsumeResetCreditInput,
   ServerProviderResetCredits,
@@ -53,14 +52,6 @@ export function formatCodexExpectedReset(
   const window = resolve(reset.window === "5h" ? msg("5-hour window") : msg("Weekly window"));
   return resolve(msg`Expected reset ${{ date }} (${{ timezone }}) · ${{ window }}`);
 }
-
-export function formatCodexExhaustionMode(mode: CodexExhaustionMode, resolve: M = mFallback) {
-  return resolve(mode === "full" ? msg("Stop at 100%") : msg("Stop when credits start draining"));
-}
-
-export const codexExhaustionModeHelp = msg(
-  "Hub-routed accounts follow the router’s mode. A primed reset uses drain mode.",
-);
 
 export function formatCodexPrimedReset(
   reset: CodexPrimedReset,

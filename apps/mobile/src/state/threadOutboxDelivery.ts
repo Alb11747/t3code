@@ -1190,6 +1190,11 @@ export function createThreadOutboxDelivery(): {
         ),
         uploadedAttachments: prepared.attachments,
         modelSelection: sendSettings.modelSelection,
+        ...(creation.implicitModel &&
+        sendSettings.modelSelection.instanceId === queuedMessage.modelSelection?.instanceId &&
+        sendSettings.modelSelection.model === queuedMessage.modelSelection?.model
+          ? { implicitModel: true as const }
+          : {}),
         runtimeMode: sendSettings.runtimeMode,
         interactionMode: sendSettings.interactionMode,
         workspaceMode: workspace.workspaceMode,

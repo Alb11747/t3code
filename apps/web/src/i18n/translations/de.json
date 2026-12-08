@@ -22915,12 +22915,8 @@
       }
     ]
   ],
-  "bbede2549a0c133d": "Bei 100 % stoppen",
   "c66a06d133a94895": ["Reset vorbereitet bis ", ["date"], ", 1 Einlösung"],
   "a8c0188a2427b22f": ["Reset vorbereitet bis ", ["date"], ", ", ["count"], " Einlösungen"],
-  "b29de1868d592224": "Stoppmodus",
-  "0630ce81f65a1dc2": "Stoppen, sobald Guthaben verbraucht wird",
-  "9ed8825302b57337": "Konten, die über einen Router laufen, verwenden dessen Modus. Ein vorbereiteter Reset verwendet den Modus für Guthabenverbrauch.",
   "f9365a94ba556723": [
     [
       "count",

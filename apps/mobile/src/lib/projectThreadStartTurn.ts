@@ -43,6 +43,7 @@ export interface ProjectThreadStartTurnSpec {
   readonly worktreeRepositories?: ReadonlyArray<string>;
   readonly worktreeBranchName: string;
   readonly accountChoice?: ThreadAccountChoice;
+  readonly implicitModel?: true;
 }
 
 export function buildProjectThreadStartTurnInput(spec: ProjectThreadStartTurnSpec) {
@@ -63,6 +64,7 @@ export function buildProjectThreadStartTurnInput(spec: ProjectThreadStartTurnSpe
       attachments: spec.uploadedAttachments,
     },
     modelSelection: spec.modelSelection,
+    ...(spec.implicitModel ? { implicitModel: true } : {}),
     titleSeed: title,
     runtimeMode: spec.runtimeMode,
     interactionMode: spec.interactionMode,

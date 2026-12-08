@@ -229,6 +229,11 @@ export interface StartThreadTurnInput extends ThreadCommandInput {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   readonly bootstrap?: StartThreadBootstrap;
+  /**
+   * Fork: the model came from the project default, not a pick or a sticky choice, so the server
+   * may start a new thread on the fallback model while Codex is out.
+   */
+  readonly implicitModel?: boolean;
   readonly sourceProposedPlan?: { readonly threadId: ThreadId; readonly planId: PlanId };
   /** Compact first: the server queues `/compact` and runs this message right after it succeeds. */
   readonly compactFirst?: boolean;
@@ -939,6 +944,7 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
       title: input.titleSeed ?? thread.title,
       generateTitle: input.titleSeed !== undefined,
       modelSelection: input.modelSelection ?? thread.modelSelection,
+      ...(input.implicitModel === true ? { implicitModel: true as const } : {}),
       runtimeMode: input.runtimeMode,
       interactionMode: input.interactionMode,
       workspaceStrategy,

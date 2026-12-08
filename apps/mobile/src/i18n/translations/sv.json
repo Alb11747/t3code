@@ -13847,11 +13847,6 @@
   "a4ca8b45c2ea3abe": "Meddelandet är inte tillgängligt.",
   "adce986904f56c06": "1 tur slutförd",
   "ffcfc3d5389fdadb": "Öppna chatt",
-  "bbede2549a0c133d": "Stoppa vid 100 %",
   "c66a06d133a94895": ["Återställning förberedd till ", ["date"], ", 1 inlösen"],
-  "a8c0188a2427b22f": ["Återställning förberedd till ", ["date"], ", ", ["count"], " inlösen"],
-  "b644d4efe89fd660": ["Stoppläge: ", ["mode"]],
-  "0630ce81f65a1dc2": "Stoppa när krediter börjar förbrukas",
-  "9ed8825302b57337": "Konton som går via en router följer dess läge. En förberedd återställning använder läget för kreditförbrukning.",
-  "b29de1868d592224": "Stoppläge"
+  "a8c0188a2427b22f": ["Återställning förberedd till ", ["date"], ", ", ["count"], " inlösen"]
 }

@@ -68,6 +68,8 @@ const QueuedNewChat = Schema.Struct({
   attachments: Schema.Array(QueuedAttachment),
   title: Schema.String,
   modelSelection: ModelSelection,
+  /** Fork: the composer had no pick, so the server may start on the fallback model. */
+  implicitModel: Schema.optional(Schema.Literal(true)),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   projectId: ProjectId,
@@ -297,6 +299,7 @@ async function deliver(chat: QueuedNewChat) {
             ...(chat.context ? { context: chat.context } : {}),
           },
           modelSelection: chat.modelSelection,
+          ...(chat.implicitModel ? { implicitModel: true } : {}),
           titleSeed: chat.title,
           runtimeMode: chat.runtimeMode,
           interactionMode: chat.interactionMode,

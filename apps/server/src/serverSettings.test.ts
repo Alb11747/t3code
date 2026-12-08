@@ -2024,6 +2024,33 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
       },
     };
 
+    it.effect("ignores the retired Codex exhaustion mode in settings and policy", () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        yield* fs.writeFileString(
+          config.settingsPath,
+          JSON.stringify({ codexExhaustionMode: "drain", defaultAutoPull: true }),
+        );
+
+        const settings = yield* service.getSettings;
+        assert.isTrue(settings.defaultAutoPull);
+        assert.isFalse(settings.enableAgentDeviceAccess);
+        assert.notProperty(settings, "codexExhaustionMode");
+        assert.deepEqual(service.managedPolicy?.lockedSettings, ["enableAgentDeviceAccess"]);
+        yield* service.updateSettings({ defaultAutoPull: false });
+        assert.notInclude(yield* fs.readFileString(config.settingsPath), "codexExhaustionMode");
+      }).pipe(
+        Effect.provide(
+          layerServerSettings({
+            ...policy,
+            settings: { ...policy.settings, codexExhaustionMode: { value: "full", locked: true } },
+          }),
+        ),
+      ),
+    );
+
     it.effect("uses policy defaults until the user picks something else", () =>
       Effect.gen(function* () {
         const service = yield* ServerSettingsModule.ServerSettingsService;

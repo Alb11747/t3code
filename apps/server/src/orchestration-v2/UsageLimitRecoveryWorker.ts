@@ -1,3 +1,5 @@
+import * as ProjectService from "../project/ProjectService.ts";
+import * as Option from "effect/Option";
 import { CommandId, MessageId, type OrchestrationV2Command } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -16,10 +18,10 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import { CODEX_USAGE_RECHECK_MS } from "@t3tools/shared/usageLimits";
 import { routineSpan } from "@t3tools/shared/observability";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
-const UNKNOWN_RESET_RECHECK_MS = 15 * 60 * 1000;
 
 export function limitRecoveryCommand(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
@@ -71,8 +73,7 @@ export function limitRecoveryCommand(
       limitRecovery: {
         runId: thread.latestRunId,
         // Keep the old ISO field decodable. This timestamp is a check, not a reported reset.
-        resetAt:
-          resetAt ?? DateTime.formatIso(DateTime.makeUnsafe(nowMs + UNKNOWN_RESET_RECHECK_MS)),
+        resetAt: resetAt ?? DateTime.formatIso(DateTime.makeUnsafe(nowMs + CODEX_USAGE_RECHECK_MS)),
         ...(resetAt === null ? { resetUnknown: true as const } : {}),
         autoResume,
         snooze: snooze && resetAt !== null && resetMs > nowMs,
@@ -121,6 +122,25 @@ const affectsLimitRecovery = (event: OrchestrationV2DomainEvent) =>
 const makeSweep = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const threads = yield* ThreadManagement.ThreadManagementService;
+  const projects = Option.getOrUndefined(
+    yield* Effect.serviceOption(ProjectService.ProjectService),
+  );
+  const recoveryCwd = Effect.fnUntraced(function* (
+    threadId: import("@t3tools/contracts").ThreadId,
+  ) {
+    const records = yield* threads
+      .getThreadRecords(threadId, [])
+      .pipe(Effect.orElseSucceed(() => undefined));
+    if (!records) return undefined;
+    const thread = records.thread;
+    if (thread.worktreePath) return thread.worktreePath;
+    return yield* (
+      projects?.getShell(thread.projectId).pipe(
+        Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot),
+        Effect.orElseSucceed(() => undefined),
+      ) ?? Effect.undefined
+    );
+  });
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const settings = yield* ServerSettings.ServerSettingsService;
   const due = DueHint.make();
@@ -182,35 +202,48 @@ const makeSweep = Effect.gen(function* () {
         const isDue = command?.type === "message.dispatch";
         if (!includeWaiting && !isDue) continue;
         const instanceId = thread.modelSelection.instanceId;
-        const sweepRefresh = refreshStartedAt.get(instanceId);
+        const sweepRefresh = thread.codex ? undefined : refreshStartedAt.get(instanceId);
         const refresh = isDue && sweepRefresh === undefined;
-        if (refresh) refreshStartedAt.set(instanceId, yield* Clock.currentTimeMillis);
-        const reading = yield* usage.check({
-          modelSelection: thread.modelSelection,
-          accountChoice: thread.accountChoice,
-          allowCodexCredits: thread.allowCodexCredits || thread.codexFunding === "allow-credits",
-          planUsageOnly:
-            thread.codex === true
-              ? usesCodexPlanQuota({
-                  funding: thread.codexFunding,
-                  legacyPlanOnly: thread.planUsageOnly,
-                  defaultPlanOnly: preferences.codexPlanUsageOnly,
-                  creditGrant: thread.allowCodexCredits,
-                })
-              : thread.planUsageOnly,
-          nativeSession: thread.nativeSession,
-          after: Math.max(
-            DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt),
-            isDue ? (sweepRefresh ?? 0) : 0,
-          ),
-          refresh,
-        });
+        if (refresh && !thread.codex)
+          refreshStartedAt.set(instanceId, yield* Clock.currentTimeMillis);
+        const reading = yield* usage
+          .check({
+            modelSelection: thread.modelSelection,
+            accountChoice: thread.accountChoice,
+            allowCodexCredits: thread.allowCodexCredits || thread.codexFunding === "allow-credits",
+            planUsageOnly:
+              thread.codex === true
+                ? usesCodexPlanQuota({
+                    funding: thread.codexFunding,
+                    legacyPlanOnly: thread.planUsageOnly,
+                    defaultPlanOnly: preferences.codexPlanUsageOnly,
+                    creditGrant: thread.allowCodexCredits,
+                  })
+                : thread.planUsageOnly,
+            nativeSession: thread.nativeSession,
+            ...(thread.codex === true ? { cwd: yield* recoveryCwd(thread.id) } : {}),
+            after: Math.max(
+              DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt),
+              isDue ? (sweepRefresh ?? 0) : 0,
+            ),
+            refresh,
+          })
+          .pipe(
+            // One slow launch read must not stall the sweep; an unknown reading waits.
+            Effect.timeoutOption("15 seconds"),
+            Effect.map((result) =>
+              result._tag === "Some" ? result.value : ({ status: "unknown" } as const),
+            ),
+          );
         const resetAt = reading.status === "limited" ? reading.resetAt : null;
+        // A limit with no future reset still has evidence that lasts until a recheck; continuing
+        // before then would send the message into a known-limited account.
+        const evidenceUntil = reading.status === "limited" ? reading.evidenceExpiresAt : undefined;
         const nextCheckAt =
           resetAt !== null && Date.parse(resetAt) > nowMs
             ? resetAt
-            : thread.codex === true && reading.status !== "available"
-              ? DateTime.formatIso(DateTime.makeUnsafe(nowMs + UNKNOWN_RESET_RECHECK_MS))
+            : evidenceUntil !== undefined && Date.parse(evidenceUntil) > nowMs
+              ? evidenceUntil
               : null;
         if (isDue && nextCheckAt !== null) {
           acted = true;
@@ -285,11 +318,20 @@ export const layerCodexHoldWake = Layer.effectDiscard(
     const usage = yield* ThreadUsage.ThreadUsageCheck;
     const settings = yield* ServerSettings.ServerSettingsService;
     const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const wake = (threadId?: Parameters<typeof outbox.wakeCodexHolds>[0]) =>
+    const wake = (...args: Parameters<typeof outbox.wakeCodexHolds>) =>
       outbox
-        .wakeCodexHolds(threadId)
+        .wakeCodexHolds(...args)
         .pipe(Effect.catch((cause) => Effect.logWarning("Could not wake held Codex runs", cause)));
-    yield* forkParked(Stream.runForEach(usage.codexChanges ?? Stream.never, () => wake()));
+    // Until hub sources first load, a source-driven wake could only re-hold hub runs.
+    let sourcesReady = usage.codexSourcesReady === undefined;
+    const sourceWake = () =>
+      sourcesReady ? wake() : wake(undefined, undefined, { skipHub: true });
+    yield* forkParked(Stream.runForEach(usage.codexChanges ?? Stream.never, sourceWake));
+    yield* forkParked(
+      Stream.runForEach(usage.codexCredentialChanges ?? Stream.never, (instances) =>
+        wake(undefined, instances, sourcesReady ? undefined : { skipHub: true }),
+      ),
+    );
     yield* forkParked(
       outbox.hasCodexQuotaHolds.pipe(
         Effect.flatMap((held) => (held ? usage.refreshCodexCreditPolicies : Effect.void)),
@@ -303,7 +345,7 @@ export const layerCodexHoldWake = Layer.effectDiscard(
       settings.streamChanges.pipe(
         Stream.map(({ codexPaused, codexPlanUsageOnly }) => `${codexPaused}:${codexPlanUsageOnly}`),
         Stream.changes,
-        Stream.runForEach(() => wake()),
+        Stream.runForEach(sourceWake),
       ),
     );
     yield* forkParked(
@@ -311,6 +353,15 @@ export const layerCodexHoldWake = Layer.effectDiscard(
         event.type === "thread.metadata-updated" ? wake(event.threadId) : Effect.void,
       ),
     );
-    yield* wake();
+    yield* forkParked(
+      (usage.codexSourcesReady ?? Effect.void).pipe(
+        Effect.andThen(
+          Effect.sync(() => {
+            sourcesReady = true;
+          }),
+        ),
+        Effect.andThen(wake()),
+      ),
+    );
   }),
 );

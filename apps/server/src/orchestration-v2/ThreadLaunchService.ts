@@ -120,6 +120,8 @@ export interface ThreadLaunchInput {
   /** The caller chose `title`, so a first message keeps it. */
   readonly titleRenamed?: boolean;
   readonly modelSelection: ModelSelection;
+  /** Fork: no explicit or sticky model, so the first turn may start on the fallback model. */
+  readonly implicitModel?: true;
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
   readonly toolOverrides?: ThreadToolOverrides;
@@ -1736,6 +1738,7 @@ const make = Effect.gen(function* () {
                 title: input.title,
                 ...(input.titleRenamed === true ? { titleRenamed: true } : {}),
                 modelSelection: input.modelSelection,
+                ...(input.implicitModel === true ? { implicitModel: true } : {}),
                 runtimeMode: input.runtimeMode,
                 interactionMode: input.interactionMode,
                 ...(launchAccountChoice === null ? {} : { accountChoice: launchAccountChoice }),
@@ -1837,6 +1840,7 @@ const make = Effect.gen(function* () {
                 commandId: messageCommandId,
                 threadId,
                 modelSelection: input.modelSelection,
+                ...(input.implicitModel === true ? { implicitModel: true } : {}),
                 dispatchMode: { type: "defer_start", workspaceStrategy },
                 createdBy: input.createdBy,
                 creationSource: input.creationSource,

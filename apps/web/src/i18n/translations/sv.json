@@ -22717,12 +22717,8 @@
       }
     ]
   ],
-  "bbede2549a0c133d": "Stoppa vid 100 %",
   "c66a06d133a94895": ["Återställning förberedd till ", ["date"], ", 1 inlösen"],
   "a8c0188a2427b22f": ["Återställning förberedd till ", ["date"], ", ", ["count"], " inlösen"],
-  "b29de1868d592224": "Stoppläge",
-  "0630ce81f65a1dc2": "Stoppa när krediter börjar förbrukas",
-  "9ed8825302b57337": "Konton som går via en router följer dess läge. En förberedd återställning använder läget för kreditförbrukning.",
   "f9365a94ba556723": [
     [
       "count",

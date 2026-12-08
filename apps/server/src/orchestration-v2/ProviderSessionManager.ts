@@ -394,6 +394,8 @@ export interface ProviderSessionManagerV2Shape {
   readonly otherWorkingThreads: (input: {
     readonly providerSessionId: ProviderSessionId;
     readonly threadId: ThreadId;
+    /** Fork: ignore runs still starting, which have sent the process nothing yet. */
+    readonly excludeStarting?: boolean;
   }) => Effect.Effect<ReadonlyArray<ThreadId>>;
   /**
    * Forgets that the thread has this provider thread loaded, so its next resume reaches the
@@ -553,10 +555,12 @@ function providerThreadLoadKey(input: {
       ? undefined
       : (input.runtime.normalizeThreadLoadModelSelection?.(input.modelSelection) ??
         input.modelSelection);
+  // Fork: Codex admission is per turn and must not reload a loaded thread by itself.
+  const { codexAdmission: _admission, ...runtimePolicy } = input.runtimePolicy ?? {};
   return JSON.stringify({
     providerThread: providerThreadRuntimeKey(input.providerThread),
     modelSelection: modelSelection ?? null,
-    runtimePolicy: input.runtimePolicy ?? null,
+    runtimePolicy: input.runtimePolicy === undefined ? null : runtimePolicy,
   });
 }
 
@@ -4317,8 +4321,11 @@ export const layerWithOptions = (
                   projectionStore.getThreadRecords(threadId, ["runs"]),
                   projectionStore.getThreadShell(threadId),
                   ({ runs }, shell) =>
-                    runs.some((run) => WORKING_RUN_STATUSES.has(run.status)) ||
-                    (shell?.pendingBackgroundTasks?.length ?? 0) > 0,
+                    runs.some(
+                      (run) =>
+                        WORKING_RUN_STATUSES.has(run.status) &&
+                        !(input.excludeStarting === true && run.status === "starting"),
+                    ) || (shell?.pendingBackgroundTasks?.length ?? 0) > 0,
                 ).pipe(
                   // An unreadable thread may still be working; never kill it unseen.
                   Effect.orElseSucceed(() => true),

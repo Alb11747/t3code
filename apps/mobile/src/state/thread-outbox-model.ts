@@ -59,6 +59,7 @@ const QueuedThreadCreationSchema = Schema.Struct({
   accountChoice: Schema.optional(ThreadAccountChoice),
   repositories: Schema.optional(Schema.Array(Schema.String)),
   startsFromRepositoryDefaults: Schema.optional(Schema.Boolean),
+  implicitModel: Schema.optional(Schema.Literal(true)),
 });
 
 export const QueuedThreadMessageSchema = Schema.Struct({
@@ -98,6 +99,8 @@ export interface QueuedThreadCreation {
   readonly repositories?: ReadonlyArray<string>;
   /** The project folder is no Git repository, so a new worktree needs no base branch. */
   readonly startsFromRepositoryDefaults?: boolean;
+  /** Fork: the model is the project default, so the server may start on the fallback model. */
+  readonly implicitModel?: true;
 }
 
 export interface QueuedThreadMessage {

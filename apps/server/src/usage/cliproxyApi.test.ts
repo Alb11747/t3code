@@ -551,6 +551,68 @@ describe("quota-router next-pick preview", () => {
     }),
   );
 
+  it.effect.each([true, false])(
+    "sends a versioned Codex funding preview (plan-only %s)",
+    (planOnly) =>
+      Effect.gen(function* () {
+        const seen: URL[] = [];
+        const api = yield* hubAnswering((url) => {
+          seen.push(url);
+          return Response.json({
+            codex_admission: {
+              version: 1,
+              state: "limited",
+              generation: "opaque",
+              revision: "west-1",
+              expires_at: "2099-01-01T00:00:00Z",
+            },
+          });
+        });
+        const pick = yield* api.nextPick(config, {
+          provider: "codex",
+          account: "pinned",
+          model: "gpt-5",
+          session: "bound",
+          codexAdmission: {
+            planOnly,
+            allowCredits: !planOnly,
+            defaultProtection: true,
+            retry: true,
+          },
+        });
+        expect(pick?.codexAdmission).toEqual({
+          version: 1,
+          state: "limited",
+          generation: "opaque",
+          revision: "west-1",
+          expires_at: "2099-01-01T00:00:00Z",
+        });
+        expect(Object.fromEntries(seen[0]!.searchParams)).toEqual({
+          provider: "codex",
+          account: "pinned",
+          model: "gpt-5",
+          session: "bound",
+          admission_version: "1",
+          plan_only: planOnly ? "1" : "0",
+          allow_credits: planOnly ? "0" : "1",
+          default_protection: "1",
+          retry: "1",
+        });
+      }),
+  );
+
+  it.effect.each([
+    { version: 2, state: "limited", generation: "opaque" },
+    { version: 1, state: "new-state", generation: "opaque" },
+  ])("ignores unsupported admission answers: %j", (codex_admission) =>
+    Effect.gen(function* () {
+      const api = yield* hubAnswering(() => Response.json({ account: "picked", codex_admission }));
+      const result = yield* api.nextPick(config, { provider: "codex" });
+      expect(result?.account).toBe("picked");
+      expect(result?.codexAdmission).toBeUndefined();
+    }),
+  );
+
   it.effect("keeps the account preview when a router sends an unfamiliar Codex quota shape", () =>
     Effect.gen(function* () {
       const api = yield* hubAnswering(() =>

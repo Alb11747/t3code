@@ -13763,11 +13763,6 @@
   "a4ca8b45c2ea3abe": "Message unavailable.",
   "adce986904f56c06": "Finished 1 turn",
   "ffcfc3d5389fdadb": "Open chat",
-  "bbede2549a0c133d": "Stop at 100%",
   "c66a06d133a94895": ["Reset primed until ", ["date"], ", 1 claim"],
-  "a8c0188a2427b22f": ["Reset primed until ", ["date"], ", ", ["count"], " claims"],
-  "b644d4efe89fd660": ["Exhaustion mode: ", ["mode"]],
-  "0630ce81f65a1dc2": "Stop when credits start draining",
-  "9ed8825302b57337": "Hub-routed accounts follow the router’s mode. A primed reset uses drain mode.",
-  "b29de1868d592224": "Exhaustion mode"
+  "a8c0188a2427b22f": ["Reset primed until ", ["date"], ", ", ["count"], " claims"]
 }

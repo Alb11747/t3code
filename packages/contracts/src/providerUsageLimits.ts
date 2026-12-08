@@ -9,6 +9,51 @@ import {
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 
+export const CodexAdmissionContext = Schema.Struct({
+  instanceId: ProviderInstanceId,
+  model: TrimmedNonEmptyString,
+  funding: Schema.Literals(["plan-only", "credit-enabled"]),
+  route: Schema.Literals(["native", "hub"]),
+  generation: TrimmedNonEmptyString,
+  credentialEpoch: Schema.optional(TrimmedNonEmptyString),
+  loginFingerprint: Schema.optional(TrimmedNonEmptyString),
+  sourceId: Schema.optional(UsageLimitSourceId),
+  pin: Schema.optional(TrimmedNonEmptyString),
+  /** Opaque hash of a hub source's endpoint, management credentials and unfiltered pool. */
+  sourceIdentity: Schema.optional(TrimmedNonEmptyString),
+  session: Schema.optional(TrimmedNonEmptyString),
+  retry: Schema.optional(Schema.Literal(true)),
+  grant: Schema.optional(Schema.Literal(true)),
+  defaultProtection: Schema.optional(Schema.Boolean),
+});
+export type CodexAdmissionContext = typeof CodexAdmissionContext.Type;
+
+/** Same dispatch route, ignoring which credential generation produced the evidence. */
+export function sameCodexAdmissionRoute(a: CodexAdmissionContext, b: CodexAdmissionContext) {
+  return (
+    a.instanceId === b.instanceId &&
+    a.model === b.model &&
+    a.funding === b.funding &&
+    a.route === b.route &&
+    a.sourceId === b.sourceId &&
+    a.pin === b.pin &&
+    a.session === b.session &&
+    a.retry === b.retry &&
+    a.grant === b.grant &&
+    a.defaultProtection === b.defaultProtection
+  );
+}
+
+export function sameCodexAdmissionContext(a: CodexAdmissionContext, b: CodexAdmissionContext) {
+  return (
+    sameCodexAdmissionRoute(a, b) &&
+    a.generation === b.generation &&
+    a.credentialEpoch === b.credentialEpoch &&
+    a.loginFingerprint === b.loginFingerprint &&
+    a.sourceIdentity === b.sourceIdentity
+  );
+}
+
 /** Stable per-provider ids let sparse updates merge with full probes. */
 export const ServerProviderUsageWindow = Schema.Struct({
   id: TrimmedNonEmptyString,
@@ -72,6 +117,7 @@ export const ServerProviderUsageLimits = Schema.Struct({
   credentialFingerprint: Schema.optional(TrimmedNonEmptyString),
   resetCredits: Schema.optional(ServerProviderResetCredits),
   usageCredits: Schema.optional(ServerProviderUsageCredits),
+  spendControlReached: Schema.optional(Schema.Boolean),
   planType: Schema.optional(TrimmedNonEmptyString),
   rateLimitReached: Schema.optional(Schema.Literal(true)),
   externalUsage: Schema.optional(
@@ -94,6 +140,8 @@ export type ServerProviderUsageLimits = typeof ServerProviderUsageLimits.Type;
 /** Partial updates merge windows by id; omitted windows remain unchanged. */
 export const ProviderUsageLimitsUpdate = Schema.Struct({
   windows: Schema.Array(ServerProviderUsageWindow),
+  planType: Schema.optional(TrimmedNonEmptyString),
+  rateLimitReached: Schema.optional(Schema.Boolean),
 });
 export type ProviderUsageLimitsUpdate = typeof ProviderUsageLimitsUpdate.Type;
 
@@ -163,12 +211,6 @@ export const CodexExpectedReset = Schema.Struct({
   timezone: Schema.optional(TrimmedNonEmptyString),
   source: TrimmedNonEmptyString,
 });
-export const CodexExhaustionMode = Schema.Literals(["full", "drain"]);
-export type CodexExhaustionMode = typeof CodexExhaustionMode.Type;
-export const DEFAULT_CODEX_EXHAUSTION_MODE: CodexExhaustionMode = "full";
-// Older routers use drain even when they do not expose an account's effective mode.
-export const LEGACY_CODEX_ROUTER_EXHAUSTION_MODE: CodexExhaustionMode = "drain";
-
 export const CodexPrimedReset = Schema.Struct({
   account: RouterAccountAlias,
   claims_remaining: NonNegativeInt,
@@ -181,9 +223,7 @@ export const CodexCreditPolicy = Schema.Struct({
   enabled: Schema.Boolean,
   expected_resets: Schema.Array(CodexExpectedReset),
   revision: TrimmedNonEmptyString,
-  mode: Schema.optional(CodexExhaustionMode),
   primed_resets: Schema.optional(Schema.Array(CodexPrimedReset)),
-  effective_modes: Schema.optional(Schema.Record(Schema.String, CodexExhaustionMode)),
 });
 export type CodexCreditPolicy = typeof CodexCreditPolicy.Type;
 export const CodexCreditProtectionInput = Schema.Struct({

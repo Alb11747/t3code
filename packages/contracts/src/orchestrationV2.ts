@@ -49,6 +49,7 @@ import {
 } from "./baseSchemas.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
+import { CodexAdmissionContext } from "./providerUsageLimits.ts";
 import { ClaudeKeepWarmHold } from "./claudeKeepWarm.fork.ts";
 import { ThreadAccountChoice, ThreadPaced } from "./threadAccount.fork.ts";
 import { ThreadReportTo } from "./threadReportTo.fork.ts";
@@ -521,6 +522,8 @@ export const CodexUsageHold = Schema.Struct({
   token: EventId,
   reason: Schema.Literals(["paused", "usage-limit"]),
   quotaLimited: Schema.optional(Schema.Literal(true)),
+  evidenceExpiresAt: Schema.optional(IsoDateTime),
+  admissionContext: Schema.optional(CodexAdmissionContext),
   resetAt: Schema.NullOr(IsoDateTime),
   expectedResetAt: Schema.optional(IsoDateTime),
   expectedResetExpiresAt: Schema.optional(IsoDateTime),
@@ -3670,6 +3673,8 @@ export const OrchestrationV2Command = Schema.Union([
     title: TrimmedNonEmptyString,
     titleRenamed: Schema.optional(Schema.Boolean),
     modelSelection: ModelSelection,
+    /** Fork: no explicit or sticky model was chosen, so the server may start on the fallback. */
+    implicitModel: Schema.optional(Schema.Literal(true)),
     runtimeMode: RuntimeMode,
     interactionMode: ProviderInteractionMode,
     accountChoice: Schema.optional(Schema.NullOr(ThreadAccountChoice)),
@@ -4018,6 +4023,8 @@ export const OrchestrationV2Command = Schema.Union([
     attachments: Schema.Array(ChatAttachment),
     titleSeed: Schema.optional(TrimmedNonEmptyString),
     modelSelection: Schema.optional(ModelSelection),
+    /** Fork: no explicit or sticky model was chosen, so the server may start on the fallback. */
+    implicitModel: Schema.optional(Schema.Literal(true)),
     sourcePlanRef: Schema.optional(Schema.Struct({ threadId: ThreadId, planId: PlanId })),
     restartContinuationOfRunId: Schema.optional(RunId),
     usageLimitContinuationOfRunId: Schema.optional(RunId),
@@ -4751,6 +4758,8 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   title: TrimmedNonEmptyString,
   generateTitle: Schema.optional(Schema.Boolean),
   modelSelection: ModelSelection,
+  /** Fork: no explicit or sticky model was chosen, so the server may start on the fallback. */
+  implicitModel: Schema.optional(Schema.Literal(true)),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,

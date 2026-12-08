@@ -22986,7 +22986,6 @@
       }
     ]
   ],
-  "bbede2549a0c133d": "Arrêter à 100 %",
   "c66a06d133a94895": ["Réinitialisation prête jusqu’au ", ["date"], ", 1 utilisation"],
   "a8c0188a2427b22f": [
     "Réinitialisation prête jusqu’au ",
@@ -22995,9 +22994,6 @@
     ["count"],
     " utilisations"
   ],
-  "b29de1868d592224": "Mode d’arrêt",
-  "0630ce81f65a1dc2": "Arrêter dès que les crédits diminuent",
-  "9ed8825302b57337": "Les comptes passant par un routeur suivent son mode. Une réinitialisation préparée utilise le mode de consommation des crédits.",
   "f9365a94ba556723": [
     [
       "count",

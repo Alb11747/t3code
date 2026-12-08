@@ -52,6 +52,7 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import { createModelSelection } from "@t3tools/shared/model";
+import { isImplicitNewThreadModel } from "../../lib/implicitModelSelection.fork.ts";
 import { type SetStateAction, useLayoutEffect, useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -1573,6 +1574,10 @@ export function useComposerSend(input: ComposerSendInput) {
       : null;
     // Keep new-thread flows from reusing this draft while attachments and worktree setup settle.
     if (sentDraftThreadRef) markPromotedDraftThreadByRef(sentDraftThreadRef);
+    // Read before clearing: an emptied draft can be removed with its explicit-pick flag.
+    const modelPickedExplicitly =
+      useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)
+        ?.modelSelectionExplicit === true;
     clearComposerDraftContent(composerDraftTarget);
     // The prompt ref and cursor belong to the thread on screen, which may no longer be this one.
     if (currentRouteThreadKeyRef.current === routeThreadKey) {
@@ -1587,6 +1592,13 @@ export function useComposerSend(input: ComposerSendInput) {
       ctxSelectedModelSelection.options,
     );
 
+    const isImplicitModel = (selection: ModelSelection) =>
+      isImplicitNewThreadModel({
+        selection,
+        explicit: modelPickedExplicitly,
+        projectDefault: activeProjectDefaultModelSelection,
+        hasStickyProvider: useComposerDraftStore.getState().stickyActiveProvider !== null,
+      });
     let failure: AtomCommandResult<unknown, unknown> | null = null;
 
     if (failure === null && isServerThread) {
@@ -1692,6 +1704,9 @@ export function useComposerSend(input: ComposerSendInput) {
           ...(compactBeforeSend ? { compactFirst: true } : {}),
           ...(freshArm === undefined ? {} : { freshContext: true }),
           ...(bootstrap ? { bootstrap } : {}),
+          ...(isLocalDraftThread && isImplicitModel(threadCreateModelSelection)
+            ? { implicitModel: true }
+            : {}),
           createdAt: messageCreatedAt,
         },
       });

@@ -1,3 +1,4 @@
+import { CodexAdmissionProbe } from "../../usage/CodexAdmissionProbe.fork.ts";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import {
   makeProviderTextDeltaCoalescer,
@@ -856,6 +857,7 @@ function withConfigReadBeforeTurnStart(
   entries: ReadonlyArray<CodexReplay.CodexAppServerReplayEntry>,
   threadName = CODEX_TEST_THREAD_TITLE,
   preparedStartRetries = false,
+  readConfigForTurn = (_id: number) => true,
 ): Array<CodexReplay.CodexAppServerReplayEntry> {
   const result: Array<CodexReplay.CodexAppServerReplayEntry> = [];
   let offset = 0;
@@ -904,11 +906,13 @@ function withConfigReadBeforeTurnStart(
           namedThreads.add(params.threadId);
           exchanges.push(["thread/name/set", { threadId: params.threadId, name: threadName }, {}]);
         }
-        exchanges.push([
-          "config/read",
-          { cwd: params.cwd, includeLayers: false },
-          { config: {}, origins: {} },
-        ]);
+        if (readConfigForTurn(frame.id)) {
+          exchanges.push([
+            "config/read",
+            { cwd: params.cwd, includeLayers: false },
+            { config: {}, origins: {} },
+          ]);
+        }
       }
       for (const [method, requestParams, response] of exchanges) {
         const id = frame.id + offset;
@@ -1642,6 +1646,74 @@ describe("CodexAdapterV2 session initialize", () => {
         // The credit gate admits the prepared prompt once; overload retries resend it.
         assert.equal(creditGates, 1);
       }
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
+  it.effect("parks a turn Codex refused with a usage limit before accepting it", () =>
+    Effect.gen(function* () {
+      const session = yield* openReplaySession(
+        makeCodexReplayTranscript({
+          scenario: "turn-start-usage-limit",
+          entries: [
+            ...turnPreamble.slice(0, 6),
+            requestWritten,
+            {
+              type: "emit_inbound",
+              label: "usage limit",
+              frame: {
+                id: 3,
+                error: {
+                  code: -32000,
+                  message: "You've hit your usage limit. Try again at May 19th, 2099 12:03 PM.",
+                  data: { codexErrorInfo: "usageLimitExceeded" },
+                },
+              },
+            },
+          ],
+        }),
+        undefined,
+        undefined,
+        true,
+      );
+      const threadId = ThreadId.make("thread-turn-start-usage-limit");
+      const providerThread = yield* session.ensureThread(threadId);
+      const parked: Array<string | null> = [];
+      const exit = yield* session.runtime
+        .startTurn({
+          ...makeCodexTestTurnInput({
+            threadId,
+            providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("turn-start-usage-limit-attempt"),
+            text: "Hello",
+          }),
+          parkCodexSubmission: ({ resetAt }) =>
+            Effect.sync(() => void parked.push(resetAt)).pipe(
+              Effect.andThen(
+                Effect.fail(
+                  new ProviderAdapter.ProviderAdapterProtocolError({
+                    driver: CodexAdapterV2.CODEX_DRIVER_KIND,
+                    detail: "held",
+                    reason: "codex_submission_held",
+                  }),
+                ),
+              ),
+            ),
+        })
+        .pipe(Effect.exit);
+      assert.equal(parked.length, 1);
+      assert.match(parked[0] ?? "", /^2099-05-19T/);
+      assert.isTrue(Exit.isFailure(exit));
     }).pipe(
       Effect.scoped,
       Effect.provide(
@@ -6556,7 +6628,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                     approvalPolicy: "never",
                     approvalsReviewer: "user",
                     sandboxPolicy: { type: "dangerFullAccess" },
-                    summary: "auto",
+                    summary: outcome === "completion-only" ? "concise" : "auto",
                     collaborationMode: { mode: "default", settings: { model: retryModel } },
                     ...(changedTier === undefined ? {} : { serviceTier: changedTier }),
                   },
@@ -6658,7 +6730,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 },
               },
               ...failureEntries(attempt, undefined, {
-                message: "Usage limit reached.",
+                message: "You’ve hit your usage limit. Try again at May 19th, 2099 12:03 PM.",
                 codexErrorInfo: "usageLimitExceeded",
               }),
             );
@@ -6728,7 +6800,20 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         const retryStarted = yield* Deferred.make<void>();
         const nativeCapacityWait = yield* Deferred.make<void>();
         const harness = yield* makeCodexReplayHarness(
-          makeCodexReplayTranscript({ scenario, entries }),
+          outcome === "completion-only"
+            ? {
+                exactRequests: true,
+                ...makeCodexReplayTranscript({
+                  scenario,
+                  entries: withConfigReadBeforeTurnStart(
+                    entries,
+                    undefined,
+                    false,
+                    (id) => id !== 4,
+                  ),
+                }),
+              }
+            : makeCodexReplayTranscript({ scenario, entries }),
           (event) => {
             if (event.type === "turn.terminal") return Queue.offer(milestones, event);
             if (
@@ -6758,7 +6843,22 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           attemptId: RunAttemptId.make(scenario),
           text: prompt,
         });
-        yield* harness.runtime.startTurn(turnInput);
+        yield* harness.runtime.startTurn(
+          outcome === "completion-only"
+            ? {
+                ...turnInput,
+                recheckCodexUsage: () =>
+                  Effect.succeed({
+                    kind: "allow",
+                    planUsageOnly: false,
+                    codexAdmission: {
+                      nativeRoute: true,
+                      config: { model_reasoning_summary: "concise" },
+                    },
+                  }),
+              }
+            : turnInput,
+        );
         if (changedTier !== undefined) {
           yield* harness.until(() =>
             harness.events.some(
@@ -10689,36 +10789,10 @@ describe("CodexAdapterV2 post-settle continuation", () => {
   );
 
   it.effect.each([
-    // regression: #27773 a first-request 429 only notifies the reset-less premium limit
-    {
-      name: "first-request-reset",
-      code: "usageLimitExceeded",
-      notification: false,
-      expectedClass: "usage_limit",
-    },
     {
       name: "router-429-without-rate-limit-headers",
       code: "usageLimitExceeded",
       message: "You’ve hit your usage limit. Try again at May 19th, 2099 12:03 PM.",
-      notification: false,
-      expectedClass: "usage_limit",
-    },
-    {
-      name: "newer-reset-during-read",
-      code: "usageLimitExceeded",
-      notification: false,
-      expectedClass: "usage_limit",
-    },
-    {
-      name: "reset-read-stop",
-      code: "usageLimitExceeded",
-      notification: false,
-      expectedClass: "usage_limit",
-    },
-    {
-      name: "reset-read-failure",
-      forkRetry: true,
-      code: "usageLimitExceeded",
       notification: false,
       expectedClass: "usage_limit",
     },
@@ -10964,6 +11038,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         const message = "message" in scenario ? scenario.message : "Provider stopped this request.";
         const errorInfo = "errorInfo" in scenario ? scenario.errorInfo : scenario.code;
         const resetAt = "2033-05-19T07:20:00.000Z";
+        if (scenario.name === "matching-details") {
+          yield* TestClock.setTime(Date.parse(resetAt) - 60_000);
+        }
         const snapshot = {
           type: "emit_inbound" as const,
           label: "account/rateLimits/updated",
@@ -10972,40 +11049,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             params: {
               rateLimits: {
                 limitId: "codex",
+                ...(scenario.name === "matching-details"
+                  ? { rateLimitReachedType: "rate_limit_reached" as const }
+                  : {}),
                 primary: { usedPercent: 100, resetsAt: 2000100000, windowDurationMins: 300 },
               },
             },
           },
-        };
-        const readsReset =
-          scenario.name === "first-request-reset" || scenario.name === "newer-reset-during-read";
-        const readsAccount =
-          readsReset ||
-          scenario.name === "reset-read-failure" ||
-          scenario.name === "reset-read-stop";
-        const premium = {
-          ...snapshot,
-          frame: {
-            method: "account/rateLimits/updated",
-            params: { rateLimits: { limitId: "premium", primary: null, secondary: null } },
-          },
-        };
-        const newerSnapshot = {
-          ...snapshot,
-          frame: {
-            method: "account/rateLimits/updated",
-            params: {
-              rateLimits: {
-                limitId: "codex",
-                primary: { usedPercent: 100, resetsAt: 2000200000, windowDurationMins: 300 },
-              },
-            },
-          },
-        };
-        const readRequest = {
-          type: "expect_outbound" as const,
-          label: "account/rateLimits/read",
-          frame: { id: 4, method: "account/rateLimits/read", params: null },
         };
         const transcript = makeCodexReplayTranscript({
           scenario: `codex-limit-${scenario.name}`,
@@ -11036,7 +11086,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             )
               ? [snapshot]
               : []),
-            ...(readsAccount ? [premium] : []),
             ...(scenario.name === "deferred-reset"
               ? [
                   {
@@ -11156,51 +11205,6 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 },
               },
             },
-            ...(readsAccount ? [readRequest] : []),
-            ...(scenario.name === "newer-reset-during-read" ? [newerSnapshot] : []),
-            ...(readsReset
-              ? [
-                  {
-                    type: "emit_inbound" as const,
-                    label: "account/rateLimits/read",
-                    frame: {
-                      id: 4,
-                      result: {
-                        ...premium.frame.params,
-                        rateLimitsByLimitId: { codex: snapshot.frame.params.rateLimits },
-                      },
-                    },
-                  },
-                ]
-              : []),
-            ...(scenario.name === "reset-read-stop"
-              ? [
-                  { ...premium, label: "reset-read-pending" },
-                  {
-                    type: "expect_outbound" as const,
-                    label: "turn/interrupt",
-                    frame: {
-                      id: 5,
-                      method: "turn/interrupt",
-                      params: { threadId: nativeThreadId, turnId: nativeTurnId },
-                    },
-                  },
-                  {
-                    type: "emit_inbound" as const,
-                    label: "turn/interrupt",
-                    frame: { id: 5, result: {} },
-                  },
-                ]
-              : []),
-            ...(readsAccount && !readsReset
-              ? [
-                  {
-                    type: "emit_inbound" as const,
-                    label: "account/rateLimits/read",
-                    frame: { id: 4, error: { code: -32600, message: "Not signed in." } },
-                  },
-                ]
-              : []),
             ...("resetAfter" in scenario ? [snapshot] : []),
             ...(scenario.name === "deferred-reset"
               ? [
@@ -11238,9 +11242,18 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               : []),
           ],
         });
-        const snapshotReceipt = yield* Deferred.make<void>();
-        const resetReadStarted = yield* Deferred.make<void>();
+        const snapshotReceipt =
+          yield* Deferred.make<
+            Parameters<NonNullable<CodexAdapterV2.CodexAdapterV2Options["onUsageLimits"]>>[0]
+          >();
         const methods: string[] = [];
+        const rejections: string[] = [];
+        const broker = yield* CodexAdmissionProbe;
+        const native =
+          scenario.name === "matching-details" ||
+          scenario.name === "deferred-reset" ||
+          scenario.name === "retry" ||
+          scenario.name === "chatgpt-workspace-limit";
         const harness = yield* makeCodexReplayHarness(
           transcript,
           undefined,
@@ -11251,37 +11264,30 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           undefined,
           undefined,
           undefined,
-          (entry) =>
-            entry.label === "reset-read-pending"
-              ? Deferred.succeed(resetReadStarted, undefined).pipe(Effect.asVoid)
-              : Effect.void,
-          () => Deferred.succeed(snapshotReceipt, undefined),
+          undefined,
+          (update) => Deferred.succeed(snapshotReceipt, update),
+        ).pipe(
+          Effect.provideService(CodexAdmissionProbe, {
+            ...broker,
+            // The broker gives a receipt only for a native route.
+            capture: () =>
+              Effect.succeed(native ? { generation: "fixture", plan: "plus" } : undefined),
+            reject: (_id, _receipt, rejection) =>
+              Effect.sync(() => {
+                rejections.push(rejection.id);
+              }),
+          }),
         );
-        yield* harness.runtime.startTurn(
-          makeCodexTestTurnInput({
+        yield* harness.runtime.startTurn({
+          ...makeCodexTestTurnInput({
             threadId: harness.threadId,
             providerThread: harness.providerThread,
             now: yield* DateTime.now,
             text: "Continue.",
             attemptId: RunAttemptId.make(`attempt-limit-${scenario.name}`),
           }),
-        );
-        if (scenario.name === "reset-read-stop") {
-          yield* Deferred.await(resetReadStarted);
-          yield* harness.runtime.interruptTurn({
-            providerThread: harness.providerThread,
-            providerTurnId: (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
-              driver: CodexAdapterV2.CODEX_DRIVER_KIND,
-              nativeTurnId,
-            }),
-          });
-          yield* harness.firstTerminal;
-          assert.lengthOf(
-            methods.filter((method) => method === "account/rateLimits/read"),
-            1,
-          );
-          return;
-        }
+          runtimePolicy: CODEX_TEST_RUNTIME_POLICY,
+        });
         if ("forkRetry" in scenario) {
           yield* harness.until(() =>
             harness.events.some(
@@ -11314,6 +11320,17 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         assert.equal(terminal?.status, "failed");
         if (terminal?.status !== "failed") return;
         assert.equal(terminal.failure.class, scenario.expectedClass);
+        assert.deepEqual(
+          rejections,
+          native && scenario.name !== "chatgpt-workspace-limit"
+            ? [`attempt-limit-${scenario.name}:1`]
+            : [],
+        );
+        if (scenario.name === "matching-details") {
+          const update = yield* Deferred.await(snapshotReceipt);
+          assert.equal(update.rateLimitReached, true);
+          assert.equal(terminal.failure.resetAt, null);
+        }
         if (scenario.name === "router-429-without-rate-limit-headers") {
           assert.equal(terminal.failure.code, "usageLimitExceeded");
           assert.match(terminal.failure.resetAt ?? "", /^2099-05-19T/);
@@ -11321,10 +11338,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         }
         assert.notInclude(terminal.failure.message, "dummy-sensitive");
         assert.equal(terminal.threadDisposition, "reusable");
-        if (scenario.name === "deferred-reset" || scenario.name === "first-request-reset")
-          assert.equal(terminal.failure.resetAt, resetAt);
-        if (scenario.name === "newer-reset-during-read")
-          assert.equal(terminal.failure.resetAt, "2033-05-20T11:06:40.000Z");
+        if (scenario.name === "deferred-reset") assert.equal(terminal.failure.resetAt, null);
         if (scenario.name === "matching-details")
           assert.equal(terminal.failure.message, "Detailed provider allowance explanation.");
         if ("resetAfter" in scenario) {

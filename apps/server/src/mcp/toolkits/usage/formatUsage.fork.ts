@@ -88,7 +88,6 @@ export function formatUsage(usage: ThreadAccountUsage, now: number): string {
       account.driver === "claudeAgent" || identity === account.driver ? "" : account.driver;
     const label = [driver, shortName(identity), account.plan ?? plan].filter(Boolean).join(" ");
     const parts = [label, ...account.windows.map(windowText)];
-    if (account.codexExhaustionMode) parts.push(`mode ${account.codexExhaustionMode}`);
     for (const reset of account.codexPrimedResets ?? []) {
       if (reset.claims_remaining > 0 && Date.parse(reset.expires_at) > now) {
         parts.push(formatCodexPrimedReset(reset, "en-US"));

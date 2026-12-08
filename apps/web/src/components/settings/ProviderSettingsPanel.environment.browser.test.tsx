@@ -25,7 +25,6 @@ const state = vi.hoisted(() => ({
   canWriteSettings: true,
   searchTargetId: null as string | null,
   readEnvironmentIds: [] as string[],
-  updateEnvironmentIds: [] as string[],
   mutationEnvironmentIds: [] as string[],
   refresh: vi.fn(),
   updateProvider: vi.fn(),
@@ -103,10 +102,7 @@ vi.mock(import("../../hooks/useSettings"), async (original) => ({
     state.readEnvironmentIds.push(environmentId);
     return state.settings;
   }) as never,
-  useUpdateEnvironmentSettings: ((environmentId: string) => {
-    state.updateEnvironmentIds.push(environmentId);
-    return state.updateSettings;
-  }) as never,
+  useUpdateEnvironmentSettings: (() => state.updateSettings) as never,
   useUpdateEnvironmentModelPreferences: (() => state.updateModelPreferences) as never,
   useToggleEnvironmentModelFavorite: (() => state.toggleFavorite) as never,
   usePersistEnvironmentProviderInstanceMutation: ((environmentId: string) => {
@@ -233,7 +229,6 @@ async function setup() {
   state.searchTargetId = null;
   state.providerAuth = null;
   state.readEnvironmentIds = [];
-  state.updateEnvironmentIds = [];
   state.mutationEnvironmentIds = [];
   state.updateSettings.mockReset();
   state.updateModelPreferences.mockReset();
@@ -248,27 +243,13 @@ async function setup() {
 }
 
 describe("EnvironmentProviderSettings routing", () => {
-  it("updates Codex exhaustion on the selected environment", async () => {
+  it("opens Codex settings with the retired exhaustion selector removed", async () => {
     await setup();
     await setProviders([provider()]);
     await using _screen = await render(panel({ targetInstanceId: codexId }));
-    const select = page.getByRole("combobox", { name: "Exhaustion mode" });
-    await expect.element(select).toHaveTextContent("Stop at 100%");
-    await userEvent.click(select.element());
-    await userEvent.click(
-      page.getByRole("option", { name: "Stop when credits start draining" }).element(),
-    );
-    expect(state.updateSettings).toHaveBeenCalledExactlyOnceWith({ codexExhaustionMode: "drain" });
-    expect(state.updateEnvironmentIds).toContain(environmentId);
-  });
-
-  it("disables the Codex exhaustion selector without provider-management permission", async () => {
-    await setup();
-    state.canManageProviders = false;
-    await setProviders([provider()]);
-    await using _screen = await render(panel({ targetInstanceId: codexId }));
-    await expect.element(page.getByRole("combobox", { name: "Exhaustion mode" })).toBeDisabled();
-    expect(state.updateSettings).not.toHaveBeenCalled();
+    await expect
+      .element(page.getByRole("combobox", { name: "Exhaustion mode" }))
+      .not.toBeInTheDocument();
   });
 
   it("does not substitute another account when the requested instance was removed", async () => {

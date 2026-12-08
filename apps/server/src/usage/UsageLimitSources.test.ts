@@ -123,8 +123,6 @@ it.effect("publishes a Codex credit policy through the server config subscriptio
   const policy = {
     enabled: true,
     revision: "0",
-    mode: "full",
-    effective_modes: { [alias]: "drain" },
     primed_resets: [
       {
         account: alias,
@@ -144,6 +142,7 @@ it.effect("publishes a Codex credit policy through the server config subscriptio
       },
     ],
   };
+  const legacyPolicy = { ...policy, mode: "full", effective_modes: { [alias]: "drain" } };
   const replies: Record<string, unknown> = {
     "auth-files": {
       files: [
@@ -158,7 +157,7 @@ it.effect("publishes a Codex credit policy through the server config subscriptio
     "auth-files/models": { models: [{ id: "gpt-5.4" }] },
     control: {
       accounts: [{ provider: "codex", auth_index: "forecast-slot", account: alias }],
-      codex_credits: policy,
+      codex_credits: legacyPolicy,
     },
     "api-call": {
       status_code: 200,
@@ -238,7 +237,7 @@ it.effect("publishes a Codex credit policy through the server config subscriptio
                         account: "forecast@example.test",
                       },
                     ],
-                    codex_credits: policy,
+                    codex_credits: legacyPolicy,
                   }
                 : replies[path];
             return HttpClientResponse.fromWeb(

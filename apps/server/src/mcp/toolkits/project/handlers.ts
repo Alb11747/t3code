@@ -525,6 +525,10 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           ...(input.generateTitle === undefined ? {} : { generateTitle: input.generateTitle }),
           ...(input.generateTitle === true ? {} : { titleRenamed: true }),
           modelSelection,
+          // Fork: the project default lets the server start on the fallback while Codex is out.
+          ...(explicitModel === undefined && caller === undefined
+            ? { implicitModel: true as const }
+            : {}),
           runtimeMode: startedRuntimeMode,
           interactionMode,
           // A worker gets its caller's tools as they are now; later changes stay with the caller.

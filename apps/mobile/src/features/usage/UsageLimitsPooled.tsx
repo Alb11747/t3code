@@ -22,7 +22,6 @@ import {
   collectLimitNotices,
   cursorUsageWindowDetails,
   formatCodexExpectedReset,
-  formatCodexExhaustionMode,
   formatCodexPrimedReset,
   formatDuration,
   formatUsageCredits,
@@ -858,11 +857,6 @@ export function UsageLimitAccountScreen({ route }: AccountScreenProps) {
               {account.plan ? (
                 <Text selectable className="text-sm text-foreground-muted">
                   {account.plan}
-                </Text>
-              ) : null}
-              {account.codexExhaustionMode ? (
-                <Text className="text-sm text-foreground-muted">
-                  {gt`Exhaustion mode: ${{ mode: formatCodexExhaustionMode(account.codexExhaustionMode, m) }}`}
                 </Text>
               ) : null}
               {account.codexPrimedResets

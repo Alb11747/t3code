@@ -1,3 +1,4 @@
+import { ProviderDriverKind } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { applyUsageLimitsUpdate, resolveUsageLimitsAfterProbe } from "./usageLimits.ts";
@@ -21,44 +22,35 @@ const weekly = {
 const published = { checkedAt, windows: [session, weekly] };
 
 describe("applyUsageLimitsUpdate", () => {
-  it.each([
-    { next: { usedPercent: 99 }, expected: undefined },
-    { next: { resetsAt: "2026-09-17T12:00:00.000Z" }, expected: undefined },
-    { next: {}, expected: true },
-  ])(
-    "only retains a Codex rate limit in the same full weekly window ($next)",
-    ({ next, expected }) => {
-      const fullWeek = { ...weekly, usedPercent: 100, resetsAt: "2026-09-10T12:00:00.000Z" };
-      const updated = applyUsageLimitsUpdate({
-        previous: { checkedAt, windows: [session, fullWeek], rateLimitReached: true },
-        checkedAt: "2026-09-03T12:00:05.000Z",
-        update: {
-          windows: [
-            { ...session, usedPercent: 55 },
-            { ...fullWeek, ...next },
-          ],
-        },
-      });
-      expect(updated?.rateLimitReached).toBe(expected);
-    },
-  );
+  it("keeps display-only flag state through a sparse update and accepts explicit false", () => {
+    const previous = { ...published, rateLimitReached: true } as const;
+    const update = { windows: [{ ...weekly, usedPercent: 99 }] };
+    const fresh = applyUsageLimitsUpdate({ previous, checkedAt, update });
+    expect(fresh?.rateLimitReached).toBe(true);
+    expect(
+      applyUsageLimitsUpdate({
+        previous: fresh,
+        checkedAt,
+        update: { windows: [], rateLimitReached: false },
+      })?.rateLimitReached,
+    ).toBeUndefined();
+  });
 
   it("returns the published object itself when no window moved", () => {
     const next = applyUsageLimitsUpdate({
       previous: published,
       checkedAt: "2026-09-03T12:00:05.000Z",
       update: {
-        windows: [
-          { ...weekly },
-          { id: "five_hour", kind: "session", label: "Session", usedPercent: 40 },
-        ],
+        windows: [{ ...weekly }, session],
       },
     });
     expect(next).toBe(published);
+    const driver = ProviderDriverKind.make("opencode");
     const scoped = { checkedAt, windows: [{ ...weekly, modelIds: ["opencode/a"] }] };
     const providerScoped = { checkedAt, windows: [{ ...weekly, providerIds: ["opencode"] }] };
     expect(
       applyUsageLimitsUpdate({
+        driver,
         previous: providerScoped,
         checkedAt,
         update: { windows: [{ ...weekly, providerIds: ["console-custom"] }] },
@@ -66,6 +58,7 @@ describe("applyUsageLimitsUpdate", () => {
     ).toEqual(["console-custom"]);
     expect(
       applyUsageLimitsUpdate({
+        driver,
         previous: scoped,
         checkedAt,
         update: { windows: [{ ...weekly, modelIds: ["opencode/a"] }] },
@@ -73,6 +66,7 @@ describe("applyUsageLimitsUpdate", () => {
     ).toBe(scoped);
     expect(
       applyUsageLimitsUpdate({
+        driver,
         previous: scoped,
         checkedAt,
         update: { windows: [{ ...weekly, modelIds: ["opencode/b"] }] },
@@ -80,8 +74,9 @@ describe("applyUsageLimitsUpdate", () => {
     ).toEqual(["opencode/b"]);
   });
 
-  it("upserts by id and keeps the reset a percent-only update omits", () => {
+  it("upserts by id and keeps the reset a non-Codex percent-only update omits", () => {
     const next = applyUsageLimitsUpdate({
+      driver: ProviderDriverKind.make("claudeAgent"),
       previous: published,
       checkedAt: "2026-09-03T12:00:05.000Z",
       update: {
@@ -92,6 +87,38 @@ describe("applyUsageLimitsUpdate", () => {
     expect(next).toEqual({
       checkedAt: "2026-09-03T12:00:05.000Z",
       windows: [{ ...session, usedPercent: 55 }, weekly],
+    });
+  });
+
+  it("leaves an unsupported account and an empty update alone", () => {
+    const unsupported = { checkedAt, windows: [], unavailable: { reason: "unsupported" as const } };
+    expect(
+      applyUsageLimitsUpdate({ previous: unsupported, checkedAt, update: { windows: [session] } }),
+    ).toBe(unsupported);
+    expect(
+      applyUsageLimitsUpdate({ previous: published, checkedAt, update: { windows: [] } }),
+    ).toBe(published);
+  });
+
+  it("shows the first sparse Codex display update", () => {
+    expect(
+      applyUsageLimitsUpdate({ previous: undefined, checkedAt, update: { windows: [weekly] } }),
+    ).toEqual({ checkedAt, windows: [weekly] });
+  });
+
+  it("preserves reset credits and a $0 cap when a streamed window update changes usage", () => {
+    const resetCredits = { availableCount: 2, nextExpiresAt: "2026-10-01T00:00:00.000Z" };
+    const next = applyUsageLimitsUpdate({
+      previous: { ...published, resetCredits, zeroSpendCap: true },
+      checkedAt: "2026-09-03T12:00:05.000Z",
+      update: { windows: [{ ...session, usedPercent: 55 }] },
+    });
+
+    expect(next).toEqual({
+      checkedAt: "2026-09-03T12:00:05.000Z",
+      windows: [{ ...session, usedPercent: 55 }, weekly],
+      resetCredits,
+      zeroSpendCap: true,
     });
   });
 });
@@ -114,7 +141,13 @@ describe("resolveUsageLimitsAfterProbe", () => {
       externalUsage: { label: "Usage dashboard", url: "https://example.com/usage" },
     };
 
-    expect(resolveUsageLimitsAfterProbe({ published: live, probed })).toEqual({
+    expect(
+      resolveUsageLimitsAfterProbe({
+        driver: ProviderDriverKind.make("claudeAgent"),
+        published: live,
+        probed,
+      }),
+    ).toEqual({
       ...probed,
       checkedAt: live.checkedAt,
       windows: live.windows,
@@ -122,8 +155,35 @@ describe("resolveUsageLimitsAfterProbe", () => {
 
     const sameTime = { ...probed, checkedAt: live.checkedAt };
     const newer = { ...probed, checkedAt: "2026-09-03T12:00:06.000Z" };
-    expect(resolveUsageLimitsAfterProbe({ published: live, probed: sameTime })).toEqual(sameTime);
-    expect(resolveUsageLimitsAfterProbe({ published: live, probed: newer })).toEqual(newer);
+    expect(
+      resolveUsageLimitsAfterProbe({
+        driver: ProviderDriverKind.make("claudeAgent"),
+        published: live,
+        probed: sameTime,
+      }),
+    ).toEqual(sameTime);
+    expect(
+      resolveUsageLimitsAfterProbe({
+        driver: ProviderDriverKind.make("claudeAgent"),
+        published: live,
+        probed: newer,
+      }),
+    ).toEqual(newer);
+  });
+
+  it("publishes a newer Codex probe's raw reset", () => {
+    const current = { ...weekly, usedPercent: 0, resetsAt: "2026-09-17T12:00:00.000Z" };
+    const previous = applyUsageLimitsUpdate({
+      previous: undefined,
+      checkedAt,
+      update: { windows: [current] },
+    });
+    const probe = {
+      checkedAt: "2026-09-03T12:00:05.000Z",
+      windows: [{ ...weekly, usedPercent: 100, resetsAt: "2026-09-10T12:00:00.000Z" }],
+      rateLimitReached: true,
+    } as const;
+    expect(resolveUsageLimitsAfterProbe({ published: previous, probed: probe })).toBe(probe);
   });
 
   it("keeps the last good windows through a failed probe but not an unsupported one", () => {

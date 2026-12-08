@@ -10,7 +10,6 @@ import * as Option from "effect/Option";
 import type * as CodexErrors from "effect-codex-app-server/errors";
 
 import { clampPercent, makeUsageLimits } from "@t3tools/provider-core/server/usageLimits";
-
 interface CodexRateLimitWindow {
   readonly usedPercent: number;
   readonly resetsAt?: number | null;
@@ -21,6 +20,7 @@ export interface CodexRateLimitSnapshot {
   readonly limitId?: string | null;
   readonly planType?: string | null;
   readonly rateLimitReachedType?: string | null;
+  readonly spendControlReached?: boolean | null;
   readonly primary?: CodexRateLimitWindow | null;
   readonly secondary?: CodexRateLimitWindow | null;
   readonly individualLimit?: {
@@ -125,7 +125,7 @@ function codexUsageCredits(
 ): ServerProviderUsageCredits | undefined {
   if (!credits) return undefined;
   const balance =
-    typeof credits.balance === "string" && /^\d+(?:\.\d+)?$/.test(credits.balance.trim())
+    typeof credits.balance === "string" && /^-?\d+(?:\.\d+)?$/.test(credits.balance.trim())
       ? Number(credits.balance)
       : undefined;
   return {
@@ -143,13 +143,22 @@ export function codexRateLimitsToLimits(input: {
     | undefined;
   readonly resetCredits?: CodexResetCreditsSummary | null | undefined;
   readonly checkedAt: string;
+  readonly requireKnownPlan?: boolean;
 }): ServerProviderUsageLimits {
   const resetCredits = codexResetCreditsToContract(input.resetCredits);
   const general = input.rateLimitsByLimitId?.codex ?? input.snapshot;
-  const windows = codexRateLimitsToWindows(general);
-  const usageCredits = codexUsageCredits(general.credits ?? input.snapshot.credits);
-  const planType = general.planType ?? input.snapshot.planType;
-  const rateLimitReached = general.rateLimitReachedType ?? input.snapshot.rateLimitReachedType;
+  const windows = codexRateLimitsToWindows(general).map((window) =>
+    input.requireKnownPlan &&
+    !general.planType &&
+    window.id === "primary" &&
+    general.primary?.windowDurationMins == null
+      ? { ...window, kind: "other" as const, label: "Primary usage" }
+      : window,
+  );
+  const usageCredits = codexUsageCredits(general.credits);
+  const planType = general.planType;
+  const rateLimitReached =
+    general.limitId && general.limitId !== "codex" ? undefined : general.rateLimitReachedType;
   return {
     ...makeUsageLimits({
       checkedAt: input.checkedAt,
@@ -157,6 +166,7 @@ export function codexRateLimitsToLimits(input: {
     }),
     ...(resetCredits ? { resetCredits } : {}),
     ...(usageCredits ? { usageCredits } : {}),
+    ...(general.spendControlReached === true ? { spendControlReached: true } : {}),
     ...(planType ? { planType } : {}),
     ...(rateLimitReached === "rate_limit_reached" ? { rateLimitReached: true } : {}),
   };
@@ -166,19 +176,36 @@ export function codexRateLimitsToUpdate(
   snapshot: CodexRateLimitSnapshot,
   previous?: CodexRateLimitSnapshot,
 ): ProviderUsageLimitsUpdate | undefined {
-  const previousWindows = previous ? codexRateLimitsToWindows(previous) : [];
+  if (snapshot.limitId && snapshot.limitId !== "codex") return undefined;
+  const planType = snapshot.planType ?? undefined;
+  const planUpdate = planType ? { planType } : undefined;
+  const changedPlan = planType !== undefined && planType !== previous?.planType;
+  const previousWindows = previous && !changedPlan ? codexRateLimitsToWindows(previous) : [];
   // Token ticks repeat session-cached limits that may predate an account probe or reset.
-  const windows = codexRateLimitsToWindows(snapshot).filter((window) => {
+  const reportedWindows = codexRateLimitsToWindows({
+    ...snapshot,
+    planType: snapshot.planType ?? previous?.planType ?? null,
+  });
+  const windows = reportedWindows.filter((window) => {
     const existing = previousWindows.find((candidate) => candidate.id === window.id);
+    if (!existing || existing.kind !== window.kind) return true;
     return (
-      !existing ||
-      existing.kind !== window.kind ||
       existing.usedPercent !== window.usedPercent ||
       existing.resetsAt !== window.resetsAt ||
       existing.windowDurationMins !== window.windowDurationMins
     );
   });
-  return windows.length > 0 ? { windows } : undefined;
+  const flagChanged =
+    snapshot.rateLimitReachedType !== undefined &&
+    snapshot.rateLimitReachedType !== previous?.rateLimitReachedType;
+  if (!windows.length && !changedPlan && !flagChanged) return undefined;
+  return {
+    ...planUpdate,
+    windows,
+    ...(flagChanged
+      ? { rateLimitReached: snapshot.rateLimitReachedType === "rate_limit_reached" }
+      : {}),
+  };
 }
 
 export function codexRateLimitsFailureMessage(error: CodexErrors.CodexAppServerError): string {
@@ -199,36 +226,9 @@ export function mergeCodexRateLimits(
   previous: CodexRateLimitSnapshot | undefined,
   update: CodexRateLimitSnapshot,
 ): CodexRateLimitSnapshot | undefined {
-  // Model-specific snapshots must not overwrite the main allowance.
   if (update.limitId && update.limitId !== "codex") return previous;
-  if (!previous) return update;
-  return {
-    ...previous,
-    ...(update.limitId !== undefined ? { limitId: update.limitId } : {}),
-    ...(update.planType !== undefined ? { planType: update.planType } : {}),
-    ...(update.rateLimitReachedType !== undefined
-      ? { rateLimitReachedType: update.rateLimitReachedType }
-      : {}),
-    ...(update.primary !== undefined ? { primary: update.primary } : {}),
-    ...(update.secondary !== undefined ? { secondary: update.secondary } : {}),
-    ...(update.individualLimit !== undefined ? { individualLimit: update.individualLimit } : {}),
-  };
-}
-
-/** All exhausted windows must reset before a continuation can run. */
-export function codexUsageLimitResetAt(
-  snapshot: CodexRateLimitSnapshot | undefined,
-): string | null {
-  if (!snapshot) return null;
-  const windows = codexRateLimitsToWindows(snapshot).filter((window) => window.usedPercent >= 100);
-  if (windows.length === 0 || windows.some((window) => !window.resetsAt)) return null;
-  return windows.reduce<string | null>(
-    (latest, window) =>
-      latest === null || Date.parse(window.resetsAt!) > Date.parse(latest)
-        ? window.resetsAt!
-        : latest,
-    null,
-  );
+  const samePlan = !update.planType || !previous?.planType || update.planType === previous.planType;
+  return { ...(samePlan ? previous : {}), ...update };
 }
 
 const CODEX_RESET_TEXT =

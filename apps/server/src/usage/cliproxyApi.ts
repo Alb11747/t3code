@@ -293,9 +293,19 @@ const CodexQuotaPreview = Schema.Struct({
 });
 const decodeCodexQuotaPreview = Schema.decodeUnknownOption(CodexQuotaPreview);
 
+const CodexAdmissionPreview = Schema.Struct({
+  version: Schema.Literal(1),
+  state: Schema.Literals(["unknown", "available", "limited"]),
+  generation: Schema.NonEmptyString,
+  expires_at: Schema.optional(IsoDateTime),
+  revision: Schema.optional(Schema.String),
+});
+const decodeCodexAdmissionPreview = Schema.decodeUnknownOption(CodexAdmissionPreview);
+
 // Fork: quota-router 0.22 previews the account its next pick for a session would use.
 const NextPick = Schema.Struct({
   codex_quota: Schema.optional(Schema.Unknown),
+  codex_admission: Schema.optional(Schema.Unknown),
   account: Schema.optional(Schema.NullOr(Schema.String)),
   basis: Schema.optional(Schema.String),
   reset_at: Schema.optional(Schema.NullOr(Schema.String)),
@@ -1259,6 +1269,12 @@ export const makeCliproxyApi = Effect.gen(function* () {
       readonly model?: string;
       readonly kind?: "compaction";
       readonly keepWarm?: boolean;
+      readonly codexAdmission?: {
+        readonly planOnly: boolean;
+        readonly allowCredits: boolean;
+        readonly defaultProtection: boolean;
+        readonly retry: boolean;
+      };
     },
   ) {
     const query = new URLSearchParams({ provider: input.provider });
@@ -1267,6 +1283,13 @@ export const makeCliproxyApi = Effect.gen(function* () {
     if (input.model) query.set("model", input.model);
     if (input.kind) query.set("kind", input.kind);
     if (input.keepWarm) query.set("keep_warm", "1");
+    if (input.codexAdmission) {
+      query.set("admission_version", "1");
+      query.set("plan_only", input.codexAdmission.planOnly ? "1" : "0");
+      query.set("allow_credits", input.codexAdmission.allowCredits ? "1" : "0");
+      query.set("default_protection", input.codexAdmission.defaultProtection ? "1" : "0");
+      query.set("retry", input.codexAdmission.retry ? "1" : "0");
+    }
     const pick = yield* management(config, `control/next?${query}`).pipe(
       Effect.flatMap(decodeNextPick),
       Effect.tapError((error) =>
@@ -1279,8 +1302,10 @@ export const makeCliproxyApi = Effect.gen(function* () {
       ? Option.getOrNull(Option.map(DateTime.make(pick.value.reset_at), DateTime.formatIso))
       : null;
     const codexQuota = decodeCodexQuotaPreview(pick.value.codex_quota);
+    const codexAdmission = decodeCodexAdmissionPreview(pick.value.codex_admission);
     return {
       account: pick.value.account ?? null,
+      ...(Option.isSome(codexAdmission) ? { codexAdmission: codexAdmission.value } : {}),
       ...(Option.isSome(codexQuota) ? { codexQuota: codexQuota.value } : {}),
       owner: pick.value.owner ?? null,
       resetsAt,

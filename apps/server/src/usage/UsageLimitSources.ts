@@ -19,6 +19,7 @@ import * as Context from "effect/Context";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
@@ -77,6 +78,8 @@ export class UsageLimitSources extends Context.Service<
   UsageLimitSources,
   {
     readonly current: Effect.Effect<ReadonlyArray<UsageLimitSourceSnapshot>>;
+    /** Fork: completes when the startup refresh ends, whether or not it succeeded. */
+    readonly firstRefreshDone: Effect.Effect<void>;
     readonly streamChanges: Stream.Stream<ReadonlyArray<UsageLimitSourceSnapshot>>;
     readonly refresh: Effect.Effect<void>;
     readonly refreshCodexCreditPolicies: Effect.Effect<void>;
@@ -731,10 +734,15 @@ export const make = Effect.gen(function* () {
     }),
   ).pipe(Effect.forkScoped);
 
-  yield* refresh.pipe(Effect.forkScoped);
+  const firstRefresh = yield* Deferred.make<void>();
+  yield* refresh.pipe(
+    Effect.ensuring(Deferred.succeed(firstRefresh, undefined)),
+    Effect.forkScoped,
+  );
 
   return {
     current: Ref.get(stateRef),
+    firstRefreshDone: Deferred.await(firstRefresh),
     refreshHttpQuota,
     consumeResetCredit,
     nextPickReset,

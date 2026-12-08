@@ -1,3 +1,5 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as AdmissionProbe from "../usage/CodexAdmissionProbe.fork.ts";
 import {
   DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   ProjectId,
@@ -8,6 +10,7 @@ import {
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -22,7 +25,8 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { ThreadUsageCheck } from "../usage/ThreadUsageCheck.fork.ts";
+import * as ThreadUsage from "../usage/ThreadUsageCheck.fork.ts";
+import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import { createModelSelection } from "@t3tools/shared/model";
 import { expect } from "vite-plus/test";
 
@@ -290,6 +294,33 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
       expect(yield* fs.exists(recordExecPath)).toBe(false);
     }).pipe(Effect.provide(ServerSettings.layerTest({ codexPlanUsageOnly: true }))),
   );
+  it.effect("executes credit-enabled text generation after a workspace route lookup fails", () =>
+    Effect.gen(function* () {
+      const lookup = yield* ThreadUsage.ThreadUsageCheck;
+      const title = yield* withFakeCodexEnv(
+        {
+          output: JSON.stringify({ title: "Workspace title" }),
+          readRoutingConfig: Effect.fail(
+            new CodexTextGenerationRoutingError({ cause: "config/read timed out" }),
+          ),
+        },
+        (service) =>
+          service.generateThreadTitle({
+            cwd: process.cwd(),
+            message: "Review this.",
+            modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+          }),
+      ).pipe(
+        Effect.provideService(ThreadUsage.ThreadUsageCheck, {
+          ...lookup,
+          // The launch read failed, so admission can't know the route and admits.
+          check: () => Effect.succeed({ status: "unknown", config: null }),
+        }),
+      );
+      expect(title.title).toBe("Workspace title");
+    }).pipe(Effect.provide(ServerSettings.layerTest({ codexPlanUsageOnly: false }))),
+  );
+
   it.effect("builds codex exec from funding after a slow routing read", () =>
     Effect.gen(function* () {
       const settings = yield* ServerSettings.ServerSettingsService;
@@ -550,12 +581,16 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
 const PREFLIGHT_PRIMARY_STATES = [
   "ready",
   "paused",
-  "plan quota blocked",
+  "plan quota blocked, fallback disabled for project",
   "credits allowed",
+  "credits allowed, usage limited",
+  "credits allowed, paid fallback exhausted",
   "pending",
-  "exhausted",
+  "full bar without rate limit",
+  "backend rate limited",
   "not installed",
   "not installed, fallback disabled for project",
+  "not installed, limited Codex fallback",
   "not installed, fallback model cannot generate text",
   "signed out",
   "signed out, fallback failed",
@@ -570,6 +605,8 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
   Effect.gen(function* () {
     const primary = ProviderInstanceId.make("codex");
     const fallback = ProviderInstanceId.make("claude_work");
+    const alternate = ProviderInstanceId.make("codex_backup");
+    const hasLimitedAlternate = primaryState === "not installed, limited Codex fallback";
     const projectId = ProjectId.make("project-a");
     const selection = {
       instanceId: primary,
@@ -582,8 +619,23 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
       options: [{ id: "thinking", value: false }],
     };
     const calls: ModelSelection[] = [];
-    const instances: ProviderInstance[] = [primary, fallback].map((instanceId) => {
-      const driver = ProviderDriverKind.make(instanceId === primary ? "codex" : "claudeAgent");
+    const availableIds = hasLimitedAlternate ? [primary, alternate, fallback] : [primary, fallback];
+    const instances: ProviderInstance[] = availableIds.map((instanceId) => {
+      const driver = ProviderDriverKind.make(instanceId === fallback ? "claudeAgent" : "codex");
+      const backendLimited =
+        instanceId === primary &&
+        (primaryState === "backend rate limited" ||
+          primaryState === "credits allowed, usage limited" ||
+          primaryState === "plan quota blocked, fallback disabled for project");
+      const paidFallbackExhausted =
+        instanceId === alternate ||
+        (instanceId === primary && primaryState === "credits allowed, paid fallback exhausted");
+      const creditsAllowed = instanceId === primary && primaryState === "credits allowed";
+      const hasUsageSnapshot =
+        backendLimited ||
+        paidFallbackExhausted ||
+        creditsAllowed ||
+        (instanceId === primary && primaryState === "full bar without rate limit");
       const snapshot: ServerProvider = {
         instanceId,
         driver,
@@ -642,11 +694,21 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         ...(primaryState.startsWith("disabled") && instanceId === primary
           ? { enabled: false, status: "disabled" }
           : {}),
-        ...(primaryState === "exhausted" && instanceId === primary
+        ...(hasUsageSnapshot
           ? {
               usageLimits: {
                 checkedAt: "1970-01-01T00:00:00Z",
                 windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 100 }],
+                ...(backendLimited ? { rateLimitReached: true } : {}),
+                ...(paidFallbackExhausted || creditsAllowed
+                  ? {
+                      usageCredits: {
+                        hasCredits: creditsAllowed,
+                        unlimited: false,
+                        balance: creditsAllowed ? 20 : 0,
+                      },
+                    }
+                  : {}),
               },
             }
           : {}),
@@ -673,50 +735,81 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         }),
       };
     });
-    const service = yield* TextGeneration.make.pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
-            listInstances: Effect.succeed(instances),
-            getInstance: (id) =>
-              Effect.succeed(instances.find((instance) => instance.instanceId === id)),
-          }),
-          ServerSettings.layerTest({
-            codexPaused: primaryState === "paused",
-            codexPlanUsageOnly: primaryState !== "credits allowed",
-            providerInstances: {
-              [fallback]: {
-                driver: ProviderDriverKind.make("claudeAgent"),
-                config: { customModels: [threadDefault.model] },
-              },
-            },
-            defaultModelSelection: threadDefault,
-            ...(primaryState.endsWith("fallback disabled for project")
-              ? {
-                  projectSettingsOverrides: {
-                    [projectId]: { providerInstances: { [fallback]: { enabled: false } } },
-                  },
-                }
+    const broker = Layer.effectDiscard(
+      Effect.gen(function* () {
+        const admission = yield* AdmissionProbe.CodexAdmissionProbe;
+        for (const item of instances.filter((instance) => instance.driverKind === "codex")) {
+          const snapshot = yield* item.snapshot.getSnapshot;
+          const limits = snapshot.usageLimits;
+          if (!limits) continue;
+          yield* admission.register(item.instanceId, {
+            route: () => Effect.succeed({ kind: "configured", baseUrl: null }),
+            key: item.instanceId,
+            configuration: "fixture",
+            epoch: Effect.succeed("login"),
+            read: () =>
+              Effect.succeed({
+                usageLimits: limits,
+                auth: { email: `${item.instanceId}@example.test`, workspaceId: item.instanceId },
+              }),
+          });
+        }
+      }),
+    ).pipe(Layer.provideMerge(AdmissionProbe.layer.pipe(Layer.provide(NodeCrypto.layer))));
+    const services = yield* Layer.build(
+      Layer.mergeAll(
+        Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
+          listInstances: Effect.succeed(instances),
+          getInstance: (id) =>
+            Effect.succeed(instances.find((instance) => instance.instanceId === id)),
+        }),
+        ServerSettings.layerTest({
+          codexPaused: primaryState === "paused",
+          codexPlanUsageOnly: !hasLimitedAlternate && !primaryState.startsWith("credits allowed"),
+          providerInstances: {
+            ...(hasLimitedAlternate
+              ? { [alternate]: { driver: ProviderDriverKind.make("codex"), config: {} } }
               : {}),
-          }),
-          Layer.mock(TextGenerators.TextGenerators)({ runner: () => Effect.undefined }),
-          Layer.succeed(ThreadUsageCheck, {
-            refreshCodexCreditPolicies: Effect.void,
-            changes: Stream.never,
-            check: () =>
-              Effect.succeed(
-                primaryState === "plan quota blocked" || primaryState === "credits allowed"
-                  ? { status: "limited", resetAt: null }
-                  : { status: "available" },
-              ),
-          }),
-          Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
-            resolveLink: () => Effect.die("unused"),
-          }),
-          ProviderInstallationGate.layer,
+            [fallback]: {
+              driver: ProviderDriverKind.make("claudeAgent"),
+              config: { customModels: [threadDefault.model] },
+            },
+          },
+          defaultModelSelection: threadDefault,
+          ...(primaryState.endsWith("fallback disabled for project")
+            ? {
+                projectSettingsOverrides: {
+                  [projectId]: { providerInstances: { [fallback]: { enabled: false } } },
+                },
+              }
+            : {}),
+        }),
+        Layer.mock(TextGenerators.TextGenerators)({ runner: () => Effect.undefined }),
+        ThreadUsage.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              broker,
+              Layer.mock(ProviderRegistry.ProviderRegistry)({
+                getProviders: Effect.forEach(
+                  instances,
+                  (instance) => instance.snapshot.getSnapshot,
+                ),
+                streamChanges: Stream.never,
+              }),
+              Layer.mock(UsageLimitSources.UsageLimitSources)({
+                current: Effect.succeed([]),
+                streamChanges: Stream.never,
+              }),
+            ),
+          ),
         ),
+        Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
+          resolveLink: () => Effect.die("unused"),
+        }),
+        ProviderInstallationGate.layer,
       ),
     );
+    const service = yield* TextGeneration.make.pipe(Effect.provide(services));
     const generated = yield* service
       .generateThreadTitle({
         cwd: "/tmp",
@@ -732,7 +825,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
     if (
       primaryState === "disabled, fallback disabled for project" ||
       primaryState === "paused" ||
-      primaryState === "plan quota blocked"
+      primaryState === "plan quota blocked, fallback disabled for project"
     ) {
       expect(Exit.isFailure(generated)).toBe(true);
       expect(calls).toEqual([]);
@@ -742,6 +835,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
     expect(calls).toEqual([
       primaryState === "ready" ||
       primaryState === "credits allowed" ||
+      primaryState === "full bar without rate limit" ||
       primaryState === "pending" ||
       primaryState === "not installed, fallback disabled for project" ||
       primaryState === "signed out, fallback failed"

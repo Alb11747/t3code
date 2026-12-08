@@ -14044,7 +14044,6 @@
   "a4ca8b45c2ea3abe": "Message indisponible.",
   "adce986904f56c06": "1 tour terminé",
   "ffcfc3d5389fdadb": "Ouvrir la conversation",
-  "bbede2549a0c133d": "Arrêter à 100 %",
   "c66a06d133a94895": ["Réinitialisation prête jusqu’au ", ["date"], ", 1 utilisation"],
   "a8c0188a2427b22f": [
     "Réinitialisation prête jusqu’au ",
@@ -14052,9 +14051,5 @@
     ", ",
     ["count"],
     " utilisations"
-  ],
-  "b644d4efe89fd660": ["Mode d’arrêt : ", ["mode"]],
-  "0630ce81f65a1dc2": "Arrêter dès que les crédits diminuent",
-  "9ed8825302b57337": "Les comptes passant par un routeur suivent son mode. Une réinitialisation préparée utilise le mode de consommation des crédits.",
-  "b29de1868d592224": "Mode d’arrêt"
+  ]
 }

@@ -1341,7 +1341,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
     );
 
     it.effect(
-      "rechecks a usage limit with no known reset, then waits for the reset it learns",
+      "keeps the retry reset from the backend error when telemetry reports another reset",
       () =>
         Effect.gen(function* () {
           const usageLimited = (id: string) =>
@@ -1355,7 +1355,10 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
                   turn: {
                     ...makeCodexReplayTurn({ id, status: "failed" }),
                     error: {
-                      message: "You've hit your usage limit.",
+                      message:
+                        id === "turn-1"
+                          ? "You've hit your usage limit."
+                          : "You’ve hit your usage limit. Try again at May 19th, 2099 12:03 PM.",
                       codexErrorInfo: "usageLimitExceeded",
                     },
                   },
@@ -1423,7 +1426,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
           assert.equal(terminal?.providerTurnId, yield* providerTurnId("turn-2"));
           if (terminal?.status !== "failed") return assert.fail("Expected a usage-limit failure");
           assert.equal(terminal.failure.class, "usage_limit");
-          assert.equal(terminal.failure.resetAt, "2033-05-19T07:20:00.000Z");
+          assert.match(terminal.failure.resetAt ?? "", /^2099-05-19T/);
           assert.deepEqual(retryRows(harness.events).at(-1)?.slice(0, 2), ["failed", 1]);
         }).pipe(
           Effect.scoped,

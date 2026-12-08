@@ -29,7 +29,6 @@ export function seedDraftModelSelection(draftId: DraftId, projectRef: ScopedProj
         : resolveProjectDefaultProviderModelSelection(providers, settings, projectRef.projectId)),
     fallbackSelection: settings?.fallbackModelSelection ?? null,
     providers,
-    usageLimitSources: config?.usageLimitSources,
     ...(settings ? { settings } : {}),
     projectId: projectRef.projectId,
     now: Date.now(),

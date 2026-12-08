@@ -14022,11 +14022,6 @@
   "a4ca8b45c2ea3abe": "Nachricht nicht verfügbar.",
   "adce986904f56c06": "1 Runde beendet",
   "ffcfc3d5389fdadb": "Chat öffnen",
-  "bbede2549a0c133d": "Bei 100 % stoppen",
   "c66a06d133a94895": ["Reset vorbereitet bis ", ["date"], ", 1 Einlösung"],
-  "a8c0188a2427b22f": ["Reset vorbereitet bis ", ["date"], ", ", ["count"], " Einlösungen"],
-  "b644d4efe89fd660": ["Stoppmodus: ", ["mode"]],
-  "0630ce81f65a1dc2": "Stoppen, sobald Guthaben verbraucht wird",
-  "9ed8825302b57337": "Konten, die über einen Router laufen, verwenden dessen Modus. Ein vorbereiteter Reset verwendet den Modus für Guthabenverbrauch.",
-  "b29de1868d592224": "Stoppmodus"
+  "a8c0188a2427b22f": ["Reset vorbereitet bis ", ["date"], ", ", ["count"], " Einlösungen"]
 }

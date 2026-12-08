@@ -687,6 +687,7 @@ export interface RunExecutionServiceV2StartRootRunInput {
   readonly recheckCodexUsage?: ProviderAdapter.ProviderAdapterV2TurnInput["recheckCodexUsage"];
   readonly isCodexSubmissionHeld?: () => boolean;
   readonly beforeCodexSubmission?: ProviderAdapter.ProviderAdapterV2TurnInput["beforeCodexSubmission"];
+  readonly parkCodexSubmission?: ProviderAdapter.ProviderAdapterV2TurnInput["parkCodexSubmission"];
   readonly prepareProviderInput?: () => Effect.Effect<
     | boolean
     | {
@@ -2497,6 +2498,9 @@ export const layer: Layer.Layer<
           ...(input.beforeCodexSubmission === undefined
             ? {}
             : { beforeCodexSubmission: input.beforeCodexSubmission }),
+          ...(input.parkCodexSubmission === undefined
+            ? {}
+            : { parkCodexSubmission: input.parkCodexSubmission }),
           ...(appContext.length === 0 ? {} : { appContext }),
         };
         // Check after the context read: ingestion or Stop can settle the run while it awaits.

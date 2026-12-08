@@ -28,5 +28,6 @@ export const refusedBeforePrompt = (error: unknown): boolean =>
   (isProviderAdapterTurnStartError(error) && error.refusedBeforePrompt === true) ||
   (isProviderAdapterProtocolError(error) &&
     ((error.driver === "claudeAgent" && error.detail === CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL) ||
-      (error.driver === "codex" && error.reason === "provider_start_busy"))) ||
+      (error.driver === "codex" &&
+        (error.reason === "provider_start_busy" || error.reason === "codex_submission_held")))) ||
   (Predicate.hasProperty(error, "cause") && refusedBeforePrompt(error.cause));

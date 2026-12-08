@@ -1,3 +1,4 @@
+import type { ProviderInstanceId } from "@t3tools/contracts";
 import {
   CheckpointId,
   CheckpointScopeId,
@@ -310,7 +311,11 @@ const isEffectOutboxError = Schema.is(EffectOutboxError);
 export interface EffectOutboxV2Shape {
   readonly awaitAvailable: Effect.Effect<void>;
   readonly notifyAvailable: (count?: number) => Effect.Effect<void>;
-  readonly wakeCodexHolds: (threadId?: ThreadId) => Effect.Effect<void, EffectOutboxError>;
+  readonly wakeCodexHolds: (
+    threadId?: ThreadId,
+    instances?: readonly ProviderInstanceId[],
+    options?: { readonly skipHub?: boolean },
+  ) => Effect.Effect<void, EffectOutboxError>;
   readonly hasCodexQuotaHolds: Effect.Effect<boolean, EffectOutboxError>;
   readonly codexWakeRevision: Effect.Effect<number>;
   /** Persist rows only. Notify workers after the surrounding transaction commits. */
@@ -579,7 +584,10 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         ),
       ),
       wakeCodexHolds: Effect.fn("EffectOutbox.wakeCodexHolds")(
-        function* (threadId) {
+        function* (threadId, instances, options) {
+          if (instances?.length === 0) return;
+          // Bump before the update: a hold enqueued during it must see the wake. A failed query
+          // only makes held starts recheck once more.
           codexWakeRevision += 1;
           const now = DateTime.formatIso(yield* DateTime.now);
           const rows = yield* sql<{ readonly effect_id: string }>`
@@ -589,6 +597,24 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               AND status = 'pending'
               AND available_at > ${now}
               AND ${threadId === undefined ? sql`1 = 1` : sql`thread_id = ${threadId}`}
+              AND ${
+                instances === undefined
+                  ? sql`1 = 1`
+                  : sql`EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_runs run
+                WHERE run.run_id = json_extract(orchestration_v2_effect_outbox.payload_json, '$.runId')
+                  AND run.provider_instance_id IN ${sql.in(instances)}
+              )`
+              }
+              AND ${
+                options?.skipHub === true
+                  ? sql`NOT EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_runs run
+                WHERE run.run_id = json_extract(orchestration_v2_effect_outbox.payload_json, '$.runId')
+                  AND json_extract(run.payload_json, '$.codexUsageHold.admissionContext.route') = 'hub'
+              )`
+                  : sql`1 = 1`
+              }
             RETURNING effect_id
           `;
           yield* notifyAvailable(rows.length);

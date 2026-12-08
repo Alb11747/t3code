@@ -1,10 +1,20 @@
-import type { CodexFunding, CodexQuotaWait, CodexUsageHold } from "@t3tools/contracts";
+import type {
+  CodexAdmissionContext,
+  CodexFunding,
+  CodexQuotaWait,
+  CodexUsageHold,
+} from "@t3tools/contracts";
+import { CODEX_USAGE_RECHECK_MS } from "@t3tools/shared/usageLimits";
 import * as DateTime from "effect/DateTime";
 
 const HOUR_MS = 60 * 60_000;
-const RECHECK_MS = 15 * 60_000;
 export const CODEX_PAUSED_DETAIL = "Codex is paused.";
-export const CODEX_PLAN_QUOTA_DETAIL = "Codex plan usage limit reached.";
+export const CODEX_QUOTA_DETAIL = "Codex usage limit reached.";
+/**
+ * How long text generation waits on Codex admission's launch read, which can otherwise run to a
+ * session's whole launch bound; a slower read counts as unknown.
+ */
+export const CODEX_TEXT_ADMISSION_TIMEOUT = "15 seconds";
 export const CODEX_ROUTING_UNAVAILABLE_DETAIL =
   "Could not verify Codex routing for plan-only text generation.";
 
@@ -29,6 +39,8 @@ export function codexUsageAdmission(input: {
     | {
         readonly status: "limited";
         readonly resetAt: string | null;
+        readonly evidenceExpiresAt?: string;
+        readonly context?: CodexAdmissionContext | undefined;
         readonly expectation?: { readonly at: string; readonly expiresAt: string };
       };
   readonly priorQuotaHold?: boolean | undefined;
@@ -41,7 +53,16 @@ export function codexUsageAdmission(input: {
       readonly nextCheckAt: string;
     } {
   const iso = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
-  const quota = input.quota.status === "limited" ? input.quota : null;
+  const evidenceExpiry =
+    input.quota.status === "limited" && input.quota.evidenceExpiresAt !== undefined
+      ? Date.parse(input.quota.evidenceExpiresAt)
+      : Infinity;
+  const quota = input.quota.status === "limited" && input.now < evidenceExpiry ? input.quota : null;
+  const evidence = {
+    ...(quota?.evidenceExpiresAt ? { evidenceExpiresAt: quota.evidenceExpiresAt } : {}),
+    ...(quota?.context ? { admissionContext: quota.context } : {}),
+  };
+
   const expectation = quota?.expectation;
   const expiresAt = expectation === undefined ? NaN : Date.parse(expectation.expiresAt);
   const holdExpected = expectation !== undefined && input.now < expiresAt;
@@ -59,13 +80,14 @@ export function codexUsageAdmission(input: {
       hold: {
         reason: "paused",
         ...holdReset,
-        ...(input.quota.status === "limited" ? { quotaLimited: true } : {}),
+        ...evidence,
+        ...(quota ? { quotaLimited: true } : {}),
       },
       nextCheckAt: "9999-12-31T00:00:00.000Z",
     };
-  if (input.quota.status !== "limited") return { kind: "allow" };
+  if (!quota) return { kind: "allow" };
 
-  const resetAt = input.quota.resetAt;
+  const resetAt = quota.resetAt;
   const reported = resetAt === null ? NaN : Date.parse(resetAt);
   const normalResetNear = reported > input.now && reported - input.now < HOUR_MS;
   const wait = input.wait ?? (input.legacyPlanOnly ? "until-reset" : "default");
@@ -75,16 +97,20 @@ export function codexUsageAdmission(input: {
   )
     return { kind: "limit", resetAt };
 
-  const nextCheckAt = Math.min(
-    input.now + RECHECK_MS,
+  const earliest = Math.min(
+    quota.context ? Infinity : input.now + CODEX_USAGE_RECHECK_MS,
+    evidenceExpiry,
     reported > input.now ? reported : Infinity,
     holdExpected ? expiresAt : Infinity,
   );
+  // Evidence with a context but no deadline still rechecks; an Infinity date would throw.
+  const nextCheckAt = Number.isFinite(earliest) ? earliest : input.now + CODEX_USAGE_RECHECK_MS;
   return {
     kind: "hold",
     hold: {
       reason: "usage-limit",
       ...holdReset,
+      ...evidence,
     },
     nextCheckAt: iso(nextCheckAt),
   };

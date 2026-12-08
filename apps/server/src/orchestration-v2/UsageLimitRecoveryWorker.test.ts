@@ -141,13 +141,25 @@ describe("limitRecoveryCommand arming", () => {
 describe("usage recovery checks", () => {
   it.effect.each([
     { name: "moves a due wait to a new reset", early: false, status: "limited" as const },
+    // Regression: a limit with no reset sent "Continue" into a known-limited account.
+    {
+      name: "waits out a reset-less limit's evidence instead of continuing",
+      early: false,
+      status: "limited" as const,
+      resetless: true,
+    },
     { name: "dispatches when a due refresh fails", early: false, status: "unknown" as const },
     {
       name: "wakes a recovery snooze on an early reading",
       early: true,
       status: "available" as const,
     },
-  ])("$name", ({ early, status }) =>
+  ] as ReadonlyArray<{
+    readonly name: string;
+    readonly early: boolean;
+    readonly status: "limited" | "unknown" | "available";
+    readonly resetless?: boolean;
+  }>)("$name", ({ early, status, resetless }) =>
     Effect.gen(function* () {
       yield* TestClock.setTime(nowMs);
       const failure = failedThread(HOUR_MS, early ? -HOUR_MS : 0);
@@ -155,6 +167,7 @@ describe("usage recovery checks", () => {
       const nextResetAt = DateTime.formatIso(DateTime.makeUnsafe(nowMs + 2 * HOUR_MS));
       const candidate = {
         ...failure,
+        codex: true,
         modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
         snoozedUntil: early ? DateTime.makeUnsafe(failureReset) : null,
         limitRecovery: {
@@ -175,8 +188,17 @@ describe("usage recovery checks", () => {
               refreshCodexCreditPolicies: Effect.void,
               changes: Stream.fromQueue(changes),
               check: (input) =>
-                Ref.update(events, (all) => [...all, input.refresh ? "refresh" : "cached"]).pipe(
-                  Effect.as(status === "limited" ? { status, resetAt: nextResetAt } : { status }),
+                Effect.sync(() => assert.equal(input.cwd, "/workspace/override")).pipe(
+                  Effect.andThen(
+                    Ref.update(events, (all) => [...all, input.refresh ? "refresh" : "cached"]),
+                  ),
+                  Effect.as(
+                    status === "limited"
+                      ? resetless
+                        ? { status, resetAt: null, evidenceExpiresAt: nextResetAt }
+                        : { status, resetAt: nextResetAt }
+                      : { status },
+                  ),
                 ),
             }),
             Layer.mock(ProjectionStore.ProjectionStoreV2)({
@@ -185,6 +207,10 @@ describe("usage recovery checks", () => {
               getLimitRecoveryWakeAt: () => Effect.succeed(Date.parse(failureReset)),
             }),
             Layer.mock(ThreadManagement.ThreadManagementService)({
+              getThreadRecords: (id) => {
+                assert.equal(id, candidate.id);
+                return Effect.succeed({ thread: { worktreePath: "/workspace/override" } } as never);
+              },
               dispatch: (command) =>
                 Ref.update(dispatches, (all) => [...all, command]).pipe(Effect.as({} as never)),
             }),

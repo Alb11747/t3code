@@ -67,6 +67,16 @@ export type ProviderAdapterV2RuntimeWorkspace = typeof ProviderAdapterV2RuntimeW
 export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   planUsageOnly: Schema.optional(Schema.Boolean),
   allowCodexCredits: Schema.optional(Schema.Boolean),
+  /**
+   * Fork, per turn: the config and route Codex admission checked. The adapter launches from this
+   * config instead of reading its own; never saved past the turn it was admitted for.
+   */
+  codexAdmission: Schema.optional(
+    Schema.Struct({
+      config: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
+      nativeRoute: Schema.Boolean,
+    }),
+  ),
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
   cwd: Schema.NullOr(Schema.String),
@@ -557,6 +567,8 @@ const ProviderAdapterFailureReason = Schema.Literals([
   "attachment_unreadable",
   "provider_start_busy",
   "idle_compaction_skipped",
+  // Fork: T3 parked a Codex start before submitting it (paused or out of usage).
+  "codex_submission_held",
 ]);
 export type ProviderAdapterFailureReason = typeof ProviderAdapterFailureReason.Type;
 
@@ -696,6 +708,7 @@ export interface ProviderAdapterV2TurnInput {
         readonly kind: "allow";
         readonly planUsageOnly: boolean;
         readonly allowCodexCredits?: boolean;
+        readonly codexAdmission: ProviderAdapterV2RuntimePolicy["codexAdmission"];
       }
     | {
         readonly kind: "hold";
@@ -705,6 +718,14 @@ export interface ProviderAdapterV2TurnInput {
     | { readonly kind: "limit"; readonly resetAt: string | null }
   >;
   readonly beforeCodexSubmission?: () => Effect.Effect<void, ProviderAdapterProtocolError>;
+  /**
+   * Fork: Codex refused `turn/start` with a usage limit before accepting the turn. When the run's
+   * wait policy holds, parks it and fails with an error that leaves the prompt unsent; otherwise
+   * succeeds and the adapter fails the start with the original error.
+   */
+  readonly parkCodexSubmission?: (input: {
+    readonly resetAt: string | null;
+  }) => Effect.Effect<void, ProviderAdapterProtocolError>;
   readonly appContext?: ReadonlyArray<{
     readonly key: string;
     readonly text: string;
@@ -946,6 +967,18 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly compactThread?: (
     input: ProviderAdapterV2TurnInput,
   ) => Effect.Effect<void, ProviderAdapterV2Error>;
+  /**
+   * Fork, Codex: the route this session's runtime resolves for `cwd` and the native credential
+   * it spends, read before any route-dependent preparation. Undefined when it can't be read.
+   */
+  readonly codexRoute?: (input: { readonly cwd: string | null }) => Effect.Effect<
+    | {
+        readonly route: string;
+        /** The auth home and the login the runtime's own `account/read` reports. */
+        readonly credential?: { readonly key: string; readonly login?: string | undefined };
+      }
+    | undefined
+  >;
   readonly steerTurn: (
     input: ProviderAdapterV2SteerInput,
   ) => Effect.Effect<void, ProviderAdapterV2Error>;

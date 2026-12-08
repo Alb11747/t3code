@@ -26,7 +26,6 @@ import {
   formatDuration,
   formatResetsIn,
   formatUsageCredits,
-  formatCodexExhaustionMode,
   formatCodexPrimedReset,
   poolCapacityNote,
   resetCreditChoices,
@@ -181,11 +180,6 @@ function LimitCellCard({
         {account.subscriptionEndsAt ? (
           <DetailRow label={gt`Plan ends`}>
             {formatUpcomingTimestamp(account.subscriptionEndsAt, timestampFormat, now)}
-          </DetailRow>
-        ) : null}
-        {account.codexExhaustionMode ? (
-          <DetailRow label={gt`Exhaustion mode`}>
-            {formatCodexExhaustionMode(account.codexExhaustionMode, m)}
           </DetailRow>
         ) : null}
         {account.codexPrimedResets

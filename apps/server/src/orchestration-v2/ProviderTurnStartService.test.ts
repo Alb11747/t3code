@@ -1,6 +1,7 @@
+import { CODEX_USAGE_RECHECK_MS } from "@t3tools/shared/usageLimits";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { it as effectIt } from "@effect/vitest";
 import {
   CheckpointScopeId,
@@ -70,6 +71,7 @@ import * as ClaudePacing from "../usage/ClaudePacing.fork.ts";
 import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadUsage from "../usage/ThreadUsageCheck.fork.ts";
+import { codexRouteKey } from "../usage/CodexRouteAdmission.fork.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { withInlineContext } from "./ContextHandoffDelivery.ts";
 import * as EventSink from "./EventSink.ts";
@@ -542,6 +544,13 @@ it.each([
 
 function makeLocalCommandHarness(input: {
   readonly checkUsage?: (typeof ThreadUsage.ThreadUsageCheck)["Service"]["check"];
+  /** What each opened Codex session reports for its runtime, in open order. */
+  readonly staleSessionKept?: boolean;
+  readonly refuseStartWithLimit?: string | null;
+  readonly codexRoutes?: ReadonlyArray<{
+    readonly route: string;
+    readonly credential?: { readonly key: string; readonly login?: string };
+  }>;
   readonly codexPaused?: () => boolean;
   readonly text: string;
   readonly manualContinuation?: boolean;
@@ -1270,6 +1279,7 @@ function makeLocalCommandHarness(input: {
       : (input: ProviderAdapter.ProviderAdapterV2ResumeTurnInput) =>
           startTurn(ProviderAdapter.resumeTurnInput(input)),
   };
+  let lastOpened: unknown;
   const open = vi.fn(() =>
     input.sideChat !== undefined
       ? Effect.succeed(sideChatSession as never)
@@ -1296,27 +1306,39 @@ function makeLocalCommandHarness(input: {
               : input.failReadsAfterRunning === true ||
                   input.nativeTurn === true ||
                   input.previousTurn !== undefined
-                ? Effect.succeed({
-                    driver: providerThread.driver,
-                    providerSession,
-                    ensureThread: () =>
-                      Effect.succeed(
-                        input.newClaudeSession === undefined
-                          ? providerThread
+                ? Effect.sync(
+                    () =>
+                      (lastOpened = {
+                        driver: providerThread.driver,
+                        providerSession,
+                        ensureThread: () =>
+                          Effect.succeed(
+                            input.newClaudeSession === undefined
+                              ? providerThread
+                              : {
+                                  ...providerThread,
+                                  nativeThreadRef: {
+                                    driver: providerThread.driver,
+                                    nativeId: input.newClaudeSession,
+                                    strength: "strong",
+                                  },
+                                },
+                          ),
+                        resumeThread: () => Effect.succeed(projection.providerThreads[0]),
+                        startTurn,
+                        ...(input.codexRoutes === undefined
+                          ? {}
                           : {
-                              ...providerThread,
-                              nativeThreadRef: {
-                                driver: providerThread.driver,
-                                nativeId: input.newClaudeSession,
-                                strength: "strong",
-                              },
-                            },
-                      ),
-                    resumeThread: () => Effect.succeed(projection.providerThreads[0]),
-                    startTurn,
-                  } as never)
+                              codexRoute: (() => {
+                                const reported = input.codexRoutes[open.mock.calls.length - 1];
+                                return () => Effect.succeed(reported);
+                              })(),
+                            }),
+                      }) as never,
+                  )
                 : Effect.die("A local command must not open a native session."),
   );
+  const releaseUnlessBusy = vi.fn(() => Effect.succeed(true));
   const startRootRun = vi.fn<
     (
       turn: RunExecutionService.RunExecutionServiceV2StartRootRunInput,
@@ -1329,6 +1351,15 @@ function makeLocalCommandHarness(input: {
         ).pipe(Effect.orDie)
       : input.nativeTurn === true
         ? Effect.suspend(() => turn.beforeCodexSubmission?.() ?? Effect.void).pipe(
+            // Codex refusing turn/start with a usage limit before accepting it.
+            Effect.andThen(
+              Effect.suspend(() =>
+                input.refuseStartWithLimit === undefined
+                  ? Effect.void
+                  : (turn.parkCodexSubmission?.({ resetAt: input.refuseStartWithLimit }) ??
+                    Effect.void),
+              ),
+            ),
             Effect.andThen(
               Effect.suspend(() =>
                 turn.session.startTurn({
@@ -1573,15 +1604,20 @@ function makeLocalCommandHarness(input: {
         }),
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
           open,
+          otherWorkingThreads: () => Effect.succeed([]),
+          releaseUnlessBusy,
           get: () =>
             Effect.succeed(
-              input.previousTurn?.liveSession === false
-                ? Option.none()
-                : Option.some({
-                    driver: providerThread.driver,
-                    providerSessionId,
-                    interruptTurn,
-                  } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime),
+              // Another thread's turn kept the stale runtime live.
+              input.staleSessionKept === true
+                ? Option.some(lastOpened as ProviderAdapter.ProviderAdapterV2SessionRuntime)
+                : input.previousTurn?.liveSession === false
+                  ? Option.none()
+                  : Option.some({
+                      driver: providerThread.driver,
+                      providerSessionId,
+                      interruptTurn,
+                    } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime),
             ),
         }),
         Layer.mock(ProviderAuthService.ProviderAuthService)({ tryHandlePromptCommand }),
@@ -1626,6 +1662,7 @@ function makeLocalCommandHarness(input: {
     markSetupPending,
     setupDone,
     open,
+    releaseUnlessBusy,
     fallbackEnsureThread,
     writeIfRunCurrent,
     startRootRun,
@@ -1673,7 +1710,19 @@ effectIt.effect(
             usageUnavailable
               ? { status: "unknown" }
               : exhausted
-                ? { status: "limited", resetAt }
+                ? {
+                    status: "limited",
+                    resetAt,
+                    // Holds carry their route; a failed read can't release one before its reset.
+                    context: {
+                      instanceId: ProviderInstanceId.make("codex"),
+                      model: "gpt-5",
+                      route: "native" as const,
+                      funding: "plan-only" as const,
+                      generation: "first",
+                      credentialEpoch: "epoch",
+                    },
+                  }
                 : { status: "available" },
           ),
       });
@@ -1695,7 +1744,7 @@ effectIt.effect(
       });
 
       usageUnavailable = true;
-      yield* TestClock.setTime(Date.parse(resetAt));
+      yield* TestClock.setTime(Date.parse(resetAt) - 1);
       const replay = { threadId: held.threadId, runId: held.id, codexHoldToken: hold!.token };
       const delayed = yield* ProviderTurnStart.ProviderTurnStartServiceV2.pipe(
         Effect.flatMap((service) => service.start(replay)),
@@ -1705,6 +1754,7 @@ effectIt.effect(
       expect(harness.projection().runs[0]?.codexUsageHold?.token).toBe(hold!.token);
       expect(harness.startRootRun).not.toHaveBeenCalled();
 
+      yield* TestClock.setTime(Date.parse(resetAt));
       usageUnavailable = false;
       exhausted = false;
       yield* harness.start;
@@ -1742,6 +1792,317 @@ effectIt.effect(
       expect(harness.projection().runs[0]?.id).toBe(original.id);
       expect(harness.projection().runs[0]?.codexUsageHold).toBeNull();
     }),
+);
+
+effectIt.effect.each([
+  { name: "reopens a cached session on another login", reports: ["a", "b"], opens: 2, started: 1 },
+  {
+    name: "fails visibly when the fresh runtime still differs",
+    reports: ["a", "a"],
+    opens: 2,
+    started: 0,
+  },
+  { name: "starts on a session that matches", reports: ["b"], opens: 1, started: 1 },
+  {
+    name: "fails without reopening while another thread still uses the runtime",
+    reports: ["a"],
+    opens: 1,
+    started: 0,
+    kept: true,
+  },
+] as ReadonlyArray<{
+  readonly name: string;
+  readonly reports: ReadonlyArray<string>;
+  readonly opens: number;
+  readonly started: number;
+  readonly kept?: boolean;
+}>)("checks the selected Codex session's login before starting: $name", (scenario) =>
+  Effect.gen(function* () {
+    // Admission checked login B; a cached runtime from before a re-login can still spend login A.
+    const route = codexRouteKey({});
+    const harness = makeLocalCommandHarness({
+      text: "Start on the admitted login.",
+      nativeTurn: true,
+      ...(scenario.kept ? { staleSessionKept: true } : {}),
+      codexRoutes: scenario.reports.map((login) => ({
+        route,
+        credential: { key: "/home/codex", login: `${login}@example.test` },
+      })),
+      checkUsage: () =>
+        Effect.succeed({
+          status: "available",
+          config: {},
+          route: "native",
+          nativeRoute: true,
+          credential: { key: "/home/codex", login: "b@example.test" },
+        }),
+    });
+    yield* Effect.exit(harness.start);
+    expect(harness.open).toHaveBeenCalledTimes(scenario.opens);
+    expect(harness.releaseUnlessBusy).toHaveBeenCalledTimes(scenario.reports[0] === "b" ? 0 : 1);
+    expect(harness.startRootRun).toHaveBeenCalledTimes(scenario.started);
+    if (scenario.started === 0) {
+      expect(harness.projection().runs[0]?.status).toBe("failed");
+    }
+  }),
+);
+
+effectIt.effect("parks a start Codex refused before accepting it on its admitted route", () =>
+  Effect.gen(function* () {
+    const context = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5",
+      route: "hub" as const,
+      funding: "plan-only" as const,
+      generation: "router-1",
+      sourceId: UsageLimitSourceId.make("hub"),
+      sourceIdentity: "identity-a",
+    };
+    const harness = makeLocalCommandHarness({
+      text: "Start before the router refuses.",
+      nativeTurn: true,
+      refuseStartWithLimit: null,
+      checkUsage: () => Effect.succeed({ status: "available", context }),
+    });
+    harness.updateProjection((projection) => ({
+      ...projection,
+      thread: { ...projection.thread, planUsageOnly: true, codexQuotaWait: "until-reset" },
+    }));
+    yield* Effect.exit(harness.start);
+    // Keeping the route lets a restored hold wait out an unknown preview instead of releasing.
+    expect(harness.projection().runs[0]?.codexUsageHold).toMatchObject({
+      reason: "usage-limit",
+      admissionContext: context,
+      evidenceExpiresAt: expect.any(String),
+    });
+  }),
+);
+
+// Regression: a held default-policy run failed for good when its wake read a new limit without
+// a near reset, because "already holding" was tied to the stored evidence being reused.
+effectIt.effect("keeps a held default run held on a new reset-less limit at its deadline", () =>
+  Effect.gen(function* () {
+    const now = Date.parse("2026-12-02T12:00:00Z");
+    const first = DateTime.formatIso(DateTime.makeUnsafe(now + 30 * 60_000));
+    yield* TestClock.setTime(now);
+    const context = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5",
+      route: "native" as const,
+      funding: "plan-only" as const,
+      generation: "first",
+    };
+    let wake = false;
+    const harness = makeLocalCommandHarness({
+      text: "Wait for quota.",
+      nativeTurn: true,
+      checkUsage: () =>
+        Effect.sync(() =>
+          wake
+            ? {
+                status: "limited",
+                resetAt: null,
+                evidenceExpiresAt: DateTime.formatIso(DateTime.makeUnsafe(now + 45 * 60_000)),
+                context,
+              }
+            : { status: "limited", resetAt: first, evidenceExpiresAt: first, context },
+        ),
+    });
+    harness.updateProjection((projection) => ({
+      ...projection,
+      thread: { ...projection.thread, planUsageOnly: true, codexQuotaWait: "default" },
+    }));
+    yield* harness.start;
+    const held = harness.projection().runs[0]!;
+    expect(held.codexUsageHold).toMatchObject({ reason: "usage-limit", resetAt: first });
+    wake = true;
+    yield* TestClock.setTime(Date.parse(first));
+    yield* ProviderTurnStart.ProviderTurnStartServiceV2.pipe(
+      Effect.flatMap((service) =>
+        service.start({
+          threadId: held.threadId,
+          runId: held.id,
+          codexHoldToken: held.codexUsageHold!.token,
+        }),
+      ),
+      Effect.provide(harness.layer),
+    );
+    expect(harness.projection().runs[0]?.status).toBe("starting");
+    expect(harness.projection().runs[0]?.codexUsageHold).toMatchObject({ resetAt: null });
+    expect(harness.startRootRun).not.toHaveBeenCalled();
+  }),
+);
+
+effectIt.effect("releases a plan-only hold when its windowless backend flag expires", () =>
+  Effect.gen(function* () {
+    const now = Date.parse("2026-12-02T12:00:00Z");
+    const expiry = DateTime.makeUnsafe(now + CODEX_USAGE_RECHECK_MS);
+    const evidenceExpiresAt = DateTime.formatIso(expiry);
+    yield* TestClock.setTime(now);
+    let unavailable = false;
+    const harness = makeLocalCommandHarness({
+      text: "Continue when the backend flag expires.",
+      nativeTurn: true,
+      checkUsage: () =>
+        Effect.sync(() =>
+          unavailable
+            ? { status: "unknown" }
+            : {
+                status: "limited",
+                resetAt: null,
+                evidenceExpiresAt,
+                context: {
+                  instanceId: ProviderInstanceId.make("codex"),
+                  model: "gpt-5",
+                  route: "native" as const,
+                  funding: "plan-only" as const,
+                  generation: "first",
+                },
+              },
+        ),
+    });
+    harness.updateProjection((projection) => ({
+      ...projection,
+      thread: { ...projection.thread, planUsageOnly: true, codexQuotaWait: "until-reset" },
+    }));
+    yield* harness.start;
+    const held = harness.projection().runs[0]!;
+    const hold = held.codexUsageHold!;
+    expect(hold).toMatchObject({ reason: "usage-limit", resetAt: null, evidenceExpiresAt });
+
+    const replay = { threadId: held.threadId, runId: held.id, codexHoldToken: hold.token };
+    const startHeld = ProviderTurnStart.ProviderTurnStartServiceV2.pipe(
+      Effect.flatMap((service) => service.start(replay)),
+      Effect.provide(harness.layer),
+    );
+    unavailable = true;
+    yield* TestClock.setTime(DateTime.toEpochMillis(expiry) - 1);
+    expect(yield* startHeld).toMatchObject({ availableAt: expiry });
+    expect(harness.projection().runs[0]?.codexUsageHold).toEqual(hold);
+    expect(harness.startRootRun).not.toHaveBeenCalled();
+
+    yield* TestClock.setTime(DateTime.toEpochMillis(expiry));
+    yield* startHeld;
+    expect(harness.startRootRun).toHaveBeenCalledTimes(1);
+    expect(harness.projection().runs[0]?.codexUsageHold).toBeNull();
+  }),
+);
+
+effectIt.effect.each([false, true])(
+  "restores the persisted Codex deadline across an outage (credential replaced: %s)",
+  (replaced) =>
+    Effect.gen(function* () {
+      const now = Date.parse("2026-12-02T12:00:00Z");
+      const until = DateTime.makeUnsafe(now + CODEX_USAGE_RECHECK_MS);
+      const at = DateTime.formatIso(until);
+      yield* TestClock.setTime(now);
+      let unavailable = false;
+      const stable = {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: "gpt-5",
+        route: "native",
+        funding: "plan-only",
+        generation: "first",
+        credentialEpoch: "epoch",
+      } as const;
+      const harness = makeLocalCommandHarness({
+        text: "Resume at the evidence deadline.",
+        nativeTurn: true,
+        checkUsage: () =>
+          Effect.sync(() =>
+            unavailable
+              ? {
+                  status: "unknown",
+                  context: replaced ? { ...stable, generation: "replacement" } : stable,
+                  // A verified login is the broker's proof the credential was replaced.
+                  identityVerified: replaced,
+                }
+              : { status: "limited", resetAt: at, evidenceExpiresAt: at, context: stable },
+          ),
+      });
+      harness.updateProjection((projection) => ({
+        ...projection,
+        thread: { ...projection.thread, planUsageOnly: true, codexQuotaWait: "until-reset" },
+      }));
+      yield* harness.start;
+      const held = harness.projection().runs[0]!;
+      const hold = held.codexUsageHold!;
+      expect(hold).toMatchObject({ admissionContext: stable, evidenceExpiresAt: at });
+      expect(harness.writeIfRunCurrent.mock.calls.at(-1)?.[0].effects?.[0]?.availableAt).toEqual(
+        until,
+      );
+      unavailable = true;
+      const replay = ProviderTurnStart.ProviderTurnStartServiceV2.pipe(
+        Effect.flatMap((service) =>
+          service.start({ threadId: held.threadId, runId: held.id, codexHoldToken: hold.token }),
+        ),
+        Effect.provide(harness.layer),
+      );
+      yield* TestClock.setTime(DateTime.toEpochMillis(until) - 1);
+      yield* replay;
+      expect(harness.startRootRun).toHaveBeenCalledTimes(replaced ? 1 : 0);
+      if (!replaced) expect(harness.projection().runs[0]?.codexUsageHold).toEqual(hold);
+      yield* TestClock.setTime(DateTime.toEpochMillis(until));
+      yield* replay;
+      expect(harness.startRootRun).toHaveBeenCalledTimes(1);
+    }),
+);
+
+effectIt.effect("parks a waking native hold and stores a new credential at the same deadline", () =>
+  Effect.gen(function* () {
+    const now = DateTime.makeUnsafe("2026-12-02T12:00:00Z");
+    yield* TestClock.setTime(DateTime.toEpochMillis(now));
+    const at = DateTime.formatIso(DateTime.add(now, { minutes: 15 }));
+    let generation = "first";
+    const refreshes: boolean[] = [];
+    const harness = makeLocalCommandHarness({
+      text: "Continue after the limit.",
+      nativeTurn: true,
+      checkUsage: ({ refresh }) =>
+        Effect.sync(() => {
+          refreshes.push(refresh === true);
+          return {
+            status: "limited",
+            resetAt: at,
+            evidenceExpiresAt: at,
+            context: {
+              instanceId: ProviderInstanceId.make("codex"),
+              model: "gpt-5",
+              route: "native",
+              funding: "plan-only",
+              generation,
+            },
+          };
+        }),
+    });
+    harness.updateProjection((projection) => ({
+      ...projection,
+      thread: { ...projection.thread, planUsageOnly: true, codexQuotaWait: "until-reset" },
+    }));
+    yield* harness.start;
+    const held = harness.projection().runs[0]!;
+    generation = "replacement";
+    const delayed = yield* ProviderTurnStart.ProviderTurnStartServiceV2.pipe(
+      Effect.flatMap((service) =>
+        service.start({
+          threadId: held.threadId,
+          runId: held.id,
+          codexHoldToken: held.codexUsageHold!.token,
+          codexWakeRevision: 3,
+        }),
+      ),
+      Effect.provide(harness.layer),
+    );
+    expect({
+      refreshes,
+      delay: delayed,
+      generation: harness.projection().runs[0]?.codexUsageHold?.admissionContext?.generation,
+    }).toMatchObject({
+      refreshes: [true, false],
+      delay: { availableAt: DateTime.makeUnsafe(at) },
+      generation: "replacement",
+    });
+  }),
 );
 
 effectIt.effect("holds a Codex run when paused during provider setup", () =>
@@ -3631,3 +3992,56 @@ effectIt.effect("rejects citation expansion before opening a provider session", 
     expect(harness.projection().messages[0]?.text).toBe(text);
   }),
 );
+
+describe("restored Codex hub holds", () => {
+  const held = {
+    instanceId: ProviderInstanceId.make("codex"),
+    model: "gpt-5",
+    funding: "plan-only",
+    route: "hub",
+    generation: "router-1",
+    sourceId: UsageLimitSourceId.make("hub"),
+    sourceIdentity: "identity-a",
+  } as const;
+  const sources = {
+    [held.sourceId]: {
+      kind: "cliproxy",
+      url: "https://hub.test",
+      managementKey: "k",
+      enabled: true,
+    },
+  } as unknown as Parameters<typeof ProviderTurnStart.keepsCodexHold>[2];
+
+  it.each([
+    ["a failed launch read", { status: "unknown" }, sources, true],
+    [
+      "an unknown preview on the same source",
+      { status: "unknown", route: "hub", context: { ...held, generation: "unverified" } },
+      sources,
+      true,
+    ],
+    [
+      "an unreadable pool",
+      { status: "unknown", route: "hub", context: { ...held, sourceIdentity: undefined } },
+      sources,
+      true,
+    ],
+    ["a source missing from a snapshot", { status: "unknown", route: "other" }, sources, true],
+    [
+      "a repointed source",
+      { status: "unknown", route: "hub", context: { ...held, sourceIdentity: "identity-b" } },
+      sources,
+      false,
+    ],
+    ["a workspace now on native Codex", { status: "unknown", route: "native" }, sources, false],
+    ["settings without the source", { status: "unknown" }, {}, false],
+  ] as const)("only positive evidence releases one: %s", (_name, reading, configured, kept) => {
+    expect(
+      ProviderTurnStart.keepsCodexHold(
+        held,
+        reading as ThreadUsage.UsageVerdict,
+        configured as never,
+      ),
+    ).toBe(kept);
+  });
+});

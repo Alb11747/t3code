@@ -1,3 +1,4 @@
+import * as CodexAdmissionProbe from "./usage/CodexAdmissionProbe.fork.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as DatabaseMigrationProgress from "./persistence/DatabaseMigrationProgress.ts";
 import type { RelayManagedEndpointRuntimeConfig } from "@t3tools/contracts/relay";
@@ -874,7 +875,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provideMerge(
       Layer.mergeAll(
         ThreadAccountRouting.layer,
-        ThreadUsageCheck.layer.pipe(Layer.provide(layerServerSettings)),
+        ThreadUsageCheck.layer,
         TurnNotices.layer,
         ClaudePacing.layer,
         CodexPacing.layer,
@@ -892,7 +893,13 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provideMerge(ClaudeKeepWarm.layer),
     // Fork: the registry and Codex adapters read hub model aliases that HubModelAliasSync writes.
     // Merged with the gate because `pipe` takes at most 20 steps.
-    Layer.provideMerge(Layer.mergeAll(ProviderInstallationGate.layer, HubModelAliases.layer)),
+    Layer.provideMerge(
+      Layer.mergeAll(
+        ProviderInstallationGate.layer,
+        HubModelAliases.layer,
+        CodexAdmissionProbe.layer,
+      ),
+    ),
   )
   .pipe(
     // Provider hydration builds the Claude runner, which reports agents to the same scanner the

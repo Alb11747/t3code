@@ -1,8 +1,5 @@
 import {
-  DEFAULT_CODEX_EXHAUSTION_MODE,
-  LEGACY_CODEX_ROUTER_EXHAUSTION_MODE,
   type CodexCreditPolicy,
-  type CodexExhaustionMode,
   type CodexPrimedReset,
   type CodexFunding,
   type EnvironmentId,
@@ -31,6 +28,8 @@ import * as DateTime from "effect/DateTime";
 import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 
 const MINUTE = 60_000;
+// An account-level flag with no reset is valid for one admission recheck interval.
+export const CODEX_USAGE_RECHECK_MS = 15 * MINUTE;
 
 /** @public */
 export function canConfigureCodexFunding(
@@ -38,6 +37,12 @@ export function canConfigureCodexFunding(
   funding: CodexFunding | undefined,
 ) {
   return driver === "codex" && funding !== undefined;
+}
+
+function hasSpendableCodexCredits(credits: ServerProviderUsageCredits): boolean {
+  return (
+    credits.unlimited || (credits.balance === undefined ? credits.hasCredits : credits.balance > 0)
+  );
 }
 
 /** @public */
@@ -51,9 +56,7 @@ export function canOfferCodexCredits(
   if (provider === undefined) return true;
   if (provider.driver !== "codex") return false;
   const mayHaveCredits = (credits: ServerProviderUsageCredits | undefined) =>
-    credits === undefined ||
-    credits.unlimited ||
-    (credits.hasCredits && (credits.balance === undefined || credits.balance > 0));
+    credits === undefined || hasSpendableCodexCredits(credits);
   const hubs = instanceHubs(provider, sources);
   if (hubs.length === 0) return mayHaveCredits(provider.usageLimits?.usageCredits);
   if (hubs.some((hub) => unreadableHub(hub) || hub.unreadProviders?.includes("codex"))) return true;
@@ -119,74 +122,20 @@ export function exhaustedUsageWindow(
   }
 }
 
-/** @public */
-export function hasActiveCodexRateLimit(limits: ServerProviderUsageLimits, now: number): boolean {
-  const checkedAt = Date.parse(limits.checkedAt);
-  if (!limits.rateLimitReached || !Number.isFinite(checkedAt)) return false;
-
-  const windows = limits.windows.filter(
-    (window) => window.kind === "session" || window.kind === "weekly",
+/** The hub's whole Codex pool; undefined when the pool can't be read. */
+export function codexHubRouteIdentity(hub: UsageLimitSourceSnapshot) {
+  if (hub.error || hub.unreadProviders?.includes("codex")) return undefined;
+  const accounts = hub.accounts.filter((account) => account.driver === "codex");
+  if (!accounts.length || accounts.some((account) => !account.email)) return undefined;
+  return JSON.stringify(
+    accounts
+      .map((account) => [
+        account.routerAlias ?? account.id,
+        account.email?.toLowerCase(),
+        account.workspaceId,
+      ])
+      .sort(),
   );
-  // Match the router: full windows identify the blocker, otherwise the flag
-  // applies to every reported plan window. A post-reset reading can confirm a delayed reset.
-  const full = windows.filter((window) => window.usedPercent >= 100);
-  return (full.length > 0 ? full : windows).some((window) => {
-    const resetAt = Date.parse(window.resetsAt ?? "");
-    return !Number.isFinite(resetAt) || resetAt > now || checkedAt >= resetAt;
-  });
-}
-
-function newThreadUsageBlock(
-  provider: ServerProvider | undefined,
-  model: string,
-  now: number,
-  settings: ServerSettings | undefined,
-  sources: UsageLimitSourceSnapshots,
-): { resetsAt: string | null } | undefined {
-  if (provider?.driver !== "codex") {
-    const window = exhaustedUsageWindow(provider, now, model);
-    return window && { resetsAt: window.resetsAt ?? null };
-  }
-  const block = (limits: ServerProviderUsageLimits | undefined, mode: CodexExhaustionMode) => {
-    if (!limits || limits.unavailable || limits.needsUsageAccess) return undefined;
-    const windows = limits.windows.filter(
-      (window) => window.kind === "session" || window.kind === "weekly",
-    );
-    const window = exhaustedUsageWindow(
-      { ...provider, usageLimits: { ...limits, windows } },
-      now,
-      model,
-    );
-    if (hasActiveCodexRateLimit({ ...limits, windows }, now) || (mode === "full" && window)) {
-      return { resetsAt: window?.resetsAt ?? null };
-    }
-    return undefined;
-  };
-
-  const hubs = instanceHubs(provider, sources).filter((hub) => hub.kind === "cliproxy");
-  if (hubs.length === 0) {
-    return block(
-      provider.usageLimits,
-      settings?.codexExhaustionMode ?? DEFAULT_CODEX_EXHAUSTION_MODE,
-    );
-  }
-  if (hubs.some((hub) => unreadableHub(hub) || hub.unreadProviders?.includes("codex")))
-    return undefined;
-  const routes = hubRoutes(hubs, provider.driver, model);
-  const blocks = hubs.flatMap((hub) =>
-    hub.accounts
-      .filter((account) => account.driver === "codex" && routes(account))
-      .map((account) =>
-        block(
-          account.usageLimits,
-          (account.routerAlias && hub.codexCreditPolicy?.effective_modes?.[account.routerAlias]) ||
-            LEGACY_CODEX_ROUTER_EXHAUSTION_MODE,
-        ),
-      ),
-  );
-  if (blocks.length === 0 || blocks.some((entry) => !entry)) return undefined;
-  const resets = blocks.flatMap((entry) => (entry?.resetsAt ? [entry.resetsAt] : []));
-  return { resetsAt: resets.sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null };
 }
 
 export function resolveNewThreadModelSelection(input: {
@@ -195,7 +144,6 @@ export function resolveNewThreadModelSelection(input: {
   readonly fallbackSelection: ModelSelection | null;
   readonly providers: readonly ServerProvider[];
   readonly now: number;
-  readonly usageLimitSources?: UsageLimitSourceSnapshots | undefined;
   readonly settings?: ServerSettings;
   readonly projectId?: ProjectId | null;
 }) {
@@ -204,7 +152,7 @@ export function resolveNewThreadModelSelection(input: {
   if (input.explicitSelection || !selection || !input.fallbackSelection) return unchanged;
   const provider = input.providers.find((entry) => entry.instanceId === selection.instanceId);
   const block = (candidate: ServerProvider | undefined, model: string) =>
-    newThreadUsageBlock(candidate, model, input.now, input.settings, input.usageLimitSources ?? []);
+    candidate?.driver === "codex" ? undefined : exhaustedUsageWindow(candidate, input.now, model);
   const window = block(provider, selection.model);
   const fallback = input.providers.find(
     (entry) => entry.instanceId === input.fallbackSelection?.instanceId,
@@ -293,7 +241,6 @@ export type LimitPresentations = ReadonlyMap<
     readonly entry: { readonly target: { readonly label: string } };
     readonly serverConfig: {
       readonly providers: readonly ServerProvider[];
-      readonly settings?: Pick<ServerSettings, "codexExhaustionMode"> | undefined;
       readonly usageLimitSources?: UsageLimitSourceSnapshots | undefined;
     } | null;
   }
@@ -437,15 +384,11 @@ export interface LimitAccount {
     readonly input: ProviderConsumeResetCreditInput;
   } | null;
   readonly limits: ServerProviderUsageLimits;
-  readonly codexExhaustionMode?: CodexExhaustionMode | undefined;
   readonly codexPrimedResets?: readonly CodexPrimedReset[] | undefined;
 }
 
 export function codexHubUsage(policy: CodexCreditPolicy | undefined, account: string | undefined) {
   return {
-    codexExhaustionMode:
-      (account ? policy?.effective_modes?.[account] : undefined) ??
-      LEGACY_CODEX_ROUTER_EXHAUSTION_MODE,
     codexPrimedResets: policy?.primed_resets?.filter((reset) => reset.account === account) ?? [],
   };
 }
@@ -570,8 +513,6 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       accentColor: previous.accentColor ?? next.accentColor,
       environments,
       sourceLabel: environments.length > 0 ? null : (previous.sourceLabel ?? next.sourceLabel),
-      codexExhaustionMode:
-        (next.sourceLabel ? next : previous).codexExhaustionMode ?? winner.codexExhaustionMode,
       codexPrimedResets:
         (next.sourceLabel ? next : previous).codexPrimedResets ?? winner.codexPrimedResets,
       redeem:
@@ -619,13 +560,6 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         sourceLabel: null,
         redeem: { environmentId, input: { instanceId: provider.instanceId } },
         limits: provider.usageLimits,
-        ...(provider.driver === "codex"
-          ? {
-              codexExhaustionMode:
-                presentation.serverConfig?.settings?.codexExhaustionMode ??
-                DEFAULT_CODEX_EXHAUSTION_MODE,
-            }
-          : {}),
       });
     }
   }
@@ -1314,8 +1248,12 @@ export function instanceHubs(
   provider: ServerProvider,
   sources: UsageLimitSourceSnapshots,
 ): UsageLimitSourceSnapshots {
-  const endpoint = provider.auth.endpoint;
-  return endpoint === undefined ? [] : sources.filter((source) => source.origin === endpoint);
+  const endpoint = provider.auth.endpoint?.replace(/\/+$/, "");
+  if (endpoint === undefined) return [];
+  const fullMatches = sources.filter((source) => source.endpoint?.replace(/\/+$/, "") === endpoint);
+  return fullMatches.length > 0
+    ? fullMatches
+    : sources.filter((source) => source.origin === endpoint);
 }
 
 /** Validate the hub's identity even when its current account listing is unavailable. */

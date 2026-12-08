@@ -143,6 +143,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import { implicitCodexFallback } from "./CodexImplicitModelSwap.fork.ts";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
@@ -1948,6 +1950,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const commandReceipts = yield* CommandReceiptStoreV2;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const projects = yield* ProjectStore.ProjectStoreV2;
+  // Fork: provider snapshots for the implicit-model Codex fallback; absent in narrow test layers.
+  const providerRegistry = Option.getOrUndefined(
+    yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry),
+  );
+  const implicitSwapNotices = new WeakMap<DispatchCommand, string>();
   const taskFolderStore = yield* TaskFolderStore.TaskFolderStore;
   const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
   const projectionStore = yield* ProjectionStoreV2;
@@ -2288,6 +2295,52 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* Ref.update(events, (existing) => [...existing, withId]);
         return withId;
       });
+
+  const emitImplicitSwapNotice = Effect.fnUntraced(function* (
+    command: DispatchCommand,
+    threadId: ThreadId,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+  ) {
+    const message = implicitSwapNotices.get(command);
+    if (message === undefined) return;
+    const now = yield* DateTime.now;
+    yield* emit(
+      events,
+      command,
+    )({
+      type: "turn-item.updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: TurnItemId.make(`codex-implicit-fallback:${command.commandId}`),
+        threadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        // After items this same dispatch already queued, such as the first user message.
+        ordinal: Math.max(
+          yield* projectionStore
+            .getNextTurnItemOrdinal(threadId)
+            .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
+          ...(yield* Ref.get(events)).flatMap((event) =>
+            event.type === "turn-item.updated" && event.threadId === threadId
+              ? [event.payload.ordinal + 1]
+              : [],
+          ),
+        ),
+        type: "system_notice",
+        status: "completed",
+        title: "Started on the fallback model",
+        message,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+      },
+    });
+  });
 
   // Detaching kills background work running inside the provider process.
   // Probe even with an empty roster: Claude's native subagents never reach
@@ -20331,6 +20384,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             effects,
           );
         }
+        yield* emitImplicitSwapNotice(command, command.threadId, events);
         break;
       }
       case "thread.visit":
@@ -20744,6 +20798,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ? yield* dispatchCompactFirst(dispatched, events, effects)
             : yield* dispatchServerWake(dispatched, events, effects);
         yield* recordSubagentFollowup(dispatched, events).pipe(mapDispatchError(command));
+        yield* emitImplicitSwapNotice(command, command.threadId, events);
         break;
       }
       case "notification.delivery.accept":
@@ -21720,23 +21775,115 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
 
+  // Fork: decided before any binding, on the launch directory the first turn will use.
+  const applyImplicitCodexFallback: (command: DispatchCommand) => Effect.Effect<DispatchCommand> = (
+    command,
+  ) =>
+    applyImplicitCodexFallbackUnsafe(command).pipe(
+      // Fail open: a check that can't finish keeps the requested model.
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not check the implicit Codex model.", { cause }).pipe(
+          Effect.as(command),
+        ),
+      ),
+    );
+  const applyImplicitCodexFallbackUnsafe = Effect.fnUntraced(function* (command: DispatchCommand) {
+    if (
+      providerRegistry === undefined ||
+      (command.type !== "thread.create" && command.type !== "message.dispatch") ||
+      command.implicitModel !== true
+    )
+      return command;
+    const projectRoot = (projectId: ProjectId) =>
+      projects
+        .get(projectId)
+        .pipe(
+          Effect.map((project) =>
+            Option.isSome(project) && project.value.deletedAt === null
+              ? project.value.workspaceRoot
+              : undefined,
+          ),
+        );
+    const settings = yield* serverSettings.getSettings;
+    const providers = yield* providerRegistry.getProviders;
+    if (command.type === "thread.create") {
+      const strategy = command.initialMessage?.workspaceStrategy;
+      // A worktree still to be prepared has no launch directory yet; never use the root for it.
+      if (command.initialMessage === undefined || strategy?.type === "worktree") return command;
+      const cwd =
+        strategy?.type === "existing_worktree"
+          ? strategy.worktreePath
+          : (command.worktreePath ?? (yield* projectRoot(command.projectId)));
+      if (cwd === undefined) return command;
+      const swap = yield* implicitCodexFallback({
+        projectId: command.projectId,
+        cwd,
+        modelSelection: command.modelSelection,
+        settings,
+        providers,
+        thread: { planUsageOnly: command.planUsageOnly, accountChoice: command.accountChoice },
+      });
+      if (swap === undefined) return command;
+      const swapped: DispatchCommand = { ...command, modelSelection: swap.selection };
+      implicitSwapNotices.set(swapped, swap.notice);
+      return swapped;
+    }
+    const deferred =
+      command.dispatchMode.type === "defer_start"
+        ? command.dispatchMode.workspaceStrategy
+        : undefined;
+    if (deferred?.type === "worktree") return command;
+    const records = yield* projectionStore.getThreadRecords(command.threadId, ["runs"]);
+    if (records.runs.length > 0) return command;
+    const thread = records.thread;
+    const cwd =
+      deferred?.type === "existing_worktree"
+        ? deferred.worktreePath
+        : (thread.worktreePath ?? (yield* projectRoot(thread.projectId)));
+    if (cwd === undefined) return command;
+    const swap = yield* implicitCodexFallback({
+      projectId: thread.projectId,
+      cwd,
+      modelSelection: command.modelSelection ?? thread.modelSelection,
+      settings,
+      providers,
+      thread: {
+        codexFunding: thread.codexFunding === "inherit" ? undefined : thread.codexFunding,
+        planUsageOnly: thread.planUsageOnly,
+        accountChoice: thread.accountChoice,
+      },
+    });
+    if (swap === undefined) return command;
+    // The thread keeps the fallback, so its second turn doesn't return to Codex.
+    yield* dispatchWithReceipt({
+      type: "thread.model-selection.set",
+      commandId: CommandId.make(`${command.commandId}:implicit-model`),
+      threadId: command.threadId,
+      modelSelection: swap.selection,
+    });
+    const swapped: DispatchCommand = { ...command, modelSelection: swap.selection };
+    implicitSwapNotices.set(swapped, swap.notice);
+    return swapped;
+  });
+
   // dispatchCommandWithReceipt owns the dispatch span; this wrapper selects the thread locks.
-  const dispatchWithReceipt = Effect.fnUntraced(function* (command: DispatchCommand) {
+  const dispatchWithReceipt = Effect.fnUntraced(function* (input: DispatchCommand) {
     // The latest stable run is the one with a checkpoint. Wait for a just-completed run's capture,
     // outside the locks its commit takes, so a fork right after a turn starts from that turn.
     if (
-      (command.type === "thread.fork" || command.type === "thread.merge_back") &&
-      command.sourcePoint.type === "latest_stable"
+      (input.type === "thread.fork" || input.type === "thread.merge_back") &&
+      input.sourcePoint.type === "latest_stable"
     ) {
-      yield* awaitLatestRunCapture(command.sourceThreadId);
+      yield* awaitLatestRunCapture(input.sourceThreadId);
     }
     if (
-      command.type === "message.dispatch" &&
-      (command.dispatchMode.type === "start_immediately" ||
-        command.dispatchMode.type === "queue_after_active")
+      input.type === "message.dispatch" &&
+      (input.dispatchMode.type === "start_immediately" ||
+        input.dispatchMode.type === "queue_after_active")
     ) {
-      yield* awaitLaunchWorktree(command.threadId);
+      yield* awaitLaunchWorktree(input.threadId);
     }
+    const command = yield* applyImplicitCodexFallback(input);
     const dispatch = threadDispatch.withLock(
       commandThreadId(command),
       Effect.gen(function* () {

@@ -22563,12 +22563,8 @@
       }
     ]
   ],
-  "bbede2549a0c133d": "Stop at 100%",
   "c66a06d133a94895": ["Reset primed until ", ["date"], ", 1 claim"],
   "a8c0188a2427b22f": ["Reset primed until ", ["date"], ", ", ["count"], " claims"],
-  "b29de1868d592224": "Exhaustion mode",
-  "0630ce81f65a1dc2": "Stop when credits start draining",
-  "9ed8825302b57337": "Hub-routed accounts follow the router’s mode. A primed reset uses drain mode.",
   "f9365a94ba556723": [
     [
       "count",

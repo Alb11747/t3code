@@ -117,6 +117,10 @@ type UsageLimitsProbeResult =
       };
     };
 
+type ProviderWithUsagePublisher = ManagedServerProvider & {
+  readonly publishUsageReading: (result: UsageLimitsProbeResult) => Effect.Effect<void>;
+};
+
 function unpackUsageLimitsProbe(result: UsageLimitsProbeResult) {
   if (result !== undefined && "usageLimits" in result) {
     return result;
@@ -159,7 +163,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   /** A published check this accepts is retried after 30 seconds instead of the full interval. */
   readonly retryCheckSoon?: (snapshot: ServerProvider) => boolean;
 }): Effect.fn.Return<
-  ManagedServerProvider,
+  ProviderWithUsagePublisher,
   ServerSettingsError,
   Scope.Scope | ProviderHost.ProviderHost
 > {
@@ -396,13 +400,14 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           ) {
             return [null, state] as const;
           }
-          const usageLimits = switchedAccount
-            ? probedSnapshot.usageLimits
-            : probedSnapshot.usageLimits === undefined &&
-                state.snapshot.usageLimits !== beforeProbe.snapshot.usageLimits
+          const usageLimits =
+            !switchedAccount &&
+            probedSnapshot.usageLimits === undefined &&
+            state.snapshot.usageLimits !== beforeProbe.snapshot.usageLimits
               ? state.snapshot.usageLimits
               : resolveUsageLimitsAfterProbe({
-                  published: state.snapshot.usageLimits,
+                  driver: state.snapshot.driver,
+                  published: switchedAccount ? undefined : state.snapshot.usageLimits,
                   probed: probedSnapshot.usageLimits,
                 });
           const workspaceId =
@@ -476,8 +481,13 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       const snapshotToPublish = yield* Ref.modify(snapshotStateRef, (state) => {
         const complete = update.complete && update.windows.length > 0;
         const usageLimits = complete
-          ? makeUsageLimits(update)
+          ? resolveUsageLimitsAfterProbe({
+              driver: state.snapshot.driver,
+              published: state.snapshot.driver === "codex" ? state.snapshot.usageLimits : undefined,
+              probed: makeUsageLimits(update),
+            })
           : applyUsageLimitsUpdate({
+              driver: state.snapshot.driver,
               previous: state.snapshot.usageLimits,
               update,
               checkedAt: update.checkedAt,
@@ -575,12 +585,11 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
         probedAuth !== undefined &&
         (differs(probedAuth.email?.toLowerCase(), state.snapshot.auth.email?.toLowerCase()) ||
           differs(probedAuth.workspaceId, state.snapshot.auth.workspaceId));
-      const usageLimits = probedSwitched
-        ? probed
-        : resolveUsageLimitsAfterProbe({
-            published: state.snapshot.usageLimits,
-            probed,
-          });
+      const usageLimits = resolveUsageLimitsAfterProbe({
+        driver: state.snapshot.driver,
+        published: probedSwitched ? undefined : state.snapshot.usageLimits,
+        probed,
+      });
       const baseAuth = state.snapshot.auth;
       let nextAuth = baseAuth;
       if (probedSwitched && probedAuth) {
@@ -818,9 +827,11 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       .resolveMaintenance({ fresh: true })
       .pipe(Effect.andThen(refreshSnapshot), Effect.tapError(Effect.logError), Effect.orDie),
     applyUsageLimits,
+    publishUsageReading: (result: UsageLimitsProbeResult) =>
+      applyUsageLimitsProbe(Effect.succeed(result)),
     refreshUsage: refreshUsage(),
     get streamChanges() {
       return Stream.fromPubSub(changesPubSub);
     },
-  } satisfies ManagedServerProvider;
+  } satisfies ProviderWithUsagePublisher;
 });

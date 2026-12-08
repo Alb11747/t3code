@@ -100,6 +100,7 @@ const PROVIDER_FAILURE_REASONS: Record<ProviderAdapterFailureReason, string> = {
   attachment_unreadable: "an attachment could not be read",
   idle_compaction_skipped: "The warm-only compaction could not start",
   provider_start_busy: "Codex remained busy after three turn start attempts",
+  codex_submission_held: "Codex is waiting before it starts this turn",
 };
 
 /**

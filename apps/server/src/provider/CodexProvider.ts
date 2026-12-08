@@ -1,3 +1,4 @@
+import { codexLoginIdentity } from "../usage/CodexAdmissionProbe.fork.ts";
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import { pipe } from "effect/Function";
 import * as DateTime from "effect/DateTime";
@@ -276,7 +277,7 @@ export function codexPlanLabel(planType: string | null | undefined): string | un
   }
 }
 
-function codexAccountEmail(account: CodexSchema.V2GetAccountResponse["account"]) {
+export function codexAccountEmail(account: CodexSchema.V2GetAccountResponse["account"]) {
   if (!account || account.type !== "chatgpt") return undefined;
   return account.email;
 }
@@ -1001,6 +1002,9 @@ export const probeCodexUsageLimits = Effect.fn("probeCodexUsageLimits")(function
   readonly helper: Effect.Success<ReturnType<typeof makeCodexAppServerHelper>>;
   readonly codexSettings: CodexSettings;
   readonly environment?: NodeJS.ProcessEnv;
+  readonly nativeRoute?: boolean;
+  readonly inheritedPlan?: string | undefined;
+  readonly inheritedIdentity?: string | undefined;
 }) {
   const checkedAt = DateTime.formatIso(yield* DateTime.now);
   if (!input.codexSettings.enabled) return undefined;
@@ -1024,11 +1028,13 @@ export const probeCodexUsageLimits = Effect.fn("probeCodexUsageLimits")(function
         const [accountResponse, configResponse] = yield* Effect.all(
           [
             client.request("account/read", {}),
-            withCodexDiscoveryDeadline(
-              client.request("config/read", { includeLayers: false }),
-              deadlineMs,
-              CODEX_CONFIG_PROBE_TIMEOUT_MS,
-            ).pipe(Effect.orElseSucceed(() => undefined)),
+            input.nativeRoute
+              ? Effect.undefined
+              : withCodexDiscoveryDeadline(
+                  client.request("config/read", { includeLayers: false }),
+                  deadlineMs,
+                  CODEX_CONFIG_PROBE_TIMEOUT_MS,
+                ).pipe(Effect.orElseSucceed(() => undefined)),
           ],
           { concurrency: 2 },
         );
@@ -1037,7 +1043,7 @@ export const probeCodexUsageLimits = Effect.fn("probeCodexUsageLimits")(function
         }
         const email = codexAccountEmail(accountResponse.account);
         const baseAuth = email ? { email } : undefined;
-        if (configResponse === undefined) {
+        if (!input.nativeRoute && configResponse === undefined) {
           return {
             usageLimits: makeUnavailableUsageLimits({
               checkedAt,
@@ -1047,7 +1053,12 @@ export const probeCodexUsageLimits = Effect.fn("probeCodexUsageLimits")(function
             ...(baseAuth ? { auth: baseAuth } : {}),
           };
         }
-        if (!codexRoutesSpendNativeQuota(accountResponse, configResponse.config)) {
+        if (
+          !accountResponse.requiresOpenaiAuth ||
+          !accountResponse.account ||
+          (!input.nativeRoute &&
+            !codexRoutesSpendNativeQuota(accountResponse, configResponse?.config))
+        ) {
           return {
             usageLimits: makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" }),
             ...(baseAuth ? { auth: baseAuth } : {}),
@@ -1065,11 +1076,37 @@ export const probeCodexUsageLimits = Effect.fn("probeCodexUsageLimits")(function
           };
         }
         const workspaceId = rateLimits.accountId?.trim() || undefined;
+        const verifiedLogin = yield* client.request("account/read", {});
+        if (codexAccountEmail(verifiedLogin.account) !== email) return undefined;
+        const general = rateLimits.rateLimitsByLimitId?.codex ?? rateLimits.snapshot;
+        if (general.limitId && general.limitId !== "codex") {
+          return {
+            usageLimits: makeUnavailableUsageLimits({
+              checkedAt,
+              reason: "probeFailed",
+              message: "Codex did not report general account usage.",
+            }),
+            ...(baseAuth ? { auth: baseAuth } : {}),
+          };
+        }
+
+        const identity = email && workspaceId ? codexLoginIdentity(email, workspaceId) : undefined;
+        const loginPlan =
+          verifiedLogin.account?.type === "chatgpt" && verifiedLogin.account.planType !== "unknown"
+            ? verifiedLogin.account.planType
+            : undefined;
+        const planType =
+          general.planType && general.planType !== "unknown"
+            ? general.planType
+            : identity
+              ? (loginPlan ??
+                (identity === input.inheritedIdentity ? input.inheritedPlan : undefined))
+              : undefined;
         const label = codexAccountAuthLabel(accountResponse.account, rateLimits.snapshot.planType);
         return {
           usageLimits: codexRateLimitsToLimits({
-            snapshot: rateLimits.snapshot,
-            rateLimitsByLimitId: rateLimits.rateLimitsByLimitId,
+            snapshot: { ...general, planType: planType ?? null },
+            requireKnownPlan: true,
             resetCredits: rateLimits.resetCredits,
             checkedAt,
           }),
@@ -1205,6 +1242,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
   > = probeCodexAppServerProvider,
   environment?: NodeJS.ProcessEnv,
   managedAuth?: ServerProvider["auth"],
+  skipNativeUsage = false,
 ): Effect.fn.Return<
   ServerProviderDraft,
   ServerSettingsError,
@@ -1243,7 +1281,7 @@ export const checkCodexProviderStatus = Effect.fn("checkCodexProviderStatus")(fu
     launchArgs: resolveCodexLaunchArgs(codexSettings.launchArgs, resolvedEnvironment),
     cwd: process.cwd(),
     environment: resolvedEnvironment,
-    ...(managedAuth ? { skipNativeUsage: true } : {}),
+    ...(managedAuth || skipNativeUsage ? { skipNativeUsage: true } : {}),
   }).pipe(
     // Process teardown can outlast the work budget without discarding a completed snapshot.
     Effect.timeoutOption(Duration.millis(probeTimeoutMs)),

@@ -262,6 +262,7 @@ export async function startNewChat(input: {
     attachments: input.attachments,
     title,
     modelSelection,
+    ...(settings.modelSelection === undefined ? { implicitModel: true as const } : {}),
     runtimeMode,
     interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
     projectId: project.id,

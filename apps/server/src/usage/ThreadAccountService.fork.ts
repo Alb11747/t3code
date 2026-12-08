@@ -1484,9 +1484,6 @@ export const make = Effect.gen(function* () {
               driver: provider.driver,
               ...(provider.auth.email ? { email: provider.auth.email } : {}),
               ...usageSummary(provider.usageLimits),
-              ...(provider.driver === "codex"
-                ? { codexExhaustionMode: settings.codexExhaustionMode }
-                : {}),
             },
           ]
         : [],

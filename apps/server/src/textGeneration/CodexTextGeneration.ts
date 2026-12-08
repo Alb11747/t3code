@@ -2,7 +2,6 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
@@ -43,9 +42,12 @@ import {
 import { getCodexServiceTierOptionValue } from "../codexModelOptions.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ServerSettings from "../serverSettings.ts";
+import { ThreadUsageCheck } from "../usage/ThreadUsageCheck.fork.ts";
 import {
   CODEX_PAUSED_DETAIL,
+  CODEX_QUOTA_DETAIL,
   CODEX_ROUTING_UNAVAILABLE_DETAIL,
+  CODEX_TEXT_ADMISSION_TIMEOUT,
 } from "../usage/codexUsageAdmission.fork.ts";
 
 export class CodexTextGenerationRoutingError extends Schema.TaggedError<CodexTextGenerationRoutingError>()(
@@ -129,6 +131,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     yield* Effect.serviceOption(ServerSettings.ServerSettingsService),
   );
   const resolvedEnvironment = environment ?? process.env;
+  const usage = yield* ThreadUsageCheck;
 
   const readStreamAsString = <E>(
     operation: string,
@@ -378,10 +381,11 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
               .map(([key, entry]) => `${JSON.stringify(key)}=${tomlInline(entry)}`)
               .join(",")}}`
           : JSON.stringify(value);
-      const readPlanArgs = yield* Effect.cached(
+      const readConfig =
         readRoutingConfig === undefined
-          ? Effect.succeed([])
+          ? Effect.undefined
           : readRoutingConfig(cwd).pipe(
+              Effect.timeout(CODEX_TEXT_ADMISSION_TIMEOUT),
               Effect.mapError(
                 (cause) =>
                   new TextGenerationError({
@@ -390,18 +394,24 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
                     cause,
                   }),
               ),
-              Effect.filterOrFail(
-                (routing) => codexRouteBaseUrl(routing) !== undefined,
-                () =>
-                  new TextGenerationError({ operation, detail: CODEX_ROUTING_UNAVAILABLE_DETAIL }),
-              ),
-              Effect.map((routing) =>
-                Object.entries(codexPlanOnlyConfig(routing) ?? {}).flatMap(([key, value]) =>
-                  value === undefined ? [] : ["--config", `${key}=${tomlInline(value)}`],
-                ),
-              ),
-            ),
-      );
+            );
+      // The plan-only header comes from admission's own launch read. A failed read (null) stops
+      // plan-only generation; an instance without one (managed Codex) reads its config here.
+      const planArgsFor = Effect.fnUntraced(function* (
+        config: Readonly<Record<string, unknown>> | null | undefined,
+      ) {
+        const unavailable = new TextGenerationError({
+          operation,
+          detail: CODEX_ROUTING_UNAVAILABLE_DETAIL,
+        });
+        if (config === null) return yield* unavailable;
+        const routing = config ?? (yield* readConfig);
+        if (routing === undefined) return [];
+        if (codexRouteBaseUrl(routing) === undefined) return yield* unavailable;
+        return Object.entries(codexPlanOnlyConfig(routing) ?? {}).flatMap(([key, value]) =>
+          value === undefined ? [] : ["--config", `${key}=${tomlInline(value)}`],
+        );
+      });
       // A launch-arg mcp_servers={...} table replaces ours and can re-enable dotted names.
       const launchArgsSetMcpTable = execLaunchArgs.some((arg) => /\bmcp_servers\s*=/.test(arg));
       const prepareCommand = Effect.fnUntraced(function* (planArgs: ReadonlyArray<string>) {
@@ -452,19 +462,27 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           forceKillAfter: "1 second",
         });
       });
-      let planOnly = yield* checkAdmission;
       let command;
       while (true) {
-        const planArgs = planOnly ? yield* Effect.result(readPlanArgs) : Result.succeed([]);
-        if (Result.isFailure(planArgs)) {
-          planOnly = yield* checkAdmission;
-          if (planOnly) return yield* planArgs.failure;
-          continue;
+        const planOnly = yield* checkAdmission;
+        // Admit before building the command, on the config the command is built from.
+        // A read that outlasts the bound counts as failed, so plan-only stops rather than spend.
+        const reading = yield* usage
+          .check({ modelSelection: { ...modelSelection, model }, planUsageOnly: planOnly, cwd })
+          .pipe(
+            Effect.timeoutOption(CODEX_TEXT_ADMISSION_TIMEOUT),
+            Effect.map((result) =>
+              result._tag === "Some"
+                ? result.value
+                : ({ status: "unknown", config: null } as const),
+            ),
+          );
+        if (reading.status === "limited") {
+          return yield* new TextGenerationError({ operation, detail: CODEX_QUOTA_DETAIL });
         }
-        command = yield* prepareCommand(planArgs.success);
-        const finalPlanOnly = yield* checkAdmission;
-        if (finalPlanOnly === planOnly) break;
-        planOnly = finalPlanOnly;
+        command = yield* prepareCommand(planOnly ? yield* planArgsFor(reading.config) : []);
+        // A pause or plan-only change while preparing rebuilds the command before spawning.
+        if ((yield* checkAdmission) === planOnly) break;
       }
       const child = yield* commandSpawner
         .spawn(command)

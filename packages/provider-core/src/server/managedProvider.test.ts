@@ -697,7 +697,6 @@ describe("makeManagedServerProvider", () => {
               kind: "weekly",
               label: "Weekly",
               usedPercent: 25,
-              resetsAt: "2026-04-17T00:00:00.000Z",
             },
           ],
         });

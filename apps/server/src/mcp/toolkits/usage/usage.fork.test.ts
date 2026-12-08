@@ -122,23 +122,19 @@ const layer = (
 
 const account = "account-2222222222222222";
 
-it.effect("shows the effective Codex mode and a primed reset in Eastern time", () =>
+it.effect("shows a primed Codex reset in Eastern time", () =>
   Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse("2026-11-30T17:08:00.000Z"));
     const readable = yield* callTool({});
     expect(readable.content[0]).toMatchObject({
       type: "text",
-      text: expect.stringContaining(
-        "mode drain | Reset primed until Nov 30, 2:00 PM EST, 2 claims",
-      ),
+      text: expect.stringContaining("Reset primed until Nov 30, 2:00 PM EST, 2 claims"),
     });
     const detailed = yield* callTool({ detail: true });
     expect(detailed.structuredContent).toMatchObject({
       hubs: [
         {
-          accounts: [
-            { codexExhaustionMode: "drain", codexPrimedResets: [{ claims_remaining: 2 }] },
-          ],
+          accounts: [{ codexPrimedResets: [{ claims_remaining: 2 }] }],
         },
       ],
     });
@@ -157,7 +153,6 @@ it.effect("shows the effective Codex mode and a primed reset in Eastern time", (
                 account,
                 checkedAt: "2026-11-30T17:07:00.000Z",
                 windows: [],
-                codexExhaustionMode: "drain",
                 codexPrimedResets: [
                   {
                     account,

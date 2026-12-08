@@ -188,7 +188,6 @@ export function createNewThreadHandler(router: AnyRouter) {
             )),
       fallbackSelection: targetServerSettings.fallbackModelSelection ?? null,
       providers: environmentServerConfigs.get(projectRef.environmentId)?.providers ?? [],
-      usageLimitSources: environmentServerConfigs.get(projectRef.environmentId)?.usageLimitSources,
       settings: targetServerSettings,
       projectId: projectRef.projectId,
       now: Date.now(),

@@ -1,4 +1,5 @@
 import type {
+  ProviderDriverKind,
   ProviderUsageLimitsUpdate,
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
@@ -50,23 +51,37 @@ export function makeUnavailableUsageLimits(input: {
 }
 
 export function applyUsageLimitsUpdate(input: {
+  readonly driver?: ProviderDriverKind;
   readonly previous: ServerProviderUsageLimits | undefined;
   readonly update: ProviderUsageLimitsUpdate;
   readonly checkedAt: string;
 }): ServerProviderUsageLimits | undefined {
   const { previous, update } = input;
-  if (update.windows.length === 0 || previous?.unavailable?.reason === "unsupported") {
+  if (
+    (update.windows.length === 0 &&
+      update.rateLimitReached === undefined &&
+      update.planType === undefined) ||
+    previous?.unavailable?.reason === "unsupported"
+  ) {
     return previous;
   }
-  const merged = new Map(previous?.windows.map((window) => [window.id, window] as const));
+  const codex = input.driver === "codex" || input.driver === undefined;
+  const planChanged =
+    codex && update.planType !== undefined && update.planType !== previous?.planType;
+  const existingWindows = planChanged ? [] : previous?.windows;
+  const merged = new Map(existingWindows?.map((window) => [window.id, window] as const));
   // Codex repeats unchanged limits on token ticks; avoid allocating snapshots for no-ops.
-  let changed = false;
+  let changed =
+    planChanged ||
+    (codex &&
+      update.rateLimitReached !== undefined &&
+      update.rateLimitReached !== (previous?.rateLimitReached === true));
   for (const window of update.windows) {
     const existing = merged.get(window.id);
     const next: ServerProviderUsageWindow = {
       ...window,
       usedPercent: clampPercent(window.usedPercent),
-      ...(window.resetsAt === undefined && existing?.resetsAt !== undefined
+      ...(!codex && window.resetsAt === undefined && existing?.resetsAt !== undefined
         ? { resetsAt: existing.resetsAt }
         : {}),
       ...(window.windowDurationMins === undefined && existing?.windowDurationMins !== undefined
@@ -78,19 +93,17 @@ export function applyUsageLimitsUpdate(input: {
       changed = true;
     }
   }
-  const previousWeekly = previous?.windows.find((window) => window.kind === "weekly");
-  const weekly = previousWeekly === undefined ? undefined : merged.get(previousWeekly.id);
-  const retainRateLimit =
-    previous?.rateLimitReached === true &&
-    weekly?.kind === "weekly" &&
-    weekly.usedPercent >= 100 &&
-    weekly.resetsAt === previousWeekly?.resetsAt;
-  if (
-    !changed &&
-    previous !== undefined &&
-    (previous.rateLimitReached !== true || retainRateLimit)
-  ) {
-    return previous;
+  if (!changed && previous !== undefined) return previous;
+  if (codex) {
+    const { unavailable, rateLimitReached, ...metadata } = previous ?? {};
+    const flag = update.rateLimitReached ?? (planChanged ? undefined : rateLimitReached);
+    return {
+      ...metadata,
+      ...makeUsageLimits({ checkedAt: input.checkedAt, windows: merged.values() }),
+      ...(update.planType ? { planType: update.planType } : {}),
+      ...(flag ? { rateLimitReached: true } : {}),
+      ...(unavailable?.reason === "probeFailed" ? { unavailable } : {}),
+    };
   }
   const unavailable =
     previous === undefined ? { reason: "probeFailed" as const } : previous.unavailable;
@@ -99,7 +112,6 @@ export function applyUsageLimitsUpdate(input: {
     ...(previous?.resetCredits !== undefined ? { resetCredits: previous.resetCredits } : {}),
     ...(previous?.usageCredits !== undefined ? { usageCredits: previous.usageCredits } : {}),
     ...(previous?.planType !== undefined ? { planType: previous.planType } : {}),
-    ...(retainRateLimit ? { rateLimitReached: true } : {}),
     ...(previous?.zeroSpendCap ? { zeroSpendCap: true } : {}),
     ...(unavailable !== undefined ? { unavailable } : {}),
   };
@@ -127,23 +139,23 @@ function usageWindowEquals(a: ServerProviderUsageWindow, b: ServerProviderUsageW
 }
 
 export function resolveUsageLimitsAfterProbe(input: {
+  readonly driver?: ProviderDriverKind;
   readonly published: ServerProviderUsageLimits | undefined;
   readonly probed: ServerProviderUsageLimits | undefined;
 }): ServerProviderUsageLimits | undefined {
   const { published, probed } = input;
+  if (input.driver === "codex" || input.driver === undefined) {
+    if (!probed || probed.unavailable?.reason === "probeFailed") return published ?? probed;
+    if (!published || probed.unavailable || probed.needsUsageAccess) return probed;
+    return Date.parse(published.checkedAt) > Date.parse(probed.checkedAt) ? published : probed;
+  }
   if (probed?.unavailable?.reason === "probeFailed" && published && !published.unavailable) {
     return published;
   }
-  if (
-    published &&
-    probed &&
-    !published.unavailable &&
-    !probed.unavailable &&
-    Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)
-  ) {
-    return { ...probed, checkedAt: published.checkedAt, windows: published.windows };
-  }
-  return probed;
+  if (!published || !probed || published.unavailable || probed.unavailable) return probed;
+  return Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)
+    ? { ...probed, checkedAt: published.checkedAt, windows: published.windows }
+    : probed;
 }
 
 /** What a provider reports when its limits need the user's usage access first. */

@@ -109,6 +109,7 @@ describe("new thread model fallback", () => {
     usageLimits: {
       checkedAt: "2026-09-03T11:00:00.000Z",
       windows: [{ ...window, usedPercent: 100 }],
+      rateLimitReached: true,
     },
   });
   const available = provider({
@@ -123,7 +124,7 @@ describe("new thread model fallback", () => {
     now,
   };
   it.each([
-    ["exhausted default", {}, fallback],
+    ["Codex telemetry does not choose a fallback", {}, selection],
     ["explicit selection", { explicitSelection: selection }, selection],
     ["expired window", { now: Date.parse("2026-09-04T00:00:00Z") }, selection],
     [
@@ -149,85 +150,32 @@ describe("new thread model fallback", () => {
       [fallback.instanceId]: { driver: available.driver, enabled: true, config: {} },
     },
   };
-  it("switches at 100% in full mode when the fallback is enabled", () => {
-    expect(resolveNewThreadModelSelection({ ...defaults, settings }).selection).toEqual(fallback);
-  });
-
-  it("keeps the default Codex model at 100% in drain mode", () => {
-    expect(
-      resolveNewThreadModelSelection({
-        ...defaults,
-        settings: { ...settings, codexExhaustionMode: "drain" },
-      }).selection,
-    ).toEqual(selection);
-  });
-
-  it.each(["full", "drain"] as const)("switches on a fresh Codex flag in %s mode", (mode) => {
-    expect(
-      resolveNewThreadModelSelection({
-        ...defaults,
-        providers: [
-          provider({
-            usageLimits: {
-              checkedAt: checkedNow,
-              windows: [{ ...window, usedPercent: 99 }],
-              rateLimitReached: true,
-            },
-          }),
-          available,
-        ],
-        settings: { ...settings, codexExhaustionMode: mode },
-      }).selection,
-    ).toEqual(fallback);
-  });
-
-  it.each([
-    [undefined, selection],
-    ["drain", selection],
-    ["full", fallback],
-  ] as const)(
-    "uses the hub's effective mode (%s) instead of the native setting",
-    (mode, expected) => {
-      const endpoint = "https://example.test";
+  it.each(["session", "weekly"] as const)(
+    "keeps the default Codex model with a bare full %s bar",
+    (kind) => {
       expect(
         resolveNewThreadModelSelection({
           ...defaults,
-          providers: [{ ...limited, auth: { ...limited.auth, endpoint } }, available],
-          usageLimitSources: [
-            {
-              id: UsageLimitSourceId.make("hub"),
-              kind: "cliproxy",
-              label: "Hub",
-              origin: endpoint,
-              checkedAt: checkedNow,
-              accounts: [
-                {
-                  id: "account",
-                  routerAlias: "alias",
-                  driver: limited.driver,
-                  usageLimits: {
-                    checkedAt: checkedNow,
-                    windows: [{ ...window, usedPercent: 100 }],
-                  },
-                },
-              ],
-              codexCreditPolicy: {
-                enabled: true,
-                revision: "test",
-                expected_resets: [],
-                ...(mode ? { effective_modes: { alias: mode } } : {}),
+          providers: [
+            provider({
+              usageLimits: {
+                checkedAt: checkedNow,
+                windows: [{ ...window, kind, usedPercent: 100 }],
               },
-            },
+            }),
+            available,
           ],
+          settings,
         }).selection,
-      ).toEqual(expected);
+      ).toEqual(selection);
     },
   );
 
   it.each([
     { enabled: false },
     { auth: { status: "unauthenticated" as const } },
-    { usageLimits: limited.usageLimits },
+    { availability: "unavailable" as const },
+    { usageLimits: { checkedAt: checkedNow, windows: [{ ...window, usedPercent: 100 }] } },
   ])("rejects an unusable fallback: %j", (overrides) => {
     expect(
       resolveNewThreadModelSelection({
@@ -243,6 +191,7 @@ describe("new thread model fallback", () => {
           usageLimits: {
             checkedAt: limited.checkedAt,
             windows: [{ ...window, usedPercent: 100, resetsAt }],
+            rateLimitReached: true,
           },
         }),
         now,
@@ -253,7 +202,7 @@ describe("new thread model fallback", () => {
     ["cursor", ["autoPercentUsed"], "claude-opus-5-5", false, undefined, undefined],
     ["cursor", ["autoPercentUsed"], "composer-2.5", false, undefined, undefined],
     ["cursor", ["autoPercentUsed", "apiPercentUsed"], "composer-2.5", true, undefined, undefined],
-    ["codex", ["individual"], "gpt-5.5", true, undefined, undefined],
+    ["codex", ["individual"], "gpt-5.5", false, undefined, undefined],
     ["antigravity", ["3p-5h"], "gemini-4-carbon", false, undefined, undefined],
     ["antigravity", ["3p-5h"], "claude-opus-5-5", true, undefined, undefined],
     ["opencode", ["go_weekly"], "opencode/big-pickle", false, undefined, undefined],

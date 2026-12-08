@@ -1,18 +1,20 @@
+import { hubSourceIdentity } from "./CodexRouteAdmission.fork.ts";
+import { codexRouteBaseUrl } from "../provider/CodexProvider.ts";
 import {
-  LEGACY_CODEX_ROUTER_EXHAUSTION_MODE,
   claudeWindowApplies,
+  type CodexAdmissionContext,
   threadAccountChoiceFor,
   type ModelSelection,
-  type CodexExhaustionMode,
+  type ProviderInstanceId,
   type ServerProvider,
   type ServerProviderUsageLimits,
-  type ServerProviderUsageWindow,
   type ThreadAccountChoice,
 } from "@t3tools/contracts";
 import {
+  codexHubRouteIdentity,
   exhaustedUsageWindow,
-  hasActiveCodexRateLimit,
   hubRoutes,
+  instanceHubs,
 } from "@t3tools/shared/usageLimits";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -21,113 +23,63 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 
+import { CodexAdmissionProbe } from "./CodexAdmissionProbe.fork.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import * as Settings from "../serverSettings.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
 import { accountResetAtMs } from "./usageResetSnooze.fork.ts";
 
-type UsageVerdict =
-  | { readonly status: "unknown" | "available" }
+export type UsageVerdict = {
+  /**
+   * Codex: the workspace config admission read with the session's launch inputs; null when that
+   * read failed, absent when the instance has no launch read (managed Codex) or no cwd was given.
+   */
+  readonly config?: Readonly<Record<string, unknown>> | null | undefined;
+  /** Codex: where that config routes. Absent when the config couldn't be read. */
+  readonly route?: "native" | "hub" | "other" | undefined;
+  readonly nativeRoute?: boolean;
+  /** Codex native: the auth home and login admission checked. */
+  readonly credential?: { readonly key: string; readonly login?: string | undefined } | undefined;
+  /** Codex native: whether the broker verified the login behind the generation. */
+  readonly identityVerified?: boolean | undefined;
+} & (
+  | {
+      readonly status: "unknown" | "available";
+      readonly expiresAt?: string;
+      readonly context?: CodexAdmissionContext | undefined;
+    }
   | {
       readonly status: "limited";
       readonly resetAt: string | null;
+      readonly evidenceExpiresAt?: string;
+      readonly context?: CodexAdmissionContext | undefined;
       readonly expectation?: { readonly at: string; readonly expiresAt: string };
-    };
+    }
+);
 
-// CodexResets uses the same sample gap and allowance for reset timestamp drift.
-const CREDIT_READING_MAX_GAP_MS = 120_000;
-const RESET_TOLERANCE_MS = 60_000;
-const MAX_CREDIT_WINDOWS = 2_000;
+const iso = (value: number) => DateTime.formatIso(DateTime.makeUnsafe(value));
 
-type CreditReading = {
-  readonly checkedAt: number;
-  readonly planType: string;
-  readonly resetsAt: number;
-  readonly balance: number | undefined;
-  readonly credits: ServerProviderUsageLimits["usageCredits"];
-  readonly draining: boolean;
-};
-
-function checkCreditWindow(
-  readings: Map<string, CreditReading>,
-  key: string,
-  window: ServerProviderUsageWindow,
-  limits: ServerProviderUsageLimits,
-  planType: string,
-  now: number,
-): boolean {
-  const resetsAt = Date.parse(window.resetsAt ?? "");
-  if (!Number.isFinite(resetsAt) || resetsAt <= now) {
-    readings.delete(key);
-    return false;
-  }
-  const checkedAt = Date.parse(limits.checkedAt);
-  const previous = readings.get(key);
-  const full = window.usedPercent >= 100;
-  const sameWindow =
-    previous !== undefined &&
-    previous.planType === planType &&
-    previous.resetsAt > now &&
-    Math.abs(previous.resetsAt - resetsAt) <= RESET_TOLERANCE_MS;
-  if (previous && checkedAt <= previous.checkedAt) {
-    return sameWindow && full && previous.draining;
-  }
-  if (previous && sameWindow && full && previous.credits === limits.usageCredits) {
-    return previous.draining;
-  }
-  const balance = limits.usageCredits?.balance;
-  const draining =
-    previous !== undefined &&
-    full &&
-    sameWindow &&
-    checkedAt - previous.checkedAt <= CREDIT_READING_MAX_GAP_MS &&
-    previous.balance !== undefined &&
-    balance !== undefined &&
-    balance < previous.balance;
-  readings.delete(key);
-  readings.set(key, {
-    checkedAt,
-    planType,
-    resetsAt,
-    balance,
-    credits: limits.usageCredits,
-    draining,
-  });
-  if (readings.size > MAX_CREDIT_WINDOWS) {
-    const oldest = readings.keys().next();
-    if (!oldest.done) readings.delete(oldest.value);
-  }
-  return draining;
+function normalizeBaseUrl(url: string | null): string | undefined {
+  if (url === null) return undefined;
+  const parsed = URL.parse(url);
+  return parsed
+    ? `${parsed.origin}${parsed.pathname.replace(/(?:\/v1)?\/+$/, "").replace(/\/v1$/, "")}`
+    : undefined;
 }
 
-function codexDrainingWindows(
-  readings: Map<string, CreditReading>,
-  account: string | undefined,
-  limits: ServerProviderUsageLimits,
-  now: number,
-) {
-  const { planType } = limits;
-  if (account === undefined || planType === undefined) return [];
-  return limits.windows.filter(
-    (window) =>
-      (window.kind === "session" || window.kind === "weekly") &&
-      checkCreditWindow(
-        readings,
-        JSON.stringify([account, window.kind, window.id]),
-        window,
-        limits,
-        planType,
-        now,
-      ),
+function isNativeOpenAi(url: string) {
+  const parsed = URL.parse(url);
+  return (
+    parsed?.protocol === "https:" &&
+    (parsed.hostname === "api.openai.com" || parsed.hostname === "chatgpt.com")
   );
 }
-
-const hubCreditKey = (sourceId: string, accountId: string) =>
-  JSON.stringify(["hub", sourceId, accountId]);
 
 export class ThreadUsageCheck extends Context.Reference<{
   readonly changes: Stream.Stream<void>;
   readonly codexChanges?: Stream.Stream<void>;
+  readonly codexCredentialChanges?: Stream.Stream<readonly ProviderInstanceId[]>;
+  /** Completes once hub sources first loaded or failed to; until then hub wakes are skipped. */
+  readonly codexSourcesReady?: Effect.Effect<void>;
   readonly refreshCodexCreditPolicies: Effect.Effect<void>;
   readonly check: (input: {
     readonly modelSelection: ModelSelection;
@@ -137,7 +89,9 @@ export class ThreadUsageCheck extends Context.Reference<{
     readonly nativeSession?: string | undefined;
     readonly after?: number | undefined;
     readonly refresh?: boolean | undefined;
-    readonly retainCodexExhaustion?: boolean | undefined;
+    readonly retry?: boolean | undefined;
+    /** Codex: the workspace to read the launch config for. Without it the route is unknown. */
+    readonly cwd?: string | undefined;
   }) => Effect.Effect<UsageVerdict>;
 }>("t3/usage/ThreadUsageCheck", {
   defaultValue: () => ({
@@ -154,72 +108,26 @@ function verdict(
   now: number,
   after: number,
   planOnly: boolean,
-  retainCodexExhaustion: boolean,
-  codexMode: CodexExhaustionMode,
-  codexDraining: (limits: ServerProviderUsageLimits) => ReadonlyArray<ServerProviderUsageWindow>,
 ): UsageVerdict {
-  if (
-    limits === undefined ||
-    limits.unavailable ||
-    limits.needsUsageAccess ||
-    (Date.parse(limits.checkedAt) < after && !retainCodexExhaustion)
-  )
+  if (limits === undefined || limits.unavailable || limits.needsUsageAccess)
     return { status: "unknown" };
-  const windows = limits.windows.filter((window) => {
-    if (provider.driver === "claudeAgent") return claudeWindowApplies(window, model);
-    return (
-      window.id !== "individual" &&
-      (window.modelIds === undefined || window.modelIds.includes(model))
-    );
-  });
+  const fresh = Date.parse(limits.checkedAt) >= after;
+  const windows = limits.windows.filter((window) => claudeWindowApplies(window, model));
   const scopedLimits = { ...limits, windows };
-  const block = exhaustedUsageWindow({ ...provider, usageLimits: scopedLimits }, now, model);
-  if (provider.driver === "codex" && planOnly) {
-    const draining = codexDraining(scopedLimits);
-    const flagged =
-      Date.parse(limits.checkedAt) >= after && hasActiveCodexRateLimit(scopedLimits, now);
-    const fullWindows =
-      codexMode === "full"
-        ? windows.filter((window) => window.kind === "session" || window.kind === "weekly")
-        : [];
-    const full =
-      exhaustedUsageWindow(
-        { ...provider, usageLimits: { ...scopedLimits, windows: fullWindows } },
-        now,
-        model,
-      ) !== undefined;
-    if (full || flagged || (codexMode === "drain" && draining.length > 0)) {
-      const reset = accountResetAtMs(
-        provider.driver,
-        flagged ? scopedLimits : { ...scopedLimits, windows: full ? fullWindows : draining },
-        model,
-        now,
-      );
-      return {
-        status: "limited",
-        resetAt: reset === null ? null : DateTime.formatIso(DateTime.makeUnsafe(reset)),
-      };
-    }
-    return windows.length === 0 || Date.parse(limits.checkedAt) < after
-      ? { status: "unknown" }
-      : { status: "available" };
-  }
-  if (windows.length === 0) return { status: "unknown" };
-  // Stale full bars may have reset, but only a new reading proves quota is available.
-  const hasFullWindow = windows.some((w) => w.usedPercent >= 100);
-  if (block === undefined && !(retainCodexExhaustion && hasFullWindow)) {
-    return windows.some((w) => w.usedPercent >= 100)
-      ? { status: "unknown" }
-      : { status: Date.parse(limits.checkedAt) < after ? "unknown" : "available" };
-  }
-  if (
+  const credits = limits.usageCredits;
+  const hasPaidFallback =
     !planOnly &&
-    (limits.usageCredits?.hasCredits ||
-      limits.usageCredits?.unlimited ||
-      limits.windows.some((window) => window.id === "monthly_spend" && window.usedPercent < 100))
-  ) {
-    return { status: "available" };
+    (credits?.hasCredits ||
+      credits?.unlimited ||
+      limits.windows.some((window) => window.id === "monthly_spend" && window.usedPercent < 100));
+  if (windows.length === 0 || !fresh) return { status: "unknown" };
+  // Stale full bars may have reset, but only a new reading proves quota is available.
+  if (exhaustedUsageWindow({ ...provider, usageLimits: scopedLimits }, now, model) === undefined) {
+    return {
+      status: windows.some((window) => window.usedPercent >= 100) ? "unknown" : "available",
+    };
   }
+  if (hasPaidFallback) return { status: "available" };
   const reset = accountResetAtMs(provider.driver, { ...limits, windows }, model, now);
   return {
     status: "limited",
@@ -232,71 +140,41 @@ export const layer = Layer.effect(
   Effect.gen(function* () {
     const providers = yield* ProviderRegistry.ProviderRegistry;
     const sources = yield* UsageLimitSources.UsageLimitSources;
-    const settings = yield* Settings.ServerSettingsService;
-    // A restart has no prior sample. A full bar alone still allows the first turn.
-    const codexCreditReadings = new Map<string, CreditReading>();
+    const admission = yield* CodexAdmissionProbe;
     const changes = Stream.merge(
       providers.streamChanges.pipe(
         Stream.map((items) =>
+          JSON.stringify(items.flatMap((p) => (p.driver === "claudeAgent" ? [p.usageLimits] : []))),
+        ),
+        Stream.changes,
+      ),
+      sources.streamChanges.pipe(
+        Stream.map((items) =>
           JSON.stringify(
-            items.flatMap((p) =>
-              p.driver === "codex" || p.driver === "claudeAgent" ? [p.usageLimits] : [],
+            items.flatMap((hub) =>
+              hub.accounts
+                .filter((account) => account.driver === "claudeAgent")
+                .map((account) => account.usageLimits),
             ),
           ),
         ),
         Stream.changes,
       ),
-      sources.streamChanges.pipe(
-        Stream.map((items) =>
-          JSON.stringify(
-            items.flatMap((hub) => hub.accounts.map((account) => account.usageLimits)),
-          ),
-        ),
-        Stream.changes,
-      ),
     ).pipe(Stream.map(() => undefined));
-    const codexWindows = (limits: ServerProviderUsageLimits | undefined) => ({
-      windows: limits?.windows,
-      unavailable: limits?.unavailable,
-      usageCredits: limits?.usageCredits,
-      planType: limits?.planType,
-      rateLimitReached: limits?.rateLimitReached,
-    });
-    const codexChanges = Stream.merge(
-      providers.streamChanges.pipe(
-        Stream.map((items) =>
-          JSON.stringify(
-            items
-              .filter((provider) => provider.driver === "codex")
-              .map((provider) => [provider.instanceId, codexWindows(provider.usageLimits)]),
-          ),
+    const codexChanges = sources.streamChanges.pipe(
+      Stream.map((items) =>
+        JSON.stringify(
+          items.map((hub) => [hub.id, hub.codexCreditPolicy?.revision, codexHubRouteIdentity(hub)]),
         ),
-        Stream.changes,
       ),
-      sources.streamChanges.pipe(
-        Stream.map((items) =>
-          JSON.stringify(
-            items.flatMap((hub) => [
-              hub.codexCreditPolicy?.revision,
-              ...hub.accounts
-                .filter((account) => account.driver === "codex")
-                .map((account) => [hub.id, account.id, codexWindows(account.usageLimits)]),
-            ]),
-          ),
-        ),
-        Stream.changes,
-      ),
-    ).pipe(Stream.map(() => undefined));
+      Stream.changes,
+      Stream.map(() => undefined),
+    );
     return {
-      changes,
-      codexChanges: Stream.merge(
-        codexChanges,
-        settings.streamChanges.pipe(
-          Stream.map((settings) => settings.codexExhaustionMode),
-          Stream.changes,
-          Stream.map(() => undefined),
-        ),
-      ),
+      changes: Stream.merge(changes, admission.changes.pipe(Stream.map(() => undefined))),
+      codexChanges,
+      codexCredentialChanges: admission.changes,
+      codexSourcesReady: sources.firstRefreshDone,
       refreshCodexCreditPolicies: sources.refreshCodexCreditPolicies,
       check: Effect.fn("ThreadUsageCheck.check")(function* (input) {
         const { instanceId, model } = input.modelSelection;
@@ -306,12 +184,147 @@ export const layer = Layer.effect(
         const provider = yield* getProvider;
         if (!provider || (provider.driver !== "codex" && provider.driver !== "claudeAgent"))
           return { status: "unknown" } as const;
-        const endpoint = provider.auth.endpoint;
+        const savedChoice = threadAccountChoiceFor(input.accountChoice, instanceId);
+        const planOnly = input.planUsageOnly === true && input.allowCodexCredits !== true;
+        if (provider.driver === "codex") {
+          const funding = planOnly ? ("plan-only" as const) : ("credit-enabled" as const);
+          const common = { instanceId, model, funding };
+          // Unregistered instances (managed Codex) and failed reads have no known route.
+          const config =
+            input.cwd === undefined ? undefined : yield* admission.route(instanceId, input.cwd);
+          if (config == null)
+            return { status: "unknown", ...(config === null ? { config } : {}) } as const;
+          const baseUrl = codexRouteBaseUrl(config);
+          if (baseUrl === undefined) return { status: "unknown", config, route: "other" } as const;
+          const openAi = baseUrl === null || isNativeOpenAi(baseUrl);
+          const routingProvider = {
+            ...provider,
+            auth: { ...provider.auth, endpoint: openAi ? undefined : normalizeBaseUrl(baseUrl) },
+          };
+          const hubs = instanceHubs(routingProvider, yield* sources.current).filter(
+            (hub) => hub.kind === "cliproxy",
+          );
+          const choice = hubs.some((hub) => hub.id === savedChoice?.sourceId) ? savedChoice : null;
+          const possible = hubs.filter((hub) => !choice || hub.id === choice.sourceId);
+          const source = possible.length === 1 ? possible[0] : undefined;
+          if (source) {
+            const rename = yield* sources.routerAlias(source.id);
+            const pin = choice ? rename(choice.account) : undefined;
+            const defaultProtection = source.codexCreditPolicy?.enabled;
+            const allowCredits = input.allowCodexCredits === true;
+            const retry = input.retry === true;
+            const hub = yield* sources.hub(source.id);
+            const sourceIdentity = hubSourceIdentity(
+              source.id,
+              source.endpoint ?? source.origin ?? source.id,
+              hub,
+              codexHubRouteIdentity(source),
+            );
+            const pick =
+              hub === null
+                ? null
+                : yield* sources
+                    .nextPick(hub, {
+                      provider: "codex",
+                      model,
+                      ...(pin ? { account: pin } : {}),
+                      ...(input.nativeSession ? { session: input.nativeSession } : {}),
+                      codexAdmission: {
+                        planOnly,
+                        allowCredits,
+                        defaultProtection: defaultProtection === true,
+                        retry,
+                      },
+                    })
+                    .pipe(
+                      Effect.timeoutOption("3 seconds"),
+                      Effect.map((value) => (value._tag === "Some" ? value.value : null)),
+                    );
+            const preview = pick?.codexAdmission;
+            const context = {
+              ...common,
+              route: "hub" as const,
+              // Hub holds match on route and source identity; the generation only labels evidence.
+              generation: preview?.generation ?? "unverified",
+              sourceId: source.id,
+              ...(pin ? { pin } : {}),
+              ...(sourceIdentity ? { sourceIdentity } : {}),
+              ...(input.nativeSession ? { session: input.nativeSession } : {}),
+              ...(retry ? { retry: true as const } : {}),
+              ...(allowCredits ? { grant: true as const } : {}),
+              ...(defaultProtection !== undefined ? { defaultProtection } : {}),
+            };
+            const routed = { config, route: "hub" as const, nativeRoute: false, context };
+            const now = yield* Clock.currentTimeMillis;
+            const expiresAt = preview?.expires_at;
+            const expired = expiresAt !== undefined && now >= Date.parse(expiresAt);
+            if (!preview || preview.state === "unknown" || expired)
+              return { ...routed, status: "unknown" } as const;
+            // A limit needs its deadline; an available preview may omit one.
+            if (preview.state === "available")
+              return {
+                ...routed,
+                status: "available",
+                ...(expiresAt === undefined ? {} : { expiresAt }),
+              } as const;
+            if (expiresAt === undefined) return { ...routed, status: "unknown" } as const;
+            return {
+              ...routed,
+              status: "limited",
+              resetAt: expiresAt,
+              evidenceExpiresAt: expiresAt,
+            } as const;
+          }
+          const nativeRoute = openAi && hubs.length === 0 && provider.auth.type !== "apiKey";
+          if (!nativeRoute)
+            return {
+              status: "unknown",
+              config,
+              route: openAi ? "native" : "other",
+              nativeRoute,
+            } as const;
+          const result = yield* admission.check(
+            instanceId,
+            planOnly,
+            input.refresh !== false,
+            true,
+          );
+          if (!result) return { status: "unknown", config, route: "native", nativeRoute } as const;
+          const routed = {
+            config,
+            route: "native" as const,
+            nativeRoute,
+            credential: result.credential,
+            context: {
+              ...common,
+              route: "native" as const,
+              generation: result.generation,
+              credentialEpoch: result.credentialEpoch,
+              ...(result.loginFingerprint ? { loginFingerprint: result.loginFingerprint } : {}),
+            },
+            identityVerified: result.identityVerified,
+          };
+          if (result.status === "unknown") return { ...routed, status: "unknown" } as const;
+          const now = yield* Clock.currentTimeMillis;
+          const until = result.status === "limited" ? result.until : (result.nextProbeAt ?? now);
+          const expiresAt = iso(until);
+          return result.status === "limited"
+            ? ({
+                ...routed,
+                status: "limited",
+                // A drain's window resets after its evidence; a reset-less limit has no reset.
+                resetAt: !("resetsAt" in result)
+                  ? expiresAt
+                  : result.resetsAt === null
+                    ? null
+                    : iso(result.resetsAt),
+                evidenceExpiresAt: expiresAt,
+              } as const)
+            : ({ ...routed, status: "available", expiresAt } as const);
+        }
         const getHubs = sources.current.pipe(
           Effect.map((items) =>
-            items.filter(
-              (hub) => hub.kind === "cliproxy" && endpoint !== undefined && hub.origin === endpoint,
-            ),
+            instanceHubs(provider, items).filter((hub) => hub.kind === "cliproxy"),
           ),
         );
         const initialHubs = yield* getHubs;
@@ -329,113 +342,12 @@ export const layer = Layer.effect(
           if (refreshed._tag === "None") return { status: "unknown" } as const;
         }
         const hubs = hubBacked ? yield* getHubs : [];
-        const savedChoice = threadAccountChoiceFor(input.accountChoice, instanceId);
         const choice = hubs.some((hub) => hub.id === savedChoice?.sourceId) ? savedChoice : null;
-        const routerProtected =
-          provider.driver === "codex" &&
-          !input.allowCodexCredits &&
-          hubs.some(
-            (hub) =>
-              (choice === undefined || choice === null || hub.id === choice.sourceId) &&
-              hub.codexCreditPolicy?.enabled === true,
-          );
-        const planOnly = input.planUsageOnly === true || routerProtected;
         const now = yield* Clock.currentTimeMillis;
         const after = input.refresh ? startedAt : (input.after ?? 0);
-        const nativeAccount = (record: ServerProvider) =>
-          record.auth.email || record.auth.workspaceId
-            ? JSON.stringify([
-                "native",
-                instanceId,
-                record.auth.email?.toLowerCase(),
-                record.auth.workspaceId,
-              ])
-            : undefined;
-        const read = (
-          limits: ServerProviderUsageLimits | undefined,
-          account?: string,
-          codexMode: CodexExhaustionMode = LEGACY_CODEX_ROUTER_EXHAUSTION_MODE,
-        ) =>
-          verdict(
-            provider,
-            model,
-            limits,
-            now,
-            after,
-            planOnly,
-            provider.driver === "codex" &&
-              (input.retainCodexExhaustion === true || routerProtected),
-            codexMode,
-            (current) => codexDrainingWindows(codexCreditReadings, account, current, now),
-          );
-        if (!hubBacked) {
-          const current = yield* getProvider;
-          if (
-            provider.driver === "codex" &&
-            planOnly &&
-            input.refresh &&
-            provider.usageLimits &&
-            !provider.usageLimits.unavailable &&
-            !provider.usageLimits.needsUsageAccess
-          ) {
-            codexDrainingWindows(
-              codexCreditReadings,
-              nativeAccount(provider),
-              provider.usageLimits,
-              now,
-            );
-          }
-          if (current === undefined) return { status: "unknown" } as const;
-          if (provider.driver !== "codex" || !planOnly) return read(current.usageLimits);
-          const config = yield* settings.getSettings.pipe(
-            Effect.catch((error) =>
-              Effect.logWarning("Could not read Codex exhaustion mode", error).pipe(
-                Effect.as(undefined),
-              ),
-            ),
-          );
-          return config === undefined
-            ? ({ status: "unknown" } as const)
-            : read(current.usageLimits, nativeAccount(current), config.codexExhaustionMode);
-        }
-        if (provider.driver === "codex" && planOnly && !input.allowCodexCredits) {
-          const possible = hubs.filter(
-            (hub) => hub.codexCreditPolicy !== undefined && (!choice || hub.id === choice.sourceId),
-          );
-          const source = possible.length === 1 ? possible[0] : undefined;
-          if (
-            source !== undefined &&
-            (input.refresh || (source.codexCreditPolicy?.expected_resets.length ?? 0) > 0)
-          ) {
-            const config = yield* sources.hub(source.id);
-            if (config !== null) {
-              const rename = yield* sources.routerAlias(source.id);
-              const pick = yield* sources
-                .nextPick(config, {
-                  provider: "codex",
-                  model,
-                  ...(choice ? { account: rename(choice.account) } : {}),
-                  ...(input.nativeSession === undefined ? {} : { session: input.nativeSession }),
-                })
-                .pipe(
-                  Effect.timeoutOption("3 seconds"),
-                  Effect.map((value) => (value._tag === "Some" ? value.value : null)),
-                );
-              const quota = pick?.codexQuota;
-              if (quota?.state === "limited") {
-                return {
-                  status: "limited",
-                  resetAt: quota.reset_at ?? null,
-                  ...(quota.hold_for_expectation && quota.expected_at && quota.expires_at
-                    ? { expectation: { at: quota.expected_at, expiresAt: quota.expires_at } }
-                    : {}),
-                } as const;
-              }
-              if (quota?.state === "available") return { status: "available" } as const;
-              if (quota?.state === "unknown") return { status: "unknown" } as const;
-            }
-          }
-        }
+        const read = (limits: ServerProviderUsageLimits | undefined) =>
+          verdict(provider, model, limits, now, after, planOnly);
+        if (!hubBacked) return read((yield* getProvider)?.usageLimits);
         const routes = hubRoutes(hubs, provider.driver, model);
         let bindingUnknown = false;
         const selected = (yield* Effect.forEach(
@@ -464,7 +376,7 @@ export const layer = Layer.effect(
                   ? null
                   : yield* sources
                       .nextPick(config, {
-                        provider: provider.driver === "codex" ? "codex" : "claude",
+                        provider: "claude",
                         model,
                         ...(input.nativeSession === undefined
                           ? {}
@@ -498,29 +410,7 @@ export const layer = Layer.effect(
         if (bindingUnknown && input.nativeSession !== undefined) {
           return { status: "unknown" } as const;
         }
-        const verdicts = yield* Effect.forEach(
-          selected,
-          Effect.fnUntraced(function* ({ account, sourceId }) {
-            const key = hubCreditKey(sourceId, account.id);
-            const previous =
-              input.refresh && planOnly && provider.driver === "codex"
-                ? initialHubs
-                    .find((hub) => hub.id === sourceId)
-                    ?.accounts.find((entry) => entry.id === account.id)?.usageLimits
-                : undefined;
-            if (previous && !previous.unavailable && !previous.needsUsageAccess) {
-              codexDrainingWindows(codexCreditReadings, key, previous, now);
-            }
-            const effectiveModes = hubs.find((hub) => hub.id === sourceId)?.codexCreditPolicy
-              ?.effective_modes;
-            const alias = account.routerAlias;
-            const mode =
-              effectiveModes && alias
-                ? effectiveModes[(yield* sources.routerAlias(sourceId))(alias)]
-                : undefined;
-            return read(account.usageLimits, key, mode);
-          }),
-        );
+        const verdicts = selected.map(({ account }) => read(account.usageLimits));
         if (verdicts.some((entry) => entry.status === "available")) {
           return {
             status:
@@ -542,7 +432,23 @@ export const layer = Layer.effect(
               entry.status === "limited" && entry.resetAt !== null ? [entry.resetAt] : [],
             )
             .sort()[0] ?? null;
-        return { status: "limited", resetAt } as const;
+        const evidenceExpiry = verdicts
+          .flatMap((entry) =>
+            entry.status === "limited" && entry.evidenceExpiresAt !== undefined
+              ? [entry.evidenceExpiresAt]
+              : [],
+          )
+          .sort()[0];
+        return {
+          status: "limited",
+          resetAt,
+          ...(evidenceExpiry === undefined
+            ? {}
+            : {
+                evidenceExpiresAt:
+                  resetAt !== null && resetAt < evidenceExpiry ? resetAt : evidenceExpiry,
+              }),
+        } as const;
       }),
     };
   }),

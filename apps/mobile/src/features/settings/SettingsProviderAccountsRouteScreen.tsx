@@ -9,14 +9,9 @@ import {
 import {
   AuthProvidersManageScope,
   isManagedDriverAllowed,
-  isManagedSettingPath,
   type ProviderAuthResponse,
   type ServerProvider,
 } from "@t3tools/contracts";
-import {
-  codexExhaustionModeHelp,
-  formatCodexExhaustionMode,
-} from "@t3tools/shared/usageLimitsCopy";
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 import { Pressable, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
@@ -37,7 +32,6 @@ import { serverEnvironment } from "../../state/server";
 import { useEnvironmentsWithScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActionRow";
-import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
@@ -121,46 +115,11 @@ function EnvironmentProviders({
           <T>Configure a provider with in-app sign-in in web or desktop Settings.</T>
         </Text>
       ) : null}
-      {providers.some((provider) => provider.driver === "codex") ? (
-        <CodexExhaustionChoices environment={environment} />
-      ) : null}
       {claudeAccounts.map((provider) => (
         <ClaudeAccount key={provider.instanceId} environment={environment} provider={provider} />
       ))}
       {canAddClaude ? <AddClaudeAccount environment={environment} /> : null}
     </>
-  );
-}
-
-function CodexExhaustionChoices({ environment }: { readonly environment: SettingsTarget }) {
-  const gt = useGT();
-  const { environmentId, serverConfig } = environment;
-  const canUpdate = useAtomValue(serverEnvironment.updateSettings.permissionAtom(environmentId));
-  const update = useAtomCommand(serverEnvironment.updateSettings);
-  const mode = serverConfig.settings.codexExhaustionMode;
-  const managed = isManagedSettingPath(serverConfig.managedPolicy, "codexExhaustionMode");
-  return (
-    <View>
-      <Text className="px-4 pt-3 text-sm font-t3-medium text-foreground">
-        {gt`Exhaustion mode`}
-      </Text>
-      <Text className="px-4 pb-2 text-sm text-foreground-muted">{m(codexExhaustionModeHelp)}</Text>
-      {(["full", "drain"] as const).map((choice, index) => (
-        <ListChoiceRow
-          key={choice}
-          label={formatCodexExhaustionMode(choice, m)}
-          selected={mode === choice}
-          separated={index > 0}
-          disabled={!canUpdate || managed}
-          onPress={() =>
-            void update({
-              environmentId,
-              input: { patch: { codexExhaustionMode: choice } },
-            })
-          }
-        />
-      ))}
-    </View>
   );
 }
 

@@ -1,5 +1,9 @@
 import * as DateTime from "effect/DateTime";
 import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import {
+  applyUsageLimitsUpdate,
+  resolveUsageLimitsAfterProbe,
+} from "@t3tools/provider-core/server/usageLimits";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -11,7 +15,6 @@ import {
 } from "./codexUsageLimits.ts";
 
 const checkedAt = "2026-07-18T10:00:00.000Z";
-
 describe("codexRateLimitsToLimits", () => {
   it("shows an Enterprise monthly credit allowance in reads and notifications without a duration", () => {
     const snapshot = {
@@ -38,7 +41,7 @@ describe("codexRateLimitsToLimits", () => {
         rateLimitsByLimitId: { codex: snapshot },
       }),
     ).toEqual({ checkedAt, windows, planType: snapshot.planType });
-    expect(codexRateLimitsToUpdate(snapshot)).toEqual({ windows });
+    expect(codexRateLimitsToUpdate(snapshot)).toEqual({ windows, planType: snapshot.planType });
   });
 
   it("keeps a seat-based workspace with a zero credit cap usable while its plan windows have room", () => {
@@ -142,6 +145,45 @@ describe("codexRateLimitsToLimits", () => {
 });
 
 describe("codexRateLimitsToUpdate", () => {
+  it("publishes the raw reset even when it moves backwards within a minute", () => {
+    const reset = Date.parse(checkedAt) / 1000 + 3_600;
+    const snapshot = { planType: "plus", primary: { usedPercent: 0, resetsAt: reset } };
+    const read = codexRateLimitsToLimits({ snapshot, checkedAt });
+    const changed = { primary: { usedPercent: 100, resetsAt: reset - 45 } };
+    expect(mergeCodexRateLimits(snapshot, changed)).toMatchObject(changed);
+    const update = codexRateLimitsToUpdate(changed, snapshot)!;
+    const latest = applyUsageLimitsUpdate({
+      previous: read,
+      update,
+      checkedAt: "2026-07-18T10:00:01.000Z",
+    });
+    expect(latest?.windows[0]?.resetsAt).toBe("2026-07-18T10:59:15.000Z");
+    expect(resolveUsageLimitsAfterProbe({ published: latest, probed: read })).toBe(latest);
+  });
+
+  it("does not republish cached windows over a newer account probe", () => {
+    const cached = {
+      primary: { usedPercent: 0, resetsAt: 1_784_000_000, windowDurationMins: 300 },
+      secondary: { usedPercent: 20, resetsAt: 1_784_500_000, windowDurationMins: 10080 },
+    };
+    expect(codexRateLimitsToUpdate(cached)?.windows).toHaveLength(2);
+    expect(codexRateLimitsToUpdate(structuredClone(cached), cached)).toBeUndefined();
+
+    const changed = { ...cached, secondary: { ...cached.secondary, usedPercent: 21 } };
+    expect(codexRateLimitsToUpdate(changed, cached)?.windows.map((window) => window.id)).toEqual([
+      "secondary",
+    ]);
+    expect(codexRateLimitsToUpdate({ primary: cached.primary }, cached)).toBeUndefined();
+    expect(
+      codexRateLimitsToUpdate({ primary: { ...cached.primary, resetsAt: 1_784_001_000 } }, cached)
+        ?.windows,
+    ).toHaveLength(1);
+    expect(
+      codexRateLimitsToUpdate({ primary: { ...cached.primary, usedPercent: 76 } }, cached)
+        ?.windows[0]?.usedPercent,
+    ).toBe(76);
+  });
+
   it("carries only the windows the notification names", () => {
     expect(
       codexRateLimitsToUpdate({
@@ -158,7 +200,10 @@ describe("codexRateLimitsToUpdate", () => {
         },
       ],
     });
-    expect(codexRateLimitsToUpdate({ planType: "plus" })).toBeUndefined();
+    expect(codexRateLimitsToUpdate({ planType: "plus" })).toEqual({
+      planType: "plus",
+      windows: [],
+    });
   });
 
   it("ignores Spark notifications so they cannot overwrite the main allowance", () => {
@@ -235,23 +280,6 @@ describe("mergeCodexRateLimits", () => {
         primary: { usedPercent: 3, resetsAt: 1_800_000_000, windowDurationMins: 300 },
       }),
     ).toBe(main);
-  });
-});
-
-import { codexUsageLimitResetAt } from "./codexUsageLimits.ts";
-
-describe("codexUsageLimitResetAt", () => {
-  it("waits for every exhausted window and never invents an unknown reset", () => {
-    expect(
-      codexUsageLimitResetAt({
-        primary: { usedPercent: 100, resetsAt: 2000000000 },
-        secondary: { usedPercent: 100, resetsAt: 2000100000 },
-      }),
-    ).toBe("2033-05-19T07:20:00.000Z");
-    expect(codexUsageLimitResetAt({ primary: { usedPercent: 100 } })).toBeNull();
-    expect(
-      codexUsageLimitResetAt({ primary: { usedPercent: 50, resetsAt: 2000000000 } }),
-    ).toBeNull();
   });
 });
 

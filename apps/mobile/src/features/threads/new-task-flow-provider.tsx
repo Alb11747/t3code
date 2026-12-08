@@ -502,7 +502,6 @@ export function NewTaskFlowProvider(
       draftModelSelection ?? (projectDefaultModelSelection ? null : stickyModelSelection),
     fallbackSelection: selectedEnvironmentServerConfig?.settings.fallbackModelSelection ?? null,
     providers: selectedEnvironmentServerConfig?.providers ?? [],
-    usageLimitSources: selectedEnvironmentServerConfig?.usageLimitSources,
     ...(selectedEnvironmentServerConfig
       ? { settings: selectedEnvironmentServerConfig.settings }
       : {}),
@@ -845,6 +844,11 @@ export function NewTaskFlowProvider(
       creation: {
         projectId: selectedProject.id,
         projectTitle: selectedProject.title,
+        // Fork: no pick and no sticky choice, so the server may start on the fallback model.
+        ...(draft.modelSelection == null &&
+        (projectDefaultModelSelection !== null || stickyModelSelection === null)
+          ? { implicitModel: true as const }
+          : {}),
         projectCwd: selectedProject.workspaceRoot,
         workspaceMode: mode,
         ...(mode === "worktree" && workspaceSelection?.pullRequestReference

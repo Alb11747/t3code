@@ -1,7 +1,12 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import type { ModelSelection, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
+import type {
+  ModelSelection,
+  ProjectId,
+  ProviderInstanceId,
+  ServerSettings as ServerSettingsData,
+} from "@t3tools/contracts";
 import {
   isProviderAvailable,
   isProviderTextGenerationCapable,
@@ -9,10 +14,14 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
-import { fallbackTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
+import { textGenerationFallbackCandidates } from "@t3tools/shared/serverSettings";
 import * as ServerSettings from "../serverSettings.ts";
 import { ThreadUsageCheck } from "../usage/ThreadUsageCheck.fork.ts";
-import { CODEX_PAUSED_DETAIL, CODEX_PLAN_QUOTA_DETAIL } from "../usage/codexUsageAdmission.fork.ts";
+import {
+  CODEX_PAUSED_DETAIL,
+  CODEX_QUOTA_DETAIL,
+  CODEX_TEXT_ADMISSION_TIMEOUT,
+} from "../usage/codexUsageAdmission.fork.ts";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import { TextGenerationError } from "@t3tools/contracts";
 
@@ -84,6 +93,7 @@ export const make = Effect.gen(function* () {
     operation: TextGenerationOp,
     selection: ModelSelection,
     projectId: ProjectId | null | undefined,
+    cwd: string,
     invoke: (
       service: ProviderTextGeneration,
       modelSelection: ModelSelection,
@@ -118,42 +128,85 @@ export const make = Effect.gen(function* () {
             ?.supportsTextGeneration === false ||
           (selected.status === "error" &&
             (!selected.installed || selected.auth.status === "unauthenticated"))));
-    if (unusable || exhaustedUsageWindow(selected, now, selection.model)) {
-      const settings = yield* serverSettings.getSettings.pipe(
-        Effect.mapError(
-          (cause) =>
-            new TextGenerationError({
-              operation,
-              detail: "Could not read fallback model settings.",
-              cause,
-            }),
-        ),
+    const readSettings = (detail: string) =>
+      serverSettings.getSettings.pipe(
+        Effect.mapError((cause) => new TextGenerationError({ operation, detail, cause })),
       );
-      const rejected = selection;
-      const fallbackWhere = (sameInstance: boolean) =>
-        fallbackTextGenerationModelSelection(
-          settings.providerInstances,
-          (instanceId, driver, model) => {
-            const provider = snapshots.find((candidate) => candidate.instanceId === instanceId);
-            return (
-              (sameInstance ? model !== rejected.model : instanceId !== rejected.instanceId) &&
-              provider?.enabled === true &&
-              resolveProjectProviderInstanceEnabled(settings, projectId ?? null, instanceId) &&
-              provider.installed &&
-              provider.auth.status !== "unauthenticated" &&
-              provider.status !== "error" &&
-              isProviderAvailable(provider) &&
-              isProviderTextGenerationCapable(provider) &&
-              provider.models.find((candidate) => candidate.slug === model)
-                ?.supportsTextGeneration !== false &&
-              (operation !== "generateReviewGuide" || INVESTIGATING_DRIVERS.has(driver)) &&
-              !exhaustedUsageWindow(provider, now, model)
-            );
-          },
-          { defaultModelSelection: settings.defaultModelSelection },
+    const codexSettings = readSettings("Could not read Codex quota settings.");
+    const checkCodexUsage = (
+      candidate: ModelSelection,
+      preferences: ServerSettingsData,
+      refresh = true,
+    ) =>
+      usage
+        .check({
+          modelSelection: candidate,
+          planUsageOnly: preferences.codexPlanUsageOnly,
+          cwd,
+          refresh,
+        })
+        .pipe(
+          // Choosing a text model must not wait out a session's launch bound; unknown admits.
+          Effect.timeoutOption(CODEX_TEXT_ADMISSION_TIMEOUT),
+          Effect.map((reading) =>
+            reading._tag === "Some" ? reading.value : ({ status: "unknown" } as const),
+          ),
         );
+    const selectedSettings =
+      !unusable && selected?.driver === "codex" ? yield* codexSettings : undefined;
+    const limited =
+      selectedSettings !== undefined
+        ? !selectedSettings.codexPaused &&
+          (yield* checkCodexUsage(selection, selectedSettings)).status === "limited"
+        : !unusable && exhaustedUsageWindow(selected, now, selection.model) !== undefined;
+    if (unusable || limited) {
+      const settings =
+        selectedSettings ?? (yield* readSettings("Could not read fallback model settings."));
+      const rejected = selection;
+      const fallbackWhere = Effect.fnUntraced(function* (sameInstance: boolean) {
+        const candidates = textGenerationFallbackCandidates(settings.providerInstances, {
+          defaultModelSelection: settings.defaultModelSelection,
+        });
+        for (const { selection: candidate, driver } of candidates) {
+          const { instanceId, model } = candidate;
+          const provider = snapshots.find((snapshot) => snapshot.instanceId === instanceId);
+          const isRejectedInstance = instanceId === rejected.instanceId;
+          if (
+            isRejectedInstance !== sameInstance ||
+            (isRejectedInstance && model === rejected.model) ||
+            provider?.enabled !== true ||
+            !resolveProjectProviderInstanceEnabled(settings, projectId ?? null, instanceId) ||
+            !provider.installed ||
+            provider.auth.status === "unauthenticated" ||
+            provider.status === "error" ||
+            !isProviderAvailable(provider) ||
+            !isProviderTextGenerationCapable(provider) ||
+            provider.models.find((entry) => entry.slug === model)?.supportsTextGeneration ===
+              false ||
+            (operation === "generateReviewGuide" && !INVESTIGATING_DRIVERS.has(driver))
+          ) {
+            continue;
+          }
+
+          if (provider.driver === "codex") {
+            if (
+              settings.codexPaused ||
+              (yield* checkCodexUsage(candidate, settings)).status === "limited"
+            )
+              continue;
+          } else if (exhaustedUsageWindow(provider, now, model)) {
+            continue;
+          }
+          return candidate;
+        }
+        return undefined;
+      });
       // Another instance first; the rejected instance's other models only when none qualifies.
-      selection = fallbackWhere(false) ?? fallbackWhere(true) ?? selection;
+      selection = (yield* fallbackWhere(false)) ?? (yield* fallbackWhere(true)) ?? selection;
+      // Limited Codex with no fallback: this reading already decided, so don't read it again.
+      if (limited && selectedSettings !== undefined && selection === rejected) {
+        return yield* new TextGenerationError({ operation, detail: CODEX_QUOTA_DETAIL });
+      }
     }
     if (textGeneratorCannotRun && selection.instanceId === textGeneratorId) {
       return yield* new TextGenerationError({
@@ -178,29 +231,9 @@ export const make = Effect.gen(function* () {
               snapshots.find((provider) => provider.instanceId === selection.instanceId)?.driver ===
               "codex"
             ) {
-              const preferences = yield* serverSettings.getSettings.pipe(
-                Effect.mapError(
-                  (cause) =>
-                    new TextGenerationError({
-                      operation,
-                      detail: "Could not read Codex quota settings.",
-                      cause,
-                    }),
-                ),
-              );
-              const reading =
-                !preferences.codexPaused && preferences.codexPlanUsageOnly
-                  ? yield* usage.check({
-                      modelSelection: selection,
-                      planUsageOnly: true,
-                      retainCodexExhaustion: true,
-                    })
-                  : null;
-              if (preferences.codexPaused || reading?.status === "limited") {
-                return yield* new TextGenerationError({
-                  operation,
-                  detail: preferences.codexPaused ? CODEX_PAUSED_DETAIL : CODEX_PLAN_QUOTA_DETAIL,
-                });
+              // Codex text generation admits itself on the config its command uses.
+              if ((yield* codexSettings).codexPaused) {
+                return yield* new TextGenerationError({ operation, detail: CODEX_PAUSED_DETAIL });
               }
             }
             return yield* invoke(service, selection);
@@ -215,6 +248,7 @@ export const make = Effect.gen(function* () {
         "generateCommitMessage",
         input.modelSelection,
         input.projectId,
+        input.cwd,
         (service, modelSelection) => service.generateCommitMessage({ ...input, modelSelection }),
       );
     }),
@@ -223,6 +257,7 @@ export const make = Effect.gen(function* () {
         "generatePrContent",
         input.modelSelection,
         input.projectId,
+        input.cwd,
         (service, modelSelection) => service.generatePrContent({ ...input, modelSelection }),
       );
     }),
@@ -231,6 +266,7 @@ export const make = Effect.gen(function* () {
         "generateBranchName",
         input.modelSelection,
         input.projectId,
+        input.cwd,
         (service, modelSelection) => service.generateBranchName({ ...input, modelSelection }),
       );
     }),
@@ -239,6 +275,7 @@ export const make = Effect.gen(function* () {
         "generateReviewGuide",
         input.modelSelection,
         input.projectId,
+        input.cwd,
         (service, modelSelection) => service.generateReviewGuide({ ...input, modelSelection }),
       );
     }),
@@ -249,6 +286,7 @@ export const make = Effect.gen(function* () {
         "generateTranscriptionPostProcessing",
         input.modelSelection,
         null,
+        input.cwd,
         (service, modelSelection) =>
           service.generateTranscriptionPostProcessing({ ...input, modelSelection }),
       );
@@ -258,6 +296,7 @@ export const make = Effect.gen(function* () {
         "generateThreadTitle",
         input.modelSelection,
         input.projectId,
+        input.cwd,
         (textGeneration, modelSelection) =>
           Effect.gen(function* () {
             const linkedContext =

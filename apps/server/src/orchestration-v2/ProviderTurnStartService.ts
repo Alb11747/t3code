@@ -1,4 +1,12 @@
-import { WORKSPACE_MISSING_ERROR_CODE, missingWorkspaceMessage } from "@t3tools/contracts";
+import {
+  WORKSPACE_MISSING_ERROR_CODE,
+  missingWorkspaceMessage,
+  sameCodexAdmissionContext,
+  sameCodexAdmissionRoute,
+  type CodexAdmissionContext,
+  type CodexUsageHold,
+  type ServerSettings as ServerSettingsValue,
+} from "@t3tools/contracts";
 import { classifyCodexManagedError } from "../provider/CodexManagedErrors.ts";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
@@ -51,6 +59,8 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ThreadUsage from "../usage/ThreadUsageCheck.fork.ts";
+import { codexRouteKey } from "../usage/CodexRouteAdmission.fork.ts";
+import { CODEX_USAGE_RECHECK_MS } from "@t3tools/shared/usageLimits";
 import { codexUsageAdmission, usesCodexPlanQuota } from "../usage/codexUsageAdmission.fork.ts";
 import * as ThreadAccountRouting from "../provider/ThreadAccountRouting.fork.ts";
 import { ClaudePacing } from "../usage/ClaudePacing.fork.ts";
@@ -412,6 +422,42 @@ export class ProviderTurnStartServiceV2 extends Context.Service<
   ProviderTurnStartServiceV2Shape
 >()("t3/orchestration-v2/ProviderTurnStartService/ProviderTurnStartServiceV2") {}
 
+const CODEX_RECONFIGURED_DETAIL = "Codex was reconfigured during start";
+const isProviderAdapterProtocolError = Schema.is(ProviderAdapter.ProviderAdapterProtocolError);
+
+/**
+ * Whether an unknown reading leaves a restored Codex quota hold in force. Only positive evidence
+ * releases one: a confirmed route or identity change, or settings that no longer have its source.
+ * Failed reads, unknown previews and a source missing from a snapshot keep it until its deadline.
+ */
+export function keepsCodexHold(
+  held: CodexAdmissionContext,
+  reading: ThreadUsage.UsageVerdict,
+  sources: ServerSettingsValue["usageLimitSources"],
+): boolean {
+  const current = reading.context;
+  if (held.route === "hub") {
+    const configured = held.sourceId === undefined ? undefined : sources[held.sourceId];
+    if (configured === undefined || !configured.enabled) return false;
+    if (reading.route === "native") return false;
+    if (current === undefined) return true;
+    if (current.route !== "hub" || !sameCodexAdmissionRoute(held, current)) return false;
+    return (
+      held.sourceIdentity === undefined ||
+      current.sourceIdentity === undefined ||
+      held.sourceIdentity === current.sourceIdentity
+    );
+  }
+  if (reading.route !== undefined && reading.route !== "native") return false;
+  if (current === undefined) return true;
+  if (current.route !== "native" || !sameCodexAdmissionRoute(held, current)) return false;
+  return reading.identityVerified === true
+    ? current.generation === held.generation
+    : current.credentialEpoch === held.credentialEpoch &&
+        (current.loginFingerprint === undefined ||
+          current.loginFingerprint === held.loginFingerprint);
+}
+
 export const layer: Layer.Layer<
   ProviderTurnStartServiceV2,
   never,
@@ -467,6 +513,8 @@ export const layer: Layer.Layer<
         readonly allowCredits?: boolean | undefined;
         readonly nativeSession?: string | undefined;
         readonly refresh?: boolean | undefined;
+        readonly cwd?: string | undefined;
+        readonly retry?: boolean | undefined;
         readonly prior?: OrchestrationV2Run["codexUsageHold"];
       }) {
         const preferences = yield* settings.getSettings;
@@ -478,44 +526,66 @@ export const layer: Layer.Layer<
         });
         const allowCodexCredits =
           input.allowCredits === true || input.thread.codexFunding === "allow-credits";
-        const reading = preferences.codexPaused
-          ? { status: "unknown" as const }
+        const reading: ThreadUsage.UsageVerdict = preferences.codexPaused
+          ? { status: "unknown" }
           : yield* threadUsage.check({
               modelSelection: input.modelSelection,
               accountChoice: input.thread.accountChoice,
               planUsageOnly,
               allowCodexCredits,
-              retainCodexExhaustion: planUsageOnly,
+              cwd: input.cwd,
+              retry: input.retry,
               nativeSession: input.nativeSession,
               refresh: input.refresh,
             });
-        const priorQuotaHold =
-          input.prior?.reason === "usage-limit" || input.prior?.quotaLimited === true;
+        const now = DateTime.toEpochMillis(yield* DateTime.now);
+        const prior = input.prior;
+        // A run already waiting on quota keeps waiting on a new limited reading (base behavior);
+        // only an unknown reading needs the stored evidence, and only until its deadline.
+        const wasQuotaHeld = prior?.reason === "usage-limit" || prior?.quotaLimited === true;
+        const priorExpiry =
+          prior?.evidenceExpiresAt ?? prior?.expectedResetExpiresAt ?? prior?.resetAt;
+        const keepPrior =
+          wasQuotaHeld &&
+          priorExpiry != null &&
+          now < Date.parse(priorExpiry) &&
+          reading.status === "unknown" &&
+          prior?.admissionContext !== undefined &&
+          keepsCodexHold(prior.admissionContext, reading, preferences.usageLimitSources);
         return {
           planUsageOnly,
           allowCodexCredits,
+          codexAdmission:
+            reading.config === undefined
+              ? undefined
+              : { config: reading.config ?? undefined, nativeRoute: reading.nativeRoute === true },
+          admittedRoute: reading.config ? codexRouteKey(reading.config) : undefined,
+          admittedCredential: reading.credential,
+          admittedContext: reading.context,
           admission: codexUsageAdmission({
-            now: DateTime.toEpochMillis(yield* DateTime.now),
+            now,
             paused: preferences.codexPaused || (yield* settings.getSettings).codexPaused,
             wait: input.thread.codexQuotaWait,
             legacyPlanOnly: input.thread.codexFunding === undefined && input.thread.planUsageOnly,
-            priorQuotaHold: priorQuotaHold && input.prior?.expectedResetAt === undefined,
+            priorQuotaHold: wasQuotaHeld && prior?.expectedResetAt === undefined,
             quota:
-              reading.status === "unknown" &&
-              priorQuotaHold &&
-              (planUsageOnly || (input.prior?.expectedResetAt !== undefined && !allowCodexCredits))
+              keepPrior && prior?.admissionContext !== undefined
                 ? {
                     status: "limited",
+                    context: prior.admissionContext,
                     resetAt:
-                      input.prior?.expectedResetAt === undefined
-                        ? (input.prior?.resetAt ?? null)
-                        : (input.prior.reportedResetAt ?? null),
-                    ...(input.prior?.expectedResetAt !== undefined &&
-                    input.prior.expectedResetExpiresAt !== undefined
+                      prior.expectedResetAt === undefined
+                        ? (prior.resetAt ?? null)
+                        : (prior.reportedResetAt ?? null),
+                    ...(prior.evidenceExpiresAt
+                      ? { evidenceExpiresAt: prior.evidenceExpiresAt }
+                      : {}),
+                    ...(prior.expectedResetAt !== undefined &&
+                    prior.expectedResetExpiresAt !== undefined
                       ? {
                           expectation: {
-                            at: input.prior.expectedResetAt,
-                            expiresAt: input.prior.expectedResetExpiresAt,
+                            at: prior.expectedResetAt,
+                            expiresAt: prior.expectedResetExpiresAt,
                           },
                         }
                       : {}),
@@ -1305,22 +1375,51 @@ export const layer: Layer.Layer<
         return;
       }
       let resolvedRuntimePolicy = resolvedPolicy.success;
+      // The route a refusal before acceptance holds against, so a restored hold can match it.
+      let admittedCodexContext: CodexAdmissionContext | undefined;
+      // What Codex admission checked, compared once with the session the start actually gets.
+      let admittedCodexRoute:
+        | {
+            readonly route: string;
+            readonly credential?: { readonly key: string; readonly login?: string | undefined };
+          }
+        | undefined;
       if (providerThread.driver === "codex") {
         const prior = run.codexUsageHold;
         const now = yield* DateTime.now;
-        const nowMs = DateTime.toEpochMillis(now);
-        const { planUsageOnly, allowCodexCredits, admission } = yield* checkCodexUsage({
+        const {
+          planUsageOnly,
+          allowCodexCredits,
+          codexAdmission,
+          admittedRoute,
+          admittedCredential,
+          admittedContext,
+          admission,
+        } = yield* checkCodexUsage({
           thread: projection.thread,
           modelSelection: run.modelSelection,
           allowCredits: run.allowCodexCredits,
           nativeSession: providerThread.nativeThreadRef?.nativeId ?? undefined,
-          refresh:
-            !run.allowCodexCredits &&
-            (prior?.reason === "usage-limit" || prior?.quotaLimited === true) &&
-            (prior.resetAt === null || Date.parse(prior.resetAt) <= nowMs),
+          cwd: resolvedRuntimePolicy.cwd ?? undefined,
+          // Native holds reuse the broker's evidence while it still limits; any check that would
+          // admit reads the account first (see CodexAdmissionProbe.check).
+          refresh: prior?.admissionContext?.route !== "native",
           prior,
         });
-        resolvedRuntimePolicy = { ...resolvedRuntimePolicy, planUsageOnly, allowCodexCredits };
+        resolvedRuntimePolicy = {
+          ...resolvedRuntimePolicy,
+          planUsageOnly,
+          allowCodexCredits,
+          ...(codexAdmission === undefined ? {} : { codexAdmission }),
+        };
+        admittedCodexContext = admittedContext;
+        admittedCodexRoute =
+          admittedRoute === undefined
+            ? undefined
+            : {
+                route: admittedRoute,
+                ...(admittedCredential ? { credential: admittedCredential } : {}),
+              };
         if (admission.kind === "hold") {
           const codexWakeRevision = input.codexWakeRevision ?? 0;
           const delay: CodexAdmissionDelay = {
@@ -1334,7 +1433,11 @@ export const layer: Layer.Layer<
             prior.expectedResetAt === admission.hold.expectedResetAt &&
             prior.expectedResetExpiresAt === admission.hold.expectedResetExpiresAt &&
             prior.reportedResetAt === admission.hold.reportedResetAt &&
-            prior.quotaLimited === admission.hold.quotaLimited
+            prior.evidenceExpiresAt === admission.hold.evidenceExpiresAt &&
+            prior.quotaLimited === admission.hold.quotaLimited &&
+            (prior.admissionContext && admission.hold.admissionContext
+              ? sameCodexAdmissionContext(prior.admissionContext, admission.hold.admissionContext)
+              : prior.admissionContext === admission.hold.admissionContext)
           )
             return delay;
           const id = yield* idAllocator.allocate.event({ threadId });
@@ -1524,13 +1627,14 @@ export const layer: Layer.Layer<
         brokenNativeThread &&
         providerThread.nativeThreadRef !== null &&
         !(yield* providerSessions.isLive(providerSessionId));
-      const sessionResult = yield* Effect.result(
+      const startupScope = yield* Effect.scope;
+      const openSession = () =>
         providerSessions.open({
           threadId: projection.thread.id,
           providerSessionId,
           modelSelection: run.modelSelection,
           runtimePolicy: resolvedRuntimePolicy,
-          startupScope: yield* Effect.scope,
+          startupScope,
           expectedDriver: providerThread.nativeThreadRef?.driver ?? providerThread.driver,
           ...(existingSessionProjection === undefined
             ? {}
@@ -1544,8 +1648,8 @@ export const layer: Layer.Layer<
                 initialProviderItemIdentityVersion:
                   providerThread.nativeMetadata.itemIdentityVersion,
               }),
-        }),
-      );
+        });
+      const sessionResult = yield* Effect.result(openSession());
       if (sessionResult._tag === "Failure") {
         const failure = sessionResult.failure;
         const requiresSignIn =
@@ -1564,8 +1668,73 @@ export const layer: Layer.Layer<
         });
         return;
       }
-      const session = sessionResult.success;
+      let session = sessionResult.success;
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
+      if (admittedCodexRoute !== undefined) {
+        const admitted = admittedCodexRoute;
+        // The session reports what its own runtime will use; a cached runtime may predate a
+        // reconfiguration, and plan-only funding is applied per thread from the admitted config.
+        const readRoute = (runtime: typeof session) =>
+          runtime.codexRoute?.({ cwd: resolvedRuntimePolicy.cwd }) ?? Effect.undefined;
+        const matches = (reported: Effect.Success<ReturnType<typeof readRoute>>) =>
+          reported !== undefined &&
+          reported.route === admitted.route &&
+          (admitted.credential === undefined ||
+            (reported.credential?.key === admitted.credential.key &&
+              (admitted.credential.login === undefined ||
+                reported.credential.login === admitted.credential.login)));
+        if (!matches(yield* readRoute(session))) {
+          const stale = session;
+          const liveRuntime = providerSessions
+            .get(providerSessionId)
+            .pipe(Effect.orElseSucceed(() => Option.none()));
+          yield* providerSessions
+            .releaseUnlessBusy({
+              providerSessionId,
+              ownProviderThreadIds: [providerThread.id],
+              throughRunOrdinal: run.ordinal,
+              reason: "runtime_error",
+              detail: CODEX_RECONFIGURED_DETAIL,
+              // Decided with the removal: keep a runtime another start already replaced, or one
+              // whose other threads still run turns or background work. Starts and holds that
+              // sent nothing yet open the fresh runtime on their own.
+              keepIf: Effect.gen(function* () {
+                const live = yield* liveRuntime;
+                if (Option.isNone(live) || live.value !== stale) return true;
+                const others = yield* providerSessions.otherWorkingThreads({
+                  providerSessionId,
+                  threadId: projection.thread.id,
+                  excludeStarting: true,
+                });
+                return others.length > 0;
+              }),
+            })
+            .pipe(Effect.ignore);
+          // Released here or already gone or replaced: either way the next open is fresh.
+          const live = yield* liveRuntime;
+          const reopened =
+            Option.isNone(live) || live.value !== stale
+              ? yield* Effect.result(openSession())
+              : undefined;
+          if (reopened?._tag === "Success") session = reopened.success;
+          if (!(yield* isCurrentAttemptInStatus("starting"))) return;
+          if (reopened?._tag !== "Success" || !matches(yield* readRoute(session))) {
+            const error = new ProviderAdapter.ProviderAdapterProtocolError({
+              driver: session.driver,
+              detail: CODEX_RECONFIGURED_DETAIL,
+            });
+            if (input.willRetry === true) return yield* error;
+            yield* settleStartFailure({
+              signal: "codex-route-mismatch",
+              title: "Codex was reconfigured during start",
+              error,
+              message:
+                "Codex settings changed while this turn was starting. Retry to start it with the current settings.",
+            });
+            return;
+          }
+        }
+      }
       // A compaction carries no inline history, so with a full summary still pending the native
       // session holds none of the conversation: compacting it would summarize nothing.
       if (
@@ -3297,22 +3466,92 @@ export const layer: Layer.Layer<
             }, null);
       let submissionHeld = false;
       let submissionDelay: CodexAdmissionDelay | undefined;
+      const lostTurn = () =>
+        new ProviderAdapter.ProviderAdapterProtocolError({
+          driver: deliverySession.driver,
+          detail: "This Codex run no longer owns the turn.",
+        });
+      const loadRunning = projectionStore.getRun(threadId, runId).pipe(
+        Effect.filterOrFail((current) => current !== undefined, lostTurn),
+        Effect.filterOrFail(
+          (current) => current.status === "running" && current.activeAttemptId === attempt.id,
+          lostTurn,
+        ),
+      );
+      // Moves a running start back to `starting` with a hold, before Codex received the prompt.
+      const parkCodexRun = Effect.fnUntraced(function* (
+        holdFields: Omit<CodexUsageHold, "token">,
+        nextCheckAt: string,
+      ) {
+        const { codexSubmissionAttemptId: _submission, ...parkedRun } = yield* loadRunning;
+        const id = yield* idAllocator.allocate.event({ threadId });
+        const heldAt = yield* DateTime.now;
+        const token = run.codexUsageHold?.token ?? id;
+        const hold = { ...holdFields, token };
+        const codexWakeRevision = input.codexWakeRevision ?? 0;
+        const committed = yield* eventSink.writeIfRunCurrent({
+          threadId,
+          runId,
+          activeAttemptId: attempt.id,
+          expectedStatus: "running",
+          events: [
+            {
+              id,
+              type: "run.updated",
+              threadId,
+              runId,
+              occurredAt: heldAt,
+              payload: {
+                ...parkedRun,
+                status: "starting",
+                startedAt: run.startedAt,
+                codexUsageHold: hold,
+              },
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "run-attempt.updated",
+              threadId,
+              runId,
+              occurredAt: heldAt,
+              payload: attempt,
+            },
+            {
+              id: yield* idAllocator.allocate.event({ threadId }),
+              type: "node.updated",
+              threadId,
+              runId,
+              occurredAt: heldAt,
+              payload: rootNode,
+            },
+          ],
+          effects:
+            run.codexUsageHold == null
+              ? [
+                  codexHoldStartEffect({
+                    threadId,
+                    runId,
+                    attemptId: attempt.id,
+                    token,
+                    nextCheckAt,
+                    codexWakeRevision,
+                  }),
+                ]
+              : [],
+        });
+        submissionHeld = committed.committed;
+        if (submissionHeld && run.codexUsageHold != null) {
+          submissionDelay = {
+            _tag: "CodexAdmissionDelay",
+            availableAt: DateTime.makeUnsafe(nextCheckAt),
+            codexWakeRevision,
+          };
+        }
+      });
       const beforeCodexSubmission = Effect.fnUntraced(
         function* () {
           const paused = (yield* settings.getSettings).codexPaused;
           if (!paused && run.codexUsageHold == null) return;
-          const lostTurn = () =>
-            new ProviderAdapter.ProviderAdapterProtocolError({
-              driver: deliverySession.driver,
-              detail: "This Codex run no longer owns the turn.",
-            });
-          const loadRunning = projectionStore.getRun(threadId, runId).pipe(
-            Effect.filterOrFail((current) => current !== undefined, lostTurn),
-            Effect.filterOrFail(
-              (current) => current.status === "running" && current.activeAttemptId === attempt.id,
-              lostTurn,
-            ),
-          );
           const current = yield* loadRunning;
           if (
             !paused &&
@@ -3344,83 +3583,66 @@ export const layer: Layer.Layer<
           }
           // The marker write may have yielded to a pause. Read again before handing off to the RPC.
           if (!paused && !(yield* settings.getSettings).codexPaused) return;
-          const { codexSubmissionAttemptId: _submission, ...parkedRun } = yield* loadRunning;
-          const id = yield* idAllocator.allocate.event({ threadId });
-          const heldAt = yield* DateTime.now;
-          const token = run.codexUsageHold?.token ?? id;
-          const nextCheckAt = "9999-12-31T00:00:00.000Z";
-          const hold = { token, reason: "paused" as const, resetAt: null };
-          const codexWakeRevision = input.codexWakeRevision ?? 0;
-          const committed = yield* eventSink.writeIfRunCurrent({
-            threadId,
-            runId,
-            activeAttemptId: attempt.id,
-            expectedStatus: "running",
-            events: [
-              {
-                id,
-                type: "run.updated",
-                threadId,
-                runId,
-                occurredAt: heldAt,
-                payload: {
-                  ...parkedRun,
-                  status: "starting",
-                  startedAt: run.startedAt,
-                  codexUsageHold: hold,
-                },
-              },
-              {
-                id: yield* idAllocator.allocate.event({ threadId }),
-                type: "run-attempt.updated",
-                threadId,
-                runId,
-                occurredAt: heldAt,
-                payload: attempt,
-              },
-              {
-                id: yield* idAllocator.allocate.event({ threadId }),
-                type: "node.updated",
-                threadId,
-                runId,
-                occurredAt: heldAt,
-                payload: rootNode,
-              },
-            ],
-            effects:
-              run.codexUsageHold == null
-                ? [
-                    codexHoldStartEffect({
-                      threadId,
-                      runId,
-                      attemptId: attempt.id,
-                      token,
-                      nextCheckAt,
-                      codexWakeRevision,
-                    }),
-                  ]
-                : [],
-          });
-          submissionHeld = committed.committed;
-          if (submissionHeld && run.codexUsageHold != null) {
-            submissionDelay = {
-              _tag: "CodexAdmissionDelay",
-              availableAt: DateTime.makeUnsafe(nextCheckAt),
-              codexWakeRevision,
-            };
-          }
+          yield* parkCodexRun({ reason: "paused", resetAt: null }, "9999-12-31T00:00:00.000Z");
           return yield* new ProviderAdapter.ProviderAdapterProtocolError({
             driver: deliverySession.driver,
             detail: "Codex is paused.",
+            reason: "codex_submission_held",
           });
         },
-        Effect.mapError(
-          (cause) =>
-            new ProviderAdapter.ProviderAdapterProtocolError({
-              driver: deliverySession.driver,
-              detail: cause.message,
-              cause,
-            }),
+        Effect.mapError((cause) =>
+          // Keep the held reason on top, where refusal checks look first.
+          isProviderAdapterProtocolError(cause)
+            ? cause
+            : new ProviderAdapter.ProviderAdapterProtocolError({
+                driver: deliverySession.driver,
+                detail: cause.message,
+                cause,
+              }),
+        ),
+      );
+      const parkCodexSubmission = Effect.fnUntraced(
+        function* (rejection: { readonly resetAt: string | null }) {
+          yield* loadRunning;
+          const preferences = yield* settings.getSettings;
+          const thread = (yield* projectionStore.getThreadRecords(threadId, [])).thread;
+          const now = DateTime.toEpochMillis(yield* DateTime.now);
+          const admission = codexUsageAdmission({
+            now,
+            paused: preferences.codexPaused,
+            wait: thread.codexQuotaWait,
+            legacyPlanOnly: thread.codexFunding === undefined && thread.planUsageOnly,
+            quota: {
+              status: "limited",
+              resetAt: rejection.resetAt,
+              ...(admittedCodexContext === undefined
+                ? {}
+                : {
+                    context: admittedCodexContext,
+                    // The refusal is the evidence: it lasts to its reset, or one recheck.
+                    evidenceExpiresAt:
+                      rejection.resetAt ??
+                      DateTime.formatIso(DateTime.makeUnsafe(now + CODEX_USAGE_RECHECK_MS)),
+                  }),
+            },
+          });
+          if (admission.kind !== "hold") return;
+          yield* parkCodexRun(admission.hold, admission.nextCheckAt);
+          return yield* new ProviderAdapter.ProviderAdapterProtocolError({
+            driver: deliverySession.driver,
+            detail: "Codex refused the turn with a usage limit before accepting it.",
+            reason: "codex_submission_held",
+          });
+        },
+        Effect.mapError((cause) =>
+          // Keep the held reason on top, where refusal checks look first.
+          isProviderAdapterProtocolError(cause)
+            ? cause
+            : new ProviderAdapter.ProviderAdapterProtocolError({
+                driver: deliverySession.driver,
+                detail: cause.message,
+                cause,
+              }),
         ),
       );
       const includeQueuedReports =
@@ -3487,22 +3709,35 @@ export const layer: Layer.Layer<
         ...(dropMismatchedThinking ? { dropMismatchedThinking } : {}),
         shouldStartProviderTurn: runControls.shouldStartProviderTurn,
         ...(deliverySession.driver === "codex"
-          ? { beforeCodexSubmission, isCodexSubmissionHeld: () => submissionHeld }
+          ? {
+              beforeCodexSubmission,
+              parkCodexSubmission,
+              isCodexSubmissionHeld: () => submissionHeld,
+            }
           : {}),
         ...(deliverySession.driver === "codex"
           ? {
               recheckCodexUsage: Effect.fnUntraced(
                 function* (modelSelection: OrchestrationV2Run["modelSelection"]) {
                   const current = yield* projectionStore.getThreadRecords(threadId, []);
-                  const { admission, planUsageOnly, allowCodexCredits } = yield* checkCodexUsage({
-                    thread: current.thread,
-                    modelSelection,
-                    allowCredits: runningRun.allowCodexCredits,
-                    nativeSession: runningProviderThread.nativeThreadRef?.nativeId ?? undefined,
-                  });
+                  const { admission, planUsageOnly, allowCodexCredits, codexAdmission } =
+                    yield* checkCodexUsage({
+                      thread: current.thread,
+                      modelSelection,
+                      allowCredits: runningRun.allowCodexCredits,
+                      refresh: true,
+                      cwd: resolvedRuntimePolicy.cwd ?? undefined,
+                      retry: true,
+                      nativeSession: runningProviderThread.nativeThreadRef?.nativeId ?? undefined,
+                    });
                   switch (admission.kind) {
                     case "allow":
-                      return { kind: "allow", planUsageOnly, allowCodexCredits } as const;
+                      return {
+                        kind: "allow",
+                        planUsageOnly,
+                        allowCodexCredits,
+                        codexAdmission,
+                      } as const;
                     case "hold":
                       return {
                         kind: "hold",
@@ -3519,6 +3754,9 @@ export const layer: Layer.Layer<
                       kind: "allow",
                       planUsageOnly: resolvedRuntimePolicy.planUsageOnly === true,
                       allowCodexCredits: resolvedRuntimePolicy.allowCodexCredits === true,
+                      // Never a live re-read: the retry launches without config, failing only where
+                      // a failed read would.
+                      codexAdmission: { config: undefined, nativeRoute: false },
                     } as const),
                   ),
                 ),

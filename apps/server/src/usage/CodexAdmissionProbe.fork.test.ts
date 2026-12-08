@@ -1,0 +1,443 @@
+import { describe, expect, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { ProviderInstanceId, type ServerProviderUsageLimits } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+import { CodexAdmissionProbe, layer } from "./CodexAdmissionProbe.fork.ts";
+
+const instance = ProviderInstanceId.make("codex");
+const sibling = ProviderInstanceId.make("codex_sibling");
+const now = Date.parse("2026-12-06T06:00:00Z");
+const iso = (ms: number) => DateTime.formatIso(DateTime.makeUnsafe(ms));
+const reading = (
+  balance: number,
+  email: string | undefined = "one@example.test",
+  workspaceId: string | null = "workspace",
+  flag = false,
+) => ({
+  auth: {
+    ...(email === undefined ? {} : { email }),
+    ...(workspaceId === null ? {} : { workspaceId }),
+  },
+  usageLimits: {
+    checkedAt: iso(now),
+    windows: [
+      {
+        id: "secondary",
+        kind: "weekly",
+        label: "Weekly",
+        usedPercent: 100,
+        resetsAt: iso(now + 3_600_000),
+      },
+    ],
+    planType: "plus",
+    usageCredits: { hasCredits: true, unlimited: false, balance },
+    ...(flag ? { rateLimitReached: true } : {}),
+  } satisfies ServerProviderUsageLimits,
+});
+const testLayer = layer.pipe(Layer.provide(NodeCrypto.layer));
+
+describe("Codex native admission broker", () => {
+  it.effect("honors an eligible native workspace even when the instance default is a hub", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(now);
+        const broker = yield* CodexAdmissionProbe;
+        const routed: boolean[] = [];
+        yield* broker.register(instance, {
+          key: "mixed-routes",
+          configuration: "default-hub",
+          epoch: Effect.succeed("login"),
+          read: (_, __, nativeRoute) =>
+            Effect.sync(() => {
+              routed.push(nativeRoute);
+              return nativeRoute
+                ? reading(20, "one@example.test", "workspace", true)
+                : {
+                    checkedAt: iso(now),
+                    windows: [],
+                    unavailable: { reason: "unsupported" as const },
+                  };
+            }),
+        });
+        expect((yield* broker.check(instance, true, true))?.status).toBe("unknown");
+        expect((yield* broker.check(instance, true, true, true))?.status).toBe("limited");
+        expect(routed).toEqual([false, true]);
+        expect(yield* broker.capture(instance, false)).toBeUndefined();
+        expect(yield* broker.capture(instance, true)).toMatchObject({ plan: "plus" });
+      }),
+    ).pipe(Effect.provide(testLayer)),
+  );
+
+  // Regression: a held native run woke on a credential change and was admitted without a probe.
+  it.effect("probes a credential with no evidence even when a wake asks not to refresh", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(now);
+        const broker = yield* CodexAdmissionProbe;
+        let epoch = "login";
+        let reads = 0;
+        yield* broker.register(instance, {
+          key: "epoch-change",
+          configuration: "native",
+          epoch: Effect.sync(() => epoch),
+          read: () =>
+            Effect.sync(() => {
+              reads++;
+              return reading(20, "one@example.test", "workspace", true);
+            }),
+        });
+        expect((yield* broker.check(instance, true, false, true))?.status).toBe("limited");
+        expect(reads).toBe(1);
+        expect((yield* broker.check(instance, true, false, true))?.status).toBe("limited");
+        expect(reads).toBe(1);
+        // A token refresh rewrites auth.json: the new epoch is probed before it decides.
+        epoch = "refreshed";
+        expect((yield* broker.check(instance, true, false, true))?.status).toBe("limited");
+        expect(reads).toBe(2);
+      }),
+    ).pipe(Effect.provide(testLayer)),
+  );
+
+  // Regression: a held run woke at its deadline and was released on the reading from before
+  // the hold, so a plan-only run could spend paid credits unverified.
+  it.effect("reads the account again before releasing on stale evidence", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(now);
+        const broker = yield* CodexAdmissionProbe;
+        let reads = 0;
+        yield* broker.register(instance, {
+          key: "stale-release",
+          configuration: "native",
+          epoch: Effect.succeed("login"),
+          read: () =>
+            Effect.sync(() => {
+              reads++;
+              return {
+                ...reading(20, "one@example.test", "workspace", true),
+                usageLimits: {
+                  checkedAt: iso(now),
+                  windows: [],
+                  planType: "plus",
+                  rateLimitReached: true as const,
+                },
+              };
+            }),
+        });
+        expect((yield* broker.check(instance, true, true, true))?.status).toBe("limited");
+        expect(reads).toBe(1);
+        // Mid-hold wakes reuse the evidence that still limits.
+        yield* TestClock.adjust("14 minutes");
+        expect((yield* broker.check(instance, true, false, true))?.status).toBe("limited");
+        expect(reads).toBe(1);
+        // Past the flag's recheck the old reading would admit, so it reads first.
+        yield* TestClock.adjust("2 minutes");
+        expect((yield* broker.check(instance, true, false, true))?.status).toBe("limited");
+        expect(reads).toBe(2);
+      }),
+    ).pipe(Effect.provide(testLayer)),
+  );
+
+  // Regression (review r4): admission came from old evidence when a limit expired within the
+  // 2-minute window the earlier rule trusted.
+  describe("plan-only admission always reads the account", () => {
+    const register = (
+      broker: (typeof CodexAdmissionProbe)["Service"],
+      key: string,
+      next: () => ReturnType<typeof reading>,
+      latencyMs = 0,
+    ) => {
+      const reads = { count: 0 };
+      return broker
+        .register(instance, {
+          key,
+          configuration: "native",
+          epoch: Effect.succeed("login"),
+          read: () =>
+            Effect.sleep(latencyMs).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  reads.count++;
+                  return next();
+                }),
+              ),
+            ),
+        })
+        .pipe(Effect.as(reads));
+    };
+
+    it.effect("reads again when a drain ends, even with RPC latency", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(now);
+          const broker = yield* CodexAdmissionProbe;
+          let balance = 20;
+          yield* register(broker, "drain-latency", () => reading(balance), 5_000);
+          const checked = (refresh: boolean) =>
+            broker.check(instance, true, refresh, true).pipe(Effect.forkChild);
+          const first = yield* checked(true);
+          yield* TestClock.adjust("5 seconds");
+          yield* Fiber.join(first);
+          balance = 19;
+          yield* TestClock.adjust("25 seconds");
+          const draining = yield* checked(true);
+          yield* TestClock.adjust("5 seconds");
+          expect((yield* Fiber.join(draining))?.status).toBe("limited");
+          // Run to the drain's end (one sample gap after its request), letting its follow-up
+          // probe land; that reading is then under two minutes old. Credits drop again only
+          // now, so only a read at the wake can see it, and the old reading would admit.
+          yield* TestClock.adjust("115 seconds");
+          balance = 18;
+          const wake = yield* checked(false);
+          yield* TestClock.adjust("5 seconds");
+          expect((yield* Fiber.join(wake))?.status).toBe("limited");
+        }),
+      ).pipe(Effect.provide(testLayer)),
+    );
+
+    it.effect("reads again when a limit resets within two minutes of its reading", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(now);
+          const broker = yield* CodexAdmissionProbe;
+          const soon = () => {
+            const flagged = reading(20, "one@example.test", "workspace", true);
+            return {
+              ...flagged,
+              usageLimits: {
+                ...flagged.usageLimits,
+                windows: [{ ...flagged.usageLimits.windows[0]!, resetsAt: iso(now + 90_000) }],
+              },
+            };
+          };
+          let next = soon;
+          yield* register(broker, "reset-soon", () => next());
+          expect((yield* broker.check(instance, true, true, true))?.status).toBe("limited");
+          // Let the follow-up probe land, then the reset slips: still flagged, now for an hour.
+          // The last reading is under two minutes old and would admit.
+          yield* TestClock.adjust("90 seconds");
+          next = () => reading(20, "one@example.test", "workspace", true);
+          expect((yield* broker.check(instance, true, false, true))?.status).toBe("limited");
+        }),
+      ).pipe(Effect.provide(testLayer)),
+    );
+
+    it.effect("reads before admitting a credit-allowed hold at its deadline", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(now);
+          const broker = yield* CodexAdmissionProbe;
+          const reads = yield* register(broker, "credit-hold", () =>
+            reading(20, "one@example.test", "workspace", true),
+          );
+          expect((yield* broker.check(instance, false, true, true))?.status).toBe("limited");
+          // A wake mid-hold reuses the evidence that still limits.
+          yield* TestClock.adjust("30 minutes");
+          expect((yield* broker.check(instance, false, false, true))?.status).toBe("limited");
+          expect(reads.count).toBe(1);
+          // At the window's reset the old reading would admit; the reset slipped, so read.
+          yield* TestClock.adjust("30 minutes");
+          expect((yield* broker.check(instance, false, false, true))?.status).toBe("limited");
+          expect(reads.count).toBe(2);
+        }),
+      ).pipe(Effect.provide(testLayer)),
+    );
+
+    it.effect("arms the drain follow-up when it admits on a full window", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(now);
+          const broker = yield* CodexAdmissionProbe;
+          const reads = yield* register(broker, "full-window", () => reading(20));
+          expect((yield* broker.check(instance, true, true, true))?.status).toBe("available");
+          yield* TestClock.adjust("3 minutes");
+          // Without refresh, an admitting check still reads, which starts the drain watch.
+          expect((yield* broker.check(instance, true, false, true))?.status).toBe("available");
+          const admitted = reads.count;
+          yield* TestClock.adjust("61 seconds");
+          expect(reads.count).toBeGreaterThan(admitted);
+        }),
+      ).pipe(Effect.provide(testLayer)),
+    );
+  });
+
+  it.effect("shares a credential flight across instances and owns it when a waiter cancels", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(now);
+        const broker = yield* CodexAdmissionProbe;
+        const requested = yield* Deferred.make<void>();
+        const completion = yield* Deferred.make<ReturnType<typeof reading>>();
+        let reads = 0;
+        const source = {
+          key: "native-home",
+          configuration: "config",
+          epoch: Effect.succeed("login"),
+          read: () =>
+            Effect.gen(function* () {
+              reads += 1;
+              yield* Deferred.succeed(requested, undefined);
+              return yield* Deferred.await(completion);
+            }),
+        };
+        yield* broker.register(instance, source);
+        yield* broker.register(sibling, {
+          ...source,
+          configuration: "different-launch-args",
+          read: () =>
+            Effect.sync(() => {
+              reads += 1;
+              return reading(19);
+            }),
+        });
+        const first = yield* broker.read(instance).pipe(Effect.forkChild);
+        yield* Deferred.await(requested);
+        const other = yield* broker
+          .read(sibling)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Fiber.interrupt(first);
+        yield* Deferred.succeed(completion, reading(20));
+        expect(yield* Fiber.join(other)).toEqual(reading(20));
+        expect(reads).toBe(1);
+        yield* TestClock.adjust("1 second");
+        expect((yield* broker.check(sibling, true, true))?.status).toBe("limited");
+        expect((yield* broker.check(instance, true, false))?.status).toBe("limited");
+        expect((yield* broker.capture(instance))?.generation).toBe(
+          (yield* broker.capture(sibling))?.generation,
+        );
+      }),
+    ).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect("invalidates hold generation on same-workspace login switch during a failed read", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(now);
+        const broker = yield* CodexAdmissionProbe;
+        let failed = false;
+        yield* broker.register(instance, {
+          key: "native-home",
+          configuration: "config",
+          epoch: Effect.succeed("login"),
+          read: () =>
+            Effect.sync(() =>
+              failed
+                ? {
+                    auth: { email: "two@example.test" },
+                    usageLimits: {
+                      checkedAt: iso(now),
+                      windows: [],
+                      unavailable: { reason: "probeFailed" as const },
+                    },
+                  }
+                : reading(20, "one@example.test", "workspace", true),
+            ),
+        });
+        const old = yield* broker.check(instance, true, true);
+        expect(old?.status).toBe("limited");
+        failed = true;
+        const current = yield* broker.check(instance, true, true);
+        expect(current?.status).toBe("unknown");
+        expect(current?.generation).not.toBe(old?.generation);
+      }),
+    ).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect("discards an old login's in-flight result before ingest", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(now);
+        const broker = yield* CodexAdmissionProbe;
+        const requested = yield* Deferred.make<void>();
+        const completion = yield* Deferred.make<void>();
+        let epoch = "first";
+        yield* broker.register(instance, {
+          key: "native-home",
+          configuration: "config",
+          epoch: Effect.sync(() => epoch),
+          read: () =>
+            Effect.gen(function* () {
+              if (epoch !== "first") return reading(19, "two@example.test", "workspace");
+              yield* Deferred.succeed(requested, undefined);
+              yield* Deferred.await(completion);
+              return reading(20, "one@example.test", "workspace", true);
+            }),
+        });
+        const first = yield* broker.read(instance).pipe(Effect.forkChild);
+        yield* Deferred.await(requested);
+        epoch = "second";
+        const other = yield* broker
+          .check(instance, true, true)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.succeed(completion, undefined);
+        expect(yield* Fiber.join(first)).toBeUndefined();
+        expect((yield* Fiber.join(other))?.status).toBe("available");
+      }),
+    ).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect("runs a follow-up for a bare full plan window and wakes on a drain", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(now);
+        const broker = yield* CodexAdmissionProbe;
+        const second = yield* Deferred.make<number>();
+        let count = 0;
+        yield* broker.register(instance, {
+          key: "native-home",
+          configuration: "config",
+          epoch: Effect.succeed("login"),
+          read: () =>
+            Effect.gen(function* () {
+              count += 1;
+              if (count === 2) yield* Deferred.succeed(second, yield* Clock.currentTimeMillis);
+              return reading(count === 1 ? 20 : 19);
+            }),
+        });
+        expect((yield* broker.check(instance, true, true))?.status).toBe("available");
+        const wake = yield* broker.changes.pipe(
+          Stream.runHead,
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* TestClock.adjust("60 seconds");
+        expect(yield* Deferred.await(second)).toBe(now + 60_000);
+        yield* Fiber.join(wake);
+        expect((yield* broker.check(instance, true, false))?.status).toBe("limited");
+      }),
+    ).pipe(Effect.provide(testLayer)),
+  );
+
+  it.effect("does not borrow a balance or plan across an unidentified workspace read", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(now);
+        const broker = yield* CodexAdmissionProbe;
+        const data = [reading(20), reading(19, "one@example.test", null), reading(18)];
+        const previousIdentity: Array<string | undefined> = [];
+        yield* broker.register(instance, {
+          key: "native-home",
+          configuration: "config",
+          epoch: Effect.succeed("login"),
+          read: (_plan, identity) =>
+            Effect.sync(() => {
+              previousIdentity.push(identity);
+              return data.shift();
+            }),
+        });
+        for (let i = 0; i < 3; i += 1) {
+          expect((yield* broker.check(instance, true, true))?.status).toBe("available");
+          yield* TestClock.adjust(1);
+        }
+        expect(previousIdentity[0]).toBeUndefined();
+        expect(previousIdentity[1]).toBeDefined();
+      }),
+    ).pipe(Effect.provide(testLayer)),
+  );
+});

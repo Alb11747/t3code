@@ -1,3 +1,5 @@
+import { codexDispatchRejectionId } from "../../usage/codexAdmission.fork.ts";
+import { codexRouteKey } from "../../usage/CodexRouteAdmission.fork.ts";
 import { pipe } from "effect/Function";
 import { claudeGatewayQuotaFailure as gatewayQuotaFailure } from "./claudeGatewayQuota.fork.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
@@ -15,6 +17,10 @@ import {
 } from "./compactionReminder.fork.ts";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
+import {
+  CodexAdmissionProbe,
+  type CodexAdmissionReceipt,
+} from "../../usage/CodexAdmissionProbe.fork.ts";
 import { codexFailureRetryable, codexOverloadRetryDelayMs } from "./CodexRetryPolicy.fork.ts";
 import {
   clampToProviderRetryWindow,
@@ -38,6 +44,7 @@ import { classifyCodexManagedError } from "../../provider/CodexManagedErrors.ts"
 import {
   buildCodexInitializeParams,
   codexAppServerEnvironment,
+  codexAccountEmail,
   codexFundingConfig,
   type CodexRequestFunding,
   codexDefaultReasoningEffortOverride,
@@ -48,7 +55,6 @@ import {
   mergeCodexRateLimits,
   codexMessageResetAt,
   codexTimeZone,
-  codexUsageLimitResetAt,
   type CodexRateLimitSnapshot,
 } from "../../provider/codexUsageLimits.ts";
 import {
@@ -108,7 +114,6 @@ import type {
   ProviderApprovalOption,
   ProviderApprovalPushHooks,
   ProviderRequestKind,
-  ProviderThreadId,
   ProviderTurnId,
   ProviderInstanceId,
   ResolvedMcpServer,
@@ -179,7 +184,6 @@ import * as ProviderContinuationRequests from "@t3tools/provider-core/server/Pro
 import { backgroundWorkNotification } from "@t3tools/provider-core/server/notification";
 import {
   makeProviderFailure,
-  makeProviderFailureTurnItem,
   makeProviderRetryTurnItem,
   PROVIDER_RETRY_BUDGET_MS,
 } from "@t3tools/provider-core/server/failure";
@@ -657,6 +661,8 @@ function codexMcpToolOutput(
 const MCP_APP_CAPTURE_TIMEOUT = "20 seconds";
 // Session setup is bounded by one window. Public starts keep ownership across several checks.
 const CODEX_APP_SERVER_REQUEST_DEADLINE = "2 minutes";
+/** Admission's launch config read gets the same bound as a session's initialize plus request. */
+export const CODEX_LAUNCH_READ_DEADLINE = "150 seconds";
 const CODEX_START_CONFIRMATION_CHECKS = 3;
 
 class CodexAppServerUnresponsiveError extends Schema.TaggedError<CodexAppServerUnresponsiveError>()(
@@ -668,6 +674,16 @@ class CodexAppServerUnresponsiveError extends Schema.TaggedError<CodexAppServerU
       return "Codex did not confirm the turn start after three checks over six minutes. Check the thread for work that may have started before retrying.";
     }
     return `Codex app-server did not answer ${this.method} within ${CODEX_APP_SERVER_REQUEST_DEADLINE}.`;
+  }
+}
+
+// Admission's own launch read failed; the start fails here only where a failed read did before.
+class CodexAdmissionConfigUnavailableError extends Schema.TaggedError<CodexAdmissionConfigUnavailableError>()(
+  "CodexAdmissionConfigUnavailableError",
+  {},
+) {
+  override get message() {
+    return "Could not read the Codex workspace config.";
   }
 }
 
@@ -939,6 +955,8 @@ function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
   }
 }
 
+const decodeAdmittedConfig = Schema.decodeUnknownEffect(CodexSchema.V2ConfigReadResponse__Config);
+const isCodexReasoningSummary = Schema.is(CodexSchema.V2TurnStartParams__ReasoningSummary);
 const isCodexCyberAccessProgram = Schema.is(CodexSchema.V2TurnStartParams__CyberAccessProgram);
 
 function codexCyberAccess(
@@ -1481,17 +1499,11 @@ function withCodexManagedFailure(
 
 function failureResetAt(
   failure: OrchestrationV2ProviderFailure,
-  snapshot: CodexRateLimitSnapshot | undefined,
-  /** Read the failure text against when Codex reported it; omit to use the snapshot only. */
   text?: { readonly failedAt: DateTime.Utc; readonly zone: DateTime.TimeZone },
 ) {
   if (failure.code === "quota_admission_limited") return failure.resetAt ?? null;
-  // Sharing caps have no reset timestamp in the ordinary Codex allowance snapshot.
-  if (classifyCodexManagedError(failure.code)?.usageLimit) return null;
-  return (
-    codexUsageLimitResetAt(snapshot) ??
-    (text === undefined ? null : codexMessageResetAt(failure.message, text.failedAt, text.zone))
-  );
+  if (!codexUsageLimitError(failure.code) || text === undefined) return null;
+  return codexMessageResetAt(failure.message, text.failedAt, text.zone);
 }
 
 type CodexSteerUpdate = Extract<
@@ -1500,6 +1512,7 @@ type CodexSteerUpdate = Extract<
 >;
 
 interface ActiveCodexTurnContext {
+  admissionReceipt?: CodexAdmissionReceipt | undefined;
   promptPending?: boolean;
   /**
    * Steers Codex acknowledged but has not recorded, by the client id sent with each.
@@ -2235,7 +2248,7 @@ export const createCodexAdapterV2 = Effect.fn("CodexAdapterV2.createCodexAdapter
   { instanceId, environment, enabled, config }: ProviderAdapterDriverCreateInput<CodexSettings>,
   hooks: Pick<
     CodexAdapterV2Options,
-    "onUsageLimits" | "resolveRuntime" | "compatibility" | "models"
+    "onUsageLimits" | "resolveRuntime" | "compatibility" | "models" | "nativeCredentialKey"
   > = {},
 ) {
   const clientFactory = yield* CodexAppServerClientFactory;
@@ -2292,6 +2305,8 @@ export interface CodexAdapterV2Options {
   /** The provider's published models, read per turn for catalog defaults. */
   readonly models?: Effect.Effect<ReadonlyArray<ServerProviderModel>>;
   readonly resolveRuntime?: Effect.Effect<CodexEffectiveRuntime, ProviderSetupError, Scope.Scope>;
+  /** Fork: the resolved auth home a session spends, compared with what admission checked. */
+  readonly nativeCredentialKey?: Effect.Effect<string>;
   readonly compatibility?: (
     version: string,
   ) => Effect.Effect<ServerProviderCompatibilityAdvisory | undefined>;
@@ -2312,6 +2327,7 @@ export interface CodexAdapterV2Options {
 export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   adapterOptions: CodexAdapterV2Options,
 ) {
+  const admissionProbe = yield* CodexAdmissionProbe;
   const settings = Option.getOrUndefined(yield* Effect.serviceOption(ServerSettingsService));
   const codexPaused =
     settings?.getSettings.pipe(
@@ -2391,6 +2407,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           environment: resolvedRuntime?.environment ?? adapterOptions.environment,
         });
         const codexZone = codexTimeZone(resolvedRuntime?.environment ?? adapterOptions.environment);
+        const credentialKey =
+          resolvedRuntime === undefined
+            ? yield* adapterOptions.nativeCredentialKey ?? Effect.undefined
+            : undefined;
         const additionalContextByThread = yield* Ref.make(
           new Map<string, NonNullable<CodexTurnStartParams["additionalContext"]>>(),
         );
@@ -2410,13 +2430,20 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy | undefined,
         ) => {
           if (threadId !== null && modelSelection !== undefined && runtimePolicy !== undefined) {
-            latestThreadInputs.set(threadId, { modelSelection, runtimePolicy });
+            // Admission is per turn; a reload outside a turn reads its own config.
+            const { codexAdmission: _admission, ...saved } = runtimePolicy;
+            latestThreadInputs.set(threadId, { modelSelection, runtimePolicy: saved });
           }
         };
         const threadInputsFor = (threadId: string | null) =>
           (threadId === null ? undefined : latestThreadInputs.get(threadId)) ??
           (threadId !== null && threadId === input.threadId
-            ? { modelSelection: input.modelSelection, runtimePolicy: input.runtimePolicy }
+            ? {
+                modelSelection: input.modelSelection,
+                runtimePolicy: (({ codexAdmission: _admission, ...policy }) => policy)(
+                  input.runtimePolicy,
+                ),
+              }
             : undefined);
         // Codex 0.171 began keeping additionalContext in the compacted history; restoring it there duplicates it.
         let compactionKeepsAdditionalContext = false;
@@ -2568,6 +2595,24 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy | undefined,
         ): CodexRequestFunding | null =>
           policy?.planUsageOnly ? "plan-only" : policy?.allowCodexCredits ? "allow-credits" : null;
+        // Fork: an admitted turn launches from the config admission read, never its own read.
+        const workspaceConfig = Effect.fn("CodexAdapterV2.workspaceConfig")(function* (
+          cwd: string | null | undefined,
+          admitted: ProviderAdapter.ProviderAdapterV2RuntimePolicy["codexAdmission"],
+        ) {
+          if (admitted === undefined) {
+            const response = yield* client.request("config/read", {
+              ...(cwd == null ? {} : { cwd }),
+              includeLayers: false,
+            });
+            return response.config;
+          }
+          if (admitted.config === undefined)
+            return yield* new CodexAdmissionConfigUnavailableError();
+          return yield* decodeAdmittedConfig(admitted.config).pipe(
+            Effect.mapError(() => new CodexAdmissionConfigUnavailableError()),
+          );
+        });
         // The effective workspace config sets both thread-local MCP servers and proxy funding.
         const readThreadConfig = (
           cwd: string | null | undefined,
@@ -2575,13 +2620,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         ) => {
           const funding = requestedFunding(policy);
           return ensureInitialized.pipe(
-            Effect.andThen(
-              client.request("config/read", {
-                ...(cwd == null ? {} : { cwd }),
-                includeLayers: false,
-              }),
-            ),
-            Effect.map(({ config }) => ({
+            Effect.andThen(workspaceConfig(cwd, policy?.codexAdmission)),
+            Effect.map((config) => ({
               stdioMcpServers: codexStdioMcpServerNames(config.mcp_servers),
               planOnlyConfig: funding === null ? undefined : codexFundingConfig(config, funding),
             })),
@@ -2622,10 +2662,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           model: input.modelSelection.model,
           now,
         });
-        const rateLimitSnapshot = yield* Ref.make<CodexRateLimitSnapshot | undefined>(undefined);
-        const limitedTurnItems = yield* Ref.make(
-          new Map<ProviderThreadId, Extract<OrchestrationV2TurnItem, { type: "error" }>>(),
+        const runningAdmissionWork = new Map<string, CodexAdmissionReceipt>();
+        yield* Scope.addFinalizer(
+          scope,
+          Effect.forEach(
+            runningAdmissionWork,
+            ([id, receipt]) =>
+              admissionProbe.setRunning(adapterOptions.instanceId, receipt, id, false),
+            { discard: true },
+          ),
         );
+        const rateLimitSnapshot = yield* Ref.make<CodexRateLimitSnapshot | undefined>(undefined);
         const activeTurns = yield* Ref.make(new Map<string, ActiveCodexTurnContext>());
         // Codex reports MCP startup on thread start, usually before the turn context exists.
         const mcpStartupFailures = new Map<string, Map<string, CodexMcpStartupFailure>>();
@@ -2665,7 +2712,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           | CodexErrors.CodexAppServerError
           | ProviderAdapter.ProviderAdapterProtocolError
           | Cause.TimeoutError
-          | Schema.SchemaError;
+          | Schema.SchemaError
+          | CodexAdmissionConfigUnavailableError;
         interface NativeTurnAcceptance {
           readonly hasPrompt: boolean;
           readonly input: ProviderAdapter.ProviderAdapterV2TurnInput;
@@ -2681,6 +2729,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           startNotice?: Extract<OrchestrationV2TurnItem, { type: "system_notice" }>;
           nativeTurnId?: string;
           nativeStarted: boolean;
+          admissionReceipt?: CodexAdmissionReceipt | undefined;
         }
         // Only the current lane owner may claim an otherwise unidentifiable
         // turn/started. Its RPC stays alive when the public caller times out.
@@ -3230,11 +3279,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             runningWebSearchItems: new Map(),
           };
           if (isAbandoned()) return context;
-          yield* Ref.update(limitedTurnItems, (current) => {
-            const next = new Map(current);
-            next.delete(context.providerThread.id);
-            return next;
-          });
           beginTurnTokenUsage(context);
           endSessionApprovalsOnModeChange(context);
           yield* Ref.update(activeTurns, (current) => {
@@ -3359,6 +3403,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   acceptance.input,
                   () => acceptance.abandoned,
                 );
+            context.admissionReceipt = acceptance.admissionReceipt;
+            if (context.admissionReceipt && acceptance.input.runtimePolicy.planUsageOnly) {
+              yield* admissionProbe.setRunning(
+                adapterOptions.instanceId,
+                context.admissionReceipt,
+                turn.id,
+                true,
+              );
+              runningAdmissionWork.set(turn.id, context.admissionReceipt);
+            }
             // turn/started can arrive while registration is publishing the
             // context, before that handler can see nativeStartReady itself.
             yield* acceptance.markTurnNoticesSubmitted ?? Effect.void;
@@ -6258,58 +6312,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           }).pipe(Effect.orDie),
         );
 
-        // Premium-only notifications advertise native usage before an ordinary quota snapshot exists.
-        let nativeUsageAdvertised = false;
         yield* client.handleServerNotification("account/rateLimits/updated", (payload) =>
           Effect.gen(function* () {
-            nativeUsageAdvertised = true;
             const previous = yield* Ref.getAndUpdate(rateLimitSnapshot, (previous) =>
               mergeCodexRateLimits(previous, payload.rateLimits),
             );
-            const snapshot = yield* Ref.get(rateLimitSnapshot);
-            for (const item of (yield* Ref.get(limitedTurnItems)).values()) {
-              const resetAt = failureResetAt(item.failure, snapshot);
-              if (resetAt === null || item.failure.resetAt != null) continue;
-              const updated = {
-                ...item,
-                updatedAt: yield* DateTime.now,
-                failure: { ...item.failure, resetAt },
-              };
-              yield* Ref.update(limitedTurnItems, (current) =>
-                new Map(current).set(item.providerThreadId!, updated),
-              );
-              yield* emitProviderEvent({
-                type: "turn_item.updated",
-                driver: CODEX_PROVIDER,
-                turnItem: updated,
-              });
-            }
             const update = codexRateLimitsToUpdate(payload.rateLimits, previous);
             if (update && adapterOptions.onUsageLimits) {
               const checkedAt = DateTime.formatIso(yield* DateTime.now);
               yield* adapterOptions.onUsageLimits({ ...update, checkedAt });
             }
           }).pipe(Effect.orDie),
-        );
-
-        // A run's first request can 429 before Codex pushes a codex snapshot.
-        const readUsageLimitReset = Effect.gen(function* () {
-          const sent = yield* Ref.get(rateLimitSnapshot);
-          const response = yield* client
-            .request("account/rateLimits/read", null)
-            .pipe(Effect.timeout("10 seconds"));
-          const read = response.rateLimitsByLimitId?.codex ?? response.rateLimits;
-          // A notification that landed during the read is newer than it.
-          yield* Ref.update(rateLimitSnapshot, (current) =>
-            current === sent ? mergeCodexRateLimits(current, read) : current,
-          );
-        }).pipe(
-          // The terminal waits on this read, so no failure may skip it; interruption ends both.
-          Effect.catchCauseIf(
-            (cause) => !Cause.hasInterrupts(cause),
-            (cause) =>
-              Effect.logWarning("orchestration-v2.codex-usage-limit-reset-read-failed", { cause }),
-          ),
         );
 
         yield* client.handleServerNotification("thread/tokenUsage/updated", (payload) =>
@@ -7758,6 +7771,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const terminalStatus = providerTurnStatusToTerminal(input.status);
             if (terminalStatus === "failed") {
               const failure = resolveRootFailure(input);
+              const resetAt = failureResetAt(failure, {
+                failedAt: input.completedAt,
+                zone: codexZone,
+              });
               const failureItemId = codexFailureItemId(input.context);
               return {
                 type: "turn.terminal",
@@ -7776,10 +7793,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   failure.class === "usage_limit"
                     ? {
                         ...failure,
-                        resetAt: failureResetAt(failure, yield* Ref.get(rateLimitSnapshot), {
-                          failedAt: input.completedAt,
-                          zone: codexZone,
-                        }),
+                        resetAt,
                       }
                     : failure,
                 ...(input.providerRetry === undefined
@@ -7808,47 +7822,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           },
         );
 
-        const publishRootTerminal = Effect.fnUntraced(function* (
-          context: ActiveCodexTurnContext,
-          event: CodexRootTerminalEvent,
-        ) {
-          const current =
-            event.status === "failed" && event.failure.class === "usage_limit"
-              ? {
-                  ...event,
-                  failure: {
-                    ...event.failure,
-                    resetAt:
-                      event.failure.resetAt ??
-                      failureResetAt(event.failure, yield* Ref.get(rateLimitSnapshot)),
-                  },
-                }
-              : event;
-          yield* emitProviderEvent(current);
-          if (current.status === "failed" && current.failure.class === "usage_limit") {
-            const item = makeProviderFailureTurnItem({
-              ...(current.failureItemId === undefined ? {} : { id: current.failureItemId }),
-              driver: CODEX_PROVIDER,
-              threadId: context.input.threadId,
-              runId: context.input.runId,
-              nodeId: context.input.rootNodeId,
-              providerThreadId: current.providerThreadId,
-              providerTurnId: current.providerTurnId,
-              itemOrdinal: current.failureItemOrdinal,
-              failure: current.failure,
-              occurredAt: yield* DateTime.now,
-            });
-            yield* Ref.update(limitedTurnItems, (items) =>
-              new Map(items).set(context.providerThread.id, item),
-            );
-          }
+        const publishRootTerminal = Effect.fnUntraced(function* (event: CodexRootTerminalEvent) {
+          yield* emitProviderEvent(event);
         });
 
         const emitRootTerminal = Effect.fnUntraced(function* (
           context: ActiveCodexTurnContext,
           event: CodexRootTerminalEvent,
         ) {
-          yield* publishRootTerminal(context, event);
+          yield* publishRootTerminal(event);
           const continued = continuedRuns.get(context.providerTurnId) ?? [context];
           if (event.status !== "completed") {
             yield* Ref.update(
@@ -7888,8 +7870,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           )
             return undefined;
           const failure = resolveRootFailure(input);
-          if (classifyCodexManagedError(failure.code)?.usageLimit === true) return undefined;
-          const notified = input.context.latestProviderFailure?.errorInfo;
+          if (
+            classifyCodexManagedError(failure.code)?.usageLimit === true ||
+            (input.context.admissionReceipt && codexUsageLimitError(failure.code))
+          )
+            return undefined;
+          const previous = input.context.latestProviderFailure?.errorInfo;
+          const notified =
+            codexUsageLimitError(codexErrorInfoCode(previous)) &&
+            !codexUsageLimitError(failure.code)
+              ? undefined
+              : previous;
           const modelCapacity =
             codexErrorInfoCode(input.failureErrorInfo ?? notified) === "serverOverloaded";
           const now = yield* DateTime.now;
@@ -7902,7 +7893,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           const retryable = codexFailureRetryable({
             errorInfo: input.failureErrorInfo ?? notified,
             notified,
-            usageLimitResetAt: failureResetAt(failure, yield* Ref.get(rateLimitSnapshot), {
+            usageLimitResetAt: failureResetAt(failure, {
               failedAt: now,
               zone: codexZone,
             }),
@@ -8070,17 +8061,20 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     ...input.runtimePolicy,
                     planUsageOnly: quota.planUsageOnly,
                     allowCodexCredits: quota.allowCodexCredits ?? false,
+                    codexAdmission: quota.codexAdmission,
                   },
                 };
+          // A retried turn was already accepted once; its refusals take the terminal path.
+          const { parkCodexSubmission: _park, ...unparkedRetryInput } = retryInput;
           const turnInput =
             appliedServiceTier === undefined
-              ? retryInput
+              ? unparkedRetryInput
               : {
-                  ...retryInput,
+                  ...unparkedRetryInput,
                   modelSelection: {
-                    ...retryInput.modelSelection,
+                    ...unparkedRetryInput.modelSelection,
                     options: [
-                      ...(retryInput.modelSelection.options ?? []).filter(
+                      ...(unparkedRetryInput.modelSelection.options ?? []).filter(
                         (option) => option.id !== "serviceTier" && option.id !== "fastMode",
                       ),
                       { id: "serviceTier", value: appliedServiceTier },
@@ -8095,8 +8089,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 Effect.fnUntraced(function* (params) {
                   if (yield* codexPaused) return yield* pausedSubmission;
                   const acceptance = nativeTurnAcceptances.get(nativeThreadId);
-                  if (acceptance !== undefined) acceptance.requestSent = true;
-                  return yield* client.request("turn/start", params);
+                  if (acceptance !== undefined) {
+                    yield* captureAdmissionReceipt(acceptance);
+                    acceptance.requestSent = true;
+                  }
+                  return yield* client
+                    .request("turn/start", params)
+                    .pipe(Effect.tapError((error) => recordAdmissionRejection(acceptance, error)));
                 }),
               ),
               Effect.map(({ turn }) => ({
@@ -8619,6 +8618,34 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ...(executedModel === undefined ? {} : { model: executedModel }),
               };
               // Like a goal hold, a retried turn reads as running so Stop reaches it.
+              const receipt = input.context.admissionReceipt;
+              if (receipt) {
+                if (runningAdmissionWork.delete(input.nativeTurnId)) {
+                  yield* admissionProbe.setRunning(
+                    adapterOptions.instanceId,
+                    receipt,
+                    input.nativeTurnId,
+                    false,
+                  );
+                }
+                if (input.status === "failed") {
+                  const failure = resolveRootFailure({
+                    ...input,
+                    ...(providerRetry === undefined ? {} : { providerRetry }),
+                  });
+                  if (codexUsageLimitError(failure.code)) {
+                    const resetAt = failureResetAt(failure, {
+                      failedAt: input.completedAt,
+                      zone: codexZone,
+                    });
+                    yield* admissionProbe.reject(adapterOptions.instanceId, receipt, {
+                      id: codexDispatchRejectionId(input.context.input),
+                      observedAt: DateTime.toEpochMillis(yield* DateTime.now),
+                      ...(resetAt === null ? {} : { resetsAt: Date.parse(resetAt) }),
+                    });
+                  }
+                }
+              }
               const overloadAttempt = yield* overloadRetryAttempt({
                 ...input,
                 ...(providerRetry === undefined ? {} : { providerRetry }),
@@ -8965,26 +8992,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       : { failureErrorInfo: payload.turn.error.codexErrorInfo }),
                   }),
             };
-            const failure = status === "failed" ? resolveRootFailure(terminal) : undefined;
-            if (
-              context.subagent === null &&
-              failure?.class === "usage_limit" &&
-              !classifyCodexManagedError(failure.code)?.usageLimit &&
-              // Only accounts advertising native usage support this read.
-              nativeUsageAdvertised &&
-              failureResetAt(failure, yield* Ref.get(rateLimitSnapshot), {
-                failedAt: terminal.completedAt,
-                zone: codexZone,
-              }) === null
-            ) {
-              // Read before choosing a reset-less retry, without blocking response routing.
-              yield* readUsageLimitReset.pipe(
-                Effect.andThen(finalizeCodexTurn(terminal)),
-                Effect.forkIn(scope, { startImmediately: true }),
-              );
-            } else {
-              yield* finalizeCodexTurn(terminal);
-            }
+            yield* finalizeCodexTurn(terminal);
           }),
         );
 
@@ -9271,18 +9279,23 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           const models = adapterOptions.models === undefined ? [] : yield* adapterOptions.models;
           const funding = requestedFunding(turnInput.runtimePolicy);
           const previous = loadedFunding.get(threadId) ?? null;
-          const config = yield* client
-            .request("config/read", { cwd: turnInput.runtimePolicy.cwd, includeLayers: false })
-            .pipe(
-              Effect.map((response) => response.config),
-              Effect.catch((cause) =>
-                funding !== previous && (funding !== null || previous === "allow-credits")
-                  ? Effect.fail(cause)
-                  : Effect.logDebug("Codex config read failed.").pipe(Effect.as(undefined)),
-              ),
-              withAppServerDeadline("config/read"),
-            );
-          const configuredReasoningSummary = config?.model_reasoning_summary ?? undefined;
+          const config = yield* workspaceConfig(
+            turnInput.runtimePolicy.cwd,
+            turnInput.runtimePolicy.codexAdmission,
+          ).pipe(
+            Effect.catch((cause) =>
+              funding !== previous && (funding !== null || previous === "allow-credits")
+                ? Effect.fail(cause)
+                : Effect.logDebug("Codex config read failed.").pipe(Effect.as(undefined)),
+            ),
+            // An unanswered read retires the app-server and fails, as before admission.
+            withAppServerDeadline("config/read"),
+          );
+          const configuredReasoningSummary = isCodexReasoningSummary(
+            config?.model_reasoning_summary,
+          )
+            ? config.model_reasoning_summary
+            : undefined;
           const stdioMcpServers =
             config === undefined ? undefined : codexStdioMcpServerNames(config.mcp_servers);
           const pinned = pinnedStdioMcpServers.get(threadId);
@@ -9337,12 +9350,55 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           });
         });
 
+        const captureAdmissionReceipt = Effect.fnUntraced(function* (
+          acceptance: NativeTurnAcceptance,
+        ) {
+          if (resolvedRuntime !== undefined) return;
+          acceptance.admissionReceipt = yield* admissionProbe.capture(
+            adapterOptions.instanceId,
+            acceptance.input.runtimePolicy.codexAdmission?.nativeRoute,
+          );
+        });
+
+        /** The reset of a synchronous, unmanaged Codex usage-limit refusal; undefined otherwise. */
+        const usageLimitRefusal = Effect.fnUntraced(function* (failure: unknown) {
+          if (!isCodexAppServerRequestError(failure)) return undefined;
+          const { data, errorMessage } = failure;
+          const code =
+            typeof data === "object" && data !== null && "codexErrorInfo" in data
+              ? codexErrorInfoCode(data.codexErrorInfo)
+              : null;
+          if (
+            !codexUsageLimitError(code) ||
+            classifyCodexManagedError(data)?.usageLimit ||
+            gatewayQuotaFailure(errorMessage, 0) !== null
+          )
+            return undefined;
+          const observed = yield* DateTime.now;
+          return { observed, resetAt: codexMessageResetAt(errorMessage, observed, codexZone) };
+        });
+
+        const recordAdmissionRejection = Effect.fnUntraced(function* (
+          acceptance: NativeTurnAcceptance | undefined,
+          failure: unknown,
+        ) {
+          if (!acceptance?.admissionReceipt) return;
+          const refusal = yield* usageLimitRefusal(failure);
+          if (refusal === undefined) return;
+          yield* admissionProbe.reject(adapterOptions.instanceId, acceptance.admissionReceipt, {
+            id: codexDispatchRejectionId(acceptance.input),
+            observedAt: DateTime.toEpochMillis(refusal.observed),
+            ...(refusal.resetAt === null ? {} : { resetsAt: Date.parse(refusal.resetAt) }),
+          });
+        });
+
         const requestTurnStart = Effect.fnUntraced(function* (
           params: CodexTurnStartParams,
           acceptance: NativeTurnAcceptance | undefined,
           finishPromptSubmission: Effect.Effect<void> | undefined,
         ) {
           for (let attempt = 1; ; attempt++) {
+            if (acceptance !== undefined) yield* captureAdmissionReceipt(acceptance);
             const result = yield* Effect.result(
               client.request("turn/start", params, finishPromptSubmission),
             );
@@ -9355,6 +9411,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               !isCodexAppServerRequestError(result.failure) ||
               result.failure.code !== -32001
             ) {
+              yield* recordAdmissionRejection(acceptance, result.failure);
+              // Codex never accepted this turn, so it can wait like an admission hold.
+              const park = acceptance?.input.parkCodexSubmission;
+              if (park !== undefined && !stopped() && acceptance?.nativeStarted !== true) {
+                const refusal = yield* usageLimitRefusal(result.failure);
+                if (refusal !== undefined) yield* park({ resetAt: refusal.resetAt });
+              }
               return yield* result.failure;
             }
             if (attempt >= CODEX_START_CONFIRMATION_CHECKS) {
@@ -10080,14 +10143,46 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 ),
               ),
           ),
+          codexRoute: Effect.fn("CodexAdapterV2.codexRoute")(
+            function* (routeInput) {
+              yield* rejectIfRetired;
+              yield* ensureInitialized;
+              const [{ config }, account] = yield* Effect.all(
+                [
+                  client.request("config/read", {
+                    ...(routeInput.cwd == null ? {} : { cwd: routeInput.cwd }),
+                    includeLayers: false,
+                  }),
+                  credentialKey === undefined
+                    ? Effect.undefined
+                    : client.request("account/read", {}).pipe(Effect.option),
+                ],
+                { concurrency: 2 },
+              );
+              const login =
+                account?._tag === "Some"
+                  ? codexAccountEmail(account.value.account)?.toLowerCase()
+                  : undefined;
+              return {
+                route: codexRouteKey(config),
+                ...(credentialKey === undefined
+                  ? {}
+                  : { credential: { key: credentialKey, ...(login ? { login } : {}) } }),
+              };
+            },
+            withAppServerDeadline("config/read"),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Could not read the Codex session's route.", { cause }).pipe(
+                Effect.as(undefined),
+              ),
+            ),
+          ),
           compactThread: Effect.fn("CodexAdapterV2.compactThread")(
             function* (turnInput) {
               const threadId = yield* getNativeThreadId(turnInput.providerThread);
-              const previousFunding = loadedFunding.get(threadId);
-              const funding = requestedFunding(turnInput.runtimePolicy);
+              // Compaction spends like a turn, so it reloads for the admitted funding the same way.
               if (
-                previousFunding !== funding &&
-                (previousFunding === "allow-credits" || funding === "allow-credits")
+                (loadedFunding.get(threadId) ?? null) !== requestedFunding(turnInput.runtimePolicy)
               ) {
                 yield* nativeTurnStartParams(turnInput, []);
               }
@@ -10097,11 +10192,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 Effect.gen(function* () {
                   yield* turnInput.beforeCodexSubmission?.() ?? Effect.void;
                   const acceptance = nativeTurnAcceptances.get(threadId);
-                  if (acceptance !== undefined) acceptance.requestSent = true;
-                }).pipe(
-                  Effect.andThen(client.request("thread/compact/start", { threadId })),
-                  Effect.as(undefined),
-                ),
+                  if (acceptance !== undefined) {
+                    yield* captureAdmissionReceipt(acceptance);
+                    acceptance.requestSent = true;
+                  }
+                  return yield* client
+                    .request("thread/compact/start", { threadId })
+                    .pipe(Effect.tapError((error) => recordAdmissionRejection(acceptance, error)));
+                }).pipe(Effect.as(undefined)),
               );
             },
             (effect, turnInput) =>

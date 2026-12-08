@@ -286,6 +286,8 @@ export function makeManagedSettings(
   const defaults: Entry[] = [];
   const locks: Entry[] = [];
   for (const [path, setting] of Object.entries(settings)) {
+    // Fork: ignore the retired setting so existing policies still load.
+    if (path === "codexExhaustionMode") continue;
     const segments = path.split(".");
     const [head] = segments;
     if (head === undefined || segments.some((segment) => segment.length === 0)) {

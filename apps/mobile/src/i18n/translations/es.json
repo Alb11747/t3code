@@ -13984,11 +13984,6 @@
   "a4ca8b45c2ea3abe": "Mensaje no disponible.",
   "adce986904f56c06": "1 turno terminado",
   "ffcfc3d5389fdadb": "Abrir chat",
-  "bbede2549a0c133d": "Detener al 100 %",
   "c66a06d133a94895": ["Restablecimiento preparado hasta ", ["date"], ", 1 canje"],
-  "a8c0188a2427b22f": ["Restablecimiento preparado hasta ", ["date"], ", ", ["count"], " canjes"],
-  "b644d4efe89fd660": ["Modo de detención: ", ["mode"]],
-  "0630ce81f65a1dc2": "Detener cuando empiecen a gastarse los créditos",
-  "9ed8825302b57337": "Las cuentas que pasan por un enrutador siguen su modo. Un restablecimiento preparado usa el modo de consumo de créditos.",
-  "b29de1868d592224": "Modo de detención"
+  "a8c0188a2427b22f": ["Restablecimiento preparado hasta ", ["date"], ", ", ["count"], " canjes"]
 }

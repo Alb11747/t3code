@@ -4,7 +4,6 @@ import {
   AuthSettingsWriteScope,
   AuthProvidersManageScope,
   AuthOrchestrationReadScope,
-  isManagedSettingPath,
 } from "@t3tools/contracts";
 import { useEnvironmentScope, readEnvironmentScope } from "../../state/session";
 import { useAtomValue } from "@effect/atom-react";
@@ -34,10 +33,6 @@ import {
   resolveProviderInstanceEnabled,
 } from "@t3tools/contracts";
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
-import {
-  codexExhaustionModeHelp,
-  formatCodexExhaustionMode,
-} from "@t3tools/shared/usageLimitsCopy";
 import {
   getBackgroundActivityPresetSettings,
   resolveServerBackgroundActivitySettings,
@@ -98,7 +93,6 @@ import {
   EmptyTitle,
 } from "../ui/empty";
 import { ScrollArea } from "../ui/scroll-area";
-import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
@@ -590,7 +584,6 @@ export function EnvironmentProviderSettings({
   const canAddProvider =
     !readOnly && managedPolicy?.limits?.providers?.allowedDrivers?.length !== 0;
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
-  const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
   const canRefreshProviders = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const updateModelPreferences = useUpdateEnvironmentModelPreferences(environmentId);
@@ -1143,40 +1136,6 @@ export function EnvironmentProviderSettings({
                 {/* Flat sections run dividers edge to edge and inset text like the list beside them. */}
                 <div className="space-y-6 py-4">
                   {renderProviderInstance(selectedRow, "editor")}
-                  {selectedRow.driver === "codex" ? (
-                    <SettingsRow
-                      title={gt`Exhaustion mode`}
-                      description={resolveNow(codexExhaustionModeHelp)}
-                      control={
-                        <Select
-                          value={settings.codexExhaustionMode}
-                          disabled={
-                            readOnly ||
-                            !canManageProviders ||
-                            isManagedSettingPath(managedPolicy, "codexExhaustionMode")
-                          }
-                          onValueChange={(mode) => {
-                            if (mode === "full" || mode === "drain") {
-                              updateSettings({ codexExhaustionMode: mode });
-                            }
-                          }}
-                        >
-                          <SelectTrigger aria-label={gt`Exhaustion mode`}>
-                            <SelectValue>
-                              {formatCodexExhaustionMode(settings.codexExhaustionMode, resolveNow)}
-                            </SelectValue>
-                          </SelectTrigger>
-                          <SelectPopup>
-                            {(["full", "drain"] as const).map((mode) => (
-                              <SelectItem key={mode} value={mode}>
-                                {formatCodexExhaustionMode(mode, resolveNow)}
-                              </SelectItem>
-                            ))}
-                          </SelectPopup>
-                        </Select>
-                      }
-                    />
-                  ) : null}
                 </div>
               </ScrollArea>
             ) : (
