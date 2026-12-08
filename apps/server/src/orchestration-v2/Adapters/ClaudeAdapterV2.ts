@@ -16386,12 +16386,22 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? undefined
               : yield* getNativeConversationHeadId(turnInput.providerThread);
           const existing = yield* Ref.get(queryContext);
-          // Fork: a Coordinator change alone keeps a live process whose prompt cache is warm or that
-          // runs background work: a new process recomputes per-launch context (git status, date,
-          // CLAUDE.md, tool listings) at the front of the request and can rewrite a large warm cache.
-          // Worker and Delegate changes still reopen at once, so a settled delegate never pauses.
+          // Fork: a Coordinator change alone keeps a warm or busy process, since a new one recomputes
+          // per-launch context (git status, date, CLAUDE.md) at the front and can rewrite the cache.
+          // A Worker or Delegate drop still reopens at once, even behind a pending Coordinator change,
+          // so a settled delegate's turn never carries Delegate.
+          const policy = turnInput.runtimePolicy;
+          const dropsWorkMark =
+            existing !== null &&
+            ((existing.routerMarks.routerDelegate &&
+              !requestedRouterMarks.routerDelegate &&
+              policy.routerDelegateUnderCoordinator !== true) ||
+              (existing.routerMarks.routerWorker &&
+                !requestedRouterMarks.routerWorker &&
+                policy.routerWorkerUnderCoordinator !== true));
           let routerWorkMarks = requestedRouterMarks;
           if (
+            !dropsWorkMark &&
             !turnInput.resume &&
             existing !== null &&
             existing.nativeThreadId === nativeThreadId &&

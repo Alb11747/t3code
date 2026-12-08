@@ -21928,10 +21928,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return swapped;
   });
 
-  // Fork: archive and settle stop limit recovery from resuming a paused worker run, so its task ends
-  // now with the failure (routerWorkQuotaPending). Runs once the child's lock is released, since the
-  // parent's lock comes first (cancelDelegatedTask). One-way: unsettling the child later does not
-  // reopen the task; a resumed run's result reaches the parent as an ordinary message.
+  // Fork: archive and settle end a router-paused child's task now (routerWorkQuotaPending), after the
+  // child's lock is released: the parent's lock comes first. Callers dispatching archive or settle
+  // must not hold the parent's lock, or this deadlocks. One-way: unsettling does not reopen the task.
   const finalizeExitedDelegatedChild = (childThreadId: ThreadId): Effect.Effect<void> =>
     appOwnedSubagentParentThreadId(childThreadId).pipe(
       Effect.flatMap((parentThreadId) =>

@@ -96,6 +96,12 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   routerWorker: Schema.optional(Schema.Boolean),
   /** Fork: a coordinator thread, the quota router's top tier; never sent with the two above. */
   routerCoordinator: Schema.optional(Schema.Boolean),
+  /**
+   * Fork: the Delegate and Worker marks a coordinator's run would carry without Coordinator, so a
+   * live process still sending one can tell a settled task from the Coordinator suppression.
+   */
+  routerDelegateUnderCoordinator: Schema.optional(Schema.Boolean),
+  routerWorkerUnderCoordinator: Schema.optional(Schema.Boolean),
 });
 export type ProviderAdapterV2RuntimePolicy = typeof ProviderAdapterV2RuntimePolicy.Type;
 
