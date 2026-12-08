@@ -324,7 +324,11 @@ export function keepWarmHoldCopy(
   if (hold.protectedReserve) {
     const account = hold.account ?? resolve(msg("the chosen account"));
     return {
-      title: resolve(msg("Held by the router’s usage reserve")),
+      // A keep-warm reserve wait is a warm stall; only a pin's is held.
+      title:
+        hold.kind === "pin"
+          ? resolve(msg("Held by the router’s usage reserve"))
+          : resolve(msg("Stalled to keep cache warm")),
       description: hold.resetUnknown
         ? resolve(
             msg`The router protects the usage reserve on ${{ account }} and checks again ${{ releaseAt }}.`,

@@ -282,6 +282,22 @@ describe("keepWarmHoldCopy", () => {
       description: `This thread is set to wait for ${HELD}, which resets <12:00>.`,
     });
   });
+
+  // Fork rule: a warm turn is stalled, never held; only a pin's reserve wait is held.
+  it("calls a warm reserve wait stalled and a pin's held", () => {
+    const {
+      kind: _kind,
+      waitingForAccount: _waiting,
+      ...warm
+    } = {
+      ...pinHold,
+      protectedReserve: true as const,
+    };
+    expect(keepWarmHoldCopy(warm, (iso) => iso).title).toBe("Stalled to keep cache warm");
+    expect(keepWarmHoldCopy({ ...warm, kind: "pin" }, (iso) => iso).title).toBe(
+      "Held by the router’s usage reserve",
+    );
+  });
 });
 
 describe("paced waits", () => {
