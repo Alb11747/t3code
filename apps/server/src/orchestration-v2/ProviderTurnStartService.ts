@@ -20,6 +20,7 @@ import {
   type ChatAttachment,
   type CheckpointId,
   type MessageId,
+  type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ContextHandoff,
@@ -54,7 +55,7 @@ import { CLAUDE_AUTO_COMPACT_RESERVE_TOKENS } from "../claudeModelOptions.ts";
 import * as ServerConfig from "../config.ts";
 import { refusedBeforePrompt } from "./ProviderPromptRefusal.fork.ts";
 import { isRouterDelegateRun } from "./DelegatedRunOwner.fork.ts";
-import { isRouterBackgroundRun } from "./RouterWorkClass.fork.ts";
+import { isRouterWorkerRun } from "./RouterWorkClass.fork.ts";
 import { withTurnStartReservation, withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -523,7 +524,7 @@ export const layer: Layer.Layer<
         readonly modelSelection: OrchestrationV2Run["modelSelection"];
         readonly allowCredits?: boolean | undefined;
         readonly nativeSession?: string | undefined;
-        readonly background?: boolean;
+        readonly worker?: boolean;
         readonly refresh?: boolean | undefined;
         readonly cwd?: string | undefined;
         readonly retry?: boolean | undefined;
@@ -548,7 +549,7 @@ export const layer: Layer.Layer<
               cwd: input.cwd,
               retry: input.retry,
               nativeSession: input.nativeSession,
-              ...(input.background ? { background: true } : {}),
+              ...(input.worker ? { worker: true } : {}),
               refresh: input.refresh,
             });
         const now = DateTime.toEpochMillis(yield* DateTime.now);
@@ -899,7 +900,7 @@ export const layer: Layer.Layer<
       }
       // Fork: computed per turn, so retries and continuations keep the quota router's marks.
       const routerDelegate = yield* isRouterDelegateRun(projectionStore, projection.thread, run);
-      const routerBackground = yield* isRouterBackgroundRun(
+      const routerWorker = yield* isRouterWorkerRun(
         (messageIds) =>
           projectionStore
             .getThreadRecords(projection.thread.id, ["messages"], { messageIds })
@@ -1408,7 +1409,7 @@ export const layer: Layer.Layer<
         ...resolvedPolicy.success,
         // Fork: the quota router's marks for this run; see RouterWorkClass.fork.ts.
         ...(routerDelegate ? { routerDelegate: true } : {}),
-        ...(routerBackground ? { routerBackground: true } : {}),
+        ...(routerWorker ? { routerWorker: true } : {}),
       };
       // The route a refusal before acceptance holds against, so a restored hold can match it.
       let admittedCodexContext: CodexAdmissionContext | undefined;
@@ -1435,7 +1436,7 @@ export const layer: Layer.Layer<
           modelSelection: run.modelSelection,
           allowCredits: run.allowCodexCredits,
           nativeSession: providerThread.nativeThreadRef?.nativeId ?? undefined,
-          background: routerBackground,
+          worker: routerWorker,
           cwd: resolvedRuntimePolicy.cwd ?? undefined,
           // Native holds reuse the broker's evidence while it still limits; any check that would
           // admit reads the account first (see CodexAdmissionProbe.check).
@@ -1551,7 +1552,7 @@ export const layer: Layer.Layer<
           accountChoice: projection.thread.accountChoice,
           planUsageOnly: true,
           nativeSession: providerThread.nativeThreadRef?.nativeId ?? undefined,
-          background: routerBackground,
+          worker: routerWorker,
         });
         if (reading.status === "limited") {
           yield* settleRunBeforeStart({
@@ -2970,6 +2971,43 @@ export const layer: Layer.Layer<
         createdAt: providerThread.createdAt,
         updatedAt: now,
       };
+      const prepareAccountPin = (
+        appThread: OrchestrationV2AppThread,
+        target: OrchestrationV2ProviderThread,
+        stallOnly?: true,
+      ) =>
+        threadAccountRouting.prepareTurn({
+          appThread,
+          providerThread: target,
+          ...(stallOnly ? { stallOnly } : {}),
+          loadLegacyAccountMove: Effect.suspend(() =>
+            ThreadAccountRouting.readLegacyAccountMove(
+              appThread,
+              target,
+              projection.attempts,
+              eventSink.readByCommandId,
+            ),
+          ),
+          loadCompactions: projectionStore
+            .getThreadRecords(appThread.id, ["turnItems"], { turnItemTypes: ["compaction"] })
+            .pipe(Effect.map((records) => records.turnItems)),
+        });
+      const dropMismatchedThinking = yield* prepareAccountPin(
+        projection.thread,
+        runningProviderThread,
+      ).pipe(
+        Effect.catchTags({
+          RouterStallPinError: (error) =>
+            settleStartFailure({
+              signal: "router-stall-pin-failed",
+              title: "Could not pin the waiting account",
+              error,
+              message: error.message,
+              code: error._tag,
+            }).pipe(Effect.as(null)),
+        }),
+      );
+      if (dropMismatchedThinking === null) return;
       const runningRun: OrchestrationV2Run = {
         ...run,
         status: "running",
@@ -3385,6 +3423,11 @@ export const layer: Layer.Layer<
             contextUsage: freshContext.handoffUsage,
             updatedAt: yield* DateTime.now,
           };
+          // A replacement has a new native session and cannot inherit the original stall pin.
+          if (recoveredThread.driver === "claudeAgent") {
+            const { thread } = yield* projectionStore.getThreadRecords(projection.thread.id, []);
+            yield* prepareAccountPin(thread, recoveredThread, true);
+          }
           const { handoff, turnItem, events: recoveryEventList } = yield* recoveryRecords();
           const recoveryWrite = yield* eventSink.writeIfRunCurrent({
             threadId: projection.thread.id,
@@ -3450,28 +3493,15 @@ export const layer: Layer.Layer<
                 providerThreadId: providerThread.id,
                 runId: run.id,
                 cause,
+                ...(ThreadAccountRouting.isRouterStallPinError(cause)
+                  ? { refusedBeforePrompt: true }
+                  : {}),
               }),
         ),
       );
       const deliverySession = carriesPendingContext
         ? makeDeliverySession(session, startWithHandoffs)
         : session;
-      // Fork: pins expire, so each turn re-applies the thread's chosen router account.
-      const dropMismatchedThinking = yield* threadAccountRouting.prepareTurn({
-        appThread: projection.thread,
-        providerThread: runningProviderThread,
-        loadLegacyAccountMove: Effect.suspend(() =>
-          ThreadAccountRouting.readLegacyAccountMove(
-            projection.thread,
-            runningProviderThread,
-            projection.attempts,
-            eventSink.readByCommandId,
-          ),
-        ),
-        loadCompactions: projectionStore
-          .getThreadRecords(projection.thread.id, ["turnItems"], { turnItemTypes: ["compaction"] })
-          .pipe(Effect.map((records) => records.turnItems)),
-      });
       yield* claudePacing.beforeTurn(projection.thread, runningProviderThread);
       // Use the message's arrival time, so time in a queue cannot count as idle time.
       const threadIdleBeforeMessageMs =
@@ -3771,6 +3801,7 @@ export const layer: Layer.Layer<
                       refresh: true,
                       cwd: resolvedRuntimePolicy.cwd ?? undefined,
                       retry: true,
+                      worker: routerWorker,
                       nativeSession: runningProviderThread.nativeThreadRef?.nativeId ?? undefined,
                     });
                   switch (admission.kind) {

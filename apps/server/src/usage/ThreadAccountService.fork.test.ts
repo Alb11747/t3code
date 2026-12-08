@@ -781,7 +781,7 @@ describe("ThreadAccountService.move", () => {
 
       // A turn starting while the next move's /compact is still being dispatched keeps the move.
       yield* TestClock.adjust("1 second");
-      onDispatch.current = turnStart;
+      onDispatch.current = turnStart.pipe(Effect.orDie);
       const second = yield* move;
       onDispatch.current = undefined;
       // A stale copy of the move cannot unset its committed dispatch.

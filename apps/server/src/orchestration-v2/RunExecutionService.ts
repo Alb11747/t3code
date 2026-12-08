@@ -1,5 +1,8 @@
 import { idleCompactionWarning } from "./IdleCompaction.ts";
-import { isAccountMoveCompaction } from "../provider/ThreadAccountRouting.fork.ts";
+import {
+  isAccountMoveCompaction,
+  isRouterStallPinError,
+} from "../provider/ThreadAccountRouting.fork.ts";
 import { refusedBeforePrompt } from "./ProviderPromptRefusal.fork.ts";
 import { makeAssistantStreamingFilter } from "./assistantStreaming.ts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
@@ -2646,6 +2649,9 @@ export const layer: Layer.Layer<
                                 ...makeFailedTerminalEvent(
                                   makeProviderFailure({
                                     cause: error,
+                                    ...(isRouterStallPinError(refusal)
+                                      ? { message: refusal.message, code: refusal._tag }
+                                      : {}),
                                     class: Exit.isFailure(shouldStart)
                                       ? "unknown"
                                       : "provider_error",

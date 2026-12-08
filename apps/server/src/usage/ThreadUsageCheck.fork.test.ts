@@ -316,12 +316,13 @@ it.effect(
             evidenceExpiresAt: RESET,
             context: { route: "hub", funding: "plan-only" },
           });
-          expect(yield* usage.check(credits)).toMatchObject({
+          expect(yield* usage.check({ ...credits, worker: true })).toMatchObject({
             status: "limited",
             context: { route: "hub", funding: "credit-enabled", grant: true, retry: true },
           });
           expect(seen.at(-1)).toMatchObject({
             session: "session",
+            worker: true,
             codexAdmission: {
               planOnly: false,
               allowCredits: true,

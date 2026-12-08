@@ -81,7 +81,8 @@ function prepareTurn(input: {
   readonly accountMovedAtByProviderThread?: Readonly<
     Record<string, Readonly<Record<string, string>>>
   >;
-  readonly nativeThreadId?: string;
+  readonly nativeThreadId?: string | null;
+  readonly missingHubConfig?: boolean;
   readonly instanceId?: string;
   readonly driver?: "claudeAgent" | "codex";
   readonly endpoint?: string;
@@ -105,15 +106,16 @@ function prepareTurn(input: {
           id: PROVIDER_THREAD,
           driver,
           providerInstanceId: instanceId,
-          nativeThreadRef: { nativeId: input.nativeThreadId ?? "native" },
+          nativeThreadRef:
+            input.nativeThreadId === null ? null : { nativeId: input.nativeThreadId ?? "native" },
         } as never,
         loadCompactions: Effect.succeed([]),
       })
-      .pipe(Effect.forkChild);
+      .pipe(Effect.result, Effect.forkChild);
     // The turn-start pin gives up after three seconds.
     yield* TestClock.adjust("3 seconds");
     return {
-      drops: yield* Fiber.join(fiber),
+      result: yield* Fiber.join(fiber),
       pins,
       pinFailed: yield* routing.pinFailed("thread-1" as never),
     };
@@ -141,7 +143,10 @@ function prepareTurn(input: {
               ...(input.listUnavailable ? { error: "Could not list hub accounts." } : {}),
             } as never,
           ]),
-          hub: () => Effect.succeed({ url: HUB_ORIGIN, managementKey: "key" }),
+          hub: () =>
+            Effect.succeed(
+              input.missingHubConfig ? null : { url: HUB_ORIGIN, managementKey: "key" },
+            ),
           routerAlias: () => Effect.succeed((alias) => alias),
           pin: (_hub, pin) =>
             Effect.sync(() => void pins.push(pin)).pipe(
@@ -285,14 +290,13 @@ describe("ThreadAccountRouting.prepareTurn", () => {
       drops: false,
     },
     {
-      name: "starts the turn when the pin fails, marking a waiting choice unpinned",
+      name: "refuses to start when a waiting pin fails",
       input: {
         accountChoice: CHOICE,
         listUnavailable: true,
         pin: Effect.fail(new UsageLimitSourceError({ detail: "503" })),
       },
       pins: [expect.objectContaining({ account: CHOICE.account })],
-      drops: false,
       pinFailed: true,
     },
     {
@@ -305,21 +309,36 @@ describe("ThreadAccountRouting.prepareTurn", () => {
       drops: false,
     },
     {
-      name: "starts the turn when the hub does not answer",
+      name: "refuses to start when the waiting pin times out",
       input: {
         accountChoice: CHOICE,
         accountMovedAtByProviderThread: { [PROVIDER_THREAD]: { native: MOVED_AT } },
         pin: Effect.never,
       },
       pins: [expect.objectContaining({ account: CHOICE.account })],
-      drops: true,
+      pinFailed: true,
+    },
+    {
+      name: "refuses to start when the matched hub has no control config",
+      input: { accountChoice: CHOICE, missingHubConfig: true },
+      pins: [],
+      pinFailed: true,
+    },
+    {
+      name: "refuses to start a waiting turn without a native session to pin",
+      input: { accountChoice: CHOICE, nativeThreadId: null },
+      pins: [],
       pinFailed: true,
     },
   ])("$name", ({ input, pins, drops, pinFailed }) =>
     Effect.gen(function* () {
       const result = yield* prepareTurn(input);
       expect(result.pins).toEqual(pins);
-      expect(result.drops).toBe(drops);
+      expect(result.result).toMatchObject(
+        pinFailed
+          ? { _tag: "Failure", failure: { _tag: "RouterStallPinError", threadId: "thread-1" } }
+          : { _tag: "Success", success: drops },
+      );
       expect(result.pinFailed).toBe(pinFailed === true);
     }),
   );

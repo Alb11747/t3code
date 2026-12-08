@@ -10,9 +10,9 @@ it("sends T3's router marks only to a custom Codex endpoint", () => {
   const key = codexRouterHeaderKey({
     planUsageOnly: true,
     routerDelegate: true,
-    routerBackground: true,
+    routerWorker: true,
   });
-  assert.equal(key, "X-T3-Plan-Only,X-T3-Router-Background,X-T3-Router-Delegate");
+  assert.equal(key, "X-T3-Plan-Only,X-T3-Router-Delegate,X-T3-Router-Worker");
   assert.isNull(codexRouterHeaderKey({}));
 
   // The built-in provider ID is reserved, so the hub URL moves to a synthetic provider.

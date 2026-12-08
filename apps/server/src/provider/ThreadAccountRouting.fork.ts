@@ -8,7 +8,7 @@ import {
   type OrchestrationV2TurnItem,
   type ProviderThreadId,
   type ThreadAccountError,
-  type ThreadId,
+  ThreadId,
   type UsageLimitSourceId,
   threadAccountChoiceStalls,
 } from "@t3tools/contracts";
@@ -19,6 +19,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import type { EventSinkV2Shape } from "../orchestration-v2/EventSink.ts";
@@ -182,9 +184,21 @@ export const readLegacyAccountMove = (
   );
 };
 
+export class RouterStallPinError extends Schema.TaggedError<
+  RouterStallPinError,
+  { readonly brand: unique symbol }
+>()("RouterStallPinError", { threadId: ThreadId, cause: Schema.optional(Schema.Defect()) }) {
+  override get message(): string {
+    return "The quota router could not confirm the waiting account pin. Retry the turn or change its account choice.";
+  }
+}
+
+export const isRouterStallPinError = Schema.is(RouterStallPinError);
+
 interface PrepareTurnInput<E> {
   readonly appThread: OrchestrationV2AppThread;
   readonly providerThread: OrchestrationV2ProviderThread;
+  readonly stallOnly?: true;
   readonly loadLegacyAccountMove?: Effect.Effect<string | undefined>;
   readonly loadCompactions: Effect.Effect<ReadonlyArray<OrchestrationV2TurnItem>, E>;
 }
@@ -192,7 +206,9 @@ interface PrepareTurnInput<E> {
 /** Fork: renews a thread's quota-router account choice when a turn starts. */
 export class ThreadAccountRouting extends Context.Reference<{
   /** Pins the thread's chosen account; returns whether the turn must drop moved thinking. */
-  readonly prepareTurn: <E>(input: PrepareTurnInput<E>) => Effect.Effect<boolean>;
+  readonly prepareTurn: <E>(
+    input: PrepareTurnInput<E>,
+  ) => Effect.Effect<boolean, RouterStallPinError>;
   /** Whether the latest turn could not pin a choice that waits for its account. */
   readonly pinFailed: (threadId: ThreadId) => Effect.Effect<boolean>;
   /**
@@ -272,7 +288,9 @@ export const make = Effect.gen(function* () {
   ) {
     // The move pinned and recorded the new account itself; this turn's thread record predates it.
     // Like any move's next turn, it drops thinking the old account signed, if it had an owner.
-    const moved = yield* applyPendingMove(input.appThread.id, input.providerThread);
+    const moved = input.stallOnly
+      ? null
+      : yield* applyPendingMove(input.appThread.id, input.providerThread);
     if (moved !== null) {
       failedWaitingPins.delete(input.appThread.id);
       return moved;
@@ -299,7 +317,7 @@ export const make = Effect.gen(function* () {
         input.providerThread.id,
       );
     const routerProvider = routerProviderOf(input.providerThread.driver);
-    if (!choice || !session || !routerProvider) {
+    if (!choice || !routerProvider) {
       failedWaitingPins.delete(input.appThread.id);
       return drops;
     }
@@ -316,12 +334,11 @@ export const make = Effect.gen(function* () {
       routerProvider === "claude" &&
       threadAccountChoiceStalls(choice, yield* Clock.currentTimeMillis);
     if (!stall) failedWaitingPins.delete(input.appThread.id);
-    yield* Effect.gen(function* () {
+    if (input.stallOnly && !stall) return drops;
+    const pin = yield* Effect.gen(function* () {
+      if (!session) return false;
       const hub = yield* sources.hub(choice.sourceId);
-      if (hub === null) {
-        if (stall) failedWaitingPins.add(input.appThread.id);
-        return;
-      }
+      if (hub === null) return false;
       yield* sources.pin(hub, {
         sessions: [session],
         account: (yield* sources.routerAlias(choice.sourceId))(choice.account),
@@ -330,23 +347,26 @@ export const make = Effect.gen(function* () {
         renew: true,
         move: drops,
       });
-      failedWaitingPins.delete(input.appThread.id);
+      return true;
     }).pipe(
       Effect.timeout(TURN_PIN_TIMEOUT),
-      Effect.catchCause((cause) =>
+      Effect.tapError((cause) =>
         Effect.logWarning("Could not pin the thread's chosen account.", {
           threadId: input.appThread.id,
           cause,
-        }).pipe(
-          // A waiting choice's exclusivity is broken for this turn, which agents need to see.
-          Effect.andThen(
-            Effect.sync(() => {
-              if (stall) failedWaitingPins.add(input.appThread.id);
-            }),
-          ),
-        ),
+        }),
       ),
+      Effect.result,
     );
+    if (Result.isSuccess(pin) && pin.success) {
+      failedWaitingPins.delete(input.appThread.id);
+    } else if (stall) {
+      failedWaitingPins.add(input.appThread.id);
+      return yield* new RouterStallPinError({
+        threadId: input.appThread.id,
+        ...(Result.isFailure(pin) ? { cause: pin.failure } : {}),
+      });
+    }
     return drops;
   });
 

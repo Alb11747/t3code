@@ -96,6 +96,7 @@ import * as ProviderTurnStart from "./ProviderTurnStartService.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
+import * as ThreadAccountRouting from "../provider/ThreadAccountRouting.fork.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 
@@ -546,6 +547,7 @@ it.each([
 });
 
 function makeLocalCommandHarness(input: {
+  readonly prepareAccountPin?: (typeof ThreadAccountRouting.ThreadAccountRouting)["Service"]["prepareTurn"];
   readonly checkUsage?: (typeof ThreadUsage.ThreadUsageCheck)["Service"]["check"];
   readonly usageLimitSources?: (typeof DEFAULT_SERVER_SETTINGS)["usageLimitSources"];
   /** What each opened Codex session reports for its runtime, in open order. */
@@ -1576,6 +1578,13 @@ function makeLocalCommandHarness(input: {
           input.codexPaused,
           input.usageLimitSources,
         ),
+        ...(input.prepareAccountPin === undefined
+          ? []
+          : [
+              Layer.mock(ThreadAccountRouting.ThreadAccountRouting)({
+                prepareTurn: input.prepareAccountPin,
+              }),
+            ]),
         layerNoTaskFolders,
         input.fileSystem === undefined
           ? FileSystem.layerNoop({ exists: () => Effect.succeed(true) })
@@ -1853,6 +1862,32 @@ effectIt.effect.each([
     if (scenario.started === 0) {
       expect(harness.projection().runs[0]?.status).toBe("failed");
     }
+  }),
+);
+
+effectIt.effect("shows a refused stall pin on the thread without dispatching the turn", () =>
+  Effect.gen(function* () {
+    const harness = makeLocalCommandHarness({
+      text: "Continue on my waiting account.",
+      nativeTurn: true,
+      newClaudeSession: "native-waiting-account",
+      prepareAccountPin: ({ appThread }) =>
+        Effect.fail(new ThreadAccountRouting.RouterStallPinError({ threadId: appThread.id })),
+    });
+    yield* harness.start;
+    expect(harness.startRootRun).not.toHaveBeenCalled();
+    expect(harness.projection().runs.at(-1)).toMatchObject({ status: "failed", startedAt: null });
+    expect(harness.projection().turnItems).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: "error",
+          failure: expect.objectContaining({
+            code: "RouterStallPinError",
+            message: expect.stringContaining("could not confirm the waiting account pin"),
+          }),
+        }),
+      ]),
+    );
   }),
 );
 

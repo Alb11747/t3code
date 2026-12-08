@@ -40,11 +40,11 @@ function continuationSource<R extends BackgroundRun>(runs: ReadonlyArray<R>, run
 }
 
 /**
- * Agent-started work for the quota router (`X-T3-Router-Background`): every run of a thread an
+ * Agent-started work for the quota router (`X-T3-Router-Worker`): every run of a thread an
  * agent made or a scheduled task opened; in a user's thread, only a run a scheduled task or a
  * delegated task started. Steers and replies never reclassify either.
  */
-export const isRouterBackgroundRun = Effect.fnUntraced(function* <E>(
+export const isRouterWorkerRun = Effect.fnUntraced(function* <E>(
   readMessages: (
     ids: ReadonlyArray<MessageId>,
   ) => Effect.Effect<ReadonlyArray<Pick<OrchestrationV2ConversationMessage, "scheduledTaskId">>, E>,

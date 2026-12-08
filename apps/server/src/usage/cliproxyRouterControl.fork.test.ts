@@ -136,14 +136,14 @@ describe("quota-router account controls", () => {
     }),
   );
 
-  it.effect("previews an agent-started run's pick as background work", () =>
+  it.effect("previews an agent-started run's pick as worker work", () =>
     Effect.gen(function* () {
       const test = routerHub(() => ({ account: "account-0123456789abcdef" }));
       const api = yield* test.api;
-      yield* api.nextPick(hub, { provider: "codex", session, background: true });
+      yield* api.nextPick(hub, { provider: "codex", session, worker: true });
       yield* api.nextPick(hub, { provider: "codex", session });
-      expect(test.requests[0]?.path).toContain("background=1");
-      expect(test.requests[1]?.path).not.toContain("background");
+      expect(test.requests[0]?.path).toContain("worker=1");
+      expect(test.requests[1]?.path).not.toContain("worker");
     }),
   );
 

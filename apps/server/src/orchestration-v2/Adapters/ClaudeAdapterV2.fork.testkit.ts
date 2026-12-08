@@ -2083,60 +2083,47 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       ),
   );
 
-  it.effect("tells a quota router when the thread waits for its account", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeWakeHarnessWithOptions({
-        settings: {
-          ...DEFAULT_CLAUDE_SETTINGS,
-          launchArgs: `--settings '{"env":{"ANTHROPIC_BASE_URL":"https://gateway.example/api","ANTHROPIC_CUSTOM_HEADERS":"X-Team: blue\\nX-T3-Wait-When-Out: 0"}}'`,
-        },
-        freshQueueOnReopen: true,
-      });
-      const now = yield* DateTime.now;
-      const turn = (ordinal: number, waitWhenOut: boolean) =>
-        makeClaudeTestTurnInput({
-          threadId: harness.threadId,
-          providerThread: harness.providerThread,
-          now,
-          attemptId: RunAttemptId.make(`attempt-wait-when-out-${ordinal}`),
-          text: "Continue",
-          attachments: [],
-          providerTurnOrdinal: ordinal,
-          nativeThreadHasTurns: ordinal > 1,
-          runtimePolicy: {
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            cwd: "/workspace",
-            ...(waitWhenOut ? { waitWhenOut: true } : {}),
+  it.effect(
+    "strips the legacy wait header from the inherited environment and launch settings",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeWakeHarnessWithOptions({
+          settings: {
+            ...DEFAULT_CLAUDE_SETTINGS,
+            launchArgs: `--settings '{"env":{"ANTHROPIC_BASE_URL":"https://gateway.example/api","ANTHROPIC_CUSTOM_HEADERS":"X-Team: blue\\nX-T3-Wait-When-Out: 0"}}'`,
           },
+          environment: { ANTHROPIC_CUSTOM_HEADERS: "X-Env: keep\nx-t3-wait-when-out: 1" },
         });
-
-      yield* harness.runtime.startTurn(turn(1, true));
-      assert.equal(
-        harness.getOpenedOptions()?.env?.ANTHROPIC_CUSTOM_HEADERS,
-        "X-Team: blue\nX-T3-Wait-When-Out: 1",
-      );
-      yield* Queue.offer(harness.sdkMessages, turnOneResult);
-      yield* Queue.take(harness.terminalReceipts);
-
-      // Dropping the wait reopens the query without the header, so the router may fail over.
-      yield* harness.runtime.startTurn(turn(2, false));
-      assert.lengthOf(harness.processQueues, 2);
-      assert.notInclude(
-        harness.getOpenedOptions()?.env?.ANTHROPIC_CUSTOM_HEADERS ?? "",
-        "X-T3-Wait-When-Out: 1",
-      );
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(
-        Layer.mergeAll(
-          NodeServices.layer,
-          NodeCrypto.layer,
-          IdAllocator.layer,
-          McpProviderSessions.layer,
+        const now = yield* DateTime.now;
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now,
+            attemptId: RunAttemptId.make("attempt-no-wait-header"),
+            text: "Continue",
+            attachments: [],
+            providerTurnOrdinal: 1,
+          }),
+        );
+        const options = harness.getOpenedOptions();
+        assert.equal(options?.env?.ANTHROPIC_CUSTOM_HEADERS, "X-Env: keep");
+        const settings = options?.settings;
+        assert.equal(
+          typeof settings === "object" ? settings.env?.ANTHROPIC_CUSTOM_HEADERS : undefined,
+          "X-Team: blue",
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            NodeCrypto.layer,
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+          ),
         ),
       ),
-    ),
   );
 
   it.effect.each([
@@ -2147,7 +2134,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       const harness = yield* makeWakeHarnessWithOptions({
         settings: {
           ...DEFAULT_CLAUDE_SETTINGS,
-          launchArgs: `--settings '{"env":{"ANTHROPIC_BASE_URL":"${baseUrl}","ANTHROPIC_CUSTOM_HEADERS":"X-Team: blue\\nX-T3-Router-Delegate: 0\\nX-T3-Router-Background: 0"}}'`,
+          launchArgs: `--settings '{"env":{"ANTHROPIC_BASE_URL":"${baseUrl}","ANTHROPIC_CUSTOM_HEADERS":"X-Team: blue\\nX-T3-Router-Delegate: 0\\nX-T3-Router-Worker: 0"}}'`,
         },
         freshQueueOnReopen: true,
       });
@@ -2166,7 +2153,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
             runtimeMode: "full-access",
             interactionMode: "default",
             cwd: "/workspace",
-            ...(delegated ? { routerDelegate: true, routerBackground: true } : {}),
+            ...(delegated ? { routerDelegate: true, routerWorker: true } : {}),
           },
         });
 
@@ -2175,7 +2162,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       if (router)
         assert.equal(
           delegatedHeaders,
-          "X-Team: blue\nX-T3-Router-Delegate: 1\nX-T3-Router-Background: 1",
+          "X-Team: blue\nX-T3-Router-Delegate: 1\nX-T3-Router-Worker: 1",
         );
       else assert.notInclude(delegatedHeaders, ": 1");
       yield* Queue.offer(harness.sdkMessages, turnOneResult);

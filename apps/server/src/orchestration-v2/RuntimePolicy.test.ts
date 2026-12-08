@@ -10,7 +10,6 @@ import {
   type RuntimeMode,
   type ServerProvider,
   ThreadId,
-  UsageLimitSourceId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -23,7 +22,6 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import * as ProjectStore from "./ProjectStore.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -112,19 +110,6 @@ const layerWithPolicy = (
   RuntimePolicy.layerFromProjectStore.pipe(
     Layer.provide(ServerSettings.layerTest({}, policy)),
     Layer.provide(layerWorkspaceFolders),
-    Layer.provide(
-      Layer.mock(UsageLimitSources.UsageLimitSources)({
-        current: Effect.succeed([
-          {
-            id: UsageLimitSourceId.make("hub"),
-            kind: "cliproxy",
-            origin: HUB_ORIGIN,
-            accounts: [],
-            error: "Could not list hub accounts.",
-          } as never,
-        ]),
-      }),
-    ),
     Layer.provide(
       Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
         getInstance: (instanceId) => Effect.succeed(providerInstanceFor(instanceId)),
@@ -221,45 +206,6 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
           .pipe(Effect.map((resolved) => resolved.autoCompactLimit));
       assert.equal(yield* limitFor(250_000), 250_000);
       assert.isUndefined(yield* limitFor(null));
-    }),
-  );
-
-  it.effect("keeps wait-when-out during an account-list outage on the matched hub", () =>
-    Effect.gen(function* () {
-      const policy = yield* RuntimePolicy.RuntimePolicyV2;
-      const now = yield* DateTime.now;
-      const nowMs = DateTime.toEpochMillis(now);
-      const waitsWith = (accountChoice: OrchestrationV2AppThread["accountChoice"]) =>
-        policy
-          .resolve({
-            thread: { ...makeThread({ now, worktreePath: null }), accountChoice },
-            modelSelection,
-          })
-          .pipe(Effect.map((resolved) => resolved.waitWhenOut));
-      const choice = {
-        sourceId: UsageLimitSourceId.make("hub"),
-        account: "account-1111111111111111",
-        stall: true,
-        instanceId: providerInstanceId,
-      };
-      assert.isTrue(yield* waitsWith(choice));
-      assert.isUndefined(yield* waitsWith({ ...choice, stall: false }));
-      assert.isUndefined(yield* waitsWith(null));
-      assert.isUndefined(
-        yield* waitsWith({ ...choice, sourceId: UsageLimitSourceId.make("former-hub") }),
-      );
-      // A choice made for another provider no longer applies.
-      assert.isUndefined(
-        yield* waitsWith({ ...choice, instanceId: ProviderInstanceId.make("claude") }),
-      );
-      // A stopped wait waits again once its reset passed, and not before.
-      const resumes = (offsetMs: number) => ({
-        ...choice,
-        stall: false,
-        stallResumesAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs + offsetMs)),
-      });
-      assert.isTrue(yield* waitsWith(resumes(-1_000)));
-      assert.isUndefined(yield* waitsWith(resumes(60_000)));
     }),
   );
 

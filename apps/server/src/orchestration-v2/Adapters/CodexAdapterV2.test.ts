@@ -6308,7 +6308,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 ...CodexAdapterV2.CODEX_THREAD_CONFIG,
                 ...(agentRun
                   ? {
-                      "model_providers.fixture.http_headers.X-T3-Router-Background": "1",
+                      "model_providers.fixture.http_headers.X-T3-Router-Worker": "1",
                       "model_providers.fixture.http_headers.X-T3-Router-Delegate": "1",
                     }
                   : {}),
@@ -6327,7 +6327,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             modelSelection: CODEX_TEST_MODEL_SELECTION,
             runtimePolicy: {
               ...CODEX_TEST_RUNTIME_POLICY,
-              ...(agentRun ? { routerDelegate: true, routerBackground: true } : {}),
+              ...(agentRun ? { routerDelegate: true, routerWorker: true } : {}),
             },
           });
           assert.equal(resumed.nativeThreadRef?.nativeId, nativeThreadId);

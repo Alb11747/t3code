@@ -17,14 +17,14 @@ export function codexRouterHeaderKey(
         readonly planUsageOnly?: boolean | undefined;
         readonly allowCodexCredits?: boolean | undefined;
         readonly routerDelegate?: boolean | undefined;
-        readonly routerBackground?: boolean | undefined;
+        readonly routerWorker?: boolean | undefined;
       }
     | undefined,
 ): CodexRouterHeaderKey {
   const headers = [
     ...(policy?.planUsageOnly ? [PLAN_ONLY] : policy?.allowCodexCredits ? [ALLOW_CREDITS] : []),
     ...(policy?.routerDelegate ? ["X-T3-Router-Delegate"] : []),
-    ...(policy?.routerBackground ? ["X-T3-Router-Background"] : []),
+    ...(policy?.routerWorker ? ["X-T3-Router-Worker"] : []),
   ];
   return headers.length === 0 ? null : headers.toSorted().join(",");
 }
