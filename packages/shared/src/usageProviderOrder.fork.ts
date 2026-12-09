@@ -28,12 +28,11 @@ export function orderByUsageDriver<T>(
 }
 
 /**
- * Which reading the Limits page shows for Antigravity when both exist: the quota router's HTTP
- * quota source ("router") or the provider's own `agy usage` pool ("provider"). They read the same
- * account, so showing both duplicated it. Flip this to show the other one instead. The hide
- * spans all selected environments, so it assumes a single Antigravity account.
+ * Antigravity's Limits card: the provider's polled `agy usage` pool, or the quota router's copy of
+ * the same account, which refreshes only on the router's schedule. Showing both duplicated it.
+ * The hide spans all selected environments, so it assumes a single Antigravity account.
  */
-export const ANTIGRAVITY_LIMITS_FROM: "router" | "provider" = "router";
+export const ANTIGRAVITY_LIMITS_FROM: "router" | "provider" = "provider";
 
 type QuotaSource = {
   readonly environmentId: EnvironmentId;
@@ -72,6 +71,7 @@ export function arrangeUsageLimits<Source extends QuotaSource>(
   pools: readonly LimitPool[],
   quotaSources: readonly Source[],
   presentations: LimitPresentations,
+  preferred: typeof ANTIGRAVITY_LIMITS_FROM = ANTIGRAVITY_LIMITS_FROM,
 ) {
   const tied = quotaSources.map((source) => ({
     source,
@@ -86,7 +86,7 @@ export function arrangeUsageLimits<Source extends QuotaSource>(
   const hasProviderAntigravity = pools.some(({ driver }) => driver === "antigravity");
   const shown = (driver: Driver | null, from: typeof ANTIGRAVITY_LIMITS_FROM) =>
     driver !== "antigravity" ||
-    ANTIGRAVITY_LIMITS_FROM === from ||
+    preferred === from ||
     !(from === "router" ? hasProviderAntigravity : hasRouterAntigravity);
   return {
     pools: orderByUsageDriver(
