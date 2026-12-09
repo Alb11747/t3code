@@ -173,6 +173,22 @@ it.layer(layerCliRuntime)("t3 server prepare-restart", (it) => {
     }),
   );
 
+  it.effect("names a missing server database in its error", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const baseDir = yield* seedRunningServer();
+      yield* fs.remove(NodePath.join(baseDir, "userdata", "statev2.sqlite"));
+
+      const exit = yield* runCli(["server", "prepare-restart", "--base-dir", baseDir]).pipe(
+        Effect.exit,
+      );
+
+      assert.equal(expectCliError(exit).reason, "server_error");
+      const errors = yield* TestConsole.errorLines;
+      assert.isTrue(errors.some((line) => String(line).includes("database at")));
+    }),
+  );
+
   it.effect("exits non-zero with a clear message when no server is running", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

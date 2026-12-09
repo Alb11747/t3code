@@ -42,8 +42,9 @@ const layerServerOwnedSql = Layer.unwrap(
 );
 
 /**
- * `EnvironmentAuth.layerRuntime` for commands that only call a server already running on this
- * T3 home: it never creates or migrates the database. Build it only after finding the server.
+ * Mirrors `EnvironmentAuth.layerRuntime` without its migrate step, for commands that only call a
+ * server already running on this T3 home: it never creates or migrates the database. Build it
+ * only after finding the server.
  */
 export const layerForRunningServer = EnvironmentAuth.layer.pipe(
   Layer.provideMerge(ManagedPolicy.layer),

@@ -73,7 +73,7 @@ export class PrepareRestartCliError extends Schema.TaggedError<PrepareRestartCli
         if (this.status !== undefined) {
           return `The T3 Code server at ${this.origin ?? "localhost"} returned HTTP ${this.status} for prepare-restart.`;
         }
-        return `Prepare-restart failed against ${this.origin ?? "localhost"}.`;
+        return `Prepare-restart failed against ${this.origin ?? "localhost"}${this.detail ? `: ${this.detail}` : "."}`;
     }
   }
 }
@@ -106,7 +106,14 @@ function mapPrepareRestartRpcError(
     }
     return new PrepareRestartCliError({ reason: "server_unreachable", origin, cause });
   }
-  return new PrepareRestartCliError({ reason: "server_error", origin, cause });
+  // Covers the auth layer too (missing database, lock waits, schema mismatch); the updater log
+  // only shows this message, so keep the cause's text.
+  return new PrepareRestartCliError({
+    reason: "server_error",
+    origin,
+    cause,
+    ...(cause instanceof Error && cause.message ? { detail: cause.message } : {}),
+  });
 }
 
 function formatPrepareRestartReport(result: PrepareRestartResult): string {
