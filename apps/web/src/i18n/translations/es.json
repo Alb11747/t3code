@@ -8603,7 +8603,6 @@
   "2d8ddf92810b7fc5": "Fijar hilo",
   "f3d6329e49155a25": "Quitar hilo de resueltos",
   "62430a10261a50af": "Resolver hilo",
-  "b4ed06cfd051c3f4": "Reactivar hilo",
   "05c1a270adf3cba8": "Posponer",
   "c15e52da0ef2e91b": "Mover a un grupo…",
   "acddde18cffaf642": "Mover a un grupo",
@@ -10277,47 +10276,18 @@
   "ae51240f58f43cb1": "Se ejecuta por su cuenta",
   "6e213186f9f6f071": "Abrir el principal",
   "660cc8dae49b790d": "No se pudo enviar el mensaje en cola",
-  "c2d2854c41d42826": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " mensaje en cola"],
-        "other": [["count"], " mensajes en cola"]
-      }
-    ]
-  ],
-  "6b837ae5c11a4055": ["Mensaje en cola ", ["position"], " de ", ["total"], ", sin enviar"],
-  "6c0182b471cc57c5": ["Iniciar un turno con este mensaje (", ["shortcut"], ")"],
-  "26b4f468ec940d81": ["Omitir la compactación y enviar este mensaje (", ["shortcut"], ")"],
-  "bba3fea528c14d4f": ["Mover este comando al principio de la cola (", ["shortcut"], ")"],
-  "a2ec16acb81847b5": ["Enviar al turno actual (", ["shortcut"], ")"],
   "4c6daf4dc3fc84a8": "Iniciar un turno con este mensaje",
   "181c55b9cc91f9b9": "Omitir la compactación y enviar este mensaje",
   "145ee126152c5479": "Mover este comando al principio de la cola",
   "e22cc8c6ea3fcab1": "Enviar al turno actual",
-  "916d94493a523a44": "Cancelar la edición del mensaje en cola",
   "a9c0add2f73225a3": ["Editar en el cuadro de mensaje (", ["shortcut"], ")"],
   "36a859115a6595f4": "Editar en el cuadro de mensaje",
-  "d636ea8968d17cf4": "Editar mensaje en cola",
-  "2dc9aa6d357cd5bd": "Quitar mensaje en cola",
   "c40dd083ef2241c1": "Mostrar menos",
-  "a65ef296dab81f1b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Mostrar ", ["count"], " en cola"],
-        "other": ["Mostrar los ", ["count"], " en cola"]
-      }
-    ]
-  ],
   "5d10a3131a8d5949": "Automatización",
   "5582011065039481": "Agente",
   "d506b798402041ab": "Enviar ahora",
   "0a390286be34ef82": "Guardando",
   "aa48b4d278b7fae5": "Editando en el cuadro de mensaje",
-  "49414ffb9aed57ab": "Quitar de la cola",
   "de5c52c3f47ff209": "Enviado por T3 Code",
   "ded43a280aed9f20": "Abrir hilo",
   "7635dd64bbbe10ec": "Abrir automatización",
@@ -10778,10 +10748,8 @@
   "3e43ba38dc317506": ["Fusionar esta conversación de vuelta en ", ["parentTitle"]],
   "74a75caba8d196d3": "Fusionar esta conversación de vuelta en su original",
   "70072b424c800470": ["Detener el subagente ", ["threadTitle"]],
-  "010274c4de338057": ["Linaje · ", ["runningCount"], " en ejecución"],
   "205aebd39280171b": "Linaje",
   "e9cc11706d0f04d4": "Más acciones del hilo",
-  "e570baebc968676c": ["Chats laterales · ", ["runningSideChats"], " en curso"],
   "f3867dc4375508d8": "Chats laterales",
   "89dbdb4e59a009c0": [
     {
@@ -10856,7 +10824,6 @@
   "2eb5dc55455e0d27": "(respuesta vacía)",
   "afe99176d9110617": "Bifurcar desde esta respuesta",
   "11fc20f20336b19a": "Responder a esta respuesta",
-  "f6958f38dc87c712": "Bifurcar desde esta respuesta",
   "72f8e14b1246d224": "Responder a esta respuesta",
   "b4d65967585aebbc": ["Ir al mensaje: ", ["text"]],
   "2e428efbedf8ca48": "Turno anterior",
@@ -11634,7 +11601,6 @@
   ],
   "994ab7ae7bbd56f2": "Interrumpe el turno actual antes de revertir puntos de control.",
   "6742616f8bdf1698": ["Bifurcación de ", ["title"]],
-  "fdf333d770d205eb": "No se pudo bifurcar esta respuesta.",
   "9c6f5ea8d239c0b5": "Se creó la bifurcación, pero los datos de su hilo no llegaron a este cliente. Vuelve a conectar y prueba a abrirla desde la barra lateral.",
   "073385b60f0e5c2c": "Los límites de uso no están disponibles para este proveedor",
   "4640f697bfdc6447": "aprobaciones",
@@ -18664,7 +18630,6 @@
   "8b479a8cc85ec5d8": "Buscar hilos",
   "93b04434101c9bf1": "Buscar en todos los hilos...",
   "541e21fa1e96b792": "La tarea programada está incompleta",
-  "e27927a14d0cbb8a": "Añade un título, un prompt, un proyecto y un modelo.",
   "a401b88ac0ef40f3": "Filtro no válido",
   "c41d78e668dd462a": "Se requiere un secreto de firma",
   "7d244941d6f1de30": "Introduce el encabezado de firma y el secreto.",
@@ -21942,7 +21907,6 @@
   "59e6cdf357f52c19": "La línea marca dónde estaría un gasto uniforme.",
   "82f94ffdb2c10992": "¿Usar un crédito de restablecimiento?",
   "2ddc8e12899a5f25": "Usar crédito",
-  "41f3328940bf1211": ["Cuenta ", ["initials"]],
   "21fbd82ecb2862c7": "Plan",
   "542b6cc324265cb6": "Vía",
   "b542cf2e60ab1a0a": "Restante",
@@ -21953,30 +21917,8 @@
   "978ddc74c8ebe025": ["+", ["percent"], "% del total"],
   "1d276746d73a51bd": "Usando el crédito de restablecimiento…",
   "06ec0d8964fa64d8": [["name"], ": queda un ", ["remaining"], "%"],
-  "a8a79aa2f38c0d46": "Segmento",
-  "6bbf019322d4310a": "Límite de 0 $",
   "809a44f7d19a7a67": "Gestionar uso",
   "a00e74aaa421c524": "restante",
-  "79dc57b3b1a40f91": [
-    {
-      "t": "span",
-      "i": 1,
-      "c": [
-        "↻ +",
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "en ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
   "8bd6f07136317c8f": "Ningún proveedor de los entornos seleccionados informa de límites de suscripción.",
   "87f5d0c61b335f38": "Consulta el uso en ChatGPT con tu cuenta conectada.",
   "d57eef71f53204b9": "Coste",

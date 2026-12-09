@@ -8549,7 +8549,6 @@
   "2d8ddf92810b7fc5": "Fäst tråd",
   "f3d6329e49155a25": "Markera tråden som ej klar",
   "62430a10261a50af": "Markera tråden som klar",
-  "b4ed06cfd051c3f4": "Väck tråd",
   "05c1a270adf3cba8": "Snooza",
   "c15e52da0ef2e91b": "Flytta till grupp…",
   "acddde18cffaf642": "Flytta till grupp",
@@ -10238,51 +10237,18 @@
   "ae51240f58f43cb1": "Körs på egen hand",
   "6e213186f9f6f071": "Öppna överordnad",
   "660cc8dae49b790d": "Kunde inte skicka köat meddelande",
-  "c2d2854c41d42826": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " köat meddelande"],
-        "other": [["count"], " köade meddelanden"]
-      }
-    ]
-  ],
-  "6b837ae5c11a4055": ["Köat meddelande ", ["position"], " av ", ["total"], ", inte skickat"],
-  "6c0182b471cc57c5": ["Starta en omgång med det här meddelandet (", ["shortcut"], ")"],
-  "26b4f468ec940d81": [
-    "Hoppa över komprimering och skicka det här meddelandet (",
-    ["shortcut"],
-    ")"
-  ],
-  "bba3fea528c14d4f": ["Flytta det här kommandot först i kön (", ["shortcut"], ")"],
-  "a2ec16acb81847b5": ["Skicka in i den aktuella omgången (", ["shortcut"], ")"],
   "4c6daf4dc3fc84a8": "Starta en omgång med det här meddelandet",
   "181c55b9cc91f9b9": "Hoppa över komprimering och skicka det här meddelandet",
   "145ee126152c5479": "Flytta det här kommandot först i kön",
   "e22cc8c6ea3fcab1": "Skicka in i den aktuella omgången",
-  "916d94493a523a44": "Avbryt redigering av köat meddelande",
   "a9c0add2f73225a3": ["Redigera i inmatningsfältet (", ["shortcut"], ")"],
   "36a859115a6595f4": "Redigera i inmatningsfältet",
-  "d636ea8968d17cf4": "Redigera köat meddelande",
-  "2dc9aa6d357cd5bd": "Ta bort köat meddelande",
   "c40dd083ef2241c1": "Visa färre",
-  "a65ef296dab81f1b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Visa alla ", ["count"], " i kö"],
-        "other": ["Visa alla ", ["count"], " i kö"]
-      }
-    ]
-  ],
   "5d10a3131a8d5949": "Automatisering",
   "5582011065039481": "Agent",
   "d506b798402041ab": "Skicka nu",
   "0a390286be34ef82": "Sparar",
   "aa48b4d278b7fae5": "Redigeras i inmatningsfältet",
-  "49414ffb9aed57ab": "Ta bort från kön",
   "de5c52c3f47ff209": "Skickat av T3 Code",
   "ded43a280aed9f20": "Öppna tråd",
   "7635dd64bbbe10ec": "Öppna automatisering",
@@ -10747,10 +10713,8 @@
   "3e43ba38dc317506": ["Merga tillbaka den här konversationen till ", ["parentTitle"]],
   "74a75caba8d196d3": "Merga tillbaka den här konversationen till källan",
   "70072b424c800470": ["Stoppa subagenten ", ["threadTitle"]],
-  "010274c4de338057": ["Härkomst · ", ["runningCount"], " körs"],
   "205aebd39280171b": "Härkomst",
   "e9cc11706d0f04d4": "Fler trådåtgärder",
-  "e570baebc968676c": ["Sidochattar · ", ["runningSideChats"], " körs"],
   "f3867dc4375508d8": "Sidochattar",
   "89dbdb4e59a009c0": [
     {
@@ -10825,7 +10789,6 @@
   "2eb5dc55455e0d27": "(tomt svar)",
   "afe99176d9110617": "Forka från det här svaret",
   "11fc20f20336b19a": "Svara på det här svaret",
-  "f6958f38dc87c712": "Forka från det här svaret",
   "72f8e14b1246d224": "Svara på det här svaret",
   "b4d65967585aebbc": ["Hoppa till meddelande: ", ["text"]],
   "2e428efbedf8ca48": "Föregående omgång",
@@ -11590,7 +11553,6 @@
   "9f12d507f01db6a8": ["Återanslut ", ["environment"], " innan du återställer kontrollpunkter."],
   "994ab7ae7bbd56f2": "Avbryt den aktuella omgången innan du återställer kontrollpunkter.",
   "6742616f8bdf1698": ["Fork av ", ["title"]],
-  "fdf333d770d205eb": "Det gick inte att forka det här svaret.",
   "9c6f5ea8d239c0b5": "Forken skapades, men dess tråddata nådde inte den här klienten. Återanslut och försök öppna den från sidofältet.",
   "073385b60f0e5c2c": "Användningsgränser är inte tillgängliga för den här leverantören",
   "4640f697bfdc6447": "godkännanden",
@@ -18559,7 +18521,6 @@
   "8b479a8cc85ec5d8": "Sök trådar",
   "93b04434101c9bf1": "Sök bland alla trådar...",
   "541e21fa1e96b792": "Den schemalagda uppgiften är ofullständig",
-  "e27927a14d0cbb8a": "Lägg till en titel, prompt, ett projekt och en modell.",
   "a401b88ac0ef40f3": "Ogiltigt filter",
   "c41d78e668dd462a": "Signeringshemlighet krävs",
   "7d244941d6f1de30": "Ange signaturrubriken och hemligheten.",
@@ -21827,7 +21788,6 @@
   "59e6cdf357f52c19": "Linjen visar var jämn förbrukning skulle ligga.",
   "82f94ffdb2c10992": "Använda en återställningskredit?",
   "2ddc8e12899a5f25": "Använd kredit",
-  "41f3328940bf1211": ["Konto ", ["initials"]],
   "21fbd82ecb2862c7": "Abonnemang",
   "542b6cc324265cb6": "Via",
   "b542cf2e60ab1a0a": "Kvar",
@@ -21838,30 +21798,8 @@
   "978ddc74c8ebe025": ["+", ["percent"], " % av poolen"],
   "1d276746d73a51bd": "Använder återställningskredit…",
   "06ec0d8964fa64d8": [["name"], ": ", ["remaining"], " % kvar"],
-  "a8a79aa2f38c0d46": "Segment",
-  "6bbf019322d4310a": "Tak på 0 $",
   "809a44f7d19a7a67": "Hantera användning",
   "a00e74aaa421c524": "kvar",
-  "79dc57b3b1a40f91": [
-    {
-      "t": "span",
-      "i": 1,
-      "c": [
-        "↻ +",
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "om ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
   "8bd6f07136317c8f": "Ingen leverantör i de valda miljöerna rapporterar abonnemangsgränser.",
   "87f5d0c61b335f38": "Visa användning i ChatGPT med ditt anslutna konto.",
   "d57eef71f53204b9": "Kostnad",

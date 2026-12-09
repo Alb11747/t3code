@@ -8658,7 +8658,6 @@
   "2d8ddf92810b7fc5": "Thread anheften",
   "f3d6329e49155a25": "Erledigt aufheben",
   "62430a10261a50af": "Thread erledigen",
-  "b4ed06cfd051c3f4": "Thread wecken",
   "05c1a270adf3cba8": "Zurückstellen",
   "c15e52da0ef2e91b": "In Gruppe verschieben…",
   "acddde18cffaf642": "In Gruppe verschieben",
@@ -10375,61 +10374,18 @@
   "ae51240f58f43cb1": "Läuft eigenständig",
   "6e213186f9f6f071": "Übergeordnetes Element öffnen",
   "660cc8dae49b790d": "Eingereihte Nachricht konnte nicht gesendet werden",
-  "c2d2854c41d42826": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Nachricht in der Warteschlange"],
-        "other": [["count"], " Nachrichten in der Warteschlange"]
-      }
-    ]
-  ],
-  "6b837ae5c11a4055": [
-    "Eingereihte Nachricht ",
-    ["position"],
-    " von ",
-    ["total"],
-    ", nicht gesendet"
-  ],
-  "6c0182b471cc57c5": ["Eine Runde mit dieser Nachricht starten (", ["shortcut"], ")"],
-  "26b4f468ec940d81": [
-    "Komprimierung überspringen und diese Nachricht senden (",
-    ["shortcut"],
-    ")"
-  ],
-  "bba3fea528c14d4f": [
-    "Diesen Befehl an den Anfang der Warteschlange verschieben (",
-    ["shortcut"],
-    ")"
-  ],
-  "a2ec16acb81847b5": ["In die aktuelle Runde senden (", ["shortcut"], ")"],
   "4c6daf4dc3fc84a8": "Eine Runde mit dieser Nachricht starten",
   "181c55b9cc91f9b9": "Komprimierung überspringen und diese Nachricht senden",
   "145ee126152c5479": "Diesen Befehl an den Anfang der Warteschlange verschieben",
   "e22cc8c6ea3fcab1": "In die aktuelle Runde senden",
-  "916d94493a523a44": "Bearbeiten der eingereihten Nachricht abbrechen",
   "a9c0add2f73225a3": ["Im Eingabefeld bearbeiten (", ["shortcut"], ")"],
   "36a859115a6595f4": "Im Eingabefeld bearbeiten",
-  "d636ea8968d17cf4": "Eingereihte Nachricht bearbeiten",
-  "2dc9aa6d357cd5bd": "Eingereihte Nachricht entfernen",
   "c40dd083ef2241c1": "Weniger anzeigen",
-  "a65ef296dab81f1b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Alle ", ["count"], " eingereihten anzeigen"],
-        "other": ["Alle ", ["count"], " eingereihten anzeigen"]
-      }
-    ]
-  ],
   "5d10a3131a8d5949": "Automatisierung",
   "5582011065039481": "Agent",
   "d506b798402041ab": "Jetzt senden",
   "0a390286be34ef82": "Wird gespeichert",
   "aa48b4d278b7fae5": "Wird im Eingabefeld bearbeitet",
-  "49414ffb9aed57ab": "Aus der Warteschlange entfernen",
   "de5c52c3f47ff209": "Von T3 Code gesendet",
   "ded43a280aed9f20": "Thread öffnen",
   "7635dd64bbbe10ec": "Automatisierung öffnen",
@@ -10917,10 +10873,8 @@
   "3e43ba38dc317506": ["Diese Unterhaltung in ", ["parentTitle"], " zurückführen"],
   "74a75caba8d196d3": "Diese Unterhaltung in ihre Quelle zurückführen",
   "70072b424c800470": ["Subagent ", ["threadTitle"], " stoppen"],
-  "010274c4de338057": ["Abstammung · ", ["runningCount"], " laufen"],
   "205aebd39280171b": "Abstammung",
   "e9cc11706d0f04d4": "Weitere Thread-Aktionen",
-  "e570baebc968676c": ["Nebenchats · ", ["runningSideChats"], " laufen"],
   "f3867dc4375508d8": "Nebenchats",
   "89dbdb4e59a009c0": [
     {
@@ -10995,7 +10949,6 @@
   "2eb5dc55455e0d27": "(leere Antwort)",
   "afe99176d9110617": "Ab dieser Antwort forken",
   "11fc20f20336b19a": "Auf diese Antwort antworten",
-  "f6958f38dc87c712": "Ab dieser Antwort forken",
   "72f8e14b1246d224": "Auf diese Antwort antworten",
   "b4d65967585aebbc": ["Zur Nachricht springen: ", ["text"]],
   "2e428efbedf8ca48": "Vorherige Runde",
@@ -11767,7 +11720,6 @@
   "9f12d507f01db6a8": ["Verbinde ", ["environment"], " neu, bevor du Checkpoints zurücksetzt."],
   "994ab7ae7bbd56f2": "Unterbrich die aktuelle Runde, bevor du Checkpoints zurücksetzt.",
   "6742616f8bdf1698": ["Fork von ", ["title"]],
-  "fdf333d770d205eb": "Diese Antwort konnte nicht geforkt werden.",
   "9c6f5ea8d239c0b5": "Der Fork wurde erstellt, aber seine Thread-Daten haben diesen Client nicht erreicht. Verbinde dich neu und versuche, ihn über die Seitenleiste zu öffnen.",
   "073385b60f0e5c2c": "Nutzungslimits sind für diesen Anbieter nicht verfügbar",
   "4640f697bfdc6447": "Genehmigungen",
@@ -18730,7 +18682,6 @@
   "8b479a8cc85ec5d8": "Threads durchsuchen",
   "93b04434101c9bf1": "Alle Threads durchsuchen...",
   "541e21fa1e96b792": "Geplante Aufgabe ist unvollständig",
-  "e27927a14d0cbb8a": "Füge einen Titel, einen Prompt, ein Projekt und ein Modell hinzu.",
   "a401b88ac0ef40f3": "Ungültiger Filter",
   "c41d78e668dd462a": "Signaturgeheimnis ist erforderlich",
   "7d244941d6f1de30": "Gib den Signatur-Header und das Geheimnis ein.",
@@ -22030,7 +21981,6 @@
   "59e6cdf357f52c19": "Die Linie zeigt, wo gleichmäßiger Verbrauch läge.",
   "82f94ffdb2c10992": "Ein Reset-Guthaben verwenden?",
   "2ddc8e12899a5f25": "Guthaben verwenden",
-  "41f3328940bf1211": ["Konto ", ["initials"]],
   "21fbd82ecb2862c7": "Tarif",
   "542b6cc324265cb6": "Über",
   "b542cf2e60ab1a0a": "Übrig",
@@ -22041,30 +21991,8 @@
   "978ddc74c8ebe025": ["+", ["percent"], " % des Kontingents"],
   "1d276746d73a51bd": "Reset-Guthaben wird verwendet…",
   "06ec0d8964fa64d8": [["name"], ": ", ["remaining"], " % übrig"],
-  "a8a79aa2f38c0d46": "Segment",
-  "6bbf019322d4310a": "0-$-Limit",
   "809a44f7d19a7a67": "Nutzung verwalten",
   "a00e74aaa421c524": "übrig",
-  "79dc57b3b1a40f91": [
-    {
-      "t": "span",
-      "i": 1,
-      "c": [
-        "↻ +",
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "in ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
   "8bd6f07136317c8f": "Kein Anbieter in den ausgewählten Umgebungen meldet Abo-Limits.",
   "87f5d0c61b335f38": "Nutzung in ChatGPT mit deinem verbundenen Konto ansehen.",
   "d57eef71f53204b9": "Kosten",

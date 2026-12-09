@@ -9506,7 +9506,6 @@
   "2d8ddf92810b7fc5": "Przypnij wątek",
   "f3d6329e49155a25": "Cofnij dokończenie wątku",
   "62430a10261a50af": "Dokończ wątek",
-  "b4ed06cfd051c3f4": "Wybudź wątek",
   "05c1a270adf3cba8": "Uśpij",
   "c15e52da0ef2e91b": "Przenieś do grupy…",
   "acddde18cffaf642": "Przenieś do grupy",
@@ -11266,51 +11265,18 @@
   "ae51240f58f43cb1": "Działa samodzielnie",
   "6e213186f9f6f071": "Otwórz element nadrzędny",
   "660cc8dae49b790d": "Nie udało się wysłać wiadomości z kolejki",
-  "c2d2854c41d42826": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " wiadomości w kolejce"],
-        "many": [["count"], " wiadomości w kolejce"],
-        "one": [["count"], " wiadomość w kolejce"],
-        "other": [["count"], " wiadomości w kolejce"]
-      }
-    ]
-  ],
-  "6b837ae5c11a4055": ["Wiadomość w kolejce ", ["position"], " z ", ["total"], ", niewysłana"],
-  "6c0182b471cc57c5": ["Rozpocznij turę tą wiadomością (", ["shortcut"], ")"],
-  "26b4f468ec940d81": ["Pomiń kompaktowanie i wyślij tę wiadomość (", ["shortcut"], ")"],
-  "bba3fea528c14d4f": ["Przenieś to polecenie na początek kolejki (", ["shortcut"], ")"],
-  "a2ec16acb81847b5": ["Wyślij do bieżącej tury (", ["shortcut"], ")"],
   "4c6daf4dc3fc84a8": "Rozpocznij turę tą wiadomością",
   "181c55b9cc91f9b9": "Pomiń kompaktowanie i wyślij tę wiadomość",
   "145ee126152c5479": "Przenieś to polecenie na początek kolejki",
   "e22cc8c6ea3fcab1": "Wyślij do bieżącej tury",
-  "916d94493a523a44": "Anuluj edycję wiadomości w kolejce",
   "a9c0add2f73225a3": ["Edytuj w kompozytorze (", ["shortcut"], ")"],
   "36a859115a6595f4": "Edytuj w kompozytorze",
-  "d636ea8968d17cf4": "Edytuj wiadomość w kolejce",
-  "2dc9aa6d357cd5bd": "Usuń wiadomość z kolejki",
   "c40dd083ef2241c1": "Pokaż mniej",
-  "a65ef296dab81f1b": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Pokaż wszystkie ", ["count"], " w kolejce"],
-        "many": ["Pokaż wszystkie ", ["count"], " w kolejce"],
-        "one": ["Pokaż wszystkie ", ["count"], " w kolejce"],
-        "other": ["Pokaż wszystkie ", ["count"], " w kolejce"]
-      }
-    ]
-  ],
   "5d10a3131a8d5949": "Automatyzacja",
   "5582011065039481": "Agent",
   "d506b798402041ab": "Wyślij teraz",
   "0a390286be34ef82": "Zapisywanie",
   "aa48b4d278b7fae5": "Edytowanie w kompozytorze",
-  "49414ffb9aed57ab": "Usuń z kolejki",
   "de5c52c3f47ff209": "Wysłane przez T3 Code",
   "ded43a280aed9f20": "Otwórz wątek",
   "7635dd64bbbe10ec": "Otwórz automatyzację",
@@ -11783,10 +11749,8 @@
   "3e43ba38dc317506": ["Scal tę rozmowę z powrotem z ", ["parentTitle"]],
   "74a75caba8d196d3": "Scal tę rozmowę z powrotem z jej źródłem",
   "70072b424c800470": ["Zatrzymaj subagenta ", ["threadTitle"]],
-  "010274c4de338057": ["Pochodzenie · ", ["runningCount"], " w toku"],
   "205aebd39280171b": "Pochodzenie",
   "e9cc11706d0f04d4": "Więcej akcji wątku",
-  "e570baebc968676c": ["Czaty boczne · ", ["runningSideChats"], " w toku"],
   "f3867dc4375508d8": "Czaty boczne",
   "89dbdb4e59a009c0": [
     {
@@ -11861,7 +11825,6 @@
   "2eb5dc55455e0d27": "(pusta odpowiedź)",
   "afe99176d9110617": "Forkuj z tej odpowiedzi",
   "11fc20f20336b19a": "Odpowiedz na tę odpowiedź",
-  "f6958f38dc87c712": "Forkuj z tej odpowiedzi",
   "72f8e14b1246d224": "Odpowiedz na tę odpowiedź",
   "b4d65967585aebbc": ["Przejdź do wiadomości: ", ["text"]],
   "2e428efbedf8ca48": "Poprzednia tura",
@@ -12689,7 +12652,6 @@
   "9f12d507f01db6a8": ["Połącz ponownie ", ["environment"], " przed przywracaniem checkpointów."],
   "994ab7ae7bbd56f2": "Przerwij bieżącą turę przed przywracaniem checkpointów.",
   "6742616f8bdf1698": ["Fork: ", ["title"]],
-  "fdf333d770d205eb": "Nie udało się sforkować tej odpowiedzi.",
   "9c6f5ea8d239c0b5": "Fork został utworzony, ale jego dane wątku nie dotarły do tego klienta. Połącz się ponownie i spróbuj otworzyć go z paska bocznego.",
   "073385b60f0e5c2c": "Limity użycia są niedostępne dla tego dostawcy",
   "4640f697bfdc6447": "zatwierdzenia",
@@ -20101,7 +20063,6 @@
   "8b479a8cc85ec5d8": "Szukaj w wątkach",
   "93b04434101c9bf1": "Szukaj we wszystkich wątkach...",
   "541e21fa1e96b792": "Zaplanowane zadanie jest niekompletne",
-  "e27927a14d0cbb8a": "Dodaj tytuł, prompt, projekt i model.",
   "a401b88ac0ef40f3": "Nieprawidłowy filtr",
   "c41d78e668dd462a": "Sekret podpisu jest wymagany",
   "7d244941d6f1de30": "Podaj nagłówek podpisu i sekret.",
@@ -23579,7 +23540,6 @@
   "59e6cdf357f52c19": "Linia pokazuje, gdzie byłoby zużycie w równym tempie.",
   "82f94ffdb2c10992": "Wykorzystać kredyt resetu?",
   "2ddc8e12899a5f25": "Wykorzystaj kredyt",
-  "41f3328940bf1211": ["Konto ", ["initials"]],
   "21fbd82ecb2862c7": "Plan",
   "542b6cc324265cb6": "Przez",
   "b542cf2e60ab1a0a": "Zostało",
@@ -23590,30 +23550,8 @@
   "978ddc74c8ebe025": ["+", ["percent"], "% puli"],
   "1d276746d73a51bd": "Wykorzystywanie kredytu resetu…",
   "06ec0d8964fa64d8": [["name"], ": zostało ", ["remaining"], "%"],
-  "a8a79aa2f38c0d46": "Segment",
-  "6bbf019322d4310a": "Limit $0",
   "809a44f7d19a7a67": "Zarządzaj użyciem",
   "a00e74aaa421c524": "zostało",
-  "79dc57b3b1a40f91": [
-    {
-      "t": "span",
-      "i": 1,
-      "c": [
-        "↻ +",
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "w ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
   "8bd6f07136317c8f": "Żaden dostawca w wybranych środowiskach nie raportuje limitów subskrypcji.",
   "87f5d0c61b335f38": "Zobacz użycie w ChatGPT na swoim połączonym koncie.",
   "d57eef71f53204b9": "Koszt",

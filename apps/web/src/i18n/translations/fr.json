@@ -8650,7 +8650,6 @@
   "2d8ddf92810b7fc5": "Épingler le fil",
   "f3d6329e49155a25": "Rouvrir le fil",
   "62430a10261a50af": "Clore le fil",
-  "b4ed06cfd051c3f4": "Réveiller le fil",
   "05c1a270adf3cba8": "Reporter",
   "c15e52da0ef2e91b": "Déplacer vers un groupe…",
   "acddde18cffaf642": "Déplacer vers un groupe",
@@ -10348,53 +10347,18 @@
   "ae51240f58f43cb1": "S’exécute de façon autonome",
   "6e213186f9f6f071": "Ouvrir le parent",
   "660cc8dae49b790d": "Impossible d’envoyer le message en file d’attente",
-  "c2d2854c41d42826": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " message en file d’attente"],
-        "other": [["count"], " messages en file d’attente"]
-      }
-    ]
-  ],
-  "6b837ae5c11a4055": [
-    "Message en file d’attente ",
-    ["position"],
-    " sur ",
-    ["total"],
-    ", non envoyé"
-  ],
-  "6c0182b471cc57c5": ["Démarrer un tour avec ce message (", ["shortcut"], ")"],
-  "26b4f468ec940d81": ["Passer le compactage et envoyer ce message (", ["shortcut"], ")"],
-  "bba3fea528c14d4f": ["Placer cette commande en tête de la file d’attente (", ["shortcut"], ")"],
-  "a2ec16acb81847b5": ["Envoyer dans le tour en cours (", ["shortcut"], ")"],
   "4c6daf4dc3fc84a8": "Démarrer un tour avec ce message",
   "181c55b9cc91f9b9": "Passer le compactage et envoyer ce message",
   "145ee126152c5479": "Placer cette commande en tête de la file d’attente",
   "e22cc8c6ea3fcab1": "Envoyer dans le tour en cours",
-  "916d94493a523a44": "Annuler la modification du message en file d’attente",
   "a9c0add2f73225a3": ["Modifier dans la zone de saisie (", ["shortcut"], ")"],
   "36a859115a6595f4": "Modifier dans la zone de saisie",
-  "d636ea8968d17cf4": "Modifier le message en file d’attente",
-  "2dc9aa6d357cd5bd": "Retirer le message de la file d’attente",
   "c40dd083ef2241c1": "Afficher moins",
-  "a65ef296dab81f1b": [
-    [
-      "count",
-      "plural",
-      {
-        "one": "Afficher le message en file d’attente",
-        "other": ["Afficher les ", ["count"], " messages en file d’attente"]
-      }
-    ]
-  ],
   "5d10a3131a8d5949": "Automatisation",
   "5582011065039481": "Agent",
   "d506b798402041ab": "Envoyer maintenant",
   "0a390286be34ef82": "Enregistrement",
   "aa48b4d278b7fae5": "Modification dans la zone de saisie",
-  "49414ffb9aed57ab": "Retirer de la file d’attente",
   "de5c52c3f47ff209": "Envoyé par T3 Code",
   "ded43a280aed9f20": "Ouvrir le fil",
   "7635dd64bbbe10ec": "Ouvrir l’automatisation",
@@ -10859,10 +10823,8 @@
   "3e43ba38dc317506": ["Fusionner cette conversation dans ", ["parentTitle"]],
   "74a75caba8d196d3": "Fusionner cette conversation dans sa source",
   "70072b424c800470": ["Arrêter le sous-agent ", ["threadTitle"]],
-  "010274c4de338057": ["Lignée · ", ["runningCount"], " en cours"],
   "205aebd39280171b": "Lignée",
   "e9cc11706d0f04d4": "Plus d’actions sur le fil",
-  "e570baebc968676c": ["Discussions annexes · ", ["runningSideChats"], " en cours"],
   "f3867dc4375508d8": "Discussions annexes",
   "89dbdb4e59a009c0": [
     "Échec de ",
@@ -10937,7 +10899,6 @@
   "2eb5dc55455e0d27": "(réponse vide)",
   "afe99176d9110617": "Créer un fork depuis cette réponse",
   "11fc20f20336b19a": "Répondre à cette réponse",
-  "f6958f38dc87c712": "Créer un fork depuis cette réponse",
   "72f8e14b1246d224": "Répondre à cette réponse",
   "b4d65967585aebbc": ["Aller au message : ", ["text"]],
   "2e428efbedf8ca48": "Tour précédent",
@@ -11718,7 +11679,6 @@
   ],
   "994ab7ae7bbd56f2": "Interrompez le tour en cours avant de restaurer des points de contrôle.",
   "6742616f8bdf1698": ["Fork de ", ["title"]],
-  "fdf333d770d205eb": "Impossible de créer un fork depuis cette réponse.",
   "9c6f5ea8d239c0b5": "Le fork a été créé, mais les données de son fil ne sont pas parvenues à ce client. Reconnectez-vous et essayez de l’ouvrir depuis la barre latérale.",
   "073385b60f0e5c2c": "Les limites d’utilisation ne sont pas disponibles pour ce fournisseur",
   "4640f697bfdc6447": "approbations",
@@ -18764,7 +18724,6 @@
   "8b479a8cc85ec5d8": "Rechercher des fils",
   "93b04434101c9bf1": "Rechercher dans tous les fils...",
   "541e21fa1e96b792": "La tâche planifiée est incomplète",
-  "e27927a14d0cbb8a": "Ajoutez un titre, un prompt, un projet et un modèle.",
   "a401b88ac0ef40f3": "Filtre non valide",
   "c41d78e668dd462a": "Le secret de signature est requis",
   "7d244941d6f1de30": "Saisissez l’en-tête de signature et le secret.",
@@ -22057,7 +22016,6 @@
   "59e6cdf357f52c19": "La ligne indique où en serait une consommation régulière.",
   "82f94ffdb2c10992": "Utiliser un crédit de réinitialisation ?",
   "2ddc8e12899a5f25": "Utiliser le crédit",
-  "41f3328940bf1211": ["Compte ", ["initials"]],
   "21fbd82ecb2862c7": "Forfait",
   "542b6cc324265cb6": "Via",
   "b542cf2e60ab1a0a": "Restant",
@@ -22068,30 +22026,8 @@
   "978ddc74c8ebe025": ["+", ["percent"], " % du quota"],
   "1d276746d73a51bd": "Utilisation du crédit de réinitialisation…",
   "06ec0d8964fa64d8": [["name"], " : ", ["remaining"], " % restant"],
-  "a8a79aa2f38c0d46": "Segment",
-  "6bbf019322d4310a": "Plafond de 0 $",
   "809a44f7d19a7a67": "Gérer l’utilisation",
   "a00e74aaa421c524": "restant",
-  "79dc57b3b1a40f91": [
-    {
-      "t": "span",
-      "i": 1,
-      "c": [
-        "↻ +",
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "dans ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
   "8bd6f07136317c8f": "Aucun fournisseur des environnements sélectionnés ne signale de limites d’abonnement.",
   "87f5d0c61b335f38": "Consultez l’utilisation dans ChatGPT avec votre compte connecté.",
   "d57eef71f53204b9": "Coût",
