@@ -604,6 +604,7 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
     updateProviderInstance: () => Effect.die("Unexpected provider mutation"),
     getDisabledSkills: () => Effect.die("Unexpected disabled-skill read"),
     updateProjectMcpServer: () => Effect.die("Unexpected MCP server update"),
+    updateSettingsWith: () => Effect.die("Unexpected settings update"),
     withSettingsSnapshot: (use) => Ref.get(settings).pipe(Effect.flatMap(use)),
     streamChanges: Stream.fromPubSub(settingsChanges),
     subscribeChanges: PubSub.subscribe(settingsChanges).pipe(

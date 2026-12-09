@@ -1,0 +1,151 @@
+import { describe, expect, it } from "@effect/vitest";
+import { ProviderInstanceId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+
+import * as AgentSettings from "./agentSettings.fork.ts";
+import { checkAgentSettingsPatch } from "./agentSettingsPolicy.fork.ts";
+import * as Settings from "./serverSettings.ts";
+
+// Encoded settings as settings.json holds them; only the keys the rows touch.
+const current = {
+  providerInstances: {
+    codex: { driver: "codex", config: { binaryPath: "codex", autoCompactLimits: {} } },
+    work: { driver: "claudeAgent", config: { autoCompactLimits: { opus: 300000 } } },
+  },
+  projectSettingsOverrides: {
+    risky: { defaultRuntimeMode: "full-access", defaultAutoPull: true },
+    plain: { defaultAutoPull: true },
+  },
+  defaultAutoPull: false,
+};
+
+const outcome = (patch: unknown) => {
+  const { denied, invalid } = checkAgentSettingsPatch(current, patch);
+  return {
+    denied: denied.map(({ path }) => path.join(".")),
+    invalid: invalid.map(({ path }) => path.join(".")),
+  };
+};
+
+describe("agent settings policy", () => {
+  it.each([
+    ["an agent leaf", { defaultAutoPull: true }],
+    [
+      "a token limit for one model",
+      { providerInstances: { codex: { config: { autoCompactLimits: { "gpt-5.1": 200000 } } } } },
+    ],
+    [
+      "removing a map that holds only agent values",
+      { providerInstances: { work: { config: { autoCompactLimits: null } } } },
+    ],
+    // Merging into an entry keeps its other keys, so resending the user's values changes nothing.
+    [
+      "an entry resent with its user values unchanged",
+      {
+        providerInstances: {
+          codex: { driver: "codex", config: { binaryPath: "codex", autoCompactLimits: { a: 1 } } },
+        },
+      },
+    ],
+    [
+      "a default instance with no entry yet",
+      { providerInstances: { claudeAgent: { config: { steerDelivery: "toolBoundary" } } } },
+    ],
+    [
+      "removing a project's overrides that are all the agent's",
+      { projectSettingsOverrides: { plain: null } },
+    ],
+  ])("allows %s", (_name, patch) => {
+    expect(outcome(patch)).toEqual({ denied: [], invalid: [] });
+  });
+
+  it.each([
+    [
+      "a user leaf",
+      { providerInstances: { codex: { config: { binaryPath: "/tmp/x" } } } },
+      "providerInstances.codex.config.binaryPath",
+    ],
+    [
+      "changing a driver",
+      { providerInstances: { codex: { driver: "claudeAgent" } } },
+      "providerInstances.codex.driver",
+    ],
+    ["deleting an instance", { providerInstances: { codex: null } }, "providerInstances.codex"],
+    ["deleting every instance", { providerInstances: null }, "providerInstances"],
+    [
+      "replacing an instance with a non-object",
+      { providerInstances: { codex: "codex" } },
+      "providerInstances.codex",
+    ],
+    [
+      "deleting a config holding a binary path",
+      { providerInstances: { codex: { config: null } } },
+      "providerInstances.codex.config",
+    ],
+    [
+      "adding an instance",
+      { providerInstances: { extra: { driver: "codex", config: {} } } },
+      "providerInstances.extra",
+    ],
+    [
+      "a project's runtime mode",
+      { projectSettingsOverrides: { plain: { defaultRuntimeMode: "full-access" } } },
+      "projectSettingsOverrides.plain.defaultRuntimeMode",
+    ],
+    [
+      "deleting a project's overrides that hold a runtime mode",
+      { projectSettingsOverrides: { risky: null } },
+      "projectSettingsOverrides.risky",
+    ],
+    ["a secret reference", { speechModelId: { provider: "vault", reference: "speech/key" } }, ""],
+  ])("denies %s", (_name, patch, path) => {
+    expect(outcome(patch).denied).toEqual([path]);
+  });
+
+  it("rejects a token limit that is not a positive whole number", () => {
+    expect(
+      outcome({ providerInstances: { codex: { config: { autoCompactLimits: { luna: "200k" } } } } })
+        .invalid,
+    ).toEqual(["providerInstances.codex.config.autoCompactLimits.luna"]);
+  });
+});
+
+describe("agent settings service", () => {
+  it.effect("sets a default instance's token limit on a fresh install", () =>
+    Effect.gen(function* () {
+      const changed = yield* AgentSettings.update({
+        providerInstances: { codex: { config: { autoCompactLimits: { "gpt-luna": 200000 } } } },
+      });
+      expect(changed).toEqual({
+        providerInstances: { codex: { config: { autoCompactLimits: { "gpt-luna": 200000 } } } },
+      });
+      const saved = yield* (yield* Settings.ServerSettingsService).getSettings;
+      expect(saved.providerInstances[ProviderInstanceId.make("codex")]).toMatchObject({
+        driver: "codex",
+        config: { autoCompactLimits: { "gpt-luna": 200000 } },
+      });
+    }).pipe(Effect.provide(Settings.layerTest())),
+  );
+
+  it.effect("changes nothing and tells the agent to ask the user when a key is the user's", () =>
+    Effect.gen(function* () {
+      const error = yield* AgentSettings.update({
+        defaultAutoPull: true,
+        enableAgentBrowserAccess: false,
+      }).pipe(Effect.as("saved"), Effect.flip);
+      expect(error.message).toContain("enableAgentBrowserAccess");
+      expect(error.message).toContain("settings.json");
+      const saved = yield* (yield* Settings.ServerSettingsService).getSettings;
+      expect(saved.defaultAutoPull).toBe(false);
+    }).pipe(Effect.provide(Settings.layerTest())),
+  );
+
+  it.effect("reads a saved secret only as stored", () =>
+    Effect.gen(function* () {
+      const value = yield* AgentSettings.read(["cloudSpeechCredentials"]);
+      expect(value).toEqual({ openai: { stored: true }, xai: "", openrouter: "" });
+    }).pipe(
+      Effect.provide(Settings.layerTest({ cloudSpeechCredentials: { openai: "sk-test-secret" } })),
+    ),
+  );
+});

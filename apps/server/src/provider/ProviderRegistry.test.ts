@@ -458,6 +458,7 @@ function makeMutableServerSettingsService(
         }),
       getDisabledSkills: () => Effect.die("Unexpected disabled-skill read"),
       updateProjectMcpServer: () => Effect.die("Unexpected MCP server update"),
+      updateSettingsWith: () => Effect.die("Unexpected settings update"),
       withSettingsSnapshot: (use) => Ref.get(settingsRef).pipe(Effect.flatMap(use)),
       get streamChanges() {
         return Stream.fromPubSub(changes);

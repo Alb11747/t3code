@@ -1,0 +1,56 @@
+import { OrchestratorMcpFailure, type ServerSettingsError } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+
+import * as AgentSettings from "../../../agentSettings.fork.ts";
+import * as Environment from "../../../environment/ServerEnvironment.ts";
+import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as McpToolAccess from "../../McpToolAccess.ts";
+import { readCaller } from "../../threadAccess.ts";
+import { SettingsToolkit } from "./tools.fork.ts";
+
+const thisEnvironment = Effect.gen(function* () {
+  const context = yield* readCaller();
+  const descriptor = yield* (yield* Environment.ServerEnvironment).getDescriptor;
+  if (descriptor.environmentId !== context.scope.environmentId) {
+    return yield* new OrchestratorMcpFailure({
+      code: "capability_denied",
+      message: "This credential belongs to another environment.",
+    });
+  }
+});
+
+const failure = (error: AgentSettings.AgentSettingsError | ServerSettingsError) =>
+  new OrchestratorMcpFailure({
+    code:
+      error._tag === "ServerSettingsError"
+        ? "orchestration_error"
+        : error.reason === "denied"
+          ? "capability_denied"
+          : "invalid_request",
+    message: error.message,
+  });
+
+export const layer = McpToolAccess.toLayer(SettingsToolkit, {
+  t3_settings_read: McpToolAccess.reads(({ path }) =>
+    Effect.gen(function* () {
+      yield* thisEnvironment;
+      return { value: yield* AgentSettings.read(path ?? []).pipe(Effect.mapError(failure)) };
+    }),
+  ),
+  t3_settings_update: McpToolAccess.writesEnvironment(({ patch }, check) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.McpInvocationContext;
+      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+      const update = Effect.gen(function* () {
+        // The turn may have ended, or the thread's modes changed, while this waited for the lock.
+        yield* check;
+        yield* thisEnvironment;
+        return { changed: yield* AgentSettings.update(patch).pipe(Effect.mapError(failure)) };
+      });
+      return yield* scope.thread === undefined
+        ? update
+        : executor.withLock(scope.thread.threadId, update);
+    }),
+  ),
+});
