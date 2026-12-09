@@ -202,15 +202,19 @@ export function UsageLimitsPooled({
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
   const quotaSources = collectHttpQuotaSources(presentations);
   const arranged = arrangeUsageLimits(pools, quotaSources, presentations);
+  const providerQuotaSources = arranged.providerQuotaSources.filter(
+    ({ driver }) => !hiddenDrivers?.has(driver),
+  );
   const codexCreditSources = collectCodexCreditPolicies(presentations);
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
   return (
     <div className="flex flex-col gap-8">
-      {pools.length === 0 &&
+      {arranged.pools.length === 0 &&
       notices.length === 0 &&
       externalLinks.length === 0 &&
-      quotaSources.length === 0 &&
+      providerQuotaSources.length === 0 &&
+      arranged.otherQuotaSources.length === 0 &&
       codexCreditSources.length === 0 ? (
         <p className="text-sm text-muted-foreground">
           <T>No provider on the selected environments reports subscription limits.</T>
@@ -218,17 +222,11 @@ export function UsageLimitsPooled({
       ) : null}
       <UsageLimitPools
         pools={arranged.pools}
-        inserts={arranged.providerQuotaSources.flatMap(({ source, driver }) =>
-          hiddenDrivers?.has(driver)
-            ? []
-            : [
-                {
-                  key: source.key,
-                  driver,
-                  node: <HttpQuotaSourceCard source={source} now={now} />,
-                },
-              ],
-        )}
+        inserts={providerQuotaSources.map(({ source, driver }) => ({
+          key: source.key,
+          driver,
+          node: <HttpQuotaSourceCard source={source} now={now} />,
+        }))}
         environmentIds={[...presentations.keys()]}
         now={now}
       />

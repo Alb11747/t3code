@@ -76,6 +76,7 @@ import {
 } from "../provider/ThreadAccountRouting.fork.ts";
 import * as Settings from "../serverSettings.ts";
 import { routerProviderOf } from "./cliproxyApi.ts";
+import { makeAntigravityUsageFreshener } from "./antigravityUsageFreshness.fork.ts";
 import { accountPaceRows } from "./pacedSessions.fork.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
 import * as UsageResetSnoozeService from "./UsageResetSnoozeService.fork.ts";
@@ -365,6 +366,7 @@ export class ThreadAccounts extends Context.Reference<{
 /** @public */
 export const make = Effect.gen(function* () {
   const providers = yield* ProviderRegistry.ProviderRegistry;
+  const freshenAntigravityUsage = makeAntigravityUsageFreshener(providers);
   const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const sources = yield* UsageLimitSources.UsageLimitSources;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -1552,6 +1554,7 @@ export const make = Effect.gen(function* () {
   });
 
   const usage = Effect.fn("ThreadAccounts.usage")(function* (input: ThreadAccountUsageInput) {
+    yield* freshenAntigravityUsage();
     const [providerList, snapshots, settings] = yield* Effect.all([
       providers.getProviders,
       sources.current,
