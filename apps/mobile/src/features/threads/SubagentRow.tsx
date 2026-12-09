@@ -8,7 +8,6 @@ import {
   resolveSubagentMetadata,
   subagentCardDetail,
 } from "@t3tools/client-runtime/state/subagent-display";
-import { threadPacedWait } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
 import { formatSubagentEffort } from "@t3tools/client-runtime/state/thread-execution";
 import type { EnvironmentId, OrchestrationV2Subagent } from "@t3tools/contracts";
@@ -59,7 +58,7 @@ export function SubagentRow(props: {
   const held =
     childShell != null &&
     isActiveSubagentStatus(props.subagent.status) &&
-    (threadPacedWait(childShell) || childShell.keepWarmStalled === true);
+    childShell.keepWarmStalled === true;
   const presentation = resolveSubagentRowPresentation(
     props.subagent,
     props.canOpenRemote,

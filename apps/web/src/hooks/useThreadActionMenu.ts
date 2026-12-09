@@ -25,7 +25,6 @@ import {
   type ScopedThreadRef,
   type ThreadId,
   type ContextMenuSource,
-  pacedForMenu,
   coordinatorForMenu,
 } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
@@ -43,7 +42,6 @@ import {
   compactBeforeCacheExpiresChoice,
   codexThreadPolicyAction,
   isThreadTriageAction,
-  pacedChoiceAction,
   threadActionRequiresOperate,
   type ThreadActionMenuId,
 } from "../components/threadActionMenu.logic";
@@ -199,7 +197,6 @@ export function useThreadActionMenu(input: {
         thread.autoSettleAlwaysAt === undefined ? undefined : thread.autoSettleAlwaysAt != null,
       compactBeforeCacheExpires: thread.compactBeforeCacheExpires,
       compactOnce: thread.compactOnce,
-      paced: pacedForMenu(thread.paced, threadProvider),
       routerCoordinator: coordinatorForMenu(thread.routerCoordinator, threadProvider),
       routerCoordinatorCodex: providerDriver === "codex",
       reportTopLevel: reportFoldMenuState(thread, readThreadShells()),
@@ -400,20 +397,6 @@ export function useThreadActionMenu(input: {
               input: {
                 threadId: threadRef.threadId,
                 foldChildren: thread.foldChildren === false ? null : false,
-              },
-            }),
-          );
-          return;
-        case "paced:off":
-        case "paced:5h":
-        case "paced:7d":
-        case "paced:both":
-          await reportFailure(m(msg("Failed to update pacing")), () =>
-            updateThreadMetadata({
-              environmentId: threadRef.environmentId,
-              input: {
-                threadId: threadRef.threadId,
-                paced: pacedChoiceAction(action),
               },
             }),
           );

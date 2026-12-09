@@ -12,8 +12,6 @@ import {
   type OrchestrationV2Command,
   autoSettleChoiceOf,
   autoSettleFromChoice,
-  pacedChoiceOf,
-  pacedFromChoice,
   threadAccountChoiceFor,
   threadAccountChoiceStalls,
 } from "@t3tools/contracts";
@@ -331,7 +329,6 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       input.planUsageOnly === undefined &&
       input.codexFunding === undefined &&
       input.codexQuotaWait === undefined &&
-      input.paced === undefined &&
       input.coordinator === undefined &&
       input.autoSettle === undefined &&
       input.reportTo === undefined &&
@@ -367,7 +364,6 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           planUsageOnly: shell.planUsageOnly ?? false,
           ...(shell.codexFunding === undefined ? {} : { codexFunding: shell.codexFunding }),
           ...(shell.codexQuotaWait === undefined ? {} : { codexQuotaWait: shell.codexQuotaWait }),
-          paced: pacedChoiceOf(thread.paced),
           coordinator: thread.routerCoordinator === true,
           ...((yield* routerCoordinatorPending(projection)) ? { coordinatorPending: true } : {}),
           autoSettle: autoSettleChoiceOf(thread),
@@ -551,7 +547,6 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           input.planUsageOnly !== undefined ||
           input.codexFunding !== undefined ||
           input.codexQuotaWait !== undefined ||
-          input.paced !== undefined ||
           input.coordinator !== undefined ||
           reportTo !== undefined ||
           input.foldChildren !== undefined
@@ -575,7 +570,6 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
               ...(input.codexQuotaWait === undefined
                 ? {}
                 : { codexQuotaWait: input.codexQuotaWait }),
-              ...(input.paced === undefined ? {} : { paced: pacedFromChoice(input.paced) }),
               ...(input.coordinator === undefined ? {} : { routerCoordinator: input.coordinator }),
               ...(reportTo === undefined ? {} : { reportTo }),
               ...(input.foldChildren === undefined ? {} : { foldChildren: input.foldChildren }),
@@ -622,7 +616,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         return {
           sequence: yield* required(
             sequence,
-            "modelSelection`, `compactBeforeCacheExpires`, `compactAfterIdle`, `autoCompactLimit`, `paced`, `coordinator`, `autoSettle`, `reportTo` or `account",
+            "modelSelection`, `compactBeforeCacheExpires`, `compactAfterIdle`, `autoCompactLimit`, `coordinator`, `autoSettle`, `reportTo` or `account",
           ),
           ...(modelSelection === undefined ? {} : { modelSelection }),
           ...(accountWarning === undefined ? {} : { accountWarning }),

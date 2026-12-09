@@ -47,46 +47,20 @@ export const threadAccountChoiceStalls = (choice: ThreadAccountChoice, now: numb
   return choice.stall || (resumesAt !== null && resumesAt <= now);
 };
 
-/** Fork: a usage window a paced thread keeps pace with: the 5-hour or the weekly one. */
-export const PacedWindow = Schema.Literals(["5h", "7d"]);
-export type PacedWindow = typeof PacedWindow.Type;
-
-/**
- * Fork: a low-importance thread that waits while an account it uses is ahead of pace in a chosen
- * window. The router holds Claude's requests; T3 holds a Codex thread's next turn start.
- */
-export const ThreadPaced = Schema.Struct({ windows: Schema.NonEmptyArray(PacedWindow) });
-export type ThreadPaced = typeof ThreadPaced.Type;
+/** Fork: a usage window by its router name: the 5-hour or the weekly one. */
+export const UsageWindowKey = Schema.Literals(["5h", "7d"]);
+export type UsageWindowKey = typeof UsageWindowKey.Type;
 
 /** Fork: whether the provider's requests go through a CLI Proxy hub. */
 export const providerBehindHub = (provider: Pick<ServerProvider, "auth" | "usageLimits">) =>
   provider.auth.type === "customEndpoint" ||
   (provider.usageLimits?.unavailable?.reason === "unsupported" && provider.auth.type !== "apiKey");
 
-/**
- * Fork: whether pacing can hold a thread on this provider: the quota router paces Claude, and T3
- * holds Codex turns, both only behind a hub. Elsewhere a paced setting does nothing.
- */
-export const providerSupportsPacing = (
+/** Fork: whether the quota router routes this provider's requests: Claude or Codex behind a hub. */
+export const providerBehindRouter = (
   provider: Pick<ServerProvider, "driver" | "auth" | "usageLimits">,
 ): boolean =>
   (provider.driver === "codex" || provider.driver === "claudeAgent") && providerBehindHub(provider);
-
-/**
- * Fork: a thread's pacing as menus offer it: undefined (hidden) where pacing would do nothing, unless
- * it is already set, so it can still be turned off. `provider` is the thread's provider, or whether
- * it supports pacing.
- */
-export const pacedForMenu = (
-  paced: ThreadPaced | null | undefined,
-  provider: Pick<ServerProvider, "driver" | "auth" | "usageLimits"> | boolean | undefined,
-): ThreadPaced | null | undefined =>
-  paced !== null ||
-  (typeof provider === "boolean"
-    ? provider
-    : provider !== undefined && providerSupportsPacing(provider))
-    ? paced
-    : undefined;
 
 /**
  * Fork: the Coordinator mark as menus offer it: undefined (hidden) off a hub, where nothing reads
@@ -97,7 +71,7 @@ export const coordinatorForMenu = (
   provider: Pick<ServerProvider, "driver" | "auth" | "usageLimits"> | undefined,
 ): boolean | undefined =>
   coordinator === true ||
-  (coordinator === false && provider !== undefined && providerSupportsPacing(provider))
+  (coordinator === false && provider !== undefined && providerBehindRouter(provider))
     ? coordinator
     : undefined;
 
@@ -138,8 +112,6 @@ export const ThreadAccountState = Schema.NullOr(
     accounts: Schema.Array(UsageLimitSourceAccount),
     /** The account the router would use for this thread's next request, when it can tell. */
     next: Schema.NullOr(RouterAccountAlias),
-    /** The account new threads of this provider prefer. */
-    steer: Schema.NullOr(RouterAccountAlias),
     /** The account an account-bound conversation is tied to; only an explicit move changes it. */
     owner: Schema.NullOr(RouterAccountAlias),
     /** The host takes `compactFirst` on a set; older hosts omit it and would switch at once. */
@@ -171,7 +143,7 @@ export const ThreadAccountPreview = Schema.NullOr(
     account: Schema.NullOr(RouterAccountAlias),
     /** The account the conversation is on now, when the router knows it. */
     current: Schema.NullOr(RouterAccountAlias),
-    /** The router's reason, such as `warm`, `pinned`, `steered` or `placed`. */
+    /** The router's reason, such as `warm`, `pinned` or `placed`. */
     basis: Schema.NullOr(Schema.String),
     /** An older router answered for the next ordinary request instead of this kind. */
     approximate: Schema.Boolean,
@@ -205,27 +177,9 @@ export const ThreadAccountSetInput = Schema.Struct({
 });
 export type ThreadAccountSetInput = typeof ThreadAccountSetInput.Type;
 
-/** The quota router's provider names, which its steers are keyed by. */
+/** The quota router's provider names. */
 export const RouterProvider = Schema.Literals(["claude", "codex"]);
 export type RouterProvider = typeof RouterProvider.Type;
-
-/**
- * `account: null` lets the router place new threads of the provider again. The second form needs
- * no provider instance: an account names its hub and provider, and a clear names the provider
- * (on `sourceId`, else on every hub listing its accounts).
- */
-export const ThreadAccountSteerInput = Schema.Union([
-  Schema.Struct({
-    instanceId: ProviderInstanceId,
-    account: Schema.NullOr(RouterAccountAlias),
-  }),
-  Schema.Struct({
-    sourceId: Schema.optional(UsageLimitSourceId),
-    provider: Schema.optional(RouterProvider),
-    account: Schema.NullOr(RouterAccountAlias),
-  }),
-]);
-export type ThreadAccountSteerInput = typeof ThreadAccountSteerInput.Type;
 
 export const ThreadAccountRoutingInput = Schema.Struct({ sourceId: UsageLimitSourceId });
 export type ThreadAccountRoutingInput = typeof ThreadAccountRoutingInput.Type;
@@ -241,14 +195,6 @@ const RoutedThread = Schema.NullOr(Schema.Struct({ id: ThreadId, title: Schema.S
 const routingNaming = <Account extends Schema.Top>(account: Account) =>
   Schema.NullOr(
     Schema.Struct({
-      steers: Schema.Array(
-        Schema.Struct({
-          provider: RouterProvider,
-          account,
-          active: Schema.Boolean,
-          expiresAt: Schema.optional(IsoDateTime),
-        }),
-      ),
       pins: Schema.Array(
         Schema.Struct({
           account,
@@ -287,22 +233,6 @@ const routingNaming = <Account extends Schema.Top>(account: Account) =>
       ),
       /** Declared subscription ends; they stay until removed, also once passed. */
       ends: Schema.optional(Schema.Array(Schema.Struct({ account, endsAt: IsoDateTime }))),
-      /**
-       * Fork: each account's use against its pace line (percent of the window); paced threads
-       * wait while `ahead`, until `until`. Absent from routers without pacing.
-       */
-      pace: Schema.optional(
-        Schema.Array(
-          Schema.Struct({
-            account,
-            window: PacedWindow,
-            used: Schema.Number,
-            line: Schema.Number,
-            ahead: Schema.Boolean,
-            until: Schema.NullOr(IsoDateTime),
-          }),
-        ),
-      ),
     }),
   );
 export const ThreadAccountRouting = routingNaming(RouterAccountAlias);
@@ -338,7 +268,7 @@ export const AccountName = Schema.String;
 /** One account's quota as the server last read it, without credential details. */
 export const AccountUsageSummary = Schema.Struct({
   driver: ProviderDriverKind,
-  /** A hub account's name, which pins, steers and ends use; it stands in for `email` and `plan`. */
+  /** A hub account's name, which pins and ends use; it stands in for `email` and `plan`. */
   account: Schema.optional(AccountName),
   email: Schema.optional(Schema.String),
   plan: Schema.optional(Schema.String),
@@ -417,12 +347,10 @@ export const ThreadAccountUsage = Schema.Struct({
       routing: Schema.optional(routingNaming(AccountName)),
       routingCounts: Schema.optional(
         Schema.Struct({
-          steers: NonNegativeInt,
           pins: NonNegativeInt,
           held: NonNegativeInt,
           margins: NonNegativeInt,
           ends: NonNegativeInt,
-          pace: NonNegativeInt,
         }),
       ),
     }),
@@ -434,7 +362,7 @@ export const ThreadAccountUsage = Schema.Struct({
       current: Schema.NullOr(AccountName),
       /** The account the router would send the thread's next request to. */
       next: Schema.NullOr(AccountName),
-      /** Why the router picks `next`, such as `pinned`, `warm`, `steered` or `placed`. */
+      /** Why the router picks `next`, such as `pinned`, `warm` or `placed`. */
       basis: Schema.NullOr(Schema.String),
       /** The account it would continue on after a compaction; absent when the router cannot tell. */
       afterCompaction: Schema.optional(AccountName),

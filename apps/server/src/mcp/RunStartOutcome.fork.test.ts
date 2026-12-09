@@ -40,10 +40,8 @@ const setup = (
       | "starting"
       | "preparing"
       | "completed"
-      | "starting-paced"
       | "started"
       | "held"
-      | "paced"
       | "failed"
       | "accepted-failed" = "starting";
     let completeOnProviderRead = false;
@@ -59,13 +57,9 @@ const setup = (
                 status:
                   state === "held" || state === "started"
                     ? "running"
-                    : state === "paced"
-                      ? "queued"
-                      : state === "accepted-failed"
-                        ? "failed"
-                        : state === "starting-paced"
-                          ? "starting"
-                          : state,
+                    : state === "accepted-failed"
+                      ? "failed"
+                      : state,
                 activeAttemptId: provider === undefined ? null : "attempt:startup",
                 rootNodeId: "node:startup",
               },
@@ -103,8 +97,7 @@ const setup = (
         }),
       getThreadShell: () =>
         Effect.sync(() => ({
-          activeRunId: state === "paced" ? null : runId,
-          pacedUntil: state === "paced" || state === "starting-paced" ? resetAt : null,
+          activeRunId: runId,
           deletedAt: null,
           lastError: "An unrelated run failed.",
           keepWarmHold: state === "held" ? hold : null,
@@ -185,7 +178,6 @@ it.effect.each([
     flags: { waitingForAccount: true, resetUnknown: true },
     action: "stop_waiting",
   },
-  { kind: "paced", flags: { paced: true, usageHoldOverride: true }, action: "release" },
   { kind: "reserve", flags: { protectedReserve: true }, action: "switch" },
   { kind: "short_cap", flags: { reason: "short_cap", usageHoldOverride: true }, action: "release" },
 ] as const)(
@@ -218,30 +210,6 @@ it.effect("uses the persisted startup failure even if the provider never accepts
       state: "failed",
       reason: "Account refused the request.",
     });
-  }),
-);
-
-it.effect("reports a Codex pacing hold while its first turn is still queued", () =>
-  Effect.gen(function* () {
-    const harness = yield* setup();
-    yield* harness.move("paced");
-    const waiting = yield* Effect.forkScoped(harness.wait);
-    yield* TestClock.adjust("15 seconds");
-    const outcome = yield* Fiber.join(waiting);
-    assert.equal(outcome.state, "held");
-    if (outcome.state === "held") assert.equal(outcome.until, resetAt);
-  }),
-);
-
-it.effect("waits for an in-flight Codex start when the next turn becomes paced", () =>
-  Effect.gen(function* () {
-    const harness = yield* setup("codex", "weak");
-    const waiting = yield* Effect.forkScoped(harness.wait);
-    yield* Deferred.await(harness.listening);
-    yield* harness.move("starting-paced");
-    yield* TestClock.adjust("1 second");
-    yield* harness.move("started");
-    assert.equal((yield* Fiber.join(waiting)).state, "started");
   }),
 );
 

@@ -38,13 +38,11 @@ describe("makeSubagentChildThread", () => {
     },
   );
 
-  it("starts with its own pacing and cannot inherit permission to spend credits", () => {
+  it("cannot inherit permission to spend credits", () => {
     const child = makeSubagentChildThread({
       parentThread: {
         id: "parent",
         lineage: { rootThreadId: "parent" },
-        paced: { windows: ["5h"] },
-        pacedUntil: "2026-11-27T12:00:00.000Z",
         codexFunding: "allow-credits",
       } as never,
       childThreadId: "child" as never,
@@ -57,8 +55,6 @@ describe("makeSubagentChildThread", () => {
       createdBy: "agent",
       creationSource: "mcp",
     });
-    expect(child.paced).toBeNull();
-    expect(child.pacedUntil).toBeNull();
     expect(child.codexFunding).toBe("inherit");
   });
 

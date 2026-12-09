@@ -171,7 +171,6 @@ export interface UpdateThreadMetadataInput extends ThreadCommandInput {
   readonly linkedPullRequest?: ThreadLinkedPullRequest | null;
   readonly contextNote?: import("@t3tools/contracts").ThreadContextNoteUpdate | null;
   readonly compactBeforeCacheExpires?: boolean | null | "once";
-  readonly paced?: import("@t3tools/contracts").ThreadPaced | null;
   readonly routerCoordinator?: boolean;
   /** Fork: false lists this thread's reporting threads at the top level; null resets it. */
   readonly foldChildren?: boolean | null;
@@ -831,7 +830,6 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
       input.linkedPullRequest !== undefined ||
       input.contextNote !== undefined ||
       input.compactBeforeCacheExpires !== undefined ||
-      input.paced !== undefined ||
       input.routerCoordinator !== undefined ||
       input.foldChildren !== undefined ||
       input.planUsageOnly !== undefined ||
@@ -850,7 +848,6 @@ export const updateThreadMetadata = Effect.fn("EnvironmentCommands.updateThreadM
         ...(input.compactBeforeCacheExpires === undefined
           ? {}
           : { compactBeforeCacheExpires: input.compactBeforeCacheExpires }),
-        ...(input.paced === undefined ? {} : { paced: input.paced }),
         ...(input.routerCoordinator === undefined
           ? {}
           : { routerCoordinator: input.routerCoordinator }),

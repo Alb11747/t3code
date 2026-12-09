@@ -130,16 +130,7 @@ export class UsageLimitSources extends Context.Service<
     ) => Effect.Effect<string>;
   } & Pick<
     CliproxyApi,
-    | "nextPick"
-    | "pin"
-    | "unpin"
-    | "pace"
-    | "unpace"
-    | "steer"
-    | "unsteer"
-    | "margin"
-    | "subscriptionEnd"
-    | "accountSwitches"
+    "nextPick" | "pin" | "unpin" | "margin" | "subscriptionEnd" | "accountSwitches"
   >
 >()("t3/usage/UsageLimitSources") {}
 
@@ -152,7 +143,7 @@ const IDLE_REFRESH_MS = 15 * 60_000;
 // Bounds a whole refresh, which holds the refresh lock; each hub call has its own shorter limit.
 const REFRESH_TIMEOUT = "2 minutes";
 
-/** A listing's account names; pace numbers in it change on every read. */
+/** A listing's account names, without fields that change on every read. */
 const listingNames = (listing: RouterListing) =>
   JSON.stringify(
     listing?.map((entry) => [
@@ -817,10 +808,6 @@ export const make = Effect.gen(function* () {
     removedEndAlias,
     pin: api.pin,
     unpin: api.unpin,
-    pace: api.pace,
-    unpace: api.unpace,
-    steer: api.steer,
-    unsteer: api.unsteer,
     margin: api.margin,
     subscriptionEnd: api.subscriptionEnd,
     accountSwitches: api.accountSwitches,

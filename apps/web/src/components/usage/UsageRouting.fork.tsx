@@ -6,7 +6,6 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
-  RouterProvider,
   ThreadAccountRouting,
   ThreadId,
   UsageLimitSourceSnapshot,
@@ -23,31 +22,19 @@ import { accountLabel } from "../chat/threadAccountChoice.fork";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
-import { orderByUsageDriver } from "@t3tools/shared/usageProviderOrder";
 
-const ROUTER_PROVIDERS: ReadonlyArray<{
-  readonly provider: RouterProvider;
-  readonly driver: string;
-  readonly name: string;
-}> = orderByUsageDriver(
-  [
-    { provider: "claude", driver: "claudeAgent", name: "Claude" },
-    { provider: "codex", driver: "codex", name: "Codex" },
-  ],
-  ({ driver }) => driver,
-);
+// The drivers the quota router routes.
+const ROUTER_DRIVERS: ReadonlyArray<string> = ["claudeAgent", "codex"];
 
 /** Fork: whether a hub snapshot lists quota-router accounts, so its routing is worth reading. */
 export function routesThreads(source: UsageLimitSourceSnapshot): boolean {
   return source.accounts.some(
-    (account) =>
-      account.routerAlias !== undefined &&
-      ROUTER_PROVIDERS.some((entry) => entry.driver === account.driver),
+    (account) => account.routerAlias !== undefined && ROUTER_DRIVERS.includes(account.driver),
   );
 }
 
 /**
- * Fork: a CLI Proxy hub's steers and pins, as its quota router lists them. Renders nothing while
+ * Fork: a CLI Proxy hub's pins and held requests, as its quota router lists them. Renders nothing while
  * loading, on a read failure (stock hubs have no control endpoint) or with nothing to show.
  */
 export function UsageRouting(props: {
@@ -64,10 +51,7 @@ export function UsageRouting(props: {
   const routing = query.data;
   if (
     !routing ||
-    (routing.steers.length === 0 &&
-      routing.pins.length === 0 &&
-      !routing.held?.length &&
-      !routing.margins?.length)
+    (routing.pins.length === 0 && !routing.held?.length && !routing.margins?.length)
   ) {
     return null;
   }
@@ -86,7 +70,6 @@ function RoutingSection(props: {
   const { environmentId, source, routing } = props;
   const [busy, setBusy] = useState(false);
   const runSet = useAtomCommand(serverEnvironment.setThreadAccount, { reportFailure: false });
-  const runSteer = useAtomCommand(serverEnvironment.steerThreadAccount, { reportFailure: false });
   const permitted = useAtomValue(serverEnvironment.setThreadAccount.permissionAtom(environmentId));
   const nameOf = (alias: string) => {
     const account = source.accounts.find((candidate) => candidate.routerAlias === alias);
@@ -112,11 +95,6 @@ function RoutingSection(props: {
     ) : (
       <span className="font-mono">{session}…</span>
     );
-  const providers = ROUTER_PROVIDERS.filter((entry) =>
-    source.accounts.some(
-      (account) => account.driver === entry.driver && account.routerAlias !== undefined,
-    ),
-  );
 
   async function run(title: string, action: () => Promise<AtomCommandResult<unknown, unknown>>) {
     setBusy(true);
@@ -133,10 +111,6 @@ function RoutingSection(props: {
     props.refresh();
   }
 
-  const clearSteer = (provider: RouterProvider) =>
-    run(gt`Could not clear the account for new threads`, () =>
-      runSteer({ environmentId, input: { sourceId: source.id, provider, account: null } }),
-    );
   const removePin = (threadId: ThreadId) =>
     run(gt`Could not set the thread back to Automatic`, () =>
       runSet({ environmentId, input: { threadId, account: null } }),
@@ -149,38 +123,6 @@ function RoutingSection(props: {
           Routing · <Var>{props.label}</Var>
         </T>
       </h2>
-      <div className="flex flex-col gap-1">
-        <h3 className="text-xs text-muted-foreground">
-          <T>New threads</T>
-        </h3>
-        {providers.map(({ provider, name }) => {
-          const steer = routing.steers.find((candidate) => candidate.provider === provider);
-          return (
-            <RoutingRow
-              key={provider}
-              title={name}
-              detail={steer ? nameOf(steer.account) : gt`Automatic`}
-              inactive={
-                steer?.active === false
-                  ? gt`Saved in T3. It will be renewed on the hub shortly.`
-                  : undefined
-              }
-              action={
-                steer ? (
-                  <Button
-                    size="xs"
-                    variant="ghost"
-                    disabled={busy || !permitted}
-                    onClick={() => void clearSteer(provider)}
-                  >
-                    <T>Clear</T>
-                  </Button>
-                ) : null
-              }
-            />
-          );
-        })}
-      </div>
       {routing.pins.length > 0 ? (
         <div className="flex flex-col gap-1">
           <h3 className="text-xs text-muted-foreground">

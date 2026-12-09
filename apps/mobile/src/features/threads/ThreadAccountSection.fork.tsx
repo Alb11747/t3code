@@ -104,7 +104,6 @@ export function ThreadAccountSection(props: {
     routed ? previewFor("compaction") : null,
   );
   const runSet = useAtomCommand(serverEnvironment.setThreadAccount, { reportFailure: false });
-  const runSteer = useAtomCommand(serverEnvironment.steerThreadAccount, { reportFailure: false });
   const permitted = useAtomValue(
     serverEnvironment.setThreadAccount.permissionAtom(props.environmentId),
   );
@@ -122,7 +121,6 @@ export function ThreadAccountSection(props: {
     alias ? state.accounts.find((account) => account.routerAlias === alias) : undefined;
   const chosen = byAlias(choice?.account);
   const owner = byAlias(state.owner);
-  const steered = byAlias(state.steer);
   const driver = state.accounts[0]?.driver;
   const provider = PROVIDER_NAMES[driver ?? ""] ?? gt`Provider`;
   const canWaitForAccount = driver === "claudeAgent";
@@ -223,7 +221,6 @@ export function ThreadAccountSection(props: {
       title: label(account),
       detail: [
         nextAlias === account.routerAlias ? gt`in use` : undefined,
-        steered?.routerAlias === account.routerAlias ? gt`new threads` : undefined,
         describe(account, locale, messages),
       ]
         .filter(Boolean)
@@ -293,43 +290,6 @@ export function ThreadAccountSection(props: {
               }}
             />
           </View>
-        ) : null}
-        {chosen?.routerAlias && steered?.routerAlias !== chosen.routerAlias ? (
-          <Pressable
-            accessibilityRole="button"
-            disabled={disabled}
-            onPress={() =>
-              void run(() =>
-                runSteer({
-                  environmentId: props.environmentId,
-                  input: { instanceId: state.instanceId, account: chosen.routerAlias ?? null },
-                }),
-              )
-            }
-            className="min-h-11 justify-center bg-grouped-card px-4 py-2 active:bg-subtle"
-          >
-            <Text className="text-sm text-foreground">
-              {gt`Use for new ${{ provider }} threads too`}
-            </Text>
-          </Pressable>
-        ) : steered ? (
-          <Pressable
-            accessibilityRole="button"
-            disabled={disabled}
-            onPress={() =>
-              void run(() =>
-                runSteer({
-                  environmentId: props.environmentId,
-                  input: { instanceId: state.instanceId, account: null },
-                }),
-              )
-            }
-            className="min-h-11 justify-center bg-grouped-card px-4 py-2 active:bg-subtle"
-          >
-            <Text className="text-sm text-foreground">
-              {gt`Stop sending new ${{ provider }} threads to ${{ account: label(steered) }}`}
-            </Text>
-          </Pressable>
         ) : null}
       </View>
       {routeNote ? (

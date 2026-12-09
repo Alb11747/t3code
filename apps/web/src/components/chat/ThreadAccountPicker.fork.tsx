@@ -181,7 +181,6 @@ function ThreadAccountPickerChip(
   const [pendingMove, setPendingMove] = useState<UsageLimitSourceAccount | null>(null);
   const [busy, setBusy] = useState(false);
   const runSet = useAtomCommand(serverEnvironment.setThreadAccount, { reportFailure: false });
-  const runSteer = useAtomCommand(serverEnvironment.steerThreadAccount, { reportFailure: false });
   const permitted = useAtomValue(serverEnvironment.setThreadAccount.permissionAtom(environmentId));
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
 
@@ -321,22 +320,7 @@ function ThreadAccountPickerChip(
     void apply(alias, waits);
   }
 
-  async function steer(account: RouterAccountAlias | null) {
-    setBusy(true);
-    const result = await runSteer({
-      environmentId,
-      input: { instanceId: state.instanceId, account },
-    });
-    setBusy(false);
-    if (result._tag === "Failure") fail(gt`Could not change the account for new threads`, result);
-    // A steer moves where Automatic sends the next request; that is the user's own change.
-    else accountSendGuard.noteOwnChange(threadKey);
-    props.refresh();
-    previews.refresh();
-  }
-
   const isOpen = open || externallyOpen;
-  const steered = byAlias(state.steer);
   return (
     <>
       <Popover
@@ -422,7 +406,6 @@ function ThreadAccountPickerChip(
                 disabled={busy || (!isDraft && !permitted)}
                 title={accountLabel(account)}
                 inUse={next?.routerAlias === account.routerAlias}
-                forNewThreads={steered?.routerAlias === account.routerAlias}
                 detail={describeAccount(account, timestampFormat, messages)}
                 windows={accountWindows(account)}
                 onSelect={() => pick(account)}
@@ -464,25 +447,6 @@ function ThreadAccountPickerChip(
                 <p className="text-xs text-muted-foreground">{compactionNote}</p>
               ) : null}
               {isDraft ? null : <p className="text-xs text-muted-foreground">{contextNote}</p>}
-              {chosen?.routerAlias && steered?.routerAlias !== chosen.routerAlias ? (
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  disabled={busy || !permitted}
-                  onClick={() => void steer(chosen.routerAlias ?? null)}
-                >
-                  {gt`Use for new ${{ provider }} threads too`}
-                </Button>
-              ) : steered ? (
-                <Button
-                  size="xs"
-                  variant="ghost"
-                  disabled={busy || !permitted}
-                  onClick={() => void steer(null)}
-                >
-                  {gt`Stop sending new ${{ provider }} threads to ${{ account: accountShortLabel(steered, state.accounts) }}`}
-                </Button>
-              ) : null}
             </div>
           </div>
         </PopoverPopup>
@@ -578,7 +542,6 @@ function AccountOption(props: {
   readonly title: string;
   readonly detail: string;
   readonly inUse?: boolean;
-  readonly forNewThreads?: boolean;
   readonly windows?: ReturnType<typeof accountWindows>;
   readonly onSelect: () => void;
 }) {
@@ -605,11 +568,6 @@ function AccountOption(props: {
           {props.inUse ? (
             <Badge size="sm" variant="info">
               {gt`in use`}
-            </Badge>
-          ) : null}
-          {props.forNewThreads ? (
-            <Badge size="sm" variant="secondary">
-              {gt`new threads`}
             </Badge>
           ) : null}
         </span>

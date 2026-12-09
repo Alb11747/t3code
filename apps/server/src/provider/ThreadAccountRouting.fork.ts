@@ -24,14 +24,12 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import type { EventSinkV2Shape } from "../orchestration-v2/EventSink.ts";
-import * as Settings from "../serverSettings.ts";
 import { routerProviderOf } from "../usage/cliproxyApi.ts";
 import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 
-// The router rejects pins and steers that expire more than seven days ahead.
+// The router rejects pins that expire more than seven days ahead.
 const CONTROL_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000 - 60 * 60 * 1000;
-const STEER_RENEWAL = "6 hours";
 // Turn starts share a few effect-worker slots, so a dead hub must not hold them; a missed renewal
 // only lets the week-long pin run a little closer to expiry.
 const TURN_PIN_TIMEOUT = "3 seconds";
@@ -259,7 +257,6 @@ export class ThreadAccountRouting extends Context.Reference<{
 export const make = Effect.gen(function* () {
   const sources = yield* UsageLimitSources.UsageLimitSources;
   const providers = yield* ProviderRegistry.ProviderRegistry;
-  const settingsService = yield* Settings.ServerSettingsService;
   // In memory: a failed pin only matters until the next turn start pins again.
   const failedWaitingPins = new Set<ThreadId>();
   const pendingMoves = new Map<ThreadId, DeferredAccountMove>();
@@ -466,47 +463,6 @@ export const make = Effect.gen(function* () {
   });
 
   const pinFailed = (threadId: ThreadId) => Effect.sync(() => failedWaitingPins.has(threadId));
-
-  // Steers expire like pins, so T3 renews the ones saved in settings.
-  const renewSteers = Effect.gen(function* () {
-    const settings = yield* settingsService.getSettings;
-    const expiresAt = controlExpiry(yield* DateTime.now);
-    yield* Effect.forEach(
-      Object.entries(settings.usageLimitSources),
-      ([sourceId, config]) =>
-        Effect.gen(function* () {
-          const accounts = Object.values(config.steers ?? {}).filter(
-            (account): account is string => account !== undefined,
-          );
-          if (!config.enabled || accounts.length === 0) return;
-          const hub = yield* sources.hub(sourceId as UsageLimitSourceId);
-          if (hub === null) return;
-          const rename = yield* sources.routerAlias(sourceId as UsageLimitSourceId);
-          yield* Effect.forEach(
-            accounts,
-            (account) => sources.steer(hub, rename(account), expiresAt),
-            { discard: true },
-          );
-        }).pipe(
-          Effect.catchCause((cause) =>
-            Effect.logWarning("Could not renew a quota-router steer.", { cause }),
-          ),
-        ),
-      { discard: true },
-    );
-  }).pipe(Effect.ignoreCause({ log: true }));
-
-  yield* renewSteers.pipe(
-    Effect.andThen(Effect.sleep(STEER_RENEWAL)),
-    Effect.forever,
-    Effect.forkScoped,
-  );
-  yield* settingsService.streamChanges.pipe(
-    Stream.map((settings) => settings.usageLimitSources),
-    Stream.changes,
-    Stream.runForEach(() => renewSteers),
-    Effect.forkScoped,
-  );
 
   const deferMove = (move: DeferredAccountMove) =>
     Effect.sync(() => {

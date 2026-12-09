@@ -1888,7 +1888,6 @@ export const t3Default = (
             interactionMode: "default",
             compactBeforeCacheExpires: null,
             autoCompactLimit: null,
-            paced: "off",
             reportTo: null,
             foldChildren: true,
           }

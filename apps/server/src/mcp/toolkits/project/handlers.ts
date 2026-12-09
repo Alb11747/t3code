@@ -4,7 +4,6 @@ import {
   MessageId,
   ThreadId,
   OrchestratorMcpFailure,
-  pacedFromChoice,
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   ProjectId,
   type TaskFolderError,
@@ -476,7 +475,6 @@ const launchesThread = McpToolAccess.startsThreads(
           code: "invalid_request",
           message: "waitWhenOut needs an account. No thread was created.",
         });
-      const paced = input.paced === undefined ? null : pacedFromChoice(input.paced);
       if (input.reportOn !== undefined && input.reportTo === undefined)
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
@@ -552,7 +550,6 @@ const launchesThread = McpToolAccess.startsThreads(
           ? {}
           : { autoCompactLimit: input.autoCompactLimit }),
         ...(input.planUsageOnly === undefined ? {} : { planUsageOnly: input.planUsageOnly }),
-        ...(paced === null ? {} : { paced }),
         ...(input.coordinator === true ? { routerCoordinator: true } : {}),
         ...(reportTo === undefined ? {} : { reportTo }),
         ...(input.foldChildren === false ? { foldChildren: false } : {}),

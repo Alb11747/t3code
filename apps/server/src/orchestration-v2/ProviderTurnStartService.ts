@@ -67,7 +67,6 @@ import { codexRouteKey } from "../usage/CodexRouteAdmission.fork.ts";
 import { CODEX_USAGE_RECHECK_MS } from "@t3tools/shared/usageLimits";
 import { codexUsageAdmission, usesCodexPlanQuota } from "../usage/codexUsageAdmission.fork.ts";
 import * as ThreadAccountRouting from "../provider/ThreadAccountRouting.fork.ts";
-import { ClaudePacing } from "../usage/ClaudePacing.fork.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   makeRestoreMissingWorktree,
@@ -510,7 +509,6 @@ export const layer: Layer.Layer<
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const threadAccountRouting = yield* ThreadAccountRouting.ThreadAccountRouting;
-    const claudePacing = yield* ClaudePacing;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
     const threadUsage = yield* ThreadUsage.ThreadUsageCheck;
     const turnNotices = yield* TurnNotices;
@@ -3604,7 +3602,6 @@ export const layer: Layer.Layer<
             deliveredItemIds: freshContext.deliveredItemIds,
             retryHandoff: yield* prepareRetryHandoff(freshContext),
           };
-          yield* claudePacing.beforeTurn(projection.thread, recoveredThread);
           const {
             previousPromptCacheTtlMs: _lostTtl,
             threadIdleBeforeMessageMs: _idleBeforeMessage,
@@ -3632,7 +3629,6 @@ export const layer: Layer.Layer<
       const deliverySession = carriesPendingContext
         ? makeDeliverySession(session, startWithHandoffs)
         : session;
-      yield* claudePacing.beforeTurn(projection.thread, runningProviderThread);
       // Use the message's arrival time, so time in a queue cannot count as idle time.
       const threadIdleBeforeMessageMs =
         (deliverySession.driver !== "codex" && deliverySession.driver !== "claudeAgent") ||

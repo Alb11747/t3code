@@ -68,9 +68,6 @@ import { layerNoTaskFolders, layerRealGit } from "./ProviderTurnStartService.tes
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
-import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import * as ClaudePacing from "../usage/ClaudePacing.fork.ts";
-import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadUsage from "../usage/ThreadUsageCheck.fork.ts";
 import { codexRouteKey } from "../usage/CodexRouteAdmission.fork.ts";
@@ -4069,58 +4066,6 @@ for (const previousMessages of [[], ["/compact", " /COMPACT "]]) {
       }),
   );
 }
-
-effectIt.effect("registers a new Claude session's pacing before its first provider request", () =>
-  Effect.gen(function* () {
-    const harness = makeLocalCommandHarness({
-      text: "Run the checks.",
-      nativeTurn: true,
-      newClaudeSession: "new-session",
-    });
-    harness.updateProjection((current) => ({
-      ...current,
-      thread: { ...current.thread, paced: { windows: ["5h", "7d"] } },
-    }));
-    const driver = ProviderDriverKind.make("claudeAgent");
-    const hubId = UsageLimitSourceId.make("test-hub");
-    const hub = { url: "http://test-hub.invalid", managementKey: "test-only" };
-    const pace = vi.fn<UsageLimitSources.UsageLimitSources["Service"]["pace"]>(() => Effect.void);
-    let paceAtSubmission: typeof pace.mock.calls = [];
-    harness.startTurn.mockImplementation(() =>
-      Effect.sync(() => {
-        paceAtSubmission = [...pace.mock.calls];
-      }),
-    );
-    yield* harness.start.pipe(
-      Effect.provide(
-        ClaudePacing.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              Layer.mock(ProviderRegistry.ProviderRegistry)({
-                getProviders: Effect.succeed([
-                  {
-                    instanceId: harness.newInstanceId,
-                    driver,
-                    auth: { type: "customEndpoint", endpoint: hub.url },
-                  } as never,
-                ]),
-              }),
-              Layer.mock(UsageLimitSources.UsageLimitSources)({
-                current: Effect.succeed([
-                  { id: hubId, kind: "cliproxy", origin: hub.url, accounts: [{ driver }] } as never,
-                ]),
-                hub: () => Effect.succeed(hub),
-                pace,
-              }),
-            ),
-          ),
-        ),
-      ),
-    );
-    expect(harness.startTurn).toHaveBeenCalledOnce();
-    expect(paceAtSubmission).toEqual([[hub, ["new-session"], ["5h", "7d"], expect.any(String)]]);
-  }),
-);
 
 effectIt.effect("starts one provider turn with the queued reports in delivery order", () =>
   Effect.gen(function* () {

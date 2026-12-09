@@ -31,7 +31,7 @@ export function routesThreads(source: UsageLimitSourceSnapshot): boolean {
 }
 
 /**
- * Fork: a CLI Proxy hub's steers and pins, as its quota router lists them. Renders nothing while
+ * Fork: a CLI Proxy hub's pins, as its quota router lists them. Renders nothing while
  * loading, on a read failure (stock hubs have no control endpoint) or with nothing to show.
  */
 export function UsageRouting(props: {
@@ -48,7 +48,6 @@ export function UsageRouting(props: {
     }),
   );
   const runSet = useAtomCommand(serverEnvironment.setThreadAccount, { reportFailure: false });
-  const runSteer = useAtomCommand(serverEnvironment.steerThreadAccount, { reportFailure: false });
   const permitted = useAtomValue(
     serverEnvironment.setThreadAccount.permissionAtom(props.environmentId),
   );
@@ -57,10 +56,7 @@ export function UsageRouting(props: {
   const routing = query.data;
   if (
     !routing ||
-    (routing.steers.length === 0 &&
-      routing.pins.length === 0 &&
-      !routing.held?.length &&
-      !routing.margins?.length)
+    (routing.pins.length === 0 && !routing.held?.length && !routing.margins?.length)
   ) {
     return null;
   }
@@ -77,11 +73,6 @@ export function UsageRouting(props: {
       : undefined;
   const titleOf = (thread: { readonly title: string } | null, session: string | null) =>
     thread ? thread.title || gt`Untitled thread` : `${session}…`;
-  const providers = ROUTER_PROVIDERS.filter((entry) =>
-    source.accounts.some(
-      (account) => account.driver === entry.driver && account.routerAlias !== undefined,
-    ),
-  );
 
   async function run(perform: () => Promise<AsyncResult.AsyncResult<unknown, unknown>>) {
     setPending(true);
@@ -100,37 +91,6 @@ export function UsageRouting(props: {
       <Text className="text-base font-t3-medium text-foreground">
         {gt`Routing · ${{ label: props.label }}`}
       </Text>
-      <Text className="text-xs text-foreground-muted">
-        <T>New threads</T>
-      </Text>
-      {providers.map(({ provider, name }) => {
-        const steer = routing.steers.find((candidate) => candidate.provider === provider);
-        return (
-          <Row
-            key={provider}
-            title={name}
-            detail={[
-              steer ? nameOf(steer.account) : gt`Automatic`,
-              steer?.active === false ? gt`stored, not active` : undefined,
-            ]}
-            action={
-              steer
-                ? {
-                    label: gt`Clear`,
-                    disabled,
-                    onPress: () =>
-                      void run(() =>
-                        runSteer({
-                          environmentId,
-                          input: { sourceId: source.id, provider, account: null },
-                        }),
-                      ),
-                  }
-                : undefined
-            }
-          />
-        );
-      })}
       {routing.pins.length > 0 ? (
         <Text className="text-xs text-foreground-muted">
           <T>Pinned threads</T>

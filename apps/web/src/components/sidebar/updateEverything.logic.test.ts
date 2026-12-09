@@ -353,16 +353,15 @@ describe("resolveRestoredRetry", () => {
 });
 
 describe("countRestartingThreads", () => {
-  it("separates stalling and paced-waiting threads from running threads", async () => {
+  it("separates stalling threads from running threads", async () => {
     const { countRestartingThreads } = await import("./updateEverything.logic");
     const { RunId, ThreadId } = await import("@t3tools/contracts");
-    const future = "2026-11-27T11:00:00.000Z";
     const rootLineage = (id: string) => ({
       rootThreadId: ThreadId.make(id),
       parentThreadId: null,
       relationshipToParent: null,
     });
-    const parentId = ThreadId.make("parent-waiting-on-paced");
+    const parentId = ThreadId.make("parent-waiting-on-stalled");
     const threads = [
       // Actively running thread -> counted in running.
       {
@@ -371,7 +370,7 @@ describe("countRestartingThreads", () => {
         status: "running",
         activeRunId: RunId.make("run-1"),
       },
-      // Keep-warm stalled thread -> counted in pacedOrStalled, not running.
+      // Keep-warm stalled thread -> counted in stalled, not running.
       {
         id: ThreadId.make("stalled"),
         lineage: rootLineage("stalled"),
@@ -379,20 +378,19 @@ describe("countRestartingThreads", () => {
         activeRunId: RunId.make("run-2"),
         keepWarmStalled: true,
       },
-      // Codex paced-waiting subagent -> counted in pacedOrStalled, not running.
+      // Keep-warm stalled subagent -> counted in stalled, not running.
       {
-        id: ThreadId.make("paced-codex"),
+        id: ThreadId.make("stalled-subagent"),
         lineage: {
           rootThreadId: parentId,
           parentThreadId: parentId,
           relationshipToParent: "subagent",
         },
-        status: "queued",
-        activeRunId: null,
-        activityRunStatus: null,
-        pacedUntil: future,
+        status: "running",
+        activeRunId: RunId.make("run-4"),
+        keepWarmStalled: true,
       },
-      // Parent blocked waiting on the paced subagent -> counted in pacedOrStalled, not running.
+      // Parent blocked waiting on the stalled subagent -> counted in stalled, not running.
       {
         id: parentId,
         lineage: rootLineage(parentId),
@@ -400,17 +398,16 @@ describe("countRestartingThreads", () => {
         activeRunId: RunId.make("run-3"),
         blockedOnThreadWait: true,
       },
-      // Idle paced thread -> counted in neither.
+      // Idle thread -> counted in neither.
       {
-        id: ThreadId.make("idle-paced"),
-        lineage: rootLineage("idle-paced"),
+        id: ThreadId.make("idle"),
+        lineage: rootLineage("idle"),
         status: "completed",
         activeRunId: null,
-        pacedUntil: future,
       },
     ] as const;
-    expect(countRestartingThreads(threads, true)).toEqual({ running: 1, pacedOrStalled: 3 });
-    // Without continuing, a stalled turn is cut short too; only the paced wait goes on by itself.
-    expect(countRestartingThreads(threads, false)).toEqual({ running: 3, pacedOrStalled: 1 });
+    expect(countRestartingThreads(threads, true)).toEqual({ running: 1, stalled: 3 });
+    // Without continuing, a stalled turn is cut short too.
+    expect(countRestartingThreads(threads, false)).toEqual({ running: 4, stalled: 0 });
   });
 });

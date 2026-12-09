@@ -160,7 +160,6 @@ function layerProjectionStore(
       hasIdleCompactionWait: () => Effect.die("unused hasIdleCompactionWait"),
       getThreadsWithIssueWatches: () => Effect.die("unused getThreadsWithIssueWatches"),
       getThreadsWithAccountChoices: () => Effect.die("unused getThreadsWithAccountChoices"),
-      getPacedThreads: () => Effect.die("unused getPacedThreads"),
       getReportingThreads: () => Effect.die("unused getReportingThreads"),
       getPendingReportToRuns: () => Effect.die("unused getPendingReportToRuns"),
       getThreadsByNativeIds: () => Effect.die("unused getThreadsByNativeIds"),

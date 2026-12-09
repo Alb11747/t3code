@@ -28,24 +28,16 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
-import {
-  threadPacedWait,
-  threadShowsKeepWarmStall,
-} from "@t3tools/client-runtime/state/claudeKeepWarm";
+import { threadShowsKeepWarmStall } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import {
   formatWorkingDurationLabel,
   resolveThreadWorkingStartedAt,
   workingDurationShownMs,
 } from "@t3tools/client-runtime/state/models";
 import {
-  pacedChoiceOf,
-  pacedForMenu,
-  pacedFromChoice,
-  providerSupportsPacing,
   type EnvironmentId,
   type ServerProvider,
   type EnvironmentMachineKind,
-  type OrchestratorMcpPacedChoice,
 } from "@t3tools/contracts";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
@@ -1238,7 +1230,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const syncing = !props.preview && liveSyncing;
   const stalling =
     (status === "working" || status === "waiting") &&
-    (threadPacedWait(thread) || threadShowsKeepWarmStall(thread, status === "waiting"));
+    threadShowsKeepWarmStall(thread, status === "waiting");
   const stalledSubagentCount =
     status === "working" || status === "waiting" || (status === "ready" && !isUnread && !showsWoke)
       ? (thread.stalledSubagentThreadIds?.length ?? 0)
@@ -1501,14 +1493,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     environmentPresentations.providersByEnvironmentAtom,
     (map) => threadProviderIn(map)?.driver,
   );
-  const pacingSupported = useAtomValue(
-    environmentPresentations.providersByEnvironmentAtom,
-    (map) => {
-      const provider = threadProviderIn(map);
-      return provider !== undefined && providerSupportsPacing(provider);
-    },
-  );
-  const paced = pacedForMenu(thread.paced, pacingSupported);
   const planUsageOnly =
     providerDriver === "codex" || providerDriver === "claudeAgent"
       ? thread.planUsageOnly
@@ -1601,28 +1585,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               state: planUsageOnly ? "on" : "off",
             } satisfies MenuAction,
           ]),
-      // Servers without pacing omit the field.
-      ...(paced === undefined
-        ? []
-        : [
-            {
-              id: "paced",
-              title: gt({ context: "submenu for pacing a thread to usage windows" })`Paced`,
-              image: "timer",
-              subactions: (
-                [
-                  ["off", gt({ context: "pacing disabled" })`Off`],
-                  ["5h", gt`5-hour window`],
-                  ["7d", gt`Weekly window`],
-                  ["both", gt({ context: "both 5-hour and weekly usage windows" })`Both`],
-                ] as const
-              ).map(([choice, title]) => ({
-                id: `paced:${choice}`,
-                title,
-                state: pacedChoiceOf(paced) === choice ? "on" : "off",
-              })),
-            } satisfies MenuAction,
-          ]),
     ],
     [
       gt,
@@ -1631,7 +1593,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       thread.autoSettleAlwaysAt,
       thread.compactBeforeCacheExpires,
       thread.compactOnce,
-      paced,
       planUsageOnly,
     ],
   );
@@ -1854,13 +1815,6 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         void updateMetadata({
           environmentId: thread.environmentId,
           input: { threadId: thread.id, planUsageOnly: !thread.planUsageOnly },
-        });
-      }
-      if (nativeEvent.event.startsWith("paced:")) {
-        const choice = nativeEvent.event.slice("paced:".length) as OrchestratorMcpPacedChoice;
-        void updateMetadata({
-          environmentId: thread.environmentId,
-          input: { threadId: thread.id, paced: pacedFromChoice(choice) },
         });
       }
       if (nativeEvent.event === "arrange") appAtomRegistry.set(threadArrangementOpenAtom, true);

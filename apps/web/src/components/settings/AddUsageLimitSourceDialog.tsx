@@ -14,7 +14,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Input } from "../ui/input";
-import { sourceIdFromUrl, withSavedSteers } from "./AddUsageLimitSourceDialog.logic";
+import { sourceIdFromUrl } from "./AddUsageLimitSourceDialog.logic";
 import { SecretSourceInput, useSecretSources } from "./SecretSourceInput";
 import { Label } from "../ui/label";
 
@@ -67,16 +67,13 @@ export function AddUsageLimitSourceDialog({
     const id = sourceIdFromUrl(trimmedUrl, sources, kind);
     updateSettings({
       usageLimitSources: {
-        [id]: withSavedSteers(
-          {
-            kind,
-            ...(label.trim() ? { label: label.trim() } : {}),
-            url: trimmedUrl,
-            managementKey,
-            enabled: true,
-          },
-          sources[id],
-        ),
+        [id]: {
+          kind,
+          ...(label.trim() ? { label: label.trim() } : {}),
+          url: trimmedUrl,
+          managementKey,
+          enabled: true,
+        },
       },
     });
     reset();

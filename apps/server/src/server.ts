@@ -114,9 +114,6 @@ import * as HubModelAliasSync from "./usage/HubModelAliasSync.fork.ts";
 import * as ThreadAccountRouting from "./provider/ThreadAccountRouting.fork.ts";
 import * as RouterAccountSwitchNotices from "./usage/RouterAccountSwitchNotices.fork.ts";
 import * as ThreadAccountService from "./usage/ThreadAccountService.fork.ts";
-import * as PacedThreads from "./usage/PacedThreads.fork.ts";
-import * as ClaudePacing from "./usage/ClaudePacing.fork.ts";
-import * as CodexPacing from "./usage/CodexPacing.fork.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as McpHttpServer from "./mcp/McpHttpServer.ts";
 import * as PeerForwarding from "./peer/PeerForwarding.ts";
@@ -858,7 +855,6 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ),
   ProviderUsageLimitsIngestion.layer,
   layerThreadAccounts,
-  PacedThreads.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
   HubModelAliasSync.layer,
   layerProviderInstallationRefresh,
   ProviderInstallation.layer,
@@ -886,13 +882,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provideMerge(Layer.mergeAll(layerTerminal, layerPreview, layerDevice)),
     Layer.provideMerge(layerPersistence),
     Layer.provideMerge(
-      Layer.mergeAll(
-        ThreadAccountRouting.layer,
-        ThreadUsageCheck.layer,
-        TurnNotices.layer,
-        ClaudePacing.layer,
-        CodexPacing.layer,
-      ),
+      Layer.mergeAll(ThreadAccountRouting.layer, ThreadUsageCheck.layer, TurnNotices.layer),
     ),
     Layer.provideMerge(Layer.mergeAll(Keybindings.layer, UsageLimitSources.layer)),
     Layer.provideMerge(ProviderRegistry.layer),

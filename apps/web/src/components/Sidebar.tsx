@@ -3,7 +3,7 @@ import { msg, T, Var, useGT, useMessages, plural, part } from "gt-react";
 import { m } from "../i18n/messages";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { attachSidebarTree } from "../lib/sidebarTree";
-import { pacedForMenu, type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
+import { type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import {
   dropThreadContext,
@@ -213,7 +213,6 @@ import {
   compactBeforeCacheExpiresChoice,
   codexThreadPolicyAction,
   isThreadTriageAction,
-  pacedChoiceAction,
   threadActionRequiresOperate,
 } from "./threadActionMenu.logic";
 import {
@@ -3255,7 +3254,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   : thread.autoSettleAlwaysAt != null,
               compactBeforeCacheExpires: thread.compactBeforeCacheExpires,
               compactOnce: thread.compactOnce,
-              paced: pacedForMenu(thread.paced, threadProvider),
               reportTopLevel: reportFoldMenuState(thread, readThreadShells()),
               codexFunding: providerDriver === "codex" ? thread.source.codexFunding : undefined,
               codexDefaultPlanOnly: serverConfigs.get(thread.environmentId)?.settings
@@ -3495,29 +3493,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 stackedThreadToast({
                   type: "error",
                   title: gt`Failed to update reporting threads`,
-                  description: error instanceof Error ? error.message : gt`An error occurred.`,
-                }),
-              );
-            }
-            return;
-          }
-          case "paced:off":
-          case "paced:5h":
-          case "paced:7d":
-          case "paced:both": {
-            const result = await updateThreadMetadata({
-              environmentId: threadRef.environmentId,
-              input: {
-                threadId: threadRef.threadId,
-                paced: pacedChoiceAction(clicked.value),
-              },
-            });
-            if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-              const error = squashAtomCommandFailure(result);
-              toastManager.add(
-                stackedThreadToast({
-                  type: "error",
-                  title: gt`Failed to update pacing`,
                   description: error instanceof Error ? error.message : gt`An error occurred.`,
                 }),
               );

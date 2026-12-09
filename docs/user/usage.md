@@ -54,8 +54,7 @@ When a Claude or Codex provider sends its requests through a hub running the quo
 the hub has two or more accounts for it, the composer shows an account chip next to the model
 picker (on mobile, in the thread's settings sheet). **Automatic** lets the router pick; choosing
 an account keeps the thread on it. On Claude, **Wait when it runs out** waits for that account to
-reset instead of falling back to another one. **Use for new threads too** sends new
-threads of that provider to the account. A new thread can pick its account before its first
+reset instead of falling back to another one. A new thread can pick its account before its first
 message. The choice belongs to the provider it was made for: after switching the thread to
 another provider, it routes automatically until you pick again.
 
@@ -95,17 +94,14 @@ later: older routers do not report which account a conversation is bound to, so 
 without asking, and a bound conversation's requests then fail until you set it back.
 
 To see every choice in one place, open **Usage** → **Limits**. Each such hub gets a **Routing**
-section listing the account new threads of each provider prefer (**Clear** returns them to
-Automatic) and every pinned thread with its account (**Remove** sets the thread back to
+section listing every pinned thread with its account (**Remove** sets the thread back to
 Automatic). Pins set outside T3 Code, for example by another tool, are listed by a shortened
 session id and cannot be removed here. A choice marked **stored, not active** is saved in T3 Code
-but has lapsed on the hub; T3 Code applies it again at the thread's next turn, or for new
-threads within six hours. Pins show when they expire, and the section also lists requests the
-router is holding right now and any safety-margin overrides, with when each ends.
+but has lapsed on the hub; T3 Code applies it again at the thread's next turn. Pins show when
+they expire, and the section also lists requests the router is holding right now and any safety-margin overrides, with when each ends.
 
 Agents can manage the same routing: ask one which account has quota left, to move a thread to
-another account (it asks you first when that drops the thread's earlier thinking), to send new
-threads to an account, to let a Claude thread use the router's spare safety margin for a while,
+another account (it asks you first when that drops the thread's earlier thinking), to let a Claude thread use the router's spare safety margin for a while,
 to record the date an account's subscription ends, or to snooze a thread until its account has
 quota again. An agent that starts a thread or a child task can also give it an account, and have
 it wait for that account when it runs out. The wait applies to that thread. A fresh child

@@ -16,7 +16,6 @@ import {
   ThreadAccountSetInput,
   ThreadAccountState,
   ThreadAccountStateInput,
-  ThreadAccountSteerInput,
 } from "./threadAccount.fork.ts";
 import {
   UsageResetSnooze,
@@ -592,7 +591,6 @@ export const WS_METHODS = {
   threadAccountState: "provider.threadAccount.state",
   threadAccountPreview: "provider.threadAccount.preview",
   threadAccountSet: "provider.threadAccount.set",
-  threadAccountSteer: "provider.threadAccount.steer",
   threadAccountRouting: "provider.threadAccount.routing",
   providerResolveUsageResetSnooze: "provider.resolveUsageResetSnooze",
   providerAuthComplete: "provider.auth.complete",
@@ -961,12 +959,6 @@ const WsThreadAccountSetRpc = Rpc.make(WS_METHODS.threadAccountSet, {
   payload: ThreadAccountSetInput,
   // "pending" only answers `compactFirst`, which older clients never send.
   success: Schema.UndefinedOr(Schema.Literals(["pending", "pin-may-linger"])),
-  error: ThreadAccountRpcError,
-});
-
-const WsThreadAccountSteerRpc = Rpc.make(WS_METHODS.threadAccountSteer, {
-  payload: ThreadAccountSteerInput,
-  success: Schema.Void,
   error: ThreadAccountRpcError,
 });
 
@@ -2815,7 +2807,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsThreadAccountStateRpc,
   WsThreadAccountPreviewRpc,
   WsThreadAccountSetRpc,
-  WsThreadAccountSteerRpc,
   WsThreadAccountRoutingRpc,
   WsProviderAuthStartRpc,
   WsProviderAuthCompleteRpc,

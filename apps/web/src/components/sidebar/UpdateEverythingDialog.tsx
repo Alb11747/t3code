@@ -30,7 +30,7 @@ import {
 const restartingThreadCountsAtom = Atom.family((key: string) =>
   Atom.make((get): RestartingThreadCounts => {
     let running = 0;
-    let pacedOrStalled = 0;
+    let stalled = 0;
     const [mode, ...environmentIds] = key.split("\n");
     for (const id of environmentIds) {
       if (id === "") continue;
@@ -39,9 +39,9 @@ const restartingThreadCountsAtom = Atom.family((key: string) =>
         mode === "continue",
       );
       running += counts.running;
-      pacedOrStalled += counts.pacedOrStalled;
+      stalled += counts.stalled;
     }
-    return { running, pacedOrStalled };
+    return { running, stalled };
   }).pipe(Atom.withLabel(`update-everything-running-threads:${key}`)),
 );
 
@@ -140,7 +140,7 @@ function UpdateEverythingDialogContent({
   const stopped = stoppedCounts.running;
   const continuing = continuingCounts.running;
   const running = stopped + continuing;
-  const pacedOrStalled = stoppedCounts.pacedOrStalled + continuingCounts.pacedOrStalled;
+  const stalled = stoppedCounts.stalled + continuingCounts.stalled;
   const restarting = new Set(restarts.map((machine) => machine.environmentId));
   const updating = rows.filter((row) => row.app !== null || row.providers.length > 0);
   const skipped = rows.filter((row) => row.skipped !== null);
@@ -304,7 +304,7 @@ function UpdateEverythingDialogContent({
           <p className="self-center text-sm max-sm:order-1 max-sm:text-center sm:flex-1">
             {disabledReason}
           </p>
-        ) : running > 0 || pacedOrStalled > 0 ? (
+        ) : running > 0 || stalled > 0 ? (
           <p className="self-center text-muted-foreground text-sm max-sm:order-1 max-sm:text-center sm:flex-1">
             {[
               running > 0
@@ -314,8 +314,8 @@ function UpdateEverythingDialogContent({
                     ? gt`${plural({ count: running }, { one: part`${{ count: running }} running thread will be interrupted.`, other: part`${{ count: running }} running threads will be interrupted.` })}`
                     : `${gt`${plural({ count: running }, { one: part`${{ count: running }} running thread will be interrupted.`, other: part`${{ count: running }} running threads will be interrupted.` })}`} ${gt`${plural({ count: continuing }, { one: part`${{ count: continuing }} can resume after the restart.`, other: part`${{ count: continuing }} can resume after the restart.` })}`}`
                 : null,
-              pacedOrStalled > 0
-                ? gt`${plural({ count: pacedOrStalled }, { one: part`${{ count: pacedOrStalled }} paced or stalled thread will go on by itself.`, other: part`${{ count: pacedOrStalled }} paced or stalled threads will go on by themselves.` })}`
+              stalled > 0
+                ? gt`${plural({ count: stalled }, { one: part`${{ count: stalled }} stalled thread will go on by itself.`, other: part`${{ count: stalled }} stalled threads will go on by themselves.` })}`
                 : null,
             ]
               .filter(Boolean)
@@ -343,11 +343,11 @@ function RunningThreads({
   readonly environmentId: EnvironmentId;
   readonly continuesThreads: boolean;
 }) {
-  const { running, pacedOrStalled } = useAtomValue(
+  const { running, stalled } = useAtomValue(
     restartingThreadCountsAtom(`${continuesThreads ? "continue" : "stop"}\n${environmentId}`),
   );
   const gt = useGT();
-  if (running === 0 && pacedOrStalled === 0) return null;
+  if (running === 0 && stalled === 0) return null;
   return (
     <span className="whitespace-nowrap">
       {running > 0 ? (
@@ -355,12 +355,10 @@ function RunningThreads({
           {gt`${plural({ count: running }, { one: part`${{ count: running }} running`, other: part`${{ count: running }} running` })}`}
         </span>
       ) : null}
-      {running > 0 && pacedOrStalled > 0 ? (
-        <span className="text-muted-foreground"> · </span>
-      ) : null}
-      {pacedOrStalled > 0 ? (
+      {running > 0 && stalled > 0 ? <span className="text-muted-foreground"> · </span> : null}
+      {stalled > 0 ? (
         <span className="text-muted-foreground">
-          {gt`${plural({ count: pacedOrStalled }, { one: part`${{ count: pacedOrStalled }} paced or stalled`, other: part`${{ count: pacedOrStalled }} paced or stalled` })}`}
+          {gt`${plural({ count: stalled }, { one: part`${{ count: stalled }} stalled`, other: part`${{ count: stalled }} stalled` })}`}
         </span>
       ) : null}
     </span>

@@ -3,7 +3,6 @@ import {
   IsoDateTime,
   ProviderDriverKind,
   UsageLimitSourceError,
-  type PacedWindow,
   type ProviderConsumeResetCreditResult,
   type ServerProviderUsageWindow,
   type UsageLimitSourceAccount,
@@ -27,13 +26,6 @@ import {
 } from "effect/http";
 
 import { codexPlanLabel } from "../provider/CodexProvider.ts";
-import {
-  PACED_PATH,
-  pacedBody,
-  RouterAccountPace,
-  RouterPacedSessions,
-  unpacedBody,
-} from "./pacedSessions.fork.ts";
 import { codexRateLimitsToLimits } from "../provider/codexUsageLimits.ts";
 import { claudeUsageResponseToLimits } from "../provider/claudeUsageLimits.ts";
 import {
@@ -150,7 +142,6 @@ interface RouterHold {
   readonly protectedReserve?: true;
   readonly waitingForAccount?: true;
   readonly usageHoldOverride?: true;
-  readonly paced?: true;
   readonly session: string;
   readonly account: string | undefined;
   readonly releaseAt: string;
@@ -196,17 +187,6 @@ const Control = Schema.Struct({
       ),
     ),
   ),
-  steers: Schema.optional(
-    Schema.NullOr(
-      Schema.Array(
-        Schema.Struct({
-          provider: Schema.String,
-          account: Schema.String,
-          expires_at: Schema.optional(Schema.String),
-        }),
-      ),
-    ),
-  ),
   held: Schema.optional(
     Schema.NullOr(
       Schema.Array(
@@ -222,8 +202,6 @@ const Control = Schema.Struct({
           // 0.27.0: "steer" marks a hold bound by the provider's stall steer instead of a pin.
           control: Schema.optional(Schema.String),
           reason: Schema.optional(Schema.String),
-          // 0.47.0: when a paced session's account is back on pace; 0.56.0 adds worker pacing.
-          paced_until: Schema.optional(Schema.NullOr(Schema.String)),
         }),
       ),
     ),
@@ -252,8 +230,6 @@ const Control = Schema.Struct({
       ),
     ),
   ),
-  // Quota router 0.47: paced sessions.
-  paced: RouterPacedSessions,
   // Quota router 0.26.0: the plugin's version.
   plugin: Schema.optional(
     Schema.NullOr(Schema.Struct({ version: Schema.optional(Schema.String) })),
@@ -267,8 +243,6 @@ const Control = Schema.Struct({
           provider: Schema.String,
           auth_index: Schema.optional(Schema.String),
           legacy_account: Schema.optional(Schema.String),
-          // 0.47: how far each window's use is ahead of its pace line.
-          pace: RouterAccountPace,
         }),
       ),
     ),
@@ -1103,7 +1077,6 @@ export const makeCliproxyApi = Effect.gen(function* () {
       value ? Option.getOrNull(Option.map(DateTime.make(value), DateTime.formatIso)) : null;
     const version = control.plugin?.version;
     const movesHeld = movesHeldOnPinChange(version);
-    const legacyPacedStall = /^0\.47\.[01](?:$|[-+])/.test(version ?? "");
     const override = control.usage_override ? { usageHoldOverride: true as const } : {};
     const stallPinned = new Map(
       (control.pins ?? [])
@@ -1112,10 +1085,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
     );
     const holds = (control.held ?? []).flatMap((held): ReadonlyArray<RouterHold> => {
       const releaseAt = iso(held.release_at);
-      // A pace hold ends when its account is back on pace, often days before the window resets.
-      const isPaced = held.reason === "worker_pace" || held.reason === "paced_session";
-      const resetAt = (isPaced ? iso(held.paced_until) : null) ?? iso(held.reset_at);
-      const paced = isPaced ? { paced: true as const } : {};
+      const resetAt = iso(held.reset_at);
       const policy =
         held.reason === "short_cap"
           ? { reason: "short_cap" as const }
@@ -1123,15 +1093,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
             ? { protectedReserve: true as const }
             : {};
       if (releaseAt === null) return [];
-      // Router 0.47.1 labeled a warm paced stall as a pin. Later versions distinguish cold
-      // waits, which the legacy keep-warm release cannot bypass.
-      if (
-        held.kind === "keep_warm" ||
-        (legacyPacedStall &&
-          held.reason === "paced_session" &&
-          held.control !== "steer" &&
-          resetAt !== null)
-      ) {
+      if (held.kind === "keep_warm") {
         const since = iso(held.since);
         return resetAt === null
           ? []
@@ -1141,11 +1103,9 @@ export const makeCliproxyApi = Effect.gen(function* () {
                 account: held.account,
                 ...policy,
                 ...override,
-                ...paced,
                 releaseAt,
                 resetAt,
                 ...(since === null ? {} : { quotaWaitSince: since }),
-                // A paced session's keep-warm hold (router 0.47.2) waits on the weekly window.
                 ...(held.window === "7d" ? { window: "7d" as const } : {}),
               },
             ];
@@ -1164,7 +1124,6 @@ export const makeCliproxyApi = Effect.gen(function* () {
           kind: "pin" as const,
           ...policy,
           ...override,
-          ...paced,
           ...(waitingAccount !== undefined &&
           (held.account === undefined || waitingAccount === held.account)
             ? { waitingForAccount: true as const }
@@ -1493,23 +1452,6 @@ export const makeCliproxyApi = Effect.gen(function* () {
     });
   });
 
-  /** Registers sessions as paced until `expiresAt`; posting again renews them. */
-  const pace = Effect.fn("CliproxyApi.pace")(function* (
-    config: CliproxyHub,
-    sessions: ReadonlyArray<string>,
-    windows: ReadonlyArray<PacedWindow>,
-    expiresAt: string,
-  ) {
-    yield* management(config, PACED_PATH, pacedBody(sessions, windows, expiresAt));
-  });
-
-  const unpace = Effect.fn("CliproxyApi.unpace")(function* (
-    config: CliproxyHub,
-    sessions: ReadonlyArray<string>,
-  ) {
-    yield* management(config, PACED_PATH, unpacedBody(sessions), { method: "DELETE" });
-  });
-
   const unpin = Effect.fn("CliproxyApi.unpin")(function* (
     config: CliproxyHub,
     sessions: ReadonlyArray<string>,
@@ -1521,26 +1463,6 @@ export const makeCliproxyApi = Effect.gen(function* () {
       { sessions },
       { method: "DELETE", ...(threadId === undefined ? {} : { threadId }) },
     );
-  });
-
-  const steer = Effect.fn("CliproxyApi.steer")(function* (
-    config: CliproxyHub,
-    account: string,
-    expiresAt: string,
-  ) {
-    yield* management(
-      config,
-      "control/steer",
-      { account, expires_at: expiresAt },
-      { method: "PUT" },
-    );
-  });
-
-  const unsteer = Effect.fn("CliproxyApi.unsteer")(function* (
-    config: CliproxyHub,
-    provider: RouterProvider,
-  ) {
-    yield* management(config, "control/steer", { provider }, { method: "DELETE" });
   });
 
   /**
@@ -1618,10 +1540,6 @@ export const makeCliproxyApi = Effect.gen(function* () {
     control,
     pin,
     unpin,
-    pace,
-    unpace,
-    steer,
-    unsteer,
     margin,
     subscriptionEnd,
   };

@@ -7,7 +7,6 @@ import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
 import { ProjectToolkit } from "./toolkits/project/tools.ts";
 import { ThreadToolkit } from "./toolkits/thread/tools.ts";
 import { ThemeToolkit } from "./toolkits/theme/tools.ts";
-import { UsageToolkit } from "./toolkits/usage/tools.fork.ts";
 
 it("drops JSON noise, merges tagged unions, and keeps null where it is required", () => {
   const Every = Schema.Struct({ ms: Schema.Int });
@@ -91,7 +90,6 @@ it("advertises JSON null for account selections that support automatic routing",
     [ProjectToolkit.tools.t3_thread_launch, ["account"]],
     [OrchestratorToolkit.tools.delegate_task, ["target", "account"]],
     [OrchestratorToolkit.tools.create_threads, ["threads", "items", "target", "account"]],
-    [UsageToolkit.tools.t3_usage, ["account"]],
     // Fork: null stops a thread reporting to its owner.
     [ThreadToolkit.tools.t3_thread_configure, ["reportTo"]],
   ] as const) {

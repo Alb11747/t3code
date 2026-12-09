@@ -107,9 +107,6 @@ export function makeSubagentChildThread(input: {
     // Fork: so are its idle-compaction overrides; a child follows the tiers unless asked.
     compactBeforeCacheExpires: null,
     compactOnceRequestedAt: null,
-    // Fork: a child is paced only when its delegation asks; a hold was the parent's account's.
-    paced: null,
-    pacedUntil: null,
     // Fork: the router follows a native subagent's parent session, not this projection.
     routerCoordinator: undefined,
     ...(inherited.codexFunding === "allow-credits" ? { codexFunding: "inherit" as const } : {}),

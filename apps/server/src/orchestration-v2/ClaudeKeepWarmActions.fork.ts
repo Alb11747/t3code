@@ -301,7 +301,7 @@ export const make = Effect.gen(function* () {
         );
       case "restore":
         return yield* refuse(
-          capped || turn.hold.paced || turn.hold.protectedReserve
+          capped || turn.hold.protectedReserve
             ? "This thread's hold was not released."
             : "This thread waits for its chosen account; it was not released.",
         );
@@ -311,9 +311,7 @@ export const make = Effect.gen(function* () {
             ? `${heldAccount} reached its short-session cap, so a compaction would wait too. Switch accounts or pause until it resets instead.`
             : turn.hold.protectedReserve
               ? "The router's usage reserve would hold a compaction too. Choose another account or pause until reset."
-              : turn.hold.paced
-                ? `${heldAccount} is ahead of its usage pace, so a compaction would wait too. Switch accounts or pause until it is back on pace instead.`
-                : "This thread waits for its chosen account, which is out, so a compaction would wait too. Switch accounts or allow fallback until reset instead.",
+              : "This thread waits for its chosen account, which is out, so a compaction would wait too. Switch accounts or allow fallback until reset instead.",
         );
     }
   });

@@ -925,11 +925,6 @@ export interface ProjectionStoreV2Shape {
   readonly getThreadsWithAccountChoices: (
     sourceId: string,
   ) => Effect.Effect<ReadonlyArray<OrchestrationV2AppThread>, ProjectionStoreV2Error>;
-  /** Fork: unarchived paced threads, and any thread still holding a paced turn. */
-  readonly getPacedThreads: () => Effect.Effect<
-    ReadonlyArray<OrchestrationV2AppThread>,
-    ProjectionStoreV2Error
-  >;
   /**
    * Fork: unarchived threads that report to `ownerThreadId`, or with none given, every unarchived
    * thread that reports to any thread. Reads through `fork_threads_report_to_idx`.
@@ -1145,7 +1140,6 @@ export interface ProjectionStoreV2Shape {
   >;
   readonly canStartQueuedRun: (
     threadId: ThreadId,
-    options?: { readonly ignorePacing?: boolean },
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly getHeldQueuedRuns: (
     threadId: ThreadId,
@@ -2367,10 +2361,7 @@ export function threadShellFromProjection(
       ? {}
       : { codexUsageHold: activeRun.codexUsageHold }),
     ...(projection.thread.accountChoice ? { accountChoice: projection.thread.accountChoice } : {}),
-    // Always sent, so clients can tell a server without pacing (absent) from an unpaced thread.
-    paced: projection.thread.paced ?? null,
     routerCoordinator: projection.thread.routerCoordinator === true,
-    ...(projection.thread.pacedUntil ? { pacedUntil: projection.thread.pacedUntil } : {}),
     ...(projection.thread.reportTo ? { reportTo: projection.thread.reportTo } : {}),
     ...(projection.thread.foldChildren === false ? { foldChildren: false } : {}),
     providerInstanceId: projection.thread.providerInstanceId,
@@ -2745,9 +2736,7 @@ function shellFromState(input: {
     ...(input.state.thread.accountChoice
       ? { accountChoice: input.state.thread.accountChoice }
       : {}),
-    paced: input.state.thread.paced ?? null,
     routerCoordinator: input.state.thread.routerCoordinator === true,
-    ...(input.state.thread.pacedUntil ? { pacedUntil: input.state.thread.pacedUntil } : {}),
     ...(input.state.thread.reportTo ? { reportTo: input.state.thread.reportTo } : {}),
     ...(input.state.thread.foldChildren === false ? { foldChildren: false } : {}),
     providerInstanceId: input.state.thread.providerInstanceId,
@@ -8591,17 +8580,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       (${isPendingInboxRun()} OR
         (status = 'cancelled' AND json_extract(payload_json, '$.startedAt') IS NULL))
     )`;
-    const canStartQueuedRun: ProjectionStoreV2Shape["canStartQueuedRun"] = (threadId, options) =>
+    const canStartQueuedRun: ProjectionStoreV2Shape["canStartQueuedRun"] = (threadId) =>
       sql
         .withTransaction(
           Effect.gen(function* () {
             yield* requireThread(threadId);
-            const now = DateTime.formatIso(yield* DateTime.now);
-            // A paced thread's held turn waits for its account to fall back to pace.
             const rows = yield* sql<{ readonly ready: number }>`
           SELECT 1 AS ready FROM orchestration_v2_projection_threads AS thread
           WHERE thread.thread_id = ${threadId} AND thread.archived_at IS NULL AND thread.deleted_at IS NULL
-            ${options?.ignorePacing === true ? sql`` : sql`AND COALESCE(json_extract(thread.payload_json, '$.pacedUntil') <= ${now}, 1)`}
             AND EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
               WHERE thread_id = ${threadId} AND status = 'queued'
                 AND NOT ${isPendingInboxRun()}
@@ -11978,20 +11964,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );
 
-    const getPacedThreads = Effect.fn("ProjectionStore.getPacedThreads")(
-      function* () {
-        const rows = yield* sql<PayloadRow>`
-          SELECT payload_json FROM orchestration_v2_projection_threads
-          WHERE deleted_at IS NULL
-            AND ((archived_at IS NULL AND json_extract(payload_json, '$.paced') IS NOT NULL)
-              OR json_extract(payload_json, '$.pacedUntil') IS NOT NULL)
-          ORDER BY thread_id ASC
-        `;
-        return yield* Effect.forEach(rows, (row) => decodeThreadPayload(row.payload_json));
-      },
-      Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
-    );
-
     // Keep the reportTo expression identical to fork_threads_report_to_idx so SQLite uses it.
     const getReportingThreads = Effect.fn("ProjectionStore.getReportingThreads")(
       function* (ownerThreadId?: ThreadId, ownerEnvironmentId?: EnvironmentId) {
@@ -13290,7 +13262,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadsWithPullRequests: readOnReader(getThreadsWithPullRequests),
       getThreadsWithIssueWatches: readOnReader(getThreadsWithIssueWatches),
       getThreadsWithAccountChoices: readOnReader(getThreadsWithAccountChoices),
-      getPacedThreads: readOnReader(getPacedThreads),
       getReportingThreads: readOnReader(getReportingThreads),
       getPendingReportToRuns: readOnReader(getPendingReportToRuns),
       getThreadsByNativeIds: readOnReader(getThreadsByNativeIds),

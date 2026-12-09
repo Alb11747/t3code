@@ -212,8 +212,6 @@ function testLayer(input: {
           Effect.andThen(input.unpinError ? Effect.fail(input.unpinError) : Effect.void),
         ),
       control: () => Effect.succeed(input.control ?? {}),
-      steer: (_hub, account, expiresAt) =>
-        Effect.sync(() => void input.controls?.push({ steer: account, expiresAt })),
       margin: (_hub, margin) => Effect.sync(() => void input.controls?.push({ margin })),
       consumeResetCredit: (credit) =>
         Effect.sync(() => {
@@ -1402,15 +1400,6 @@ describe("ThreadAccountService.routing", () => {
       const service = yield* ThreadAccountService.make;
       const routing = yield* service.routing({ sourceId: "hub" as never });
       expect(routing).toEqual({
-        steers: [
-          {
-            provider: "claude",
-            account: OWNER,
-            active: true,
-            expiresAt: "2026-11-20T00:00:00.000Z",
-          },
-          { provider: "codex", account: OTHER, active: false },
-        ],
         pins: [
           {
             account: OTHER,
@@ -1472,7 +1461,6 @@ describe("ThreadAccountService.routing", () => {
               { session: "outside1-session", account: LEGACY_OWNER },
               { session: "claude:native-3", account: OWNER },
             ],
-            steers: [{ provider: "claude", account: OWNER, expires_at: "2026-11-20T00:00:00Z" }],
             // A conversation's subagents each hold a request; the section shows the conversation once.
             held: [
               { session: "native-1", account: OTHER, release_at: "2026-11-14T12:30:00Z" },
@@ -1505,9 +1493,6 @@ describe("ThreadAccountService.routing", () => {
             },
           ],
           nativeIds: { "thread-1": "native-1", "thread-2": "native-2" },
-          settings: {
-            usageLimitSources: { hub: { steers: { claude: OWNER, codex: LEGACY_OTHER } } },
-          },
           renamed: RENAMED,
         }),
       ),
@@ -1544,24 +1529,13 @@ describe("ThreadAccountService stored aliases", () => {
           accountChoice: { sourceId: "hub", account: OWNER, stall: false, instanceId: "claude" },
         },
       ]);
-      expect(settingsPatches).toEqual([
-        {
-          usageLimitSources: {
-            hub: { url: "http://hub.test", steers: { claude: OWNER, codex: OTHER } },
-          },
-        },
-      ]);
+      expect(settingsPatches).toEqual([]);
     }).pipe(
       Effect.provide(
         testLayer({
           commands,
           dispatched,
           settingsPatches,
-          settings: {
-            usageLimitSources: {
-              hub: { url: "http://hub.test", steers: { claude: LEGACY_OWNER, codex: OTHER } },
-            },
-          },
           renamed: RENAMED,
           choices: {
             "thread-0": { sourceId: "hub", account: OTHER, stall: false },
@@ -1585,33 +1559,6 @@ describe("ThreadAccountService stored aliases", () => {
 });
 
 describe("ThreadAccountService agent controls", () => {
-  it.effect("steers new threads by account alone and saves the steer for renewal", () => {
-    const controls: Array<unknown> = [];
-    const settingsPatches: Array<unknown> = [];
-    return Effect.gen(function* () {
-      yield* TestClock.setTime(NOW);
-      const service = yield* ThreadAccountService.make;
-      yield* service.steer({ account: OTHER });
-      // Across hubs, an agent can name the account the same ways as for one thread.
-      yield* service.steer({ account: "SPARE" });
-      expect(controls).toEqual([
-        { steer: OTHER, expiresAt: "2026-11-21T11:00:00.000Z" },
-        { steer: OTHER, expiresAt: "2026-11-21T11:00:00.000Z" },
-      ]);
-      expect(settingsPatches[0]).toEqual({
-        usageLimitSources: { hub: { url: "http://hub.test", steers: { claude: OTHER } } },
-      });
-    }).pipe(
-      Effect.provide(
-        testLayer({
-          controls,
-          settingsPatches,
-          settings: { usageLimitSources: { hub: { url: "http://hub.test" } } },
-        }),
-      ),
-    );
-  });
-
   it.effect("sets a thread's margin on its native session for an hour by default", () => {
     const controls: Array<unknown> = [];
     return Effect.gen(function* () {
@@ -1685,7 +1632,7 @@ describe("ThreadAccountService.usage", () => {
       const detailed = yield* service.usage({ detail: true, sourceId });
       expect(compact.hubs.map((hub) => hub.sourceId)).toEqual(["hub", "codex-hub"]);
       const hub = compact.hubs.find((hub) => hub.sourceId === sourceId);
-      expect(hub?.routingCounts).toMatchObject({ steers: 1, pins: 1 });
+      expect(hub?.routingCounts).toMatchObject({ pins: 1 });
       expect(hub).not.toHaveProperty("routing");
       expect(detailed.hubs).toHaveLength(1);
       expect(detailed.hubs[0]?.routing?.pins).toMatchObject([{ active: true }]);
@@ -1696,7 +1643,6 @@ describe("ThreadAccountService.usage", () => {
           separateCodexHub: true,
           control: {
             pins: [{ session: "external-session", account: OWNER }],
-            steers: [{ provider: "claude", account: OWNER }],
           },
         }),
       ),
@@ -1786,8 +1732,8 @@ describe("ThreadAccountService.preview", () => {
       yield* TestClock.adjust("5 seconds");
       yield* service.preview(next);
       expect(picks).toHaveLength(4);
-      // A pick or steer moves the route, so the chip's next read asks the router again.
-      yield* service.steer({ instanceId: "claude" as never, account: OTHER as never });
+      // A margin moves the route, so the chip's next read asks the router again.
+      yield* service.margin({ threadId, headroomScale: 0 });
       yield* service.preview(next);
       expect(picks).toHaveLength(5);
       expect(picks[0]).toEqual({

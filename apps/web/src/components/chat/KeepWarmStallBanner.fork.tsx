@@ -67,8 +67,7 @@ type StallProps = {
 
 /**
  * Fork: the quota router holds this Claude turn's requests, to keep its prompt cache warm,
- * because the thread's pin waits for its account, because its account hit a short-session cap, or
- * because its account is ahead of its usage pace.
+ * because the thread's pin waits for its account, or because its account hit a short-session cap.
  */
 export function keepWarmStallBannerItem(
   props: StallProps,

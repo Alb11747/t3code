@@ -6,7 +6,6 @@ import {
   type OrchestrationV2AppThread,
   CommandId,
   type ThreadAccountChoice,
-  type ThreadPaced,
   type ThreadReportTo,
   threadAccountChoiceFor,
   type ChatAttachment,
@@ -130,7 +129,6 @@ export interface ThreadLaunchInput {
   readonly group?: ThreadGroup;
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
   readonly accountChoice?: ThreadAccountChoice;
-  readonly paced?: ThreadPaced;
   /** Fork: a coordinator for the quota router from its first turn. */
   readonly routerCoordinator?: boolean;
   readonly reportTo?: ThreadReportTo;
@@ -1724,7 +1722,6 @@ const make = Effect.gen(function* () {
                 commandId: input.commandId,
                 threadId: candidateThreadId,
                 expectedEmpty: true,
-                ...(input.paced === undefined ? {} : { paced: input.paced }),
                 ...(input.routerCoordinator === true ? { routerCoordinator: true } : {}),
                 ...(input.reportTo === undefined ? {} : { reportTo: input.reportTo }),
                 ...(input.foldChildren === false ? { foldChildren: false } : {}),
@@ -1750,7 +1747,6 @@ const make = Effect.gen(function* () {
                 runtimeMode: input.runtimeMode,
                 interactionMode: input.interactionMode,
                 ...(launchAccountChoice === null ? {} : { accountChoice: launchAccountChoice }),
-                ...(input.paced === undefined ? {} : { paced: input.paced }),
                 ...(input.routerCoordinator === true ? { routerCoordinator: true } : {}),
                 ...(input.reportTo === undefined ? {} : { reportTo: input.reportTo }),
                 ...(input.foldChildren === false ? { foldChildren: false } : {}),

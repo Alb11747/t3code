@@ -41,7 +41,8 @@ export const delegatedUsageHoldDetails = (hold: ClaudeKeepWarmHold) =>
     hold.kind ?? "",
     hold.reason ?? "",
     hold.protectedReserve === true ? "reserve" : "",
-    hold.paced === true ? "paced" : "",
+    // Was the router pacing flag; the empty slot keeps earlier notice IDs matching.
+    "",
     hold.waitingForAccount === true ? "waiting" : "",
     hold.usageHoldOverride === true ? "override" : "",
   ]

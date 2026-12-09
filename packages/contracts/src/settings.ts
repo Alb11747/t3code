@@ -1,6 +1,5 @@
 import { ReadAloudPreference, ReadAloudSettings } from "./readAloud.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
-import { RouterAccountAlias } from "./providerUsageLimits.ts";
 import { CodexPromptPredictionSetting } from "./codexPromptPrediction.fork.ts";
 import {
   AuthOrchestrationOperateScope,
@@ -1191,13 +1190,8 @@ export const UsageLimitSourceConfig = Schema.Struct({
     secretSetting,
   ),
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  /** Fork: the quota-router account new threads of each provider prefer; T3 renews the steer. */
-  steers: Schema.optional(
-    Schema.Struct({
-      claude: Schema.optional(RouterAccountAlias),
-      codex: Schema.optional(RouterAccountAlias),
-    }),
-  ),
+  // Fork: settings.json files from before router steers were removed may still hold `steers`;
+  // decoding drops it.
 });
 export type UsageLimitSourceConfig = typeof UsageLimitSourceConfig.Type;
 

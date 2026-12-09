@@ -4,11 +4,7 @@ import {
   hasHoldAccountChoice,
   type ClaudeKeepWarmHold,
   type OrchestrationV2ThreadShell,
-  threadAccountChoiceFor,
-  type ModelSelection,
-  type OrchestrationV2Run,
   type RunId,
-  type ThreadAccountChoice,
   type ThreadAccountState,
   type ThreadId,
   THREAD_ACCOUNT_MOVE_COMPACTION_MIN_TOKENS,
@@ -17,43 +13,7 @@ import {
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import { getUserQueuedThreadRuns } from "./threadWorkflows.ts";
-
-import type {
-  EnvironmentThreadShell,
-  ThreadRunSummary,
-  ThreadRuntimeSummary,
-  ThreadStructureTurnItem,
-} from "./models.ts";
-
-type PacedWaitShell =
-  | Pick<OrchestrationV2ThreadShell, "pacedUntil" | "status" | "activeRunId" | "activityRunStatus">
-  | {
-      readonly pacedUntil?: string | null | undefined;
-      readonly latestRun: Pick<ThreadRunSummary, "status"> | null;
-      readonly runtime: Pick<ThreadRuntimeSummary, "status" | "activeRunId"> | null;
-    };
-
-/**
- * A paced Codex thread whose queued turn waits for `pacedUntil`. The server clears `pacedUntil`
- * when the wait ends, so no clock is needed. Takes wire or presented shells.
- */
-export function threadPacedWait(thread: PacedWaitShell): boolean {
-  if (thread.pacedUntil == null) return false;
-  if ("runtime" in thread) {
-    // Pending background work parks a presented runtime at idle.
-    return (
-      thread.latestRun?.status === "queued" &&
-      thread.runtime?.activeRunId == null &&
-      (thread.runtime?.status === "queued" || thread.runtime?.status === "idle")
-    );
-  }
-  return (
-    thread.status === "queued" &&
-    thread.activeRunId === null &&
-    (thread.activityRunStatus ?? null) === null
-  );
-}
+import type { EnvironmentThreadShell, ThreadStructureTurnItem } from "./models.ts";
 
 /**
  * The hold behind the active run's newest keep-warm stall notice: an open one, or one the user
@@ -95,25 +55,14 @@ const NO_STALLED_SUBAGENTS: ReadonlyMap<ThreadId, ReadonlyArray<ThreadId>> = new
  */
 export function stalledSubagentsByThread(
   threads: ReadonlyArray<
-    Pick<
-      OrchestrationV2ThreadShell,
-      | "id"
-      | "lineage"
-      | "keepWarmStalled"
-      | "pacedUntil"
-      | "status"
-      | "activeRunId"
-      | "activityRunStatus"
-      | "codexUsageHold"
-    >
+    Pick<OrchestrationV2ThreadShell, "id" | "lineage" | "keepWarmStalled" | "codexUsageHold">
   >,
 ): ReadonlyMap<ThreadId, ReadonlyArray<ThreadId>> {
   const isSubagent = (thread: Pick<OrchestrationV2ThreadShell, "lineage">) =>
     thread.lineage.relationshipToParent === "subagent" && thread.lineage.sideChat !== true;
   const held = threads.filter(
     (thread) =>
-      isSubagent(thread) &&
-      (thread.keepWarmStalled === true || threadPacedWait(thread) || thread.codexUsageHold != null),
+      isSubagent(thread) && (thread.keepWarmStalled === true || thread.codexUsageHold != null),
   );
   if (held.length === 0) return NO_STALLED_SUBAGENTS;
   const byId = new Map(threads.map((thread) => [thread.id, thread] as const));
@@ -205,10 +154,10 @@ export function keepWarmHoldActions(input: {
     hold.waitingForAccount === true &&
     hold.reason === undefined &&
     hold.protectedReserve !== true;
-  // An override sends a waiting pin to its own account even when spent, so an account that is
-  // out (not merely ahead of pace) gets fallback instead of a Run now that hits its limit.
+  // An override sends a waiting pin to its own account even when spent, so an out account gets
+  // fallback instead of a Run now that hits its limit.
   const runNow: KeepWarmRunNow | null =
-    (waitsForPin && hold.paced !== true) || (hold.kind === "pin" && !hold.usageHoldOverride)
+    waitsForPin || (hold.kind === "pin" && !hold.usageHoldOverride)
       ? null
       : hold.usageHoldOverride
         ? { kind: "override", untilReset: resetAhead }
@@ -258,51 +207,6 @@ export function keepWarmHoldActions(input: {
 }
 
 /**
- * Fork: the account a paced Codex thread waits on, as the server reads it: the thread's chosen
- * account, else the router's next pick. Null when neither is known.
- */
-export function pacedWaitAccount(
-  thread: {
-    readonly accountChoice?: ThreadAccountChoice | null | undefined;
-    readonly modelSelection: ModelSelection;
-  },
-  accounts: ThreadAccountState | undefined,
-): string | null {
-  const alias =
-    threadAccountChoiceFor(thread.accountChoice, thread.modelSelection.instanceId)?.account ??
-    accounts?.next ??
-    null;
-  if (alias === null) return null;
-  const account = accounts?.accounts.find((entry) => entry.routerAlias === alias);
-  return account?.email ?? alias;
-}
-
-/**
- * Fork: the queued run a paced thread's Run now starts despite the pacing: the first user message
- * in queue order. The server refuses reports and notifications, so they are skipped.
- */
-export function pacedWaitRunId(
-  projection: Parameters<typeof getUserQueuedThreadRuns>[0],
-): RunId | null {
-  let next: OrchestrationV2Run | null = null;
-  for (const run of getUserQueuedThreadRuns(projection)) {
-    if (
-      run.queueHeld === true ||
-      run.boundaryOffer !== undefined ||
-      !projection.messages.some((message) => message.id === run.userMessageId)
-    ) {
-      continue;
-    }
-    const position = run.queuePosition ?? run.ordinal;
-    const best = next === null ? null : (next.queuePosition ?? next.ordinal);
-    if (best === null || position < best || (position === best && run.ordinal < next!.ordinal)) {
-      next = run;
-    }
-  }
-  return next?.id ?? null;
-}
-
-/**
  * Fork: a stall banner's or card's title and description, shared by web and mobile. `formatTime`
  * renders an upcoming ISO time in the client's format.
  */
@@ -347,16 +251,6 @@ export function keepWarmHoldCopy(
       ),
     };
   }
-  // The account has quota left; the router spreads it over the window, whatever the thread's pin.
-  if (hold.kind === "pin" && hold.paced) {
-    const account = hold.account ?? resolve(msg("This account"));
-    return {
-      title: resolve(msg`Paced on ${{ account }}`),
-      description: resolve(
-        msg`${{ account }} is ahead of its usage pace, so this thread waits until it is back on pace ${{ resetAt }}. It checks again ${{ releaseAt }}.`,
-      ),
-    };
-  }
   if (hold.kind === "pin") {
     const account = hold.account ?? resolve(msg("the chosen account"));
     return {
@@ -379,11 +273,8 @@ export function keepWarmHoldCopy(
     : "Claude";
   return {
     title: resolve(msg("Stalled to keep cache warm")),
-    description: hold.paced
-      ? resolve(
-          msg`${{ account }} is ahead of its usage pace until ${{ resetAt }}. Next request ${{ releaseAt }}.`,
-        )
-      : hold.window === "7d"
+    description:
+      hold.window === "7d"
         ? resolve(
             msg`${{ account }} is nearly out of its weekly limit, which resets ${{ resetAt }}. Next request ${{ releaseAt }}.`,
           )

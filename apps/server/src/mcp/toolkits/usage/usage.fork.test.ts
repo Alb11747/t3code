@@ -100,7 +100,6 @@ const layer = (
       Layer.succeed(ThreadAccountService.ThreadAccounts, {
         ...ThreadAccountService.ThreadAccounts.defaultValue(),
         ...(usage === undefined ? {} : { usage: () => Effect.succeed(usage) }),
-        steer: (input) => Effect.sync(() => void calls.push({ steer: input })),
         end: (input) => Effect.sync(() => void calls.push({ end: input })),
         redeem: (input) =>
           Effect.sync(() => {
@@ -243,8 +242,8 @@ it.effect("reads one line per account by default and preserves detailed JSON", (
             windows: [{ label: "Gemini · Weekly", usedPercent: 22 }],
           },
         ],
-        routing: { pins: [], steers: [] },
-        routingCounts: { pins: 0, steers: 0, held: 7, margins: 0, ends: 0, pace: 0 },
+        routing: { pins: [] },
+        routingCounts: { pins: 0, held: 7, margins: 0, ends: 0 },
       },
     ],
     thread: {
@@ -282,22 +281,16 @@ it.effect("reads one line per account by default and preserves detailed JSON", (
   }).pipe(Effect.provide(layer("approval-required", [], "default", usage)));
 });
 
-it("advertises explicit null for removing steers and subscription ends", () => {
+it("advertises explicit null for removing subscription ends", () => {
   const nullable = expect.objectContaining({
     anyOf: expect.arrayContaining([expect.objectContaining({ type: "null" })]),
   });
   expect(advertisedJsonSchema(UsageToolkit.tools.t3_usage)).toMatchObject({
-    properties: { account: nullable, endsAt: nullable },
+    properties: { endsAt: nullable },
   });
 });
 
 it.effect.each([
-  { action: "steer", args: { account }, call: { steer: { account } } },
-  {
-    action: "steer",
-    args: { account: null, provider: "claude" },
-    call: { steer: { account: null, provider: "claude" } },
-  },
   { action: "end", args: { account, endsAt: null }, call: { end: { account, endsAt: null } } },
   { action: "redeem", args: { account }, call: { redeem: { account } } },
 ])("$action needs a caller that can control threads, not full access", ({ action, args, call }) => {
@@ -321,7 +314,7 @@ it.effect("reads only with orchestration", () =>
 
 it.effect.each([
   { action: "redeem", args: { account }, refused: true },
-  { action: "steer", args: { account }, refused: false },
+  { action: "end", args: { account, endsAt: null }, refused: false },
 ])("a plan-mode caller cannot $action when it is irreversible", ({ action, args, refused }) => {
   const calls: Array<unknown> = [];
   return Effect.gen(function* () {

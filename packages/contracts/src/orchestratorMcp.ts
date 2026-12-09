@@ -9,7 +9,7 @@ import {
   OrchestratorMcpThreadAccountHold,
   OrchestratorMcpThreadStall,
 } from "./claudeKeepWarm.fork.ts";
-import { AccountName, PacedWindow, type ThreadPaced } from "./threadAccount.fork.ts";
+import { AccountName, UsageWindowKey } from "./threadAccount.fork.ts";
 import {
   ContextTransferId,
   EnvironmentId,
@@ -153,29 +153,6 @@ export const OrchestratorMcpCompactAfterIdle = Schema.optional(
 );
 
 /**
- * Fork: a paced thread's windows. `waitingUntil`: its Codex turn waits until then; a Claude
- * request's wait shows in `stalled`. Absent when the thread is not paced.
- */
-export const OrchestratorMcpThreadPaced = Schema.Struct({
-  windows: Schema.Array(PacedWindow),
-  waitingUntil: Schema.NullOr(IsoDateTime),
-});
-
-/** Fork: how agents set a thread's pacing; `pacedFromChoice` maps it to the stored form. */
-export const OrchestratorMcpPacedChoice = Schema.Literals(["5h", "7d", "both", "off"]);
-export type OrchestratorMcpPacedChoice = typeof OrchestratorMcpPacedChoice.Type;
-export const OrchestratorMcpPaced = Schema.optional(
-  OrchestratorMcpPacedChoice.annotate({
-    description:
-      'Low importance: waits while its account is ahead of pace in the 5-hour ("5h"), weekly ("7d") or either ("both") window, and goes on by itself. "off": full speed.',
-  }),
-);
-export const pacedFromChoice = (choice: OrchestratorMcpPacedChoice): ThreadPaced | null =>
-  choice === "off" ? null : { windows: choice === "both" ? ["5h", "7d"] : [choice] };
-export const pacedChoiceOf = (paced: ThreadPaced | null | undefined): OrchestratorMcpPacedChoice =>
-  !paced ? "off" : paced.windows.length > 1 ? "both" : paced.windows[0];
-
-/**
  * Fork: marks the thread a coordinator for the quota router (`X-T3-Router-Coordinator`), which
  * replaces its Worker and Delegate marks. Agents must not mark themselves to escape a hold.
  */
@@ -217,7 +194,7 @@ export const autoSettleChoiceOf = (thread: {
 
 /** Fork: `snooze_until_reset` waits for one usage window's reset instead of quota coming back. */
 export const OrchestratorMcpResetWindow = Schema.optional(
-  PacedWindow.annotate({
+  UsageWindowKey.annotate({
     description:
       'snooze_until_reset only, when asked for a window: wake when the 5-hour ("5h") or weekly ("7d") window resets. Omit to wake when quota is back.',
   }),
@@ -313,7 +290,6 @@ export const OrchestratorMcpTarget = Schema.Struct({
     }),
   ),
   compactAfterIdle: OrchestratorMcpCompactAfterIdle,
-  paced: OrchestratorMcpPaced,
   account: Schema.optional(
     Schema.NullOr(TrimmedNonEmptyString).annotate({
       description:
@@ -435,6 +411,7 @@ const OrchestratorMcpExecutedModel = Schema.NullOr(Schema.String).annotate({
 });
 
 const OrchestratorMcpRouterHold = Schema.Struct({
+  // "paced": linked environments on versions before pacing was removed.
   kind: Schema.Literals(["keep_warm", "account_hold", "paced", "reserve", "short_cap"]),
   account: Schema.optional(Schema.String),
   reason: Schema.String,
@@ -723,7 +700,6 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
   snoozedUntil: Schema.NullOr(IsoDateTime),
   stalled: Schema.optional(Schema.NullOr(OrchestratorMcpThreadStall)),
   accountHold: Schema.optional(OrchestratorMcpThreadAccountHold),
-  paced: Schema.optional(OrchestratorMcpThreadPaced),
   /** Fork: the thread this one reports to; absent when none. */
   reportTo: Schema.optional(OrchestratorMcpThreadReportTo),
   /** Absent from linked environments that predate it. */
@@ -856,7 +832,6 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   snoozedUntil: Schema.NullOr(IsoDateTime),
   stalled: Schema.optional(Schema.NullOr(OrchestratorMcpThreadStall)),
   accountHold: Schema.optional(OrchestratorMcpThreadAccountHold),
-  paced: Schema.optional(OrchestratorMcpThreadPaced),
   /** Fork: the thread this one reports to; absent when none. */
   reportTo: Schema.optional(OrchestratorMcpThreadReportTo),
   /** Fork: threads that report to this one; absent when none. */

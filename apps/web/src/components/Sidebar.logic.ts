@@ -4,10 +4,7 @@ import {
   resolveThreadConnectionStatus,
   resolveThreadWorkingStartedAt,
 } from "@t3tools/client-runtime/state/models";
-import {
-  threadPacedWait,
-  threadShowsKeepWarmStall,
-} from "@t3tools/client-runtime/state/claudeKeepWarm";
+import { threadShowsKeepWarmStall } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import {
   filterVisibleThreadListThreads,
@@ -826,7 +823,6 @@ type ThreadStatusInput = Pick<
   | "remoteWorking"
 > & {
   source?: Pick<SidebarThreadSummary["source"], "codexUsageHold"> | undefined;
-  pacedUntil?: SidebarThreadSummary["pacedUntil"] | undefined;
   lastVisitedAt?: string | null | undefined;
   pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"] | undefined;
   blockedOnThreadWait?: boolean | undefined;
@@ -1323,7 +1319,6 @@ export function resolveThreadStatusPill(input: {
     thread.runtime?.status === "starting" ||
     thread.runtime?.status === "queued"
   ) {
-    if (threadPacedWait(thread)) return STALLING_PILL;
     return {
       label: msg("Connecting"),
       colorClass: "text-sky-600 dark:text-sky-300/80",
@@ -1353,9 +1348,7 @@ export function resolveThreadStatusPill(input: {
   }
 
   if (backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])) {
-    return threadPacedWait(thread) || threadShowsKeepWarmStall(thread, true)
-      ? STALLING_PILL
-      : waiting;
+    return threadShowsKeepWarmStall(thread, true) ? STALLING_PILL : waiting;
   }
 
   const hasPlanReadyPrompt =

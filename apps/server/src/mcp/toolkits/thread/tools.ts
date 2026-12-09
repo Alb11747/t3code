@@ -29,12 +29,10 @@ import {
   OrchestratorMcpBooleanOrOnce,
   OrchestratorMcpCompactAfterIdle,
   OrchestratorMcpConfigureCoordinator,
-  OrchestratorMcpPaced,
   OrchestratorMcpFoldChildren,
   OrchestratorMcpReportOn,
   OrchestratorMcpReportOnChoice,
   OrchestratorMcpReportToUpdate,
-  OrchestratorMcpPacedChoice,
   CodexFunding,
   CodexQuotaWait,
   OrchestratorMcpAutoSettle,
@@ -133,7 +131,7 @@ const QUEUE_READ_ACTIONS = ["list", "read"] as const;
 const QueueTool = Tool.make("t3_queue", {
   ...commandTool,
   description:
-    "Manage a thread's queued messages. Omit `threadId` for this thread. list: send order, paged by `cursor` and `limit`. read: up to 16,000 chars of one. edit: replace its `text`; attachments stay. cancel. reorder: before `beforeRunId`, or to the end with null. promote_to_steer: steer active `targetRunId`. start: send it now while the thread is idle, even if paced; `status` says whether it left the queue. Writes fail once the message leaves the queue. Claude uses its native queue by default. At tool boundary waits for the next tool batch or turn. Other providers with interrupting steering defer text-only steers and keep messages with attachments queued.",
+    "Manage a thread's queued messages. Omit `threadId` for this thread. list: send order, paged by `cursor` and `limit`. read: up to 16,000 chars of one. edit: replace its `text`; attachments stay. cancel. reorder: before `beforeRunId`, or to the end with null. promote_to_steer: steer active `targetRunId`. start: send it now while the thread is idle; `status` says whether it left the queue. Writes fail once the message leaves the queue. Claude uses its native queue by default. At tool boundary waits for the next tool batch or turn. Other providers with interrupting steering defer text-only steers and keep messages with attachments queued.",
   parameters: Schema.Struct({
     action: Schema.Literals([
       ...QUEUE_READ_ACTIONS,
@@ -221,7 +219,6 @@ const threadConfiguration = Schema.Struct({
   planUsageOnly: Schema.optional(Schema.Boolean),
   codexFunding: Schema.optional(CodexFunding),
   codexQuotaWait: Schema.optional(CodexQuotaWait),
-  paced: OrchestratorMcpPacedChoice,
   coordinator: Schema.optional(Schema.Boolean),
   // Fork: the live Claude process still sends the other mark; it applies when the process restarts.
   coordinatorPending: Schema.optional(Schema.Boolean),
@@ -256,7 +253,7 @@ const CompactBeforeCacheExpires = CompactBeforeCacheExpiresValue.annotate({
 const ThreadConfigureTool = Tool.make("t3_thread_configure", {
   ...commandTool,
   description:
-    "Read a thread's provider, model, and modes, or set options such as `modelSelection`, `compactBeforeCacheExpires`, `autoCompactLimit`, `paced` (wait while usage is ahead of pace), `coordinator`, or `autoSettle`. Set `reportTo` to route notices to another thread (null stops). `environmentId` selects the thread being configured. For a linked reportTo owner, pass its thread link or its thread id and `reportToEnvironmentId`. Set `reportOn: \"never\"` for lineage and sidebar nesting with no notices. Omit `threadId` for this thread. For Codex, set `codexFunding` and `codexQuotaWait` separately. Legacy `planUsageOnly:true` uses subscription quota and waits at exhaustion on Codex, or protects subscription quota on Claude. Permission modes stay. Behind a CLI Proxy hub, the read lists `accounts`; `account` (email or alias) sends the thread's requests to one (null: automatic), and `waitWhenOut` waits for it instead of falling back; a request already waiting follows a change at once, so don't interrupt it. A switch applies at once and rewrites the context cache once; to compact on the warm account first instead, use t3_thread_stall_action `compact` with `account`. Moving off an `owner` account drops the conversation's earlier thinking: pass `dropThinking: true` to move anyway, and say in your reply that its earlier thinking was dropped.",
+    "Read a thread's provider, model, and modes, or set options such as `modelSelection`, `compactBeforeCacheExpires`, `autoCompactLimit`, `coordinator`, or `autoSettle`. Set `reportTo` to route notices to another thread (null stops). `environmentId` selects the thread being configured. For a linked reportTo owner, pass its thread link or its thread id and `reportToEnvironmentId`. Set `reportOn: \"never\"` for lineage and sidebar nesting with no notices. Omit `threadId` for this thread. For Codex, set `codexFunding` and `codexQuotaWait` separately. Legacy `planUsageOnly:true` uses subscription quota and waits at exhaustion on Codex, or protects subscription quota on Claude. Permission modes stay. Behind a CLI Proxy hub, the read lists `accounts`; `account` (email or alias) sends the thread's requests to one (null: automatic), and `waitWhenOut` waits for it instead of falling back; a request already waiting follows a change at once, so don't interrupt it. A switch applies at once and rewrites the context cache once; to compact on the warm account first instead, use t3_thread_stall_action `compact` with `account`. Moving off an `owner` account drops the conversation's earlier thinking: pass `dropThinking: true` to move anyway, and say in your reply that its earlier thinking was dropped.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId),
@@ -282,7 +279,6 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
           "Compaction threshold in tokens. Advisory on Codex, automatic on Claude. Null restores the default.",
       }),
     ),
-    paced: OrchestratorMcpPaced,
     coordinator: OrchestratorMcpConfigureCoordinator,
     autoSettle: OrchestratorMcpAutoSettle,
     reportTo: OrchestratorMcpReportToUpdate,

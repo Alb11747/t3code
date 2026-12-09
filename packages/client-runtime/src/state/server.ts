@@ -2352,11 +2352,7 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:set-thread-account",
       tag: WS_METHODS.threadAccountSet,
     }),
-    steerThreadAccount: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:server:steer-thread-account",
-      tag: WS_METHODS.threadAccountSteer,
-    }),
-    // Fork: a hub's steers and pins, for the Usage page; refreshed after Clear and Remove.
+    // Fork: a hub's pins and holds, for the Usage page; refreshed after Clear and Remove.
     threadAccountRouting: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:thread-account-routing",
       tag: WS_METHODS.threadAccountRouting,

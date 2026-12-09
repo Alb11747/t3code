@@ -107,8 +107,6 @@ const USAGE_LIMIT_SOURCE: Exhaustive<UsageLimitSourceConfig> = {
   url: "user",
   managementKey: "user",
   enabled: "user",
-  // Which account new threads prefer; agents pace quota with it already through `t3_usage`.
-  steers: "agent",
 };
 
 const MODEL_PREFERENCES: Exhaustive<

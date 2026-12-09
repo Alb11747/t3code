@@ -99,9 +99,8 @@ import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import * as OrchestratorToolkitTestkit from "./OrchestratorMcpToolkit.fork.testkit.ts";
 import { McpSchema, McpServer } from "effect/ai";
 import { resolveRuntimeMode } from "./delegatedTaskModes.ts";
-import { pacedStartOutcome, START_WAIT_MS } from "./RunStartOutcome.fork.ts";
+import { START_WAIT_MS } from "./RunStartOutcome.fork.ts";
 import { routerHoldOutcome } from "../provider/ClaudeKeepWarm.fork.ts";
-import { CodexPacing } from "../usage/CodexPacing.fork.ts";
 import type { ProjectionRecordFilter } from "../orchestration-v2/ProjectionStore.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
@@ -4334,7 +4333,6 @@ describe("OrchestratorMcpService provider resolution", () => {
       placement: "local",
       outcome: "pending",
     },
-    { name: "a linked paced start reports queued", placement: "remote", outcome: "paced" },
     { name: "a linked router hold reports waiting", placement: "remote", outcome: "router" },
   ] as const)("$name", (scenario) =>
     Effect.gen(function* () {
@@ -4416,17 +4414,15 @@ describe("OrchestratorMcpService provider resolution", () => {
                 const parent = yield* orchestrator.getThreadProjection(parentThreadId);
                 const until = "1970-01-01T01:00:00.000Z";
                 const startOutcome =
-                  outcome === "paced"
-                    ? pacedStartOutcome(until, 0, remoteChild.threadId)
-                    : outcome === "router"
-                      ? routerHoldOutcome(remoteChild.threadId, {
-                          kind: "pin",
-                          protectedReserve: true,
-                          account: "reviewer-a",
-                          resetAt: until,
-                          releaseAt: until,
-                        })
-                      : undefined;
+                  outcome === "router"
+                    ? routerHoldOutcome(remoteChild.threadId, {
+                        kind: "pin",
+                        protectedReserve: true,
+                        account: "reviewer-a",
+                        resetAt: until,
+                        releaseAt: until,
+                      })
+                    : undefined;
                 return {
                   taskId: parent.subagents[0]!.id,
                   ...(startOutcome === undefined ? {} : { startOutcome }),
@@ -4519,20 +4515,14 @@ describe("OrchestratorMcpService provider resolution", () => {
             yield* TestClock.adjust(Duration.millis(START_WAIT_MS));
           }
           const receipt = yield* Fiber.join(call);
-          assert.equal(
-            receipt.status,
-            outcome === "pending" ? "starting" : outcome === "paced" ? "queued" : "waiting",
-          );
+          assert.equal(receipt.status, outcome === "pending" ? "starting" : "waiting");
           assert.equal(
             receipt.startOutcome?.state,
             outcome === "pending" ? "still-starting" : "held",
           );
           if (outcome !== "pending") {
             assert.include(receipt.next, 'In linked environment "Box"');
-            assert.include(
-              receipt.next,
-              outcome === "paced" ? "t3_thread_configure" : "t3_thread_stall_action",
-            );
+            assert.include(receipt.next, "t3_thread_stall_action");
           }
           return;
         }
@@ -6630,7 +6620,6 @@ describe("OrchestratorMcpService thread stop", () => {
       queued: true,
       stop: { reason: "Make room", message: "Stopped by an agent: Make room" },
     },
-    { name: "a first paced send", paced: true },
   ] as const)("reports $name accurately", (scenario) =>
     Effect.gen(function* () {
       const cwd = yield* checkpointWorkspace("mcp-thread-stop");
@@ -6640,12 +6629,6 @@ describe("OrchestratorMcpService thread stop", () => {
         { name: "mcp-thread-stop" },
         layerAdapters,
         { databaseLayer: layerDatabase, runEffectWorker: false },
-      ).pipe(
-        Layer.provide(
-          Layer.succeed(CodexPacing, {
-            resolve: () => Effect.succeed("1970-01-01T01:00:00.000Z"),
-          }),
-        ),
       );
       const layerThreads = ThreadManagementService.layer.pipe(
         Layer.provideMerge(layerOrchestrator),
@@ -6693,32 +6676,11 @@ describe("OrchestratorMcpService thread stop", () => {
           modelSelection,
           runtimeMode: "full-access",
           interactionMode: "default",
-          ...("paced" in scenario ? { paced: { windows: ["5h"] as const } } : {}),
           branch: null,
           worktreePath: cwd,
           createdBy: "user",
           creationSource: "web",
         });
-        if ("paced" in scenario) {
-          const receipt = yield* service.sendToThread(
-            {
-              ...client,
-              client: { sessionId: "link", label: "Caller", access: "full-access", linked: true },
-            },
-            { threadId, message: "Work when back on pace." },
-          );
-          assert.equal(receipt.status, "queued");
-          assert.equal(receipt.delivery, "queued");
-          assert.equal(receipt.startOutcome?.state, "held");
-          if (receipt.startOutcome?.state === "held") {
-            assert.include(
-              receipt.startOutcome.next,
-              'In linked environment "environment:mcp-stop"',
-            );
-            assert.include(receipt.startOutcome.next, "t3_thread_configure");
-          }
-          return;
-        }
         const { queued, stop } = scenario;
         const running = yield* orchestrator.streamDomainEvents.pipe(
           Stream.filter(

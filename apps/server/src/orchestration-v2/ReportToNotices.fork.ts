@@ -110,13 +110,11 @@ export function keepWarmHoldNotice(hold: ClaudeKeepWarmHold): {
   const account = hold.account === undefined ? "its account" : `account ${hold.account}`;
   const window = hold.window === "7d" ? "weekly" : "5-hour";
   if (hold.kind !== "pin") {
-    const why = hold.paced
-      ? `${account} is ahead of its ${window} usage pace until ${hold.resetAt}`
-      : hold.protectedReserve
-        ? `the usage router is protecting ${account}'s usage reserve until ${hold.resetAt}`
-        : hold.reason === "short_cap"
-          ? `${account} reached its short-session cap until ${hold.resetAt}`
-          : `${account} is nearly out of its ${window} quota until ${hold.resetAt}`;
+    const why = hold.protectedReserve
+      ? `the usage router is protecting ${account}'s usage reserve until ${hold.resetAt}`
+      : hold.reason === "short_cap"
+        ? `${account} reached its short-session cap until ${hold.resetAt}`
+        : `${account} is nearly out of its ${window} quota until ${hold.resetAt}`;
     return {
       state: "stalled",
       body: `It is stalled because ${why}. Its prompt cache is kept warm, and it resumes on its own by then; just wait for it. Do not move it to another account (t3_thread_configure or a stall switch): a move rewrites its whole cache cold.`,
@@ -126,15 +124,13 @@ export function keepWarmHoldNotice(hold: ClaudeKeepWarmHold): {
   const until = hold.resetUnknown
     ? `until the router can use ${account} again (it checks again at ${hold.releaseAt})`
     : `until ${hold.resetAt}`;
-  const why = hold.paced
-    ? `The usage router is pacing it: ${account} is ahead of its ${window} usage pace`
-    : hold.protectedReserve
-      ? `The usage router is protecting ${account}'s usage reserve`
-      : hold.reason === "short_cap"
-        ? `${account} reached its short-session cap`
-        : hold.resetUnknown
-          ? `It is pinned to ${account}, which the router cannot use right now, and waits`
-          : `It is pinned to ${account}, which is out of quota in its ${window} window, and waits for it`;
+  const why = hold.protectedReserve
+    ? `The usage router is protecting ${account}'s usage reserve`
+    : hold.reason === "short_cap"
+      ? `${account} reached its short-session cap`
+      : hold.resetUnknown
+        ? `It is pinned to ${account}, which the router cannot use right now, and waits`
+        : `It is pinned to ${account}, which is out of quota in its ${window} window, and waits for it`;
   return {
     state: "held",
     body: `${why} ${until}. Its prompt cache is cold. It continues on its own when the hold ends; you need not act unless the work cannot wait (then move it to another account with t3_thread_configure).`,

@@ -6,7 +6,7 @@ import {
   isCompactionCommandMessage,
   THREAD_ACCOUNT_MOVE_COMPACTION_MIN_TOKENS,
   MessageId,
-  type PacedWindow,
+  type UsageWindowKey,
   THREAD_ACCOUNT_MOVE_WARNING,
   ThreadAccountError,
   type ModelSelection,
@@ -29,12 +29,10 @@ import {
   type ThreadAccountSetInput,
   type ThreadAccountState,
   type ThreadAccountStateInput,
-  type ThreadAccountSteerInput,
   type ThreadAccountUsage,
   type ThreadAccountUsageInput,
   type ThreadId,
   type UsageLimitSourceAccount,
-  type UsageLimitSourceConfig,
   UsageLimitSourceError,
   type UsageLimitSourceId,
   type UsageLimitSourceSnapshot,
@@ -51,7 +49,6 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -77,7 +74,6 @@ import {
 import * as Settings from "../serverSettings.ts";
 import { routerProviderOf } from "./cliproxyApi.ts";
 import { makeAntigravityUsageFreshener } from "./antigravityUsageFreshness.fork.ts";
-import { accountPaceRows } from "./pacedSessions.fork.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
 import * as UsageResetSnoozeService from "./UsageResetSnoozeService.fork.ts";
 import { usageResetAtFor } from "./usageResetSnooze.fork.ts";
@@ -85,7 +81,6 @@ import { usageResetAtFor } from "./usageResetSnooze.fork.ts";
 const fail = (detail: string) => new ThreadAccountError({ detail });
 const isThreadAccountError = Schema.is(ThreadAccountError);
 const isRouterAccountAlias = Schema.is(RouterAccountAlias);
-const isRouterProvider = Schema.is(RouterProvider);
 const NOT_ROUTED =
   "This thread's provider does not route through one CLI Proxy quota router with several accounts.";
 const unsupportedWait = (instanceId: ProviderInstanceId) =>
@@ -161,7 +156,6 @@ const namedRouting = (
   routes: NonNullable<ThreadAccountRouting>,
   name: (alias: string) => string,
 ): NonNullable<ThreadAccountUsage["hubs"][number]["routing"]> => ({
-  steers: routes.steers.map((steer) => ({ ...steer, account: name(steer.account) })),
   pins: routes.pins.map((pin) => ({ ...pin, account: name(pin.account) })),
   ...(routes.held && {
     held: routes.held.map((hold) => ({
@@ -172,9 +166,6 @@ const namedRouting = (
   ...(routes.margins && { margins: routes.margins }),
   ...(routes.ends && {
     ends: routes.ends.map((end) => ({ ...end, account: name(end.account) })),
-  }),
-  ...(routes.pace && {
-    pace: routes.pace.map((entry) => ({ ...entry, account: name(entry.account) })),
   }),
 });
 
@@ -314,7 +305,6 @@ export class ThreadAccounts extends Context.Reference<{
     readonly account: string;
     readonly stall: boolean;
   }) => Effect.Effect<ThreadAccountChoice, ThreadAccountError>;
-  readonly steer: (input: ThreadAccountSteerInput) => Effect.Effect<void, ThreadAccountError>;
   readonly routing: (
     input: ThreadAccountRoutingInput,
   ) => Effect.Effect<ThreadAccountRouting, ThreadAccountError>;
@@ -335,7 +325,7 @@ export class ThreadAccounts extends Context.Reference<{
   /** When the account the thread's next message would use gets quota back, or resets `window`. */
   readonly usageResetAt: (
     threadId: ThreadId,
-    window?: PacedWindow,
+    window?: UsageWindowKey,
   ) => Effect.Effect<{ readonly resetsAt: string }, ThreadAccountError>;
   /** A stored choice's account as its hub's router names it now, with its name for agents. */
   readonly describeChoice: (
@@ -352,7 +342,6 @@ export class ThreadAccounts extends Context.Reference<{
     move: () => Effect.fail(fail("Account choice is unavailable.")),
     pendingMove: () => Effect.succeed(null),
     launchChoice: () => Effect.fail(fail("Account choice is unavailable.")),
-    steer: () => Effect.fail(fail("Account choice is unavailable.")),
     margin: () => Effect.fail(fail("Account choice is unavailable.")),
     end: () => Effect.fail(fail("Account choice is unavailable.")),
     consumeResetCredit: () =>
@@ -573,31 +562,24 @@ export const make = Effect.gen(function* () {
             instanceId: input.modelSelection.instanceId,
             accounts: [],
             next: null,
-            steer: null,
             owner: null,
           };
     }
     const session = input.threadId
       ? yield* sessionOf(input.threadId, input.modelSelection)
       : undefined;
-    const [pick, control] = yield* Effect.all(
-      [
-        sharedPick(target, { session, model: input.modelSelection.model }, "next", false),
-        api.control(target.source.id, target.hub).pipe(Effect.option),
-      ],
-      { concurrency: "unbounded" },
+    const pick = yield* sharedPick(
+      target,
+      { session, model: input.modelSelection.model },
+      "next",
+      false,
     );
     const alias = yield* aliasIn(target);
-    const routerSteer =
-      control._tag === "Some"
-        ? control.value.steers?.find((steer) => steer.provider === target.routerProvider)?.account
-        : undefined;
     return {
       sourceId: target.source.id,
       instanceId: target.instanceId,
       accounts: target.accounts,
       next: alias(pick?.account),
-      steer: alias(routerSteer),
       owner: alias(pick?.owner),
       compactFirst: true,
       compactsHeld: true,
@@ -1307,97 +1289,17 @@ export const make = Effect.gen(function* () {
     } satisfies ThreadAccountChoice;
   });
 
-  const saveSteer = Effect.fn("ThreadAccounts.saveSteer")(function* (
-    sourceId: UsageLimitSourceId,
-    provider: RouterProvider,
-    account: RouterAccountAlias | null,
-  ) {
-    const settings = yield* settingsService.getSettings;
-    const config = settings.usageLimitSources[sourceId];
-    if (!config) return;
-    const { [provider]: _previous, ...others } = config.steers ?? {};
-    const steers = account === null ? others : { ...others, [provider]: account };
-    const { steers: _steers, ...rest } = config;
-    const next: UsageLimitSourceConfig =
-      Object.keys(steers).length === 0 ? rest : { ...rest, steers };
-    yield* settingsService.updateSettings({ usageLimitSources: { [sourceId]: next } });
-  });
-
-  const steer = Effect.fn("ThreadAccounts.steer")(function* (input: ThreadAccountSteerInput) {
-    if (!("instanceId" in input)) {
-      if (input.account !== null) {
-        const located = yield* locate(input.account, input.sourceId, input.provider);
-        const provider = routerProviderOf(located.account.driver);
-        if (provider === undefined) {
-          return yield* fail("That account is not a Claude or Codex account.");
-        }
-        yield* api.steer(
-          located.hub,
-          (yield* sources.routerAlias(located.source.id))(located.alias),
-          controlExpiry(yield* DateTime.now),
-        );
-        return yield* saveSteer(located.source.id, provider, located.alias);
-      }
-      const provider = input.provider;
-      if (provider === undefined) return yield* fail("Name the provider whose steer to clear.");
-      const sourceIds =
-        input.sourceId !== undefined
-          ? [input.sourceId]
-          : (yield* sources.current)
-              .filter((source) =>
-                source.accounts.some((account) => routerProviderOf(account.driver) === provider),
-              )
-              .map((source) => source.id);
-      if (sourceIds.length === 0) {
-        return yield* fail("No CLI Proxy hub lists accounts for that provider.");
-      }
-      return yield* Effect.forEach(
-        sourceIds,
-        (sourceId) =>
-          Effect.gen(function* () {
-            const hub = yield* sources.hub(sourceId);
-            if (hub === null) return yield* fail("That CLI Proxy hub is disabled or has no key.");
-            yield* api.unsteer(hub, provider);
-            yield* saveSteer(sourceId, provider, null);
-          }),
-        { discard: true },
-      );
-    }
-    const target = yield* resolveTarget(input.instanceId);
-    if (target === null) return yield* fail(NOT_ROUTED);
-    const account =
-      input.account === null
-        ? null
-        : ((yield* named(
-            target.accounts,
-            (yield* sources.routerAlias(target.source.id))(input.account),
-            (entry) => entry,
-            "on this provider's CLI Proxy hub",
-          )).routerAlias as RouterAccountAlias);
-    if (account === null) {
-      yield* api.unsteer(target.hub, target.routerProvider);
-    } else {
-      yield* api.steer(
-        target.hub,
-        (yield* sources.routerAlias(target.source.id))(account),
-        controlExpiry(yield* DateTime.now),
-      );
-    }
-    yield* saveSteer(target.source.id, target.routerProvider, account);
-  });
-
   // The router's list is the truth; T3's stored choices join it by native session id and fill in
   // what it does not list, such as an expired pin that the thread's next turn re-applies.
   const routing = Effect.fn("ThreadAccounts.routing")(function* (input: ThreadAccountRoutingInput) {
     const hub = yield* sources.hub(input.sourceId);
     if (hub === null) return null;
-    const [control, threads, settings] = yield* Effect.all(
+    const [control, threads] = yield* Effect.all(
       [
         api.control(input.sourceId, hub),
         projections
           .getThreadsWithAccountChoices(input.sourceId)
           .pipe(Effect.mapError(() => fail("Could not read the threads' account choices."))),
-        settingsService.getSettings.pipe(Effect.mapError(() => fail("Could not read settings."))),
       ],
       { concurrency: "unbounded" },
     );
@@ -1433,7 +1335,7 @@ export const make = Effect.gen(function* () {
       const thread = stored ? { id: stored.id, title: stored.title } : (known.get(session) ?? null);
       return { thread, session: thread ? null : session.slice(0, 8) };
     };
-    // Stored choices, saved steers and a router's answers before it lists its accounts can
+    // Stored choices and a router's answers before it lists its accounts can
     // still name an account by an alias the router renamed.
     const rename = yield* sources.routerAlias(input.sourceId);
     const alias = (value: string | undefined) => {
@@ -1467,29 +1369,6 @@ export const make = Effect.gen(function* () {
         session: null,
       });
     }
-    const routerSteers = (control.steers ?? []).flatMap((steer) => {
-      const account = alias(steer.account);
-      if (!isRouterProvider(steer.provider) || account === null) return [];
-      const expiresAt = isoOf(steer.expires_at);
-      return [
-        {
-          provider: steer.provider,
-          account,
-          active: true,
-          ...(expiresAt ? { expiresAt } : {}),
-        },
-      ];
-    });
-    const savedSteers = Object.entries(settings.usageLimitSources[input.sourceId]?.steers ?? {})
-      .filter(
-        (entry): entry is [RouterProvider, RouterAccountAlias] =>
-          entry[1] !== undefined && !routerSteers.some((steer) => steer.provider === entry[0]),
-      )
-      .map(([provider, account]) => ({
-        provider,
-        account: alias(account) ?? account,
-        active: false,
-      }));
     // A conversation's subagents share its session, so one row per session, account and kind.
     const held = new Map<string, NonNullable<NonNullable<ThreadAccountRouting>["held"]>[number]>();
     for (const hold of control.held ?? []) {
@@ -1523,17 +1402,11 @@ export const make = Effect.gen(function* () {
       const account = alias(end.account);
       return endsAt === undefined || account === null ? [] : [{ account, endsAt }];
     });
-    const pace = accountPaceRows(control.accounts ?? []).flatMap((row) => {
-      const account = alias(row.account);
-      return account === null ? [] : [{ ...row, account }];
-    });
     const result: ThreadAccountRouting = {
-      steers: [...routerSteers, ...savedSteers],
       pins,
       held: [...held.values()],
       margins,
       ends,
-      ...(pace.length === 0 ? {} : { pace }),
     };
     return result;
   });
@@ -1630,12 +1503,10 @@ export const make = Effect.gen(function* () {
                 ? { routing: routes && namedRouting(routes, namer(accounts)) }
                 : routes && {
                     routingCounts: {
-                      steers: routes.steers.length,
                       pins: routes.pins.length,
                       held: routes.held?.length ?? 0,
                       margins: routes.margins?.length ?? 0,
                       ends: routes.ends?.length ?? 0,
-                      pace: routes.pace?.length ?? 0,
                     },
                   }),
             };
@@ -1793,7 +1664,7 @@ export const make = Effect.gen(function* () {
 
   const usageResetAt = Effect.fn("ThreadAccounts.usageResetAt")(function* (
     threadId: ThreadId,
-    window?: PacedWindow,
+    window?: UsageWindowKey,
   ) {
     const thread = yield* threadOf(threadId);
     const answer = yield* usageResetSnooze.resolve({
@@ -1817,21 +1688,6 @@ export const make = Effect.gen(function* () {
     sourceId: UsageLimitSourceId,
   ) {
     const rename = yield* sources.routerAlias(sourceId);
-    // Saved steers too: after a management-key change no legacy alias would match them.
-    const config = (yield* settingsService.getSettings).usageLimitSources[sourceId];
-    if (config?.steers) {
-      const steers = Object.fromEntries(
-        Object.entries(config.steers).map(([provider, account]) => [
-          provider,
-          account === undefined ? account : (rename(account) as RouterAccountAlias),
-        ]),
-      );
-      if (!Equal.equals(steers, config.steers)) {
-        yield* settingsService.updateSettings({
-          usageLimitSources: { [sourceId]: { ...config, steers } },
-        });
-      }
-    }
     const threads = yield* projections.getThreadsWithAccountChoices(sourceId);
     for (const thread of threads) {
       const choice = thread.accountChoice;
@@ -1893,8 +1749,6 @@ export const make = Effect.gen(function* () {
       ),
     pendingMove,
     launchChoice,
-    steer: (input: ThreadAccountSteerInput) =>
-      asThreadAccountError(steer(input)).pipe(Effect.ensuring(forgetPicks)),
     routing: (input: ThreadAccountRoutingInput) => asThreadAccountError(routing(input)),
     usage: (input: ThreadAccountUsageInput) => asThreadAccountError(usage(input)),
     margin: (input: ThreadAccountMarginInput) =>
@@ -1902,7 +1756,7 @@ export const make = Effect.gen(function* () {
     end: (input: ThreadAccountEndInput) => asThreadAccountError(end(input)),
     consumeResetCredit,
     redeem: (input: ThreadAccountRedeemInput) => asThreadAccountError(redeem(input)),
-    usageResetAt: (threadId: ThreadId, window?: PacedWindow) =>
+    usageResetAt: (threadId: ThreadId, window?: UsageWindowKey) =>
       asThreadAccountError(usageResetAt(threadId, window)),
     describeChoice,
   } satisfies (typeof ThreadAccounts)["Service"];

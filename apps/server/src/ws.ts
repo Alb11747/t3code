@@ -3544,7 +3544,6 @@ export const layerWsRpc = (
             : threadAccounts
                 .set(input)
                 .pipe(Effect.map((warning) => (input.reportPinWarning ? warning : undefined))),
-        [WS_METHODS.threadAccountSteer]: (input) => threadAccounts.steer(input),
         [WS_METHODS.threadAccountRouting]: (input) => threadAccounts.routing(input),
         [WS_METHODS.refreshHttpQuota]: usageLimitSources.refreshHttpQuota,
         [WS_METHODS.setCodexCreditProtection]: ({ sourceId, enabled }) =>

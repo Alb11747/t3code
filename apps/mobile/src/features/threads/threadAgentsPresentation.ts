@@ -89,7 +89,7 @@ export function resolveSubagentRowPresentation(
   >,
   canOpenRemote = false,
   resolve: MessageResolver = m,
-  /** The child thread is held: a keep-warm stall or a paced wait. */
+  /** The child thread is held: a keep-warm stall. */
   held = false,
 ): SubagentRowPresentation {
   const live = isActiveSubagentStatus(subagent.status) || held;

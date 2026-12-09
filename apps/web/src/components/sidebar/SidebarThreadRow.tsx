@@ -24,10 +24,7 @@ import {
   resolveThreadActivityTimestamp,
 } from "@t3tools/client-runtime/state/thread-sort";
 import { type EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
-import {
-  threadPacedWait,
-  threadShowsKeepWarmStall,
-} from "@t3tools/client-runtime/state/claudeKeepWarm";
+import { threadShowsKeepWarmStall } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import {
   formatWorkingDurationLabel,
   resolveThreadProviderStack,
@@ -381,11 +378,9 @@ function SidebarThreadTooltip({
           <div className="text-warning-foreground">
             {thread.keepWarmHold.reason === "short_cap"
               ? gt`Held while ${{ account: thread.keepWarmHold.account ?? "its account" }} is at its short-session cap.`
-              : thread.keepWarmHold.paced
-                ? gt`Held while ${{ account: thread.keepWarmHold.account ?? "its account" }} is ahead of its usage pace.`
-                : thread.keepWarmHold.resetUnknown
-                  ? gt`Waiting for ${{ account: thread.keepWarmHold.account ?? "its chosen account" }}, which the hub cannot use right now.`
-                  : gt`Waiting for ${{ account: thread.keepWarmHold.account ?? "its chosen account" }} until its usage resets.`}
+              : thread.keepWarmHold.resetUnknown
+                ? gt`Waiting for ${{ account: thread.keepWarmHold.account ?? "its chosen account" }}, which the hub cannot use right now.`
+                : gt`Waiting for ${{ account: thread.keepWarmHold.account ?? "its chosen account" }} until its usage resets.`}
           </div>
         ) : thread.keepWarmStalled ? (
           <div className="text-warning-foreground">
@@ -1012,7 +1007,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   const codexHold = thread.source.codexUsageHold;
   const runStatus =
     status === "preparing" || status === "working"
-      ? status === "working" && (threadPacedWait(thread) || threadShowsKeepWarmStall(thread, false))
+      ? status === "working" && threadShowsKeepWarmStall(thread, false)
         ? stallingStatus
         : {
             label:
@@ -1031,7 +1026,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
               label:
                 codexHold.reason === "paused" ? gt`Codex is paused` : gt`Waiting for Codex quota`,
             }
-          : threadPacedWait(thread) || threadShowsKeepWarmStall(thread, true)
+          : threadShowsKeepWarmStall(thread, true)
             ? stallingStatus
             : {
                 label: gt({ context: "thread status" })`Waiting`,

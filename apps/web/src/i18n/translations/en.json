@@ -22792,16 +22792,12 @@
   "46b22e525ded0dd9": "Failed to update compaction",
   "0ec8cb661cc1bef6": "Failed to update plan usage",
   "99fe5b977c22aa33": "Failed to update reporting threads",
-  "d8334407df110576": "Failed to update pacing",
   "5f2d0a91170668b9": "When done",
   "c996738d3783c0ef": "Compact before cache expires",
   "f5a870a9cadf1380": "This time only",
   "2e0c7c606b343e53": "Plan usage only",
-  "7499c554370e18d5": "Paced",
-  "a9e0be43a7a98844": "Off",
   "6cd668adc41ae312": "5-hour window",
   "4047fc713c18607f": "Weekly window",
-  "24daab4217fae30b": "Both",
   "a9355a91629c0c1e": "Show reporting threads at top level",
   "93e277261df1faed": "Could not snooze until usage resets",
   "9df4af61936e4e29": "The reset time is unknown.",
@@ -22855,15 +22851,6 @@
     ["releaseAt"],
     "."
   ],
-  "9fceae3cedf23d63": ["Paced on ", ["account"]],
-  "8acd70400ebc68d8": [
-    ["account"],
-    " is ahead of its usage pace, so this thread waits until it is back on pace ",
-    ["resetAt"],
-    ". It checks again ",
-    ["releaseAt"],
-    "."
-  ],
   "8fdb6b18b46a7c10": ["Waiting for ", ["account"]],
   "a850e55cc5924f26": [
     "The router cannot use ",
@@ -22888,14 +22875,6 @@
   ],
   "274447b6f3e8d04c": ["Claude account ", ["account"]],
   "2d0124971bafc5bc": "Stalled to keep cache warm",
-  "30ad1709f53cb5a6": [
-    ["account"],
-    " is ahead of its usage pace until ",
-    ["resetAt"],
-    ". Next request ",
-    ["releaseAt"],
-    "."
-  ],
   "3e9c43b0e4d9c3c4": [
     ["account"],
     " is nearly out of its weekly limit, which resets ",
@@ -22975,7 +22954,6 @@
     ["account"],
     " on its next turn after the compaction. If the compaction is skipped, it stays on its account."
   ],
-  "c297d4a7f1c069da": "Could not change the account for new threads",
   "79b5e076bcc33e3e": ["Auto · ", ["account"]],
   "315e37a329b57760": [["provider"], " account"],
   "33ef5feab37c9d7e": ["Router picks · would use ", ["account"], " next"],
@@ -22989,8 +22967,6 @@
     ". Turn on Wait when it runs out to wait instead."
   ],
   "938f94e0b8edb949": [["chosen"], " cannot take the next request, so it goes to ", ["next"], "."],
-  "b521e444badc2521": ["Use for new ", ["provider"], " threads too"],
-  "cdcdf0d276f3ebe2": ["Stop sending new ", ["provider"], " threads to ", ["account"]],
   "55f0e490d25a1d1a": ["Switch this thread to ", ["account"], "?"],
   "854f9258bd94691e": "another account",
   "63db40b6bd86c67b": [
@@ -23001,7 +22977,6 @@
   "f41ea53b052c8dd3": "the current account",
   "3c1689da9e4032a1": "Compacting first runs the compaction on the warm cache, so the new account writes only the summary.",
   "14384b82f3603917": "in use",
-  "b05488f9001219d3": "new threads",
   "dcd56cb8b2a3dd75": "5h",
   "360d5819b8b461a6": "wk",
   "e4e1735515deb34d": [["label"], ": unknown"],
@@ -23196,33 +23171,12 @@
     ]
   ],
   "d610f5d932b8ce80": ["Held while ", ["account"], " is at its short-session cap."],
-  "1f91ce9d8497d3ec": ["Held while ", ["account"], " is ahead of its usage pace."],
   "471951f31f3805d5": ["Waiting for ", ["account"], ", which the hub cannot use right now."],
   "e5cfc69a5fdb0212": ["Waiting for ", ["account"], " until its usage resets."],
   "d06d4b6219e1816f": "Stalling",
   "767aca19c6381cd2": "Held by the router’s usage reserve.",
   "6a09262c8594e58a": "Stalled to keep cache warm until the usage reset.",
   "a1598370349f89d4": "Until usage resets",
-  "7e28a532b74d0814": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " paced or stalled thread will go on by itself."],
-        "other": [["count"], " paced or stalled threads will go on by themselves."]
-      }
-    ]
-  ],
-  "b57f995da1b2a68f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " paced or stalled"],
-        "other": [["count"], " paced or stalled"]
-      }
-    ]
-  ],
   "0f854d0680c2f6e5": ["Read ", ["age"], " · ", ["time"]],
   "38f8a173f3be87d4": "Could not refresh quota.",
   "104f4794c342a983": "A quota refresh is already running.",
@@ -23231,9 +23185,7 @@
   "ce733a6f56769149": "Plan ends",
   "ec862d197fafa23c": "Credits",
   "c63e0724ea81fa5f": ["until ", ["time"]],
-  "057cc7a5c55628b4": "Could not clear the account for new threads",
   "f14035d33f7221a7": "Could not set the thread back to Automatic",
-  "bb389962d2b26aef": "Saved in T3. It will be renewed on the hub shortly.",
   "8583ac8349b5536c": "waits when it runs out",
   "1c7159b2a2e3c670": "falls back when it runs out",
   "f7f7c82692c54ab6": "The hub does not list this pin. The next turn pins it again.",
@@ -23250,8 +23202,6 @@
       "v": "v"
     }
   ],
-  "7227fa8bd55c5c1e": "New threads",
-  "4f113bb0bc732b3d": "Clear",
   "86994e44d6b6624f": "Pinned threads",
   "3f41d09a051eb840": "Held requests",
   "51a8c878d09e097a": "Safety-margin overrides",
@@ -23309,10 +23259,6 @@
   "0d341e20a039e8eb": "Allow fallback until reset",
   "8bb7b8fc3947d56e": "Lets the router use another account until this account resets (for an hour when the reset is unknown), then the thread waits for it again. Switching accounts writes the context to a new cache.",
   "ad79a6910e42e1cb": "Stop turn",
-  "35fa31ada764eea6": "The account",
-  "8f331167ea7912b5": ["Paced: ", ["account"], " is ahead of pace until ", ["time"]],
-  "fa4f582c8db941bf": "Starts the queued turn now. Later turns stay paced.",
-  "2cfa7869a94c89e1": "Stop pacing",
   "c1bfafc98148de39": ["Off until ", ["time"], ", then waits again."],
   "dac5acc3a6df5791": ["Queued message still queued: ", ["reason"]],
   "07670098aacea52f": [
@@ -23462,5 +23408,25 @@
   "b8e15ffa86e0063f": "Coordinator",
   "8690b1b034af8eb5": "No worker limits",
   "74fd54dade282225": "Router priority",
-  "e7ddebd0d371082e": "Failed to update the Coordinator mark"
+  "e7ddebd0d371082e": "Failed to update the Coordinator mark",
+  "d01039a976ad3335": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " stalled thread will go on by itself."],
+        "other": [["count"], " stalled threads will go on by themselves."]
+      }
+    ]
+  ],
+  "d355ae2565d6f65e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " stalled"],
+        "other": [["count"], " stalled"]
+      }
+    ]
+  ]
 }

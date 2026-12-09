@@ -3,10 +3,10 @@ import {
   type ProviderDriverKind,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
-  type PacedWindow,
   type UsageLimitSourceAccount,
   type UsageResetSnooze,
   type UsageResetSnoozeWindow,
+  type UsageWindowKey,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
@@ -103,7 +103,7 @@ export function windowResets(
 /** The answer's overall reset, or one window's when an agent names it ("5h" is the session). */
 export function usageResetAtFor(
   answer: UsageResetSnooze,
-  window: PacedWindow | undefined,
+  window: UsageWindowKey | undefined,
 ): string | undefined {
   if (window === undefined) return answer.resetsAt;
   const kind = window === "5h" ? "session" : "weekly";

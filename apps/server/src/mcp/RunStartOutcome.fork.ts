@@ -6,7 +6,6 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
-import * as Clock from "effect/Clock";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -107,10 +106,6 @@ export const waitForRunStart = Effect.fn("RunStartOutcome.waitForRunStart")(func
     }
     const queueHold = run.status === "queued" ? queuedStartOutcome(run) : undefined;
     if (queueHold !== undefined) return observed(queueHold);
-    if (run.status === "queued" && shell.pacedUntil != null) {
-      const pacing = pacedStartOutcome(shell.pacedUntil, yield* Clock.currentTimeMillis, threadId);
-      if (pacing !== undefined) return observed(pacing);
-    }
     if (run.status === "completed") {
       return observed({ state: "started", reason: "The turn has already completed." });
     }
@@ -217,20 +212,6 @@ export function queuedStartOutcome(
   if (run.queueHeld === true)
     return { state: "held", reason: "The thread's queue is paused.", until: null };
   return undefined;
-}
-
-export function pacedStartOutcome(
-  until: string,
-  nowMs: number,
-  threadId: ThreadId,
-): OrchestratorMcpRunStartOutcome | undefined {
-  if (Date.parse(until) <= nowMs) return undefined;
-  return {
-    state: "held",
-    reason: "The thread is waiting for its account to get back on pace.",
-    until,
-    next: `The run is queued until ${until}. To turn off pacing, use t3_thread_configure { threadId: ${JSON.stringify(threadId)}, paced: "off" }.`,
-  };
 }
 
 export function holdActionInEnvironment(next: string, environment: string | undefined): string {

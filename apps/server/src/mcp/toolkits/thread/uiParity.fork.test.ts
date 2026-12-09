@@ -4,7 +4,7 @@ import {
   CommandId,
   EnvironmentId,
   MessageId,
-  type PacedWindow,
+  type UsageWindowKey,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -66,7 +66,7 @@ const layerOrchestration = ThreadManagement.layer.pipe(
     ),
   ),
 );
-const resetWindows: Array<PacedWindow | undefined> = [];
+const resetWindows: Array<UsageWindowKey | undefined> = [];
 const accountCalls: Array<{ readonly method: "set" | "move"; readonly account: unknown }> = [];
 const layerTest = McpHttpServer.layerThreadToolkit.pipe(
   Layer.provide(Layer.mock(PeerForwarding)({})),
@@ -149,7 +149,6 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
         modelSelection: { instanceId, model: "test" },
         runtimeMode: "full-access",
         interactionMode: "default",
-        paced: { windows: ["5h"] },
         branch: null,
         worktreePath: null,
         createdBy: "user",
@@ -166,7 +165,7 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
       expect(projected.autoSettleDisabledAt ?? null).toBeNull();
       expect(projected.autoSettleAlwaysAt ?? null).toBeNull();
 
-      // Send now: a paced, idle thread keeps the message queued until an agent starts it.
+      // Send now: a stopped thread keeps its messages queued until someone starts one.
       const send = (id: string, extra: object = {}) =>
         threads
           .dispatch({
@@ -188,6 +187,14 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
             ),
           );
       const first = yield* send("first");
+      const compacting = yield* send("compacting", {
+        createdBy: "agent",
+        creationSource: "mcp",
+        dispatchMode: { type: "queue_after_active" },
+        afterCompactionMessageId: first.userMessageId,
+      });
+      const queued = yield* send("queued");
+      // The turn ends with the queue paused, as after Stop, so nothing starts it on its own.
       const now = yield* DateTime.now;
       yield* sink.write({
         events: [
@@ -199,32 +206,17 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
             occurredAt: now,
             payload: { ...first, status: "completed", startedAt: now, completedAt: now },
           },
+          ...[compacting, queued].map((run) => ({
+            id: `event:ui-parity-hold-${run.id}` as never,
+            type: "run.updated" as const,
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: { ...run, queueHeld: true },
+          })),
         ],
       });
-      yield* threads.dispatch({
-        type: "thread.metadata.update",
-        commandId: CommandId.make("hold:ui-parity"),
-        threadId,
-        pacedUntil: DateTime.formatIso(DateTime.add(now, { hours: 1 })),
-      });
-      const notice = yield* send("notice", {
-        createdBy: "agent",
-        creationSource: "server",
-        dispatchMode: { type: "queue_after_active" },
-        notification: { source: { kind: "command" }, outcome: "completed", summary: "Done" },
-      });
-      const refused = resultOf(
-        yield* call("t3_queue", { action: "start", queuedRunId: notice.id }),
-      );
-      expect(refused.isError).toBe(true);
-      expect(refused.value.message).toContain("only be sent now");
       // A start the orchestrator accepts but a hold keeps queued says so, with the reason.
-      const compacting = yield* send("compacting", {
-        createdBy: "agent",
-        creationSource: "mcp",
-        dispatchMode: { type: "queue_after_active" },
-        afterCompactionMessageId: first.userMessageId,
-      });
       const held = resultOf(
         yield* call("t3_queue", { action: "start", queuedRunId: compacting.id }),
       );
@@ -234,10 +226,25 @@ it.layer(layerTest)("thread tools match the thread menu and queue", (it) => {
         status: "queued",
         startOutcome: { state: "held", reason: expect.stringContaining("compaction") },
       });
+      // That start released the paused queue; pause it again so the cancel starts nothing.
+      const released = (yield* threads.getThreadProjection(threadId)).runs.find(
+        (run) => run.id === queued.id,
+      )!;
+      yield* sink.write({
+        events: [
+          {
+            id: "event:ui-parity-hold-again" as never,
+            type: "run.updated",
+            threadId,
+            runId: queued.id,
+            occurredAt: now,
+            payload: { ...released, queueHeld: true },
+          },
+        ],
+      });
       expect(
         succeeded(yield* call("t3_queue", { action: "cancel", queuedRunId: compacting.id })),
       ).toBe("ok");
-      const queued = yield* send("queued");
       expect(queued.status).toBe("queued");
       // The receipt waits for the provider to confirm, which this test never does.
       const starting = yield* Effect.forkChild(

@@ -76,14 +76,12 @@ import {
   resolveProjectProviderInstanceEnabled,
   SECRET_REQUEST_UNSAVED_NOTE,
   threadAccountChoiceFor,
-  pacedFromChoice,
   threadAccountChoiceStalls,
 } from "@t3tools/contracts";
 import {
   queuedStartOutcome,
   observeRunStart,
   observeRunReceipt,
-  pacedStartOutcome,
   runReceiptStatus,
   startupOutcomeInEnvironment,
   holdActionInEnvironment,
@@ -1206,7 +1204,6 @@ function threadStall(
         ...(hold.protectedReserve ? { protectedReserve: true as const } : {}),
         ...(hold.waitingForAccount ? { waitingForAccount: true as const } : {}),
         ...(hold.usageHoldOverride ? { usageHoldOverride: true as const } : {}),
-        ...(hold.paced ? { aheadOfPace: true as const } : {}),
         ...(hold.account === undefined ? {} : { account: hold.account }),
         resetAt: hold.resetUnknown ? null : hold.resetAt,
         releaseAt: hold.releaseAt,
@@ -1219,24 +1216,8 @@ function threadStall(
       ...(hold.reason === undefined ? {} : { reason: hold.reason }),
       ...(hold.protectedReserve ? { protectedReserve: true as const } : {}),
       ...(hold.usageHoldOverride ? { usageHoldOverride: true as const } : {}),
-      ...(hold.paced ? { aheadOfPace: true as const } : {}),
       resetAt: hold.resetAt,
       releaseAt: hold.releaseAt,
-    },
-  };
-}
-
-// Fork: a paced thread's windows and the time its held Codex turn may start.
-function threadPaced(
-  shell: Pick<OrchestrationV2ThreadShell, "paced" | "pacedUntil">,
-  nowMs: number,
-): Pick<OrchestratorMcpThreadListItem, "paced"> {
-  if (!shell.paced) return {};
-  const until = shell.pacedUntil ?? null;
-  return {
-    paced: {
-      windows: shell.paced.windows,
-      waitingUntil: until !== null && Date.parse(until) > nowMs ? until : null,
     },
   };
 }
@@ -1388,7 +1369,6 @@ function listItemFromShell(
     ...threadSettlement(shell),
     ...threadSnooze(shell, nowMs),
     ...threadStall(shell),
-    ...threadPaced(shell, nowMs),
     ...threadReportTo(scope, shell.reportTo, ownerTitles),
     ...threadAgentInbox(shell, nowMs),
     pinned: shell.pinnedAt != null,
@@ -1480,7 +1460,6 @@ function threadDetail(
     ...threadSnooze(shell, nowMs),
     stalled: null,
     ...threadStall(shell),
-    ...threadPaced(shell, nowMs),
     ...threadReportTo(scope, shell.reportTo, report.ownerTitles, report.reportToInactive),
     ...threadAgentInbox(shell, nowMs),
     ...(projection.thread.foldChildren === false ? { foldChildren: false as const } : {}),
@@ -3609,9 +3588,6 @@ const make = Effect.gen(function* () {
             ...(input.target?.planUsageOnly === undefined
               ? {}
               : { planUsageOnly: input.target.planUsageOnly }),
-            ...(input.target?.paced === undefined
-              ? {}
-              : { paced: pacedFromChoice(input.target.paced) }),
             ...(input.notifyParent === undefined ? {} : { notifyParent: input.notifyParent }),
             // Async delegations wake the parent on every child terminal; wait
             // delegations deliver through the blocking tool call until `awaitTask`
@@ -4902,9 +4878,6 @@ const make = Effect.gen(function* () {
                   ...(request.target?.planUsageOnly === undefined
                     ? {}
                     : { planUsageOnly: request.target.planUsageOnly }),
-                  ...(request.target?.paced === undefined
-                    ? {}
-                    : { paced: pacedFromChoice(request.target.paced) }),
                   ...(reportTo === undefined ? {} : { reportTo }),
                   branch: parent.thread.branch,
                   worktreePath: parent.thread.worktreePath,
@@ -5470,16 +5443,7 @@ const make = Effect.gen(function* () {
           : undefined;
       const observedStart =
         observed?.startOutcome ??
-        (!inboxOnly && result.delivery === "queued"
-          ? (queuedStartOutcome(result.run) ??
-            (result.run.status !== "queued" || activeShell?.pacedUntil == null
-              ? undefined
-              : pacedStartOutcome(
-                  activeShell.pacedUntil,
-                  yield* Clock.currentTimeMillis,
-                  input.threadId,
-                )))
-          : undefined);
+        (!inboxOnly && result.delivery === "queued" ? queuedStartOutcome(result.run) : undefined);
       const destination = scope.client?.linked === true ? scope.environmentId : undefined;
       const startOutcome = startupOutcomeInEnvironment(observedStart, destination);
       const liveHold =

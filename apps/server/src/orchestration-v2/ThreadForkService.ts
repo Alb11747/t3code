@@ -166,9 +166,6 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
         compactBeforeCacheExpires: null,
         compactAfterIdle: null,
         compactOnceRequestedAt: null,
-        // A fork or side chat runs at full speed unless asked; a hold was the source's account's.
-        paced: null,
-        pacedUntil: null,
         // A fork is not a coordinator; whoever coordinates marks the thread that does.
         routerCoordinator: undefined,
         // A fork is the user's own branch of the work; the owner asked for reports from the source.

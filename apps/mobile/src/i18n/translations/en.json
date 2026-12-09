@@ -13793,13 +13793,10 @@
   "3a504c2487d05ba4": ["after compacting: ", ["account"]],
   "36c231c10fa83af4": "Router picks",
   "14384b82f3603917": "in use",
-  "b05488f9001219d3": "new threads",
   "315e37a329b57760": [["provider"], " account"],
   "b4490ce529da5909": "On: waits for the account to reset.",
   "8578f03b3f7fc507": "Off: falls back to another account.",
   "df04eeb4b19c4aa6": "Wait when it runs out",
-  "b521e444badc2521": ["Use for new ", ["provider"], " threads too"],
-  "cdcdf0d276f3ebe2": ["Stop sending new ", ["provider"], " threads to ", ["account"]],
   "20081e1ceb9b678a": "Wait when it runs out",
   "09103433ff26f7ff": "Switching re-sends the thread's context as a cold cache write.",
   "1649ccefd902d891": "Compact and send",
@@ -13837,15 +13834,8 @@
   "80168ef3db6c51b6": "Queued messages wait for a later turn.",
   "adfdc85d45e5db24": "No messages waiting.",
   "a9355a91629c0c1e": "Show reporting threads at top level",
-  "a9e0be43a7a98844": "Off",
   "6cd668adc41ae312": "5-hour window",
   "4047fc713c18607f": "Weekly window",
-  "24daab4217fae30b": "Both",
-  "fd18bbcef92534ce": "Paced",
-  "9aa69e014307e59c": "Run at normal speed.",
-  "340c7e97d3fbbdb2": "Wait while the 5-hour window is ahead of pace.",
-  "9a7ff051807034d2": "Wait while the weekly window is ahead of pace.",
-  "d6733f36ba10f777": "Wait while either usage window is ahead of pace.",
   "3405bf1a22256210": "Opens messages to send now, edit, or remove",
   "555b6cd70adc9a09": [
     [
@@ -13864,7 +13854,6 @@
   "f5a870a9cadf1380": "This time only",
   "01471e31f00a6e50": "Always",
   "7a6ba5c65061ab64": "Never",
-  "7499c554370e18d5": "Paced",
   "ef31ef3339ca09ab": "Context note…",
   "c9b339af4723e15f": [
     [
@@ -13915,7 +13904,6 @@
   "db20e140f0a8d51a": "waiting for quota",
   "6f106400a0fe7d9d": [["percent"], "% of the usual headroom"],
   "3b28e13aab26a795": ["set by ", ["actor"]],
-  "7227fa8bd55c5c1e": "New threads",
   "86994e44d6b6624f": "Pinned threads",
   "3f41d09a051eb840": "Held requests",
   "51a8c878d09e097a": "Safety-margin overrides",
@@ -13993,15 +13981,6 @@
     ["releaseAt"],
     "."
   ],
-  "9fceae3cedf23d63": ["Paced on ", ["account"]],
-  "8acd70400ebc68d8": [
-    ["account"],
-    " is ahead of its usage pace, so this thread waits until it is back on pace ",
-    ["resetAt"],
-    ". It checks again ",
-    ["releaseAt"],
-    "."
-  ],
   "8fdb6b18b46a7c10": ["Waiting for ", ["account"]],
   "a850e55cc5924f26": [
     "The router cannot use ",
@@ -14026,14 +14005,6 @@
   ],
   "274447b6f3e8d04c": ["Claude account ", ["account"]],
   "2d0124971bafc5bc": "Stalled to keep cache warm",
-  "30ad1709f53cb5a6": [
-    ["account"],
-    " is ahead of its usage pace until ",
-    ["resetAt"],
-    ". Next request ",
-    ["releaseAt"],
-    "."
-  ],
   "3e9c43b0e4d9c3c4": [
     ["account"],
     " is nearly out of its weekly limit, which resets ",
@@ -14057,11 +14028,6 @@
   "53e7bcd4a4451bf2": "Allow fallback until reset",
   "6ee801afff4a592c": "Stop turn",
   "8bb7b8fc3947d56e": "Lets the router use another account until this account resets (for an hour when the reset is unknown), then the thread waits for it again. Switching accounts writes the context to a new cache.",
-  "35fa31ada764eea6": "The account",
-  "8f331167ea7912b5": ["Paced: ", ["account"], " is ahead of pace until ", ["time"]],
-  "0783e66e1ce7a7d2": "Could not run now",
-  "54e5942273625e7c": "Stop pacing",
-  "d8334407df110576": "Failed to update pacing",
   "2e0c7c606b343e53": "Plan usage only",
   "c1bfafc98148de39": ["Off until ", ["time"], ", then waits again."],
   "dac5acc3a6df5791": ["Queued message still queued: ", ["reason"]],

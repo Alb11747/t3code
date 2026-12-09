@@ -2,17 +2,14 @@ import {
   getPromptControlledTraits,
   getTraitSelectChange,
 } from "@t3tools/client-runtime/model-traits";
-import { msg, T, useGT, useLocale, useMessages, plural, part, type Msg } from "gt-react-native";
+import { T, useGT, useLocale, useMessages, plural, part } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { createV5StackNavigator as createNativeStackNavigator } from "../../native/createV5StackNavigator";
 import { useSheetStackOptions } from "../layout/nested-stacks";
 import {
   AuthOrchestrationOperateScope,
   DEFAULT_SERVER_SETTINGS,
-  pacedChoiceOf,
-  pacedForMenu,
   coordinatorForMenu,
-  pacedFromChoice,
   ProviderInstanceId,
 } from "@t3tools/contracts";
 import {
@@ -24,14 +21,12 @@ import {
 import type {
   EnvironmentId,
   ModelSelection,
-  OrchestratorMcpPacedChoice,
   ProjectId,
   ProviderOptionDescriptor,
   ProviderOptionSelection,
   RuntimeMode,
   ServerSettings,
   ThreadId,
-  ThreadPaced,
 } from "@t3tools/contracts";
 import type { LegendListRenderItemProps } from "@legendapp/list/react-native";
 import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react";
@@ -304,17 +299,9 @@ function SwitchRow(props: {
   );
 }
 
-const PACED_CHOICE_LABELS: Record<OrchestratorMcpPacedChoice, string | Msg> = {
-  off: msg({ context: "pacing disabled" })`Off`,
-  "5h": msg("5-hour window"),
-  "7d": msg("Weekly window"),
-  both: msg({ context: "both 5-hour and weekly usage windows" })`Both`,
-};
-
 type ThreadSettingsSubmenuPage =
   | { readonly kind: "descriptor"; readonly id: string }
-  | { readonly kind: "runtime" }
-  | { readonly kind: "paced" };
+  | { readonly kind: "runtime" };
 
 type ThreadSettingsSessionProps = {
   readonly environmentId: EnvironmentId | null;
@@ -333,9 +320,6 @@ type ThreadSettingsSessionProps = {
   readonly onUpdateOptionSelections: (selections: ReadonlyArray<ProviderOptionSelection>) => void;
   readonly runtimeMode: RuntimeMode;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
-  /** Fork: low-importance pacing windows; undefined when the server does not support pacing. */
-  readonly paced?: ThreadPaced | null | undefined;
-  readonly onUpdatePaced?: ((paced: ThreadPaced | null) => void) | undefined;
   /** Fork: the quota router's Coordinator mark; undefined where it does nothing (coordinatorForMenu). */
   readonly routerCoordinator?: boolean | undefined;
   readonly onUpdateRouterCoordinator?: ((routerCoordinator: boolean) => void) | undefined;
@@ -368,8 +352,6 @@ type ThreadSettingsSessionValue = {
   readonly runtimeMode: RuntimeMode;
   readonly runtimeModeChoices: ReadonlyArray<RuntimeModeChoice>;
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
-  readonly paced: ThreadPaced | null | undefined;
-  readonly onUpdatePaced: ((paced: ThreadPaced | null) => void) | undefined;
   readonly routerCoordinator: boolean | undefined;
   readonly onUpdateRouterCoordinator: ((routerCoordinator: boolean) => void) | undefined;
   readonly planUsageOnly: boolean | undefined;
@@ -729,8 +711,6 @@ function ThreadSettingsSessionProvider(
     runtimeMode: compatibleRuntimeMode,
     runtimeModeChoices,
     onUpdateRuntimeMode: props.onUpdateRuntimeMode,
-    paced: props.paced,
-    onUpdatePaced: props.onUpdatePaced,
     routerCoordinator: props.routerCoordinator,
     onUpdateRouterCoordinator: props.onUpdateRouterCoordinator,
     planUsageOnly: props.planUsageOnly,
@@ -1124,7 +1104,6 @@ function ThreadSettingsOptionsItem(props: {
   const gt = useGT();
   const m = useMessages();
   const session = useThreadSettingsSession();
-  const showsPaced = session.paced !== undefined && session.onUpdatePaced !== undefined;
   const showsCoordinator =
     session.routerCoordinator !== undefined && session.onUpdateRouterCoordinator !== undefined;
   const showsPlanUsageOnly =
@@ -1191,7 +1170,7 @@ function ThreadSettingsOptionsItem(props: {
         })}
         <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
           <DisclosureRow
-            isLast={!showsPaced && !showsCoordinator && !showsPlanUsageOnly}
+            isLast={!showsCoordinator && !showsPlanUsageOnly}
             label={gt({ context: "agent permission mode setting" })`Runtime`}
             value={(() => {
               const label = session.runtimeModeChoices.find(
@@ -1202,16 +1181,6 @@ function ThreadSettingsOptionsItem(props: {
             onPress={() => props.onOpenSubmenu({ kind: "runtime" })}
           />
         </Animated.View>
-        {showsPaced ? (
-          <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
-            <DisclosureRow
-              isLast={!showsCoordinator && !showsPlanUsageOnly}
-              label={gt({ context: "thread setting for pacing to usage windows" })`Paced`}
-              value={m(PACED_CHOICE_LABELS[pacedChoiceOf(session.paced)])}
-              onPress={() => props.onOpenSubmenu({ kind: "paced" })}
-            />
-          </Animated.View>
-        ) : null}
         {showsCoordinator ? (
           <Animated.View layout={THREAD_SETTINGS_OPTIONS_LAYOUT_TRANSITION}>
             <SwitchRow
@@ -1432,63 +1401,41 @@ function ThreadSettingsChoiceContent(props: {
             },
           })),
         }
-      : props.submenu.kind === "paced" && session.onUpdatePaced !== undefined
+      : activeDescriptor?.type === "select"
         ? {
-            rows: (
-              [
-                ["off", gt`Run at normal speed.`],
-                ["5h", gt`Wait while the 5-hour window is ahead of pace.`],
-                ["7d", gt`Wait while the weekly window is ahead of pace.`],
-                ["both", gt`Wait while either usage window is ahead of pace.`],
-              ] as const
-            ).map(([choice, description]) => ({
-              id: choice,
-              label: m(PACED_CHOICE_LABELS[choice]),
-              description,
+            rows: selectableChoices(activeDescriptor).map((choice) => ({
+              id: choice.id,
+              label: choice.label,
+              description: choice.description,
               disabled: false,
-              selected: pacedChoiceOf(session.paced) === choice,
+              selected:
+                choice.id ===
+                (session.promptTraits.ultrathinkPromptControlled &&
+                activeDescriptor.id === session.promptTraits.primarySelectDescriptor?.id
+                  ? "ultrathink"
+                  : getProviderOptionCurrentValue(
+                      activeDescriptor,
+                      session.displayedModelSelection,
+                      session.reportedModelSelection,
+                    )),
               onPress: () => {
                 void Haptics.selectionAsync();
-                session.onUpdatePaced?.(pacedFromChoice(choice));
+                if (
+                  session.promptTraits.ultrathinkInBodyText &&
+                  activeDescriptor.id === session.promptTraits.primarySelectDescriptor?.id
+                ) {
+                  Dialog.alert(
+                    gt`Reasoning controlled by prompt`,
+                    gt`Your prompt contains "ultrathink" in the text. Remove it to change this option.`,
+                  );
+                  return;
+                }
+                session.applyOptionChange(activeDescriptor.id, choice.id);
                 props.onSelected();
               },
             })),
           }
-        : activeDescriptor?.type === "select"
-          ? {
-              rows: selectableChoices(activeDescriptor).map((choice) => ({
-                id: choice.id,
-                label: choice.label,
-                description: choice.description,
-                disabled: false,
-                selected:
-                  choice.id ===
-                  (session.promptTraits.ultrathinkPromptControlled &&
-                  activeDescriptor.id === session.promptTraits.primarySelectDescriptor?.id
-                    ? "ultrathink"
-                    : getProviderOptionCurrentValue(
-                        activeDescriptor,
-                        session.displayedModelSelection,
-                        session.reportedModelSelection,
-                      )),
-                onPress: () => {
-                  void Haptics.selectionAsync();
-                  if (
-                    session.promptTraits.ultrathinkInBodyText &&
-                    activeDescriptor.id === session.promptTraits.primarySelectDescriptor?.id
-                  ) {
-                    Dialog.alert(
-                      gt`Reasoning controlled by prompt`,
-                      gt`Your prompt contains "ultrathink" in the text. Remove it to change this option.`,
-                    );
-                    return;
-                  }
-                  session.applyOptionChange(activeDescriptor.id, choice.id);
-                  props.onSelected();
-                },
-              })),
-            }
-          : null;
+        : null;
 
   if (!submenuContent) {
     return <View className="flex-1 bg-sheet" />;
@@ -1640,11 +1587,9 @@ function ThreadSettingsModelsScreen() {
             const title =
               submenu.kind === "runtime"
                 ? gt({ context: "agent permission mode setting" })`Runtime`
-                : submenu.kind === "paced"
-                  ? gt({ context: "thread setting for pacing to usage windows" })`Paced`
-                  : (session.displayedDescriptors.find(
-                      (descriptor) => descriptor.type === "select" && descriptor.id === submenu.id,
-                    )?.label ?? gt`Option`);
+                : (session.displayedDescriptors.find(
+                    (descriptor) => descriptor.type === "select" && descriptor.id === submenu.id,
+                  )?.label ?? gt`Option`);
             navigation.navigate("ThreadSettingsChoice", { ...submenu, title });
           }}
         />
@@ -1801,13 +1746,6 @@ export function ExistingThreadSettingsRouteScreen({
       }}
       runtimeMode={threadDraftSettings.runtimeMode ?? selectedThread.runtimeMode}
       onUpdateRuntimeMode={(runtimeMode) => updateComposerDraftSettings(threadKey, { runtimeMode })}
-      paced={pacedForMenu(selectedThread.paced, threadProvider)}
-      onUpdatePaced={(paced) => {
-        void updateMetadata({
-          environmentId: selectedThread.environmentId,
-          input: { threadId: selectedThread.id, paced },
-        });
-      }}
       routerCoordinator={coordinatorForMenu(selectedThread.routerCoordinator, threadProvider)}
       onUpdateRouterCoordinator={(routerCoordinator) => {
         void updateMetadata({

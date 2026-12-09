@@ -542,12 +542,6 @@ export function describeKeepWarmHold(hold: ClaudeKeepWarmHold): string {
   if (hold.reason === "short_cap") {
     return `${hold.account ?? "This account"} reached its short-session cap, which keeps the rest of its 5-hour limit for long-running threads.${warm} ${timing}`;
   }
-  // The account has quota left; the router spreads it over the window, whatever the thread's pin.
-  if (hold.paced) {
-    return hold.kind === "pin"
-      ? `${hold.account ?? "This account"} is ahead of its usage pace. Expected back on pace at ${hold.resetAt}.`
-      : `${hold.account ?? "This account"} is ahead of its usage pace. Holding requests to keep the prompt cache warm until it is expected back on pace at ${hold.resetAt}.`;
-  }
   if (hold.kind === "pin") {
     const why = hold.waitingForAccount
       ? `This thread is set to wait for ${account} when it runs out.`
@@ -567,14 +561,12 @@ export function routerHoldOutcome(
     ? (["reserve", "Usage reserve"] as const)
     : hold.reason === "short_cap"
       ? (["short_cap", "Short-session cap"] as const)
-      : hold.paced
-        ? (["paced", "Account ahead of pace"] as const)
-        : hold.kind === "pin"
-          ? ([
-              "account_hold",
-              hold.waitingForAccount ? "Waiting for chosen account" : "Router account hold",
-            ] as const)
-          : (["keep_warm", "Keeping prompt cache warm"] as const);
+      : hold.kind === "pin"
+        ? ([
+            "account_hold",
+            hold.waitingForAccount ? "Waiting for chosen account" : "Router account hold",
+          ] as const)
+        : (["keep_warm", "Keeping prompt cache warm"] as const);
   const action =
     hold.usageHoldOverride || hold.kind !== "pin"
       ? "release"
@@ -613,7 +605,6 @@ export function describeKeepWarmHoldEnd(
     return `Waited ${waited} on ${hold.account ?? "the account"}'s usage reserve.`;
   if (hold.reason === "short_cap")
     return `Waited ${waited} for ${hold.account ?? "the account"}'s short-session cap.`;
-  if (hold.paced) return `Paced for ${waited} on ${hold.account ?? "the account"}.`;
   if (hold.kind === "pin") return `Waited ${waited} for ${hold.account ?? "the chosen account"}.`;
   return `Held Claude's requests for ${waited} to keep the prompt cache warm.`;
 }

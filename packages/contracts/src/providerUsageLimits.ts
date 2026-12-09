@@ -153,7 +153,7 @@ export type RouterAccountAlias = typeof RouterAccountAlias.Type;
 
 export const UsageLimitSourceAccount = Schema.Struct({
   id: TrimmedNonEmptyString,
-  /** Fork: the quota router's alias for this account, which its pins and steers name. */
+  /** Fork: the quota router's alias for this account, which its pins name. */
   routerAlias: Schema.optional(RouterAccountAlias),
   driver: ProviderDriverKind,
   email: Schema.optional(TrimmedNonEmptyString),

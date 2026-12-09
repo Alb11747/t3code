@@ -52,7 +52,7 @@ import { AuthMcpClientAccess } from "./auth.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import { CodexAdmissionContext } from "./providerUsageLimits.ts";
 import { ClaudeKeepWarmHold } from "./claudeKeepWarm.fork.ts";
-import { ThreadAccountChoice, ThreadPaced } from "./threadAccount.fork.ts";
+import { ThreadAccountChoice } from "./threadAccount.fork.ts";
 import { ThreadReportTo } from "./threadReportTo.fork.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
 import { ThreadContextNote, ThreadContextNoteUpdate } from "./threadContextNote.fork.ts";
@@ -638,8 +638,6 @@ export const OrchestrationV2AppThread = Schema.Struct({
   compactOnceRequestedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   /** Fork: the quota-router account the thread's requests go to; null routes automatically. */
   accountChoice: Schema.optional(Schema.NullOr(ThreadAccountChoice)),
-  /** Fork: low importance; null or absent runs at full speed. */
-  paced: Schema.optional(Schema.NullOr(ThreadPaced)),
   /** Fork: coordinates other agents; the quota router's top tier. Absent: false. */
   routerCoordinator: Schema.optional(Schema.Boolean),
   /** Fork: the thread this one reports to, like a delegated child to its parent, without lineage. */
@@ -650,8 +648,6 @@ export const OrchestrationV2AppThread = Schema.Struct({
   foldChildren: Schema.optional(Schema.Boolean),
   planUsageOnly: Schema.optional(Schema.Boolean),
   ...CodexUsagePolicy,
-  /** Fork: a paced Codex thread starts no queued turn before this; its account is ahead of pace. */
-  pacedUntil: Schema.optional(Schema.NullOr(IsoDateTime)),
   /** Legacy timestamp kept to decode existing account moves. */
   accountMovedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   /** A moved provider conversation drops old thinking until it compacts. */
@@ -2808,7 +2804,6 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   /** Fork: a one-shot compaction mark still applies. Absent from servers without it. */
   compactOnce: Schema.optional(Schema.Boolean),
   accountChoice: Schema.optional(Schema.NullOr(ThreadAccountChoice)),
-  paced: Schema.optional(Schema.NullOr(ThreadPaced)),
   /** Fork: always sent by servers that support it, so absent means unsupported. */
   routerCoordinator: Schema.optional(Schema.Boolean),
   reportTo: Schema.optional(Schema.NullOr(ThreadReportTo)),
@@ -2816,7 +2811,6 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   planUsageOnly: Schema.optional(Schema.Boolean),
   ...CodexUsagePolicy,
   codexUsageHold: Schema.optional(Schema.NullOr(CodexUsageHold)),
-  pacedUntil: Schema.optional(Schema.NullOr(IsoDateTime)),
   providerInstanceId: ProviderInstanceId,
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
@@ -2921,7 +2915,6 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   compactBeforeCacheExpires: OrchestrationV2ThreadShell.fields.compactBeforeCacheExpires,
   compactOnce: OrchestrationV2ThreadShell.fields.compactOnce,
   accountChoice: OrchestrationV2ThreadShell.fields.accountChoice,
-  paced: OrchestrationV2ThreadShell.fields.paced,
   routerCoordinator: OrchestrationV2ThreadShell.fields.routerCoordinator,
   reportTo: OrchestrationV2ThreadShell.fields.reportTo,
   foldChildren: OrchestrationV2ThreadShell.fields.foldChildren,
@@ -2929,7 +2922,6 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   codexFunding: OrchestrationV2ThreadShell.fields.codexFunding,
   codexQuotaWait: OrchestrationV2ThreadShell.fields.codexQuotaWait,
   codexUsageHold: OrchestrationV2ThreadShell.fields.codexUsageHold,
-  pacedUntil: OrchestrationV2ThreadShell.fields.pacedUntil,
   providerInstanceId: Schema.optionalKey(OrchestrationV2ThreadShell.fields.providerInstanceId),
   modelSelection: Schema.optionalKey(OrchestrationV2ThreadShell.fields.modelSelection),
   runtimeMode: Schema.optionalKey(OrchestrationV2ThreadShell.fields.runtimeMode),
@@ -3920,7 +3912,6 @@ export const OrchestrationV2Command = Schema.Union([
     runtimeMode: RuntimeMode,
     interactionMode: ProviderInteractionMode,
     accountChoice: Schema.optional(Schema.NullOr(ThreadAccountChoice)),
-    paced: Schema.optional(Schema.NullOr(ThreadPaced)),
     routerCoordinator: Schema.optional(Schema.Boolean),
     reportTo: Schema.optional(Schema.NullOr(ThreadReportTo)),
     foldChildren: Schema.optional(Schema.Boolean),
@@ -4109,8 +4100,6 @@ export const OrchestrationV2Command = Schema.Union([
     compactAfterIdle: Schema.optional(CodexIdleCompactionOverride),
     /** Fork: null returns the thread to its model's default. */
     autoCompactLimit: Schema.optional(Schema.NullOr(PositiveInt)),
-    /** Fork: null turns pacing off. */
-    paced: Schema.optional(Schema.NullOr(ThreadPaced)),
     /** Fork: marks or clears the thread as a coordinator for the quota router. */
     routerCoordinator: Schema.optional(Schema.Boolean),
     /** Fork: null stops reporting. */
@@ -4120,8 +4109,6 @@ export const OrchestrationV2Command = Schema.Union([
     planUsageOnly: Schema.optional(Schema.Boolean),
     ...CodexUsagePolicy,
     allowCodexCreditsForRunId: Schema.optional(RunId),
-    /** Fork: set by the server's pace check for a Codex thread. */
-    pacedUntil: Schema.optional(Schema.NullOr(IsoDateTime)),
     regenerateTitle: Schema.optional(Schema.Boolean),
     branch: Schema.optional(Schema.NullOr(GitRefName)),
     worktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
@@ -4493,7 +4480,6 @@ export const OrchestrationV2Command = Schema.Union([
     workspaceStrategy: Schema.optional(OrchestrationV2ThreadLaunchWorkspaceStrategy),
     /** Fork: the child's own account choice, which its first turn pins; null routes automatically. */
     accountChoice: Schema.optional(Schema.NullOr(ThreadAccountChoice)),
-    paced: Schema.optional(Schema.NullOr(ThreadPaced)),
     planUsageOnly: Schema.optional(Schema.Boolean),
     compactAfterIdle: Schema.optional(CodexIdleCompactionOverride),
     autoCompactLimit: Schema.optional(PositiveInt),
@@ -5046,7 +5032,6 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy,
   /** Fork: a draft's account choice, stored before its first message starts. */
   accountChoice: Schema.optional(ThreadAccountChoice),
-  paced: Schema.optional(ThreadPaced),
   /** Fork: a coordinator for the quota router from its first turn. */
   routerCoordinator: Schema.optional(Schema.Boolean),
   /** Fork: the thread this one reports to; it gets lifecycle notices. */

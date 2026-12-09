@@ -36,8 +36,8 @@ const layerTest = ProviderReplayHarness.layerWithRegistry(
   { runEffectWorker: false },
 );
 
-/** An idle thread whose pacing holds every later message in the queue. */
-const pacedIdleThread = (name: string) =>
+/** A thread whose first turn stays active until `end`; messages sent before then queue. */
+const queueingThread = (name: string) =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const sink = yield* EventSink.EventSinkV2;
@@ -51,7 +51,6 @@ const pacedIdleThread = (name: string) =>
       modelSelection: { instanceId, model: "test" },
       runtimeMode: "full-access",
       interactionMode: "default",
-      paced: { windows: ["5h"] },
       branch: null,
       worktreePath: null,
       createdBy: "user",
@@ -79,25 +78,33 @@ const pacedIdleThread = (name: string) =>
         );
     const first = yield* send("first");
     const now = yield* DateTime.now;
+    // Pauses what is queued as the first turn ends, as Stop does, so nothing starts it on its own.
     const end = (status: "completed" | "failed", extra: object = {}) =>
-      sink.write({
-        events: [
-          {
-            id: EventId.make(`event:${name}:first-${status}`),
-            type: "run.updated",
-            threadId,
-            runId: first.id,
-            occurredAt: now,
-            payload: { ...first, status, startedAt: now, completedAt: now, ...extra },
-          },
-        ],
+      Effect.gen(function* () {
+        const { runs } = yield* orchestrator.getThreadProjection(threadId);
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make(`event:${name}:first-${status}`),
+              type: "run.updated",
+              threadId,
+              runId: first.id,
+              occurredAt: now,
+              payload: { ...first, status, startedAt: now, completedAt: now, ...extra },
+            },
+            ...runs
+              .filter((run) => run.status === "queued")
+              .map((run) => ({
+                id: EventId.make(`event:${name}:hold-${run.id}`),
+                type: "run.updated" as const,
+                threadId,
+                runId: run.id,
+                occurredAt: now,
+                payload: { ...run, queueHeld: true },
+              })),
+          ],
+        });
       });
-    yield* orchestrator.dispatch({
-      type: "thread.metadata.update",
-      commandId: CommandId.make(`hold:${name}`),
-      threadId,
-      pacedUntil: DateTime.formatIso(DateTime.add(now, { hours: 1 })),
-    });
     const start = (runId: (typeof first)["id"], id = "start") =>
       orchestrator.dispatch({
         type: "queued-run.start",
@@ -113,9 +120,9 @@ const pacedIdleThread = (name: string) =>
     return { orchestrator, sink, threadId, first, now, send, end, start, statusOf };
   });
 
-it.effect("an agent starts an idle thread's queued user message past its pacing", () =>
+it.effect("an agent starts an idle thread's queued user message", () =>
   Effect.gen(function* () {
-    const { send, end, start, statusOf } = yield* pacedIdleThread("agent-start");
+    const { send, end, start, statusOf } = yield* queueingThread("agent-start");
     const running = yield* send("while-running");
     expect(yield* statusOf(running.id)).toBe("queued");
     // While the first turn runs, the message can only steer, as in the client.
@@ -130,10 +137,9 @@ it.effect("an agent starts an idle thread's queued user message past its pacing"
 
 it.effect("an agent cannot start a queued notice or delegated result", () =>
   Effect.gen(function* () {
-    const { orchestrator, sink, threadId, first, send, end, start, statusOf } =
-      yield* pacedIdleThread("agent-refused");
-    yield* end("completed");
-    const notice = yield* send("notice", {
+    // A notice is never held, so the refused start's queue check delivers it as usual.
+    const noticed = yield* queueingThread("agent-refused-notice");
+    const notice = yield* noticed.send("notice", {
       createdBy: "agent",
       creationSource: "server",
       dispatchMode: { type: "queue_after_active" },
@@ -143,6 +149,13 @@ it.effect("an agent cannot start a queued notice or delegated result", () =>
         summary: 'Command "build" finished',
       },
     });
+    yield* noticed.end("completed");
+    expect(yield* noticed.statusOf(notice.id)).toBe("queued");
+    const refusedNotice = yield* Effect.flip(noticed.start(notice.id, "refuse-notice"));
+    expect(refusedNotice).toBeInstanceOf(Orchestrator.OrchestratorDispatchError);
+
+    const { orchestrator, sink, threadId, first, send, end, start, statusOf } =
+      yield* queueingThread("agent-refused");
     // A delegated result cannot be dispatched here without a live parent task, so an ordinary
     // queued message takes on its marker, as the projection stores one.
     const result = yield* send("delegated", { dispatchMode: { type: "queue_after_active" } });
@@ -166,19 +179,19 @@ it.effect("an agent cannot start a queued notice or delegated result", () =>
         },
       ],
     });
-    for (const run of [notice, result]) {
-      expect(yield* statusOf(run.id)).toBe("queued");
-      const refused = yield* Effect.flip(start(run.id, `refuse-${run.id}`));
-      expect(refused).toBeInstanceOf(Orchestrator.OrchestratorDispatchError);
-      expect(yield* statusOf(run.id)).toBe("queued");
-    }
+    yield* end("completed");
+    expect(yield* statusOf(result.id)).toBe("queued");
+    const refused = yield* Effect.flip(start(result.id, "refuse-result"));
+    expect(refused).toBeInstanceOf(Orchestrator.OrchestratorDispatchError);
+    expect(yield* statusOf(result.id)).toBe("queued");
   }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("an agent start keeps usage-limit, worktree and archive holds", () =>
   Effect.gen(function* () {
     // Usage limit: the latest turn failed on the provider's limit.
-    const limited = yield* pacedIdleThread("agent-limited");
+    const limited = yield* queueingThread("agent-limited");
+    const waiting = yield* limited.send("after-limit");
     yield* limited.end("failed");
     yield* limited.sink.write({
       events: [
@@ -214,24 +227,23 @@ it.effect("an agent start keeps usage-limit, worktree and archive holds", () =>
         },
       ],
     });
-    const waiting = yield* limited.send("after-limit");
     yield* Effect.flip(limited.start(waiting.id));
     expect(yield* limited.statusOf(waiting.id)).toBe("queued");
 
     // Worktree setup failed before the turn started.
-    const worktree = yield* pacedIdleThread("agent-worktree");
+    const worktree = yield* queueingThread("agent-worktree");
+    const pending = yield* worktree.send("after-worktree");
     yield* worktree.end("failed", {
       startedAt: null,
       workspacePreparation: { type: "worktree", baseRef: "main" },
     });
-    const pending = yield* worktree.send("after-worktree");
     yield* Effect.flip(worktree.start(pending.id));
     expect(yield* worktree.statusOf(pending.id)).toBe("queued");
 
     // Archiving cancels the queue, and an archived thread starts nothing.
-    const archived = yield* pacedIdleThread("agent-archived");
-    yield* archived.end("completed");
+    const archived = yield* queueingThread("agent-archived");
     const parked = yield* archived.send("before-archive");
+    yield* archived.end("completed");
     yield* archived.orchestrator.dispatch({
       type: "thread.archive",
       commandId: CommandId.make("archive:agent-archived"),
@@ -245,7 +257,7 @@ it.effect("an agent start keeps usage-limit, worktree and archive holds", () =>
 it.effect("an agent start keeps a pending compaction prerequisite; Send now drops it", () =>
   Effect.gen(function* () {
     const { orchestrator, threadId, first, send, end, start, statusOf } =
-      yield* pacedIdleThread("agent-compaction");
+      yield* queueingThread("agent-compaction");
     yield* end("completed");
     // The first run compacted nothing, so its follow-up still waits on a compaction.
     const waiting = yield* send("after-compact", {

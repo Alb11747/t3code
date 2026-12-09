@@ -13645,7 +13645,6 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       const releaseAt = DateTime.formatIso(DateTime.add(now, { minutes: 5 }));
       const hold = {
         kind: "pin" as const,
-        paced: true as const,
         quotaWaitSince: DateTime.formatIso(now),
         releaseAt,
         resetAt: DateTime.formatIso(DateTime.add(now, { hours: 14 })),
@@ -13659,7 +13658,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             : [],
         );
       yield* session.show(turn!, hold);
-      const updated = { ...hold, account: "paced-account" };
+      const updated = { ...hold, account: "other-account" };
       yield* session.show(turn!, updated);
       yield* session.show(turn!, null);
       yield* session.show(turn!, updated);

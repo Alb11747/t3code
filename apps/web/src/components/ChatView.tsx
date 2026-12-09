@@ -49,11 +49,9 @@ import {
   useUsageLimitRecoveryBannerItem,
 } from "./chat/UsageLimitRecoveryBanner";
 import { keepWarmStallBannerItem } from "./chat/KeepWarmStallBanner.fork";
-import { pacedWaitBannerItem } from "./chat/PacedWaitBanner.fork";
 import {
   activeKeepWarmHold,
   heldRunIsCompaction,
-  threadPacedWait,
 } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import {
   isThreadEnvironmentLocked,
@@ -3080,15 +3078,6 @@ export default function ChatView(props: ChatViewProps) {
         )
       : null;
   const threadHandoffBannerItem = useThreadHandoffBannerItem(activeThreadShell);
-  const pacedWaitBanner =
-    activeThreadShell?.pacedUntil != null && threadPacedWait(activeThreadShell)
-      ? pacedWaitBannerItem({
-          environmentId,
-          threadId: activeThreadShell.id,
-          pacedUntil: activeThreadShell.pacedUntil,
-          timestampFormat,
-        })
-      : null;
   const composerBannerItems = (() => {
     const handoffItems = threadHandoffBannerItem === null ? [] : [threadHandoffBannerItem];
     const fallbackSelection = draftFallback?.selection;
@@ -3139,12 +3128,9 @@ export default function ChatView(props: ChatViewProps) {
             ),
           ]
         : [];
-    const limitRecoveryItems = [
-      codexHoldBanner,
-      limitRecoveryBanner,
-      keepWarmBanner,
-      pacedWaitBanner,
-    ].filter((item) => item !== null);
+    const limitRecoveryItems = [codexHoldBanner, limitRecoveryBanner, keepWarmBanner].filter(
+      (item) => item !== null,
+    );
     const extensionStatusBanner = extensionStatusBannerItem(
       deriveProviderExtensionStatuses(serverProjection),
     );

@@ -1,12 +1,8 @@
 import {
-  pacedChoiceOf,
-  pacedFromChoice,
   type CodexFunding,
   type CodexQuotaWait,
   type ContextMenuItem,
-  type OrchestratorMcpPacedChoice,
   type ThreadGroup,
-  type ThreadPaced,
 } from "@t3tools/contracts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import type { UsageResetSnoozeOption } from "@t3tools/client-runtime/usage-reset-snooze";
@@ -43,11 +39,6 @@ export type ThreadActionMenuId =
   | "codex-quota-wait:default"
   | "codex-quota-wait:until-reset"
   | "codex-quota-wait:return-error"
-  | "paced"
-  | "paced:off"
-  | "paced:5h"
-  | "paced:7d"
-  | "paced:both"
   | "router-coordinator"
   | "report-top-level"
   | "snooze"
@@ -157,8 +148,6 @@ export interface ThreadActionMenuState {
   readonly compactBeforeCacheExpires?: boolean | null | undefined;
   /** Undefined when the server has no one-shot compaction mark. */
   readonly compactOnce?: boolean | undefined;
-  /** Undefined when the server does not support paced threads. */
-  readonly paced?: ThreadPaced | null | undefined;
   /** Fork: undefined where the quota router's Coordinator mark does nothing; see coordinatorForMenu. */
   readonly routerCoordinator?: boolean | undefined;
   /** Fork: the router applies no tiers to Codex, so there the mark only drops worker limits. */
@@ -540,27 +529,6 @@ export function buildThreadActionMenuItems(
             })),
           },
         ]),
-    ...(state.paced !== undefined
-      ? [
-          {
-            id: "paced" as const,
-            label: resolve(msg({ context: "submenu for pacing a thread to usage windows" })`Paced`),
-            icon: "timer",
-            children: (
-              [
-                ["off", msg({ context: "pacing disabled" })`Off`],
-                ["5h", msg("5-hour window")],
-                ["7d", msg("Weekly window")],
-                ["both", msg({ context: "both 5-hour and weekly usage windows" })`Both`],
-              ] as const
-            ).map(([choice, label]) => ({
-              id: `paced:${choice}` as const,
-              label: resolve(label),
-              checked: pacedChoiceOf(state.paced) === choice,
-            })),
-          },
-        ]
-      : []),
     ...(state.routerCoordinator === undefined
       ? []
       : [
@@ -657,10 +625,4 @@ export function compactBeforeCacheExpiresChoice(
   if (action === "compact-before-expiry:default") return null;
   if (action === "compact-before-expiry:once") return "once";
   return action === "compact-before-expiry:on";
-}
-
-export function pacedChoiceAction(
-  action: `paced:${OrchestratorMcpPacedChoice}`,
-): ThreadPaced | null {
-  return pacedFromChoice(action.slice("paced:".length) as OrchestratorMcpPacedChoice);
 }

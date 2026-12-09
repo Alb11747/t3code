@@ -4,7 +4,6 @@ import {
 } from "@t3tools/client-runtime/contract-labels";
 import {
   stalledSubagentsByThread,
-  threadPacedWait,
   threadShowsKeepWarmStall,
 } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
@@ -1050,12 +1049,12 @@ const isRunningThreadStatus = (status: string) =>
 
 export interface RestartingThreadCounts {
   readonly running: number;
-  readonly pacedOrStalled: number;
+  readonly stalled: number;
 }
 
 /**
- * Counts threads on a restarting machine, reporting stalling and paced-waiting threads
- * separately from actively running threads. A stalled turn is cut short like any other, so it
+ * Counts threads on a restarting machine, reporting stalling threads separately from actively
+ * running threads. A stalled turn is cut short like any other, so it
  * counts apart only where the machine continues threads after the restart.
  */
 export function countRestartingThreads(
@@ -1064,7 +1063,7 @@ export function countRestartingThreads(
       Partial<
         Pick<
           OrchestrationV2ThreadShell,
-          "activityRunStatus" | "blockedOnThreadWait" | "keepWarmStalled" | "pacedUntil"
+          "activityRunStatus" | "blockedOnThreadWait" | "keepWarmStalled"
         >
       >
   >,
@@ -1072,12 +1071,8 @@ export function countRestartingThreads(
 ): RestartingThreadCounts {
   const stalledSubagents = stalledSubagentsByThread(threads);
   let running = 0;
-  let pacedOrStalled = 0;
+  let stalled = 0;
   for (const thread of threads) {
-    if (threadPacedWait(thread)) {
-      pacedOrStalled += 1;
-      continue;
-    }
     const activeStatus = thread.activityRunStatus ?? thread.status;
     if (!isRunningThreadStatus(activeStatus)) continue;
     const waitingOnChild = activeStatus === "running" && thread.blockedOnThreadWait === true;
@@ -1091,10 +1086,10 @@ export function countRestartingThreads(
         waitingOnChild,
       )
     ) {
-      pacedOrStalled += 1;
+      stalled += 1;
     } else {
       running += 1;
     }
   }
-  return { running, pacedOrStalled };
+  return { running, stalled };
 }

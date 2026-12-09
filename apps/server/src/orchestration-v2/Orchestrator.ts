@@ -174,7 +174,6 @@ import {
   SHARED_WORKSPACE_RESTORE_MESSAGE,
 } from "./CheckpointRestoreSafety.ts";
 import { CheckpointServiceV2 } from "./CheckpointService.ts";
-import { CodexPacing } from "../usage/CodexPacing.fork.ts";
 import {
   CommandPolicyV2,
   followUpOwnerRun,
@@ -1975,7 +1974,6 @@ const hasRunningDelegatedTasks = (subagents: ReadonlyArray<OrchestrationV2Subage
 
 const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(function* () {
   const checkpointService = yield* CheckpointServiceV2;
-  const codexPacing = yield* CodexPacing;
   const commandPolicy = yield* CommandPolicyV2;
   const contextHandoffService = yield* ContextHandoffServiceV2;
   const eventSink = yield* EventSinkV2;
@@ -3596,9 +3594,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly continuationSettled?: boolean;
       },
     ) {
-      // Send now on one queued message is the user's override of a paced hold.
-      const sendsNow = options?.userStarted === true && options.queuedRunId !== undefined;
-      if (!(yield* projectionStore.canStartQueuedRun(threadId, { ignorePacing: sendsNow }))) return;
+      if (!(yield* projectionStore.canStartQueuedRun(threadId))) return;
       const recentRuns: ProjectionRecordFilter["recentCommandRuns"] = {
         omitOlderCompletedRuns: true,
         keepRunIds: [options?.failedRunId, options?.endedRunId, options?.queuedRunId].flatMap(
@@ -5569,7 +5565,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       runtimeMode: command.runtimeMode,
       interactionMode: command.interactionMode,
       ...(command.accountChoice === undefined ? {} : { accountChoice: command.accountChoice }),
-      ...(command.paced == null ? {} : { paced: command.paced }),
       ...(command.routerCoordinator === true ? { routerCoordinator: true } : {}),
       ...(command.reportTo == null
         ? {}
@@ -6904,11 +6899,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(command.codexQuotaWait === undefined
               ? {}
               : { codexQuotaWait: command.codexQuotaWait }),
-            // Turning pacing off also ends a Codex hold, so the queue can start.
-            ...(command.paced === undefined
-              ? {}
-              : { paced: command.paced, ...(command.paced === null ? { pacedUntil: null } : {}) }),
-            ...(command.pacedUntil === undefined ? {} : { pacedUntil: command.pacedUntil }),
             ...(command.routerCoordinator === undefined
               ? {}
               : { routerCoordinator: command.routerCoordinator }),
@@ -10576,37 +10566,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       dispatchMode.type === "defer_start" ||
       dispatchMode.type === "start_immediately" ||
       dispatchMode.type === "queue_after_active";
-    const firstRun = projection.runs.every(
-      (run) => run.status === "queued" && run.inboxOnly === true,
-    );
-    // The first message can arrive before the pacing sweep has read this thread.
-    const pacedUntil =
-      firstRun && startsOrQueuesRun && projection.thread.paced != null
-        ? yield* codexPacing.resolve({ ...projection.thread, modelSelection })
-        : (projection.thread.pacedUntil ?? null);
-    if (pacedUntil !== (projection.thread.pacedUntil ?? null)) {
-      const now = yield* DateTime.now;
-      yield* emit(
-        events,
-        command,
-      )({
-        type: "thread.metadata-updated",
-        threadId: command.threadId,
-        occurredAt: now,
-        payload: { ...projection.thread, pacedUntil, updatedAt: now },
-      });
-    }
-    const pacingActive =
-      pacedUntil !== null && pacedUntil > DateTime.formatIso(yield* DateTime.now);
-    const queuesWithoutActiveRun =
-      command.inboxOnly === true || (firstRun && pacingActive && startsOrQueuesRun);
-    const pacedQueueRun =
-      activeRun === undefined &&
-      worktreeMissingRun === undefined &&
-      (dispatchMode.type === "queue_after_active" || dispatchMode.type === "start_immediately") &&
-      pacingActive
-        ? (latestRun ?? projection.runs.find((run) => run.status === "queued"))
-        : undefined;
+    const queuesWithoutActiveRun = command.inboxOnly === true;
     const requiredCompactionRun =
       command.afterCompactionMessageId === undefined
         ? undefined
@@ -10663,7 +10623,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       worktreeMissingRun ??
       steerFollowUpSource ??
       stoppedQueueRun ??
-      pacedQueueRun ??
       (waitsForCompaction ? requiredCompactionRun : undefined) ??
       (startsAfterCompaction ? compactionFollowUp : undefined) ??
       (command.inboxOnly === true && latestRun?.providerThreadId != null ? latestRun : undefined);
@@ -13152,7 +13111,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         interactionMode: command.interactionMode,
         ...(command.workspaceStrategy === undefined ? {} : { branch: null, worktreePath: null }),
         accountChoice: command.accountChoice ?? null,
-        ...(command.paced == null ? {} : { paced: command.paced }),
         ...(command.compactAfterIdle === undefined
           ? {}
           : { compactAfterIdle: command.compactAfterIdle }),
@@ -17156,8 +17114,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           updatedAt: now,
         },
       });
-      const pacedUntil = projection.thread.pacedUntil;
-      const heldForPacing = pacedUntil != null && pacedUntil > DateTime.formatIso(now);
       yield* emitEvent({
         type: "run.updated",
         threadId: command.threadId,
@@ -17165,9 +17121,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         nodeId: state.rootNode.id,
         providerInstanceId: state.run.providerInstanceId,
         occurredAt: now,
-        payload: { ...state.run, status: heldForPacing ? "queued" : "starting" },
+        payload: { ...state.run, status: "starting" },
       });
-      if (heldForPacing) return;
       yield* Ref.update(effects, (existing) => [
         ...existing,
         {
@@ -22105,10 +22060,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (command.type === "queued-message.promote-to-steer" &&
         command.boundaryOffer?.step === "withdraw") ||
       command.type === "boundary-offers.withdraw" ||
-      (command.type === "thread.runtime-mode.set" && runtimeModeCeiling !== undefined) ||
-      // Fork: a paced hold that ends here (pacing off, or the account back on pace) frees the queue.
-      (command.type === "thread.metadata.update" &&
-        (command.paced === null || command.pacedUntil === null))
+      (command.type === "thread.runtime-mode.set" && runtimeModeCeiling !== undefined)
     ) {
       const automatic =
         command.type === "thread.runtime-mode.set" ||

@@ -118,7 +118,7 @@ const make = Effect.gen(function* () {
                   return done;
                 }),
             ),
-            // Steers, ends and redemptions act on accounts every thread shares, not on one thread.
+            // Ends and redemptions act on accounts every thread shares, not on one thread.
             McpToolAccess.writes(
               (input) =>
                 Effect.gen(function* () {
@@ -142,17 +142,9 @@ const make = Effect.gen(function* () {
                     }
                     return yield* accounts.redeem({ account: input.account, ...credit });
                   }
-                  if (input.action === "end") {
-                    if (!input.account) return yield* missing("account");
-                    if (input.endsAt === undefined) return yield* missing("endsAt");
-                    yield* accounts.end({ account: input.account, endsAt: input.endsAt });
-                    return done;
-                  }
-                  if (input.account === undefined) return yield* missing("account");
-                  yield* accounts.steer({
-                    account: input.account,
-                    ...(input.provider === undefined ? {} : { provider: input.provider }),
-                  });
+                  if (!input.account) return yield* missing("account");
+                  if (input.endsAt === undefined) return yield* missing("endsAt");
+                  yield* accounts.end({ account: input.account, endsAt: input.endsAt });
                   return done;
                 }),
               { linkedCallers: { refused: "change this environment's accounts" } },

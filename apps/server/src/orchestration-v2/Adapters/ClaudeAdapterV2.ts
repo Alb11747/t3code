@@ -11834,7 +11834,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             shown.protectedReserve === hold.protectedReserve &&
             shown.waitingForAccount === hold.waitingForAccount &&
             shown.usageHoldOverride === hold.usageHoldOverride &&
-            shown.paced === hold.paced &&
             shown.window === hold.window &&
             shown.account === hold.account &&
             shown.quotaWaitSince === hold.quotaWaitSince
@@ -11855,7 +11854,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             notice.hold.kind === hold.kind &&
             notice.hold.reason === hold.reason &&
             notice.hold.protectedReserve === hold.protectedReserve &&
-            notice.hold.paced === hold.paced &&
             notice.hold.waitingForAccount === hold.waitingForAccount &&
             notice.hold.usageHoldOverride === hold.usageHoldOverride;
           // Completing the old item makes its queued owner notice stale.
@@ -11899,13 +11897,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   ? `Paused until ${hold.account ?? "the account"}'s 5-hour limit resets.`
                   : hold.protectedReserve
                     ? `Paused until the usage window resets for ${hold.account ?? "the account"}'s reserve.`
-                    : hold.paced
-                      ? `Paused until ${hold.account ?? "the account"} is back on its usage pace.`
-                      : hold.kind === "pin"
-                        ? `Paused until ${hold.account ?? "the chosen account"} has quota again.`
-                        : hold.window === "7d"
-                          ? "Paused to keep Claude's prompt cache warm until its weekly limit resets."
-                          : "Paused to keep Claude's prompt cache warm until its 5-hour limit resets.",
+                    : hold.kind === "pin"
+                      ? `Paused until ${hold.account ?? "the chosen account"} has quota again.`
+                      : hold.window === "7d"
+                        ? "Paused to keep Claude's prompt cache warm until its weekly limit resets."
+                        : "Paused to keep Claude's prompt cache warm until its 5-hour limit resets.",
               retryable: true,
               resetAt: hold.resetAt,
             }),

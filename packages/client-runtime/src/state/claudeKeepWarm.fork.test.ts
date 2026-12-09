@@ -1,6 +1,5 @@
 import {
   EventId,
-  MessageId,
   ProviderDriverKind,
   ProviderInstanceId,
   RouterAccountAlias,
@@ -14,56 +13,8 @@ import {
   heldRunIsCompaction,
   keepWarmHoldActions,
   keepWarmHoldCopy,
-  pacedWaitAccount,
-  pacedWaitRunId,
   stalledSubagentsByThread,
-  threadPacedWait,
 } from "./claudeKeepWarm.fork.ts";
-
-const UNTIL = "2026-11-27T11:00:00.000Z";
-
-describe("threadPacedWait", () => {
-  it("is true only for queued work behind pacedUntil with no active run on wire shells", () => {
-    const queued = {
-      status: "queued" as const,
-      activeRunId: null,
-      activityRunStatus: null,
-      pacedUntil: UNTIL,
-    };
-    expect(threadPacedWait(queued)).toBe(true);
-    expect(threadPacedWait({ ...queued, pacedUntil: null })).toBe(false);
-    expect(threadPacedWait({ ...queued, pacedUntil: undefined })).toBe(false);
-    expect(threadPacedWait({ ...queued, status: "completed" })).toBe(false);
-    // A running turn with a queued follow-up is working, not paced.
-    expect(
-      threadPacedWait({
-        ...queued,
-        activeRunId: RunId.make("run-1"),
-        activityRunStatus: "running",
-      }),
-    ).toBe(false);
-  });
-
-  it("reads presented shells, including a runtime parked at idle by background work", () => {
-    const queued = {
-      pacedUntil: UNTIL,
-      latestRun: { status: "queued" as const },
-      runtime: { status: "queued" as const, activeRunId: null },
-    };
-    expect(threadPacedWait(queued)).toBe(true);
-    expect(threadPacedWait({ ...queued, runtime: { status: "idle", activeRunId: null } })).toBe(
-      true,
-    );
-    expect(
-      threadPacedWait({
-        ...queued,
-        runtime: { status: "running", activeRunId: RunId.make("run-1") },
-      }),
-    ).toBe(false);
-    expect(threadPacedWait({ ...queued, latestRun: { status: "completed" } })).toBe(false);
-    expect(threadPacedWait({ ...queued, pacedUntil: null })).toBe(false);
-  });
-});
 
 describe("stalledSubagentsByThread", () => {
   it("rolls held subagents up to their parent, leaving out idle children and side chats", () => {
@@ -78,26 +29,19 @@ describe("stalledSubagentsByThread", () => {
         parentThreadId: rootId,
         relationshipToParent: "subagent" as const,
       },
-      keepWarmStalled: false,
-      status: "queued" as const,
-      activeRunId: null,
-      activityRunStatus: null,
-      pacedUntil: UNTIL,
+      keepWarmStalled: true,
       ...overrides,
     });
     const result = stalledSubagentsByThread([
       shell("root", {
         lineage: { rootThreadId: rootId, parentThreadId: null, relationshipToParent: null },
-        pacedUntil: null,
-        status: "running",
       }),
-      shell("paced-child"),
+      shell("stalled-child"),
       shell("codex-child", {
-        status: "waiting",
-        pacedUntil: null,
+        keepWarmStalled: false,
         codexUsageHold: { token: EventId.make("codex-hold"), reason: "usage-limit", resetAt: null },
       }),
-      shell("idle-child", { status: "completed" }),
+      shell("idle-child", { keepWarmStalled: false }),
       shell("side-chat", {
         lineage: {
           rootThreadId: rootId,
@@ -108,7 +52,7 @@ describe("stalledSubagentsByThread", () => {
       }),
     ]);
     expect(result.get(rootId)).toEqual([
-      ThreadId.make("paced-child"),
+      ThreadId.make("stalled-child"),
       ThreadId.make("codex-child"),
     ]);
   });
@@ -164,21 +108,16 @@ describe("keepWarmHoldActions", () => {
     }
   });
 
-  it("keeps Run now for pace, reserve and short-cap holds on an override router", () => {
-    for (const extra of [
-      { paced: true as const },
-      { protectedReserve: true as const },
-      { reason: "short_cap" as const },
-    ]) {
+  it("keeps Run now for reserve and short-cap holds on an override router", () => {
+    for (const extra of [{ protectedReserve: true as const }, { reason: "short_cap" as const }]) {
       expect(actionsFor({ ...pinHold, usageHoldOverride: true, ...extra }).runNow).toEqual({
         kind: "override",
         untilReset: true,
       });
     }
-    // Neither a reserve nor a cap is cured by fallback; a paced waiting pin may still move.
+    // Neither a reserve nor a cap is cured by fallback.
     expect(actionsFor({ ...pinHold, protectedReserve: true }).allowFallback).toBe(false);
     expect(actionsFor({ ...pinHold, reason: "short_cap" }).allowFallback).toBe(false);
-    expect(actionsFor({ ...pinHold, paced: true }).allowFallback).toBe(true);
   });
 
   it("names a legacy warm release Run until reset, and only with a reset ahead", () => {
@@ -297,64 +236,5 @@ describe("keepWarmHoldCopy", () => {
     expect(keepWarmHoldCopy({ ...warm, kind: "pin" }, (iso) => iso).title).toBe(
       "Held by the router’s usage reserve",
     );
-  });
-});
-
-describe("paced waits", () => {
-  it("starts the first user message in queue order, skipping reports the server refuses", () => {
-    const run = (id: string, ordinal: number, extra: object = {}) => ({
-      id: RunId.make(id),
-      status: "queued" as const,
-      ordinal,
-      userMessageId: MessageId.make(`message-${id}`),
-      ...extra,
-    });
-    const message = (id: string, extra: object = {}) => ({
-      id: MessageId.make(`message-${id}`),
-      ...extra,
-    });
-    const projection = {
-      runs: [
-        run("report", 0),
-        run("held", 1, { queueHeld: true }),
-        run("later", 3),
-        run("moved-first", 4, { queuePosition: 2 }),
-        { ...run("done", -1), status: "completed" as const },
-      ],
-      messages: [
-        message("report", { delegatedCompletion: { taskId: "task-1" } }),
-        message("held"),
-        message("later"),
-        message("moved-first"),
-        message("done"),
-      ],
-    } as unknown as Parameters<typeof pacedWaitRunId>[0];
-    expect(pacedWaitRunId(projection)).toBe(RunId.make("moved-first"));
-    expect(
-      pacedWaitRunId({ runs: [projection.runs[0]!], messages: projection.messages }),
-    ).toBeNull();
-  });
-
-  it("names the chosen account, else the router's next pick", () => {
-    const state = {
-      ...accountState(20),
-      next: RouterAccountAlias.make("account-0000000000000002"),
-    };
-    const modelSelection = { instanceId: ProviderInstanceId.make("claude"), model: "m" };
-    expect(pacedWaitAccount({ modelSelection }, state)).toBe("spare@example.com");
-    expect(
-      pacedWaitAccount(
-        {
-          modelSelection,
-          accountChoice: {
-            sourceId: UsageLimitSourceId.make("hub"),
-            account: RouterAccountAlias.make("account-0000000000000001"),
-            stall: false,
-          },
-        },
-        state,
-      ),
-    ).toBe(HELD);
-    expect(pacedWaitAccount({ modelSelection }, undefined)).toBeNull();
   });
 });
