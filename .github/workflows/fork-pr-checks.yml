@@ -10,10 +10,12 @@ name: Fork PR checks
 # changed since the nearest passing ancestor (fork-checks.yml); upstream PR
 # branches have none, so they run in full.
 #
-# Every Sunday it runs the whole suite on main. That run catches whatever
-# selected runs missed: tests outside vitest's import graph, a flaky pass that
-# later runs built on, or runner image drift. Releases still require their own
-# full pass or local validation.
+# Daily at a quiet hour it considers a full run on main, the backstop for what
+# selected runs miss (tests outside vitest's import graph, a flaky pass later
+# runs built on, runner image drift). The gate in fork-checks-plan.cjs runs it
+# only when main changed since the last full pass: on a quiet day once that
+# pass is 3 days old, on any day once it is 7. Releases still require their
+# own full pass or local validation.
 
 on:
   workflow_dispatch:
@@ -28,7 +30,7 @@ on:
         options: [selected, full]
         default: selected
   schedule:
-    - cron: "17 9 * * 0"
+    - cron: "0 9 * * *"
 
 concurrency:
   group: fork-pr-checks-${{ inputs.ref || 'weekly' }}
@@ -52,3 +54,4 @@ jobs:
       ref: ${{ inputs.ref || github.sha }}
       mode: ${{ inputs.mode || 'full' }}
       check_budget: true
+      backstop: ${{ github.event_name == 'schedule' }}

@@ -1,18 +1,31 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
-const { acceptedBase, outputs, planSelection } = require("./fork-checks-plan.cjs");
+const {
+  acceptedBase,
+  backstopDecision,
+  outputs,
+  planSelection,
+} = require("./fork-checks-plan.cjs");
 
 const packages = new Map([
-  ["packages/contracts", { name: "@t3tools/contracts", deps: [] }],
-  ["packages/shared", { name: "@t3tools/shared", deps: ["packages/contracts"] }],
-  ["packages/tailscale", { name: "@t3tools/tailscale", deps: ["packages/shared"] }],
-  ["apps/web", { name: "@t3tools/web", deps: ["packages/shared"] }],
-  ["apps/server", { name: "t3", deps: ["packages/shared", "apps/web"] }],
-  ["apps/mobile", { name: "@t3tools/mobile", deps: ["packages/shared"] }],
+  ["packages/contracts", { name: "@t3tools/contracts", deps: [], test: true }],
+  ["packages/shared", { name: "@t3tools/shared", deps: ["packages/contracts"], test: true }],
+  ["packages/tailscale", { name: "@t3tools/tailscale", deps: ["packages/shared"], test: true }],
+  ["apps/web", { name: "@t3tools/web", deps: ["packages/shared"], test: true }],
+  ["apps/server", { name: "t3", deps: ["packages/shared", "apps/web"], test: true }],
+  ["apps/mobile", { name: "@t3tools/mobile", deps: ["packages/shared"], test: true }],
+  ["evals", { name: "@t3tools/evals", deps: ["packages/contracts"], test: true }],
+  ["scripts", { name: "@t3tools/scripts", deps: ["packages/shared"], test: true }],
+  ["packages/definitions", { name: "@t3tools/definitions", deps: ["packages/shared"] }],
 ]);
 const everywhere = ["packages/contracts/src/a.ts"];
 const plan = (changed, upstreamChanged = everywhere, upstreamRootChange = false) =>
   planSelection({ changed, upstreamChanged, upstreamRootChange, packages });
+
+test("workspace packages outside apps and packages run too", () => {
+  assert.deepEqual(plan(["evals/src/case.ts"]).testsChanged, ["@t3tools/evals"]);
+  assert.deepEqual(plan(["evals/cases/a.ndjson"]).testsFull, ["@t3tools/evals"]);
+});
 
 test("a server-only change runs one server shard and nothing else", () => {
   assert.deepEqual(plan(["apps/server/src/x.ts", "fork/CHANGES.md"]), {
@@ -30,9 +43,11 @@ test("a contracts change runs dependents with today's shards, never mobile", () 
   assert.deepEqual(result.serverShards, [1, 2, 3]);
   assert.deepEqual(result.webShards, [1, 2, 3, 4]);
   assert.deepEqual(result.testsChanged, [
+    "@t3tools/evals",
     "@t3tools/contracts",
     "@t3tools/shared",
     "@t3tools/tailscale",
+    "@t3tools/scripts",
   ]);
 });
 
@@ -41,7 +56,11 @@ test("a file outside the import graph runs its package in full", () => {
     assert.equal(plan([file]).serverFull, true, file);
   }
   assert.deepEqual(plan(["packages/shared/test/fixture.txt"]).testsFull, ["@t3tools/shared"]);
-  assert.equal(plan(["apps/server/package.json"]).serverFull, false);
+  assert.equal(plan(["apps/server/src/testFixtures/wire.json"]).serverFull, true);
+  const manifest = plan(["apps/server/package.json"]);
+  assert.equal(manifest.serverFull, false);
+  // vitest selects every test when any package.json or vite config changed.
+  assert.deepEqual(manifest.serverShards, [1, 2, 3]);
 });
 
 test("root and unknown paths run everything; docs and fork files do not", () => {
@@ -50,13 +69,12 @@ test("root and unknown paths run everything; docs and fork files do not", () => 
     "package.json",
     "vite.config.ts",
     "patches/x.patch",
-    "scripts/build.ts",
+    "scripts/lib/public-config.ts",
   ]) {
     assert.ok(plan([file]).full, file);
   }
   assert.deepEqual(
-    plan(["docs/x.md", "fork/README.md", "evals/a.ndjson", ".github/workflows/ci.yml"])
-      .serverShards,
+    plan(["docs/x.md", "fork/README.md", ".github/workflows/ci.yml"]).serverShards,
     [],
   );
 });
@@ -117,5 +135,23 @@ test("outputs fall back to a full run and pass --changed only where selected", (
   assert.equal(
     selected.tests_changed_filters,
     "--filter @t3tools/contracts --filter @t3tools/tailscale",
+  );
+});
+
+test("the backstop runs only when main changed, on a quiet day or past the cap", () => {
+  const never = () => assert.fail("counted jobs");
+  const decide = (unchanged, ageDays, jobs) =>
+    backstopDecision({ unchanged, ageDays, jobsLast24h: jobs ?? never }).skip;
+  assert.equal(decide(true, 30), true);
+  assert.equal(decide(false, undefined), false);
+  assert.equal(decide(false, 7), false);
+  assert.equal(decide(false, 2.9), true);
+  assert.equal(
+    decide(false, 4, () => 49),
+    false,
+  );
+  assert.equal(
+    decide(false, 4, () => 50),
+    true,
   );
 });

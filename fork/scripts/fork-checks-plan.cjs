@@ -1,7 +1,7 @@
 // Plans a selected Fork checks run: test jobs, shards, and packages run in full
 // or with vitest --changed. A package runs when it changed since the nearest
 // passing ancestor and differs from upstream, whose CI covers the rest.
-// Rules, soundness and what the weekly full run catches: fork/README.md, Fork checks.
+// Rules, soundness and what the backstop full run catches: fork/README.md, Fork checks.
 
 const { execFileSync } = require("node:child_process");
 const { appendFileSync } = require("node:fs");
@@ -15,15 +15,18 @@ const MAX_BASE_DISTANCE = 100;
 const IGNORED = [
   /\.md$/,
   /^docs\//,
-  /^evals\//,
   /^fork\//,
   /^\.repos\//,
   /^\.github\//,
   /^\.vite-hooks\//,
   /^knip\.jsonc$/,
 ];
-// Files vitest's import graph follows. Anything else in a package runs it in full.
-const GRAPH_FILE = /^(apps|packages)\/[^/]+\/src\/.*\.(?:[cm]?[jt]sx?|json|css)$/;
+// Package-relative files vitest's import graph follows. Anything else, fixtures
+// included (some tests read them by path), runs the package in full.
+const GRAPH_FILE = /^src\/.*\.(?:[cm]?[jt]sx?|json|css)$/;
+const FIXTURE = /(?:^|\/)(?:test)?[Ff]ixtures?\//;
+// vitest's forceRerunTriggers: a match anywhere in the diff selects every test.
+const SELECTS_ALL = /(?:^|\/)(?:package\.json|(?:vitest|vite)\.config\.[^/]+)$/;
 // Changing these touches most tests, so keep today's shard counts.
 const CORE = ["packages/contracts", "packages/shared", "packages/provider-core"];
 const SERVER = "apps/server";
@@ -43,7 +46,14 @@ const UPSTREAM_ROOT_INPUTS = [
   /^\.nvmrc$/,
 ];
 
-const packageDir = (file) => /^((?:apps|packages)\/[^/]+)\//.exec(file)?.[1];
+// The innermost workspace package containing file.
+const packageDir = (file, packages) => {
+  let found;
+  for (const dir of packages.keys()) {
+    if (file.startsWith(`${dir}/`) && (!found || dir.length > found.length)) found = dir;
+  }
+  return found;
+};
 
 // Directories of workspace packages that changed or depend (transitively) on one.
 function withDependents(dirs, packages) {
@@ -62,30 +72,42 @@ function withDependents(dirs, packages) {
 }
 
 // changed: files since the base. upstreamChanged: files differing from the upstream
-// merge base. packages: Map dir -> { name, deps: [dir] }. Both sides expand to
+// merge base. packages: Map dir -> { name, deps: [dir], test: has a test script }. Both sides expand to
 // dependents before intersecting: intersecting the file lists first would miss a
 // test reaching an upstream change in one file and a fork change in another.
 function planSelection({ changed, upstreamChanged, upstreamRootChange, packages }) {
+  const dirOf = (file) => packageDir(file, packages);
+  // The apps' vite configs import scripts/lib, so a scripts change can select anything.
   const fullBecause = changed.find(
-    (file) => !packageDir(file) && !IGNORED.some((pattern) => pattern.test(file)),
+    (file) =>
+      (!dirOf(file) || dirOf(file) === "scripts") && !IGNORED.some((pattern) => pattern.test(file)),
   );
   if (fullBecause) return { full: `${fullBecause} changed` };
-  const changedDirs = new Set(changed.map(packageDir).filter((dir) => packages.has(dir)));
+  const changedDirs = new Set(changed.map(dirOf).filter(Boolean));
   const inFull = new Set(
     changed
-      .filter((file) => packages.has(packageDir(file)))
-      .filter((file) => !GRAPH_FILE.test(file) && !file.endsWith("/package.json"))
-      .map(packageDir),
+      .filter((file) => {
+        const dir = dirOf(file);
+        if (!dir || file === `${dir}/package.json`) return false;
+        const relative = file.slice(dir.length + 1);
+        return !GRAPH_FILE.test(relative) || FIXTURE.test(relative);
+      })
+      .map(dirOf),
   );
   const sinceBase = withDependents(changedDirs, packages);
   const forkDiffers = upstreamRootChange
     ? new Set(packages.keys())
-    : withDependents(new Set(upstreamChanged.map(packageDir).filter(Boolean)), packages);
+    : withDependents(new Set(upstreamChanged.map(dirOf).filter(Boolean)), packages);
   const run = [...sinceBase].filter((dir) => forkDiffers.has(dir)).sort();
-  const core = CORE.some((dir) => changedDirs.has(dir));
+  // One shard only while its package runs a small selection.
+  const selectsAll = changed.some((file) => SELECTS_ALL.test(file));
+  const small = (dir) =>
+    !selectsAll && !inFull.has(dir) && !CORE.some((core) => changedDirs.has(core));
   const shards = (dir) =>
-    run.includes(dir) ? Array.from({ length: core ? FULL_SHARDS[dir] : 1 }, (_, i) => i + 1) : [];
-  const testsJob = run.filter((dir) => !NOT_IN_TESTS_JOB.includes(dir));
+    run.includes(dir)
+      ? Array.from({ length: small(dir) ? 1 : FULL_SHARDS[dir] }, (_, i) => i + 1)
+      : [];
+  const testsJob = run.filter((dir) => !NOT_IN_TESTS_JOB.includes(dir) && packages.get(dir).test);
   return {
     serverShards: shards(SERVER),
     webShards: shards(WEB),
@@ -125,7 +147,25 @@ function outputs(sha, base, selection) {
   };
 }
 
-module.exports = { acceptedBase, outputs, planSelection };
+// Daily backstop full run on main. It runs only when main's tree changed since
+// the last full pass: on a quiet day once that pass is 3 days old (about two runs
+// a week at most), and whatever the load once it is 7 days old.
+const BACKSTOP = { minDays: 3, capDays: 7, quietJobs: 50 };
+function backstopDecision({ unchanged, ageDays, jobsLast24h }) {
+  if (unchanged) return { skip: true, reason: "main is unchanged since the last full pass" };
+  if (ageDays === undefined || ageDays >= BACKSTOP.capDays) {
+    return { skip: false, reason: `last full pass over ${BACKSTOP.capDays} days ago` };
+  }
+  if (ageDays < BACKSTOP.minDays) {
+    return { skip: true, reason: `last full pass under ${BACKSTOP.minDays} days ago` };
+  }
+  const jobs = jobsLast24h();
+  return jobs < BACKSTOP.quietJobs
+    ? { skip: false, reason: `quiet day (${jobs} jobs in 24 hours)` }
+    : { skip: true, reason: `busy day (${jobs} jobs in 24 hours)` };
+}
+
+module.exports = { acceptedBase, backstopDecision, outputs, planSelection };
 
 if (require.main === module) {
   // Runs in a blobless clone of the checked repository (see fork-checks.yml).
@@ -160,6 +200,41 @@ if (require.main === module) {
         { encoding: "utf8" },
       ),
     );
+  if (process.env.BACKSTOP === "true") {
+    const fullPass = (commit) =>
+      statusesOf(commit).find(
+        (status) =>
+          status.context === "fork-checks" &&
+          status.state === "success" &&
+          /^checks@[0-9a-f]{40}$/.test(status.description ?? ""),
+      );
+    let passCommit;
+    let pass;
+    for (const commit of lines(git("rev-list", "--first-parent", "--max-count=300", sha))) {
+      pass = fullPass(commit);
+      if (pass) {
+        passCommit = commit;
+        break;
+      }
+    }
+    const tree = (commit) => git("rev-parse", `${commit}^{tree}`);
+    const decision = backstopDecision({
+      unchanged: passCommit !== undefined && tree(passCommit) === tree(sha),
+      ageDays: pass && (Date.now() - Date.parse(pass.updated_at)) / 86_400_000,
+      // job-budget.sh with an unreachable limit only reports the count.
+      jobsLast24h: () => {
+        const report = execFileSync("bash", [process.env.JOB_BUDGET_SCRIPT], {
+          encoding: "utf8",
+          env: { ...process.env, LIMIT: "1000000" },
+        });
+        const count = /^(\d+) of \d+ jobs used/m.exec(report)?.[1];
+        if (count === undefined) throw new Error(`No job count in: ${report}`);
+        return Number(count);
+      },
+    });
+    write({ sha, skip: String(decision.skip), reason: decision.reason });
+    process.exit(0);
+  }
   const base = currentBlob
     ? lines(git("rev-list", "--first-parent", `--max-count=${MAX_BASE_DISTANCE}`, `${sha}^`)).find(
         (commit) => acceptedBase(statusesOf(commit), workflowBlobAt, currentBlob),
@@ -181,12 +256,22 @@ if (require.main === module) {
     upstreamChanged.some((file) => UPSTREAM_ROOT_INPUTS.some((pattern) => pattern.test(file)));
 
   const packages = new Map();
-  const dirOf = new Map();
-  for (const file of lines(git("ls-tree", "--name-only", sha, "apps/", "packages/"))) {
-    const json = tryGit("show", `${sha}:${file}/package.json`);
-    if (json) packages.set(file, JSON.parse(json));
+  const dirByName = new Map();
+  // Workspace globs are plain `dir` or `dir/*` entries (pnpm-workspace.yaml).
+  const workspace = git("show", `${sha}:pnpm-workspace.yaml`);
+  const globs = lines(/^packages:\n((?:\s+- .*\n)+)/m.exec(workspace)[1]).map((line) =>
+    line.replace(/^\s+- /, "").trim(),
+  );
+  const dirs = globs.flatMap((glob) =>
+    glob.endsWith("/*")
+      ? lines(git("ls-tree", "-d", "--name-only", sha, `${glob.slice(0, -2)}/`))
+      : [glob],
+  );
+  for (const dir of dirs) {
+    const json = tryGit("show", `${sha}:${dir}/package.json`);
+    if (json) packages.set(dir, JSON.parse(json));
   }
-  for (const [dir, manifest] of packages) dirOf.set(manifest.name, dir);
+  for (const [dir, manifest] of packages) dirByName.set(manifest.name, dir);
   for (const [dir, manifest] of packages) {
     const names = Object.keys({
       ...manifest.dependencies,
@@ -195,7 +280,8 @@ if (require.main === module) {
     });
     packages.set(dir, {
       name: manifest.name,
-      deps: names.map((name) => dirOf.get(name)).filter(Boolean),
+      test: Boolean(manifest.scripts?.test),
+      deps: names.map((name) => dirByName.get(name)).filter(Boolean),
     });
   }
 

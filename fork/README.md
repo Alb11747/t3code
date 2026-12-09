@@ -93,7 +93,7 @@ the user. Include a recommendation when you ask.
 | `.github/workflows/fork-checks.yml`    | Upstream's release checks, full or selected (_Fork checks_). |
 | `.github/workflows/fork-release.yml`   | By hand or after a sync: check, build, publish a prerelease. |
 | `.github/workflows/fork-android.yml`   | Build and sign a standalone fork Android APK.                |
-| `.github/workflows/fork-pr-checks.yml` | Hosted checks on demand; full on main every Sunday.          |
+| `.github/workflows/fork-pr-checks.yml` | Hosted checks on demand; the daily backstop full run.        |
 | `fork/scripts/local-validation.cjs`    | Records local validation on the exact commit for release.    |
 
 Everything else is upstream code. Upstream's own workflows are disabled in the
@@ -319,9 +319,11 @@ The steps below cover review, validation, push and release.
    Rerunning the failed run still uses its original commit and publisher.
 
    Fork release and Fork PR checks first check a job budget
-   (`fork/scripts/job-budget.sh`): once the fork's workflows have run 150 jobs
-   in the last 24 hours (`FORK_JOB_BUDGET` repository variable), they fail
-   before the checks and builds start. Local validation saves the hosted check
+   (`fork/scripts/job-budget.sh`): once the fork's workflows have run 200 jobs
+   in the last 24 hours, they fail
+   before the checks and builds start. The `FORK_JOB_BUDGET` repository
+   variable is the source of truth for the limit (200 since December 2026);
+   the workflows' fallback only applies if it is unset. Local validation saves the hosted check
    matrix; release builds still count against this budget. If
    one fails this way, rerun it once older runs age out rather than pushing
    again to retry; schedule that rerun instead of waiting for the user
@@ -436,25 +438,35 @@ PR checks default, and syncs) plans the run in its first job with
   passing `fork-checks` or `fork-checks-selected` status from the same
   `fork-checks.yml`. Without one, the run is full. Upstream PR branches have
   none; use upstream CI for them.
-- **Packages:** a package runs when it or a workspace package it depends on
-  changed since the base, and also differs from upstream. Within it, vitest's
-  `--changed <base>` runs the tests whose import graph reaches a change. A
-  changed file outside that graph (not code, or outside `src/`, such as
-  fixtures and spawned scripts) runs the package in full. A change outside
-  `apps/*` and `packages/*` (lockfile, `patches/`, root configs, `scripts/`)
-  runs everything; docs, `fork/`, `evals/` and workflows don't.
+- **Packages:** a workspace package (`pnpm-workspace.yaml`) runs when it or
+  a package it depends on changed since the base, and also differs from
+  upstream. Within it, vitest's `--changed <base>` runs the tests whose
+  import graph reaches a change. A changed file outside that graph (not code,
+  outside `src/`, or a fixture) runs the package in full. A change outside
+  every package (lockfile, `patches/`, root configs) or in `scripts/`, which
+  the apps' vite configs import, runs everything; docs, `fork/` and
+  workflows don't.
 - **Shards:** one server and one web shard, or today's 3 and 4 when
-  contracts, shared or provider-core changed.
+  contracts, shared or provider-core changed, the package runs in full, or
+  any `package.json` or vite config changed (vitest then selects every test).
+  A selected server shard gets 45 minutes, in case a config dependency the
+  plan can't see selects every test anyway.
 - **Always:** Quality (`vp check`, the whole typecheck, fork script tests).
   Mobile typechecks and lints; its tests run only on the `fork/mobile` branch.
 
 A selected pass records `fork-checks-selected`, never `fork-checks`, so it
 can't replace a full pass, and releases still need a full pass or local
-validation. It does count as the hosted substitute for a `HOSTMEM` t3ci step.
+validation. A sync candidate's run is usually full anyway, since upstream
+changes root inputs; when it was selected, the release runs its own full
+checks. It does count as the hosted substitute for a `HOSTMEM` t3ci step.
 The catch point for anything selection misses (tests that read files or spawn
 processes by computed path, a flaky pass later runs built on, runner image
-drift) is the full run Fork PR checks makes on main every Sunday. Check it
-before a release, and treat a failure there as a fork bug. For a full run on
+drift) is the backstop full run Fork PR checks considers on main daily at
+09:00 UTC. It runs only when main's tree changed since the last full
+`fork-checks` pass, on a quiet day (under 50 jobs in 24 hours, a quarter of
+the budget) once that pass is 3 days old, and on any day once it is 7 days
+old; so at most about two a week, and none while main is idle. Check its
+latest result before a release, and treat a failure there as a fork bug. For a full run on
 demand: `gh workflow run fork-pr-checks.yml -R Alb11747/t3code -f ref=<sha> -f
 mode=full`.
 
@@ -494,7 +506,7 @@ gh run watch "${url##*/}" -R Alb11747-Labs/t3code --exit-status # run in the bac
 
 Use that dispatch's run URL and verify the checkout is `sha`; the run's head SHA
 identifies the Labs workflow, not the checked fork commit. Retain both SHA and
-run URL as evidence. A passing Labs run does not override `FORK_JOB_BUDGET=150`.
+run URL as evidence. A passing Labs run does not override the `FORK_JOB_BUDGET` limit.
 When the budget blocks a release, use the reviewed release fallback below or
 wait for the fork's budget to recover.
 
@@ -1007,7 +1019,7 @@ The existing public Clerk and relay variables also configure Android.
 | `FORK_DEPLOY_KEY`          | secret   | Private key of the write-enabled deploy key "fork-sync" (see below).   |
 | `FORK_SYNC_WEBHOOK_URL`    | secret   | Optional T3 public HTTPS webhook URL (contains a bearer token).        |
 | `FORK_SYNC_WEBHOOK_SECRET` | secret   | Optional HMAC-SHA256 signing key; both webhook secrets are required.   |
-| `FORK_JOB_BUDGET`          | variable | Optional daily job limit for releases and checks (default 150).        |
+| `FORK_JOB_BUDGET`          | variable | Daily job limit for releases and checks; the source of truth (200).    |
 | `CLERK_*`, `RELAY_URL`     | variable | T3 Connect public client settings (see Releases and updates).          |
 | Upstream workflows         | Actions  | Disabled except `release-desktop.yml`; Fork release disables new ones. |
 

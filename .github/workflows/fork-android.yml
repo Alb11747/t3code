@@ -41,7 +41,7 @@ jobs:
       - name: Check job budget
         env:
           GH_TOKEN: ${{ github.token }}
-          LIMIT: ${{ vars.FORK_JOB_BUDGET || 150 }}
+          LIMIT: ${{ vars.FORK_JOB_BUDGET || 200 }}
         run: bash fork/scripts/job-budget.sh
 
       # Phones install the newest tag by name and tags carry the build time, so a rerun of an

@@ -9,17 +9,17 @@ name: Fork checks
 # sets a commit status on that commit, naming the commit this workflow file
 # came from: `fork-checks` for a full run, `fork-checks-selected` for a
 # selected one. Fork release skips its checks only when a full `fork-checks`
-# status is on the commit it releases and this file is unchanged there (a
-# promoted sync candidate, or a branch checked with Fork PR checks and pushed
-# to main unchanged). Only the record job can write statuses: the check jobs
-# run the checked ref's code, which could otherwise forge a pass. Callers grant
-# statuses: write.
+# status is on the commit it releases and this file is unchanged there. A sync
+# candidate's run is usually full, since upstream changes root inputs; when it
+# was selected, the release runs its own full checks. Only the record job can
+# write statuses: the check jobs run the checked ref's code, which could
+# otherwise forge a pass. Callers grant statuses: write.
 #
 # mode: selected runs only tests affected since the nearest passing ancestor,
 # skipping packages with no fork difference from upstream, which upstream's
 # own CI covers (fork/scripts/fork-checks-plan.cjs). It falls back to a full
 # run when no base qualifies or a root input changed. Quality (check and
-# typecheck) always runs in full. A weekly full run on main (fork-pr-checks.yml)
+# typecheck) always runs in full. A backstop full run on main (fork-pr-checks.yml)
 # catches what selection misses. Mobile tests run only on the fork/mobile
 # branch, never here; mobile still typechecks and lints.
 
@@ -40,16 +40,20 @@ on:
         description: Fail before any runner starts once the fork's job budget is used up
         default: false
         type: boolean
+      backstop:
+        description: Skip the run unless the backstop gate in fork-checks-plan.cjs passes
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
-  # Plans a selected run and checks the job budget in one job, so neither costs
-  # an extra job. Needs no install: a blobless clone and the GitHub API.
+  # Plans a selected run, gates the backstop run and checks the job budget in
+  # one job, so none costs an extra job. No install: a blobless clone and the API.
   plan:
     name: Plan
-    if: inputs.mode == 'selected' || inputs.check_budget
+    if: inputs.mode == 'selected' || inputs.check_budget || inputs.backstop
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -58,11 +62,12 @@ jobs:
       statuses: read
     env:
       GH_TOKEN: ${{ github.token }}
-      LIMIT: ${{ vars.FORK_JOB_BUDGET || 150 }}
+      LIMIT: ${{ vars.FORK_JOB_BUDGET || 200 }}
       REF: ${{ inputs.ref }}
       SOURCE: ${{ inputs.repository }}
     outputs:
-      sha: ${{ steps.plan.outputs.sha }}
+      skip: ${{ steps.gate.outputs.skip }}
+      sha: ${{ steps.plan.outputs.sha || steps.gate.outputs.sha }}
       selected: ${{ steps.plan.outputs.selected }}
       base: ${{ steps.plan.outputs.base }}
       server_shards: ${{ steps.plan.outputs.server_shards }}
@@ -72,31 +77,39 @@ jobs:
       tests_full_filters: ${{ steps.plan.outputs.tests_full_filters }}
       tests_changed_filters: ${{ steps.plan.outputs.tests_changed_filters }}
     steps:
-      # Fetches the scripts from this workflow's commit instead of checking out
-      # the repository.
-      - name: Check job budget
-        if: inputs.check_budget
+      # The scripts come from this workflow's commit, not the checked ref.
+      - name: Fetch fork scripts
         run: |
           set -euo pipefail
-          gh api -H "Accept: application/vnd.github.raw" \
-            "repos/$GITHUB_REPOSITORY/contents/fork/scripts/job-budget.sh?ref=$GITHUB_SHA" > "$RUNNER_TEMP/job-budget.sh"
-          bash "$RUNNER_TEMP/job-budget.sh"
+          for file in job-budget.sh fork-checks-plan.cjs; do
+            gh api -H "Accept: application/vnd.github.raw" \
+              "repos/$GITHUB_REPOSITORY/contents/fork/scripts/$file?ref=$GITHUB_SHA" > "$RUNNER_TEMP/$file"
+          done
+
+      - name: Clone without blobs
+        if: inputs.mode == 'selected' || inputs.backstop
+        run: git clone --quiet --filter=blob:none --no-checkout "https://github.com/$SOURCE" "$RUNNER_TEMP/source"
+
+      - name: Decide whether the backstop runs
+        id: gate
+        if: inputs.backstop
+        working-directory: ${{ runner.temp }}/source
+        run: BACKSTOP=true JOB_BUDGET_SCRIPT="$RUNNER_TEMP/job-budget.sh" node "$RUNNER_TEMP/fork-checks-plan.cjs"
+
+      - name: Check job budget
+        if: inputs.check_budget && steps.gate.outputs.skip != 'true'
+        run: bash "$RUNNER_TEMP/job-budget.sh"
 
       - name: Plan selected run
         id: plan
-        if: inputs.mode == 'selected'
-        run: |
-          set -euo pipefail
-          gh api -H "Accept: application/vnd.github.raw" \
-            "repos/$GITHUB_REPOSITORY/contents/fork/scripts/fork-checks-plan.cjs?ref=$GITHUB_SHA" > "$RUNNER_TEMP/fork-checks-plan.cjs"
-          git clone --quiet --filter=blob:none --no-checkout "https://github.com/$SOURCE" "$RUNNER_TEMP/source"
-          cd "$RUNNER_TEMP/source"
-          node "$RUNNER_TEMP/fork-checks-plan.cjs"
+        if: inputs.mode == 'selected' && steps.gate.outputs.skip != 'true'
+        working-directory: ${{ runner.temp }}/source
+        run: node "$RUNNER_TEMP/fork-checks-plan.cjs"
 
   quality:
     name: Quality
     needs: [plan]
-    if: ${{ !cancelled() && (needs.plan.result == 'success' || needs.plan.result == 'skipped') }}
+    if: ${{ !cancelled() && (needs.plan.result == 'success' || needs.plan.result == 'skipped' && needs.plan.outputs.skip != 'true') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -134,7 +147,7 @@ jobs:
     name: Tests
     needs: [plan]
     if: >-
-      ${{ !cancelled() && (needs.plan.result == 'success' || needs.plan.result == 'skipped') && (needs.plan.outputs.selected != 'true' ||
+      ${{ !cancelled() && (needs.plan.result == 'success' || needs.plan.result == 'skipped' && needs.plan.outputs.skip != 'true') && (needs.plan.outputs.selected != 'true' ||
       needs.plan.outputs.tests_full_filters != '' || needs.plan.outputs.tests_changed_filters != '') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -190,7 +203,7 @@ jobs:
   test_web:
     name: Web tests ${{ matrix.shard }}
     needs: [plan]
-    if: ${{ !cancelled() && (needs.plan.result == 'success' || needs.plan.result == 'skipped') && needs.plan.outputs.web_shards != '[]' }}
+    if: ${{ !cancelled() && (needs.plan.result == 'success' || needs.plan.result == 'skipped' && needs.plan.outputs.skip != 'true') && needs.plan.outputs.web_shards != '[]' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -243,9 +256,11 @@ jobs:
   test_server:
     name: Server tests ${{ matrix.shard }}
     needs: [plan]
-    if: ${{ !cancelled() && (needs.plan.result == 'success' || needs.plan.result == 'skipped') && needs.plan.outputs.server_shards != '[]' }}
+    if: ${{ !cancelled() && (needs.plan.result == 'success' || needs.plan.result == 'skipped' && needs.plan.outputs.skip != 'true') && needs.plan.outputs.server_shards != '[]' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # A selected run's single shard can still select every test through a
+    # config dependency the plan can't see; give it a full run's time.
+    timeout-minutes: ${{ needs.plan.outputs.selected == 'true' && 45 || 30 }}
     strategy:
       fail-fast: false
       matrix:
