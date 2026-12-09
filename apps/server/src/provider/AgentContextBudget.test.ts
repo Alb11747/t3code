@@ -63,7 +63,8 @@ import { buildCodexAdditionalContext } from "./CodexDeveloperInstructions.ts";
 import { DocumentText } from "./DocumentText.ts";
 import { EnvironmentThemeService } from "../environmentTheme.ts";
 import { ProviderRegistry } from "./ProviderRegistry.ts";
-import budget from "./agentContextBudget.json" with { type: "json" };
+// The fork measures its own text; agentContextBudget.json stays upstream's so syncs never conflict.
+import budget from "./agentContextBudget.fork.json" with { type: "json" };
 import { UsageLimitSources } from "../usage/UsageLimitSources.ts";
 
 // Registration only stores tool definitions, so the handlers' services are never called.
@@ -199,7 +200,7 @@ it.effect("agent context matches the committed budget", () =>
 
     expect(
       measured,
-      "Set agentContextBudget.json to the measured values. Before you cut text to fit, run the evals that cover it (evals/README.md).",
+      "Set agentContextBudget.fork.json to the measured values. Before you cut text to fit, run the evals that cover it (evals/README.md).",
     ).toEqual(budget);
   }).pipe(Effect.provide(layerAdvertisedTools)),
 );

@@ -8658,6 +8658,7 @@
   "2d8ddf92810b7fc5": "Thread anheften",
   "f3d6329e49155a25": "Erledigt aufheben",
   "62430a10261a50af": "Thread erledigen",
+  "b4ed06cfd051c3f4": "Thread wecken",
   "05c1a270adf3cba8": "Zurückstellen",
   "c15e52da0ef2e91b": "In Gruppe verschieben…",
   "acddde18cffaf642": "In Gruppe verschieben",
@@ -10374,18 +10375,61 @@
   "ae51240f58f43cb1": "Läuft eigenständig",
   "6e213186f9f6f071": "Übergeordnetes Element öffnen",
   "660cc8dae49b790d": "Eingereihte Nachricht konnte nicht gesendet werden",
+  "c2d2854c41d42826": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Nachricht in der Warteschlange"],
+        "other": [["count"], " Nachrichten in der Warteschlange"]
+      }
+    ]
+  ],
+  "6b837ae5c11a4055": [
+    "Eingereihte Nachricht ",
+    ["position"],
+    " von ",
+    ["total"],
+    ", nicht gesendet"
+  ],
+  "6c0182b471cc57c5": ["Eine Runde mit dieser Nachricht starten (", ["shortcut"], ")"],
+  "26b4f468ec940d81": [
+    "Komprimierung überspringen und diese Nachricht senden (",
+    ["shortcut"],
+    ")"
+  ],
+  "bba3fea528c14d4f": [
+    "Diesen Befehl an den Anfang der Warteschlange verschieben (",
+    ["shortcut"],
+    ")"
+  ],
+  "a2ec16acb81847b5": ["In die aktuelle Runde senden (", ["shortcut"], ")"],
   "4c6daf4dc3fc84a8": "Eine Runde mit dieser Nachricht starten",
   "181c55b9cc91f9b9": "Komprimierung überspringen und diese Nachricht senden",
   "145ee126152c5479": "Diesen Befehl an den Anfang der Warteschlange verschieben",
   "e22cc8c6ea3fcab1": "In die aktuelle Runde senden",
+  "916d94493a523a44": "Bearbeiten der eingereihten Nachricht abbrechen",
   "a9c0add2f73225a3": ["Im Eingabefeld bearbeiten (", ["shortcut"], ")"],
   "36a859115a6595f4": "Im Eingabefeld bearbeiten",
+  "d636ea8968d17cf4": "Eingereihte Nachricht bearbeiten",
+  "2dc9aa6d357cd5bd": "Eingereihte Nachricht entfernen",
   "c40dd083ef2241c1": "Weniger anzeigen",
+  "a65ef296dab81f1b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Alle ", ["count"], " eingereihten anzeigen"],
+        "other": ["Alle ", ["count"], " eingereihten anzeigen"]
+      }
+    ]
+  ],
   "5d10a3131a8d5949": "Automatisierung",
   "5582011065039481": "Agent",
   "d506b798402041ab": "Jetzt senden",
   "0a390286be34ef82": "Wird gespeichert",
   "aa48b4d278b7fae5": "Wird im Eingabefeld bearbeitet",
+  "49414ffb9aed57ab": "Aus der Warteschlange entfernen",
   "de5c52c3f47ff209": "Von T3 Code gesendet",
   "ded43a280aed9f20": "Thread öffnen",
   "7635dd64bbbe10ec": "Automatisierung öffnen",
@@ -10873,8 +10917,10 @@
   "3e43ba38dc317506": ["Diese Unterhaltung in ", ["parentTitle"], " zurückführen"],
   "74a75caba8d196d3": "Diese Unterhaltung in ihre Quelle zurückführen",
   "70072b424c800470": ["Subagent ", ["threadTitle"], " stoppen"],
+  "010274c4de338057": ["Abstammung · ", ["runningCount"], " laufen"],
   "205aebd39280171b": "Abstammung",
   "e9cc11706d0f04d4": "Weitere Thread-Aktionen",
+  "e570baebc968676c": ["Nebenchats · ", ["runningSideChats"], " laufen"],
   "f3867dc4375508d8": "Nebenchats",
   "89dbdb4e59a009c0": [
     {
@@ -10949,6 +10995,7 @@
   "2eb5dc55455e0d27": "(leere Antwort)",
   "afe99176d9110617": "Ab dieser Antwort forken",
   "11fc20f20336b19a": "Auf diese Antwort antworten",
+  "f6958f38dc87c712": "Ab dieser Antwort forken",
   "72f8e14b1246d224": "Auf diese Antwort antworten",
   "b4d65967585aebbc": ["Zur Nachricht springen: ", ["text"]],
   "2e428efbedf8ca48": "Vorherige Runde",
@@ -11720,6 +11767,7 @@
   "9f12d507f01db6a8": ["Verbinde ", ["environment"], " neu, bevor du Checkpoints zurücksetzt."],
   "994ab7ae7bbd56f2": "Unterbrich die aktuelle Runde, bevor du Checkpoints zurücksetzt.",
   "6742616f8bdf1698": ["Fork von ", ["title"]],
+  "fdf333d770d205eb": "Diese Antwort konnte nicht geforkt werden.",
   "9c6f5ea8d239c0b5": "Der Fork wurde erstellt, aber seine Thread-Daten haben diesen Client nicht erreicht. Verbinde dich neu und versuche, ihn über die Seitenleiste zu öffnen.",
   "073385b60f0e5c2c": "Nutzungslimits sind für diesen Anbieter nicht verfügbar",
   "4640f697bfdc6447": "Genehmigungen",
@@ -18682,6 +18730,7 @@
   "8b479a8cc85ec5d8": "Threads durchsuchen",
   "93b04434101c9bf1": "Alle Threads durchsuchen...",
   "541e21fa1e96b792": "Geplante Aufgabe ist unvollständig",
+  "e27927a14d0cbb8a": "Füge einen Titel, einen Prompt, ein Projekt und ein Modell hinzu.",
   "a401b88ac0ef40f3": "Ungültiger Filter",
   "c41d78e668dd462a": "Signaturgeheimnis ist erforderlich",
   "7d244941d6f1de30": "Gib den Signatur-Header und das Geheimnis ein.",
@@ -21981,6 +22030,7 @@
   "59e6cdf357f52c19": "Die Linie zeigt, wo gleichmäßiger Verbrauch läge.",
   "82f94ffdb2c10992": "Ein Reset-Guthaben verwenden?",
   "2ddc8e12899a5f25": "Guthaben verwenden",
+  "41f3328940bf1211": ["Konto ", ["initials"]],
   "21fbd82ecb2862c7": "Tarif",
   "542b6cc324265cb6": "Über",
   "b542cf2e60ab1a0a": "Übrig",
@@ -21991,8 +22041,30 @@
   "978ddc74c8ebe025": ["+", ["percent"], " % des Kontingents"],
   "1d276746d73a51bd": "Reset-Guthaben wird verwendet…",
   "06ec0d8964fa64d8": [["name"], ": ", ["remaining"], " % übrig"],
+  "a8a79aa2f38c0d46": "Segment",
+  "6bbf019322d4310a": "0-$-Limit",
   "809a44f7d19a7a67": "Nutzung verwalten",
   "a00e74aaa421c524": "übrig",
+  "79dc57b3b1a40f91": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "↻ +",
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "in ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
   "8bd6f07136317c8f": "Kein Anbieter in den ausgewählten Umgebungen meldet Abo-Limits.",
   "87f5d0c61b335f38": "Nutzung in ChatGPT mit deinem verbundenen Konto ansehen.",
   "d57eef71f53204b9": "Kosten",
@@ -23079,743 +23151,5 @@
   "cae9a2562d292fb2": "Wird entfernt, wenn du dich von T3 Connect abmeldest oder das Konto wechselst.",
   "d26940b4c84bc412": "Direkte Kopplung fehlgeschlagen",
   "cf60d69dc03bf548": "Diese Route wurde während der Kopplung geändert oder entfernt.",
-  "7fb949a3145125c8": "Wird gekoppelt…",
-  "c71b6ff281d70d92": "Überspringen, wenn die Auslastung hoch ist",
-  "37e9b11558f598b2": "Läuft nur, wenn alle Codex-Konten noch Wochenkontingent haben. Ohne Messwert wird die Ausführung übersprungen.",
-  "ea188f767f99701f": "Bei geringem Restkontingent seltener ausführen",
-  "600736c4de2b504c": "Eine tägliche Aufgabe, die bei geringem verbleibendem Wochenkontingent drei Tage zwischen Ausführungen wartet.",
-  "b47642a6cdce53ab": "Nahe am Limit auf ein günstigeres Modell wechseln",
-  "1ba234925c4989e0": "Läuft mit dem neuesten Haiku- oder Luna-Modell, wenn bei jedem Konto im 5-Stunden- oder Wochenfenster mehr als 90 % verbraucht sind.",
-  "ae76749da7896fd7": "Claude-Cache warm halten",
-  "7294b2a3ed76b1a1": "Plant Ausführungen in einem Claude-Thread zum Beispiel alle 15 Minuten ein. Der Thread wird kurz vor Ablauf des Prompt-Caches angepingt.",
-  "9220bcb7fca8581e": ["Beantwortet von ", ["model"]],
-  "d7173fb50721fd74": [
-    "Nach der Komprimierung wird dieser Thread von ",
-    ["from"],
-    " zu ",
-    ["to"],
-    " gewechselt. Drücken Sie zur Bestätigung erneut."
-  ],
-  "0fed1615b3a66666": [
-    "Diese Nachricht wechselt von ",
-    ["from"],
-    " zu ",
-    ["to"],
-    ". Senden Sie zur Bestätigung erneut."
-  ],
-  "9ad0ea9ecca76edc": "Bis zum Zurücksetzen des Kontingents (wöchentlich)",
-  "8e0887a2c95fe692": ["Bis zum Zurücksetzen des Kontingents (", ["hours"], " Std.)"],
-  "5954a83525d3f180": "Bis zum Zurücksetzen des Kontingents (Sitzung)",
-  "b997ec9c19fba71c": "Bis zum Zurücksetzen des Kontingents",
-  "37cbb45eff3df810": ["Stockt · ", ["label"]],
-  "224891332b2c1775": "Wartet auf einen pausierten Subagenten",
-  "5e05e000fd6fb098": [["title"], " · ", ["count"], " stocken"],
-  "e68406ce62b9b61d": "Wird zugestellt",
-  "5fd3e9d8430ef53c": "In Warteschlange",
-  "4000c9e4fca4461d": "Diese Nachricht wird gerade an den Agenten zugestellt",
-  "4fe31fad257888fd": "Leerlaufkomprimierung übersprungen",
-  "b6cfd43490b9b3a4": "Bei unbekannter Tarifgröße wird 1× angesetzt.",
-  "fadd75f097ad516e": "Das modellspezifische Kontingent wird anhand der Tarifgröße geschätzt.",
-  "f486ec4000936e35": "Unbegrenzt",
-  "4d5c1ce83f944507": "Verfügbar",
-  "5f5be0bd1c41c30e": "Keine",
-  "ef31ef3339ca09ab": "Kontextnotiz…",
-  "f9a4e2b6ad1f1038": [
-    "Installiere t3 ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " auf diesem Rechner über ",
-    {
-      "c": "die Releases des Forks",
-      "i": 2,
-      "t": "a"
-    },
-    "."
-  ],
-  "e57d4ecd1a4273ab": "Stockt",
-  "46b22e525ded0dd9": "Kompaktierung konnte nicht aktualisiert werden",
-  "0ec8cb661cc1bef6": "Kontingenteinstellung konnte nicht aktualisiert werden",
-  "99fe5b977c22aa33": "Berichtende Threads konnten nicht aktualisiert werden",
-  "d8334407df110576": "Drosselung konnte nicht aktualisiert werden",
-  "5f2d0a91170668b9": "Nach Abschluss",
-  "c996738d3783c0ef": "Vor Ablauf des Caches kompaktieren",
-  "f5a870a9cadf1380": "Nur dieses Mal",
-  "2e0c7c606b343e53": "Nur Kontingent aus dem Abo",
-  "7499c554370e18d5": "Gedrosselt",
-  "a9e0be43a7a98844": "Aus",
-  "6cd668adc41ae312": "5-Stunden-Fenster",
-  "4047fc713c18607f": "Wochenfenster",
-  "24daab4217fae30b": "Beide",
-  "a9355a91629c0c1e": "Berichtende Threads oben in der Liste zeigen",
-  "93e277261df1faed": "Pausieren bis zur Limit-Zurücksetzung nicht möglich",
-  "9df4af61936e4e29": "Der Zeitpunkt der Zurücksetzung ist unbekannt.",
-  "4e26aab4f1116773": "Die Umgebung hat eine ungültige Datei-URL zurückgegeben.",
-  "42bf1ce4f75bbc09": "Die Desktop-App konnte den Download nicht starten.",
-  "660ec5ac83cd5fb4": "Der Download ist fehlgeschlagen.",
-  "c684f051d6a87c0e": "Stockt",
-  "782caae3cc16b97d": ["Rechtsklick oder ", ["shortcut"], ", um zuerst zu kompaktieren"],
-  "f3eb5b1b8a2020cc": "Rechtsklick, um zuerst zu kompaktieren",
-  "62c42993289aae39": "Kontextnotiz konnte nicht gespeichert werden.",
-  "f5caf1c4d0c58a27": "Anfangskontext",
-  "2632e3e3de0e3640": ["Zuletzt bearbeitet von ", ["author"], " · ", ["timestamp"]],
-  "86b32a04ccfbad35": "einem Agenten",
-  "3d517c23916f0f73": "einem Benutzer",
-  "f645ece3b0ebb6b2": "Notiz speichern",
-  "b7c3ab0b86d4a0d0": "Kontextnotiz",
-  "22e1b00fdee0b4d7": "Gib Agenten aktuellen Kontext, wenn sie diesen Thread lesen oder anhängen. Markdown wird unterstützt. Die Notiz sendet keine Nachricht und ändert die Unterhaltung nicht.",
-  "16062ac4bcd9ab9e": "Hinweis",
-  "07b3599742502697": "Vor den Startnachrichten",
-  "aefb3c6d29b8f6a9": "Anstelle der Startnachrichten",
-  "8896453ad633460f": "Notiz entfernen",
-  "f3e390a8dd9a4f7f": "Der Versuch wurde ohne bisherige Überlegungen wiederholt. Claude erinnert sich möglicherweise nicht an seine Überlegungen vor diesem Punkt.",
-  "84bd480e448a8d52": "Ohne frühere Gedankengänge erneut versuchen",
-  "9fff55b95b3f990c": "Bei diesem Versuch fehlen möglicherweise frühere Gedankengänge.",
-  "8057be95cfd9b2fb": "Nutzungsbeschränkung vorübergehend aufgehoben",
-  "f92d1aad3bb5c0dc": ["Anfragen dürfen bis ", ["time"], " ausgeführt werden."],
-  "8f7729ff072dd2fd": "das ausgewählte Konto",
-  "fbddf815c2b0f034": "Wegen der Nutzungsreserve des Routers zurückgestellt",
-  "6bdca01a1bf01886": [
-    "Der Router schützt die Nutzungsreserve von ",
-    ["account"],
-    " und prüft erneut ",
-    ["releaseAt"],
-    "."
-  ],
-  "f7fadde3de8be2bc": [
-    "Der Router schützt die Nutzungsreserve von ",
-    ["account"],
-    ". Das Nutzungsfenster wird ",
-    ["resetAt"],
-    " zurückgesetzt. Der Router prüft erneut ",
-    ["releaseAt"],
-    "."
-  ],
-  "f6bf19f64237f40f": "Dieses Konto",
-  "2f0cbd8b31133209": [["account"], " hat sein Limit für kurze Sitzungen erreicht"],
-  "47983fef3ad08d2c": [
-    "Der Rest des 5-Stunden-Limits, das ",
-    ["resetAt"],
-    " zurückgesetzt wird, bleibt lang laufenden Threads vorbehalten. Erneute Prüfung ",
-    ["releaseAt"],
-    "."
-  ],
-  "9fceae3cedf23d63": ["Gedrosselt auf ", ["account"]],
-  "8acd70400ebc68d8": [
-    ["account"],
-    " liegt über seinem Nutzungstempo, daher wartet dieser Thread, bis es ",
-    ["resetAt"],
-    " wieder im Plan liegt. Erneute Prüfung ",
-    ["releaseAt"],
-    "."
-  ],
-  "8fdb6b18b46a7c10": ["Wartet auf ", ["account"]],
-  "a850e55cc5924f26": [
-    "Der Router kann ",
-    ["account"],
-    " derzeit nicht verwenden. Er prüft erneut ",
-    ["releaseAt"],
-    "."
-  ],
-  "3fba92b59bb22a64": [
-    "Dieser Thread wartet auf ",
-    ["account"],
-    ". Das Limit wird ",
-    ["resetAt"],
-    " zurückgesetzt."
-  ],
-  "6a77eb47d618cc62": [
-    "Der Router hält Anfragen für ",
-    ["account"],
-    " zurück. Das Nutzungsfenster wird ",
-    ["resetAt"],
-    " zurückgesetzt."
-  ],
-  "274447b6f3e8d04c": ["Claude-Konto ", ["account"]],
-  "2d0124971bafc5bc": "Wartet, damit der Cache warm bleibt",
-  "30ad1709f53cb5a6": [
-    ["account"],
-    " liegt bis ",
-    ["resetAt"],
-    " über seinem Nutzungstempo. Nächste Anfrage ",
-    ["releaseAt"],
-    "."
-  ],
-  "3e9c43b0e4d9c3c4": [
-    "Das Wochenlimit von ",
-    ["account"],
-    " ist fast ausgeschöpft. Es wird ",
-    ["resetAt"],
-    " zurückgesetzt. Nächste Anfrage ",
-    ["releaseAt"],
-    "."
-  ],
-  "8bb3cd4d2ccb1846": [
-    "Das 5-Stunden-Limit von ",
-    ["account"],
-    " ist fast ausgeschöpft. Es wird ",
-    ["resetAt"],
-    " zurückgesetzt. Nächste Anfrage ",
-    ["releaseAt"],
-    "."
-  ],
-  "0783e66e1ce7a7d2": "Sofortige Ausführung fehlgeschlagen",
-  "4426393f5ba793f5": "Wartestatus konnte nicht wiederhergestellt werden",
-  "c31f7c5a6a4c51a6": "Kontowechsel fehlgeschlagen",
-  "cc2a03e9e0a468db": "Thread konnte nicht komprimiert werden",
-  "ffb6424259e42249": "Thread konnte nicht pausiert werden",
-  "6c430206ba8b91fe": "Ausweichkonto konnte nicht erlaubt werden",
-  "69b2b255571329bf": "Thread konnte nicht aufgeweckt werden",
-  "d4b9a4fe29b918ac": [["minutes"], " Minuten ausführen"],
-  "35e1313561192d07": "Bis zum Zurücksetzen",
-  "317d1df45fc8f997": "Weitere Aktionen zum Warten",
-  "972334b269bdd611": "Komprimieren",
-  "91fbc797703f3c06": "Wartestatus wiederherstellen",
-  "886b1dd2bff4174a": "Bei sofortiger Ausführung kann das Nutzungslimit des Kontos erreicht werden.",
-  "0671f892f8e0b46b": "Konto wechseln…",
-  "2f513713b744ca19": "Bis zur Zurücksetzung pausieren",
-  "f2f23e07cf6ed0fc": "Konto wechseln",
-  "b2afeab6b76bb6cd": "Verschiebt diesen Thread zu einem anderen Konto. Sein Kontext wird einmal in den Cache dieses Kontos geschrieben (kalter Cache). Eine an ihr Konto gebundene Unterhaltung verwirft außerdem ihre bisherigen Gedankengänge.",
-  "c455f4894c1cf246": "Konto auswählen…",
-  "4c44b3387b645081": "Komprimieren",
-  "f87ef993ffdaa685": "Ausstehende und eingereihte Nachrichten",
-  "a4ae325a6fc1abeb": "Ausstehende Nachrichten",
-  "75ec802a4eef0f25": "Nachrichten in der Warteschlange",
-  "3ef8ffdb4c88e608": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Nachricht wartet auf Zustellung"],
-        "other": [["count"], " Nachrichten warten auf Zustellung"]
-      }
-    ]
-  ],
-  "c36eda2d0c817ab7": "Jetzt in den aktuellen Durchlauf senden. Claude kann laufende Werkzeuge abbrechen, um die Nachricht zu lesen.",
-  "8045b2e7698a7450": ["Nachricht ", ["position"], " von ", ["total"], ", ", ["delivery"]],
-  "689f5c08f01eac68": [["description"], " (", ["shortcut"], ")"],
-  "e02e2869a8ada157": "Nachricht wird dem Agenten zugestellt",
-  "ac29b2f5f747b2de": "Wartet auf das Ende des nächsten Werkzeugschritts oder den nächsten Durchlauf",
-  "44f40ce985d28ddf": ["Bearbeitung der Nachricht abbrechen (", ["delivery"], ")"],
-  "3262ec41145d7fa8": ["Nachricht bearbeiten (", ["delivery"], ")"],
-  "dd506e79a2c862d1": ["Nachricht entfernen (", ["delivery"], ")"],
-  "2957ea80f9265a9a": "Nachrichten werden zugestellt, sobald der Agent sie sicher empfangen kann.",
-  "80168ef3db6c51b6": "Nachrichten in der Warteschlange warten auf einen späteren Durchlauf.",
-  "9d2a59bee7efc5d1": "Stockt",
-  "65bbedbce6dd23d4": "Sitzungslimit",
-  "1ab673a0ed313801": "Wochenlimit",
-  "700ad84e997f75a3": "Monatslimit",
-  "4409b52cd97376ed": [["limit"], " · wieder verfügbar ", ["time"]],
-  "57bb181f6f2dddd7": ["5-Stunden-Limit wird ", ["time"], " zurückgesetzt"],
-  "e86bff7356b2a7ad": ["Tarif endet am ", ["date"]],
-  "8a68f536794b9281": [["provider"], "-Konto: ", ["account"]],
-  "95ec6cf763b19b3d": ["Nächste Anfrage: ", ["account"]],
-  "c85b45c96bcd9cc6": [
-    "Beim Wechsel wird der Thread-Kontext (",
-    ["tokens"],
-    ") erneut gesendet und in den kalten Cache geschrieben."
-  ],
-  "4537c2649417bff3": "Beim Wechsel wird der Thread-Kontext erneut gesendet und in den kalten Cache geschrieben.",
-  "a3aba6d212ec05cc": "Zuerst wird komprimiert",
-  "cffe84a9d67fb1a3": [
-    "Der Thread wechselt im nächsten Durchgang nach der Komprimierung zu ",
-    ["account"],
-    ". Wird die Komprimierung übersprungen, bleibt er beim aktuellen Konto."
-  ],
-  "c297d4a7f1c069da": "Konto für neue Threads konnte nicht geändert werden",
-  "79b5e076bcc33e3e": ["Automatisch · ", ["account"]],
-  "315e37a329b57760": [["provider"], "-Konto"],
-  "33ef5feab37c9d7e": ["Routerauswahl · als Nächstes ", ["account"]],
-  "36c231c10fa83af4": "Routerauswahl",
-  "1ae5a56150551263": "Ein: wartet auf die Limit-Zurücksetzung dieses Kontos.",
-  "8578f03b3f7fc507": "Aus: weicht auf ein anderes Konto aus.",
-  "e4baa02ecdcf9110": [
-    ["chosen"],
-    " kann die nächste Anfrage nicht annehmen. Sie geht an ",
-    ["next"],
-    ". Aktiviere „Bei ausgeschöpftem Limit warten“, um stattdessen zu warten."
-  ],
-  "938f94e0b8edb949": [
-    ["chosen"],
-    " kann die nächste Anfrage nicht annehmen. Sie geht an ",
-    ["next"],
-    "."
-  ],
-  "b521e444badc2521": ["Auch für neue ", ["provider"], "-Threads verwenden"],
-  "cdcdf0d276f3ebe2": ["Neue ", ["provider"], "-Threads nicht mehr an ", ["account"], " senden"],
-  "55f0e490d25a1d1a": ["Diesen Thread zu ", ["account"], " verschieben?"],
-  "854f9258bd94691e": "einem anderen Konto",
-  "63db40b6bd86c67b": [
-    "Frühere Gedankengänge werden verworfen. Sie sind an ",
-    ["account"],
-    " gebunden und das neue Konto kann sie nicht lesen. Nachrichten, Werkzeugergebnisse und Dateien bleiben erhalten."
-  ],
-  "f41ea53b052c8dd3": "das aktuelle Konto",
-  "3c1689da9e4032a1": "Die Komprimierung nutzt den noch aktiven Cache, sodass das neue Konto nur die Zusammenfassung speichert.",
-  "14384b82f3603917": "in Verwendung",
-  "b05488f9001219d3": "neue threads",
-  "dcd56cb8b2a3dd75": "5 h",
-  "360d5819b8b461a6": "Wo.",
-  "e4e1735515deb34d": [["label"], ": unbekannt"],
-  "4fa118f14003a14f": "dieser Thread",
-  "20081e1ceb9b678a": "Bei ausgeschöpftem Limit warten",
-  "b516a7e7c61d4421": "Zuerst komprimieren",
-  "40507d6afe770146": "Jetzt wechseln",
-  "9839ef395e2acd3c": [
-    "Stockt · ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "711d18cbcaac3673": "Auto-Komprimierung",
-  "aab1c62e9884a745": ["bei ", ["tokens"]],
-  "5e203be2391697be": [
-    "Dieser Thread wird bei ",
-    ["tokens"],
-    " Tokens komprimiert, einem für ihn gesetzten Limit."
-  ],
-  "8d67ed342f39d189": "Verschachtelten Subagent in diesem Chat öffnen",
-  "459e29aed31cb7bb": "Stockt",
-  "89cd6d5531cbcf56": "Berichtenden Thread öffnen",
-  "6b0e5fd8a45fc1ae": "Thread öffnen, an den dieser berichtet",
-  "3cb8b4242a9f1771": "Berichtet an",
-  "bb59701a50f848c0": "Berichtende Threads",
-  "d0a0c278a6b09e48": [["count"], " stocken"],
-  "3c98d3702c59f424": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " verschachtelt"],
-        "other": [["count"], " verschachtelt"]
-      }
-    ]
-  ],
-  "39d37b9ceb813b02": "Nach diesem Durchlauf verzweigen",
-  "e13bad2621512451": "Wird verzweigt…",
-  "ae995bf13359c919": "Verzweigen",
-  "cb3df7a506730884": ["Nach dem Kompaktieren wird mit ", ["account"], " fortgefahren."],
-  "dbf4d73a1570bb49": "Kompaktierung hat das Konto gewechselt",
-  "755d15f77c00518a": "Konto geändert",
-  "d1162d6e9d489f53": "Unterhaltung konnte nicht verzweigt werden.",
-  "c819f9c122386ffe": "Eingabe: Kompaktieren und senden",
-  "fef57c6429b76178": "Eingabe: Modellgeschwindigkeit wechseln",
-  "513dd2a8c526448a": "Zustellung von Steuernachrichten",
-  "ed476fd16eb8467c": "Wann Steuernachrichten während eines laufenden Turns an Claude übergeben werden.",
-  "4bf8da805ed18a48": "Claudes eigene Warteschlange",
-  "a07f211561b09cb7": "Nach den laufenden Tool-Aufrufen",
-  "4ed377cde728eee0": "Wird übersprungen",
-  "ecea0195303bda42": "Test läuft…",
-  "1296bfed3d3a0ecb": "Skript testen",
-  "594c5908a935e365": "Protokolle",
-  "f039edb0cedf0c21": "Zu speichernder Zustand",
-  "aa8b4388ab4d407a": "Gespeicherter Zustand",
-  "cf1814912e914cd6": "Zustand behalten",
-  "fc92a6381503b23b": "Zustand zurücksetzen",
-  "00af33a0a074afb5": "Skript",
-  "ddfad02e64f72cf9": "Prüfskript",
-  "7b2305901df71567": [
-    "JavaScript, das auf dem Server vor jedem Durchlauf ausgeführt wird, auch bei Webhooks. Gib ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " zum Überspringen zurück oder ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    ". ",
-    {
-      "i": 3,
-      "v": "v"
-    },
-    " wählt das Modell für diesen Durchlauf aus ",
-    {
-      "i": 4,
-      "v": "v"
-    },
-    ". ",
-    {
-      "i": 5,
-      "v": "v"
-    },
-    " oder ",
-    {
-      "i": 6,
-      "v": "v"
-    },
-    " komprimiert die Unterhaltung des gebundenen Threads vorher oder setzt sie zurück. ",
-    {
-      "i": 7,
-      "v": "v"
-    },
-    " enthält auch Nutzungsdaten aller Konten, den gebundenen Thread einschließlich des Claude-Cache-Ablaufs, die Webhook-Anfrage und ",
-    {
-      "i": 8,
-      "v": "v"
-    },
-    ", das nach jeder Prüfung gespeichert wird. Wenn das Skript einen Fehler auslöst, schlägt der Durchlauf fehl."
-  ],
-  "680b347b7326d4db": "Beispiele",
-  "cd88d564e5d0e710": "Zum Bearbeiten oder Testen eines Skripts ist Terminalzugriff auf diese Umgebung erforderlich.",
-  "aa81b53ac348e3e6": "Führt das Skript jetzt aus, ohne einen Durchlauf zu starten oder Zustand zu speichern.",
-  "9afcd65c11cf0b98": [
-    "Wird mit ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ausgeführt."
-  ],
-  "9e0e7ae49c87af4b": "In seinem Thread wird eine neue Sitzung gestartet.",
-  "3d5b3225e871a11a": "In seinem Thread wird die Unterhaltung fortgesetzt.",
-  "5de0fb8ab1506384": "In seinem Thread wird eine Claude- oder Codex-Unterhaltung zuerst komprimiert, sofern der Durchlauf keine neue Sitzung startet.",
-  "44cef67714c48861": [
-    "Nächster Durchlauf verschoben auf ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "ca140901abcb0fa5": "Letzte Prüfung",
-  "2113eb9eccb25658": [
-    "Ausgeführt mit ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "227afc3f0c269b5b": "Der Zustand wird beim Speichern gelöscht.",
-  "ad8313efc30d50cb": "Server-Zeitzone",
-  "fece6da0e7bd4192": "Zeitzone",
-  "903c0e16e8f9529e": "Keine passende Zeitzone.",
-  "b358b57293c5d88f": "Gib einen Titel, einen Prompt und ein Modell an und wähle ein Projekt oder „Kein Projekt“.",
-  "c07e32ab5dbae197": "Neuestes Modell dieser Familie verwenden",
-  "546feec6033fd5cc": ["Neuestes Modell der Familie ", ["family"], " verwenden"],
-  "9910dfeee0164231": "Vom Skript übersprungen",
-  "b590d3cbebac61f4": "Durchläufe verwenden das aktuelle Modell dieses Threads. Diese Auswahl gilt nur, wenn die Aufgabe einen neuen Thread startet. Ein Prüfskript kann für jeden Durchlauf ein Modell wählen.",
-  "a98027dfe17401f0": "Wartende Threads haben einen beobachteten Pull Request oder ein Issue, ausstehende Arbeit, eine geplante Aufgabe oder einen Webhook oder warten auf eine Frage, Maschinenverknüpfung, Gastnachricht oder einen vorgeschlagenen Plan.",
-  "a94b99190ebe8d40": "Komprimierung wartender Threads auf den Standardwert zurücksetzen",
-  "83d32221c4e73eba": "Mindestanzahl an Tokens für wartende Threads",
-  "c7a81d15306658e4": "Nicht erledigte Threads, für die keine Reaktivierung vorgesehen ist.",
-  "c6ec0824768a089a": "Komprimierung offener Threads auf den Standardwert zurücksetzen",
-  "b062b78b8219ea73": "Mindestanzahl an Tokens für offene Threads",
-  "278de64f78cf6ff2": "Threads, die du erledigt hast. Schalte diese Option aus, um sie unverändert zu lassen.",
-  "c4a01c691a3c389b": "Komprimierung erledigter Threads auf den Standardwert zurücksetzen",
-  "93402058925d9643": "Mindestanzahl an Tokens für erledigte Threads",
-  "5835ce8c89628a27": "Ordner für berichtende Threads",
-  "bdec1421e8e57926": "Beim Schließen in den Infobereich minimieren",
-  "8e230ef18717939e": "Ordner für berichtende Threads auf Standard zurücksetzen",
-  "e324a79b4ecc4947": "Wenn du das Fenster schließt, läuft T3 Code im Infobereich weiter. Beende es über das Symbol im Infobereich oder das Beenden-Tastenkürzel.",
-  "4dc44a0814e0ad41": "Schließen in den Infobereich auf Standard zurücksetzen",
-  "8bbbe2e0200a7e2c": "Pausierte Threads einbeziehen. Eine Pause, die nach Ablauf des Caches endet, zählt als Reaktivierung.",
-  "71be26188a9e829d": "Pausierte Threads kompaktieren",
-  "15c42b1cd21c4089": "Wann ein inaktiver Claude-Thread komprimiert wird. Vor Ablauf des Caches hängt die Mindestgröße des Kontexts davon ab, ob der Thread wartet, offen oder erledigt ist. Diese Einstellung kann pro Thread oder Anbieter überschrieben werden.",
-  "27c87059058b2ac8": "Agenten können eine gespeicherte Limit-Zurücksetzung einlösen, wenn du sie darum bittest oder ihre Anweisungen es erlauben. Das Einlösen lässt sich nicht rückgängig machen.",
-  "426220b44f32c365": "Agenten dürfen Reset-Guthaben einlösen",
-  "f306d2946391e8aa": "Threads, die an einen anderen Thread berichten, in einem Ordner unter diesem bündeln. Ein Thread, der dich braucht, erscheint zusätzlich oben in der Liste.",
-  "9a59ba6e9c44c7f4": "bericht berichtet an besitzer koordinator gruppieren verschachteln einklappen seitenleiste ordner report",
-  "cd6080d2dc562de2": "intelligent wartend offen erledigt minimum mindestanzahl tokens schwellenwert",
-  "7220057ac0c85b70": "Wartende Threads komprimieren",
-  "05647b666377587a": "claude komprimierung cache ablauf beobachten subagent geplant aufwecken minimum tokens",
-  "83fd10d30e3ac51f": "Offene Threads komprimieren",
-  "3e95a3d8d8501762": "claude komprimierung cache ablauf nicht erledigt minimum tokens",
-  "4754a434137ae550": "Erledigte Threads komprimieren",
-  "f430782b70c0af2d": "claude komprimierung cache ablauf erledigt abgeschlossen minimum tokens",
-  "6a55b27a72cc5f7e": "Claude Kompaktierung pausieren Cache Ablauf",
-  "c9b339af4723e15f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " berichtender Thread"],
-        "other": [["count"], " berichtende Threads"]
-      }
-    ]
-  ],
-  "d610f5d932b8ce80": [
-    "Angehalten, solange ",
-    ["account"],
-    " sein Limit für kurze Sitzungen erreicht hat."
-  ],
-  "1f91ce9d8497d3ec": ["Angehalten, solange ", ["account"], " über seinem Nutzungstempo liegt."],
-  "471951f31f3805d5": ["Wartet auf ", ["account"], ", das der Hub derzeit nicht verwenden kann."],
-  "e5cfc69a5fdb0212": ["Wartet auf ", ["account"], ", bis das Nutzungslimit zurückgesetzt wird."],
-  "d06d4b6219e1816f": "Stockt",
-  "767aca19c6381cd2": "Wegen der Nutzungsreserve des Routers zurückgestellt.",
-  "6a09262c8594e58a": "Pausiert bis zur Limit-Zurücksetzung, damit der Cache warm bleibt.",
-  "a1598370349f89d4": "Bis das Nutzungslimit zurückgesetzt wird",
-  "7e28a532b74d0814": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " gedrosselter oder stockender Thread läuft von selbst weiter."],
-        "other": [["count"], " gedrosselte oder stockende Threads laufen von selbst weiter."]
-      }
-    ]
-  ],
-  "b57f995da1b2a68f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " gedrosselt oder stockend"],
-        "other": [["count"], " gedrosselt oder stockend"]
-      }
-    ]
-  ],
-  "0f854d0680c2f6e5": ["Gelesen ", ["age"], " · ", ["time"]],
-  "38f8a173f3be87d4": "Could not refresh quota.",
-  "104f4794c342a983": "A quota refresh is already running.",
-  "3fc04d6c0fa3f05f": "Quota refresh limit reached.",
-  "c8a6d6a7ba3b5e17": ["Refresh available in ", ["time"]],
-  "ce733a6f56769149": "Abo endet",
-  "ec862d197fafa23c": "Guthaben",
-  "c63e0724ea81fa5f": ["bis ", ["time"]],
-  "057cc7a5c55628b4": "Konto für neue Threads konnte nicht entfernt werden",
-  "f14035d33f7221a7": "Thread konnte nicht wieder auf „Automatisch“ gesetzt werden",
-  "bb389962d2b26aef": "In T3 gespeichert. Die Einstellung wird in Kürze auf dem Hub erneuert.",
-  "8583ac8349b5536c": "wartet bei aufgebrauchtem Limit",
-  "1c7159b2a2e3c670": "wechselt bei aufgebrauchtem Limit auf ein anderes Konto",
-  "f7f7c82692c54ab6": "Diese Zuordnung fehlt auf dem Hub. Sie wird beim nächsten Durchlauf wieder angelegt.",
-  "8e8b87c91d7eacf2": "außerhalb von T3 festgelegt",
-  "8f096e5f87d59e9e": "Unbekanntes Konto",
-  "6fa5b120098af5a8": "hält den Cache warm",
-  "db20e140f0a8d51a": "wartet auf Kontingent",
-  "6f106400a0fe7d9d": [["percent"], " % der üblichen Reserve"],
-  "3b28e13aab26a795": ["festgelegt von ", ["actor"]],
-  "693333b3ffa7a7e4": [
-    "Routing · ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "7227fa8bd55c5c1e": "Neue Threads",
-  "4f113bb0bc732b3d": "Löschen",
-  "86994e44d6b6624f": "Angeheftete Threads",
-  "3f41d09a051eb840": "Zurückgehaltene Anfragen",
-  "51a8c878d09e097a": "Abweichungen von der Sicherheitsreserve",
-  "37434722ea3ccff1": "Gespeichert, aber nicht aktiv",
-  "d61261788b5b3809": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Nachricht anzeigen"],
-        "other": ["Alle ", ["count"], " Nachrichten anzeigen"]
-      }
-    ]
-  ],
-  "f88ad790843a4742": "T3-Standard verwenden (nur Abo-Kontingent)",
-  "03f23d8cc540aa35": "T3-Standard verwenden (kostenpflichtige Credits erlaubt)",
-  "850db3eaedf8da68": ["Erwarteter Reset ", ["date"], " (", ["timezone"], ") · ", ["window"]],
-  "e00ba0437f8293cb": "Codex ist pausiert",
-  "bd8ed3a9df4655bd": "Warten auf Codex-Kontingent",
-  "6447741d54b93f86": "Codex-Kontingentregeln konnten nicht aktualisiert werden",
-  "6dfa98303775ae3f": "Codex-Abrechnung",
-  "219d909a29744678": "Nur Abo-Kontingent",
-  "3ca09cbf80144fb9": "Kostenpflichtige Credits für diesen Thread erlauben",
-  "49d793b3a07a4782": "Wenn das Codex-Kontingent aufgebraucht ist",
-  "5c89b8b6ca896be3": "Warten, wenn der Reset innerhalb einer Stunde erfolgt",
-  "3a1206fe34d97cbd": "Bis zum Reset warten",
-  "f2669155bbe2e9fd": "Nutzungslimitfehler ausgeben",
-  "17179107188b3674": "Diese Ausführung startet, sobald Codex fortgesetzt wird.",
-  "b253f60242d60ac8": "Diese Ausführung startet, sobald Kontingent verfügbar ist.",
-  "4c1d557636ba4704": ["Gemeldeter Reset ", ["time"]],
-  "45620c368c340876": "Codex konnte nicht fortgesetzt werden",
-  "2255d8f83c53873c": "Credits konnten nicht genutzt werden",
-  "7d8d24646b0be360": "Codex überall fortsetzen",
-  "b4f727ba6f6803f5": "Credits für diese Ausführung nutzen",
-  "1c5c10144668306a": "Für T3-Codex-Threads standardmäßig das Abo-Kontingent nutzen",
-  "637b4ebb38213c1a": "Codex pausieren",
-  "a10121c9d204c718": "Das Abo-Kontingent nutzen, sofern kostenpflichtige Credits für den Codex-Thread nicht ausdrücklich erlaubt sind.",
-  "a82391fb6097d383": "Neue Codex-Ausführungen warten bis zur Fortsetzung. Bereits gesendete Anfragen können abgeschlossen werden.",
-  "5e12cb120308e7d8": "Agenten das Aktivieren kostenpflichtiger Codex-Credits für einen Thread erlauben",
-  "a8eeacfd2f0dde0e": "Codex-Abonnement kostenpflichtige Credits",
-  "8cda06b6262a3119": "Codex pausieren fortsetzen Kontingent",
-  "92cdc1af3848fec2": "Berechtigung zum Ausgeben von Credits auf diesem Hub verlangen",
-  "cbb6d6ec6229a334": "Gilt für alle Clients, die diesen Hub nutzen.",
-  "7cd7cc4a3705f09b": "Alle Codex-Konten",
-  "fb55df1adb7cc4c5": [
-    "Von ",
-    ["from"],
-    " zu ",
-    ["to"],
-    " gewechselt: Das Limit von ",
-    ["from"],
-    " ist ausgeschöpft."
-  ],
-  "662f326c081fd919": "Bis zur Zurücksetzung ausführen",
-  "0d341e20a039e8eb": "Ausweichen bis zur Zurücksetzung erlauben",
-  "8bb7b8fc3947d56e": "Erlaubt dem Router, ein anderes Konto zu nutzen, bis dieses Konto zurückgesetzt wird (eine Stunde, wenn der Zeitpunkt unbekannt ist). Danach wartet der Thread wieder darauf. Ein Kontowechsel schreibt den Kontext in einen neuen Cache.",
-  "ad79a6910e42e1cb": "Runde beenden",
-  "35fa31ada764eea6": "Das Konto",
-  "8f331167ea7912b5": ["Gedrosselt: ", ["account"], " liegt bis ", ["time"], " vor dem Tempo"],
-  "fa4f582c8db941bf": "Startet die wartende Runde jetzt. Spätere Runden bleiben gedrosselt.",
-  "2cfa7869a94c89e1": "Drosselung beenden",
-  "c1bfafc98148de39": ["Aus bis ", ["time"], ", danach wird wieder gewartet."],
-  "dac5acc3a6df5791": ["Eingereihte Nachricht weiterhin eingereiht: ", ["reason"]],
-  "07670098aacea52f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " eingereihte Nachricht weiterhin eingereiht"],
-        "other": [["count"], " eingereihte Nachrichten weiterhin eingereiht"]
-      }
-    ]
-  ],
-  "7c2bab11be0ba6a4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " eingereihte Nachricht gestartet"],
-        "other": [["count"], " eingereihte Nachrichten gestartet"]
-      }
-    ]
-  ],
-  "13da806df44f3e80": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Versuch, ", ["count"], " eingereihte Nachricht zu starten"],
-        "other": ["Versuch, ", ["count"], " eingereihte Nachrichten zu starten"]
-      }
-    ]
-  ],
-  "0e0d510af4eb8fd3": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Eingereihte Nachricht gestartet",
-        "declined": "Starten einer eingereihten Nachricht abgelehnt",
-        "failed": "Eingereihte Nachricht konnte nicht gestartet werden",
-        "inProgress": "Startet eine eingereihte Nachricht",
-        "other": "Startet eine eingereihte Nachricht",
-        "stopped": "Starten einer eingereihten Nachricht gestoppt"
-      }
-    ]
-  ],
-  "f7447032a1d49888": "Komprimieren und wechseln",
-  "4eda5d9d5a7c8c19": "Komprimiert auf dem warmen Konto, sodass das neue nur die Zusammenfassung schreibt.",
-  "3706e27f33ba48f8": ["Agenten-Posteingang · ", ["count"]],
-  "ae5c594130a957ab": "Zustellung unbestätigt",
-  "18a7616fd86b2615": ["Opus ", ["opus"], " · Fable ", ["fable"]],
-  "d37cfceb8f3bacaa": "Meldender Thread",
-  "05577a4c32ba0980": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " abgeschlossen"
-  ],
-  "87ce13ed5cc0dd5b": "Diese Grenze gilt nur für dieses Konto.",
-  "8ca3a2179659481b": [
-    {
-      "t": "span",
-      "i": 1,
-      "c": [
-        "+",
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "in ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
-  "109501b59faf9c25": "Jedes Konto hat sein eigenes Limit",
-  "0d6fdf2f95fffe3b": [["name"], ": 0-$-Limit"],
-  "caff9f9f4fdae9a2": "Limits pro Konto",
-  "b13ab3580544068d": "übrig über alle Konten",
-  "b67d8567781a6a5e": [["share"], " % des Kontingents"],
-  "b236fb22b92e59b5": "übrig im Kontingent",
-  "e901c4123735aae6": "Nach der Komprimierung senden",
-  "c1b4db29107e67d8": [
-    "Zum Senden nach der Komprimierung klicken, ",
-    ["modifier"],
-    "-Klick oder ",
-    ["shortcut"],
-    " zum Einreihen"
-  ],
-  "a6501f5b9e9aa326": [
-    "Zum Senden nach der Komprimierung klicken, ",
-    ["modifier"],
-    "-Klick zum Einreihen"
-  ],
-  "d3196a9b92638f49": [
-    "Zum Einreihen klicken, ",
-    ["modifier"],
-    "-Klick oder ",
-    ["shortcut"],
-    " zum Senden nach der Komprimierung"
-  ],
-  "6934e14c5a568cef": [
-    "Zum Einreihen klicken, ",
-    ["modifier"],
-    "-Klick zum Senden nach der Komprimierung"
-  ],
-  "376d1dc2039b371b": "Die automatische Komprimierung wurde übersprungen.",
-  "0803e51e181c0cea": "Ein Router, der nur gültige Cache-Einträge verwendet, konnte nicht verifiziert werden.",
-  "4d285a4b718844e4": "Die Ablaufzeit des Prompt-Caches war unbekannt.",
-  "b57daf028ac5c6f7": "Der Prompt-Cache war bereits abgelaufen.",
-  "6d9ca146c84063bf": "Der Prompt-Cache lief zu bald ab.",
-  "f325e9c1a779421f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Posteingangsnachricht"],
-        "other": [["count"], " Posteingangsnachrichten"]
-      }
-    ]
-  ],
-  "acac25e850bc2064": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Thread hat berichtet"],
-        "other": [["count"], " Threads haben berichtet"]
-      }
-    ]
-  ],
-  "bcacec71512b2cf6": [["count"], " Durchläufe abgeschlossen"],
-  "629388ee9db5b3d9": "Zur Info",
-  "a4ca8b45c2ea3abe": "Nachricht nicht verfügbar.",
-  "adce986904f56c06": "1 Runde beendet",
-  "555b6cd70adc9a09": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " Nachricht"],
-        "other": [["count"], " Nachrichten"]
-      }
-    ]
-  ],
-  "c66a06d133a94895": ["Reset vorbereitet bis ", ["date"], ", 1 Einlösung"],
-  "a8c0188a2427b22f": ["Reset vorbereitet bis ", ["date"], ", ", ["count"], " Einlösungen"],
-  "000873b74cd6eb82": "Wird ausgeführt",
-  "fe7cca7715ae4ad7": "Die Auswahl des Threads wurde aktualisiert. Die vorherige Konto-Bindung ist auf dem Router möglicherweise noch aktiv.",
-  "b8e15ffa86e0063f": "Koordinator",
-  "8690b1b034af8eb5": "Keine Worker-Limits",
-  "74fd54dade282225": "Router-Priorität",
-  "e7ddebd0d371082e": "Koordinator-Markierung konnte nicht aktualisiert werden"
+  "7fb949a3145125c8": "Wird gekoppelt…"
 }

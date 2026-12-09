@@ -8631,6 +8631,7 @@
   "2d8ddf92810b7fc5": "Fixar thread",
   "f3d6329e49155a25": "Reabrir thread",
   "62430a10261a50af": "Concluir thread",
+  "b4ed06cfd051c3f4": "Despertar thread",
   "05c1a270adf3cba8": "Adiar",
   "c15e52da0ef2e91b": "Mover para o grupo…",
   "acddde18cffaf642": "Mover para o grupo",
@@ -10317,18 +10318,47 @@
   "ae51240f58f43cb1": "Roda por conta própria",
   "6e213186f9f6f071": "Abrir thread pai",
   "660cc8dae49b790d": "Não foi possível enviar a mensagem na fila",
+  "c2d2854c41d42826": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " mensagem na fila"],
+        "other": [["count"], " mensagens na fila"]
+      }
+    ]
+  ],
+  "6b837ae5c11a4055": ["Mensagem ", ["position"], " de ", ["total"], " na fila, não enviada"],
+  "6c0182b471cc57c5": ["Iniciar um turno com esta mensagem (", ["shortcut"], ")"],
+  "26b4f468ec940d81": ["Pular a compactação e enviar esta mensagem (", ["shortcut"], ")"],
+  "bba3fea528c14d4f": ["Mover este comando para o início da fila (", ["shortcut"], ")"],
+  "a2ec16acb81847b5": ["Enviar para o turno atual (", ["shortcut"], ")"],
   "4c6daf4dc3fc84a8": "Iniciar um turno com esta mensagem",
   "181c55b9cc91f9b9": "Pular a compactação e enviar esta mensagem",
   "145ee126152c5479": "Mover este comando para o início da fila",
   "e22cc8c6ea3fcab1": "Enviar para o turno atual",
+  "916d94493a523a44": "Cancelar a edição da mensagem na fila",
   "a9c0add2f73225a3": ["Editar no editor de mensagens (", ["shortcut"], ")"],
   "36a859115a6595f4": "Editar no editor de mensagens",
+  "d636ea8968d17cf4": "Editar mensagem na fila",
+  "2dc9aa6d357cd5bd": "Remover mensagem da fila",
   "c40dd083ef2241c1": "Mostrar menos",
+  "a65ef296dab81f1b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Mostrar a mensagem na fila",
+        "other": ["Mostrar todas as ", ["count"], " na fila"]
+      }
+    ]
+  ],
   "5d10a3131a8d5949": "Automação",
   "5582011065039481": "Agente",
   "d506b798402041ab": "Enviar agora",
   "0a390286be34ef82": "Salvando",
   "aa48b4d278b7fae5": "Editando no editor de mensagens",
+  "49414ffb9aed57ab": "Remover da fila",
   "de5c52c3f47ff209": "Enviado pelo T3 Code",
   "ded43a280aed9f20": "Abrir thread",
   "7635dd64bbbe10ec": "Abrir automação",
@@ -10792,8 +10822,10 @@
   "3e43ba38dc317506": ["Mesclar esta conversa de volta em ", ["parentTitle"]],
   "74a75caba8d196d3": "Mesclar esta conversa de volta na origem",
   "70072b424c800470": ["Parar o subagente ", ["threadTitle"]],
+  "010274c4de338057": ["Linhagem · ", ["runningCount"], " em execução"],
   "205aebd39280171b": "Linhagem",
   "e9cc11706d0f04d4": "Mais ações da thread",
+  "e570baebc968676c": ["Chats paralelos · ", ["runningSideChats"], " em execução"],
   "f3867dc4375508d8": "Chats paralelos",
   "89dbdb4e59a009c0": [
     {
@@ -10868,6 +10900,7 @@
   "2eb5dc55455e0d27": "(resposta vazia)",
   "afe99176d9110617": "Criar fork a partir desta resposta",
   "11fc20f20336b19a": "Responder a esta resposta",
+  "f6958f38dc87c712": "Criar fork a partir desta resposta",
   "72f8e14b1246d224": "Responder a esta resposta",
   "b4d65967585aebbc": ["Ir para a mensagem: ", ["text"]],
   "2e428efbedf8ca48": "Turno anterior",
@@ -11641,6 +11674,7 @@
   "9f12d507f01db6a8": ["Reconecte ", ["environment"], " antes de reverter checkpoints."],
   "994ab7ae7bbd56f2": "Interrompa o turno atual antes de reverter checkpoints.",
   "6742616f8bdf1698": ["Fork de ", ["title"]],
+  "fdf333d770d205eb": "Falha ao criar um fork desta resposta.",
   "9c6f5ea8d239c0b5": "O fork foi criado, mas os dados da thread não chegaram a este cliente. Reconecte e tente abri-la pela barra lateral.",
   "073385b60f0e5c2c": "Os limites de uso não estão disponíveis para este provedor",
   "4640f697bfdc6447": "aprovações",
@@ -18660,6 +18694,7 @@
   "8b479a8cc85ec5d8": "Pesquisar threads",
   "93b04434101c9bf1": "Pesquisar em todas as threads...",
   "541e21fa1e96b792": "A tarefa agendada está incompleta",
+  "e27927a14d0cbb8a": "Adicione um título, um prompt, um projeto e um modelo.",
   "a401b88ac0ef40f3": "Filtro inválido",
   "c41d78e668dd462a": "O segredo de assinatura é obrigatório",
   "7d244941d6f1de30": "Informe o cabeçalho de assinatura e o segredo.",
@@ -21931,6 +21966,7 @@
   "59e6cdf357f52c19": "A linha mostra onde estaria um consumo uniforme.",
   "82f94ffdb2c10992": "Usar um crédito de redefinição?",
   "2ddc8e12899a5f25": "Usar crédito",
+  "41f3328940bf1211": ["Conta ", ["initials"]],
   "21fbd82ecb2862c7": "Plano",
   "542b6cc324265cb6": "Via",
   "b542cf2e60ab1a0a": "Restante",
@@ -21941,8 +21977,30 @@
   "978ddc74c8ebe025": ["+", ["percent"], "% do total"],
   "1d276746d73a51bd": "Usando crédito de redefinição…",
   "06ec0d8964fa64d8": [["name"], ": ", ["remaining"], "% restante"],
+  "a8a79aa2f38c0d46": "Segmento",
+  "6bbf019322d4310a": "Limite de $0",
   "809a44f7d19a7a67": "Gerenciar uso",
   "a00e74aaa421c524": "restante",
+  "79dc57b3b1a40f91": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "↻ +",
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "em ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
   "8bd6f07136317c8f": "Nenhum provedor nos ambientes selecionados informa limites de assinatura.",
   "87f5d0c61b335f38": "Veja o uso no ChatGPT com sua conta conectada.",
   "d57eef71f53204b9": "Custo",
@@ -23034,748 +23092,5 @@
   "cae9a2562d292fb2": "Removido quando você sai do T3 Connect ou troca de conta.",
   "d26940b4c84bc412": "Não foi possível parear diretamente",
   "cf60d69dc03bf548": "Esta rota foi alterada ou removida durante o pareamento.",
-  "7fb949a3145125c8": "Pareando…",
-  "c71b6ff281d70d92": "Pular quando o uso estiver alto",
-  "37e9b11558f598b2": "Só executa quando todas as contas do Codex ainda têm cota semanal. Pula a execução se não houver leitura.",
-  "ea188f767f99701f": "Executar com menos frequência quando restar pouca cota",
-  "600736c4de2b504c": "Uma tarefa diária que espera três dias entre execuções quando resta pouca cota semanal.",
-  "b47642a6cdce53ab": "Trocar para um modelo mais barato perto do limite",
-  "1ba234925c4989e0": "Executa com o modelo Haiku ou Luna mais recente quando todas as contas passam de 90% de uso no período de 5 horas ou semanal.",
-  "ae76749da7896fd7": "Manter o cache do Claude ativo",
-  "7294b2a3ed76b1a1": "Agenda execuções em uma conversa do Claude em intervalos, por exemplo, de 15 minutos. Envia um sinal logo antes de o cache de prompts expirar.",
-  "9220bcb7fca8581e": ["Respondido por ", ["model"]],
-  "d7173fb50721fd74": [
-    "Depois da compactação, esta conversa vai mudar de ",
-    ["from"],
-    " para ",
-    ["to"],
-    ". Pressione novamente para confirmar."
-  ],
-  "0fed1615b3a66666": [
-    "A conta usada vai mudar de ",
-    ["from"],
-    " para ",
-    ["to"],
-    ". Envie novamente para confirmar."
-  ],
-  "9ad0ea9ecca76edc": "Até a cota ser renovada (semanal)",
-  "8e0887a2c95fe692": ["Até a cota ser renovada (", ["hours"], " h)"],
-  "5954a83525d3f180": "Até a cota ser renovada (sessão)",
-  "b997ec9c19fba71c": "Até a cota ser renovada",
-  "37cbb45eff3df810": ["Em espera · ", ["label"]],
-  "224891332b2c1775": "Aguardando um subagente em espera",
-  "5e05e000fd6fb098": [["title"], " · ", ["count"], " em espera"],
-  "e68406ce62b9b61d": "Entregando",
-  "5fd3e9d8430ef53c": "Na fila",
-  "4000c9e4fca4461d": "Esta mensagem está sendo entregue ao agente",
-  "4fe31fad257888fd": "Compactação em repouso ignorada",
-  "b6cfd43490b9b3a4": "Planos com capacidade desconhecida contam como 1×.",
-  "fadd75f097ad516e": "A capacidade por modelo é estimada com base na capacidade do plano.",
-  "f486ec4000936e35": "Ilimitados",
-  "4d5c1ce83f944507": "Disponíveis",
-  "5f5be0bd1c41c30e": "Nenhum",
-  "ef31ef3339ca09ab": "Nota de contexto…",
-  "f9a4e2b6ad1f1038": [
-    "Instale t3 ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " nessa máquina a partir ",
-    {
-      "c": "das versões do fork",
-      "i": 2,
-      "t": "a"
-    },
-    "."
-  ],
-  "e57d4ecd1a4273ab": "Em espera",
-  "46b22e525ded0dd9": "Não foi possível atualizar a compactação",
-  "0ec8cb661cc1bef6": "Não foi possível alterar o uso da cota do plano",
-  "99fe5b977c22aa33": "Não foi possível atualizar as threads que reportam",
-  "d8334407df110576": "Falha ao atualizar o cadenciamento",
-  "5f2d0a91170668b9": "Ao concluir",
-  "c996738d3783c0ef": "Compactar antes de o cache expirar",
-  "f5a870a9cadf1380": "Só desta vez",
-  "2e0c7c606b343e53": "Usar apenas a cota do plano",
-  "7499c554370e18d5": "Cadenciado",
-  "a9e0be43a7a98844": "Desativado",
-  "6cd668adc41ae312": "Janela de 5 horas",
-  "4047fc713c18607f": "Janela semanal",
-  "24daab4217fae30b": "Ambas",
-  "a9355a91629c0c1e": "Mostrar as threads que reportam no nível superior",
-  "93e277261df1faed": "Não foi possível adiar até a redefinição do uso",
-  "9df4af61936e4e29": "O horário da redefinição é desconhecido.",
-  "4e26aab4f1116773": "O ambiente retornou um URL de arquivo inválido.",
-  "42bf1ce4f75bbc09": "O aplicativo para desktop não conseguiu iniciar o download.",
-  "660ec5ac83cd5fb4": "O download falhou.",
-  "c684f051d6a87c0e": "Em espera",
-  "782caae3cc16b97d": [
-    "Clique com o botão direito ou pressione ",
-    ["shortcut"],
-    " para compactar primeiro"
-  ],
-  "f3eb5b1b8a2020cc": "Clique com o botão direito para compactar primeiro",
-  "62c42993289aae39": "Não foi possível salvar a nota de contexto.",
-  "f5caf1c4d0c58a27": "Contexto inicial",
-  "2632e3e3de0e3640": ["Última edição por ", ["author"], " · ", ["timestamp"]],
-  "86b32a04ccfbad35": "um agente",
-  "3d517c23916f0f73": "um usuário",
-  "f645ece3b0ebb6b2": "Salvar nota",
-  "b7c3ab0b86d4a0d0": "Nota de contexto",
-  "22e1b00fdee0b4d7": "Dê aos agentes contexto atualizado ao lerem ou anexarem esta conversa. Há suporte a Markdown. A nota não envia mensagem nem altera a conversa.",
-  "16062ac4bcd9ab9e": "Nota",
-  "07b3599742502697": "Antes das mensagens iniciais",
-  "aefb3c6d29b8f6a9": "Em vez das mensagens iniciais",
-  "8896453ad633460f": "Remover nota",
-  "f3e390a8dd9a4f7f": "A tentativa foi refeita sem o raciocínio anterior. O Claude pode não se lembrar do raciocínio anterior a este ponto.",
-  "84bd480e448a8d52": "Tentar novamente sem o raciocínio anterior",
-  "9fff55b95b3f990c": "Esta tentativa pode ser executada sem o raciocínio anterior.",
-  "8057be95cfd9b2fb": "Espera por uso suspensa",
-  "f92d1aad3bb5c0dc": ["As solicitações podem ser executadas até ", ["time"], "."],
-  "8f7729ff072dd2fd": "a conta escolhida",
-  "fbddf815c2b0f034": "Em espera devido à reserva de uso do roteador",
-  "6bdca01a1bf01886": [
-    "O roteador protege a reserva de uso de ",
-    ["account"],
-    " e verifica novamente ",
-    ["releaseAt"],
-    "."
-  ],
-  "f7fadde3de8be2bc": [
-    "O roteador está protegendo a reserva de uso de ",
-    ["account"],
-    ". A janela de uso é redefinida ",
-    ["resetAt"],
-    ". O roteador verifica novamente ",
-    ["releaseAt"],
-    "."
-  ],
-  "f6bf19f64237f40f": "Esta conta",
-  "2f0cbd8b31133209": [["account"], " atingiu o limite para sessões curtas"],
-  "47983fef3ad08d2c": [
-    "O restante do limite de 5 horas, redefinido ",
-    ["resetAt"],
-    ", fica reservado para conversas longas. Verifica de novo ",
-    ["releaseAt"],
-    "."
-  ],
-  "9fceae3cedf23d63": ["Ritmo limitado em ", ["account"]],
-  "8acd70400ebc68d8": [
-    ["account"],
-    " está acima do ritmo de uso, então esta conversa espera até voltar ao ritmo ",
-    ["resetAt"],
-    ". Verifica de novo ",
-    ["releaseAt"],
-    "."
-  ],
-  "8fdb6b18b46a7c10": ["Aguardando ", ["account"]],
-  "a850e55cc5924f26": [
-    "O roteador não pode usar ",
-    ["account"],
-    " agora. Ele verifica novamente ",
-    ["releaseAt"],
-    "."
-  ],
-  "3fba92b59bb22a64": [
-    "Esta conversa aguarda ",
-    ["account"],
-    ", cujo limite é redefinido ",
-    ["resetAt"],
-    "."
-  ],
-  "6a77eb47d618cc62": [
-    "O roteador está retendo as solicitações de ",
-    ["account"],
-    ". A janela de uso é redefinida ",
-    ["resetAt"],
-    "."
-  ],
-  "274447b6f3e8d04c": ["Conta Claude ", ["account"]],
-  "2d0124971bafc5bc": "Em espera para manter o cache ativo",
-  "30ad1709f53cb5a6": [
-    ["account"],
-    " está acima do ritmo de uso até ",
-    ["resetAt"],
-    ". Próxima solicitação ",
-    ["releaseAt"],
-    "."
-  ],
-  "3e9c43b0e4d9c3c4": [
-    ["account"],
-    " está perto do limite semanal, que é redefinido ",
-    ["resetAt"],
-    ". Próxima solicitação ",
-    ["releaseAt"],
-    "."
-  ],
-  "8bb3cd4d2ccb1846": [
-    ["account"],
-    " está perto do limite de 5 horas, que é redefinido ",
-    ["resetAt"],
-    ". Próxima solicitação ",
-    ["releaseAt"],
-    "."
-  ],
-  "0783e66e1ce7a7d2": "Não foi possível executar agora",
-  "4426393f5ba793f5": "Não foi possível restaurar a espera",
-  "c31f7c5a6a4c51a6": "Não foi possível trocar de conta",
-  "cc2a03e9e0a468db": "Não foi possível compactar a conversa",
-  "ffb6424259e42249": "Não foi possível pausar a conversa",
-  "6c430206ba8b91fe": "Não foi possível permitir uma conta alternativa",
-  "69b2b255571329bf": "Não foi possível despertar a thread",
-  "d4b9a4fe29b918ac": ["Executar por ", ["minutes"], " minutos"],
-  "35e1313561192d07": "Até a redefinição",
-  "317d1df45fc8f997": "Mais ações de espera",
-  "972334b269bdd611": "Compactar",
-  "91fbc797703f3c06": "Restaurar a espera",
-  "886b1dd2bff4174a": "Executar agora pode atingir o limite de uso da conta.",
-  "0671f892f8e0b46b": "Trocar de conta…",
-  "2f513713b744ca19": "Pausar até a redefinição",
-  "f2f23e07cf6ed0fc": "Trocar de conta",
-  "b2afeab6b76bb6cd": "Move esta conversa para outra conta. O contexto é gravado uma vez no cache dessa conta (cache frio). Se a conversa estiver vinculada à conta, o raciocínio anterior também é descartado.",
-  "c455f4894c1cf246": "Escolher conta…",
-  "4c44b3387b645081": "Compactar",
-  "f87ef993ffdaa685": "Mensagens pendentes e na fila",
-  "a4ae325a6fc1abeb": "Mensagens pendentes",
-  "75ec802a4eef0f25": "Mensagens na fila",
-  "3ef8ffdb4c88e608": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " mensagem aguardando entrega"],
-        "other": [["count"], " mensagens aguardando entrega"]
-      }
-    ]
-  ],
-  "c36eda2d0c817ab7": "Enviar agora para o turno atual. Claude pode cancelar as ferramentas em execução para ler a mensagem.",
-  "8045b2e7698a7450": ["Mensagem ", ["position"], " de ", ["total"], ", ", ["delivery"]],
-  "689f5c08f01eac68": [["description"], " (", ["shortcut"], ")"],
-  "e02e2869a8ada157": "Entregando esta mensagem ao agente",
-  "ac29b2f5f747b2de": "Aguardando o próximo ponto entre ferramentas ou o próximo turno",
-  "44f40ce985d28ddf": ["Cancelar a edição da mensagem (", ["delivery"], ")"],
-  "3262ec41145d7fa8": ["Editar mensagem (", ["delivery"], ")"],
-  "dd506e79a2c862d1": ["Remover mensagem (", ["delivery"], ")"],
-  "2957ea80f9265a9a": "As mensagens são entregues quando o agente pode recebê-las com segurança.",
-  "80168ef3db6c51b6": "As mensagens na fila aguardam um turno posterior.",
-  "9d2a59bee7efc5d1": "Em espera",
-  "65bbedbce6dd23d4": "Limite de sessão",
-  "1ab673a0ed313801": "Limite semanal",
-  "700ad84e997f75a3": "Limite mensal",
-  "4409b52cd97376ed": [["limit"], " · disponível novamente ", ["time"]],
-  "57bb181f6f2dddd7": ["O limite de 5 horas é redefinido ", ["time"]],
-  "e86bff7356b2a7ad": ["O plano termina em ", ["date"]],
-  "8a68f536794b9281": ["Conta do ", ["provider"], ": ", ["account"]],
-  "95ec6cf763b19b3d": ["Próxima solicitação: ", ["account"]],
-  "c85b45c96bcd9cc6": [
-    "Ao trocar, o contexto da conversa (",
-    ["tokens"],
-    ") é reenviado com uma gravação a frio no cache."
-  ],
-  "4537c2649417bff3": "Ao trocar, o contexto da conversa é reenviado com uma gravação a frio no cache.",
-  "a3aba6d212ec05cc": "Compactando primeiro",
-  "cffe84a9d67fb1a3": [
-    "A conversa muda para ",
-    ["account"],
-    " no turno seguinte à compactação. Se a compactação for ignorada, ela permanece na conta atual."
-  ],
-  "c297d4a7f1c069da": "Não foi possível alterar a conta para novas conversas",
-  "79b5e076bcc33e3e": ["Automático · ", ["account"]],
-  "315e37a329b57760": ["Conta do ", ["provider"]],
-  "33ef5feab37c9d7e": ["O roteador escolhe · usaria ", ["account"], " a seguir"],
-  "36c231c10fa83af4": "O roteador escolhe",
-  "1ae5a56150551263": "Ativado: aguarda a redefinição do limite desta conta.",
-  "8578f03b3f7fc507": "Desativado: usa outra conta como alternativa.",
-  "e4baa02ecdcf9110": [
-    ["chosen"],
-    " não pode receber a próxima solicitação, então ela vai para ",
-    ["next"],
-    ". Ative “Aguardar ao esgotar o limite” para esperar."
-  ],
-  "938f94e0b8edb949": [
-    ["chosen"],
-    " não pode receber a próxima solicitação, então ela vai para ",
-    ["next"],
-    "."
-  ],
-  "b521e444badc2521": ["Usar também para novas conversas de ", ["provider"]],
-  "cdcdf0d276f3ebe2": ["Parar de enviar novas conversas de ", ["provider"], " para ", ["account"]],
-  "55f0e490d25a1d1a": ["Trocar esta conversa para ", ["account"], "?"],
-  "854f9258bd94691e": "outra conta",
-  "63db40b6bd86c67b": [
-    "O raciocínio anterior será descartado. Ele está vinculado a ",
-    ["account"],
-    " e a nova conta não pode lê-lo. Mensagens, resultados de ferramentas e arquivos são mantidos."
-  ],
-  "f41ea53b052c8dd3": "a conta atual",
-  "3c1689da9e4032a1": "Compactar primeiro usa o cache ainda ativo, por isso a nova conta grava apenas o resumo.",
-  "14384b82f3603917": "em uso",
-  "b05488f9001219d3": "novas threads",
-  "dcd56cb8b2a3dd75": "5 h",
-  "360d5819b8b461a6": "sem.",
-  "e4e1735515deb34d": [["label"], ": desconhecido"],
-  "4fa118f14003a14f": "esta conversa",
-  "20081e1ceb9b678a": "Aguardar ao esgotar o limite",
-  "b516a7e7c61d4421": "Compactar primeiro",
-  "40507d6afe770146": "Mudar agora",
-  "9839ef395e2acd3c": [
-    "Em espera · ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "711d18cbcaac3673": "Compactação automática",
-  "aab1c62e9884a745": ["em ", ["tokens"]],
-  "5e203be2391697be": [
-    "Esta conversa é compactada em ",
-    ["tokens"],
-    " tokens, um limite definido para ela."
-  ],
-  "8d67ed342f39d189": "Abrir o subagente aninhado neste chat",
-  "459e29aed31cb7bb": "Em espera",
-  "89cd6d5531cbcf56": "Abrir a thread que reporta",
-  "6b0e5fd8a45fc1ae": "Abrir a thread para a qual esta reporta",
-  "3cb8b4242a9f1771": "Reporta para",
-  "bb59701a50f848c0": "Threads que reportam",
-  "d0a0c278a6b09e48": [["count"], " em espera"],
-  "3c98d3702c59f424": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " aninhado"],
-        "other": [["count"], " aninhados"]
-      }
-    ]
-  ],
-  "39d37b9ceb813b02": "Ramificar após este turno",
-  "e13bad2621512451": "Ramificando…",
-  "ae995bf13359c919": "Ramificar",
-  "cb3df7a506730884": ["Após compactar, continua em ", ["account"], "."],
-  "dbf4d73a1570bb49": "A compactação trocou de conta",
-  "755d15f77c00518a": "Conta alterada",
-  "d1162d6e9d489f53": "Não foi possível ramificar a conversa.",
-  "c819f9c122386ffe": "Compositor: Compactar e enviar",
-  "fef57c6429b76178": "Compositor: Alternar velocidade do modelo",
-  "513dd2a8c526448a": "Entrega de mensagens de direcionamento",
-  "ed476fd16eb8467c": "Quando as mensagens de direcionamento são entregues ao Claude durante um turno em andamento.",
-  "4bf8da805ed18a48": "Fila nativa do Claude",
-  "a07f211561b09cb7": "No fim das chamadas de ferramentas",
-  "4ed377cde728eee0": "Ignora",
-  "ecea0195303bda42": "Testando…",
-  "1296bfed3d3a0ecb": "Testar script",
-  "594c5908a935e365": "Registros",
-  "f039edb0cedf0c21": "Estado que seria salvo",
-  "aa8b4388ab4d407a": "Estado salvo",
-  "cf1814912e914cd6": "Manter estado",
-  "fc92a6381503b23b": "Redefinir estado",
-  "00af33a0a074afb5": "Script",
-  "ddfad02e64f72cf9": "Script de verificação",
-  "7b2305901df71567": [
-    "JavaScript executado no servidor antes de cada execução, inclusive por webhook. Retorne ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " para ignorar ou ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    ". ",
-    {
-      "i": 3,
-      "v": "v"
-    },
-    " escolhe o modelo desta execução em ",
-    {
-      "i": 4,
-      "v": "v"
-    },
-    ". ",
-    {
-      "i": 5,
-      "v": "v"
-    },
-    " ou ",
-    {
-      "i": 6,
-      "v": "v"
-    },
-    " compacta ou reinicia antes a conversa vinculada. ",
-    {
-      "i": 7,
-      "v": "v"
-    },
-    " também contém o uso de cada conta, a conversa vinculada (incluindo a expiração do cache do Claude), a solicitação do webhook e ",
-    {
-      "i": 8,
-      "v": "v"
-    },
-    ", salvo após cada verificação. Se o script lançar um erro, a execução falha."
-  ],
-  "680b347b7326d4db": "Exemplos",
-  "cd88d564e5d0e710": "Para editar ou testar um script, é necessário ter acesso ao terminal deste ambiente.",
-  "aa81b53ac348e3e6": "Executa o script agora sem iniciar uma execução nem salvar o estado.",
-  "9afcd65c11cf0b98": [
-    "Executa com ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "9e0e7ae49c87af4b": "Na conversa, inicia uma nova sessão.",
-  "3d5b3225e871a11a": "Na conversa, continua a conversa atual.",
-  "5de0fb8ab1506384": "Na conversa, compacta antes uma conversa do Claude ou do Codex, a menos que a execução inicie uma nova sessão.",
-  "44cef67714c48861": [
-    "A próxima execução passa para ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "ca140901abcb0fa5": "Última verificação",
-  "2113eb9eccb25658": [
-    "Executado com ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "227afc3f0c269b5b": "O estado é apagado ao salvar.",
-  "ad8313efc30d50cb": "Fuso local do servidor",
-  "fece6da0e7bd4192": "Fuso horário",
-  "903c0e16e8f9529e": "Nenhum fuso horário correspondente.",
-  "b358b57293c5d88f": "Adicione um título, um prompt e um modelo, e selecione um projeto ou “Sem projeto”.",
-  "c07e32ab5dbae197": "Usar o modelo mais recente desta família",
-  "546feec6033fd5cc": ["Usar o modelo mais recente de ", ["family"]],
-  "9910dfeee0164231": "Ignorado pelo script",
-  "b590d3cbebac61f4": "As execuções usam o modelo atual desta conversa. Esta escolha só se aplica se a tarefa iniciar uma nova conversa. O script de verificação pode escolher um modelo por execução.",
-  "a98027dfe17401f0": "Conversas em espera têm um PR ou issue monitorado, trabalho aguardado, uma tarefa agendada ou webhook, ou uma pergunta, conexão entre máquinas, mensagem de convidado ou plano proposto pendente.",
-  "a94b99190ebe8d40": "Redefinir a compactação de conversas em espera para o padrão",
-  "83d32221c4e73eba": "Mínimo de tokens para conversas em espera",
-  "c7a81d15306658e4": "Conversas não concluídas sem nada configurado para reativá-las.",
-  "c6ec0824768a089a": "Redefinir a compactação de conversas abertas para o padrão",
-  "b062b78b8219ea73": "Mínimo de tokens para conversas abertas",
-  "278de64f78cf6ff2": "Conversas que você concluiu. Desative esta opção para deixá-las como estão.",
-  "c4a01c691a3c389b": "Redefinir a compactação de conversas concluídas para o padrão",
-  "93402058925d9643": "Mínimo de tokens para conversas concluídas",
-  "5835ce8c89628a27": "Pastas de threads que reportam",
-  "bdec1421e8e57926": "Fechar para a bandeja do sistema",
-  "8e230ef18717939e": "Redefinir as pastas de threads que reportam para o padrão",
-  "e324a79b4ecc4947": "Ao fechar a janela, o T3 Code continua em execução na área de notificação. Encerre pelo ícone na bandeja ou pelo atalho de saída.",
-  "4dc44a0814e0ad41": "Restaurar o padrão de fechar para a bandeja",
-  "8bbbe2e0200a7e2c": "Incluir conversas adiadas. Um adiamento que termina após o cache expirar conta como uma reativação.",
-  "71be26188a9e829d": "Compactar conversas adiadas",
-  "15c42b1cd21c4089": "Quando compactar uma conversa ociosa do Claude. Ao compactar antes de o cache expirar, o tamanho mínimo do contexto depende de a conversa estar em espera, aberta ou concluída. Essa configuração pode ser alterada por conversa ou por provedor.",
-  "27c87059058b2ac8": "Os agentes podem usar uma redefinição de limite guardada se você pedir ou se as instruções permitirem. Não é possível desfazer uma redefinição resgatada.",
-  "426220b44f32c365": "Permitir que os agentes resgatem créditos de redefinição",
-  "f306d2946391e8aa": "Agrupa as threads que reportam a outra thread em uma pasta abaixo dela. Uma thread que precisa de você também aparece no nível superior.",
-  "9a59ba6e9c44c7f4": "relatório reporta para dono coordenador agrupar aninhar recolher barra lateral pastas report",
-  "cd6080d2dc562de2": "inteligente espera abertas concluídas mínimo tokens limite",
-  "7220057ac0c85b70": "Compactar conversas em espera",
-  "05647b666377587a": "claude compactação cache expiração monitorar subagente agendado reativar mínimo tokens",
-  "83fd10d30e3ac51f": "Compactar conversas abertas",
-  "3e95a3d8d8501762": "claude compactação cache expiração não concluídas mínimo tokens",
-  "4754a434137ae550": "Compactar conversas concluídas",
-  "f430782b70c0af2d": "claude compactação cache expiração concluídas finalizadas mínimo tokens",
-  "6a55b27a72cc5f7e": "Claude compactação adiar cache expirar",
-  "c9b339af4723e15f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread que reporta"],
-        "other": [["count"], " threads que reportam"]
-      }
-    ]
-  ],
-  "d610f5d932b8ce80": ["Em espera enquanto ", ["account"], " está no limite para sessões curtas."],
-  "1f91ce9d8497d3ec": ["Em espera enquanto ", ["account"], " está acima do ritmo de uso."],
-  "471951f31f3805d5": ["Aguardando ", ["account"], ", que o hub não pode usar no momento."],
-  "e5cfc69a5fdb0212": ["Aguardando ", ["account"], " até a redefinição do limite."],
-  "d06d4b6219e1816f": "Em espera",
-  "767aca19c6381cd2": "Em espera devido à reserva de uso do roteador.",
-  "6a09262c8594e58a": "Em espera até o limite ser redefinido para manter o cache ativo.",
-  "a1598370349f89d4": "Até o limite de uso ser redefinido",
-  "7e28a532b74d0814": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " thread cadenciada ou em espera continuará sozinha."],
-        "other": [["count"], " threads cadenciadas ou em espera continuarão sozinhas."]
-      }
-    ]
-  ],
-  "b57f995da1b2a68f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " cadenciada ou em espera"],
-        "other": [["count"], " cadenciadas ou em espera"]
-      }
-    ]
-  ],
-  "0f854d0680c2f6e5": ["Lido ", ["age"], " · ", ["time"]],
-  "38f8a173f3be87d4": "Could not refresh quota.",
-  "104f4794c342a983": "A quota refresh is already running.",
-  "3fc04d6c0fa3f05f": "Quota refresh limit reached.",
-  "c8a6d6a7ba3b5e17": ["Refresh available in ", ["time"]],
-  "ce733a6f56769149": "Fim do plano",
-  "ec862d197fafa23c": "Créditos",
-  "c63e0724ea81fa5f": ["até ", ["time"]],
-  "057cc7a5c55628b4": "Não foi possível remover a conta para novas conversas",
-  "f14035d33f7221a7": "Não foi possível voltar ao modo Automático nesta conversa",
-  "bb389962d2b26aef": "Salvo no T3. A configuração será renovada no hub em breve.",
-  "8583ac8349b5536c": "espera quando a cota acaba",
-  "1c7159b2a2e3c670": "usa outra conta quando a cota acaba",
-  "f7f7c82692c54ab6": "O hub não lista esta fixação. Ela será refeita no próximo turno.",
-  "8e8b87c91d7eacf2": "definido fora do T3",
-  "8f096e5f87d59e9e": "Conta desconhecida",
-  "6fa5b120098af5a8": "mantendo o cache ativo",
-  "db20e140f0a8d51a": "aguardando a cota",
-  "6f106400a0fe7d9d": [["percent"], "% da margem habitual"],
-  "3b28e13aab26a795": ["definido por ", ["actor"]],
-  "693333b3ffa7a7e4": [
-    "Roteamento · ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "7227fa8bd55c5c1e": "Novas threads",
-  "4f113bb0bc732b3d": "Limpar",
-  "86994e44d6b6624f": "Conversas fixadas",
-  "3f41d09a051eb840": "Solicitações retidas",
-  "51a8c878d09e097a": "Ajustes da margem de segurança",
-  "37434722ea3ccff1": "Salvo, mas inativo",
-  "d61261788b5b3809": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Mostrar ", ["count"], " mensagem"],
-        "other": ["Mostrar todas as ", ["count"], " mensagens"]
-      }
-    ]
-  ],
-  "f88ad790843a4742": "Usar o padrão do T3 (somente cota da assinatura)",
-  "03f23d8cc540aa35": "Usar o padrão do T3 (créditos pagos permitidos)",
-  "850db3eaedf8da68": [
-    "Redefinição prevista em ",
-    ["date"],
-    " (",
-    ["timezone"],
-    ") · ",
-    ["window"]
-  ],
-  "e00ba0437f8293cb": "O Codex está pausado",
-  "bd8ed3a9df4655bd": "Aguardando cota do Codex",
-  "6447741d54b93f86": "Não foi possível atualizar a política de cota do Codex",
-  "6dfa98303775ae3f": "Financiamento do Codex",
-  "219d909a29744678": "Somente cota da assinatura",
-  "3ca09cbf80144fb9": "Permitir créditos pagos para este tópico",
-  "49d793b3a07a4782": "Quando a cota do Codex acabar",
-  "5c89b8b6ca896be3": "Aguardar se a cota for renovada em até uma hora",
-  "3a1206fe34d97cbd": "Aguardar a renovação da cota",
-  "f2669155bbe2e9fd": "Retornar erro de limite de uso",
-  "17179107188b3674": "Esta execução começará assim que o Codex for retomado.",
-  "b253f60242d60ac8": "Esta execução começará quando houver cota disponível.",
-  "4c1d557636ba4704": ["Renovação informada ", ["time"]],
-  "45620c368c340876": "Não foi possível retomar o Codex",
-  "2255d8f83c53873c": "Não foi possível usar créditos",
-  "7d8d24646b0be360": "Retomar o Codex em todos os lugares",
-  "b4f727ba6f6803f5": "Usar créditos nesta execução",
-  "1c5c10144668306a": "Usar a cota da assinatura por padrão nos tópicos Codex do T3",
-  "637b4ebb38213c1a": "Pausar Codex",
-  "a10121c9d204c718": "Usa a cota da assinatura, a menos que o tópico do Codex permita explicitamente o uso de créditos pagos.",
-  "a82391fb6097d383": "Suspende novas execuções do Codex até você retomar. Solicitações já enviadas podem ser concluídas.",
-  "5e12cb120308e7d8": "Permitir que agentes habilitem créditos pagos do Codex para um tópico",
-  "a8eeacfd2f0dde0e": "Assinatura do Codex créditos pagos",
-  "8cda06b6262a3119": "Codex pausar retomar cota",
-  "92cdc1af3848fec2": "Exigir permissão para gastar créditos neste hub",
-  "cbb6d6ec6229a334": "Aplica-se a todos os clientes que passam por este hub.",
-  "7cd7cc4a3705f09b": "Todas as contas do Codex",
-  "fb55df1adb7cc4c5": [
-    "Alternado de ",
-    ["from"],
-    " para ",
-    ["to"],
-    ": ",
-    ["from"],
-    " esgotou o limite."
-  ],
-  "662f326c081fd919": "Executar até a redefinição",
-  "0d341e20a039e8eb": "Permitir alternativa até a redefinição",
-  "8bb7b8fc3947d56e": "Permite que o roteador use outra conta até esta conta ser redefinida (por uma hora quando a redefinição é desconhecida); depois, o thread volta a esperar por ela. Trocar de conta grava o contexto em um novo cache.",
-  "ad79a6910e42e1cb": "Parar turno",
-  "35fa31ada764eea6": "A conta",
-  "8f331167ea7912b5": ["Com ritmo: ", ["account"], " está à frente do ritmo até ", ["time"]],
-  "fa4f582c8db941bf": "Inicia agora o turno na fila. Os turnos seguintes continuam com ritmo.",
-  "2cfa7869a94c89e1": "Parar o ritmo",
-  "c1bfafc98148de39": ["Desativado até ", ["time"], "; depois volta a esperar."],
-  "dac5acc3a6df5791": ["Mensagem na fila ainda na fila: ", ["reason"]],
-  "07670098aacea52f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " mensagem na fila ainda está na fila"],
-        "other": [["count"], " mensagens na fila ainda estão na fila"]
-      }
-    ]
-  ],
-  "7c2bab11be0ba6a4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " mensagem da fila iniciada"],
-        "other": [["count"], " mensagens da fila iniciadas"]
-      }
-    ]
-  ],
-  "13da806df44f3e80": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tentou iniciar ", ["count"], " mensagem da fila"],
-        "other": ["Tentou iniciar ", ["count"], " mensagens da fila"]
-      }
-    ]
-  ],
-  "0e0d510af4eb8fd3": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Mensagem da fila iniciada",
-        "declined": "Recusou iniciar uma mensagem da fila",
-        "failed": "Falha ao iniciar uma mensagem da fila",
-        "inProgress": "Iniciando uma mensagem da fila",
-        "other": "Iniciando uma mensagem da fila",
-        "stopped": "Parou de iniciar uma mensagem da fila"
-      }
-    ]
-  ],
-  "f7447032a1d49888": "Compactar e trocar",
-  "4eda5d9d5a7c8c19": "Compacta na conta aquecida, então a nova grava só o resumo.",
-  "3706e27f33ba48f8": ["Caixa de entrada dos agentes · ", ["count"]],
-  "ae5c594130a957ab": "Entrega não confirmada",
-  "18a7616fd86b2615": ["Opus ", ["opus"], " · Fable ", ["fable"]],
-  "d37cfceb8f3bacaa": "Conversa que enviou o relatório",
-  "05577a4c32ba0980": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " concluídas"
-  ],
-  "87ce13ed5cc0dd5b": "Este limite se aplica somente a esta conta.",
-  "8ca3a2179659481b": [
-    {
-      "t": "span",
-      "i": 1,
-      "c": [
-        "+",
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "em ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
-  "109501b59faf9c25": "Cada conta tem seu próprio limite",
-  "0d6fdf2f95fffe3b": [["name"], ": limite de US$ 0"],
-  "caff9f9f4fdae9a2": "Limites por conta",
-  "b13ab3580544068d": "restante em todas as contas",
-  "b67d8567781a6a5e": [["share"], "% do pool"],
-  "b236fb22b92e59b5": "restante no pool",
-  "e901c4123735aae6": "Enviar após a compactação",
-  "c1b4db29107e67d8": [
-    "Clique para enviar após a compactação, ",
-    ["modifier"],
-    " + clique ou ",
-    ["shortcut"],
-    " para colocar na fila"
-  ],
-  "a6501f5b9e9aa326": [
-    "Clique para enviar após a compactação, ",
-    ["modifier"],
-    " + clique para colocar na fila"
-  ],
-  "d3196a9b92638f49": [
-    "Clique para colocar na fila, ",
-    ["modifier"],
-    " + clique ou ",
-    ["shortcut"],
-    " para enviar após a compactação"
-  ],
-  "6934e14c5a568cef": [
-    "Clique para colocar na fila, ",
-    ["modifier"],
-    " + clique para enviar após a compactação"
-  ],
-  "376d1dc2039b371b": "A compactação automática foi ignorada.",
-  "0803e51e181c0cea": "Não foi possível verificar um roteador que use apenas um cache ainda válido.",
-  "4d285a4b718844e4": "Não se sabia quando o cache do prompt expiraria.",
-  "b57daf028ac5c6f7": "O cache do prompt já havia expirado.",
-  "6d9ca146c84063bf": "O cache do prompt estava prestes a expirar.",
-  "f325e9c1a779421f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " mensagem na caixa de entrada"],
-        "other": [["count"], " mensagens na caixa de entrada"]
-      }
-    ]
-  ],
-  "acac25e850bc2064": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " conversa enviou um relatório"],
-        "other": [["count"], " conversas enviaram relatórios"]
-      }
-    ]
-  ],
-  "bcacec71512b2cf6": [["count"], " turnos concluídos"],
-  "629388ee9db5b3d9": "Para sua informação",
-  "a4ca8b45c2ea3abe": "Mensagem indisponível.",
-  "adce986904f56c06": "1 turno concluído",
-  "555b6cd70adc9a09": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " mensagem"],
-        "other": [["count"], " mensagens"]
-      }
-    ]
-  ],
-  "c66a06d133a94895": ["Redefinição preparada até ", ["date"], ", 1 resgate"],
-  "a8c0188a2427b22f": ["Redefinição preparada até ", ["date"], ", ", ["count"], " resgates"],
-  "000873b74cd6eb82": "Executa",
-  "fe7cca7715ae4ad7": "A escolha do thread foi atualizada. A fixação de conta anterior ainda pode estar ativa no roteador.",
-  "b8e15ffa86e0063f": "Coordenador",
-  "8690b1b034af8eb5": "Sem limites de worker",
-  "74fd54dade282225": "Prioridade do roteador",
-  "e7ddebd0d371082e": "Não foi possível atualizar a marcação de coordenador"
+  "7fb949a3145125c8": "Pareando…"
 }

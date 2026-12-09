@@ -86,6 +86,7 @@ the user. Include a recommendation when you ask.
 | -------------------------------------- | ------------------------------------------------------------ |
 | `fork/CHANGES.md`                      | One line per feature: what, why, upstream issues and PRs.    |
 | `fork/scripts/sync-upstream.sh`        | Merges upstream; first reverts patches whose PR merged.      |
+| `fork/scripts/i18n-catalog-merge.cjs`  | Per-key merge driver sync uses for `en.json` catalogs.       |
 | `fork/scripts/check-sync-request.sh`   | Blocks a fork push while a sync request is open.             |
 | `fork/scripts/t3-resolver/`            | Claims, prepares, publishes, or reports failed T3 requests.  |
 | `fork/T3-RESOLVER.md`                  | Trusted procedure for the webhook-started T3 Codex agent.    |
@@ -403,6 +404,13 @@ behaviour-preserving `refactor` commit; it is not a fork change, so it needs no 
   snapshot, update the copies or switch to the call-from-upstream pattern.
 - Avoid copying whole upstream components, harnesses or workflows: it trades
   conflicts for silent drift.
+- **Keep fork values out of small upstream data files.** The fork's agent
+  context budget lives in `agentContextBudget.fork.json`, which
+  `AgentContextBudget.test.ts` imports; upstream's `agentContextBudget.json`
+  stays as upstream left it (the last sync's version), because its three
+  numbers otherwise conflicted in nearly every sync. Upstream's
+  `agent-context-budget.yml` label gate is disabled on the fork, so growth there
+  shows only in review of the `.fork.json` diff.
 
 ### Waiting for a sync
 
@@ -846,6 +854,27 @@ review PR's checks and Codex's GitHub review of that exact SHA, and dispatches
 promotion only if checks passed, Codex found nothing, and main is unchanged. Codex reviews automatically only when the PR opens, so for a reused PR the helper comments `@codex review` as the owner. The resolver has a local subagent review its resolutions before it publishes, so when Codex is out of Code Review usage, or posts no review within 20 minutes of the checks passing, the helper promotes on the checks alone. When checks fail or Codex has findings, the helper reopens the request and the resolver fixes the cause in
 a commit on top and publishes again, at most twice. Otherwise it comments the reason on the tracking issue
 and the candidate waits for a person.
+
+### Translation catalogs
+
+The fork's copy is English-only. Locale catalogs
+(`apps/{web,mobile,desktop}/src/i18n/translations/<locale>.json`) stay byte-identical
+to upstream's, so syncs merge them cleanly; GT shows the English source for any
+key a locale lacks (`englishFallback.fork.browser.test.tsx`). Don't translate fork
+strings or run `gt translate`; this overrides `docs/internals/14_i18n.md` and the root `AGENTS.md` "Languages" entry for fork changes. Fork tooling enforces this through
+`scripts/i18n-english-only.fork.ts`: `vp run i18n:generate` writes only
+`en.json`, and `vp run i18n:check` checks only `en.json` against the source
+(plus repeated keys in every catalog).
+
+`en.json` is generated from source, so a conflict there never needs hand
+merging. `sync-upstream.sh` merges it per key with
+`fork/scripts/i18n-catalog-merge.cjs`, registered for that one `git merge` only
+(upstream's `.gitattributes` stays untouched): upstream's order and values,
+fork-only keys appended, and a key deleted on one side dropped unless the other
+side changed it. After resolving source conflicts, run
+`vp run i18n:generate` in each app; it drops leftover keys and adds strings
+the resolution introduced. A resolver merging by hand outside the script can
+equally take upstream's `en.json` and regenerate.
 
 ### A stuck sync
 

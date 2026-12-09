@@ -8603,6 +8603,7 @@
   "2d8ddf92810b7fc5": "Fijar hilo",
   "f3d6329e49155a25": "Quitar hilo de resueltos",
   "62430a10261a50af": "Resolver hilo",
+  "b4ed06cfd051c3f4": "Reactivar hilo",
   "05c1a270adf3cba8": "Posponer",
   "c15e52da0ef2e91b": "Mover a un grupo…",
   "acddde18cffaf642": "Mover a un grupo",
@@ -10276,18 +10277,47 @@
   "ae51240f58f43cb1": "Se ejecuta por su cuenta",
   "6e213186f9f6f071": "Abrir el principal",
   "660cc8dae49b790d": "No se pudo enviar el mensaje en cola",
+  "c2d2854c41d42826": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " mensaje en cola"],
+        "other": [["count"], " mensajes en cola"]
+      }
+    ]
+  ],
+  "6b837ae5c11a4055": ["Mensaje en cola ", ["position"], " de ", ["total"], ", sin enviar"],
+  "6c0182b471cc57c5": ["Iniciar un turno con este mensaje (", ["shortcut"], ")"],
+  "26b4f468ec940d81": ["Omitir la compactación y enviar este mensaje (", ["shortcut"], ")"],
+  "bba3fea528c14d4f": ["Mover este comando al principio de la cola (", ["shortcut"], ")"],
+  "a2ec16acb81847b5": ["Enviar al turno actual (", ["shortcut"], ")"],
   "4c6daf4dc3fc84a8": "Iniciar un turno con este mensaje",
   "181c55b9cc91f9b9": "Omitir la compactación y enviar este mensaje",
   "145ee126152c5479": "Mover este comando al principio de la cola",
   "e22cc8c6ea3fcab1": "Enviar al turno actual",
+  "916d94493a523a44": "Cancelar la edición del mensaje en cola",
   "a9c0add2f73225a3": ["Editar en el cuadro de mensaje (", ["shortcut"], ")"],
   "36a859115a6595f4": "Editar en el cuadro de mensaje",
+  "d636ea8968d17cf4": "Editar mensaje en cola",
+  "2dc9aa6d357cd5bd": "Quitar mensaje en cola",
   "c40dd083ef2241c1": "Mostrar menos",
+  "a65ef296dab81f1b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Mostrar ", ["count"], " en cola"],
+        "other": ["Mostrar los ", ["count"], " en cola"]
+      }
+    ]
+  ],
   "5d10a3131a8d5949": "Automatización",
   "5582011065039481": "Agente",
   "d506b798402041ab": "Enviar ahora",
   "0a390286be34ef82": "Guardando",
   "aa48b4d278b7fae5": "Editando en el cuadro de mensaje",
+  "49414ffb9aed57ab": "Quitar de la cola",
   "de5c52c3f47ff209": "Enviado por T3 Code",
   "ded43a280aed9f20": "Abrir hilo",
   "7635dd64bbbe10ec": "Abrir automatización",
@@ -10748,8 +10778,10 @@
   "3e43ba38dc317506": ["Fusionar esta conversación de vuelta en ", ["parentTitle"]],
   "74a75caba8d196d3": "Fusionar esta conversación de vuelta en su original",
   "70072b424c800470": ["Detener el subagente ", ["threadTitle"]],
+  "010274c4de338057": ["Linaje · ", ["runningCount"], " en ejecución"],
   "205aebd39280171b": "Linaje",
   "e9cc11706d0f04d4": "Más acciones del hilo",
+  "e570baebc968676c": ["Chats laterales · ", ["runningSideChats"], " en curso"],
   "f3867dc4375508d8": "Chats laterales",
   "89dbdb4e59a009c0": [
     {
@@ -10824,6 +10856,7 @@
   "2eb5dc55455e0d27": "(respuesta vacía)",
   "afe99176d9110617": "Bifurcar desde esta respuesta",
   "11fc20f20336b19a": "Responder a esta respuesta",
+  "f6958f38dc87c712": "Bifurcar desde esta respuesta",
   "72f8e14b1246d224": "Responder a esta respuesta",
   "b4d65967585aebbc": ["Ir al mensaje: ", ["text"]],
   "2e428efbedf8ca48": "Turno anterior",
@@ -11601,6 +11634,7 @@
   ],
   "994ab7ae7bbd56f2": "Interrumpe el turno actual antes de revertir puntos de control.",
   "6742616f8bdf1698": ["Bifurcación de ", ["title"]],
+  "fdf333d770d205eb": "No se pudo bifurcar esta respuesta.",
   "9c6f5ea8d239c0b5": "Se creó la bifurcación, pero los datos de su hilo no llegaron a este cliente. Vuelve a conectar y prueba a abrirla desde la barra lateral.",
   "073385b60f0e5c2c": "Los límites de uso no están disponibles para este proveedor",
   "4640f697bfdc6447": "aprobaciones",
@@ -18630,6 +18664,7 @@
   "8b479a8cc85ec5d8": "Buscar hilos",
   "93b04434101c9bf1": "Buscar en todos los hilos...",
   "541e21fa1e96b792": "La tarea programada está incompleta",
+  "e27927a14d0cbb8a": "Añade un título, un prompt, un proyecto y un modelo.",
   "a401b88ac0ef40f3": "Filtro no válido",
   "c41d78e668dd462a": "Se requiere un secreto de firma",
   "7d244941d6f1de30": "Introduce el encabezado de firma y el secreto.",
@@ -21907,6 +21942,7 @@
   "59e6cdf357f52c19": "La línea marca dónde estaría un gasto uniforme.",
   "82f94ffdb2c10992": "¿Usar un crédito de restablecimiento?",
   "2ddc8e12899a5f25": "Usar crédito",
+  "41f3328940bf1211": ["Cuenta ", ["initials"]],
   "21fbd82ecb2862c7": "Plan",
   "542b6cc324265cb6": "Vía",
   "b542cf2e60ab1a0a": "Restante",
@@ -21917,8 +21953,30 @@
   "978ddc74c8ebe025": ["+", ["percent"], "% del total"],
   "1d276746d73a51bd": "Usando el crédito de restablecimiento…",
   "06ec0d8964fa64d8": [["name"], ": queda un ", ["remaining"], "%"],
+  "a8a79aa2f38c0d46": "Segmento",
+  "6bbf019322d4310a": "Límite de 0 $",
   "809a44f7d19a7a67": "Gestionar uso",
   "a00e74aaa421c524": "restante",
+  "79dc57b3b1a40f91": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "↻ +",
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "en ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
   "8bd6f07136317c8f": "Ningún proveedor de los entornos seleccionados informa de límites de suscripción.",
   "87f5d0c61b335f38": "Consulta el uso en ChatGPT con tu cuenta conectada.",
   "d57eef71f53204b9": "Coste",
@@ -23018,747 +23076,5 @@
   "cae9a2562d292fb2": "Se elimina cuando cierras sesión en T3 Connect o cambias de cuenta.",
   "d26940b4c84bc412": "No se pudo emparejar directamente",
   "cf60d69dc03bf548": "Esta ruta se modificó o se eliminó durante el emparejamiento.",
-  "7fb949a3145125c8": "Emparejando…",
-  "c71b6ff281d70d92": "Omitir si el uso es alto",
-  "37e9b11558f598b2": "Solo se ejecuta si a todas las cuentas de Codex les queda cuota semanal. Se omite si falta una lectura.",
-  "ea188f767f99701f": "Ejecutar con menos frecuencia si queda poca cuota",
-  "600736c4de2b504c": "Una tarea diaria que espera tres días entre ejecuciones si queda poca cuota semanal.",
-  "b47642a6cdce53ab": "Cambiar a un modelo más económico al acercarse al límite",
-  "1ba234925c4989e0": "Usa el modelo Haiku o Luna más reciente cuando todas las cuentas superan el 90 % de uso en el período de 5 horas o semanal.",
-  "ae76749da7896fd7": "Mantener activa la caché de Claude",
-  "7294b2a3ed76b1a1": "Programa ejecuciones en un hilo de Claude a intervalos, por ejemplo, de 15 minutos. Envía una señal justo antes de que caduque la caché del prompt.",
-  "9220bcb7fca8581e": ["Respuesta de ", ["model"]],
-  "d7173fb50721fd74": [
-    "Después de compactar, el hilo pasará de ",
-    ["from"],
-    " a ",
-    ["to"],
-    ". Pulsa de nuevo para confirmar."
-  ],
-  "0fed1615b3a66666": [
-    "Ahora se usará ",
-    ["to"],
-    " en vez de ",
-    ["from"],
-    ". Envía de nuevo para confirmar."
-  ],
-  "9ad0ea9ecca76edc": "Hasta que se restablezca el uso (semanal)",
-  "8e0887a2c95fe692": ["Hasta que se restablezca el uso (", ["hours"], " h)"],
-  "5954a83525d3f180": "Hasta que se restablezca el uso (sesión)",
-  "b997ec9c19fba71c": "Hasta que se restablezca el uso",
-  "37cbb45eff3df810": ["En pausa · ", ["label"]],
-  "224891332b2c1775": "Esperando a un subagente en pausa",
-  "5e05e000fd6fb098": [["title"], " · ", ["count"], " se están bloqueando"],
-  "e68406ce62b9b61d": "Enviando",
-  "5fd3e9d8430ef53c": "En cola",
-  "4000c9e4fca4461d": "Este mensaje se está entregando al agente",
-  "4fe31fad257888fd": "Se omitió la compactación en reposo",
-  "b6cfd43490b9b3a4": "Los planes de capacidad desconocida cuentan como 1×.",
-  "fadd75f097ad516e": "La capacidad por modelo se estima a partir del plan.",
-  "f486ec4000936e35": "Ilimitados",
-  "4d5c1ce83f944507": "Disponibles",
-  "5f5be0bd1c41c30e": "Ninguno",
-  "ef31ef3339ca09ab": "Nota de contexto…",
-  "f9a4e2b6ad1f1038": [
-    "Instala t3 ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " en ese equipo desde ",
-    {
-      "c": "las versiones del fork",
-      "i": 2,
-      "t": "a"
-    },
-    "."
-  ],
-  "e57d4ecd1a4273ab": "En pausa",
-  "46b22e525ded0dd9": "No se pudo actualizar la compactación",
-  "0ec8cb661cc1bef6": "No se pudo actualizar el uso del plan",
-  "99fe5b977c22aa33": "No se pudieron actualizar los hilos que informan",
-  "d8334407df110576": "No se pudo actualizar la regulación",
-  "5f2d0a91170668b9": "Al terminar",
-  "c996738d3783c0ef": "Compactar antes de que caduque la caché",
-  "f5a870a9cadf1380": "Solo esta vez",
-  "2e0c7c606b343e53": "Solo uso incluido en el plan",
-  "7499c554370e18d5": "Regulado",
-  "a9e0be43a7a98844": "Desactivado",
-  "6cd668adc41ae312": "Ventana de 5 horas",
-  "4047fc713c18607f": "Ventana semanal",
-  "24daab4217fae30b": "Ambas",
-  "a9355a91629c0c1e": "Mostrar los hilos que informan en el nivel superior",
-  "93e277261df1faed": "No se pudo posponer hasta que se restablezca el uso",
-  "9df4af61936e4e29": "No se conoce la hora del restablecimiento.",
-  "4e26aab4f1116773": "El entorno devolvió una URL de archivo no válida.",
-  "42bf1ce4f75bbc09": "La aplicación de escritorio no pudo iniciar la descarga.",
-  "660ec5ac83cd5fb4": "La descarga falló.",
-  "c684f051d6a87c0e": "En pausa",
-  "782caae3cc16b97d": ["Haz clic derecho o pulsa ", ["shortcut"], " para compactar primero"],
-  "f3eb5b1b8a2020cc": "Haz clic derecho para compactar primero",
-  "62c42993289aae39": "No se pudo guardar la nota de contexto.",
-  "f5caf1c4d0c58a27": "Contexto inicial",
-  "2632e3e3de0e3640": ["Última edición por ", ["author"], " · ", ["timestamp"]],
-  "86b32a04ccfbad35": "un agente",
-  "3d517c23916f0f73": "un usuario",
-  "f645ece3b0ebb6b2": "Guardar nota",
-  "b7c3ab0b86d4a0d0": "Nota de contexto",
-  "22e1b00fdee0b4d7": "Proporciona a los agentes contexto actualizado cuando lean o adjunten este hilo. Se admite Markdown. La nota no envía un mensaje ni cambia la conversación.",
-  "16062ac4bcd9ab9e": "Nota",
-  "07b3599742502697": "Antes de los mensajes iniciales",
-  "aefb3c6d29b8f6a9": "En lugar de los mensajes iniciales",
-  "8896453ad633460f": "Quitar nota",
-  "f3e390a8dd9a4f7f": "Se reintentó sin el razonamiento previo. Es posible que Claude no recuerde su razonamiento anterior a este punto.",
-  "84bd480e448a8d52": "Reintentar sin el razonamiento anterior",
-  "9fff55b95b3f990c": "Este nuevo intento puede ejecutarse sin el razonamiento anterior.",
-  "8057be95cfd9b2fb": "Espera por uso anulada",
-  "f92d1aad3bb5c0dc": ["Las solicitudes pueden ejecutarse hasta ", ["time"], "."],
-  "8f7729ff072dd2fd": "la cuenta seleccionada",
-  "fbddf815c2b0f034": "En espera por la reserva de uso del enrutador",
-  "6bdca01a1bf01886": [
-    "El enrutador protege la reserva de uso de ",
-    ["account"],
-    " y vuelve a comprobarla ",
-    ["releaseAt"],
-    "."
-  ],
-  "f7fadde3de8be2bc": [
-    "El enrutador protege la reserva de uso de ",
-    ["account"],
-    ". El período de uso se restablece ",
-    ["resetAt"],
-    ". El enrutador vuelve a comprobarlo ",
-    ["releaseAt"],
-    "."
-  ],
-  "f6bf19f64237f40f": "Esta cuenta",
-  "2f0cbd8b31133209": [["account"], " alcanzó su límite para sesiones cortas"],
-  "47983fef3ad08d2c": [
-    "El resto de su límite de 5 horas, que se restablece ",
-    ["resetAt"],
-    ", se reserva para los hilos de larga duración. Vuelve a comprobarlo ",
-    ["releaseAt"],
-    "."
-  ],
-  "9fceae3cedf23d63": ["Ritmo limitado en ", ["account"]],
-  "8acd70400ebc68d8": [
-    ["account"],
-    " va por delante de su ritmo de uso, así que este hilo espera hasta que vuelva a su ritmo ",
-    ["resetAt"],
-    ". Vuelve a comprobarlo ",
-    ["releaseAt"],
-    "."
-  ],
-  "8fdb6b18b46a7c10": ["Esperando a ", ["account"]],
-  "a850e55cc5924f26": [
-    "El enrutador no puede usar ",
-    ["account"],
-    " ahora. Vuelve a comprobarlo ",
-    ["releaseAt"],
-    "."
-  ],
-  "3fba92b59bb22a64": [
-    "Este hilo está configurado para esperar a ",
-    ["account"],
-    ", cuyo límite se restablece ",
-    ["resetAt"],
-    "."
-  ],
-  "6a77eb47d618cc62": [
-    "El enrutador retiene las solicitudes de ",
-    ["account"],
-    ". El período de uso se restablece ",
-    ["resetAt"],
-    "."
-  ],
-  "274447b6f3e8d04c": ["Cuenta de Claude ", ["account"]],
-  "2d0124971bafc5bc": "En pausa para mantener activa la caché",
-  "30ad1709f53cb5a6": [
-    ["account"],
-    " va por delante de su ritmo de uso hasta ",
-    ["resetAt"],
-    ". Próxima solicitud ",
-    ["releaseAt"],
-    "."
-  ],
-  "3e9c43b0e4d9c3c4": [
-    "A ",
-    ["account"],
-    " le queda poco del límite semanal, que se restablece ",
-    ["resetAt"],
-    ". Próxima solicitud ",
-    ["releaseAt"],
-    "."
-  ],
-  "8bb3cd4d2ccb1846": [
-    "A ",
-    ["account"],
-    " le queda poco del límite de 5 horas, que se restablece ",
-    ["resetAt"],
-    ". Próxima solicitud ",
-    ["releaseAt"],
-    "."
-  ],
-  "0783e66e1ce7a7d2": "No se pudo ejecutar ahora",
-  "4426393f5ba793f5": "No se pudo restablecer la espera",
-  "c31f7c5a6a4c51a6": "No se pudo cambiar de cuenta",
-  "cc2a03e9e0a468db": "No se pudo compactar la conversación",
-  "ffb6424259e42249": "No se pudo pausar la conversación",
-  "6c430206ba8b91fe": "No se pudo permitir una cuenta alternativa",
-  "69b2b255571329bf": "No se pudo reactivar el hilo",
-  "d4b9a4fe29b918ac": ["Ejecutar durante ", ["minutes"], " minutos"],
-  "35e1313561192d07": "Hasta el restablecimiento",
-  "317d1df45fc8f997": "Más acciones de espera",
-  "972334b269bdd611": "Compactar",
-  "91fbc797703f3c06": "Restablecer la espera",
-  "886b1dd2bff4174a": "Al ejecutar ahora, se puede alcanzar el límite de uso de la cuenta.",
-  "0671f892f8e0b46b": "Cambiar de cuenta…",
-  "2f513713b744ca19": "Pausar hasta el restablecimiento",
-  "f2f23e07cf6ed0fc": "Cambiar de cuenta",
-  "b2afeab6b76bb6cd": "Mueve este hilo a otra cuenta. Su contexto se escribe una vez en la caché de esa cuenta (caché fría). Si la conversación está vinculada a su cuenta, también se descarta el razonamiento anterior.",
-  "c455f4894c1cf246": "Elegir cuenta…",
-  "4c44b3387b645081": "Compactar",
-  "f87ef993ffdaa685": "Mensajes pendientes y en cola",
-  "a4ae325a6fc1abeb": "Mensajes pendientes",
-  "75ec802a4eef0f25": "Mensajes en cola",
-  "3ef8ffdb4c88e608": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " mensaje pendiente de entrega"],
-        "other": [["count"], " mensajes pendientes de entrega"]
-      }
-    ]
-  ],
-  "c36eda2d0c817ab7": "Enviar ahora al turno actual. Claude puede cancelar las herramientas en ejecución para leer el mensaje.",
-  "8045b2e7698a7450": ["Mensaje ", ["position"], " de ", ["total"], ", ", ["delivery"]],
-  "689f5c08f01eac68": [["description"], " (", ["shortcut"], ")"],
-  "e02e2869a8ada157": "Entregando este mensaje al agente",
-  "ac29b2f5f747b2de": "Esperando al siguiente punto entre herramientas o al siguiente turno",
-  "44f40ce985d28ddf": ["Cancelar la edición del mensaje (", ["delivery"], ")"],
-  "3262ec41145d7fa8": ["Editar mensaje (", ["delivery"], ")"],
-  "dd506e79a2c862d1": ["Quitar mensaje (", ["delivery"], ")"],
-  "2957ea80f9265a9a": "Los mensajes se entregan cuando el agente puede recibirlos de forma segura.",
-  "80168ef3db6c51b6": "Los mensajes en cola esperan a un turno posterior.",
-  "9d2a59bee7efc5d1": "En pausa",
-  "65bbedbce6dd23d4": "Límite de sesión",
-  "1ab673a0ed313801": "Límite semanal",
-  "700ad84e997f75a3": "Límite mensual",
-  "4409b52cd97376ed": [["limit"], " · disponible de nuevo ", ["time"]],
-  "57bb181f6f2dddd7": ["El límite de 5 horas se restablece ", ["time"]],
-  "e86bff7356b2a7ad": ["El plan vence el ", ["date"]],
-  "8a68f536794b9281": ["Cuenta de ", ["provider"], ": ", ["account"]],
-  "95ec6cf763b19b3d": ["Próxima solicitud: ", ["account"]],
-  "c85b45c96bcd9cc6": [
-    "Al cambiar, el contexto del hilo (",
-    ["tokens"],
-    ") se vuelve a enviar mediante una escritura en caché en frío."
-  ],
-  "4537c2649417bff3": "Al cambiar, el contexto del hilo se vuelve a enviar mediante una escritura en caché en frío.",
-  "a3aba6d212ec05cc": "Compactando primero",
-  "cffe84a9d67fb1a3": [
-    "El hilo cambia a ",
-    ["account"],
-    " en su siguiente turno tras la compactación. Si se omite la compactación, sigue en su cuenta actual."
-  ],
-  "c297d4a7f1c069da": "No se pudo cambiar la cuenta para conversaciones nuevas",
-  "79b5e076bcc33e3e": ["Automático · ", ["account"]],
-  "315e37a329b57760": ["Cuenta de ", ["provider"]],
-  "33ef5feab37c9d7e": ["El enrutador elige · usaría ", ["account"], " a continuación"],
-  "36c231c10fa83af4": "El enrutador elige",
-  "1ae5a56150551263": "Activado: espera a que se restablezca el límite de esta cuenta.",
-  "8578f03b3f7fc507": "Desactivado: usa otra cuenta como alternativa.",
-  "e4baa02ecdcf9110": [
-    ["chosen"],
-    " no puede recibir la siguiente solicitud, así que va a ",
-    ["next"],
-    ". Activa «Esperar al agotar el límite» para esperar."
-  ],
-  "938f94e0b8edb949": [
-    ["chosen"],
-    " no puede recibir la siguiente solicitud, así que va a ",
-    ["next"],
-    "."
-  ],
-  "b521e444badc2521": ["Usar también para nuevos hilos de ", ["provider"]],
-  "cdcdf0d276f3ebe2": ["Dejar de enviar hilos nuevos de ", ["provider"], " a ", ["account"]],
-  "55f0e490d25a1d1a": ["¿Cambiar este hilo a ", ["account"], "?"],
-  "854f9258bd94691e": "otra cuenta",
-  "63db40b6bd86c67b": [
-    "Se descartará el razonamiento anterior. Está vinculado a ",
-    ["account"],
-    " y la nueva cuenta no puede leerlo. Se conservan los mensajes, los resultados de herramientas y los archivos."
-  ],
-  "f41ea53b052c8dd3": "la cuenta actual",
-  "3c1689da9e4032a1": "Al compactar primero se usa la caché activa, por lo que la cuenta nueva solo guarda el resumen.",
-  "14384b82f3603917": "en uso",
-  "b05488f9001219d3": "nuevos hilos",
-  "dcd56cb8b2a3dd75": "5 h",
-  "360d5819b8b461a6": "sem.",
-  "e4e1735515deb34d": [["label"], ": desconocido"],
-  "4fa118f14003a14f": "este hilo",
-  "20081e1ceb9b678a": "Esperar al agotar el límite",
-  "b516a7e7c61d4421": "Compactar primero",
-  "40507d6afe770146": "Cambiar ahora",
-  "9839ef395e2acd3c": [
-    "En pausa · ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "711d18cbcaac3673": "Compactación automática",
-  "aab1c62e9884a745": ["a ", ["tokens"]],
-  "5e203be2391697be": [
-    "Este hilo se compacta a ",
-    ["tokens"],
-    " tokens, un límite fijado para él."
-  ],
-  "8d67ed342f39d189": "Abrir el subagente anidado en este chat",
-  "459e29aed31cb7bb": "En pausa",
-  "89cd6d5531cbcf56": "Abrir el hilo que informa",
-  "6b0e5fd8a45fc1ae": "Abrir el hilo al que informa este",
-  "3cb8b4242a9f1771": "Informa a",
-  "bb59701a50f848c0": "Hilos que informan",
-  "d0a0c278a6b09e48": [["count"], " en pausa"],
-  "3c98d3702c59f424": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " anidado"],
-        "other": [["count"], " anidados"]
-      }
-    ]
-  ],
-  "39d37b9ceb813b02": "Bifurcar después de este turno",
-  "e13bad2621512451": "Bifurcando…",
-  "ae995bf13359c919": "Bifurcar",
-  "cb3df7a506730884": ["Después de compactar, continúa en ", ["account"], "."],
-  "dbf4d73a1570bb49": "La compactación cambió la cuenta",
-  "755d15f77c00518a": "Cuenta cambiada",
-  "d1162d6e9d489f53": "No se pudo bifurcar la conversación.",
-  "c819f9c122386ffe": "Redactor: Compactar y enviar",
-  "fef57c6429b76178": "Redactor: Cambiar la velocidad del modelo",
-  "513dd2a8c526448a": "Entrega de mensajes de dirección",
-  "ed476fd16eb8467c": "Cuándo se entregan a Claude los mensajes de dirección durante un turno activo.",
-  "4bf8da805ed18a48": "Cola nativa de Claude",
-  "a07f211561b09cb7": "Al terminar las llamadas a herramientas",
-  "4ed377cde728eee0": "Se omite",
-  "ecea0195303bda42": "Probando…",
-  "1296bfed3d3a0ecb": "Probar script",
-  "594c5908a935e365": "Registros",
-  "f039edb0cedf0c21": "Estado que se guardaría",
-  "aa8b4388ab4d407a": "Estado guardado",
-  "cf1814912e914cd6": "Conservar estado",
-  "fc92a6381503b23b": "Restablecer estado",
-  "00af33a0a074afb5": "Script",
-  "ddfad02e64f72cf9": "Script de comprobación",
-  "7b2305901df71567": [
-    "JavaScript que se ejecuta en el servidor antes de cada ejecución, incluidas las de webhook. Devuelve ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " para omitirla, o ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    ". ",
-    {
-      "i": 3,
-      "v": "v"
-    },
-    " elige el modelo de la ejecución desde ",
-    {
-      "i": 4,
-      "v": "v"
-    },
-    ". ",
-    {
-      "i": 5,
-      "v": "v"
-    },
-    " o ",
-    {
-      "i": 6,
-      "v": "v"
-    },
-    " compacta o reinicia primero la conversación del hilo vinculado. ",
-    {
-      "i": 7,
-      "v": "v"
-    },
-    " también contiene el uso de todas las cuentas, el hilo vinculado (incluida la caducidad de la caché de Claude), la solicitud del webhook y ",
-    {
-      "i": 8,
-      "v": "v"
-    },
-    ", que se guarda tras cada comprobación. Si el script lanza un error, la ejecución falla."
-  ],
-  "680b347b7326d4db": "Ejemplos",
-  "cd88d564e5d0e710": "Para editar o probar un script se necesita acceso al terminal de este entorno.",
-  "aa81b53ac348e3e6": "Ejecuta el script ahora sin iniciar una ejecución ni guardar el estado.",
-  "9afcd65c11cf0b98": [
-    "Se ejecuta con ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "9e0e7ae49c87af4b": "En su hilo, inicia una sesión nueva.",
-  "3d5b3225e871a11a": "En su hilo, continúa la conversación.",
-  "5de0fb8ab1506384": "En su hilo, compacta primero una conversación de Claude o Codex, salvo que la ejecución inicie una sesión nueva.",
-  "44cef67714c48861": [
-    "La próxima ejecución se mueve a ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "ca140901abcb0fa5": "Última comprobación",
-  "2113eb9eccb25658": [
-    "Se ejecutó con ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "227afc3f0c269b5b": "El estado se borra al guardar.",
-  "ad8313efc30d50cb": "Zona horaria del servidor",
-  "fece6da0e7bd4192": "Zona horaria",
-  "903c0e16e8f9529e": "No hay ninguna zona horaria que coincida.",
-  "b358b57293c5d88f": "Añade un título, una instrucción y un modelo, y selecciona un proyecto o «Sin proyecto».",
-  "c07e32ab5dbae197": "Usar el modelo más reciente de esta familia",
-  "546feec6033fd5cc": ["Usar el modelo más reciente de ", ["family"]],
-  "9910dfeee0164231": "Omitido por el script",
-  "b590d3cbebac61f4": "Las ejecuciones usan el modelo actual del hilo. Esta selección solo se aplica si la tarea inicia un hilo nuevo. Un script puede elegir un modelo por ejecución.",
-  "a98027dfe17401f0": "Los hilos en espera tienen una PR o incidencia en seguimiento, trabajo pendiente, una tarea programada o webhook, o una pregunta, enlace de equipo, mensaje de invitado o plan propuesto pendiente.",
-  "a94b99190ebe8d40": "Restablecer la compactación de hilos en espera al valor predeterminado",
-  "83d32221c4e73eba": "Mínimo de tokens para hilos en espera",
-  "c7a81d15306658e4": "Hilos sin resolver que no tienen nada previsto para reactivarlos.",
-  "c6ec0824768a089a": "Restablecer la compactación de hilos abiertos al valor predeterminado",
-  "b062b78b8219ea73": "Mínimo de tokens para hilos abiertos",
-  "278de64f78cf6ff2": "Hilos que has resuelto. Desactiva esta opción para dejarlos tal como están.",
-  "c4a01c691a3c389b": "Restablecer la compactación de hilos resueltos al valor predeterminado",
-  "93402058925d9643": "Mínimo de tokens para hilos resueltos",
-  "5835ce8c89628a27": "Carpetas de hilos que informan",
-  "bdec1421e8e57926": "Cerrar en la bandeja del sistema",
-  "8e230ef18717939e": "Restablecer las carpetas de hilos que informan al valor predeterminado",
-  "e324a79b4ecc4947": "Al cerrar la ventana, T3 Code sigue ejecutándose en el área de notificación. Sal desde el icono de la bandeja o con el atajo de salida.",
-  "4dc44a0814e0ad41": "Restablecer el cierre en la bandeja del sistema",
-  "8bbbe2e0200a7e2c": "Incluir los hilos pospuestos. Si un aplazamiento termina tras caducar la caché, cuenta como una reactivación.",
-  "71be26188a9e829d": "Compactar los hilos pospuestos",
-  "15c42b1cd21c4089": "Cuándo compactar un hilo inactivo de Claude. Antes de que caduque la caché, el tamaño mínimo del contexto depende de si el hilo está en espera, abierto o resuelto. Esta opción se puede cambiar por hilo o por proveedor.",
-  "27c87059058b2ac8": "Los agentes pueden usar un restablecimiento de límite guardado si se lo pides o si sus instrucciones lo permiten. No se puede deshacer un restablecimiento canjeado.",
-  "426220b44f32c365": "Permitir que los agentes canjeen créditos de restablecimiento",
-  "f306d2946391e8aa": "Agrupa los hilos que informan a otro hilo en una carpeta debajo de él. Un hilo que te necesita también aparece en el nivel superior.",
-  "9a59ba6e9c44c7f4": "informe informa a propietario coordinador agrupar anidar contraer barra lateral carpetas report",
-  "cd6080d2dc562de2": "inteligente espera abiertos resueltos mínimo tokens umbral",
-  "7220057ac0c85b70": "Compactar los hilos en espera",
-  "05647b666377587a": "claude compactación caché caducidad seguimiento subagente programado reactivar mínimo tokens",
-  "83fd10d30e3ac51f": "Compactar los hilos abiertos",
-  "3e95a3d8d8501762": "claude compactación caché caducidad sin resolver mínimo tokens",
-  "4754a434137ae550": "Compactar los hilos resueltos",
-  "f430782b70c0af2d": "claude compactación caché caducidad resueltos terminados mínimo tokens",
-  "6a55b27a72cc5f7e": "Claude compactación posponer caché caducidad",
-  "c9b339af4723e15f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " hilo que informa"],
-        "other": [["count"], " hilos que informan"]
-      }
-    ]
-  ],
-  "d610f5d932b8ce80": [
-    "En espera mientras ",
-    ["account"],
-    " está en su límite para sesiones cortas."
-  ],
-  "1f91ce9d8497d3ec": ["En espera mientras ", ["account"], " va por delante de su ritmo de uso."],
-  "471951f31f3805d5": [
-    "Esperando a ",
-    ["account"],
-    ", que el concentrador no puede usar por ahora."
-  ],
-  "e5cfc69a5fdb0212": ["Esperando a ", ["account"], " hasta que se restablezca su uso."],
-  "d06d4b6219e1816f": "En pausa",
-  "767aca19c6381cd2": "En espera por la reserva de uso del enrutador.",
-  "6a09262c8594e58a": "En pausa hasta que se restablezca el uso para mantener activa la caché.",
-  "a1598370349f89d4": "Hasta que se restablezca el uso",
-  "7e28a532b74d0814": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " hilo regulado o en pausa continuará por sí solo."],
-        "other": [["count"], " hilos regulados o en pausa continuarán por sí solos."]
-      }
-    ]
-  ],
-  "b57f995da1b2a68f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " regulado o en pausa"],
-        "other": [["count"], " regulados o en pausa"]
-      }
-    ]
-  ],
-  "0f854d0680c2f6e5": ["Leído ", ["age"], " · ", ["time"]],
-  "38f8a173f3be87d4": "Could not refresh quota.",
-  "104f4794c342a983": "A quota refresh is already running.",
-  "3fc04d6c0fa3f05f": "Quota refresh limit reached.",
-  "c8a6d6a7ba3b5e17": ["Refresh available in ", ["time"]],
-  "ce733a6f56769149": "Fin del plan",
-  "ec862d197fafa23c": "Créditos",
-  "c63e0724ea81fa5f": ["hasta ", ["time"]],
-  "057cc7a5c55628b4": "No se pudo quitar la cuenta para conversaciones nuevas",
-  "f14035d33f7221a7": "No se pudo volver al modo Automático en esta conversación",
-  "bb389962d2b26aef": "Guardado en T3. La selección se renovará en el concentrador en breve.",
-  "8583ac8349b5536c": "espera si se agota el límite",
-  "1c7159b2a2e3c670": "cambia de cuenta si se agota el límite",
-  "f7f7c82692c54ab6": "El concentrador no muestra esta asignación. Se volverá a fijar en el siguiente turno.",
-  "8e8b87c91d7eacf2": "configurado fuera de T3",
-  "8f096e5f87d59e9e": "Cuenta desconocida",
-  "6fa5b120098af5a8": "mantiene activa su caché",
-  "db20e140f0a8d51a": "esperando cuota",
-  "6f106400a0fe7d9d": [["percent"], " % del margen habitual"],
-  "3b28e13aab26a795": ["establecido por ", ["actor"]],
-  "693333b3ffa7a7e4": [
-    "Enrutamiento · ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "7227fa8bd55c5c1e": "Nuevos hilos",
-  "4f113bb0bc732b3d": "Borrar",
-  "86994e44d6b6624f": "Hilos fijados",
-  "3f41d09a051eb840": "Solicitudes retenidas",
-  "51a8c878d09e097a": "Ajustes del margen de seguridad",
-  "37434722ea3ccff1": "Guardado, pero inactivo",
-  "d61261788b5b3809": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Mostrar ", ["count"], " mensaje"],
-        "other": ["Mostrar los ", ["count"], " mensajes"]
-      }
-    ]
-  ],
-  "f88ad790843a4742": "Usar el valor de T3 (solo cuota de suscripción)",
-  "03f23d8cc540aa35": "Usar el valor de T3 (créditos de pago permitidos)",
-  "850db3eaedf8da68": ["Reinicio previsto ", ["date"], " (", ["timezone"], ") · ", ["window"]],
-  "e00ba0437f8293cb": "Codex está en pausa",
-  "bd8ed3a9df4655bd": "Esperando cuota de Codex",
-  "6447741d54b93f86": "No se pudo actualizar la política de cuota de Codex",
-  "6dfa98303775ae3f": "Financiación de Codex",
-  "219d909a29744678": "Solo cuota de suscripción",
-  "3ca09cbf80144fb9": "Permitir créditos de pago en este hilo",
-  "49d793b3a07a4782": "Cuando se agote la cuota de Codex",
-  "5c89b8b6ca896be3": "Esperar si la cuota se restablece en menos de una hora",
-  "3a1206fe34d97cbd": "Esperar hasta que se restablezca la cuota",
-  "f2669155bbe2e9fd": "Devolver un error de límite de uso",
-  "17179107188b3674": "Esta ejecución comenzará cuando se reanude Codex.",
-  "b253f60242d60ac8": "Esta ejecución comenzará cuando haya cuota disponible.",
-  "4c1d557636ba4704": ["Restablecimiento previsto ", ["time"]],
-  "45620c368c340876": "No se pudo reanudar Codex",
-  "2255d8f83c53873c": "No se pudieron usar los créditos",
-  "7d8d24646b0be360": "Reanudar Codex en todas partes",
-  "b4f727ba6f6803f5": "Usar créditos en esta ejecución",
-  "1c5c10144668306a": "Usar la cuota de suscripción por defecto en los hilos de Codex de T3",
-  "637b4ebb38213c1a": "Pausar Codex",
-  "a10121c9d204c718": "Usa la cuota de la suscripción salvo que el hilo de Codex permita expresamente los créditos de pago.",
-  "a82391fb6097d383": "Retén las nuevas ejecuciones de Codex hasta que lo reanudes. Las solicitudes enviadas pueden terminar.",
-  "5e12cb120308e7d8": "Permitir que los agentes habiliten créditos de pago de Codex para un hilo",
-  "a8eeacfd2f0dde0e": "Suscripción de Codex créditos de pago",
-  "8cda06b6262a3119": "Codex pausar reanudar cuota",
-  "92cdc1af3848fec2": "Exigir permiso para gastar créditos en este hub",
-  "cbb6d6ec6229a334": "Se aplica a todos los clientes que pasan por este hub.",
-  "7cd7cc4a3705f09b": "Todas las cuentas de Codex",
-  "fb55df1adb7cc4c5": [
-    "Cambiado de ",
-    ["from"],
-    " a ",
-    ["to"],
-    ": ",
-    ["from"],
-    " agotó su límite."
-  ],
-  "662f326c081fd919": "Ejecutar hasta el reinicio",
-  "0d341e20a039e8eb": "Permitir alternativa hasta el reinicio",
-  "8bb7b8fc3947d56e": "Permite que el router use otra cuenta hasta que esta cuenta se reinicie (una hora si se desconoce el reinicio); después, el hilo vuelve a esperarla. Cambiar de cuenta escribe el contexto en una caché nueva.",
-  "ad79a6910e42e1cb": "Detener turno",
-  "35fa31ada764eea6": "La cuenta",
-  "8f331167ea7912b5": ["Con ritmo: ", ["account"], " va por delante del ritmo hasta ", ["time"]],
-  "fa4f582c8db941bf": "Inicia ahora el turno en cola. Los turnos posteriores siguen con ritmo.",
-  "2cfa7869a94c89e1": "Dejar de seguir el ritmo",
-  "c1bfafc98148de39": ["Desactivado hasta ", ["time"], "; después vuelve a esperar."],
-  "dac5acc3a6df5791": ["Mensaje en cola aún en cola: ", ["reason"]],
-  "07670098aacea52f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " mensaje en cola sigue en cola"],
-        "other": [["count"], " mensajes en cola siguen en cola"]
-      }
-    ]
-  ],
-  "7c2bab11be0ba6a4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Se inició ", ["count"], " mensaje en cola"],
-        "other": ["Se iniciaron ", ["count"], " mensajes en cola"]
-      }
-    ]
-  ],
-  "13da806df44f3e80": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Se intentó iniciar ", ["count"], " mensaje en cola"],
-        "other": ["Se intentó iniciar ", ["count"], " mensajes en cola"]
-      }
-    ]
-  ],
-  "0e0d510af4eb8fd3": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Se inició un mensaje en cola",
-        "declined": "Se rechazó iniciar un mensaje en cola",
-        "failed": "No se pudo iniciar un mensaje en cola",
-        "inProgress": "Iniciando un mensaje en cola",
-        "other": "Iniciando un mensaje en cola",
-        "stopped": "Se detuvo el inicio de un mensaje en cola"
-      }
-    ]
-  ],
-  "f7447032a1d49888": "Compactar y cambiar",
-  "4eda5d9d5a7c8c19": "Compacta en la cuenta caliente, así que la nueva solo escribe el resumen.",
-  "3706e27f33ba48f8": ["Bandeja de agentes · ", ["count"]],
-  "ae5c594130a957ab": "Entrega sin confirmar",
-  "18a7616fd86b2615": ["Opus ", ["opus"], " · Fable ", ["fable"]],
-  "d37cfceb8f3bacaa": "Hilo informante",
-  "05577a4c32ba0980": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " completados"
-  ],
-  "87ce13ed5cc0dd5b": "Este límite se aplica solo a esta cuenta.",
-  "8ca3a2179659481b": [
-    {
-      "t": "span",
-      "i": 1,
-      "c": [
-        "+",
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "en ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
-  "109501b59faf9c25": "Cada cuenta tiene su propio límite",
-  "0d6fdf2f95fffe3b": [["name"], ": límite de 0 $"],
-  "caff9f9f4fdae9a2": "Límites por cuenta",
-  "b13ab3580544068d": "restante entre todas las cuentas",
-  "b67d8567781a6a5e": [["share"], " % del total"],
-  "b236fb22b92e59b5": "restante en total",
-  "e901c4123735aae6": "Enviar después de compactar",
-  "c1b4db29107e67d8": [
-    "Haz clic para enviar después de compactar, ",
-    ["modifier"],
-    " + clic o ",
-    ["shortcut"],
-    " para poner en cola"
-  ],
-  "a6501f5b9e9aa326": [
-    "Haz clic para enviar después de compactar, ",
-    ["modifier"],
-    " + clic para poner en cola"
-  ],
-  "d3196a9b92638f49": [
-    "Haz clic para poner en cola, ",
-    ["modifier"],
-    " + clic o ",
-    ["shortcut"],
-    " para enviar después de compactar"
-  ],
-  "6934e14c5a568cef": [
-    "Haz clic para poner en cola, ",
-    ["modifier"],
-    " + clic para enviar después de compactar"
-  ],
-  "376d1dc2039b371b": "Se omitió la compactación automática.",
-  "0803e51e181c0cea": "No se pudo verificar un enrutador que use solo una caché vigente.",
-  "4d285a4b718844e4": "Se desconocía cuándo caducaba la caché de indicaciones.",
-  "b57daf028ac5c6f7": "La caché de indicaciones ya había caducado.",
-  "6d9ca146c84063bf": "La caché de indicaciones estaba a punto de caducar.",
-  "f325e9c1a779421f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " mensaje en la bandeja de entrada"],
-        "other": [["count"], " mensajes en la bandeja de entrada"]
-      }
-    ]
-  ],
-  "acac25e850bc2064": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " hilo informó"],
-        "other": [["count"], " hilos informaron"]
-      }
-    ]
-  ],
-  "bcacec71512b2cf6": [["count"], " turnos completados"],
-  "629388ee9db5b3d9": "Para tu información",
-  "a4ca8b45c2ea3abe": "Mensaje no disponible.",
-  "adce986904f56c06": "1 turno terminado",
-  "555b6cd70adc9a09": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " mensaje"],
-        "other": [["count"], " mensajes"]
-      }
-    ]
-  ],
-  "c66a06d133a94895": ["Restablecimiento preparado hasta ", ["date"], ", 1 canje"],
-  "a8c0188a2427b22f": ["Restablecimiento preparado hasta ", ["date"], ", ", ["count"], " canjes"],
-  "000873b74cd6eb82": "Se ejecuta",
-  "fe7cca7715ae4ad7": "Se actualizó la elección del hilo. Es posible que la fijación de cuenta anterior siga activa en el router.",
-  "b8e15ffa86e0063f": "Coordinador",
-  "8690b1b034af8eb5": "Sin límites de trabajador",
-  "74fd54dade282225": "Prioridad del router",
-  "e7ddebd0d371082e": "No se pudo actualizar la marca de coordinador"
+  "7fb949a3145125c8": "Emparejando…"
 }
