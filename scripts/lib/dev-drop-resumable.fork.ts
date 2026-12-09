@@ -16,8 +16,8 @@ export class DevRunnerResumableDropError extends Schema.TaggedError<DevRunnerRes
 
 /**
  * Dev and live share ~/.claude and ~/.codex, so a resumable thread copied from live data resumes
- * a live provider session. The database can arrive by any route (a raw copy skips seeding), so
- * this runs on every start; see fork/CHANGES.md for the incident.
+ * a live provider session. The database can arrive by any route (a raw copy skips seeding), so this
+ * runs on every start, dropping only families live also has so the dev server's own threads survive.
  */
 export const dropResumableBeforeStart = Effect.fn("dev-runner.dropResumableBeforeStart")(
   function* (input: { readonly stateDir: string; readonly env: NodeJS.ProcessEnv }) {
@@ -32,12 +32,17 @@ export const dropResumableBeforeStart = Effect.fn("dev-runner.dropResumableBefor
       return;
     }
     const repoRoot = path.dirname(path.dirname(import.meta.dirname));
+    const live = path.join(yield* HostProcess.HomeDirectory, ".t3", "userdata", "statev2.sqlite");
+    const onlyLive = (yield* fs.exists(live).pipe(Effect.orElseSucceed(() => false)))
+      ? ["--only-families-in", live]
+      : [];
     const exitCode = yield* ChildProcess.make(
       yield* HostProcess.ExecutablePath,
       [
         path.join(repoRoot, "apps/server/scripts/migrate-dev-db.ts"),
         "--drop-resumable",
         databasePath,
+        ...onlyLive,
       ],
       {
         cwd: repoRoot,
@@ -51,7 +56,11 @@ export const dropResumableBeforeStart = Effect.fn("dev-runner.dropResumableBefor
       Effect.flatMap((child) => child.exitCode),
       Effect.scoped,
       Effect.map(Number),
-      Effect.orElseSucceed(() => -1),
+      Effect.catch((cause) =>
+        Effect.logError("[dev-runner] could not run migrate-dev-db --drop-resumable", cause).pipe(
+          Effect.as(-1),
+        ),
+      ),
     );
     if (exitCode !== 0) {
       return yield* new DevRunnerResumableDropError({ databasePath, exitCode });
