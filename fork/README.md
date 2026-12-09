@@ -734,7 +734,7 @@ the Actions tab, which syncs immediately.
    old, onto the newest nightly at that point, so the fork runs at most about
    three days behind upstream. Fork pushes no longer sync first (_Adding a
    change_, step 6), so these are the only automatic syncs. Each sync that
-   conflicts starts a gpt-sol resolver run, its review and often
+   conflicts starts a resolver run, its review and often
    follow-up fixes; in November 2026, with pushes syncing first and a 24-hour
    cap, that was more than one conflict a day and about 15% of the owner's
    model tokens. Batching three days of upstream into one sync costs one
@@ -782,7 +782,9 @@ and the candidate waits for a person.
 
 An open sync request blocks every push to `main`. A sync is stuck when its tracking issue says **Needs local resolution** or leaves a candidate for a person, when it has had no update for three hours, or when a clean merge failed its checks. That last case has no tracking issue, so use the open review PR from `sync/candidate` into `upstream-main` as "the issue". If a stuck sync blocks you or was handed to you, take it over without asking and fix what stopped it (_When something blocks your work_). A watcher does the same when the sync it watches becomes stuck.
 
-One agent owns it: if another agent claimed it on the issue within the last three hours, wait; otherwise comment that you have it. On Lazarus, the standing maintainer thread **Maintain Fork Upstream Sync Resolver** takes resolver failures itself through `claim-request.sh`, so also check the request ledger (`requests/<run_id>.json` under the resolver home) for a `claimed` status before you claim. It reports to the T3 fork lead, who owns sync recovery. Fetch `origin` before each push to `main` or `sync/candidate`, and stop if either moved without you.
+One agent owns it: if another agent claimed it on the issue within the last three hours, wait; otherwise comment that you have it. On Lazarus, the standing maintainer thread **Maintain Fork Upstream Sync Resolver** takes resolver failures itself through `claim-request.sh`, so also check the request ledger (`requests/<run_id>.json` under the resolver home) for a `claimed` status before you claim. It reports to the T3 fork lead, who owns sync recovery.
+
+The standing resolver maintainer (the `maintainer-thread` in _T3 webhook setup_) uses the resolver's model rule. Before it claims a request it reads `model-pick.json` in the resolver state folder, which the resolver run that woke it wrote. If that file is missing or more than six hours old, it applies the same rule to `t3_usage` itself. If the pick is not its own model, it hands the work to a `delegate_task` child on the picked model at medium effort and only relays the result, so a stuck sync spends the same provider a fresh resolver run would. Fetch `origin` before each push to `main` or `sync/candidate`, and stop if either moved without you.
 
 Where the fix goes:
 
@@ -819,19 +821,34 @@ helpers and use resume/review/promotion.
 
 Current setup (2026-11-01), on the Lazarus T3 environment: the webhook Scheduled
 Task **"Fork sync conflict resolver"** lives in the main **"t3code"** project
-(workspace `/srv/Sync/Repos/t3code`). It starts a fresh thread per delivery using
-its saved model selection and skips deliveries held longer than 60 minutes. The
-selection follows the usage pace rules: Sol at `medium` normally, and Opus at
-`medium` while Codex is in a usage cut (set Dec 9, 2026; back to Sol after the
-Dec 12 Codex reset). Update it with `schedule_task` and the task's ID. The fixed prompt directs each run to the dedicated blobless
-clone at `/root/Local/Agents/Work/t3code-fork-resolver/repo`.
-Scheduled tasks capture the creating thread's
-model selection, so create this task from a Codex GPT-6.1-Sol, high thread
-without changing the main project's defaults.
+(workspace `/srv/Sync/Repos/t3code`). It starts a fresh thread per delivery and
+skips deliveries held longer than 60 minutes. The fixed prompt directs each run
+to the dedicated blobless clone at `/root/Local/Agents/Work/t3code-fork-resolver/repo`.
+
+Its check script, [`t3-resolver/model-pick.js`](scripts/t3-resolver/model-pick.js)
+(paste it as the task's script with `schedule_task`), picks each run's model
+from usage. The user prefers Opus for now, with Codex as the fallback when
+Claude is much further ahead of pace, so the default is Opus (latest, medium)
+and Sol (latest, medium) runs only when Codex's spare capacity beats Claude's by
+more than 0.3. Spare capacity is the remaining weekly share ÷ the remaining time
+share of the window, weighted by plan size over the accounts a run would use
+(the router's accounts for Claude); 1 is on pace, below 1 is ahead. A
+subscription that ends before the reset shortens its window, and a Codex rate
+limit counts as no spare. The plain used ÷ elapsed ratio was dropped because it
+blows up early in a window, when the elapsed share is tiny: on 2026-12-09 it
+picked Sol while Codex had 13% left for 3.4 days. The script never skips (a
+skipped run stalls fork `main`); when usage can't be read it keeps Opus. It
+saves each pick and its numbers to `model-pick.json` in the resolver state
+folder for the maintainer (below). The task's saved selection, Opus medium, is
+the fallback when the script picks no model. Webhook tasks can't be run by
+hand, so test an edited script on a disposable disabled task in the same
+project that always returns `run: false` with the pick in its `reason`, run it
+now, read its last check and delete it.
+
 It needs the T3 server running with working **T3 Connect** remote
 access (GitHub-hosted Actions can only reach the public `relay.t3.codes` URL)
-and the Codex provider signed in with ChatGPT, so runs use the plan rather
-than an API key. Its runtime must allow unattended Git, SSH and helper commands.
+and the Claude and Codex providers signed in with their subscriptions, so runs
+use the plans rather than API keys. Its runtime must allow unattended Git, SSH and helper commands.
 
 Configure HMAC verification: header `x-hub-signature-256`, encoding `hex`, prefix
 `sha256=`, and the same signing secret stored in GitHub. Store the public URL
@@ -862,7 +879,8 @@ and `logs/`. An optional `maintainer-thread` file there holds the T3 address
 through AgentBridge; resolver threads settle themselves once handed off. The
 maintainer there finishes the request without asking the user first (_A stuck
 sync_), and when the same stop recurs it changes
-`T3-RESOLVER.md` or the helpers so the resolver handles it next time.
+`T3-RESOLVER.md` or the helpers so the resolver handles it next time. The
+maintainer follows the same model rule (_A stuck sync_).
 Helpers require Bash, Git, `gh` on the host, SSH, jq, unzip, and flock.
 GitHub API access defaults to `t3-resolver/lazarus-gh.sh`, which runs `gh` on
 the Lazarus host over SSH with each argument quoted (override with `FORK_GH`, a
