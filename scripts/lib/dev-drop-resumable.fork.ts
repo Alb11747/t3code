@@ -14,6 +14,15 @@ export class DevRunnerResumableDropError extends Schema.TaggedError<DevRunnerRes
   }
 }
 
+export class DevRunnerLegacyDatabaseError extends Schema.TaggedError<DevRunnerLegacyDatabaseError>()(
+  "DevRunnerLegacyDatabaseError",
+  { databasePath: Schema.String },
+) {
+  override get message(): string {
+    return `Refusing to start: ${this.databasePath} is a V1 database the server would import and then resume, and its resumable threads cannot be dropped first. Seed with \`vp run migrate-dev-db\` instead, or set T3CODE_DEV_KEEP_RESUMABLE=1 if it holds no live threads.`;
+  }
+}
+
 /**
  * Dev and live share ~/.claude and ~/.codex, so a resumable thread copied from live data resumes
  * a live provider session. The database can arrive by any route (a raw copy skips seeding), so this
@@ -23,19 +32,28 @@ export const dropResumableBeforeStart = Effect.fn("dev-runner.dropResumableBefor
   function* (input: { readonly stateDir: string; readonly env: NodeJS.ProcessEnv }) {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    const exists = (file: string) => fs.exists(file).pipe(Effect.orElseSucceed(() => false));
     const databasePath = path.join(input.stateDir, "statev2.sqlite");
-    if (!(yield* fs.exists(databasePath).pipe(Effect.orElseSucceed(() => false)))) return;
+    const legacyPath = path.join(input.stateDir, "state.sqlite");
+    const hasDatabase = yield* exists(databasePath);
+    // The server imports a V1 state.sqlite only while statev2.sqlite is missing; an empty one holds nothing.
+    const legacySize = yield* fs.stat(legacyPath).pipe(
+      Effect.map((info) => Number(info.size)),
+      Effect.orElseSucceed(() => 0),
+    );
+    if (!hasDatabase && legacySize === 0) return;
     if (input.env.T3CODE_DEV_KEEP_RESUMABLE === "1") {
       yield* Effect.logWarning(
-        `[dev-runner] T3CODE_DEV_KEEP_RESUMABLE=1: keeping resumable threads in ${databasePath}. A thread copied from live data will resume its live provider session.`,
+        `[dev-runner] T3CODE_DEV_KEEP_RESUMABLE=1: keeping resumable threads in ${input.stateDir}. A thread copied from live data will resume its live provider session.`,
       );
       return;
     }
+    if (!hasDatabase) {
+      return yield* new DevRunnerLegacyDatabaseError({ databasePath: legacyPath });
+    }
     const repoRoot = path.dirname(path.dirname(import.meta.dirname));
     const live = path.join(yield* HostProcess.HomeDirectory, ".t3", "userdata", "statev2.sqlite");
-    const onlyLive = (yield* fs.exists(live).pipe(Effect.orElseSucceed(() => false)))
-      ? ["--only-families-in", live]
-      : [];
+    const onlyLive = (yield* exists(live)) ? ["--only-families-in", live] : [];
     const exitCode = yield* ChildProcess.make(
       yield* HostProcess.ExecutablePath,
       [

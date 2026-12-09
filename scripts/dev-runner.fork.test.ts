@@ -44,7 +44,11 @@ const exited = (code: number) =>
 const startWithDatabase = (
   dropExitCode: number,
   environment: Record<string, string> = {},
-  options: { readonly mode?: "dev:server" | "dev:web"; readonly liveDatabase?: boolean } = {},
+  options: {
+    readonly mode?: "dev:server" | "dev:web";
+    readonly liveDatabase?: boolean;
+    readonly legacyOnly?: boolean;
+  } = {},
 ) =>
   Effect.gen(function* () {
     const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3code-dev-drop-"));
@@ -52,8 +56,12 @@ const startWithDatabase = (
       Effect.sync(() => NodeFS.rmSync(home, { recursive: true, force: true })),
     );
     NodeFS.mkdirSync(NodePath.join(home, "userdata"));
-    const database = NodePath.join(home, "userdata", "statev2.sqlite");
-    NodeFS.writeFileSync(database, "");
+    const database = NodePath.join(
+      home,
+      "userdata",
+      options.legacyOnly ? "state.sqlite" : "statev2.sqlite",
+    );
+    NodeFS.writeFileSync(database, options.legacyOnly ? "SQLite format 3\0" : "");
     const live = NodePath.join(home, "user", ".t3", "userdata", "statev2.sqlite");
     if (options.liveDatabase) {
       NodeFS.mkdirSync(NodePath.dirname(live), { recursive: true });
@@ -135,6 +143,23 @@ it.layer(NodeServices.layer)("dev-runner resumable drop", (it) => {
       const run = yield* startWithDatabase(1, {}, { mode: "dev:web" });
       assert.isTrue(run.result._tag === "Success");
       assert.isUndefined(run.drop);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses a V1 database the server would import, unless kept explicitly", () =>
+    Effect.gen(function* () {
+      const refused = yield* startWithDatabase(0, {}, { legacyOnly: true });
+      assert.isTrue(
+        refused.result._tag === "Failure" &&
+          refused.result.failure._tag === "DevRunnerLegacyDatabaseError",
+      );
+      assert.isFalse(refused.serverStarted);
+      const kept = yield* startWithDatabase(
+        0,
+        { T3CODE_DEV_KEEP_RESUMABLE: "1" },
+        { legacyOnly: true },
+      );
+      assert.isTrue(kept.result._tag === "Success");
     }).pipe(Effect.scoped),
   );
 
