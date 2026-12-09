@@ -782,7 +782,7 @@ and the candidate waits for a person.
 
 An open sync request blocks every push to `main`. A sync is stuck when its tracking issue says **Needs local resolution** or leaves a candidate for a person, when it has had no update for three hours, or when a clean merge failed its checks. That last case has no tracking issue, so use the open review PR from `sync/candidate` into `upstream-main` as "the issue". If a stuck sync blocks you or was handed to you, take it over without asking and fix what stopped it (_When something blocks your work_). A watcher does the same when the sync it watches becomes stuck.
 
-One agent owns it: if another agent claimed it on the issue within the last three hours, wait; otherwise comment that you have it. Fetch `origin` before each push to `main` or `sync/candidate`, and stop if either moved without you.
+One agent owns it: if another agent claimed it on the issue within the last three hours, wait; otherwise comment that you have it. On Lazarus, the standing maintainer thread **Maintain Fork Upstream Sync Resolver** takes resolver failures itself through `claim-request.sh`, so also check the request ledger (`requests/<run_id>.json` under the resolver home) for a `claimed` status before you claim. It reports to the T3 fork lead, who owns sync recovery. Fetch `origin` before each push to `main` or `sync/candidate`, and stop if either moved without you.
 
 Where the fix goes:
 
