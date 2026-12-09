@@ -23,15 +23,19 @@ import { accountLabel } from "../chat/threadAccountChoice.fork";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
+import { orderByUsageDriver } from "@t3tools/shared/usageProviderOrder";
 
 const ROUTER_PROVIDERS: ReadonlyArray<{
   readonly provider: RouterProvider;
   readonly driver: string;
   readonly name: string;
-}> = [
-  { provider: "claude", driver: "claudeAgent", name: "Claude" },
-  { provider: "codex", driver: "codex", name: "Codex" },
-];
+}> = orderByUsageDriver(
+  [
+    { provider: "claude", driver: "claudeAgent", name: "Claude" },
+    { provider: "codex", driver: "codex", name: "Codex" },
+  ],
+  ({ driver }) => driver,
+);
 
 /** Fork: whether a hub snapshot lists quota-router accounts, so its routing is worth reading. */
 export function routesThreads(source: UsageLimitSourceSnapshot): boolean {

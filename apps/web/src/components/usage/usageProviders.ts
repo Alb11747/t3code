@@ -1,6 +1,7 @@
 import type { UsageProviderKind } from "@t3tools/contracts";
 
 import { PROVIDER_DISPLAY_NAMES, ProviderDriverKind } from "@t3tools/contracts";
+import { orderByUsageDriver } from "@t3tools/shared/usageProviderOrder";
 
 import type { UsageMetric } from "./usageShortcuts";
 
@@ -53,7 +54,11 @@ export const PROVIDER_PRESENTATION = {
   },
 } satisfies Record<UsageProviderKind, UsageProviderPresentation>;
 
-export const PROVIDER_ORDER = Object.keys(PROVIDER_PRESENTATION) as UsageProviderKind[];
+// Fork: the shared usage provider order leads; the rest keep this object's key order.
+export const PROVIDER_ORDER = orderByUsageDriver(
+  Object.keys(PROVIDER_PRESENTATION) as UsageProviderKind[],
+  (provider) => PROVIDER_PRESENTATION[provider].driverKind,
+);
 
 export function providersWithUsage(
   totals: readonly {
