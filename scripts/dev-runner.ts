@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
 import { Argument, Command, Flag } from "effect/cli";
 import { ChildProcess } from "effect/process";
 
+import { dropResumableBeforeStart } from "./lib/dev-drop-resumable.fork.ts";
 import { assertNotLiveHome } from "./lib/dev-live-home.fork.ts";
 import { defaultDevMemoryLimitBytes, enforceDevMemoryLimit } from "./lib/dev-memory-limit.ts";
 import { acquireDevRunnerLock } from "./lib/dev-runner-lock.ts";
@@ -955,6 +956,15 @@ export const runDevRunnerWithInput = Effect.fn("dev-runner.runDevRunnerWithInput
     worktreeHome: baseDir === worktreeHome ? worktreeHome : undefined,
     env,
   });
+  if (input.mode !== "dev:web" && !input.allowLiveHome) {
+    const path = yield* Path.Path;
+    yield* dropResumableBeforeStart({
+      stateDir: env.T3CODE_HOME
+        ? path.join(env.T3CODE_HOME, "userdata")
+        : path.join(baseDir, "dev"),
+      env,
+    });
+  }
 
   const args = [...(built ? BUILT_DEV_ARGS : MODE_ARGS[input.mode]), ...input.runArgs];
   const spawnCommand = yield* resolveSpawnCommand("vp", args, { env });
