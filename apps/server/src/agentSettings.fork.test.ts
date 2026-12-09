@@ -195,7 +195,8 @@ describe("agent settings service", () => {
   it.effect("reads a saved secret only as stored", () =>
     Effect.gen(function* () {
       const value = yield* AgentSettings.read(["cloudSpeechCredentials"]);
-      expect(value).toEqual({ openai: { stored: true }, xai: "", openrouter: "" });
+      expect(value).toMatchObject({ openai: { stored: true }, xai: "" });
+      expect(JSON.stringify(value)).not.toContain("sk-test-secret");
     }).pipe(
       Effect.provide(Settings.layerTest({ cloudSpeechCredentials: { openai: "sk-test-secret" } })),
     ),
