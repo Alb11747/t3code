@@ -1,4 +1,9 @@
-import type { EnvironmentId, OrchestrationV2Run, RunId } from "@t3tools/contracts";
+import {
+  codexPromptPredictionEnabled,
+  type EnvironmentId,
+  type OrchestrationV2Run,
+  type RunId,
+} from "@t3tools/contracts";
 import { useSyncExternalStore } from "react";
 
 import type { Thread } from "../../types";
@@ -65,7 +70,11 @@ export function usePromptSuggestion(
   runs: ReadonlyArray<OrchestrationV2Run>,
 ): { readonly suggestion: string | null; readonly dismiss: () => void } {
   // Older servers decode the missing setting as false, so true also proves the method exists.
-  const enabled = useServerConfigs().get(environmentId)?.settings.promptSuggestionsEnabled === true;
+  const settings = useServerConfigs().get(environmentId)?.settings;
+  // Fork: the free Codex prediction publishes through this channel without the Labs switch.
+  const enabled =
+    settings !== undefined &&
+    (settings.promptSuggestionsEnabled === true || codexPromptPredictionEnabled(settings));
   const { data } = useEnvironmentQuery(
     // A local draft has no run, and so no suggestion, until its first send.
     enabled && thread?.latestRun

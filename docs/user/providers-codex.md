@@ -58,3 +58,11 @@ T3 Code can also run its own Codex runtime on a ChatGPT account connection. Open
 ## OpenAI Chrome extension
 
 Using your signed-in Chrome profile via [OpenAI's Chrome extension](https://learn.chatgpt.com/docs/chrome-extension) requires a browser connection for the Codex thread. For remote environments, forward the remote page's port or use a reachable URL—T3 Code's built-in preview browser uses its own separate session.
+
+## Free next-prompt prediction
+
+Turn on **Free next-prompt prediction** in the Codex provider settings to predict your next prompt after a turn started by your own message finishes. It asks ChatGPT's composer prediction service, which doesn't use your Codex usage, and shows the result in the empty composer like **Settings → Labs → Suggest next prompt**: press `Tab` or `Right Arrow` to accept or `Escape` to dismiss.
+
+- It needs ChatGPT sign-in through Codex, including when Codex uses a custom model provider such as a proxy.
+- Agent messages, automatic wakes, scheduled tasks and delegated threads don't get predictions.
+- While it is on, Codex uses it instead of the Labs suggestion, which spends usage. Claude still follows the Labs setting.

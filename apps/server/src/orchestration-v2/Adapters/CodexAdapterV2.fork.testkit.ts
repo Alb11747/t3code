@@ -2,9 +2,12 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  CodexSettings,
+  EnvironmentId,
   type OrchestrationV2ProviderThread,
   RunAttemptId,
-  type ThreadId,
+  ScheduledTaskId,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -24,8 +27,10 @@ import type * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import type * as Path from "effect/Path";
 import * as Random from "effect/Random";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import { FetchHttpClient } from "effect/http";
 import { TestClock } from "effect/testing";
 
 import * as HubModelAliases from "../../provider/HubModelAliases.fork.ts";
@@ -33,6 +38,7 @@ import * as CodexAdapterV2 from "./CodexAdapterV2.ts";
 import type { withCodexReplayChildMetadata } from "./CodexAdapterV2.testkit.ts";
 
 type ReplayEntry = CodexReplay.CodexAppServerReplayEntry;
+const decodeCodexSettings = Schema.decodeSync(CodexSettings);
 
 export interface CodexAdapterForkSuiteInput {
   readonly makeCodexReplayHarness: (
@@ -44,6 +50,9 @@ export interface CodexAdapterForkSuiteInput {
     decorateClient?: (
       client: CodexClient.CodexAppServerClient["Service"],
     ) => CodexClient.CodexAppServerClient["Service"],
+    beforeEmitInbound?: undefined,
+    onUsageLimits?: undefined,
+    labsPromptSuggestions?: Effect.Effect<boolean>,
   ) => Effect.Effect<
     {
       readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
@@ -1902,6 +1911,156 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
             NodeServices.layer,
             NodeCrypto.layer,
             fullRetryDelays,
+          ),
+        ),
+      ),
+    );
+  });
+
+  describe("free composer prediction", () => {
+    const settings = { ...decodeCodexSettings({}), promptSuggestions: true };
+    const sse = (text: string) =>
+      `data: ${JSON.stringify({ type: "response.output_text.delta", delta: text })}\n\ndata: {"type":"response.completed"}\n\n`;
+    const fetch: typeof globalThis.fetch = async (_url, init) =>
+      init?.method === "GET"
+        ? Response.json({ is_enabled: true, prompt: "Predict" })
+        : new Response(sse('{"suggestion":"Add tests"}'));
+    const predictionClient =
+      (authRequests: Array<unknown>, completed: Deferred.Deferred<void>) =>
+      (
+        client: CodexClient.CodexAppServerClient["Service"],
+      ): CodexClient.CodexAppServerClient["Service"] => ({
+        ...client,
+        request: ((method: string, params: unknown) => {
+          if (method === "getAuthStatus") {
+            authRequests.push(params);
+            return Effect.succeed({ authMethod: "chatgpt", authToken: "token" });
+          }
+          // Session startup reads config from the replay; only the prediction's read is local.
+          if (method === "config/read" && authRequests.length > 0)
+            return Effect.succeed({ config: {} });
+          if (method === "thread/read") return Effect.succeed({ thread: { turns: [] } });
+          return client.raw.request(method, params);
+        }) as CodexClient.CodexAppServerClient["Service"]["request"],
+        raw: {
+          ...client.raw,
+          request: (method: string, params: unknown) =>
+            method === "account/read"
+              ? Effect.succeed({
+                  workspaceRouting: {
+                    backendOrigin: "https://chatgpt.example",
+                    chatgptAccountId: "account",
+                  },
+                })
+              : client.raw.request(method, params),
+        } as CodexClient.CodexAppServerClient["Service"]["raw"],
+        handleServerNotification: (method, handler) =>
+          client.handleServerNotification(method, (payload) =>
+            handler(payload).pipe(
+              Effect.tap(() =>
+                method === "turn/completed" ? Deferred.succeed(completed, undefined) : Effect.void,
+              ),
+            ),
+          ),
+      });
+
+    it.effect.each([
+      { name: "direct web prompt", predict: true },
+      { name: "agent message", predict: false },
+      { name: "scheduled task", predict: false },
+      { name: "delegated thread", predict: false },
+    ] as const)("replaces Labs sampling and predicts only for a $name", ({ name, predict }) =>
+      Effect.gen(function* () {
+        const nativeThreadId = "free-prediction-thread";
+        const nativeTurnId = "free-prediction-turn";
+        const prompt = "Implement";
+        const completed = yield* Deferred.make<void>();
+        const authRequests: Array<unknown> = [];
+        const requests: Array<string> = [];
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: `free-prediction-${name}`,
+            entries: [
+              ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt }),
+              {
+                type: "emit_inbound",
+                frame: {
+                  method: "turn/completed",
+                  params: {
+                    threadId: nativeThreadId,
+                    turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                  },
+                },
+              },
+            ],
+          }),
+          undefined,
+          (method) => Effect.sync(() => requests.push(method)),
+          undefined,
+          { settings },
+          predictionClient(authRequests, completed),
+          undefined,
+          undefined,
+          Effect.succeed(true),
+        ).pipe(Effect.provideService(FetchHttpClient.Fetch, fetch));
+        const turnInput = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("free-prediction-attempt"),
+          text: prompt,
+        });
+        const message =
+          name === "agent message"
+            ? { ...turnInput.message, createdBy: "agent" as const, creationSource: "mcp" as const }
+            : name === "scheduled task"
+              ? { ...turnInput.message, scheduledTaskId: ScheduledTaskId.make("free-task") }
+              : {
+                  ...turnInput.message,
+                  createdBy: "user" as const,
+                  creationSource: "web" as const,
+                };
+        const appThread =
+          name === "delegated thread"
+            ? {
+                ...turnInput.appThread,
+                delegatedFrom: {
+                  environmentId: EnvironmentId.make("free-prediction-parent-env"),
+                  threadId: ThreadId.make("free-prediction-parent"),
+                  title: "Parent",
+                },
+              }
+            : turnInput.appThread;
+        yield* harness.runtime
+          .startTurn({ ...turnInput, message, appThread })
+          .pipe(Effect.provideService(FetchHttpClient.Fetch, fetch));
+        yield* Deferred.await(completed);
+        if (predict) {
+          yield* harness.until(() =>
+            harness.events.some((event) => event.type === "prompt_suggestion.updated"),
+          );
+          assert.deepEqual(
+            harness.events.flatMap((event) =>
+              event.type === "prompt_suggestion.updated" ? [[event.runId, event.text]] : [],
+            ),
+            [[turnInput.runId, "Add tests"]],
+          );
+        } else {
+          yield* TestClock.adjust("0 millis");
+          assert.isFalse(
+            harness.events.some((event) => event.type === "prompt_suggestion.updated"),
+          );
+        }
+        assert.lengthOf(authRequests, predict ? 1 : 0);
+        assert.notInclude(requests, "thread/sample", "Labs sampling never runs alongside");
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
           ),
         ),
       ),
