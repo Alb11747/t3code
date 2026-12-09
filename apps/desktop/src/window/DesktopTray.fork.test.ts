@@ -129,11 +129,9 @@ describe("DesktopTray", () => {
       assert.deepEqual(menuLabels(), [`Open ${displayName}`, undefined, `Quit ${displayName}`]);
 
       yield* applyLanguage("fr");
-      assert.deepEqual(menuLabels(), [
-        `Ouvrir ${displayName}`,
-        undefined,
-        `Quitter ${displayName}`,
-      ]);
+      // Fork copy is English-only, so the fork's "Open" label falls back to English;
+      // upstream's "Quit" label changing proves the menu was rebuilt.
+      assert.deepEqual(menuLabels(), [`Open ${displayName}`, undefined, `Quitter ${displayName}`]);
       assert.lengthOf(trays, 1);
     }).pipe(
       Effect.ensuring(applyLanguage("en")),
