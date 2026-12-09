@@ -6655,7 +6655,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Thread ${command.threadId} unread point ${command.unreadFrom} is not a valid timestamp.`,
         });
       }
-      markUnreadVisitedAt = DateTime.subtract(unreadFrom.value, { milliseconds: 1 });
+      // A future point would hide new activity until then, and forward-only visits could not undo it.
+      markUnreadVisitedAt = DateTime.min(
+        DateTime.subtract(unreadFrom.value, { milliseconds: 1 }),
+        yield* DateTime.now,
+      );
     } else if (command.type === "thread.mark-unread") {
       const shell = yield* projectionStore
         .getThreadShell(command.threadId)

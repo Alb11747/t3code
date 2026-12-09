@@ -12,6 +12,7 @@ import { TimelineRowCtx } from "./timelineRowContext";
 import { useMarkUnreadFromHere } from "./useMarkUnreadFromHere.fork";
 
 // Right-clicks here keep the browser's own menu: links, media, code, fields, and selected text.
+// Shift+right-click always does, for Inspect, Translate and similar.
 const NATIVE_MENU_TARGETS = "a, img, video, audio, pre, code, input, textarea, [contenteditable]";
 
 /**
@@ -19,7 +20,7 @@ const NATIVE_MENU_TARGETS = "a, img, video, audio, pre, code, input, textarea, [
  * without preventing the event when the browser's own menu fits better.
  */
 export function openMarkUnreadMenu(event: ReactMouseEvent, onMark: () => void) {
-  if (event.defaultPrevented) return;
+  if (event.defaultPrevented || event.shiftKey) return;
   const target = event.target;
   if (target instanceof Element && target.closest(NATIVE_MENU_TARGETS)) return;
   if (window.getSelection()?.isCollapsed === false) return;
