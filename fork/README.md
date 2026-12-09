@@ -26,6 +26,10 @@ one-time cold starts after a planned restart are fine.
 - **Idle gaps, keep-warm holds, and question waits:** preserve `ClaudeKeepWarm.fork.ts` (`X-T3-Keep-Warm: 1`, `CLAUDE_STREAM_IDLE_TIMEOUT_MS`, `routerHoldDeadline`, and stall actions) and `ClaudeQuestionWait.fork.ts` (keeping `AskUserQuestion` waits under the reported cache TTL); letting a retry/stall watchdog abort a held request or waiting past cache expiry turns a cheap keep-warm read into a cold rewrite.
 - **Compaction and cold-context guards:** keep `IdleCompaction.ts` / `IdleCompactionService.ts` (`LEAD_MS`, reuse tiers, warm-only idle compaction, `compactBeforeCacheExpires`) and the cold-Claude `contextPolicy` (`compact` vs `keep`) guard intact so account moves use a warm compaction and queued or scheduled messages wait for prerequisite compaction.
 
+## Hold and stall notices
+
+An owner (a delegated task's parent or a thread's `reportTo` owner) hears of a router hold or stall only when it starts, changes account or kind, ends early or fails; an unchanged router re-check sends nothing (router rules, section 3.3 (CLIProxyQuotaRouter docs/rules.md)). Delegated usage-hold notices compare only account, kind and reset (`sameDelegatedUsageHold`), so new release times, reset jitter under a minute and reason or flag changes stay silent. Why: on Dec 9, re-check notices for seven held delegates woke the dailies coordinator about 20 times in an hour, each a full-context turn.
+
 ## User-requested issues and pull requests
 
 Follow the [upstream posting rules](AGENTS.md#upstream-issues-and-pull-requests).

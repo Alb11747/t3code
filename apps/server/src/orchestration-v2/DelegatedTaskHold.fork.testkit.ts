@@ -442,11 +442,11 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
       1,
     );
 
-    // Router rechecks re-derive the reset; sub-second jitter across a minute boundary is the
-    // same hold, as is a new release time.
+    // Router rechecks re-derive the reset; jitter of a second or less across a minute boundary is
+    // the same hold, as is a new release time.
     for (const [label, shiftMs] of [
       ["early", -200],
-      ["late", 200],
+      ["late", 1000],
     ] as const) {
       const jittered = {
         ...coldRecheck,
@@ -513,17 +513,17 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
         keepWarm: { ...reopened.payload.keepWarm, releaseAt: resetAt },
       },
     });
-    const parentAfterReopen = yield* orchestrator.getThreadProjection(parentThreadId);
-    const wakesAfterReopen = holdNotices(childThreadId, parentAfterReopen, run.delegatedTaskId!);
-    assert.lengthOf(wakesAfterReopen, 2);
-    const reopenedWake = wakesAfterReopen.find((row) => row.id !== wake!.id)!;
-    assert.include(reopenedWake.text, "short-session cap");
-    const reopenedWakeRun = parentAfterReopen.runs.find(
-      (row) => row.userMessageId === reopenedWake.id,
-    )!;
-    assert.equal(reopenedWakeRun.status, "queued");
+    // A hold that ends and recurs with only different flags is the same hold for the owner.
+    assert.lengthOf(
+      holdNotices(
+        childThreadId,
+        yield* orchestrator.getThreadProjection(parentThreadId),
+        run.delegatedTaskId!,
+      ),
+      1,
+    );
 
-    // Back to the first hold's details: the owner last heard of the second, so it hears again.
+    // A warm stall and a pin hold are different kinds; back to the pin, the owner hears again.
     type HoldPayload = Omit<typeof reopened.payload, "keepWarm"> & {
       readonly keepWarm: ClaudeKeepWarmHold;
     };
@@ -561,11 +561,21 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
           run.delegatedTaskId!,
         );
       });
+    const { kind: _pin, ...stalled } = hold.payload.keepWarm;
+    const afterStall = yield* observeHold("stalled", stalled);
+    assert.lengthOf(afterStall, 2);
+    assert.isTrue(afterStall.some((row) => row.text.includes("is stalled on a usage limit")));
     assert.lengthOf(yield* observeHold("first-again", hold.payload.keepWarm), 3);
+    const otherAccount = { ...hold.payload.keepWarm, account: "other@example.com" };
+    assert.lengthOf(yield* observeHold("other-account", otherAccount), 4);
+    assert.lengthOf(
+      yield* observeHold("other-account-rechecked", { ...otherAccount, releaseAt: resetAt }),
+      4,
+    );
 
     // An unknown reset repeats each check time; only a known reset is new.
     const unknown = { ...hold.payload.keepWarm, resetUnknown: true, resetAt: releaseAt };
-    assert.lengthOf(yield* observeHold("unknown-reset", unknown), 4);
+    assert.lengthOf(yield* observeHold("unknown-reset", unknown), 5);
     const laterCheck = DateTime.formatIso(DateTime.add(now, { minutes: 10 }));
     assert.lengthOf(
       yield* observeHold("unknown-reset-checked", {
@@ -573,14 +583,14 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
         releaseAt: laterCheck,
         resetAt: laterCheck,
       }),
-      4,
+      5,
     );
     const laterResetAt = DateTime.formatIso(DateTime.add(now, { hours: 5 }));
     const afterKnown = yield* observeHold("known-reset", {
       ...hold.payload.keepWarm,
       resetAt: laterResetAt,
     });
-    assert.lengthOf(afterKnown, 5);
+    assert.lengthOf(afterKnown, 6);
     assert.isTrue(afterKnown.some((row) => row.text.includes(laterResetAt)));
 
     // A notice discarded unread in a recheck gap is sent again on the next observation.
@@ -604,7 +614,7 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
         threadId: parentThreadId,
         runId: pending!.id,
       });
-      assert.lengthOf(yield* observeHold(`rechecked-${round}`, known), 5 + round);
+      assert.lengthOf(yield* observeHold(`rechecked-${round}`, known), 6 + round);
     }
     assert.lengthOf(yield* pendingKnown, 1);
 

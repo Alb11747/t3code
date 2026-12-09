@@ -29,10 +29,9 @@ export const codexHoldKey = (runId: RunId, hold?: CodexUsageHold) =>
   `${CODEX_HOLD_KEY}${encodeURIComponent(runId)}:${hold === undefined ? "" : encodeURIComponent(hold.token)}`;
 
 /**
- * A hold notice's identity is only the hold state the owner sees, not item ids, wait starts, the
- * next release or check time, or a moving unknown reset; `sameDelegatedUsageHold` also absorbs
- * sub-minute jitter in a known reset. Limitation: a hold that ends and recurs in one run with identical details
- * sends no second notice; the owner's last notice still describes it.
+ * A hold notice's ID records the hold the owner was told, without the release time or a moving
+ * unknown reset. Limitation: a hold that ends and recurs in one run with the same account, kind
+ * and reset sends no second notice; the owner's last notice still describes it.
  */
 export const delegatedUsageHoldDetails = (hold: ClaudeKeepWarmHold) =>
   [
@@ -74,26 +73,31 @@ export function parseDelegatedUsageHoldNotice(messageId: string, prefix: string)
 // jitter and straddle a minute boundary. A reset that moves less than this is the same hold.
 const SAME_RESET_TOLERANCE_MS = 60_000;
 
+// Fields of `delegatedUsageHoldDetails` that make a new hold for the owner. The router re-checks
+// every few minutes and can flip reason, reserve, pacing, waiting, override or window flags while
+// the hold is unchanged for the owner, and each extra notice re-reads the owner's whole context.
+const ACCOUNT = 0;
+const RESET = 1;
+const KIND = 3;
+
 /**
- * Whether a sent notice's details describe `hold`: every field equal, except a known reset may
- * differ by under a minute. Comparing with the last notice sent keeps a slow drift from hiding a
- * reset that moved by minutes.
+ * Whether a sent notice's details describe `hold`: the same account and kind, and the same reset
+ * or one that moved by under a minute. Comparing with the last notice sent keeps a slow drift from
+ * hiding a reset that moved by minutes.
  */
 export function sameDelegatedUsageHold(details: string, hold: ClaudeKeepWarmHold) {
   const sent = details.split(":");
   const current = delegatedUsageHoldDetails(hold).split(":");
   if (sent.length !== current.length) return false;
-  return sent.every((part, index) => {
-    if (part === current[index]) return true;
-    if (index !== 1) return false;
-    const previous = Date.parse(decodeURIComponent(part));
-    const next = Date.parse(decodeURIComponent(current[index] ?? ""));
-    return (
-      Number.isFinite(previous) &&
-      Number.isFinite(next) &&
-      Math.abs(previous - next) < SAME_RESET_TOLERANCE_MS
-    );
-  });
+  if (sent[ACCOUNT] !== current[ACCOUNT] || sent[KIND] !== current[KIND]) return false;
+  if (sent[RESET] === current[RESET]) return true;
+  const previous = Date.parse(decodeURIComponent(sent[RESET] ?? ""));
+  const next = Date.parse(decodeURIComponent(current[RESET] ?? ""));
+  return (
+    Number.isFinite(previous) &&
+    Number.isFinite(next) &&
+    Math.abs(previous - next) < SAME_RESET_TOLERANCE_MS
+  );
 }
 
 export const isDelegatedUsageHoldNotice = (
