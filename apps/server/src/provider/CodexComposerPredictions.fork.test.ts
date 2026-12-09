@@ -597,7 +597,7 @@ describe("Codex composer predictions", () => {
         client: clientFor({}, true, [], [turn(2), turn(1)]),
       });
       assert.deepEqual(turnListRequests, [
-        { threadId: "native-thread", limit: 10, sortDirection: "desc", itemsView: "full" },
+        { threadId: "native-thread", limit: 10, sortDirection: "desc", itemsView: "summary" },
       ]);
       assert.deepEqual(history, ["ask 1", "reply 1", "ask 2", "reply 2"]);
     }),
