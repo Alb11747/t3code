@@ -33,7 +33,7 @@ on:
     - cron: "0 9 * * *"
 
 concurrency:
-  group: fork-pr-checks-${{ inputs.ref || 'weekly' }}
+  group: fork-pr-checks-${{ inputs.ref || 'backstop' }}
   cancel-in-progress: true
 
 permissions:

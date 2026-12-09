@@ -262,6 +262,11 @@ if (require.main === module) {
   const globs = lines(/^packages:\n((?:\s+- .*\n)+)/m.exec(workspace)[1]).map((line) =>
     line.replace(/^\s+- /, "").trim(),
   );
+  const unsupported = globs.find((glob) => !/^[\w.-]+(?:\/[\w.-]+)*(?:\/\*)?$/.test(glob));
+  if (unsupported) {
+    write(outputs(sha, undefined, { full: `unsupported workspace glob ${unsupported}` }));
+    process.exit(0);
+  }
   const dirs = globs.flatMap((glob) =>
     glob.endsWith("/*")
       ? lines(git("ls-tree", "-d", "--name-only", sha, `${glob.slice(0, -2)}/`))

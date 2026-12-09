@@ -109,7 +109,7 @@ jobs:
   quality:
     name: Quality
     needs: [plan]
-    if: ${{ !cancelled() && (needs.plan.result == 'success' || needs.plan.result == 'skipped' && needs.plan.outputs.skip != 'true') }}
+    if: ${{ !cancelled() && ((needs.plan.result == 'success' && needs.plan.outputs.skip != 'true') || needs.plan.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -147,7 +147,7 @@ jobs:
     name: Tests
     needs: [plan]
     if: >-
-      ${{ !cancelled() && (needs.plan.result == 'success' || needs.plan.result == 'skipped' && needs.plan.outputs.skip != 'true') && (needs.plan.outputs.selected != 'true' ||
+      ${{ !cancelled() && ((needs.plan.result == 'success' && needs.plan.outputs.skip != 'true') || needs.plan.result == 'skipped') && (needs.plan.outputs.selected != 'true' ||
       needs.plan.outputs.tests_full_filters != '' || needs.plan.outputs.tests_changed_filters != '') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -203,7 +203,7 @@ jobs:
   test_web:
     name: Web tests ${{ matrix.shard }}
     needs: [plan]
-    if: ${{ !cancelled() && (needs.plan.result == 'success' || needs.plan.result == 'skipped' && needs.plan.outputs.skip != 'true') && needs.plan.outputs.web_shards != '[]' }}
+    if: ${{ !cancelled() && ((needs.plan.result == 'success' && needs.plan.outputs.skip != 'true') || needs.plan.result == 'skipped') && needs.plan.outputs.web_shards != '[]' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -256,7 +256,7 @@ jobs:
   test_server:
     name: Server tests ${{ matrix.shard }}
     needs: [plan]
-    if: ${{ !cancelled() && (needs.plan.result == 'success' || needs.plan.result == 'skipped' && needs.plan.outputs.skip != 'true') && needs.plan.outputs.server_shards != '[]' }}
+    if: ${{ !cancelled() && ((needs.plan.result == 'success' && needs.plan.outputs.skip != 'true') || needs.plan.result == 'skipped') && needs.plan.outputs.server_shards != '[]' }}
     runs-on: ubuntu-24.04
     # A selected run's single shard can still select every test through a
     # config dependency the plan can't see; give it a full run's time.
