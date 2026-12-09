@@ -41,7 +41,11 @@ const exited = (code: number) =>
   });
 
 // Spawns are recorded, not run: the drop step's own behaviour is covered by migrate-dev-db.test.ts.
-const startWithDatabase = (dropExitCode: number, environment: Record<string, string> = {}) =>
+const startWithDatabase = (
+  dropExitCode: number,
+  environment: Record<string, string> = {},
+  options: { readonly mode?: "dev:server" | "dev:web"; readonly liveDatabase?: boolean } = {},
+) =>
   Effect.gen(function* () {
     const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3code-dev-drop-"));
     yield* Effect.addFinalizer(() =>
@@ -50,6 +54,11 @@ const startWithDatabase = (dropExitCode: number, environment: Record<string, str
     NodeFS.mkdirSync(NodePath.join(home, "userdata"));
     const database = NodePath.join(home, "userdata", "statev2.sqlite");
     NodeFS.writeFileSync(database, "");
+    const live = NodePath.join(home, "user", ".t3", "userdata", "statev2.sqlite");
+    if (options.liveDatabase) {
+      NodeFS.mkdirSync(NodePath.dirname(live), { recursive: true });
+      NodeFS.writeFileSync(live, "");
+    }
     const spawned: Array<{ readonly command: string; readonly args: ReadonlyArray<string> }> = [];
     const spawner = Layer.succeed(
       ChildProcessSpawner.ChildProcessSpawner,
@@ -63,7 +72,7 @@ const startWithDatabase = (dropExitCode: number, environment: Record<string, str
       }),
     );
     const result = yield* runDevRunnerWithInput({
-      mode: "dev:server",
+      mode: options.mode ?? "dev:server",
       t3Home: home,
       browser: undefined,
       autoBootstrapProjectFromCwd: undefined,
@@ -95,6 +104,7 @@ const startWithDatabase = (dropExitCode: number, environment: Record<string, str
       drop: spawned[dropIndex]?.args,
       serverStarted: spawned.slice(dropIndex + 1).some(({ command }) => command === "vp"),
       database,
+      live,
     };
   });
 
@@ -105,6 +115,26 @@ it.layer(NodeServices.layer)("dev-runner resumable drop", (it) => {
       assert.isTrue(run.result._tag === "Success");
       assert.deepEqual(run.drop?.slice(-2), ["--drop-resumable", run.database]);
       assert.isTrue(run.serverStarted);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("drops only families the live database also has, when there is one", () =>
+    Effect.gen(function* () {
+      const run = yield* startWithDatabase(0, {}, { liveDatabase: true });
+      assert.deepEqual(run.drop?.slice(-4), [
+        "--drop-resumable",
+        run.database,
+        "--only-families-in",
+        run.live,
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("skips the drop for dev:web, which starts no server", () =>
+    Effect.gen(function* () {
+      const run = yield* startWithDatabase(1, {}, { mode: "dev:web" });
+      assert.isTrue(run.result._tag === "Success");
+      assert.isUndefined(run.drop);
     }).pipe(Effect.scoped),
   );
 

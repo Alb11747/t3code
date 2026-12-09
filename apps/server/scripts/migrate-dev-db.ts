@@ -373,10 +373,12 @@ export class MigrateDevDbResumableWorkError extends Schema.TaggedError<MigrateDe
 /**
  * Drops, in place, every thread family a server started on `databasePath` would resume, and fails
  * if any remain. A database seeded by an older checkout can miss a recovery kind added since.
+ * With `onlyFamiliesIn`, only families whose root thread is also in that database (read-only) count,
+ * so threads the dev server created itself survive its restarts.
  */
 export const dropResumableFamilies = Effect.fn("dropResumableDevDbFamilies")(function* (
   databasePath: string,
-  options: RunMigrateDevDbOptions = {},
+  options: RunMigrateDevDbOptions & { readonly onlyFamiliesIn?: string | undefined } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -420,7 +422,24 @@ export const dropResumableFamilies = Effect.fn("dropResumableDevDbFamilies")(fun
   yield* ensureNotInUse(target);
   return yield* Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const resumable = yield* resumableThreadIds();
+    // Recovery queries read the current schema; the server would apply the same migrations at boot.
+    yield* runMigrations();
+    const onlyFamiliesIn = options.onlyFamiliesIn;
+    if (onlyFamiliesIn !== undefined) {
+      yield* sql`ATTACH DATABASE ${`${NodeURL.pathToFileURL(onlyFamiliesIn).href}?mode=ro`} AS families_source`;
+    }
+    const counted = Effect.fn("dropResumableDevDbFamilies.counted")(function* (
+      ids: ReadonlyArray<string>,
+    ) {
+      if (onlyFamiliesIn === undefined || ids.length === 0) return ids;
+      const rows = yield* sql<{ thread_id: string }>`
+        SELECT t.thread_id FROM orchestration_v2_projection_threads t
+        WHERE t.thread_id IN ${sql.in(ids)}
+          AND COALESCE(json_extract(t.payload_json, '$.lineage.rootThreadId'), t.thread_id) IN (
+            SELECT thread_id FROM families_source.orchestration_v2_projection_threads)`;
+      return rows.map((row) => row.thread_id);
+    });
+    const resumable = yield* counted(yield* resumableThreadIds());
     if (resumable.length > 0) {
       yield* sql`CREATE TEMP TABLE resumable_families (thread_id TEXT PRIMARY KEY)`;
       yield* sql`INSERT OR IGNORE INTO resumable_families
@@ -452,7 +471,8 @@ export const dropResumableFamilies = Effect.fn("dropResumableDevDbFamilies")(fun
         }),
       );
     }
-    const left = yield* resumableThreadIds();
+    const left = yield* counted(yield* resumableThreadIds());
+    if (onlyFamiliesIn !== undefined) yield* sql`DETACH DATABASE families_source`;
     if (left.length > 0) {
       return yield* new MigrateDevDbResumableWorkError({ databasePath, threads: left.length });
     }
@@ -788,6 +808,12 @@ export const migrateDevDbCommand = Command.make(
       Flag.optional,
       Flag.withDescription("Source database. Defaults to ~/.t3/userdata/statev2.sqlite."),
     ),
+    onlyFamiliesIn: Flag.String("only-families-in").pipe(
+      Flag.optional,
+      Flag.withDescription(
+        "With --drop-resumable, drop only families whose root thread is also in this database, opened read-only.",
+      ),
+    ),
     dropResumable: Flag.String("drop-resumable").pipe(
       Flag.optional,
       Flag.withDescription(
@@ -795,10 +821,12 @@ export const migrateDevDbCommand = Command.make(
       ),
     ),
   },
-  ({ projects, threadsPerProject, baseDir, source, dropResumable }) =>
+  ({ projects, threadsPerProject, baseDir, source, dropResumable, onlyFamiliesIn }) =>
     Effect.gen(function* () {
       if (Option.isSome(dropResumable)) {
-        const dropped = yield* dropResumableFamilies(dropResumable.value);
+        const dropped = yield* dropResumableFamilies(dropResumable.value, {
+          onlyFamiliesIn: Option.getOrUndefined(onlyFamiliesIn),
+        });
         yield* Console.log(`Dropped ${dropped} resumable threads.`);
         return;
       }
