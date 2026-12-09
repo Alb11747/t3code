@@ -10,8 +10,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 export const ORCHESTRATION_CACHE_SCHEMA_VERSION = 3 as const;
-// Versions 5 (full) and 6 (compact) lack either bounded human history or compaction fork evidence.
-export const ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION = 7 as const;
+// Older versions lack bounded history, compaction fork evidence, or deferred-turn folds.
+export const ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION = 9 as const;
 
 /**
  * The server snapshot the cached rows descend from. Written only for rows that have one, so a
@@ -35,7 +35,7 @@ export const StoredOrchestrationShellSnapshot = Schema.Struct({
 });
 
 export const StoredOrchestrationThreadSnapshot = Schema.Struct({
-  schemaVersion: Schema.Literal(ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION),
+  schemaVersion: Schema.Literals([7, ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION]),
   environmentId: EnvironmentId,
   threadId: ThreadId,
   snapshot: OrchestrationV2ThreadDetailSnapshot.mapFields((fields) => ({

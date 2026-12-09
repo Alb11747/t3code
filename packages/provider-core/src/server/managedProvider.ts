@@ -480,18 +480,23 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     function* (update) {
       const snapshotToPublish = yield* Ref.modify(snapshotStateRef, (state) => {
         const complete = update.complete && update.windows.length > 0;
-        const usageLimits = complete
-          ? resolveUsageLimitsAfterProbe({
-              driver: state.snapshot.driver,
-              published: state.snapshot.driver === "codex" ? state.snapshot.usageLimits : undefined,
-              probed: makeUsageLimits(update),
-            })
-          : applyUsageLimitsUpdate({
-              driver: state.snapshot.driver,
-              previous: state.snapshot.usageLimits,
-              update,
-              checkedAt: update.checkedAt,
-            });
+        const previous = state.snapshot.usageLimits;
+        const usageLimits = update.needsUsageAccess
+          ? previous?.needsUsageAccess
+            ? previous
+            : { checkedAt: update.checkedAt, windows: [], needsUsageAccess: true as const }
+          : complete
+            ? resolveUsageLimitsAfterProbe({
+                driver: state.snapshot.driver,
+                published: state.snapshot.driver === "codex" ? previous : undefined,
+                probed: makeUsageLimits(update),
+              })
+            : applyUsageLimitsUpdate({
+                driver: state.snapshot.driver,
+                previous,
+                update,
+                checkedAt: update.checkedAt,
+              });
         const { auth } = state.snapshot;
         const label = update.windows.length > 0 ? update.authLabel : undefined;
         const relabel =
@@ -829,7 +834,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     applyUsageLimits,
     publishUsageReading: (result: UsageLimitsProbeResult) =>
       applyUsageLimitsProbe(Effect.succeed(result)),
-    refreshUsage: refreshUsage(),
+    refreshUsage: () => refreshUsage(),
     get streamChanges() {
       return Stream.fromPubSub(changesPubSub);
     },

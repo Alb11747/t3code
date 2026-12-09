@@ -784,7 +784,7 @@ describe("makeManagedServerProvider", () => {
           });
           const fullProbe = yield* provider.refresh.pipe(Effect.forkChild);
           yield* Deferred.await(started);
-          yield* provider.refreshUsage!;
+          yield* provider.refreshUsage!();
           yield* Deferred.succeed(resume, undefined);
           const fromFull = yield* Fiber.join(fullProbe);
           const latest = yield* provider.getSnapshot;
@@ -880,7 +880,7 @@ describe("makeManagedServerProvider", () => {
             refreshOnInterval: false,
           });
           yield* Stream.take(provider.streamChanges, 1).pipe(Stream.runDrain);
-          yield* provider.refreshUsage!;
+          yield* provider.refreshUsage!();
           assert.strictEqual(yield* Ref.get(providerChecks), 1);
           assert.strictEqual(yield* Ref.get(usageChecks), 1);
           assert.strictEqual(yield* Ref.get(maintenanceChecks), 0);
@@ -896,7 +896,7 @@ describe("makeManagedServerProvider", () => {
           expectFreshPlan(yield* provider.getSnapshot);
           expectFreshPlan(yield* provider.refresh);
           const afterFullProbe = yield* Ref.get(maintenanceChecks);
-          yield* provider.refreshUsage!;
+          yield* provider.refreshUsage!();
           assert.strictEqual(yield* Ref.get(maintenanceChecks), afterFullProbe);
           const switched = yield* provider.getSnapshot;
           assert.strictEqual(switched.auth.email, "b@example.com");

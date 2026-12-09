@@ -273,7 +273,7 @@ export const writesThreads = <P, A, E, R>(
               yield* resolveInteractionMode(caller.limits.interactionMode, target.interactionMode);
               parentMessageSender = caller.caller?.id;
             } else {
-              yield* assertTargetWithinLimits(caller.limits, target);
+              yield* assertTargetWithinLimits(caller.limits, target, caller.scope.client);
             }
             yield* assertSameLink(caller, target);
           }

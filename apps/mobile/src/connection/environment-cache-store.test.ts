@@ -290,7 +290,7 @@ function makeDatabase() {
 }
 
 describe("mobile SQLite environment cache store", () => {
-  it.effect("loads a full record and compacts it on the next save without losing items", () =>
+  it.effect("loads a full record and saves it compact without losing items", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();
       const store = yield* make().pipe(
@@ -397,7 +397,7 @@ describe("mobile SQLite environment cache store", () => {
     }),
   );
 
-  it.effect("round-trips snapshots and restores shared items before returning to a consumer", () =>
+  it.effect("round-trips compact exactly and restores shared items before returning", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();
       const store = yield* make().pipe(

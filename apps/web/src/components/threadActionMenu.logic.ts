@@ -5,6 +5,7 @@ import {
   type CodexQuotaWait,
   type ContextMenuItem,
   type OrchestratorMcpPacedChoice,
+  type ThreadGroup,
   type ThreadPaced,
 } from "@t3tools/contracts";
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
@@ -52,6 +53,7 @@ export type ThreadActionMenuId =
   | "snooze"
   | `snooze:${string}`
   | "unsnooze"
+  | GroupMenuId
   | "rename"
   | "context-note"
   | "regenerate-title"
@@ -66,6 +68,9 @@ export type ThreadActionMenuId =
   | "copy-thread-id"
   | "archive"
   | "delete";
+
+/** `group` opens the dialog. `group:<id>` joins that group. `groups` is the submenu itself. */
+export type GroupMenuId = "groups" | "group" | `group:${string}` | "ungroup";
 
 export type DraftActionMenuId =
   | "copy"
@@ -135,6 +140,9 @@ export interface ThreadActionMenuState {
   readonly canFind?: boolean;
   /** False where no inline title editor is rendered, such as sidebar search results. */
   readonly canRename?: boolean;
+  readonly grouped?: boolean;
+  /** The groups this thread can join. */
+  readonly groups?: ReadonlyArray<ThreadGroup>;
   readonly branch: string | null;
   readonly projectFilter: {
     readonly label: string;
@@ -241,6 +249,52 @@ export function isThreadTriageAction(action: string): boolean {
   );
 }
 
+/** Lists the groups to join. With none to join, the entry opens the dialog for a new group. */
+export function buildGroupMenuItems(
+  state: {
+    readonly grouped: boolean;
+    readonly groups: ReadonlyArray<ThreadGroup>;
+    readonly disabled?: boolean;
+  },
+  resolve: MessageResolver = m,
+): ReadonlyArray<ContextMenuItem<GroupMenuId>> {
+  const { grouped, groups } = state;
+  const lock = state.disabled ? { disabled: true } : {};
+  return [
+    groups.length === 0
+      ? {
+          id: "group",
+          label: grouped ? resolve(msg("Move to group…")) : resolve(msg("Add to group…")),
+          icon: "list-tree",
+          ...lock,
+        }
+      : {
+          id: "groups",
+          label: grouped ? resolve(msg("Move to group")) : resolve(msg("Add to group")),
+          icon: "list-tree",
+          ...lock,
+          children: [
+            ...groups.map((group) => ({
+              id: `group:${group.id}` as const,
+              label: group.name,
+              ...lock,
+            })),
+            { id: "group", label: resolve(msg("New group…")), separatorBefore: true, ...lock },
+          ],
+        },
+    ...(grouped
+      ? [
+          {
+            id: "ungroup" as const,
+            label: resolve(msg("Remove from group")),
+            icon: "ungroup",
+            ...lock,
+          },
+        ]
+      : []),
+  ];
+}
+
 export function buildThreadActionMenuItems(
   state: ThreadActionMenuState,
   resolve: MessageResolver = m,
@@ -305,6 +359,9 @@ export function buildThreadActionMenuItems(
                 ],
               },
         ]
+      : []),
+    ...(state.grouped !== undefined
+      ? buildGroupMenuItems({ grouped: state.grouped, groups: state.groups ?? [] }, resolve)
       : []),
     {
       id: "rename",

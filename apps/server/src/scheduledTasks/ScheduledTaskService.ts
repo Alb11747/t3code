@@ -58,7 +58,10 @@ import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import { OrchestratorDispatchError } from "../orchestration-v2/Orchestrator.ts";
+import {
+  OrchestratorDispatchError,
+  OrchestratorThreadMovedError,
+} from "../orchestration-v2/Orchestrator.ts";
 import {
   DispatchModeLimit,
   exceededDispatchModeLimit,
@@ -110,6 +113,8 @@ const directRunFireKey = (taskId: ScheduledTaskId, startedAt: DateTime.DateTime,
   `${taskId}:${DateTime.toEpochMillis(startedAt)}:${trigger}`;
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
+const isThreadLaunchError = Schema.is(ThreadLaunchService.ThreadLaunchError);
+const isOrchestratorThreadMovedError = Schema.is(OrchestratorThreadMovedError);
 const PROMPT_TOO_LONG = "The filled-in prompt is too long.";
 const WEBHOOK_DELIVERY_RETENTION = 50;
 const WEBHOOK_DEDUPE_DELIVERY_RETENTION = 20;
@@ -417,9 +422,21 @@ function errorMessage(error: unknown): string {
 function dispatchErrorMessage(cause: Cause.Cause<unknown>): string {
   const failure = Cause.squash(cause);
   // Direct orchestration refusals are user-facing; nested defects can contain private data.
-  return isOrchestratorDispatchError(failure) && typeof failure.cause === "string"
-    ? (userFacingDispatchErrorMessage(failure.cause) ?? errorMessage(failure))
-    : errorMessage(failure);
+  if (isOrchestratorDispatchError(failure) && typeof failure.cause === "string") {
+    return userFacingDispatchErrorMessage(failure.cause) ?? errorMessage(failure);
+  }
+  // A launch's string causes are its own short reasons, such as "Project no longer exists.";
+  // its message only names the command id and step.
+  if (isThreadLaunchError(failure) && typeof failure.cause === "string") {
+    return failure.cause;
+  }
+  return errorMessage(failure);
+}
+
+/** A thread that moved to another environment refuses every later run here too. */
+function threadMovedAway(cause: Cause.Cause<unknown>): boolean {
+  const failure = Cause.squash(cause);
+  return isOrchestratorThreadMovedError(failure) && failure.state === "departed";
 }
 
 function webhookPath(taskId: string, token: string): string {
@@ -879,6 +896,7 @@ export const layerWithOutbox = Layer.effect(
       readonly status: "running" | "succeeded" | "failed";
       readonly error: string | null;
       readonly startedAtIso: string;
+      readonly disable: boolean;
       readonly pendingOutcome: {
         readonly threadId: ThreadId;
         readonly messageId: MessageId;
@@ -887,6 +905,7 @@ export const layerWithOutbox = Layer.effect(
       sql`
         UPDATE scheduled_tasks
         SET updated_at = ${input.completedAtIso},
+            ${input.disable ? sql`enabled = 0,` : sql``}
             next_run_at = ${input.nextRunAtIso},
             last_run_status = ${input.status},
             last_run_error = ${input.error},
@@ -944,18 +963,25 @@ export const layerWithOutbox = Layer.effect(
         ),
     );
 
-    // Reads every run row but only the candidate runs' messages, so the cost per
-    // due interval tracks the thread's run count, not its transcript.
+    // Reads only queued runs (and, for fresh-session tasks, any runs awaiting background work)
+    // plus their messages, so the cost per due interval stays bounded regardless of run history.
     const unfinishedOccurrence = Effect.fn("ScheduledTaskService.unfinishedOccurrence")(function* (
       taskId: ScheduledTaskId,
       threadId: ThreadId,
       freshSession: boolean,
     ) {
-      const { runs, providerThreads } = yield* threadManagement.getThreadRecords(threadId, [
-        "runs",
-        "providerThreads",
-      ]);
-      const queued = runs.filter((run) => run.status === "queued");
+      const { runs: queuedRuns, providerThreads } = freshSession
+        ? yield* threadManagement.getThreadRecords(threadId, ["runs", "providerThreads"], {
+            runStatuses: ["queued"],
+            providerThreadsWithPendingBackgroundTasksOnly: true,
+          })
+        : {
+            ...(yield* threadManagement.getThreadRecords(threadId, ["runs"], {
+              runStatuses: ["queued"],
+            })),
+            providerThreads: [],
+          };
+      const queued = queuedRuns.filter((run) => run.status === "queued");
       // A fresh session leaves the previous one alive, so an occurrence still waiting on its
       // background work would resume beside the next one.
       const awaitingRunIds = new Set(
@@ -969,7 +995,12 @@ export const layerWithOutbox = Layer.effect(
             )
           : [],
       );
-      const awaiting = runs.filter((run) => awaitingRunIds.has(run.id));
+      const awaiting =
+        awaitingRunIds.size === 0
+          ? []
+          : (yield* threadManagement.getThreadRecords(threadId, ["runs"], {
+              runIds: [...awaitingRunIds],
+            })).runs.filter((run) => awaitingRunIds.has(run.id));
       if (queued.length === 0 && awaiting.length === 0) return null;
       const candidateMessageIds = new Set([...queued, ...awaiting].map((run) => run.userMessageId));
       const { messages } = yield* threadManagement.getThreadRecords(threadId, ["messages"], {
@@ -1644,6 +1675,7 @@ export const layerWithOutbox = Layer.effect(
             taskId: active.id,
           });
         }
+        const moved = result._tag === "Failure" && threadMovedAway(result.cause);
         // One transaction, so an edit cannot land between reading the schedule and
         // writing the next run computed from it. The origin is read first: it reads
         // files, and the transaction holds SQLite's writer lock.
@@ -1652,14 +1684,18 @@ export const layerWithOutbox = Layer.effect(
           const [row] = yield* getRows(task.id);
           const current = row === undefined ? null : yield* decodeRow(row, origin);
           const scheduleSource = current ?? task;
+          // A save that pointed the task at another thread mid-run is not refused by this move.
+          const movedOff = moved && scheduleSource.threadId === active.threadId;
           const completed: ScheduledTask = {
             ...scheduleSource,
+            enabled: scheduleSource.enabled && !movedOff,
             updatedAt: iso(completedAt),
             lastRunAt: startedAtIso,
-            nextRunAt:
-              scriptNextRunAt !== null &&
-              scheduleSource.enabled &&
-              isSameSchedule(scheduleSource.schedule, active.schedule)
+            nextRunAt: movedOff
+              ? null
+              : scriptNextRunAt !== null &&
+                  scheduleSource.enabled &&
+                  isSameSchedule(scheduleSource.schedule, active.schedule)
                 ? scriptNextRunAt
                 : nextRunAfterRun({ ...scheduleSource, lastRunAt: startedAtIso }, completedAt),
             lastRunStatus,
@@ -1677,6 +1713,7 @@ export const layerWithOutbox = Layer.effect(
             status: lastRunStatus,
             error: lastRunError,
             startedAtIso,
+            disable: movedOff,
             pendingOutcome: threadId === null ? null : { threadId, messageId },
           });
           let written = false;

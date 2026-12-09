@@ -37,6 +37,8 @@ export interface QueuedThreadRun {
   readonly context?: Message["context"];
   /** After Stop the server still moves a queued command first, but rejects a steer. */
   readonly stopBlocksPromotion: boolean;
+  /** A fresh session or a requested result needs its own turn: it may skip compaction, not steer. */
+  readonly startsOwnTurn: boolean;
   /** Carries the attribution a sent message shows: automation, agent sender, or guest. */
   readonly message?: Message;
 }
@@ -263,6 +265,7 @@ export function deriveThreadQueueWorkflowState(
       stopBlocksPromotion:
         run.deliveryUncertain === true ||
         (stopRequested && !(message !== undefined && isSlashCommand(message))),
+      startsOwnTurn: run.freshContext === true || run.outputSchema !== undefined,
       ...(message?.context ? { context: message.context } : {}),
       ...(message ? { message } : {}),
     } satisfies QueuedThreadRun;

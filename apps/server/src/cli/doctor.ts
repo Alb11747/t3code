@@ -7,22 +7,16 @@ import * as Option from "effect/Option";
 import { Command, Flag, GlobalFlag, Prompt } from "effect/cli";
 
 import * as BootService from "../cloud/bootService.ts";
+import * as ServerConfig from "../config.ts";
 import * as DatabaseMaintenance from "../persistence/DatabaseMaintenance.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
+import { readServerSettingsFileFailure } from "../serverSettings.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import * as CliService from "./service.ts";
 
-// Pick the unit after rounding, so a size just under 1 GiB reads "1.00 GiB", not "1024.0 MiB".
-const formatBytes = (bytes: number) => {
-  const mebibytes = (bytes / 1024 ** 2).toFixed(1);
-  const kibibytes = Math.ceil(bytes / 1024);
-  return Number(mebibytes) >= 1024
-    ? `${(bytes / 1024 ** 3).toFixed(2)} GiB`
-    : kibibytes >= 1024
-      ? `${mebibytes} MiB`
-      : `${kibibytes} KiB`;
-};
+const formatBytes = DatabaseMaintenance.formatDatabaseBytes;
 
 // Fork: VACUUM writes the live data about three times (temporary copy, WAL, checkpoint).
 // 25-100 MB/s spans the disks seen so far; antivirus scanning the files can be far slower.
@@ -70,6 +64,15 @@ const lockServerHome = Effect.fn("runDoctor.lockServerHome")(function* (paths: {
         });
       }),
     }),
+  );
+});
+
+// The server only logs this and runs on defaults, which hides every custom provider.
+const reportSettingsFile = Effect.fn("runDoctor.reportSettingsFile")(function* () {
+  const failure = yield* readServerSettingsFileFailure;
+  if (Option.isNone(failure)) return;
+  yield* Console.log(
+    `Settings file rejected: ${failure.value.settingsPath}\n  T3 Code is using default settings and cannot save changes until this file is fixed:\n  ${failure.value.reason.replaceAll("\n", "\n  ")}`,
   );
 });
 
@@ -170,6 +173,19 @@ export const runDoctor = Effect.fn("runDoctor")(function* (
     return;
   }
   if (selected.includes("database")) {
+    // Check free space before pausing the background service or pruning the event store.
+    const shortfall = yield* DatabaseMaintenance.reclaimSpaceShortfall(
+      databasePath,
+      Math.max(0, status.databaseBytes - status.reclaimableBytes),
+    ).pipe(Effect.orElseSucceed(() => null));
+    if (shortfall !== null) {
+      return yield* new DatabaseMaintenance.DatabaseInsufficientSpaceError({
+        path: databasePath,
+        directory: shortfall.directory,
+        neededBytes: shortfall.neededBytes,
+        freeBytes: shortfall.freeBytes,
+      });
+    }
     const service = yield* BootService.BootService;
     yield* Console.log(
       "\nReclaiming database space. T3 Code can't open on this machine until this finishes; don't close this window. Each step is shown as it starts.",
@@ -225,6 +241,9 @@ export const doctorCommand = Command.make("doctor", {
       const config = yield* resolveCliAuthConfig(flags, logLevel, {
         prepareDirectories: !flags.dryRun,
       });
+      yield* reportSettingsFile().pipe(
+        Effect.provide(ManagedPolicy.layer.pipe(Layer.provideMerge(ServerConfig.layer(config)))),
+      );
       yield* runDoctor(config, { fix: flags.fix, dryRun: flags.dryRun }).pipe(
         Effect.provide(Layer.merge(DatabaseMaintenance.layer, CliService.layer(config))),
       );

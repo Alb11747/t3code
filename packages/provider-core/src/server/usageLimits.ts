@@ -152,10 +152,17 @@ export function resolveUsageLimitsAfterProbe(input: {
   if (probed?.unavailable?.reason === "probeFailed" && published && !published.unavailable) {
     return published;
   }
-  if (!published || !probed || published.unavailable || probed.unavailable) return probed;
-  return Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)
-    ? { ...probed, checkedAt: published.checkedAt, windows: published.windows }
-    : probed;
+  if (
+    published &&
+    probed &&
+    !published.unavailable &&
+    !probed.unavailable &&
+    !probed.needsUsageAccess &&
+    Date.parse(published.checkedAt) > Date.parse(probed.checkedAt)
+  ) {
+    return { ...probed, checkedAt: published.checkedAt, windows: published.windows };
+  }
+  return probed;
 }
 
 /** What a provider reports when its limits need the user's usage access first. */

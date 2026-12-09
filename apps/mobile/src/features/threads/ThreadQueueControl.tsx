@@ -305,13 +305,12 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
         const rowEditBlockedReason = editBlockedReason ?? m(entry.editBlockedReason);
         const controls = resolveThreadQueueRowControls({
           busy: busyRunId !== null,
-          // A fresh message starts its own turn: it may skip compaction, but not steer into a turn.
           canPromoteToSteer:
             !workspaceMissing &&
             entry.delivery !== "delivering" &&
             (workflow?.canPromoteToSteer ?? false) &&
-            !queuedRuns[index]!.stopBlocksPromotion &&
-            (run.freshContext !== true || workflow?.promoteSkipsCompaction === true),
+            !entry.stopBlocksPromotion &&
+            (!entry.startsOwnTurn || workflow?.promoteSkipsCompaction === true),
           canSendNow:
             !workspaceMissing && entry.delivery !== "delivering" && workflow?.canSendNow === true,
           editBlocked: rowEditBlockedReason !== null,

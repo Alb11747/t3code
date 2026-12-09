@@ -78,12 +78,37 @@ export class LegacyDatabaseHasUnmigratedRecordsError extends Schema.TaggedError<
   }
 }
 
+// Pick the unit after rounding, so a size just under 1 GiB reads "1.00 GiB", not "1024.0 MiB".
+export const formatDatabaseBytes = (bytes: number) => {
+  const mebibytes = (bytes / 1024 ** 2).toFixed(1);
+  const kibibytes = Math.ceil(bytes / 1024);
+  return Number(mebibytes) >= 1024
+    ? `${(bytes / 1024 ** 3).toFixed(2)} GiB`
+    : kibibytes >= 1024
+      ? `${mebibytes} MiB`
+      : `${kibibytes} KiB`;
+};
+
 export class DiskSpaceCheckError extends Schema.TaggedError<DiskSpaceCheckError>()(
   "DiskSpaceCheckError",
   { path: Schema.String, cause: Schema.Defect() },
 ) {
   override get message() {
     return "Could not check free disk space.";
+  }
+}
+
+export class DatabaseInsufficientSpaceError extends Schema.TaggedError<DatabaseInsufficientSpaceError>()(
+  "DatabaseInsufficientSpaceError",
+  {
+    path: Schema.String,
+    directory: Schema.String,
+    neededBytes: Schema.Number,
+    freeBytes: Schema.Number,
+  },
+) {
+  override get message() {
+    return `Reclaiming needs ${formatDatabaseBytes(this.neededBytes)} of free disk space in ${this.directory}. ${formatDatabaseBytes(this.freeBytes)} is free.`;
   }
 }
 
@@ -249,10 +274,13 @@ const make = Effect.gen(function* () {
         // Fork: the system temp directory may sit outside an antivirus exclusion for the data
         // directory, which slowed a 22 GiB copy to a few MB/s. Process-wide; reset after. A
         // directory SQLite refuses (Windows' read-only attribute) keeps the default location.
+        const resolvedPath = yield* fs
+          .realPath(databasePath)
+          .pipe(Effect.orElseSucceed(() => databasePath));
         yield* Effect.acquireUseRelease(
           sql
             .unsafe(
-              `PRAGMA temp_store_directory = '${path.dirname(databasePath).replaceAll("'", "''")}'`,
+              `PRAGMA temp_store_directory = '${path.dirname(resolvedPath).replaceAll("'", "''")}'`,
             )
             .pipe(
               Effect.catch((cause) =>
@@ -396,9 +424,15 @@ const freeBytes = (directory: string) =>
  */
 export const reclaimSpaceShortfall = Effect.fn("DatabaseMaintenance.reclaimSpaceShortfall")(
   function* (databasePath: string, liveBytes: number) {
+    const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
+    // SQLite keeps the VACUUM copy and WAL beside the resolved file, not beside a symlink to it.
+    const resolvedPath = yield* fs
+      .realPath(databasePath)
+      .pipe(Effect.orElseSucceed(() => databasePath));
+    const directory = path.dirname(resolvedPath);
     const neededBytes = 2 * Math.ceil(liveBytes * 1.1);
-    const free = yield* freeBytes(path.dirname(databasePath));
-    return free < neededBytes ? { neededBytes, freeBytes: free } : null;
+    const free = yield* freeBytes(directory);
+    return free < neededBytes ? { neededBytes, freeBytes: free, directory } : null;
   },
 );
