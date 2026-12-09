@@ -44,6 +44,8 @@ const CODEX: Exhaustive<CodexSettings> = {
   shadowHomePath: "user",
   launchArgs: "user",
   customModels: "agent",
+  // The composer prediction service spends no Codex usage, unlike the Labs suggestion.
+  promptSuggestions: "agent",
   autoCompactLimits,
   // Retired user preferences, still decoded from existing configs.
   idleCompactionEnabled: "user",
