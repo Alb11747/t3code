@@ -1,0 +1,48 @@
+import { OrchestratorMcpEnvironmentTarget, OrchestratorMcpFailure } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import { Tool, Toolkit } from "effect/ai";
+
+import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
+import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as Settings from "../../../serverSettings.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+
+const shared = {
+  failure: OrchestratorMcpFailure,
+  failureMode: "return" as const,
+  dependencies: [
+    McpInvocationContext.McpInvocationContext,
+    ThreadManagementService.ThreadManagementService,
+    ServerEnvironment.ServerEnvironment,
+    Settings.ServerSettingsService,
+    ThreadCommandExecutor.ThreadCommandExecutor,
+  ],
+};
+
+/** Fork: every server setting, as settings.json holds it. */
+const SettingsReadTool = Tool.make("t3_settings_read", {
+  ...shared,
+  description:
+    'Read this server\'s settings.json; a saved secret shows as `{ stored: true }`. `path` narrows it, e.g. `["providerInstances", "codex", "config"]`.',
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    path: Schema.optionalKey(Schema.Array(Schema.String)),
+  }),
+  success: Schema.Struct({ value: Schema.Unknown }),
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false);
+
+const SettingsUpdateTool = Tool.make("t3_settings_update", {
+  ...shared,
+  description:
+    "Change server settings with a JSON merge patch over settings.json: objects merge, `null` removes. Credentials, commands T3 runs, permission and spending switches, and remote access stay the user's: a patch touching them is refused whole, so ask the user. Live full-access or default caller only.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    patch: Schema.Record(Schema.String, Schema.Unknown),
+  }),
+  success: Schema.Struct({ changed: Schema.Unknown }),
+}).annotate(Tool.Destructive, true);
+
+export const SettingsToolkit = Toolkit.make(SettingsReadTool, SettingsUpdateTool);

@@ -1,0 +1,334 @@
+// Fork: which server settings agents may change through `t3_settings_update`. Agents keep settings
+// that tune their own work; the user keeps credentials, commands T3 runs, permission and spending
+// ceilings, and remote access. The records are exhaustive over the settings types, so a sync or
+// fork change that adds a key fails typecheck until someone decides who may change it here.
+import {
+  type AntigravitySettings,
+  type ClaudeSettings,
+  type CodexSettings,
+  PROJECT_SCOPED_SERVER_SETTING_KEYS,
+  type ProjectSettingsOverrides,
+  type ServerSettings,
+  type UsageLimitSourceConfig,
+  containsSecretReference,
+} from "@t3tools/contracts";
+
+/** `internal`: maintained by T3 itself. `theme`: written by `t3_theme_set`, which validates it. */
+type Owner = "agent" | "user" | "internal" | "theme";
+type Node =
+  | Owner
+  | { readonly agent: (value: unknown) => string | undefined }
+  | { readonly fields: Readonly<Record<string, Node>> }
+  | { readonly each: (key: string, current: unknown) => Node };
+
+type Exhaustive<T> = { readonly [K in keyof T]-?: Node };
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+const tokenLimit: Node = {
+  agent: (value) =>
+    value === null || (typeof value === "number" && Number.isSafeInteger(value) && value > 0)
+      ? undefined
+      : "must be a positive whole number of tokens, or null to remove it",
+};
+const autoCompactLimits: Node = { each: () => tokenLimit };
+
+const CODEX: Exhaustive<CodexSettings> = {
+  setupMode: "user",
+  enabled: "user",
+  binaryPath: "user",
+  homePath: "user",
+  shadowHomePath: "user",
+  launchArgs: "user",
+  customModels: "agent",
+  autoCompactLimits,
+  idleCompactionEnabled: "internal",
+  idleCompactionMinutes: "internal",
+  idleCompactionMinTokens: "internal",
+};
+const CLAUDE: Exhaustive<ClaudeSettings> = {
+  enabled: "user",
+  binaryPath: "user",
+  homePath: "user",
+  launchArgs: "user",
+  customModels: "agent",
+  autoCompactWindow: "agent",
+  autoCompactLimits,
+  steerDelivery: "agent",
+  questionMinWaitMinutes: "agent",
+  questionMaxWaitMinutes: "agent",
+  idleCompaction: "agent",
+};
+const ANTIGRAVITY: Exhaustive<AntigravitySettings> = {
+  enabled: "user",
+  authMethod: "user",
+  apiKey: "user",
+  gcpProject: "user",
+  gcpLocation: "user",
+  binaryPath: "user",
+  customModels: "agent",
+};
+// Other drivers' configs are theirs to define; every field there stays the user's.
+const DRIVER_CONFIGS: Readonly<Record<string, Readonly<Record<string, Node>>>> = {
+  codex: CODEX,
+  claudeAgent: CLAUDE,
+  antigravity: ANTIGRAVITY,
+};
+
+/** Default instances that exist before settings.json has an entry for them; the id is the driver. */
+export const DEFAULT_INSTANCE_DRIVERS: ReadonlySet<string> = new Set(["codex", "claudeAgent"]);
+
+const providerInstance = (id: string, current: unknown): Node => {
+  const driver = isRecord(current) ? current.driver : DEFAULT_INSTANCE_DRIVERS.has(id) ? id : null;
+  // Adding a provider instance chooses what T3 runs and pays for.
+  if (typeof driver !== "string") return "user";
+  const config = DRIVER_CONFIGS[driver];
+  return {
+    fields: {
+      driver: "user",
+      displayName: "agent",
+      accentColor: "agent",
+      environment: "user",
+      enabled: "user",
+      usageAccess: "user",
+      config: config === undefined ? "user" : { fields: config },
+    },
+  };
+};
+
+const USAGE_LIMIT_SOURCE: Exhaustive<UsageLimitSourceConfig> = {
+  kind: "user",
+  label: "agent",
+  url: "user",
+  managementKey: "user",
+  enabled: "user",
+  // Which account new threads prefer; agents pace quota with it already through `t3_usage`.
+  steers: "agent",
+};
+
+const TOP_LEVEL: Exhaustive<ServerSettings> = {
+  favorites: "agent",
+  providerModelPreferences: "agent",
+  worktreeCleanup: "agent",
+  storageCleanup: "agent",
+  worktreesDirectory: "agent",
+  fastWorktreeCheckout: "agent",
+  previousWorktreesDirectories: "internal",
+  responseStreamingMode: "agent",
+  agentFeedback: "agent",
+  enableProviderUpdateChecks: "agent",
+  claudeIdleCloseMinutes: "agent",
+  claudeIdleCloseMemoryThresholdPercent: "agent",
+  continueThreadsAfterServerUpdate: "agent",
+  keepAwakeWhileAgentsWork: "agent",
+  requireConnectDeviceApproval: "user",
+  enableAgentBrowserAccess: "user",
+  enablePreviewTunnel: "user",
+  cloudSpeechCredentials: "user",
+  speechModelId: "agent",
+  speechAcceleration: "agent",
+  speechModelUnloadTimeout: "agent",
+  speechProjectCustomWords: "agent",
+  speechPostProcessingModelSelection: "agent",
+  projectAgentBrowserAccessOverrides: "user",
+  defaultAutoPull: "agent",
+  defaultProjectScripts: "user",
+  projectScriptOverrides: "user",
+  projectAutoPullOverrides: "agent",
+  defaultModelSelection: "agent",
+  fallbackModelSelection: "agent",
+  defaultRuntimeMode: "user",
+  projectSettingsOverrides: { each: () => ({ fields: projectOverrides() }) },
+  projectSettingsFolded: "internal",
+  providerDisplayNamesMigrated: "internal",
+  enableAgentDeviceAccess: "user",
+  enableDeviceSupport: "user",
+  deviceOnboardingCompleted: "internal",
+  githubStarPromptDismissed: "internal",
+  deviceHosts: "user",
+  easDeviceHosts: "user",
+  simlockDeviceHosts: "user",
+  simlockDeviceHostsEnabled: "user",
+  sidebarAutoSettleAfterDays: "agent",
+  compactIdleThreads: "agent",
+  idleCompaction: "agent",
+  idleCompactionWaiting: "agent",
+  idleCompactionOpen: "agent",
+  idleCompactionSettled: "agent",
+  idleCompactionCosts: "agent",
+  compactSnoozedThreads: "agent",
+  snoozeLimitedThreads: "agent",
+  autoResumeLimitedThreads: "agent",
+  // Spending and the user's pause switch.
+  codexPlanUsageOnly: "user",
+  codexPaused: "user",
+  snoozePresets: "agent",
+  hiddenThreadTags: "agent",
+  hideTaggedThreads: "agent",
+  guestSharingEnabled: "user",
+  linkedEnvironmentsEnabled: "user",
+  // Runs every workflow file in the T3 home.
+  workflowsEnabled: "user",
+  workflowSkippedRunsKept: "agent",
+  promptSuggestionsEnabled: "agent",
+  // Lets agents reach servers T3 signed in to.
+  mcpGatewayEnabled: "user",
+  sidebarAutoSettleKeepPullRequests: "agent",
+  sidebarAutoSettleOnMerge: "agent",
+  backgroundActivity: "agent",
+  automaticGitFetchInterval: "agent",
+  providerHealthRefreshInterval: "agent",
+  backgroundActivityProfile: "agent",
+  defaultTheme: "theme",
+  defaultThemeSetAt: "theme",
+  defaultAppearance: "theme",
+  defaultAppearanceSetAt: "theme",
+  environmentIcon: "agent",
+  defaultThreadEnvMode: "agent",
+  newWorktreesStartFromOrigin: "agent",
+  worktreeSubmodules: "agent",
+  addProjectBaseDirectory: "agent",
+  ghqCloneLayout: "agent",
+  textGenerationModelSelection: "agent",
+  threadTitleInstructions: "agent",
+  branchNamingMode: "agent",
+  branchNamePrefix: "agent",
+  branchNameInstructions: "agent",
+  removeAgentCreditsOnMerge: "agent",
+  sourceControlWritingStyle: "agent",
+  sourceControlWriterModelSelection: "agent",
+  reviewGuidesEnabled: "agent",
+  reviewGuideModelSelection: "agent",
+  reviewGuideInstructions: "agent",
+  pullRequestMergeMethod: "agent",
+  providerInstances: { each: providerInstance },
+  // OTLP endpoints receive telemetry, and their URLs can carry credentials.
+  observability: "user",
+  sourceControlHosts: "user",
+  offeredSourceControlProviders: "agent",
+  usageLimitSources: { each: () => ({ fields: USAGE_LIMIT_SOURCE }) },
+  agentsCanRedeemResetCredits: "user",
+  agentsCanAllowCodexCredits: "user",
+  // An API key and the URL it is sent to.
+  textGenerators: "user",
+  secretProviders: "user",
+  usageHistoryRetentionDays: "agent",
+  usagePriceOverrides: "agent",
+  threadAliases: "agent",
+  usageModelAliases: "agent",
+  usageModelFilter: "agent",
+  mcpServers: "user",
+  disabledSkills: "agent",
+};
+
+// A project's override of a key belongs to whoever owns the key itself.
+function projectOverrides(): Exhaustive<ProjectSettingsOverrides> {
+  const shared = Object.fromEntries(
+    PROJECT_SCOPED_SERVER_SETTING_KEYS.map((key) => [key, TOP_LEVEL[key]]),
+  ) as Record<(typeof PROJECT_SCOPED_SERVER_SETTING_KEYS)[number], Node>;
+  return {
+    ...shared,
+    providerInstances: { each: () => ({ fields: { enabled: "user" } }) },
+  };
+}
+
+const ROOT: Node = { fields: TOP_LEVEL };
+
+export interface AgentSettingsDenial {
+  readonly path: ReadonlyArray<string>;
+  readonly owner: Exclude<Owner, "agent">;
+}
+export interface AgentSettingsCheck {
+  readonly denied: ReadonlyArray<AgentSettingsDenial>;
+  readonly invalid: ReadonlyArray<{
+    readonly path: ReadonlyArray<string>;
+    readonly reason: string;
+  }>;
+}
+
+const jsonEqual = (left: unknown, right: unknown): boolean =>
+  JSON.stringify(left) === JSON.stringify(right);
+
+/** Whether removing `current` from under `node` would remove only what agents may change. */
+function onlyAgentOwned(node: Node, current: unknown): boolean {
+  if (current === undefined) return true;
+  if (typeof node === "string") return node === "agent";
+  if ("agent" in node) return true;
+  if (!isRecord(current)) return false;
+  if ("fields" in node) {
+    return Object.entries(current).every(([key, value]) => {
+      const field = Object.hasOwn(node.fields, key) ? node.fields[key] : undefined;
+      return field !== undefined && onlyAgentOwned(field, value);
+    });
+  }
+  return Object.entries(current).every(([key, value]) =>
+    onlyAgentOwned(node.each(key, value), value),
+  );
+}
+
+/**
+ * Checks a JSON merge patch (RFC 7396) over the encoded settings. Replacing or deleting a parent
+ * is allowed only when everything it holds now is agent-owned, so no user-only value can be
+ * dropped or overwritten through its parent. Resending a value unchanged is allowed.
+ */
+export function checkAgentSettingsPatch(current: unknown, patch: unknown): AgentSettingsCheck {
+  const denied: Array<AgentSettingsDenial> = [];
+  const invalid: Array<{ path: ReadonlyArray<string>; reason: string }> = [];
+  if (containsSecretReference(patch)) {
+    denied.push({ path: [], owner: "user" });
+    return { denied, invalid };
+  }
+  const visit = (
+    node: Node,
+    currentValue: unknown,
+    value: unknown,
+    path: ReadonlyArray<string>,
+  ) => {
+    // Resending a value, or removing one that is not there, changes nothing.
+    if (jsonEqual(currentValue, value) || (value === null && currentValue === undefined)) return;
+    if (typeof node === "string") {
+      if (node !== "agent") denied.push({ path, owner: node });
+      return;
+    }
+    if ("agent" in node) {
+      const reason = node.agent(value);
+      if (reason !== undefined) invalid.push({ path, reason });
+      return;
+    }
+    if (!isRecord(value)) {
+      // A replacement or deletion: everything it holds now must be the agent's to drop.
+      if (!onlyAgentOwned(node, currentValue)) denied.push({ path, owner: "user" });
+      return;
+    }
+    const currentRecord = isRecord(currentValue) ? currentValue : {};
+    for (const [key, child] of Object.entries(value)) {
+      const childCurrent = Object.hasOwn(currentRecord, key) ? currentRecord[key] : undefined;
+      if ("fields" in node) {
+        const field = Object.hasOwn(node.fields, key) ? node.fields[key] : undefined;
+        // Unknown keys would survive decoding in configs T3 keeps verbatim.
+        if (field === undefined) invalid.push({ path: [...path, key], reason: "is not a setting" });
+        else visit(field, childCurrent, child, [...path, key]);
+      } else {
+        visit(node.each(key, childCurrent), childCurrent, child, [...path, key]);
+      }
+    }
+  };
+  if (!isRecord(patch)) {
+    invalid.push({ path: [], reason: "must be an object" });
+  } else {
+    visit(ROOT, current, patch, []);
+  }
+  return { denied, invalid };
+}
+
+/** RFC 7396: objects merge, `null` deletes, anything else replaces. */
+export function applyMergePatch(target: unknown, patch: unknown): unknown {
+  if (!isRecord(patch)) return patch;
+  const result: Record<string, unknown> = isRecord(target) ? { ...target } : {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === null) delete result[key];
+    else result[key] = applyMergePatch(result[key], value);
+  }
+  return result;
+}

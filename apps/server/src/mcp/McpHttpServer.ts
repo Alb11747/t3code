@@ -116,6 +116,8 @@ import * as MessageSearchHandlers from "./toolkits/messageSearch/handlers.fork.t
 import { MessageSearchToolkit } from "./toolkits/messageSearch/tools.fork.ts";
 import * as UsageHandlers from "./toolkits/usage/handlers.fork.ts";
 import { UsageToolkit } from "./toolkits/usage/tools.fork.ts";
+import * as SettingsHandlers from "./toolkits/settings/handlers.fork.ts";
+import { SettingsToolkit } from "./toolkits/settings/tools.fork.ts";
 import * as PullRequestsHandlers from "./toolkits/pullRequests/handlers.ts";
 import * as ToolSearchHandlers from "./toolkits/toolSearch/handlers.ts";
 import { ToolSearchToolkit } from "./toolkits/toolSearch/tools.ts";
@@ -1695,6 +1697,9 @@ export const layerTools = Layer.mergeAll(
   toolkitRegistration(IssueWatchesToolkit, IssueWatchesHandlers.layer),
   toolkitRegistration(StallToolkit, StallHandlers.layer),
   toolkitRegistration(UsageToolkit, UsageHandlers.layer),
+  toolkitRegistration(SettingsToolkit, SettingsHandlers.layer).pipe(
+    Layer.provide(ThreadCommandExecutor.layer),
+  ),
   toolkitRegistration(MessageSearchToolkit, MessageSearchHandlers.layer).pipe(
     Layer.provide(MessageSearch.layer),
   ),

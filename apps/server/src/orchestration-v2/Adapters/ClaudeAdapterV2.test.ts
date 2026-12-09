@@ -99,6 +99,7 @@ import { PreviewControlsToolkit } from "../../mcp/toolkits/previewControls/tools
 import { HtmlToolkit } from "../../mcp/toolkits/html/tools.ts";
 import { MessageToolkit } from "../../mcp/toolkits/message/tools.ts";
 import { MessageSearchToolkit } from "../../mcp/toolkits/messageSearch/tools.fork.ts";
+import { SettingsToolkit } from "../../mcp/toolkits/settings/tools.fork.ts";
 import { EnvironmentToolkit } from "../../mcp/toolkits/environment/tools.ts";
 import { ThemeToolkit } from "../../mcp/toolkits/theme/tools.ts";
 import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
@@ -710,6 +711,7 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
       ...Object.values(HtmlToolkit.tools),
       ...Object.values(MessageToolkit.tools),
       ...Object.values(MessageSearchToolkit.tools),
+      ...Object.values(SettingsToolkit.tools),
     ]
       .filter(
         (tool) =>
