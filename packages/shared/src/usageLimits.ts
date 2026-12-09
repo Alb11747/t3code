@@ -70,7 +70,8 @@ export function canOfferCodexCredits(
 
 export function exhaustedUsageWindow(
   provider:
-    | (Pick<ServerProvider, "driver" | "usageLimits"> & Partial<Pick<ServerProvider, "models">>)
+    | (Pick<ServerProvider, "driver" | "usageLimits"> &
+        Partial<Omit<ServerProvider, "driver" | "usageLimits">>)
     | undefined,
   now: number,
   model?: string,
