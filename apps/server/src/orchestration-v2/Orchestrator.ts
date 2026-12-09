@@ -6645,7 +6645,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       snoozedUntil = parsedSnoozedUntil.value;
     }
     let markUnreadVisitedAt: DateTime.Utc | null = null;
-    if (command.type === "thread.mark-unread") {
+    if (command.type === "thread.mark-unread" && command.unreadFrom !== undefined) {
+      // Fork: "Mark as unread from here" needs no completed run; the point itself is unread.
+      const unreadFrom = DateTime.make(command.unreadFrom);
+      if (Option.isNone(unreadFrom)) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `Thread ${command.threadId} unread point ${command.unreadFrom} is not a valid timestamp.`,
+        });
+      }
+      markUnreadVisitedAt = DateTime.subtract(unreadFrom.value, { milliseconds: 1 });
+    } else if (command.type === "thread.mark-unread") {
       const shell = yield* projectionStore
         .getThreadShell(command.threadId)
         .pipe(

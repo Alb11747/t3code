@@ -4095,6 +4095,9 @@ export const OrchestrationV2Command = Schema.Union([
     type: Schema.Literal("thread.mark-unread"),
     commandId: CommandId,
     threadId: ThreadId,
+    // Fork: mark this point and everything after it unread (the visit watermark moves to just
+    // before it) instead of the latest completed run.
+    unreadFrom: Schema.optional(IsoDateTime),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.metadata.update"),

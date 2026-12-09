@@ -61,6 +61,7 @@ import {
   useEffectEvent,
   useRef,
   useState,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
   type SyntheticEvent,
 } from "react";
@@ -165,7 +166,13 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { useAtomValue } from "@effect/atom-react";
 import { serverEnvironment } from "../../state/server";
 import { UnreadDividerRule, UnreadJumpControl } from "./UnreadDivider.fork";
-import { resolveUnreadBoundary, type UnreadWindow } from "./unreadDivider.fork.logic";
+import {
+  markUnreadPointOf,
+  resolveUnreadBoundary,
+  type UnreadWindow,
+} from "./unreadDivider.fork.logic";
+import { openMarkUnreadMenu } from "./MarkUnreadFromHere.fork";
+import { useMarkUnreadFromHere } from "./useMarkUnreadFromHere.fork";
 
 function timelineListStateFor(identity: string): {
   readonly identity: string;
@@ -813,6 +820,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
     historyControls?.hasMoreHistory ?? false,
   );
   const unreadRowId = unreadBoundary?.kind === "row" ? unreadBoundary.rowId : null;
+  const markUnreadFromHere = useMarkUnreadFromHere();
+  // Stable: visible rows keep the renderItem closure they were drawn with.
+  const onRowContextMenu = useStableCallback((row: MessagesTimelineRow, event: ReactMouseEvent) => {
+    const unreadFrom = markUnreadPointOf(row);
+    if (citationThreadRef === null || unreadFrom === null) return;
+    openMarkUnreadMenu(event, () => markUnreadFromHere(citationThreadRef, unreadFrom));
+  });
   const matchedApprovalRequestIds = new Set<string>();
   for (const row of pendingApprovalRequestIds.size > 0 ? rows : []) {
     const entries =
@@ -1640,6 +1654,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       {item.id === unreadRowId ? <UnreadDividerRule /> : null}
       <div
         className="messages-timeline-row-frame"
+        onContextMenu={(event) => onRowContextMenu(item, event)}
         onPlayCapture={(event) => onAudioPlaybackChange(item.id, event)}
         onPauseCapture={(event) => onAudioPlaybackChange(item.id, event)}
         onEndedCapture={(event) => onAudioPlaybackChange(item.id, event)}

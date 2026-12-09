@@ -36,7 +36,11 @@ interface UnreadRow {
   readonly id: string;
   readonly kind: string;
   readonly createdAt: string | null;
-  readonly message?: { readonly role: string; readonly createdBy?: string | undefined };
+  readonly message?: {
+    readonly role: string;
+    readonly createdBy?: string | undefined;
+    readonly createdAt?: string;
+  };
 }
 
 export type UnreadBoundary =
@@ -72,19 +76,29 @@ export function resolveUnreadBoundary(
     if (row.createdAt === null || TRANSIENT_ROW_KINDS.has(row.kind)) continue;
     const createdAtMs = Date.parse(row.createdAt);
     if (Number.isNaN(createdAtMs)) continue;
-    // A message the person typed counts as read wherever they sent it from. Agent sends, steers and
-    // scheduled prompts are role "user" too; only createdBy tells them apart.
+    if (createdAtMs <= anchorMs) {
+      reachedRead = true;
+      break;
+    }
+    // A message the person typed is never where the line starts, wherever they sent it from, but
+    // it does not end the unread run: "Mark unread from here" can sit above later typed messages.
+    // Agent sends, steers and scheduled prompts are role "user" too; only createdBy tells them apart.
     const typedByUser =
       row.kind === "message" &&
       row.message?.role === "user" &&
       (row.message.createdBy === undefined || row.message.createdBy === "user");
-    if (createdAtMs <= anchorMs || typedByUser) {
-      reachedRead = true;
-      break;
-    }
-    first = index;
+    if (!typedByUser) first = index;
   }
   if (first === -1 || Date.parse(rows[first]!.createdAt!) > seenUntilMs) return null;
   if (!reachedRead && hasMoreHistory) return { kind: "before-loaded" };
   return { kind: "row", rowId: rows[first]!.id, index: first };
+}
+
+/**
+ * The moment "Mark unread from here" uses for a row: a message's own creation time, else the
+ * row's. Placeholders and rows without a time have none.
+ */
+export function markUnreadPointOf(row: UnreadRow): string | null {
+  if (TRANSIENT_ROW_KINDS.has(row.kind)) return null;
+  return row.message?.createdAt ?? row.createdAt;
 }

@@ -7,6 +7,7 @@ import { environmentThreadShells } from "../../state/threads";
 import { useUiStateStore } from "../../uiStateStore";
 import { resolveThreadLastVisitedAt } from "../Sidebar.logic";
 import { resolveUnreadAnchorAt, type UnreadWindow } from "./unreadDivider.fork.logic";
+import { useUnreadJumpStore } from "./unreadJumpStore.fork";
 
 // The live shell, not the quiet one ChatView renders: the quiet shell holds updatedAt through a run.
 function liveShell(threadKey: string) {
@@ -70,6 +71,17 @@ export function useUnreadAnchor(threadKey: string | null, hasShell: boolean): Un
       const visitedAtMs = Date.parse(lastVisitedAtFor(threadKey, shell) ?? "");
       if (Date.parse(shell.updatedAt) <= visitedAtMs) return;
       setCaptured({ threadKey, window: windowFor(threadKey) });
+    });
+  }, [threadKey]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies "Mark unread from here", published to an outside store by the timeline's row menu
+  useEffect(() => {
+    if (threadKey === null) return;
+    return useUnreadJumpStore.subscribe((state, previous) => {
+      const request = state.anchorRequest;
+      if (request === previous.anchorRequest || request?.threadKey !== threadKey) return;
+      const seenUntil = liveShell(threadKey)?.updatedAt ?? new Date().toISOString();
+      setCaptured({ threadKey, window: { anchorAt: request.anchorAt, seenUntil } });
     });
   }, [threadKey]);
 

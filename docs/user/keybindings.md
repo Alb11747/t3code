@@ -89,7 +89,7 @@ The last matching rule in `keybindings.json` wins, even across different command
 - `thread.stop`: Interrupts the running turn (unbound by default).
 - `thread.regenerateTitle`: Regenerates the focused thread's title (unbound by default).
 - `thread.undo` (`mod+z`): Undoes recent sidebar actions (unpin, settle, snooze, archive, discard draft) within 5 seconds, including consecutive actions of the same kind.
-- `chat.jumpToUnread` (`mod+alt+u`): Scrolls to the **New since last visit** line, which marks where a thread's new content starts since you last looked at it on any device. The same action is **Jump to new messages** in the command palette and on the button that shows while the line is off screen. When the line is in older history, it loads earlier turns until it finds it.
+- `chat.jumpToUnread` (`mod+alt+u`): Scrolls to the **New since last visit** line, which marks where a thread's new content starts since you last looked at it on any device. The same action is **Jump to new messages** in the command palette and on the button that shows while the line is off screen. When the line is in older history, it loads earlier turns until it finds it. Right-click a message or turn (or use the mail button on a reply) and choose **Mark unread from here** to move the line there; a message you typed is never where it starts, so marking from it starts at its response.
 - `navigation.back` (`mod+[`) / `navigation.forward` (`mod+]`): Moves through visited pages.
 - `chat.new` / `chat.newLocal` / `chat.newWithoutProject` (`mod+alt+n`): Start new threads using your [new-thread defaults](./thread-sidebar.md#start-a-thread) or [without a project](./thread-sidebar.md#start-without-a-project).
 

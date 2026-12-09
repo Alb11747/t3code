@@ -55,7 +55,7 @@ describe("resolveUnreadBoundary", () => {
     [
       "the first new row after a message the user typed, past placeholders",
       rows,
-      "2026-12-01T09:45:00.000Z",
+      "2026-12-01T10:30:00.000Z",
       "2026-12-01T11:00:08.000Z",
       false,
       { kind: "row", rowId: "reply-2", index: 3 },
@@ -67,6 +67,14 @@ describe("resolveUnreadBoundary", () => {
       "2026-12-01T10:00:03.000Z",
       false,
       { kind: "row", rowId: "reply-a", index: 1 },
+    ],
+    [
+      "the first new row above a later message the user typed",
+      rows,
+      "2026-12-01T09:45:00.000Z",
+      "2026-12-01T11:00:08.000Z",
+      false,
+      { kind: "row", rowId: "reply-1", index: 1 },
     ],
     [
       "nothing when the new rows arrived after the open",

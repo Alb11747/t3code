@@ -8,7 +8,13 @@ import { create } from "zustand";
 export const useUnreadJumpStore = create<{
   readonly availableThreadKey: string | null;
   readonly request: { readonly threadKey: string; readonly nonce: number } | null;
-}>()(() => ({ availableThreadKey: null, request: null }));
+  /** "Mark unread from here" on the shown thread: its line moves at once, without a reopen. */
+  readonly anchorRequest: { readonly threadKey: string; readonly anchorAt: string } | null;
+}>()(() => ({ availableThreadKey: null, request: null, anchorRequest: null }));
+
+export function requestUnreadAnchor(threadKey: string, anchorAt: string) {
+  useUnreadJumpStore.setState({ anchorRequest: { threadKey, anchorAt } });
+}
 
 export function setUnreadJumpAvailable(threadKey: string, available: boolean) {
   useUnreadJumpStore.setState((state) =>

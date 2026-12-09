@@ -156,7 +156,10 @@ export interface VisitThreadInput extends ThreadCommandInput {
   readonly searchQuery?: string;
 }
 
-export type MarkThreadUnreadInput = ThreadCommandInput;
+export interface MarkThreadUnreadInput extends ThreadCommandInput {
+  /** Fork: the first unread moment; omitted marks the latest completed run unread. */
+  readonly unreadFrom?: string;
+}
 
 export interface UpdateThreadMetadataInput extends ThreadCommandInput {
   readonly codexFunding?: CodexFunding;
@@ -816,6 +819,7 @@ export const markThreadUnread = Effect.fn("EnvironmentCommands.markThreadUnread"
     type: "thread.mark-unread",
     commandId: yield* allocateCommandId(input),
     threadId: input.threadId,
+    ...(input.unreadFrom === undefined ? {} : { unreadFrom: input.unreadFrom }),
   });
 });
 
