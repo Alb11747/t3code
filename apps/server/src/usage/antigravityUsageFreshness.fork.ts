@@ -89,7 +89,7 @@ export function makeAntigravityUsageFreshener(registry: Registry) {
     // A read during another read's refresh waits for it too rather than answering stale.
     const waits = [...inFlight.values()];
     if (waits.length === 0) return;
-    yield* Effect.all(waits.map(Deferred.await), { concurrency: "unbounded", discard: true }).pipe(
+    yield* Effect.forEach(waits, Deferred.await, { concurrency: "unbounded", discard: true }).pipe(
       Effect.timeoutOption(ANTIGRAVITY_USAGE_WAIT_MS),
       Effect.asVoid,
     );
