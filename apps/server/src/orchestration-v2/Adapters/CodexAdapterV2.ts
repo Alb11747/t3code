@@ -29,6 +29,7 @@ import {
 } from "./ProviderRetryWindow.fork.ts";
 import { repeatsAttachmentPrompt } from "./promptSuggestion.ts";
 import {
+  codexComposerPredictionSetting,
   isDirectUserPrompt,
   makeCodexComposerPredictor,
 } from "../../provider/CodexComposerPredictions.fork.ts";
@@ -2385,6 +2386,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
   // Fork: the free composer prediction replaces thread/sample while its setting is on.
   const composerPredictions = yield* makeCodexComposerPredictor;
+  const composerPredictionEnabled = codexComposerPredictionSetting(
+    settings,
+    adapterOptions.instanceId,
+    adapterOptions.settings.promptSuggestions,
+  );
   const hubModelAliases = yield* HubModelAliases.HubModelAliases;
   // The elicitation handler shows T3 Code's own requests and passes on the person's answer to each.
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
@@ -3053,7 +3059,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             nativeThreadId: string,
             nativeTurnId: string,
           ) {
-            const composerPrediction = adapterOptions.settings.promptSuggestions;
+            const composerPrediction = yield* composerPredictionEnabled;
             if (
               isDelegatedAppThread(context.input.appThread) ||
               (composerPrediction

@@ -6,10 +6,11 @@ import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import { TestClock } from "effect/testing";
 import { HttpClient, HttpClientResponse } from "effect/http";
-import { codexPromptPredictionEnabled } from "@t3tools/contracts";
+import { codexPromptPredictionEnabled, withoutLiveCodexConfig } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { FetchHttpClient } from "effect/http";
 import {
+  codexComposerPredictionSetting,
   isDirectUserPrompt,
   makeCodexComposerPredictions,
   makeCodexComposerPredictor,
@@ -397,5 +398,107 @@ describe("Codex composer predictions", () => {
     assert.isFalse(
       codexPromptPredictionEnabled({ providerInstances: { codex: { driver: "codex" } } }),
     );
+  });
+
+  it.effect("refreshes the ChatGPT token only after a 401, and retries once", () =>
+    Effect.gen(function* () {
+      const refreshes: Array<unknown> = [];
+      let generations = 0;
+      const base = clientFor({});
+      const client = {
+        ...base,
+        request: ((method: string, params: { refreshToken?: boolean }) =>
+          method === "getAuthStatus"
+            ? Effect.sync(() => {
+                refreshes.push(params.refreshToken);
+                return {
+                  authMethod: "chatgpt",
+                  authToken: params.refreshToken ? "fresh-token" : "stale-token",
+                };
+              })
+            : base.request(method as never, params as never)) as typeof base.request,
+      };
+      const http = HttpClient.make((request) =>
+        Effect.sync(() => {
+          if (request.headers.authorization !== "Bearer fresh-token")
+            return HttpClientResponse.fromWeb(request, new Response(null, { status: 401 }));
+          if (request.method === "GET")
+            return HttpClientResponse.fromWeb(
+              request,
+              Response.json({ is_enabled: true, prompt: "Predict" }),
+            );
+          generations++;
+          return HttpClientResponse.fromWeb(request, new Response(sse('{"suggestion":"Next"}')));
+        }),
+      );
+      const predictions = yield* makeCodexComposerPredictions.pipe(
+        Effect.provideService(HttpClient.HttpClient, http),
+      );
+      assert.equal(yield* predictions.predict({ ...requestInput, client }), "Next");
+      assert.deepEqual(refreshes, [false, true]);
+      assert.equal(generations, 1);
+    }),
+  );
+
+  it.effect("gives up after one refreshed retry", () =>
+    Effect.gen(function* () {
+      const refreshes: Array<unknown> = [];
+      const base = clientFor({});
+      const client = {
+        ...base,
+        request: ((method: string, params: { refreshToken?: boolean }) => {
+          if (method === "getAuthStatus") refreshes.push(params.refreshToken);
+          return base.request(method as never, params as never);
+        }) as typeof base.request,
+      };
+      const http = HttpClient.make((request) =>
+        Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 401 }))),
+      );
+      const predictions = yield* makeCodexComposerPredictions.pipe(
+        Effect.provideService(HttpClient.HttpClient, http),
+      );
+      assert.isNull(yield* predictions.predict({ ...requestInput, client }));
+      assert.deepEqual(refreshes, [false, true]);
+    }),
+  );
+
+  it.effect("reads the instance switch live from settings", () =>
+    Effect.gen(function* () {
+      const read = (providerInstances: Record<string, unknown> | "unreadable", fallback: boolean) =>
+        codexComposerPredictionSetting(
+          {
+            getSettings:
+              providerInstances === "unreadable"
+                ? Effect.fail("unreadable")
+                : Effect.succeed({ providerInstances: providerInstances as never }),
+          },
+          "codex",
+          fallback,
+        );
+      assert.isTrue(
+        yield* read({ codex: { driver: "codex", config: { promptSuggestions: true } } }, false),
+      );
+      assert.isFalse(
+        yield* read({ codex: { driver: "codex", config: {} } }, true),
+        "A saved instance without the key is off",
+      );
+      assert.isTrue(yield* read({}, true), "No entry keeps the built value");
+      assert.isTrue(yield* read("unreadable", true));
+      assert.isTrue(yield* codexComposerPredictionSetting(undefined, "codex", true));
+    }),
+  );
+
+  it("leaves only the live switch out of the instance rebuild comparison", () => {
+    const on = { driver: "codex", config: { promptSuggestions: true, launchArgs: "--x" } };
+    assert.deepEqual(withoutLiveCodexConfig(on), {
+      driver: "codex",
+      config: { launchArgs: "--x" },
+    });
+    assert.deepEqual(
+      withoutLiveCodexConfig({ ...on, config: { ...on.config, promptSuggestions: false } }),
+      withoutLiveCodexConfig({ driver: "codex", config: { launchArgs: "--x" } }),
+    );
+    const claude = { driver: "claude", config: { promptSuggestions: true } };
+    assert.strictEqual(withoutLiveCodexConfig(claude), claude);
   });
 });
