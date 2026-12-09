@@ -43,20 +43,55 @@ describe("orderByUsageDriver", () => {
 });
 
 describe("arrangeUsageLimits", () => {
-  it("shows the router's Antigravity quota in Antigravity's place instead of its pool", () => {
+  const pools = [pool("claudeAgent"), pool("cursor"), pool("antigravity"), pool("codex")];
+
+  it("shows the provider's Antigravity pool third and hides the router's copy by default", () => {
     const arranged = arrangeUsageLimits(
-      [pool("claudeAgent"), pool("cursor"), pool("antigravity"), pool("codex")],
+      pools,
       [quotaSource("router", "antigravity"), quotaSource("generic")],
       presentations(),
     );
-    expect(arranged.pools.map(({ driver }) => driver)).toEqual(["codex", "claudeAgent", "cursor"]);
-    expect(arranged.providerQuotaSources.map(({ source, driver }) => [source.key, driver])).toEqual(
-      [["router", "antigravity"]],
-    );
+    expect(arranged.pools.map(({ driver }) => driver)).toEqual([
+      "codex",
+      "claudeAgent",
+      "antigravity",
+      "cursor",
+    ]);
+    expect(arranged.providerQuotaSources).toEqual([]);
     expect(arranged.otherQuotaSources.map(({ key }) => key)).toEqual(["generic"]);
   });
 
-  it("keeps the Antigravity pool when no router quota covers it", () => {
+  it("shows the router's Antigravity card when no provider pool reads it", () => {
+    const arranged = arrangeUsageLimits(
+      [pool("codex")],
+      [quotaSource("router", "antigravity")],
+      presentations(),
+    );
+    expect(arranged.providerQuotaSources.map(({ driver }) => driver)).toEqual(["antigravity"]);
+  });
+
+  it("can prefer the router's card in the pool's place instead", () => {
+    const arranged = arrangeUsageLimits(
+      pools,
+      [quotaSource("router", "antigravity")],
+      presentations(),
+      "router",
+    );
+    expect(arranged.pools.map(({ driver }) => driver)).toEqual(["codex", "claudeAgent", "cursor"]);
+    expect(arranged.providerQuotaSources.map(({ driver }) => driver)).toEqual(["antigravity"]);
+  });
+
+  it("keeps the Antigravity pool while a preferred router card has no readings", () => {
+    const arranged = arrangeUsageLimits(
+      [pool("antigravity")],
+      [quotaSource("router", "antigravity", [])],
+      presentations(),
+      "router",
+    );
+    expect(arranged.pools.map(({ driver }) => driver)).toEqual(["antigravity"]);
+  });
+
+  it("orders quota sources tied to other providers among the pools", () => {
     const arranged = arrangeUsageLimits(
       [pool("antigravity"), pool("codex")],
       [quotaSource("named", "work")],
@@ -66,15 +101,6 @@ describe("arrangeUsageLimits", () => {
     );
     expect(arranged.pools.map(({ driver }) => driver)).toEqual(["codex", "antigravity"]);
     expect(arranged.providerQuotaSources.map(({ driver }) => driver)).toEqual(["cursor"]);
-  });
-
-  it("keeps the Antigravity pool while the router card has no readings", () => {
-    const arranged = arrangeUsageLimits(
-      [pool("antigravity")],
-      [quotaSource("router", "antigravity", [])],
-      presentations(),
-    );
-    expect(arranged.pools.map(({ driver }) => driver)).toEqual(["antigravity"]);
   });
 
   it("leaves a source with untied accounts out of the provider order", () => {
