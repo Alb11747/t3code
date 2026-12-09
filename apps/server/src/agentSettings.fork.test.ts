@@ -31,6 +31,7 @@ const outcome = (patch: unknown) => {
 describe("agent settings policy", () => {
   it.each([
     ["an agent leaf", { defaultAutoPull: true }],
+    ["a model order", { providerModelPreferences: { codex: { modelOrder: ["gpt-luna"] } } }],
     [
       "a token limit for one model",
       { providerInstances: { codex: { config: { autoCompactLimits: { "gpt-5.1": 200000 } } } } },
@@ -89,6 +90,11 @@ describe("agent settings policy", () => {
       "providerInstances.extra",
     ],
     ["deleting a stored null", { projectScriptOverrides: { p: null } }, "projectScriptOverrides"],
+    [
+      "hiding a model",
+      { providerModelPreferences: { codex: { hiddenModels: ["gpt-luna"] } } },
+      "providerModelPreferences.codex.hiddenModels",
+    ],
     ["re-enabling a skill the user disabled", { disabledSkills: [] }, "disabledSkills"],
     [
       "adding a usage source",
