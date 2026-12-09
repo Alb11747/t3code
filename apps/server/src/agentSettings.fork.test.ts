@@ -145,6 +145,15 @@ describe("agent settings policy", () => {
     ).toEqual([Object.keys(patch)[0]]);
   });
 
+  it("refuses resetting model preferences to unmigrated", () => {
+    const migrated = { favorites: [], providerModelPreferences: {} };
+    expect(
+      checkAgentSettingsPatch(migrated, { providerModelPreferences: null }).denied.map(({ path }) =>
+        path.join("."),
+      ),
+    ).toEqual(["providerModelPreferences"]);
+  });
+
   it("rejects a token limit that is not a positive whole number", () => {
     expect(
       outcome({ providerInstances: { codex: { config: { autoCompactLimits: { luna: "200k" } } } } })

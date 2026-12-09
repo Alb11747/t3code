@@ -310,16 +310,12 @@ export function checkAgentSettingsPatch(current: unknown, patch: unknown): Agent
     invalid.push({ path: forbidden, reason: "is not allowed" });
     return { denied, invalid };
   }
-  // Null means clients still hold these lists and copy them in once while it stays null; any write
-  // would drop the user's hidden models and favorites from clients that have not synced yet.
+  // Null means clients still hold these lists and copy them in once while it stays null. Writing
+  // over null skips that copy; resetting to null makes clients copy stale lists back in.
   for (const key of UNMIGRATED_CLIENT_LISTS) {
-    if (
-      isRecord(current) &&
-      current[key] === null &&
-      isRecord(patch) &&
-      patch[key] !== undefined &&
-      patch[key] !== null
-    ) {
+    const value = isRecord(patch) ? patch[key] : undefined;
+    const stored = isRecord(current) ? current[key] : undefined;
+    if (value !== undefined && (value === null) !== (stored === null)) {
       denied.push({ path: [key], owner: "user" });
     }
   }
