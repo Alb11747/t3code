@@ -24,7 +24,7 @@ const shared = {
 const SettingsReadTool = Tool.make("t3_settings_read", {
   ...shared,
   description:
-    'Read this server\'s settings.json; a saved secret shows as `{ stored: true }`. `path` narrows it, e.g. `["providerInstances", "codex", "config"]`.',
+    'Read this server\'s settings.json. A saved secret shows as `{ stored: true }`; a sensitive environment or MCP value is empty with `valueRedacted: true`. `path` narrows it, e.g. `["providerInstances", "codex", "config"]`.',
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     path: Schema.optionalKey(Schema.Array(Schema.String)),
@@ -37,7 +37,7 @@ const SettingsReadTool = Tool.make("t3_settings_read", {
 const SettingsUpdateTool = Tool.make("t3_settings_update", {
   ...shared,
   description:
-    "Change server settings with a JSON merge patch over settings.json: objects merge, `null` removes. Credentials, commands T3 runs, permission and spending switches, and remote access stay the user's: a patch touching them is refused whole, so ask the user. Live full-access or default caller only.",
+    "Change server settings with a JSON merge patch over settings.json: objects merge, `null` removes. Credentials, commands T3 runs, permissions, remote access, and settings that delete data, hide threads or spend quota stay the user's: a patch touching them is refused whole, so ask the user. Live full-access or default caller only.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     patch: Schema.Record(Schema.String, Schema.Unknown),
