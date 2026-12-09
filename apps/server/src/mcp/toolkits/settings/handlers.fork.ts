@@ -6,11 +6,14 @@ import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { assertNotLinked } from "../../linkOrigin.ts";
 import { readCaller } from "../../threadAccess.ts";
 import { SettingsToolkit } from "./tools.fork.ts";
 
 const thisEnvironment = Effect.gen(function* () {
   const context = yield* readCaller();
+  // A linked caller reads settings through its own environment, never this one's.
+  yield* assertNotLinked(context, "read this environment's settings");
   const descriptor = yield* (yield* Environment.ServerEnvironment).getDescriptor;
   if (descriptor.environmentId !== context.scope.environmentId) {
     return yield* new OrchestratorMcpFailure({
