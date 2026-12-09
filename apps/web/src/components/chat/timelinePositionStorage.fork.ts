@@ -24,10 +24,17 @@ let positions: Map<string, StoredPosition> | null = null;
 const changes = new Map<string, StoredPosition | null>();
 let writeTimer: ReturnType<typeof setTimeout> | undefined;
 
-function readStorage(): Map<string, StoredPosition> {
+/** Null when storage cannot be read at all (blocked), as opposed to empty or corrupt. */
+function readStorage(): Map<string, StoredPosition> | null {
   const read = new Map<string, StoredPosition>();
+  let raw: string | null;
   try {
-    const saved: unknown = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "[]");
+    raw = window.localStorage.getItem(STORAGE_KEY);
+  } catch {
+    return null;
+  }
+  try {
+    const saved: unknown = JSON.parse(raw ?? "[]");
     if (!Array.isArray(saved)) return read;
     for (const entry of saved.slice(-MAX_POSITIONS)) {
       if (!Array.isArray(entry)) continue;
@@ -42,13 +49,13 @@ function readStorage(): Map<string, StoredPosition> {
       }
     }
   } catch {
-    // Unreadable storage (private mode, corrupt JSON) reads as empty; positions are a convenience.
+    // Corrupt JSON reads as empty; positions are a convenience.
   }
   return read;
 }
 
 function load(): Map<string, StoredPosition> {
-  positions ??= readStorage();
+  positions ??= readStorage() ?? new Map();
   return positions;
 }
 
@@ -66,7 +73,8 @@ function flush() {
   if (writeTimer !== undefined) clearTimeout(writeTimer);
   writeTimer = undefined;
   if (changes.size === 0) return;
-  const merged = readStorage();
+  // Blocked storage: the in-memory map already holds every change and stays this session's copy.
+  const merged = readStorage() ?? load();
   for (const [threadKey, value] of changes) put(merged, threadKey, value);
   changes.clear();
   positions = merged;
@@ -108,6 +116,8 @@ export function storeTimelinePosition(threadKey: string, position: RememberedTim
   const previous = stored.get(threadKey);
   let next: StoredPosition | null = null;
   if (position.atEnd) {
+    // Not clearing an entry this tab's copy lacks keeps following the end free of writes; another
+    // tab's newer position for the thread survives until this tab scrolls away from the end.
     if (previous === undefined) return;
   } else {
     if (

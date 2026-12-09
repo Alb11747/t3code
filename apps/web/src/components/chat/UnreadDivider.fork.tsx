@@ -72,11 +72,19 @@ export function UnreadJumpControl({
 }) {
   const gt = useGT();
   const available = boundary !== null;
-  const [ruleSide, setRuleSide] = useState<RuleSide>("above");
   const boundaryIndex = boundary?.kind === "row" ? boundary.index : null;
-  const measureRuleSide = useEffectEvent(() => {
+  // Keyed by thread and row: the timeline is not keyed by thread, so a side measured for another
+  // thread's rule must not hide or aim this one. Unmeasured, it falls back to the estimate.
+  const [measured, setMeasured] = useState<{
+    readonly threadKey: string;
+    readonly index: number;
+    readonly side: RuleSide;
+  } | null>(null);
+  const ruleSide: RuleSide | null =
+    measured?.threadKey === threadKey && measured.index === boundaryIndex ? measured.side : null;
+  const measureRuleSide = useEffectEvent((forThread: string) => {
     const node = getScrollNode();
-    if (node === null || boundaryIndex === null) return;
+    if (node === null || boundaryIndex === null || forThread !== threadKey) return;
     const rule = node.querySelector("[data-unread-divider]")?.getBoundingClientRect();
     const view = node.getBoundingClientRect();
     const next: RuleSide =
@@ -87,19 +95,24 @@ export function UnreadJumpControl({
           : rule.top >= view.bottom
             ? "below"
             : "visible";
-    setRuleSide((current) => (current === next ? current : next));
+    setMeasured((current) =>
+      current?.threadKey === forThread && current.index === boundaryIndex && current.side === next
+        ? current
+        : { threadKey: forThread, index: boundaryIndex, side: next },
+    );
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the list's scroll position, which lives in the DOM; state changes only when the rule changes side
   useEffect(() => {
     const node = listReady ? getScrollNode() : null;
     if (node === null || boundaryIndex === null) return;
-    const frame = requestAnimationFrame(measureRuleSide);
-    node.addEventListener("scroll", measureRuleSide, { passive: true });
+    const measure = () => measureRuleSide(threadKey);
+    const frame = requestAnimationFrame(measure);
+    node.addEventListener("scroll", measure, { passive: true });
     return () => {
       cancelAnimationFrame(frame);
-      node.removeEventListener("scroll", measureRuleSide);
+      node.removeEventListener("scroll", measure);
     };
-  }, [getScrollNode, listReady, boundaryIndex]);
+  }, [getScrollNode, listReady, boundaryIndex, threadKey]);
   const request = useUnreadJumpStore((state) =>
     state.request?.threadKey === threadKey ? state.request.nonce : null,
   );
@@ -173,8 +186,12 @@ export function UnreadJumpControl({
     jump();
   });
 
-  if (!available || (ruleSide === "visible" && activePending === null)) return null;
-  const side = boundary.kind === "before-loaded" || ruleSide === "visible" ? "above" : ruleSide;
+  if (!available) return null;
+  if (boundary.kind === "row" && ruleSide === "visible" && activePending === null) return null;
+  const side =
+    boundary.kind === "before-loaded" || ruleSide === "visible"
+      ? "above"
+      : (ruleSide ?? estimateSide(boundary.index));
   return (
     <div
       className={cn(
