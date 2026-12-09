@@ -9806,10 +9806,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection = applyToProjection(projection, event);
     } else if (
       // Fork: a message the person typed marks everything before it read, on every client. Agent,
-      // scheduled and server sends (including server resends tagged "user") leave read state alone.
+      // scheduled and server sends (including server resends and UI-made scheduled tasks tagged
+      // "user"/"web") leave read state alone, as does a retry re-dispatching an existing message.
       command.createdBy === "user" &&
       (command.creationSource === "web" || command.creationSource === "mobile") &&
-      !isNativeMaintenanceCommand(command)
+      command.scheduledTaskId === undefined &&
+      !isNativeMaintenanceCommand(command) &&
+      !projection.messages.some((message) => message.id === command.messageId)
     ) {
       const now = yield* DateTime.now;
       const readUpTo = DateTime.subtract(now, { milliseconds: 1 });

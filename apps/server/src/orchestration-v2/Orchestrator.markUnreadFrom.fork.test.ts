@@ -6,6 +6,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -110,6 +111,7 @@ it.effect("a typed send marks the thread read up to it; agent and server sends d
       name: string,
       createdBy: "user" | "agent",
       creationSource: "web" | "mcp" | "server",
+      scheduledTaskId?: ScheduledTaskId,
     ) =>
       orchestrator.dispatch({
         type: "message.dispatch",
@@ -121,18 +123,21 @@ it.effect("a typed send marks the thread read up to it; agent and server sends d
         dispatchMode: { type: "defer_start" },
         createdBy,
         creationSource,
+        ...(scheduledTaskId ? { scheduledTaskId } : {}),
       });
     yield* send("first", "user", "web");
     yield* TestClock.adjust("1 minute");
     yield* send("typed", "user", "web");
     const readUpTo = DateTime.subtract(yield* DateTime.now, { milliseconds: 1 });
     assert.deepEqual((yield* projections.getThread(threadId)).lastVisitedAt, readUpTo);
-    for (const [name, createdBy, creationSource] of [
-      ["agent", "agent", "mcp"],
-      ["resend", "user", "server"],
+    for (const [name, createdBy, creationSource, scheduledTaskId] of [
+      ["agent", "agent", "mcp", undefined],
+      ["resend", "user", "server", undefined],
+      // Scheduled tasks made in the UI keep "user"/"web" attribution.
+      ["scheduled", "user", "web", ScheduledTaskId.make("task:typed-send-read")],
     ] as const) {
       yield* TestClock.adjust("1 minute");
-      yield* send(name, createdBy, creationSource);
+      yield* send(name, createdBy, creationSource, scheduledTaskId);
       assert.deepEqual((yield* projections.getThread(threadId)).lastVisitedAt, readUpTo);
     }
   }).pipe(Effect.provide(layerTest)),
