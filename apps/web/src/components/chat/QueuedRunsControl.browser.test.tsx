@@ -244,9 +244,9 @@ it("shows a queued code fragment with its first line's indentation", async () =>
     queuedRuns: [
       {
         run: { id: RunId.make("run:indented"), userMessageId: "message:indented" },
+        ...queuedDelivery,
         text: fragment,
         attachments: [],
-        stopBlocksPromotion: false,
       },
     ],
   };
