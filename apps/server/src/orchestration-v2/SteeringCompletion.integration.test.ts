@@ -1,12 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { AcpRequestError } from "effect-acp/errors";
-import {
-  type ChatAttachment,
-  type ModelSelection,
-  type OrchestrationV2Command,
-  type OrchestrationV2DomainEvent,
-} from "@t3tools/contracts";
+import { type ChatAttachment, type OrchestrationV2Command } from "@t3tools/contracts";
 
 import * as Layer from "effect/Layer";
 import * as ThreadManagement from "./ThreadManagementService.ts";
@@ -1103,10 +1098,12 @@ it.effect.each([
                     summary: "Background command finished",
                   };
             if (notification.source.kind === "delegated_task") {
+              const childThreadId = notification.source.childThreadId;
+              assert.isDefined(childThreadId);
               yield* orchestrator.dispatch({
                 type: "thread.create",
                 commandId: CommandId.make("create-question-child"),
-                threadId: notification.source.childThreadId,
+                threadId: childThreadId,
                 projectId: thread.projectId,
                 title: "Question child",
                 modelSelection: runSelection,
@@ -1123,7 +1120,7 @@ it.effect.each([
                   {
                     id: EventId.make("event:child-pending-question"),
                     type: "runtime-request.updated",
-                    threadId: notification.source.childThreadId,
+                    threadId: childThreadId,
                     occurredAt: now,
                     payload: {
                       id: RuntimeRequestId.make("child-question"),
@@ -1159,7 +1156,7 @@ it.effect.each([
                       driver,
                       providerInstanceId: instanceId,
                       providerThreadId: null,
-                      childThreadId: notification.source.childThreadId,
+                      childThreadId: childThreadId,
                       nativeTaskRef: null,
                       prompt: "Do background work",
                       title: null,

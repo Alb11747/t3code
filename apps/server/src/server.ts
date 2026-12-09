@@ -893,8 +893,6 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
         ClaudePacing.layer,
         CodexPacing.layer,
       ),
-      CodexInstallation.CodexInstallation.layer,
-      VendorCliInstallation.layer,
     ),
     Layer.provideMerge(Layer.mergeAll(Keybindings.layer, UsageLimitSources.layer)),
     Layer.provideMerge(ProviderRegistry.layer),
@@ -926,6 +924,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
           Layer.provide(layerServerSettings),
         ),
         CodexInstallation.CodexInstallation.layer,
+        VendorCliInstallation.layer,
       ),
     ),
   );

@@ -11,10 +11,6 @@ export function hasClaudeSkillMention(text: string): boolean {
   return !text.matchAll(SKILL_MENTION_PATTERN).next().done;
 }
 
-export function hasClaudeSkillMention(prompt: string): boolean {
-  return prompt.match(SKILL_MENTION_PATTERN) !== null;
-}
-
 export type ClaudeSkillTarget = Pick<ServerProviderSkill, "path" | "userInvocationOnly">;
 
 export interface ClaudeSkillDispatch {

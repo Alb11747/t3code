@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off -- The reclaim test stubs statfs so its 12.8 GiB fixture passes the free-space check.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -15,7 +16,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
 import * as NodeFSP from "node:fs/promises";
-import { vi } from "vitest";
+import { vi } from "vite-plus/test";
 
 import * as BootService from "../cloud/bootService.ts";
 import { doctorCommand, runDoctor } from "./doctor.ts";

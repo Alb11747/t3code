@@ -1358,6 +1358,7 @@ it.effect("a launch that fails because the project is gone records that reason",
       Layer.provide(
         Layer.mergeAll(
           ManagedPolicy.layerTest(),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({}),
           Layer.mock(ThreadLaunchService.ThreadLaunchService)({
             launch: (input) =>
               Effect.fail(
@@ -1419,6 +1420,7 @@ it.effect.each([
         Layer.provide(
           Layer.mergeAll(
             ManagedPolicy.layerTest(),
+            Layer.mock(ProviderRegistry.ProviderRegistry)({}),
             Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
             Layer.mock(ThreadManagementService.ThreadManagementService)({
               getThreadShell: () => Effect.succeed(threadShell(projectId)),

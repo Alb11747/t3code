@@ -30,6 +30,7 @@ import {
   type GitCommandError,
   type GitManagerServiceError,
   TaskFolderError,
+  TextGenerationError,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";

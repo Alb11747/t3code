@@ -4635,14 +4635,15 @@ const parseClaudeEnvTokenCount = (value: string) => {
   const multiplier = suffix === "k" ? 1_000 : suffix === "m" ? 1_000_000 : 1;
   return Number(multiplier === 1 ? trimmed : trimmed.slice(0, -1)) * multiplier;
 };
-const decodeClaudeEnvSettings = Schema.decodeUnknownOption(
-  fromLenientJson(
-    Schema.StructWithRest(
-      Schema.Struct({ env: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) }),
-      [Schema.Record(Schema.String, Schema.Unknown)],
-    ),
+const ClaudeEnvSettingsJson = fromLenientJson(
+  Schema.StructWithRest(
+    Schema.Struct({ env: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) }),
+    [Schema.Record(Schema.String, Schema.Unknown)],
   ),
 );
+const decodeClaudeEnvSettings = Schema.decodeUnknownOption(ClaudeEnvSettingsJson);
+// Fork: recovery fails on an unreadable custom-home settings file rather than ignoring its env.
+const decodeClaudeEnvSettingsEffect = Schema.decodeUnknownEffect(ClaudeEnvSettingsJson);
 
 function claudeBypassAvailability(
   settings: typeof ClaudeBypassSettings.Type,
@@ -7225,7 +7226,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
       const homeSettings =
         customHome && settingSources.includes("user")
           ? yield* fileSystem.readFileString(path.join(homePath, "settings.json")).pipe(
-              Effect.flatMap(decodeClaudeEnvSettings),
+              Effect.flatMap(decodeClaudeEnvSettingsEffect),
               Effect.catchReason("PlatformError", "NotFound", () =>
                 Effect.succeed({ env: undefined }),
               ),
@@ -7343,6 +7344,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
       return undefined;
     };
     return { contents, readEnv };
+  });
+  // Fork: one settings env value in the snapshot's precedence, for the cache-expiry probe's base URL.
+  const resolveClaudeEnv = Effect.fn("ClaudeAdapterV2.resolveClaudeEnv")(function* (
+    cwd: string | null,
+    launchArgSettings: ClaudeSdkSettings | undefined,
+    name: string,
+  ) {
+    const { readEnv } = yield* readSettingsSnapshot(cwd, launchArgSettings);
+    return readEnv(name);
   });
   const resolveToolSearchOverride = Effect.fn("ClaudeAdapterV2.resolveToolSearchOverride")(
     function* (cwd: string | null, launchArgSettings: ClaudeSdkSettings | undefined) {
