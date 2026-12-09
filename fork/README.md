@@ -36,7 +36,7 @@ With `gh`, pass `-R pingdotgg/t3code`. Recheck issue state with
 A push during `takeover:in-progress` stops the maintainer pipeline for good.
 If that happens, close the PR and open a new one on the pipeline's commits.
 
-Install the takeover guard once per clone with `sh fork/scripts/takeover-pre-push.sh --install` from the fork checkout. It uses Git 2.54 or later and shares its configuration with linked worktrees, including checkouts based on upstream. Git runs it alongside Vite+ hooks. Keep `gh` signed in on each machine. If GitHub is unavailable, a human can set `T3_ALLOW_TAKEOVER_PUSH=1` for one push after verifying that the takeover is idle.
+Install the takeover guard once per clone with `sh fork/scripts/takeover-pre-push.sh --install` from the fork checkout. It also refuses pushes to fork `main` while a sync request is open, since moving `main` makes that sync's resolver discard its work; set `T3_ALLOW_SYNC_PUSH=1` for the sync's own local resolution or a workflow fix it needs. Reinstall it after the script changes, because the install copies it. It uses Git 2.54 or later and shares its configuration with linked worktrees, including checkouts based on upstream. Git runs it alongside Vite+ hooks. Keep `gh` signed in on each machine. If GitHub is unavailable, a human can set `T3_ALLOW_TAKEOVER_PUSH=1` for one push after verifying that the takeover is idle.
 
 For a requested report that turns out to be fork-only, fix it in the current
 thread or hand the repro and fork-only evidence to a subagent or top-level
@@ -820,8 +820,10 @@ helpers and use resume/review/promotion.
 Current setup (2026-11-01), on the Lazarus T3 environment: the webhook Scheduled
 Task **"Fork sync conflict resolver"** lives in the main **"t3code"** project
 (workspace `/srv/Sync/Repos/t3code`). It starts a fresh thread per delivery using
-its saved Codex GPT-6.1-Sol, high selection and skips deliveries held longer
-than 60 minutes. The fixed prompt directs each run to the dedicated blobless
+its saved model selection and skips deliveries held longer than 60 minutes. The
+selection follows the usage pace rules: Sol at `medium` normally, and Opus at
+`medium` while Codex is in a usage cut (set Dec 9, 2026; back to Sol after the
+Dec 12 Codex reset). Update it with `schedule_task` and the task's ID. The fixed prompt directs each run to the dedicated blobless
 clone at `/root/Local/Agents/Work/t3code-fork-resolver/repo`.
 Scheduled tasks capture the creating thread's
 model selection, so create this task from a Codex GPT-6.1-Sol, high thread

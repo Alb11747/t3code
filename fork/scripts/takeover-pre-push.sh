@@ -32,6 +32,14 @@ while read -r local_ref local_oid remote_ref remote_oid; do
     https://github.com/alb11747/t3code:main|https://github.com/alb11747/t3code.git:main|\
     git@github.com:alb11747/t3code:main|git@github.com:alb11747/t3code.git:main|\
     ssh://git@github.com/alb11747/t3code:main|ssh://git@github.com/alb11747/t3code.git:main)
+      # An open sync request pins fork main; moving main makes its resolver throw away
+      # its work (issue #115). Only its own local resolution or a workflow fix it needs may land.
+      if [ "${T3_ALLOW_SYNC_PUSH-}" != 1 ]; then
+        request=$(gh issue list -R Alb11747/t3code --label fork-sync --state open --json url --jq '.[0].url // empty') ||
+          refuse "could not check for an open sync request. Check GitHub CLI access with gh auth status."
+        [ -z "$request" ] ||
+          refuse "push to fork main refused while sync request $request is open (fork/README.md, A stuck sync). For that sync's own local resolution or a workflow fix it needs, set T3_ALLOW_SYNC_PUSH=1."
+      fi
       continue ;;
   esac
 
