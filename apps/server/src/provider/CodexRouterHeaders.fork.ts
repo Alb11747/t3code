@@ -33,6 +33,19 @@ export function codexRouterHeaderKey(
 export const codexKeyAllowsCredits = (key: CodexRouterHeaderKey | undefined) =>
   key?.split(",").includes(ALLOW_CREDITS) === true;
 
+const fundingHeaders = (key: CodexRouterHeaderKey) =>
+  (key ?? "")
+    .split(",")
+    .filter((header) => header === ALLOW_CREDITS || header === PLAN_ONLY)
+    .join(",");
+
+/**
+ * Whether two keys send the same funding headers and differ only in T3's router work marks.
+ * Only funding protects money; a stale work mark only misclassifies requests for the router.
+ */
+export const codexKeysDifferOnlyInMarks = (a: CodexRouterHeaderKey, b: CodexRouterHeaderKey) =>
+  a !== b && fundingHeaders(a) === fundingHeaders(b);
+
 /** Thread config overrides that send `key`'s headers; undefined off a custom endpoint. */
 export function codexRouterHeadersConfig(config: Readonly<Record<string, unknown>>, key: string) {
   if (codexCustomEndpoint(config) === undefined) return undefined;

@@ -200,6 +200,7 @@ import {
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import {
   codexKeyAllowsCredits,
+  codexKeysDifferOnlyInMarks,
   codexRouterHeaderKey,
   codexRouterHeaderKeyFromConfig,
   codexRouterHeadersConfig,
@@ -9182,6 +9183,33 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           );
         });
 
+        // Fork: unloading kills the thread's background terminals (exit -1), so a change in
+        // router work marks alone waits until that work ends; funding changes still reload.
+        const keepsLoadedHeaders = Effect.fnUntraced(function* (
+          nativeThreadId: string,
+          loaded: CodexRouterHeaderKey | undefined,
+          next: CodexRouterHeaderKey,
+        ) {
+          if (loaded === undefined || !codexKeysDifferOnlyInMarks(loaded, next)) return false;
+          for (const context of [
+            ...(yield* Ref.get(activeTurns)).values(),
+            ...(yield* Ref.get(settledTurns)).values(),
+          ]) {
+            if (
+              context.providerThread.nativeThreadRef?.nativeId === nativeThreadId &&
+              (yield* turnHasRetainedBackgroundWork(context.nativeTurnId))
+            ) {
+              yield* Effect.logInfo("orchestration-v2.codex-header-reload-deferred", {
+                nativeThreadId,
+                loaded,
+                next,
+              });
+              return true;
+            }
+          }
+          return false;
+        });
+
         // Codex refuses to resume a session archived elsewhere until it is unarchived, and
         // one it is still unloading after thread/unsubscribe until it emits thread/closed.
         const resumeNativeThread = Effect.fn("CodexAdapterV2.resumeNativeThread")(function* (
@@ -9191,8 +9219,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           mcpSessionId: string | undefined,
         ) {
           const previousFunding = loadedFunding.get(threadId);
-          const funding = fundingFromConfig(params.config);
+          const requested = fundingFromConfig(params.config);
+          // A loaded thread ignores resume overrides, so a kept thread keeps its old headers.
+          const keep = yield* keepsLoadedHeaders(threadId, previousFunding, requested);
+          const funding = keep && previousFunding !== undefined ? previousFunding : requested;
           if (previousFunding !== undefined && previousFunding !== funding) {
+            yield* Effect.logInfo("orchestration-v2.codex-header-reload", {
+              nativeThreadId: threadId,
+              loaded: previousFunding,
+              next: funding,
+            });
             // A loaded Codex thread ignores resume overrides. Wait for its runtime to
             // close before proceeding so neither direction of the toggle uses old headers.
             const closing = yield* unsubscribeNativeThread(threadId, true);
@@ -9325,9 +9361,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             funding !== null && config !== undefined
               ? codexRouterHeadersConfig(config, funding)
               : undefined;
+          const nextKey = planConfig === undefined ? null : funding;
           const planChanged =
             (funding === null || config !== undefined) &&
-            (planConfig === undefined ? null : funding) !== previous;
+            nextKey !== previous &&
+            !(yield* keepsLoadedHeaders(threadId, loadedFunding.get(threadId), nextKey));
           if (
             planChanged ||
             (stdioMcpServers !== undefined &&

@@ -8885,6 +8885,140 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     },
   ];
 
+  // Fork: unloading kills background terminals, so a router work-mark change waits for them.
+  it.effect(
+    "keeps a Codex thread with a running command loaded when only its work marks change",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const preamble = (nativeTurnId: string, prompt: string) =>
+            codexReplayPreamble({ nativeThreadId: BG_NATIVE_THREAD, nativeTurnId, prompt });
+          const initial = preamble(BG_NATIVE_TURN, BG_PROMPT);
+          const entries = initial.slice(0, 3);
+          let id = 2;
+          const exchange = (method: string, params: unknown, result: unknown) => {
+            entries.push(
+              { type: "expect_outbound", label: method, frame: { id, method, params } },
+              { type: "emit_inbound", label: method, frame: { id, result } },
+            );
+            id += 1;
+          };
+          const hubConfig = () =>
+            exchange(
+              "config/read",
+              { cwd: CODEX_TEST_RUNTIME_POLICY.cwd, includeLayers: false },
+              {
+                config: {
+                  model_provider: "fixture",
+                  model_providers: { fixture: { base_url: "http://127.0.0.1:8899/v1" } },
+                },
+                origins: {},
+              },
+            );
+          const promptTurn = (turnId: string, prompt: string) => {
+            const [request, response, started] = preamble(turnId, prompt).slice(5);
+            entries.push(
+              withReplayRequestId(request!, id),
+              withReplayRequestId(response!, id),
+              started!,
+            );
+            id += 1;
+          };
+          const bgEntry = (label: string) =>
+            backgroundExecTranscript.entries.find((entry) => entry.label === label)!;
+
+          hubConfig();
+          entries.push(withReplayRequestId(initial[3]!, id), withReplayRequestId(initial[4]!, id));
+          id += 1;
+          exchange(
+            "thread/name/set",
+            { threadId: BG_NATIVE_THREAD, name: CODEX_TEST_THREAD_TITLE },
+            {},
+          );
+          hubConfig();
+          promptTurn(BG_NATIVE_TURN, BG_PROMPT);
+          entries.push(
+            bgEntry("item/started/command"),
+            bgEntry("item/completed/root-answer"),
+            bgEntry("turn/completed"),
+            ...backgroundTerminalLive(id),
+          );
+          id += 1;
+          // The delegated run's marks differ, but the command still runs: no thread/unsubscribe.
+          hubConfig();
+          promptTurn("marked-turn", "Marked");
+          entries.push(
+            {
+              type: "emit_inbound",
+              label: "marked turn/completed",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: BG_NATIVE_THREAD,
+                  turn: makeCodexReplayTurn({ id: "marked-turn", status: "completed" }),
+                },
+              },
+            },
+            { ...bgEntry("item/completed/command-late"), afterMs: 0 },
+          );
+
+          const requests: string[] = [];
+          const harness = yield* makeCodexReplayHarness(
+            {
+              ...makeCodexReplayTranscript({ scenario: "codex-bg-mark-change", entries }),
+              exactRequests: true,
+            },
+            undefined,
+            (method) => Effect.sync(() => void requests.push(method)),
+          );
+          const makeTurn = (attempt: string, text: string) =>
+            makeCodexTestTurnInput({
+              threadId: harness.threadId,
+              providerThread: harness.providerThread,
+              now: DateTime.makeUnsafe("2026-12-02T12:00:00Z"),
+              attemptId: RunAttemptId.make(attempt),
+              text,
+            });
+          yield* harness.runtime.startTurn(makeTurn("unmarked", BG_PROMPT));
+          yield* harness.awaitTerminal(1);
+          const marked = makeTurn("marked", "Marked");
+          yield* harness.runtime.startTurn({
+            ...marked,
+            runtimePolicy: { ...marked.runtimePolicy, routerDelegate: true, routerWorker: true },
+          });
+          yield* harness.awaitTerminal(2);
+          const commandStatuses = () =>
+            harness.events.flatMap((event) =>
+              event.type === "turn_item.updated" && event.turnItem.type === "command_execution"
+                ? [event.turnItem.status]
+                : [],
+            );
+          yield* harness.until(() => commandStatuses().at(-1) === "completed");
+          assert.notInclude(requests, "thread/unsubscribe");
+          assert.deepEqual(commandStatuses(), ["running", "completed"]);
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              ServerSettings.layerTest({
+                usageLimitSources: {
+                  [UsageLimitSourceId.make("fixture")]: {
+                    kind: "cliproxy",
+                    enabled: true,
+                    url: "http://127.0.0.1:8899",
+                    managementKey: "",
+                  },
+                },
+              }),
+              IdAllocator.layer,
+              McpProviderSessions.layer,
+              NodeServices.layer,
+              NodeCrypto.layer,
+            ),
+          ),
+        ),
+      ),
+  );
+
   it.effect("marks a root command it wakes the agent for once the command finishes", () =>
     Effect.gen(function* () {
       const commandMayFinish = yield* Deferred.make<void>();
