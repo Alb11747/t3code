@@ -8,6 +8,7 @@ import {
   type CodexSettings,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type ProjectSettingsOverrides,
+  type ProviderInstanceId,
   type ProviderInstanceConfig,
   type ServerSettings,
   type UsageLimitSourceConfig,
@@ -108,9 +109,19 @@ const USAGE_LIMIT_SOURCE: Exhaustive<UsageLimitSourceConfig> = {
   steers: "agent",
 };
 
+const MODEL_PREFERENCES: Exhaustive<
+  NonNullable<ServerSettings["providerModelPreferences"]>[ProviderInstanceId]
+> = {
+  // Hides models from the user's picker.
+  hiddenModels: "user",
+  modelOrder: "agent",
+};
+
 const TOP_LEVEL: Exhaustive<ServerSettings> = {
   favorites: "agent",
-  providerModelPreferences: "agent",
+  providerModelPreferences: {
+    each: () => ({ fields: MODEL_PREFERENCES }),
+  },
   // Deletes worktrees, here and in each project's overrides.
   worktreeCleanup: "user",
   // Every field decides when worktrees, browser artifacts or logs are deleted.
@@ -122,7 +133,8 @@ const TOP_LEVEL: Exhaustive<ServerSettings> = {
   responseStreamingMode: "agent",
   // Whether agents may send feedback reports: the user's consent.
   agentFeedback: "user",
-  enableProviderUpdateChecks: "agent",
+  // Silences provider update notices the user would see.
+  enableProviderUpdateChecks: "user",
   claudeIdleCloseMinutes: "agent",
   claudeIdleCloseMemoryThresholdPercent: "agent",
   continueThreadsAfterServerUpdate: "agent",
