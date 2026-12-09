@@ -189,9 +189,12 @@ function HttpQuotaSourceCard({
 
 export function UsageLimitsPooled({
   presentations,
+  hiddenDrivers,
   now,
 }: {
   readonly presentations: Parameters<typeof collectLimitAccounts>[0];
+  /** Fork: providers filtered out; their quota cards stay hidden even with no pool to replace. */
+  readonly hiddenDrivers?: ReadonlySet<string>;
   readonly now: number;
 }) {
   const gt = useGT();
@@ -215,11 +218,17 @@ export function UsageLimitsPooled({
       ) : null}
       <UsageLimitPools
         pools={arranged.pools}
-        inserts={arranged.providerQuotaSources.map(({ source, driver }) => ({
-          key: source.key,
-          driver,
-          node: <HttpQuotaSourceCard source={source} now={now} />,
-        }))}
+        inserts={arranged.providerQuotaSources.flatMap(({ source, driver }) =>
+          hiddenDrivers?.has(driver)
+            ? []
+            : [
+                {
+                  key: source.key,
+                  driver,
+                  node: <HttpQuotaSourceCard source={source} now={now} />,
+                },
+              ],
+        )}
         environmentIds={[...presentations.keys()]}
         now={now}
       />

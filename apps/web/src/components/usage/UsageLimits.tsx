@@ -439,7 +439,7 @@ export function UsageLimitsSection({
   );
   return (
     <div className="flex flex-col gap-8">
-      <UsageLimitsPooled presentations={selected} now={now} />
+      <UsageLimitsPooled presentations={selected} hiddenDrivers={hiddenDrivers} now={now} />
       {routedSources.map((entry) => (
         <UsageRouting key={`${entry.environmentId}:${entry.source.id}`} {...entry} />
       ))}

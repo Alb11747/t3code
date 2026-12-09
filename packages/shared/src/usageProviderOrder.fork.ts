@@ -77,7 +77,7 @@ export function arrangeUsageLimits<Source extends QuotaSource>(
     source,
     driver: quotaSourceDriver(source, presentations),
   }));
-  // A router card with no readings yet must not hide the provider's own reading.
+  // When the router is preferred, a router card with no readings must not hide the provider's.
   const hasRouterAntigravity = tied.some(
     ({ source, driver }) =>
       driver === "antigravity" &&
