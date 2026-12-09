@@ -88,6 +88,11 @@ describe("agent settings policy", () => {
       "providerInstances.extra",
     ],
     [
+      "adding a usage source",
+      { usageLimitSources: { extra: { label: "x" } } },
+      "usageLimitSources.extra",
+    ],
+    [
       "a project's runtime mode",
       { projectSettingsOverrides: { plain: { defaultRuntimeMode: "full-access" } } },
       "projectSettingsOverrides.plain.defaultRuntimeMode",
@@ -97,9 +102,23 @@ describe("agent settings policy", () => {
       { projectSettingsOverrides: { risky: null } },
       "projectSettingsOverrides.risky",
     ],
+    ["a storage cleanup rule", { storageCleanup: { worktreeOnDelete: true } }, "storageCleanup"],
+    ["moving the worktrees directory", { worktreesDirectory: "/tmp" }, "worktreesDirectory"],
     ["a secret reference", { speechModelId: { provider: "vault", reference: "speech/key" } }, ""],
   ])("denies %s", (_name, patch, path) => {
     expect(outcome(patch).denied).toEqual([path]);
+  });
+
+  it.each([
+    ["at the top", '{"__proto__": {"defaultRuntimeMode": "full-access"}}', "__proto__"],
+    ["inside an agent value", '{"favorites": {"__proto__": {"x": 1}}}', "favorites.__proto__"],
+    [
+      "as a record key",
+      '{"projectSettingsOverrides": {"constructor": {"defaultAutoPull": true}}}',
+      "projectSettingsOverrides.constructor",
+    ],
+  ])("rejects a prototype key %s", (_name, json, path) => {
+    expect(outcome(JSON.parse(json)).invalid).toEqual([path]);
   });
 
   it("rejects a token limit that is not a positive whole number", () => {
@@ -146,6 +165,19 @@ describe("agent settings service", () => {
       expect(value).toEqual({ openai: { stored: true }, xai: "", openrouter: "" });
     }).pipe(
       Effect.provide(Settings.layerTest({ cloudSpeechCredentials: { openai: "sk-test-secret" } })),
+    ),
+  );
+
+  it.effect("reads a secret reference only as stored", () =>
+    Effect.gen(function* () {
+      const value = yield* AgentSettings.read(["cloudSpeechCredentials", "openai"]);
+      expect(value).toEqual({ stored: true });
+    }).pipe(
+      Effect.provide(
+        Settings.layerTest({
+          cloudSpeechCredentials: { openai: { provider: "vault", reference: "speech/openai" } },
+        }),
+      ),
     ),
   );
 });

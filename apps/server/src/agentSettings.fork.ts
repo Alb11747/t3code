@@ -92,7 +92,8 @@ const invalid = (detail: string) =>
 const view = (settings: ServerSettings) =>
   encodeSettings(
     redactServerSettingsForClient(settings, {
-      secretReferences: true,
+      // A reference names where a secret lives; agents see only that one is stored.
+      secretReferences: false,
       httpUsageLimitSources: true,
     }),
   ).pipe(

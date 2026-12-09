@@ -1,13 +1,14 @@
-// Fork: which server settings agents may change through `t3_settings_update`. Agents keep settings
-// that tune their own work; the user keeps credentials, commands T3 runs, permission and spending
-// ceilings, and remote access. The records are exhaustive over the settings types, so a sync or
-// fork change that adds a key fails typecheck until someone decides who may change it here.
+// Fork: who may change each server setting through `t3_settings_update`. Records are exhaustive, so
+// a new key fails typecheck until classified. Credentials, executed commands, permissions, spending,
+// deletion, hiding and remote access are the user's. Gap: a field added later inside a value
+// classified "agent" (an object or record entry) becomes agent-editable without a decision here.
 import {
   type AntigravitySettings,
   type ClaudeSettings,
   type CodexSettings,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   type ProjectSettingsOverrides,
+  type ProviderInstanceConfig,
   type ServerSettings,
   type UsageLimitSourceConfig,
   containsSecretReference,
@@ -43,9 +44,10 @@ const CODEX: Exhaustive<CodexSettings> = {
   launchArgs: "user",
   customModels: "agent",
   autoCompactLimits,
-  idleCompactionEnabled: "internal",
-  idleCompactionMinutes: "internal",
-  idleCompactionMinTokens: "internal",
+  // Retired user preferences, still decoded from existing configs.
+  idleCompactionEnabled: "user",
+  idleCompactionMinutes: "user",
+  idleCompactionMinTokens: "user",
 };
 const CLAUDE: Exhaustive<ClaudeSettings> = {
   enabled: "user",
@@ -84,17 +86,16 @@ const providerInstance = (id: string, current: unknown): Node => {
   // Adding a provider instance chooses what T3 runs and pays for.
   if (typeof driver !== "string") return "user";
   const config = DRIVER_CONFIGS[driver];
-  return {
-    fields: {
-      driver: "user",
-      displayName: "agent",
-      accentColor: "agent",
-      environment: "user",
-      enabled: "user",
-      usageAccess: "user",
-      config: config === undefined ? "user" : { fields: config },
-    },
+  const envelope: Exhaustive<ProviderInstanceConfig> = {
+    driver: "user",
+    displayName: "agent",
+    accentColor: "agent",
+    environment: "user",
+    enabled: "user",
+    usageAccess: "user",
+    config: config === undefined ? "user" : { fields: config },
   };
+  return { fields: envelope };
 };
 
 const USAGE_LIMIT_SOURCE: Exhaustive<UsageLimitSourceConfig> = {
@@ -110,13 +111,17 @@ const USAGE_LIMIT_SOURCE: Exhaustive<UsageLimitSourceConfig> = {
 const TOP_LEVEL: Exhaustive<ServerSettings> = {
   favorites: "agent",
   providerModelPreferences: "agent",
-  worktreeCleanup: "agent",
-  storageCleanup: "agent",
-  worktreesDirectory: "agent",
+  // Deletes worktrees, here and in each project's overrides.
+  worktreeCleanup: "user",
+  // Every field decides when worktrees, browser artifacts or logs are deleted.
+  storageCleanup: "user",
+  // Moves the boundary worktree cleanup deletes inside; the UI also records the old one.
+  worktreesDirectory: "user",
   fastWorktreeCheckout: "agent",
   previousWorktreesDirectories: "internal",
   responseStreamingMode: "agent",
-  agentFeedback: "agent",
+  // Whether agents may send feedback reports: the user's consent.
+  agentFeedback: "user",
   enableProviderUpdateChecks: "agent",
   claudeIdleCloseMinutes: "agent",
   claudeIdleCloseMemoryThresholdPercent: "agent",
@@ -159,18 +164,21 @@ const TOP_LEVEL: Exhaustive<ServerSettings> = {
   idleCompactionCosts: "agent",
   compactSnoozedThreads: "agent",
   snoozeLimitedThreads: "agent",
-  autoResumeLimitedThreads: "agent",
+  // Spends quota on its own after a reset.
+  autoResumeLimitedThreads: "user",
   // Spending and the user's pause switch.
   codexPlanUsageOnly: "user",
   codexPaused: "user",
   snoozePresets: "agent",
-  hiddenThreadTags: "agent",
-  hideTaggedThreads: "agent",
+  // Hides threads from the user.
+  hiddenThreadTags: "user",
+  hideTaggedThreads: "user",
   guestSharingEnabled: "user",
   linkedEnvironmentsEnabled: "user",
   // Runs every workflow file in the T3 home.
   workflowsEnabled: "user",
-  workflowSkippedRunsKept: "agent",
+  // Lowering it deletes run records.
+  workflowSkippedRunsKept: "user",
   promptSuggestionsEnabled: "agent",
   // Lets agents reach servers T3 signed in to.
   mcpGatewayEnabled: "user",
@@ -207,13 +215,17 @@ const TOP_LEVEL: Exhaustive<ServerSettings> = {
   observability: "user",
   sourceControlHosts: "user",
   offeredSourceControlProviders: "agent",
-  usageLimitSources: { each: () => ({ fields: USAGE_LIMIT_SOURCE }) },
+  // Adding a source chooses where T3 sends a management key.
+  usageLimitSources: {
+    each: (_id, current) => (current === undefined ? "user" : { fields: USAGE_LIMIT_SOURCE }),
+  },
   agentsCanRedeemResetCredits: "user",
   agentsCanAllowCodexCredits: "user",
   // An API key and the URL it is sent to.
   textGenerators: "user",
   secretProviders: "user",
-  usageHistoryRetentionDays: "agent",
+  // Lowering it deletes usage history.
+  usageHistoryRetentionDays: "user",
   usagePriceOverrides: "agent",
   threadAliases: "agent",
   usageModelAliases: "agent",
@@ -275,6 +287,11 @@ function onlyAgentOwned(node: Node, current: unknown): boolean {
 export function checkAgentSettingsPatch(current: unknown, patch: unknown): AgentSettingsCheck {
   const denied: Array<AgentSettingsDenial> = [];
   const invalid: Array<{ path: ReadonlyArray<string>; reason: string }> = [];
+  const forbidden = forbiddenKeyPath(patch, []);
+  if (forbidden !== undefined) {
+    invalid.push({ path: forbidden, reason: "is not allowed" });
+    return { denied, invalid };
+  }
   if (containsSecretReference(patch)) {
     denied.push({ path: [], owner: "user" });
     return { denied, invalid };
@@ -322,11 +339,29 @@ export function checkAgentSettingsPatch(current: unknown, patch: unknown): Agent
   return { denied, invalid };
 }
 
-/** RFC 7396: objects merge, `null` deletes, anything else replaces. */
+// JSON.parse makes `__proto__` an own key; assigning it would replace a prototype instead.
+const FORBIDDEN_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
+
+/** The first path in `value`, at any depth, through a key that could reach a prototype. */
+function forbiddenKeyPath(
+  value: unknown,
+  path: ReadonlyArray<string>,
+): ReadonlyArray<string> | undefined {
+  if (value === null || typeof value !== "object") return undefined;
+  for (const [key, child] of Object.entries(value)) {
+    if (FORBIDDEN_KEYS.has(key)) return [...path, key];
+    const found = forbiddenKeyPath(child, [...path, key]);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+/** RFC 7396: objects merge, `null` deletes, anything else replaces. Prototype keys are skipped. */
 export function applyMergePatch(target: unknown, patch: unknown): unknown {
   if (!isRecord(patch)) return patch;
   const result: Record<string, unknown> = isRecord(target) ? { ...target } : {};
   for (const [key, value] of Object.entries(patch)) {
+    if (FORBIDDEN_KEYS.has(key)) continue;
     if (value === null) delete result[key];
     else result[key] = applyMergePatch(result[key], value);
   }
