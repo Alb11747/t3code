@@ -155,7 +155,8 @@ const TOP_LEVEL: Exhaustive<ServerSettings> = {
   easDeviceHosts: "user",
   simlockDeviceHosts: "user",
   simlockDeviceHostsEnabled: "user",
-  sidebarAutoSettleAfterDays: "agent",
+  // Settling hides threads and starts the settled-worktree deletion clock.
+  sidebarAutoSettleAfterDays: "user",
   compactIdleThreads: "agent",
   idleCompaction: "agent",
   idleCompactionWaiting: "agent",
@@ -182,8 +183,8 @@ const TOP_LEVEL: Exhaustive<ServerSettings> = {
   promptSuggestionsEnabled: "agent",
   // Lets agents reach servers T3 signed in to.
   mcpGatewayEnabled: "user",
-  sidebarAutoSettleKeepPullRequests: "agent",
-  sidebarAutoSettleOnMerge: "agent",
+  sidebarAutoSettleKeepPullRequests: "user",
+  sidebarAutoSettleOnMerge: "user",
   backgroundActivity: "agent",
   automaticGitFetchInterval: "agent",
   providerHealthRefreshInterval: "agent",
@@ -227,7 +228,8 @@ const TOP_LEVEL: Exhaustive<ServerSettings> = {
   // Lowering it deletes usage history.
   usageHistoryRetentionDays: "user",
   usagePriceOverrides: "agent",
-  threadAliases: "agent",
+  // Messages and scheduled prompts route by alias; repointing one redirects them.
+  threadAliases: "user",
   usageModelAliases: "agent",
   usageModelFilter: "agent",
   mcpServers: "user",
@@ -302,8 +304,12 @@ export function checkAgentSettingsPatch(current: unknown, patch: unknown): Agent
     value: unknown,
     path: ReadonlyArray<string>,
   ) => {
-    // Resending a value, or removing one that is not there, changes nothing.
-    if (jsonEqual(currentValue, value) || (value === null && currentValue === undefined)) return;
+    // Unchanged only if merging leaves the stored value as it is; `null` deletes even a stored null.
+    const unchanged =
+      value === null
+        ? currentValue === undefined
+        : jsonEqual(currentValue, applyMergePatch(currentValue, value));
+    if (unchanged) return;
     if (typeof node === "string") {
       if (node !== "agent") denied.push({ path, owner: node });
       return;
