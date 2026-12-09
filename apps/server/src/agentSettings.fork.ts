@@ -63,11 +63,14 @@ function rejection({ denied, invalid }: AgentSettingsCheck): AgentSettingsError 
     const user = byOwner("user");
     const internal = byOwner("internal");
     const theme = byOwner("theme");
+    const unmigrated = byOwner("unmigrated");
     const sentences = [
       user.length > 0 &&
         `Only the user may change ${user.map((path) => path || "secret references").join(", ")}. Ask the user to change it in T3 Code's Settings or in settings.json; retrying will fail the same way.`,
       internal.length > 0 && `T3 Code maintains ${internal.join(", ")} itself.`,
       theme.length > 0 && `Use \`t3_theme_set\` for ${theme.join(", ")}.`,
+      unmigrated.length > 0 &&
+        `${unmigrated.join(", ")} cannot change until the user opens T3 Code once so it migrates their lists.`,
       "Nothing was changed.",
     ];
     return new AgentSettingsError({

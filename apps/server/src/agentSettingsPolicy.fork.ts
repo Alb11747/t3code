@@ -265,7 +265,8 @@ const ROOT: Node = { fields: TOP_LEVEL };
 
 export interface AgentSettingsDenial {
   readonly path: ReadonlyArray<string>;
-  readonly owner: Exclude<Owner, "agent">;
+  /** `unmigrated`: a client-held list that has not migrated to the server yet. */
+  readonly owner: Exclude<Owner, "agent"> | "unmigrated";
 }
 export interface AgentSettingsCheck {
   readonly denied: ReadonlyArray<AgentSettingsDenial>;
@@ -316,7 +317,7 @@ export function checkAgentSettingsPatch(current: unknown, patch: unknown): Agent
     const value = isRecord(patch) ? patch[key] : undefined;
     const stored = isRecord(current) ? current[key] : undefined;
     if (value !== undefined && (value === null) !== (stored === null)) {
-      denied.push({ path: [key], owner: "user" });
+      denied.push({ path: [key], owner: stored === null ? "unmigrated" : "user" });
     }
   }
   if (denied.length > 0) return { denied, invalid };
