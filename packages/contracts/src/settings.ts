@@ -1,6 +1,7 @@
 import { ReadAloudPreference, ReadAloudSettings } from "./readAloud.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import { RouterAccountAlias } from "./providerUsageLimits.ts";
+import { CodexPromptPredictionSetting } from "./codexPromptPrediction.fork.ts";
 import {
   AuthOrchestrationOperateScope,
   AuthAccessWriteScope,
@@ -819,6 +820,7 @@ export const CodexSettings = makeProviderSettingsSchema(
         description: "Additional CLI arguments passed to codex app-server on session start.",
       }),
     ),
+    promptSuggestions: CodexPromptPredictionSetting,
     customModels: Schema.Array(CustomModelSetting).pipe(
       Schema.withDecodingDefault(Effect.succeed([])),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
@@ -836,7 +838,7 @@ export const CodexSettings = makeProviderSettingsSchema(
     ),
   },
   {
-    order: ["binaryPath", "homePath", "shadowHomePath", "launchArgs"],
+    order: ["binaryPath", "homePath", "shadowHomePath", "launchArgs", "promptSuggestions"],
   },
 );
 export type CodexSettings = typeof CodexSettings.Type;

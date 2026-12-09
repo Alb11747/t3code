@@ -29,6 +29,10 @@ import {
 } from "./ProviderRetryWindow.fork.ts";
 import { repeatsAttachmentPrompt } from "./promptSuggestion.ts";
 import {
+  isDirectUserPrompt,
+  makeCodexComposerPredictor,
+} from "../../provider/CodexComposerPredictions.fork.ts";
+import {
   mcpToolPresentation,
   type McpToolPresentation,
 } from "../../provider/CodexToolPresentation.ts";
@@ -2379,6 +2383,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
     detail: "Codex is paused.",
   });
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  // Fork: the free composer prediction replaces thread/sample while its setting is on.
+  const composerPredictions = yield* makeCodexComposerPredictor;
   const hubModelAliases = yield* HubModelAliases.HubModelAliases;
   // The elicitation handler shows T3 Code's own requests and passes on the person's answer to each.
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
@@ -3047,20 +3053,30 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             nativeThreadId: string,
             nativeTurnId: string,
           ) {
+            const composerPrediction = adapterOptions.settings.promptSuggestions;
             if (
               isDelegatedAppThread(context.input.appThread) ||
-              !(yield* promptSuggestionsEnabled)
+              (composerPrediction
+                ? !isDirectUserPrompt(context.input.message)
+                : !(yield* promptSuggestionsEnabled))
             ) {
               return;
             }
-            const response = yield* client.raw.request("thread/sample", {
-              threadId: nativeThreadId,
-              expectedTurnId: nativeTurnId,
-              prompt: CODEX_PROMPT_SUGGESTION_PROMPT,
-              effort: "low",
-            });
-            const suggestion =
-              (yield* decodeCodexThreadSampleResponse(response)).text?.trim() ?? "";
+            const suggestion = composerPrediction
+              ? ((yield* composerPredictions.predict({
+                  client,
+                  environment: resolvedRuntime?.environment ?? adapterOptions.environment,
+                  nativeThreadId,
+                  model: context.input.modelSelection.model,
+                })) ?? "")
+              : ((yield* decodeCodexThreadSampleResponse(
+                  yield* client.raw.request("thread/sample", {
+                    threadId: nativeThreadId,
+                    expectedTurnId: nativeTurnId,
+                    prompt: CODEX_PROMPT_SUGGESTION_PROMPT,
+                    effort: "low",
+                  }),
+                )).text?.trim() ?? "");
             // Delegated completion wakes arrive as user input, so samples can imitate one.
             if (
               suggestion.length === 0 ||
