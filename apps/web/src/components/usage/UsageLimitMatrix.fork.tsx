@@ -9,6 +9,7 @@ import {
   type ServerProviderUsageWindow,
 } from "@t3tools/contracts";
 import { accountPlanTier } from "@t3tools/shared/hubAccountLabel";
+import { orderByUsageDriver } from "@t3tools/shared/usageProviderOrder";
 import {
   compareUsageWindowKinds,
   displayLimitWindows,
@@ -37,6 +38,7 @@ import { RotateCwIcon, TicketIcon } from "lucide-react";
 import {
   createContext,
   type CSSProperties,
+  Fragment,
   type ReactNode,
   type RefObject,
   use,
@@ -999,15 +1001,34 @@ function PoolCard({
   );
 }
 
+/** `inserts` are other provider cards placed among the pools by the shared usage provider order. */
 export function UsageLimitPools({
   pools,
+  inserts = [],
   environmentIds,
   now,
 }: {
   readonly pools: readonly LimitPool[];
+  readonly inserts?: readonly {
+    readonly key: string;
+    readonly driver: string;
+    readonly node: ReactNode;
+  }[];
   readonly environmentIds: readonly EnvironmentId[];
   readonly now: number;
 }) {
+  const cards = orderByUsageDriver(
+    [
+      ...pools.map((pool) => ({
+        key: `pool:${pool.driver}`,
+        driver: pool.driver,
+        pool,
+        node: null,
+      })),
+      ...inserts.map(({ key, driver, node }) => ({ key, driver, pool: null, node })),
+    ],
+    ({ driver }) => driver,
+  );
   const [popover] = useState(() => PopoverCreateHandle<CellPayload>());
   const actions = useRef<PopoverPrimitive.Root.Actions | null>(null);
   return (
@@ -1015,9 +1036,13 @@ export function UsageLimitPools({
       {(redeems) => (
         <>
           <CellPopoverContext value={popover}>
-            {pools.map((pool) => (
-              <PoolCard key={pool.driver} pool={pool} redeems={redeems} now={now} />
-            ))}
+            {cards.map((card) =>
+              card.pool ? (
+                <PoolCard key={card.key} pool={card.pool} redeems={redeems} now={now} />
+              ) : (
+                <Fragment key={card.key}>{card.node}</Fragment>
+              ),
+            )}
           </CellPopoverContext>
           <Popover handle={popover} actionsRef={actions}>
             {({ payload }) =>

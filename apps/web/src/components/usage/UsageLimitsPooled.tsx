@@ -21,6 +21,7 @@ import { Switch } from "../ui/switch";
 import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { HttpQuotaMatrix, UsageLimitPools } from "./UsageLimitMatrix.fork";
+import { arrangeUsageLimits } from "@t3tools/shared/usageProviderOrder";
 import {
   collectExternalUsageLinks,
   collectLimitNotices,
@@ -151,6 +152,41 @@ function RefreshHttpQuota({
   );
 }
 
+function HttpQuotaSourceCard({
+  source,
+  now,
+}: {
+  readonly source: HttpQuotaSource;
+  readonly now: number;
+}) {
+  return (
+    <section className="space-y-3 rounded-xl border p-4">
+      <h2 className="text-sm font-medium">{source.label}</h2>
+      {source.quotaAccounts?.map((account) => (
+        <div key={account.id} className="space-y-1">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h3 className="text-sm font-medium">{account.label}</h3>
+              {account.readAt ? <QuotaReadAt readAt={account.readAt} now={now} /> : null}
+            </div>
+            {account.refreshable ? (
+              <RefreshHttpQuota source={source} account={account} now={now} />
+            ) : null}
+          </div>
+          {account.windows.length ? (
+            <HttpQuotaMatrix
+              label={account.label}
+              windows={account.windows}
+              providerInstanceId={account.providerInstanceId}
+              now={now}
+            />
+          ) : null}
+        </div>
+      ))}
+    </section>
+  );
+}
+
 export function UsageLimitsPooled({
   presentations,
   now,
@@ -162,6 +198,7 @@ export function UsageLimitsPooled({
   const m = useMessages();
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
   const quotaSources = collectHttpQuotaSources(presentations);
+  const arranged = arrangeUsageLimits(pools, quotaSources, presentations);
   const codexCreditSources = collectCodexCreditPolicies(presentations);
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
@@ -176,35 +213,21 @@ export function UsageLimitsPooled({
           <T>No provider on the selected environments reports subscription limits.</T>
         </p>
       ) : null}
-      <UsageLimitPools pools={pools} environmentIds={[...presentations.keys()]} now={now} />
+      <UsageLimitPools
+        pools={arranged.pools}
+        inserts={arranged.providerQuotaSources.map(({ source, driver }) => ({
+          key: source.key,
+          driver,
+          node: <HttpQuotaSourceCard source={source} now={now} />,
+        }))}
+        environmentIds={[...presentations.keys()]}
+        now={now}
+      />
       {codexCreditSources.map((source) => (
         <CodexCreditProtection key={source.key} source={source} />
       ))}
-      {quotaSources.map((source) => (
-        <section key={source.key} className="space-y-3 rounded-xl border p-4">
-          <h2 className="text-sm font-medium">{source.label}</h2>
-          {source.quotaAccounts?.map((account) => (
-            <div key={account.id} className="space-y-1">
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <h3 className="text-sm font-medium">{account.label}</h3>
-                  {account.readAt ? <QuotaReadAt readAt={account.readAt} now={now} /> : null}
-                </div>
-                {account.refreshable ? (
-                  <RefreshHttpQuota source={source} account={account} now={now} />
-                ) : null}
-              </div>
-              {account.windows.length ? (
-                <HttpQuotaMatrix
-                  label={account.label}
-                  windows={account.windows}
-                  providerInstanceId={account.providerInstanceId}
-                  now={now}
-                />
-              ) : null}
-            </div>
-          ))}
-        </section>
+      {arranged.otherQuotaSources.map((source) => (
+        <HttpQuotaSourceCard key={source.key} source={source} now={now} />
       ))}
       {externalLinks.map((link) => (
         <section

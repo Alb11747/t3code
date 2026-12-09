@@ -492,6 +492,10 @@
       "types": "./src/hubAccountLabel.fork.ts",
       "import": "./src/hubAccountLabel.fork.ts"
     },
+    "./usageProviderOrder": {
+      "types": "./src/usageProviderOrder.fork.ts",
+      "import": "./src/usageProviderOrder.fork.ts"
+    },
     "./usageLimits": {
       "types": "./src/usageLimits.ts",
       "import": "./src/usageLimits.ts"
