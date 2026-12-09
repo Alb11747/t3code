@@ -264,7 +264,8 @@ export const makeCodexComposerPredictor = Effect.gen(function* () {
     Effect.provide(FetchHttpClient.layer),
   );
   const random = yield* SecureRandom.SecureRandom;
-  // Small: one entry per native thread this adapter has predicted for.
+  // One entry per native thread, never removed: deleting on completion would let an overtaken
+  // prediction that finishes later see no newer token and publish.
   const latest = new Map<string, object>();
   const predict = Effect.fnUntraced(function* (
     request: Omit<Parameters<typeof composerPredictions.predict>[0], "turnId">,
