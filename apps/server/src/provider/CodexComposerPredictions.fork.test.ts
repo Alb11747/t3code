@@ -6,7 +6,7 @@ import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import { TestClock } from "effect/testing";
 import { HttpClient, HttpClientResponse } from "effect/http";
-import { codexPromptPredictionEnabled, withoutLiveCodexConfig } from "@t3tools/contracts";
+import { codexPromptPredictionEnabled, withoutLiveProviderConfig } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { FetchHttpClient } from "effect/http";
 import {
@@ -510,23 +510,31 @@ describe("Codex composer predictions", () => {
     }),
   );
 
-  it("leaves only the live switch out of the instance rebuild comparison", () => {
+  it("leaves only live-read config keys out of the instance rebuild comparison", () => {
     const on = { driver: "codex", config: { promptSuggestions: true, launchArgs: "--x" } };
-    assert.deepEqual<unknown>(withoutLiveCodexConfig(on), {
+    assert.deepEqual<unknown>(withoutLiveProviderConfig(on), {
       driver: "codex",
       config: { launchArgs: "--x" },
     });
     assert.deepEqual<unknown>(
-      withoutLiveCodexConfig({ ...on, config: { ...on.config, promptSuggestions: false } }),
-      withoutLiveCodexConfig({ driver: "codex", config: { launchArgs: "--x" } }),
+      withoutLiveProviderConfig({ ...on, config: { ...on.config, promptSuggestions: false } }),
+      withoutLiveProviderConfig({ driver: "codex", config: { launchArgs: "--x" } }),
     );
     assert.deepEqual<unknown>(
-      withoutLiveCodexConfig({ driver: "codex", config: { promptSuggestions: true } }),
+      withoutLiveProviderConfig({ driver: "codex", config: { promptSuggestions: true } }),
       { driver: "codex" },
       "Matches a default instance that has no config",
     );
-    const claude = { driver: "claude", config: { promptSuggestions: true } };
-    assert.strictEqual(withoutLiveCodexConfig(claude), claude);
+    const claude = { driver: "claudeAgent", config: { promptSuggestions: true } };
+    assert.strictEqual(withoutLiveProviderConfig(claude), claude);
+    assert.deepEqual<unknown>(
+      withoutLiveProviderConfig({
+        driver: "claudeAgent",
+        config: { steerDelivery: "toolBoundary", idleCompaction: "off", launchArgs: "--x" },
+      }),
+      { driver: "claudeAgent", config: { launchArgs: "--x" } },
+      "Claude steer delivery and idle compaction do not restart running turns",
+    );
   });
 
   it.effect("does not refresh the ChatGPT token for a proxy key's 401", () =>

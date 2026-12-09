@@ -43,18 +43,3 @@ export function codexPromptPredictionEnabled(settings: {
     (instance) => instance.enabled !== false && codexInstancePromptPrediction(instance) === true,
   );
 }
-
-/**
- * The instance config without the keys Codex reads live, so changing them does not rebuild the
- * instance and interrupt its running turns.
- */
-export function withoutLiveCodexConfig<Instance extends ProviderInstanceLike>(
-  instance: Instance,
-): Instance {
-  if (codexInstancePromptPrediction(instance) === undefined) return instance;
-  const { promptSuggestions: _live, ...config } = instance.config as Record<string, unknown>;
-  // A default instance built without a config compares equal to one holding only the switch.
-  if (Object.keys(config).length > 0) return { ...instance, config };
-  const { config: _empty, ...rest } = instance;
-  return rest as Instance;
-}

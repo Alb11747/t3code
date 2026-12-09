@@ -26,6 +26,7 @@ export * from "./modelSelection.ts";
 export * from "./chatAttachment.ts";
 export * from "./claudeKeepWarm.fork.ts";
 export * from "./codexPromptPrediction.fork.ts";
+export * from "./liveProviderConfig.fork.ts";
 export * from "./usageResetSnooze.fork.ts";
 export * from "./threadAccount.fork.ts";
 export * from "./threadReportTo.fork.ts";
