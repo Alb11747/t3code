@@ -1939,7 +1939,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
           // Session startup reads config from the replay; only the prediction's read is local.
           if (method === "config/read" && authRequests.length > 0)
             return Effect.succeed({ config: {} });
-          if (method === "thread/read") return Effect.succeed({ thread: { turns: [] } });
+          if (method === "thread/turns/list") return Effect.succeed({ data: [] });
           return client.raw.request(method, params);
         }) as CodexClient.CodexAppServerClient["Service"]["request"],
         raw: {

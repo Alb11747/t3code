@@ -47,6 +47,9 @@ class PredictionError extends Schema.TaggedError<PredictionError>()("CodexPredic
 }) {}
 const isPredictionError = Schema.is(PredictionError);
 
+/** Turns read for the prediction prompt; a turn holds one user message and usually one reply. */
+const PREDICTION_TURNS = 10;
+
 interface PredictionInput {
   readonly client: {
     readonly request: CodexClient.CodexAppServerClient["Service"]["request"];
@@ -136,12 +139,16 @@ export const makeCodexComposerPredictions = Effect.gen(function* () {
       return null;
     }
 
-    const { thread } = yield* input.client.request("thread/read", {
+    // Threads reach thousands of turns, so read only the newest page; the prompt keeps at most
+    // the last 20 messages anyway. Full items are needed for message text.
+    const { data: newestFirst } = yield* input.client.request("thread/turns/list", {
       threadId: input.nativeThreadId,
-      includeTurns: true,
+      limit: PREDICTION_TURNS,
+      sortDirection: "desc",
+      itemsView: "full",
     });
     const messages: Array<{ role: "user" | "assistant"; text: string }> = [];
-    for (const turn of thread.turns) {
+    for (const turn of newestFirst.toReversed()) {
       for (const item of turn.items) {
         if (item.type === "userMessage") {
           const text = item.content
@@ -315,12 +322,12 @@ export const makeCodexComposerPredictor = Effect.gen(function* () {
  * (the registry ignores the key). Falls back to the value the instance was built with when
  * settings are unreadable or have no entry for the instance.
  */
-export const codexComposerPredictionSetting = (
+export const codexComposerPredictionSetting = <E>(
   settings:
     | {
         readonly getSettings: Effect.Effect<
           { readonly providerInstances: Readonly<Record<string, ProviderInstanceConfig>> },
-          unknown
+          E
         >;
       }
     | undefined,
