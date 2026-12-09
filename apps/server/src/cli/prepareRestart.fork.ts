@@ -11,7 +11,6 @@ import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as References from "effect/References";
 import * as Runtime from "effect/Runtime";
@@ -19,11 +18,11 @@ import * as Schema from "effect/Schema";
 import { Command, Flag, GlobalFlag } from "effect/cli";
 import { HttpClientError } from "effect/http";
 
-import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 import { DurationFromString, projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import * as RunningServer from "./runningServer.ts";
+import * as ServerAuth from "./serverAuth.fork.ts";
 
 const CLI_TIMEOUT_GRACE_MS = 5_000;
 const MIN_SESSION_TTL_MS = 2 * 60_000;
@@ -166,8 +165,10 @@ const prepareRestartOnRunningServer = Effect.fn("cli.server.prepareRestartOnRunn
           payload: input,
         }),
       ),
-      Effect.timeout(Duration.millis(timeoutMs)),
       Effect.scoped,
+      // Built only once a server is found, so a missing server never opens the database.
+      Effect.provide(ServerAuth.layerForRunningServer),
+      Effect.timeout(Duration.millis(timeoutMs)),
       Effect.mapError((cause) => mapPrepareRestartRpcError(origin, timeoutMs, cause)),
     );
   },
@@ -239,12 +240,8 @@ const prepareRestartCommand = Command.make("prepare-restart", {
         marginMs,
         budgetMs,
       }).pipe(
-        Effect.provide(
-          EnvironmentAuth.layerRuntime.pipe(
-            Layer.provideMerge(ServerConfig.layer(config)),
-            Layer.provide(Layer.succeed(References.MinimumLogLevel, minimumLogLevel)),
-          ),
-        ),
+        Effect.provide(ServerConfig.layer(config)),
+        Effect.provideService(References.MinimumLogLevel, minimumLogLevel),
       );
 
       yield* Console.log(flags.json ? encodeJson(result) : formatPrepareRestartReport(result));

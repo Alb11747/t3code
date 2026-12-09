@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off -- CLI tests create temporary state paths.
 import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -23,6 +24,8 @@ import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
 } from "../serverRuntimeState.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { holdServerOwnershipLock } from "../serverOwnership.ts";
 import { PrepareRestartCliError } from "./prepareRestart.fork.ts";
 
 const isPrepareRestartCliError = Schema.is(PrepareRestartCliError);
@@ -43,6 +46,11 @@ const seedRunningServer = Effect.fn("test.prepareRestart.seedRunningServer")(fun
       port: 3_773,
     }),
   });
+  // A running server has already created and migrated its database.
+  yield* Effect.provide(
+    Effect.void,
+    SqlitePersistence.layerFromPath(NodePath.join(baseDir, "userdata", "statev2.sqlite")),
+  );
   return baseDir;
 });
 
@@ -133,6 +141,38 @@ it.layer(layerCliRuntime)("t3 server prepare-restart", (it) => {
     }),
   );
 
+  it.effect("leaves a server-owned database unmigrated when the CLI is newer", () =>
+    Effect.gen(function* () {
+      const baseDir = yield* seedRunningServer();
+      const okFetch: typeof globalThis.fetch = async () =>
+        Response.json({ sent: [], skipped: [], timedOut: false });
+      // Roll the ledger back one migration: an older server running on the database.
+      const userdata = NodePath.join(baseDir, "userdata");
+      const db = new NodeSqlite.DatabaseSync(NodePath.join(userdata, "statev2.sqlite"));
+      const latestMigration = () =>
+        (
+          db.prepare("SELECT MAX(migration_id) AS id FROM effect_sql_migrations").get() as {
+            id: number;
+          }
+        ).id;
+      const latest = latestMigration();
+      db.prepare("DELETE FROM effect_sql_migrations WHERE migration_id = ?").run(latest);
+      yield* holdServerOwnershipLock(NodePath.join(userdata, "server-runtime.json"));
+
+      const exit = yield* runCli([
+        "server",
+        "prepare-restart",
+        "--base-dir",
+        baseDir,
+        "--json",
+      ]).pipe(Effect.provideService(FetchHttpClient.Fetch, okFetch), Effect.exit);
+      const migrated = latestMigration();
+      db.close();
+      assert.isTrue(Exit.isSuccess(exit), Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "");
+      assert.equal(migrated, latest - 1);
+    }),
+  );
+
   it.effect("exits non-zero with a clear message when no server is running", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -145,6 +185,7 @@ it.layer(layerCliRuntime)("t3 server prepare-restart", (it) => {
 
       const failure = expectCliError(exit);
       assert.equal(failure.reason, "server_not_running");
+      assert.isFalse(yield* fs.exists(NodePath.join(baseDir, "userdata", "statev2.sqlite")));
       const errors = yield* TestConsole.errorLines;
       assert.isTrue(errors.some((line) => String(line).includes("No running T3 Code server")));
     }),
