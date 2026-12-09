@@ -355,6 +355,8 @@ function forbiddenKeyPath(
   value: unknown,
   path: ReadonlyArray<string>,
 ): ReadonlyArray<string> | undefined {
+  // JSON.parse reads `1e400` as Infinity, which JSON writes back as null.
+  if (typeof value === "number" && !Number.isFinite(value)) return path;
   if (value === null || typeof value !== "object") return undefined;
   for (const [key, child] of Object.entries(value)) {
     if (FORBIDDEN_KEYS.has(key)) return [...path, key];
