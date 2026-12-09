@@ -126,5 +126,21 @@ for entry in "${retire[@]}"; do
   git commit -q --allow-empty -m "Revert \"$subject\"" -m "Upstream PR #$pr merged; sync takes upstream's version." -m "This reverts commit $sha."
 done
 
-git merge -q --no-ff -m "chore(fork): merge upstream ${upstream:0:12}" "$upstream" || stopped
+# en.json catalogs merge per key (fork/scripts/i18n-catalog-merge.cjs) instead of by
+# line, so fork-only keys never conflict with upstream's. Locale catalogs need nothing:
+# the fork leaves them as upstream's. The driver comes from HEAD
+# because CI and the resolver run a copy of this script outside the checkout, and it is
+# passed for this command only, leaving upstream's .gitattributes and the clone's config alone.
+merge_config=()
+catalog_driver=fork/scripts/i18n-catalog-merge.cjs
+if git cat-file -e "HEAD:$catalog_driver" 2>/dev/null; then
+  scratch=$(mktemp -d)
+  trap 'rm -rf "$scratch"' EXIT
+  git show "HEAD:$catalog_driver" >"$scratch/i18n-catalog-merge.cjs"
+  echo 'apps/*/src/i18n/translations/en.json merge=t3-i18n-catalog' >"$scratch/attributes"
+  merge_config=(-c core.attributesFile="$scratch/attributes"
+    -c merge.t3-i18n-catalog.name="T3 translation catalog"
+    -c merge.t3-i18n-catalog.driver="node '$scratch/i18n-catalog-merge.cjs' %O %A %B")
+fi
+git "${merge_config[@]}" merge -q --no-ff -m "chore(fork): merge upstream ${upstream:0:12}" "$upstream" || stopped
 output status synced

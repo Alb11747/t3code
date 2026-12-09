@@ -8549,6 +8549,7 @@
   "2d8ddf92810b7fc5": "Fäst tråd",
   "f3d6329e49155a25": "Markera tråden som ej klar",
   "62430a10261a50af": "Markera tråden som klar",
+  "b4ed06cfd051c3f4": "Väck tråd",
   "05c1a270adf3cba8": "Snooza",
   "c15e52da0ef2e91b": "Flytta till grupp…",
   "acddde18cffaf642": "Flytta till grupp",
@@ -10237,18 +10238,51 @@
   "ae51240f58f43cb1": "Körs på egen hand",
   "6e213186f9f6f071": "Öppna överordnad",
   "660cc8dae49b790d": "Kunde inte skicka köat meddelande",
+  "c2d2854c41d42826": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " köat meddelande"],
+        "other": [["count"], " köade meddelanden"]
+      }
+    ]
+  ],
+  "6b837ae5c11a4055": ["Köat meddelande ", ["position"], " av ", ["total"], ", inte skickat"],
+  "6c0182b471cc57c5": ["Starta en omgång med det här meddelandet (", ["shortcut"], ")"],
+  "26b4f468ec940d81": [
+    "Hoppa över komprimering och skicka det här meddelandet (",
+    ["shortcut"],
+    ")"
+  ],
+  "bba3fea528c14d4f": ["Flytta det här kommandot först i kön (", ["shortcut"], ")"],
+  "a2ec16acb81847b5": ["Skicka in i den aktuella omgången (", ["shortcut"], ")"],
   "4c6daf4dc3fc84a8": "Starta en omgång med det här meddelandet",
   "181c55b9cc91f9b9": "Hoppa över komprimering och skicka det här meddelandet",
   "145ee126152c5479": "Flytta det här kommandot först i kön",
   "e22cc8c6ea3fcab1": "Skicka in i den aktuella omgången",
+  "916d94493a523a44": "Avbryt redigering av köat meddelande",
   "a9c0add2f73225a3": ["Redigera i inmatningsfältet (", ["shortcut"], ")"],
   "36a859115a6595f4": "Redigera i inmatningsfältet",
+  "d636ea8968d17cf4": "Redigera köat meddelande",
+  "2dc9aa6d357cd5bd": "Ta bort köat meddelande",
   "c40dd083ef2241c1": "Visa färre",
+  "a65ef296dab81f1b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Visa alla ", ["count"], " i kö"],
+        "other": ["Visa alla ", ["count"], " i kö"]
+      }
+    ]
+  ],
   "5d10a3131a8d5949": "Automatisering",
   "5582011065039481": "Agent",
   "d506b798402041ab": "Skicka nu",
   "0a390286be34ef82": "Sparar",
   "aa48b4d278b7fae5": "Redigeras i inmatningsfältet",
+  "49414ffb9aed57ab": "Ta bort från kön",
   "de5c52c3f47ff209": "Skickat av T3 Code",
   "ded43a280aed9f20": "Öppna tråd",
   "7635dd64bbbe10ec": "Öppna automatisering",
@@ -10713,8 +10747,10 @@
   "3e43ba38dc317506": ["Merga tillbaka den här konversationen till ", ["parentTitle"]],
   "74a75caba8d196d3": "Merga tillbaka den här konversationen till källan",
   "70072b424c800470": ["Stoppa subagenten ", ["threadTitle"]],
+  "010274c4de338057": ["Härkomst · ", ["runningCount"], " körs"],
   "205aebd39280171b": "Härkomst",
   "e9cc11706d0f04d4": "Fler trådåtgärder",
+  "e570baebc968676c": ["Sidochattar · ", ["runningSideChats"], " körs"],
   "f3867dc4375508d8": "Sidochattar",
   "89dbdb4e59a009c0": [
     {
@@ -10789,6 +10825,7 @@
   "2eb5dc55455e0d27": "(tomt svar)",
   "afe99176d9110617": "Forka från det här svaret",
   "11fc20f20336b19a": "Svara på det här svaret",
+  "f6958f38dc87c712": "Forka från det här svaret",
   "72f8e14b1246d224": "Svara på det här svaret",
   "b4d65967585aebbc": ["Hoppa till meddelande: ", ["text"]],
   "2e428efbedf8ca48": "Föregående omgång",
@@ -11553,6 +11590,7 @@
   "9f12d507f01db6a8": ["Återanslut ", ["environment"], " innan du återställer kontrollpunkter."],
   "994ab7ae7bbd56f2": "Avbryt den aktuella omgången innan du återställer kontrollpunkter.",
   "6742616f8bdf1698": ["Fork av ", ["title"]],
+  "fdf333d770d205eb": "Det gick inte att forka det här svaret.",
   "9c6f5ea8d239c0b5": "Forken skapades, men dess tråddata nådde inte den här klienten. Återanslut och försök öppna den från sidofältet.",
   "073385b60f0e5c2c": "Användningsgränser är inte tillgängliga för den här leverantören",
   "4640f697bfdc6447": "godkännanden",
@@ -18521,6 +18559,7 @@
   "8b479a8cc85ec5d8": "Sök trådar",
   "93b04434101c9bf1": "Sök bland alla trådar...",
   "541e21fa1e96b792": "Den schemalagda uppgiften är ofullständig",
+  "e27927a14d0cbb8a": "Lägg till en titel, prompt, ett projekt och en modell.",
   "a401b88ac0ef40f3": "Ogiltigt filter",
   "c41d78e668dd462a": "Signeringshemlighet krävs",
   "7d244941d6f1de30": "Ange signaturrubriken och hemligheten.",
@@ -21788,6 +21827,7 @@
   "59e6cdf357f52c19": "Linjen visar var jämn förbrukning skulle ligga.",
   "82f94ffdb2c10992": "Använda en återställningskredit?",
   "2ddc8e12899a5f25": "Använd kredit",
+  "41f3328940bf1211": ["Konto ", ["initials"]],
   "21fbd82ecb2862c7": "Abonnemang",
   "542b6cc324265cb6": "Via",
   "b542cf2e60ab1a0a": "Kvar",
@@ -21798,8 +21838,30 @@
   "978ddc74c8ebe025": ["+", ["percent"], " % av poolen"],
   "1d276746d73a51bd": "Använder återställningskredit…",
   "06ec0d8964fa64d8": [["name"], ": ", ["remaining"], " % kvar"],
+  "a8a79aa2f38c0d46": "Segment",
+  "6bbf019322d4310a": "Tak på 0 $",
   "809a44f7d19a7a67": "Hantera användning",
   "a00e74aaa421c524": "kvar",
+  "79dc57b3b1a40f91": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "↻ +",
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "om ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
   "8bd6f07136317c8f": "Ingen leverantör i de valda miljöerna rapporterar abonnemangsgränser.",
   "87f5d0c61b335f38": "Visa användning i ChatGPT med ditt anslutna konto.",
   "d57eef71f53204b9": "Kostnad",
@@ -22863,739 +22925,5 @@
   "cae9a2562d292fb2": "Tas bort när du loggar ut från T3 Connect eller byter konto.",
   "d26940b4c84bc412": "Det gick inte att parkoppla direkt",
   "cf60d69dc03bf548": "Den här rutten ändrades eller togs bort under parkopplingen.",
-  "7fb949a3145125c8": "Parkopplar…",
-  "c71b6ff281d70d92": "Hoppa över vid hög användning",
-  "37e9b11558f598b2": "Körs bara när alla Codex-konton har veckokvot kvar. Körningen hoppas över om ett mätvärde saknas.",
-  "ea188f767f99701f": "Kör mer sällan när kvoten nästan är slut",
-  "600736c4de2b504c": "En daglig uppgift som väntar tre dagar mellan körningarna när lite av veckokvoten återstår.",
-  "b47642a6cdce53ab": "Byt till en billigare modell nära gränsen",
-  "1ba234925c4989e0": "Kör med den senaste Haiku- eller Luna-modellen när samtliga konton har använt mer än 90 % av sin femtimmars- eller veckokvot.",
-  "ae76749da7896fd7": "Håll en Claude-cache varm",
-  "7294b2a3ed76b1a1": "Schemalägg körningar i en Claude-tråd, till exempel var 15:e minut. Tråden får en signal precis innan promptcachen löper ut.",
-  "9220bcb7fca8581e": ["Svar från ", ["model"]],
-  "d7173fb50721fd74": [
-    "Efter komprimeringen byter tråden från ",
-    ["from"],
-    " till ",
-    ["to"],
-    ". Tryck igen för att bekräfta."
-  ],
-  "0fed1615b3a66666": [
-    "Kontot byts från ",
-    ["from"],
-    " till ",
-    ["to"],
-    ". Skicka igen för att bekräfta."
-  ],
-  "9ad0ea9ecca76edc": "Tills användningsgränsen återställs (vecka)",
-  "8e0887a2c95fe692": ["Tills användningsgränsen återställs (", ["hours"], " tim)"],
-  "5954a83525d3f180": "Tills användningsgränsen återställs (session)",
-  "b997ec9c19fba71c": "Tills användningsgränsen återställs",
-  "37cbb45eff3df810": ["Står stilla · ", ["label"]],
-  "224891332b2c1775": "Väntar på en underagent som står stilla",
-  "5e05e000fd6fb098": [["title"], " · ", ["count"], " står stilla"],
-  "e68406ce62b9b61d": "Levereras",
-  "5fd3e9d8430ef53c": "I kö",
-  "4000c9e4fca4461d": "Meddelandet levereras till agenten",
-  "4fe31fad257888fd": "Kompaktering vid inaktivitet hoppades över",
-  "b6cfd43490b9b3a4": "Ett abonnemang med okänd kapacitet räknas som 1×.",
-  "fadd75f097ad516e": "Den modellspecifika kapaciteten uppskattas utifrån abonnemangets kapacitet.",
-  "f486ec4000936e35": "Obegränsade",
-  "4d5c1ce83f944507": "Tillgängliga",
-  "5f5be0bd1c41c30e": "Inga",
-  "ef31ef3339ca09ab": "Kontextanteckning…",
-  "f9a4e2b6ad1f1038": [
-    "Installera t3 ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " på den maskinen från ",
-    {
-      "c": "forkens utgåvor",
-      "i": 2,
-      "t": "a"
-    },
-    "."
-  ],
-  "e57d4ecd1a4273ab": "Står stilla",
-  "46b22e525ded0dd9": "Det gick inte att uppdatera komprimeringen",
-  "0ec8cb661cc1bef6": "Det gick inte att ändra kvotinställningen",
-  "99fe5b977c22aa33": "Det gick inte att uppdatera rapporterande trådar",
-  "d8334407df110576": "Kunde inte uppdatera taktning",
-  "5f2d0a91170668b9": "När arbetet är klart",
-  "c996738d3783c0ef": "Komprimera innan cachen löper ut",
-  "f5a870a9cadf1380": "Bara den här gången",
-  "2e0c7c606b343e53": "Använd endast abonnemangets kvot",
-  "7499c554370e18d5": "Taktad",
-  "a9e0be43a7a98844": "Av",
-  "6cd668adc41ae312": "5-timmarsfönster",
-  "4047fc713c18607f": "Veckofönster",
-  "24daab4217fae30b": "Båda",
-  "a9355a91629c0c1e": "Visa rapporterande trådar på översta nivån",
-  "93e277261df1faed": "Det gick inte att skjuta upp tills användningsgränsen återställs",
-  "9df4af61936e4e29": "Tiden för återställning är okänd.",
-  "4e26aab4f1116773": "Miljön returnerade en ogiltig filadress.",
-  "42bf1ce4f75bbc09": "Skrivbordsappen kunde inte starta nedladdningen.",
-  "660ec5ac83cd5fb4": "Nedladdningen misslyckades.",
-  "c684f051d6a87c0e": "Står stilla",
-  "782caae3cc16b97d": ["Högerklicka eller tryck ", ["shortcut"], " för att komprimera först"],
-  "f3eb5b1b8a2020cc": "Högerklicka för att komprimera först",
-  "62c42993289aae39": "Det gick inte att spara kontextanteckningen.",
-  "f5caf1c4d0c58a27": "Inledande kontext",
-  "2632e3e3de0e3640": ["Senast redigerad av ", ["author"], " · ", ["timestamp"]],
-  "86b32a04ccfbad35": "en agent",
-  "3d517c23916f0f73": "en användare",
-  "f645ece3b0ebb6b2": "Spara anteckning",
-  "b7c3ab0b86d4a0d0": "Kontextanteckning",
-  "22e1b00fdee0b4d7": "Ge agenter aktuell kontext när de läser eller bifogar tråden. Markdown stöds. Anteckningen skickar inget meddelande och ändrar inte konversationen.",
-  "16062ac4bcd9ab9e": "Obs",
-  "07b3599742502697": "Före de första meddelandena",
-  "aefb3c6d29b8f6a9": "I stället för de första meddelandena",
-  "8896453ad633460f": "Ta bort anteckning",
-  "f3e390a8dd9a4f7f": "Ett nytt försök gjordes utan tidigare resonemang. Claude kanske inte minns resonemanget före den här punkten.",
-  "84bd480e448a8d52": "Försök igen utan tidigare resonemang",
-  "9fff55b95b3f990c": "Det här försöket kan köras utan tidigare resonemang.",
-  "8057be95cfd9b2fb": "Användningsspärren är tillfälligt avstängd",
-  "f92d1aad3bb5c0dc": ["Förfrågningar kan köras fram till ", ["time"], "."],
-  "8f7729ff072dd2fd": "det valda kontot",
-  "fbddf815c2b0f034": "Pausad på grund av routerns användningsreserv",
-  "6bdca01a1bf01886": [
-    "Routern skyddar användningsreserven för ",
-    ["account"],
-    " och kontrollerar igen ",
-    ["releaseAt"],
-    "."
-  ],
-  "f7fadde3de8be2bc": [
-    "Routern skyddar användningsreserven för ",
-    ["account"],
-    ". Användningsperioden återställs ",
-    ["resetAt"],
-    ". Routern kontrollerar igen ",
-    ["releaseAt"],
-    "."
-  ],
-  "f6bf19f64237f40f": "Det här kontot",
-  "2f0cbd8b31133209": [["account"], " har nått sin gräns för korta sessioner"],
-  "47983fef3ad08d2c": [
-    "Resten av femtimmarsgränsen, som återställs ",
-    ["resetAt"],
-    ", sparas åt långvariga trådar. Kontrollerar igen ",
-    ["releaseAt"],
-    "."
-  ],
-  "9fceae3cedf23d63": ["Takten begränsas på ", ["account"]],
-  "8acd70400ebc68d8": [
-    ["account"],
-    " ligger före sin användningstakt, så den här tråden väntar tills den är tillbaka i takt ",
-    ["resetAt"],
-    ". Kontrollerar igen ",
-    ["releaseAt"],
-    "."
-  ],
-  "8fdb6b18b46a7c10": ["Väntar på ", ["account"]],
-  "a850e55cc5924f26": [
-    "Routern kan inte använda ",
-    ["account"],
-    " just nu. Den kontrollerar igen ",
-    ["releaseAt"],
-    "."
-  ],
-  "3fba92b59bb22a64": [
-    "Tråden väntar på ",
-    ["account"],
-    ", vars användningsgräns återställs ",
-    ["resetAt"],
-    "."
-  ],
-  "6a77eb47d618cc62": [
-    "Routern håller tillbaka förfrågningar för ",
-    ["account"],
-    ". Användningsperioden återställs ",
-    ["resetAt"],
-    "."
-  ],
-  "274447b6f3e8d04c": ["Claude-konto ", ["account"]],
-  "2d0124971bafc5bc": "Väntar för att hålla cachen varm",
-  "30ad1709f53cb5a6": [
-    ["account"],
-    " ligger före sin användningstakt till ",
-    ["resetAt"],
-    ". Nästa förfrågan ",
-    ["releaseAt"],
-    "."
-  ],
-  "3e9c43b0e4d9c3c4": [
-    ["account"],
-    " har nästan nått sin veckogräns, som återställs ",
-    ["resetAt"],
-    ". Nästa förfrågan ",
-    ["releaseAt"],
-    "."
-  ],
-  "8bb3cd4d2ccb1846": [
-    ["account"],
-    " har nästan nått sin femtimmarsgräns, som återställs ",
-    ["resetAt"],
-    ". Nästa förfrågan ",
-    ["releaseAt"],
-    "."
-  ],
-  "0783e66e1ce7a7d2": "Det gick inte att köra nu",
-  "4426393f5ba793f5": "Det gick inte att återställa vänteläget",
-  "c31f7c5a6a4c51a6": "Det gick inte att byta konto",
-  "cc2a03e9e0a468db": "Det gick inte att komprimera tråden",
-  "ffb6424259e42249": "Det gick inte att pausa tråden",
-  "6c430206ba8b91fe": "Det gick inte att tillåta reservkonto",
-  "69b2b255571329bf": "Kunde inte väcka tråden",
-  "d4b9a4fe29b918ac": ["Kör i ", ["minutes"], " minuter"],
-  "35e1313561192d07": "Till återställning",
-  "317d1df45fc8f997": "Fler åtgärder för väntan",
-  "972334b269bdd611": "Komprimera",
-  "91fbc797703f3c06": "Återställ vänteläget",
-  "886b1dd2bff4174a": "Om du kör nu kan kontot nå sin användningsgräns.",
-  "0671f892f8e0b46b": "Byt konto…",
-  "2f513713b744ca19": "Pausa tills gränsen återställs",
-  "f2f23e07cf6ed0fc": "Byt konto",
-  "b2afeab6b76bb6cd": "Flyttar tråden till ett annat konto. Kontexten skrivs en gång till det kontots cache (kall cache). En konversation som är knuten till sitt konto tappar också sitt tidigare resonemang.",
-  "c455f4894c1cf246": "Välj konto…",
-  "4c44b3387b645081": "Komprimera",
-  "f87ef993ffdaa685": "Väntande och köade meddelanden",
-  "a4ae325a6fc1abeb": "Väntande meddelanden",
-  "75ec802a4eef0f25": "Köade meddelanden",
-  "3ef8ffdb4c88e608": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " meddelande väntar på leverans"],
-        "other": [["count"], " meddelanden väntar på leverans"]
-      }
-    ]
-  ],
-  "c36eda2d0c817ab7": "Skicka till den pågående turen nu. Claude kan avbryta verktyg som körs för att läsa meddelandet.",
-  "8045b2e7698a7450": ["Meddelande ", ["position"], " av ", ["total"], ", ", ["delivery"]],
-  "689f5c08f01eac68": [["description"], " (", ["shortcut"], ")"],
-  "e02e2869a8ada157": "Lämnar över meddelandet till agenten",
-  "ac29b2f5f747b2de": "Väntar på nästa verktygsgräns eller tur",
-  "44f40ce985d28ddf": ["Avbryt redigering av meddelandet (", ["delivery"], ")"],
-  "3262ec41145d7fa8": ["Redigera meddelandet (", ["delivery"], ")"],
-  "dd506e79a2c862d1": ["Ta bort meddelandet (", ["delivery"], ")"],
-  "2957ea80f9265a9a": "Meddelanden levereras när agenten kan ta emot dem utan risk.",
-  "80168ef3db6c51b6": "Köade meddelanden väntar på en senare tur.",
-  "9d2a59bee7efc5d1": "Står stilla",
-  "65bbedbce6dd23d4": "Sessionsgräns",
-  "1ab673a0ed313801": "Veckogräns",
-  "700ad84e997f75a3": "Månadsgräns",
-  "4409b52cd97376ed": [["limit"], " · tillgänglig igen ", ["time"]],
-  "57bb181f6f2dddd7": ["Femtimmarsgränsen återställs ", ["time"]],
-  "e86bff7356b2a7ad": ["Abonnemanget upphör ", ["date"]],
-  "8a68f536794b9281": [["provider"], "-konto: ", ["account"]],
-  "95ec6cf763b19b3d": ["Nästa begäran: ", ["account"]],
-  "c85b45c96bcd9cc6": [
-    "Vid byte skickas trådens kontext (",
-    ["tokens"],
-    ") om och skrivs till en kall cache."
-  ],
-  "4537c2649417bff3": "Vid byte skickas trådens kontext om och skrivs till en kall cache.",
-  "a3aba6d212ec05cc": "Komprimerar först",
-  "cffe84a9d67fb1a3": [
-    "Tråden byter till ",
-    ["account"],
-    " på nästa tur efter komprimeringen. Om komprimeringen hoppas över behåller tråden sitt nuvarande konto."
-  ],
-  "c297d4a7f1c069da": "Det gick inte att ändra kontot för nya trådar",
-  "79b5e076bcc33e3e": ["Auto · ", ["account"]],
-  "315e37a329b57760": [["provider"], "-konto"],
-  "33ef5feab37c9d7e": ["Routern väljer · skulle använda ", ["account"], " härnäst"],
-  "36c231c10fa83af4": "Routern väljer",
-  "1ae5a56150551263": "På: väntar tills det här kontots användningsgräns återställs.",
-  "8578f03b3f7fc507": "Av: växlar till ett annat konto.",
-  "e4baa02ecdcf9110": [
-    ["chosen"],
-    " kan inte ta nästa förfrågan, så den går till ",
-    ["next"],
-    ". Aktivera ”Vänta när gränsen nås” för att vänta i stället."
-  ],
-  "938f94e0b8edb949": [["chosen"], " kan inte ta nästa förfrågan, så den går till ", ["next"], "."],
-  "b521e444badc2521": ["Använd även för nya ", ["provider"], "-trådar"],
-  "cdcdf0d276f3ebe2": ["Sluta skicka nya ", ["provider"], "-trådar till ", ["account"]],
-  "55f0e490d25a1d1a": ["Byta konto för den här tråden till ", ["account"], "?"],
-  "854f9258bd94691e": "ett annat konto",
-  "63db40b6bd86c67b": [
-    "Tidigare resonemang försvinner. Det är knutet till ",
-    ["account"],
-    " och det nya kontot kan inte läsa det. Meddelanden, verktygsresultat och filer finns kvar."
-  ],
-  "f41ea53b052c8dd3": "det nuvarande kontot",
-  "3c1689da9e4032a1": "När komprimeringen görs först används den aktiva cachen, så det nya kontot sparar bara sammanfattningen.",
-  "14384b82f3603917": "används",
-  "b05488f9001219d3": "nya trådar",
-  "dcd56cb8b2a3dd75": "5 t",
-  "360d5819b8b461a6": "v.",
-  "e4e1735515deb34d": [["label"], ": okänt"],
-  "4fa118f14003a14f": "den här tråden",
-  "20081e1ceb9b678a": "Vänta när gränsen nås",
-  "b516a7e7c61d4421": "Komprimera först",
-  "40507d6afe770146": "Byt nu",
-  "9839ef395e2acd3c": [
-    "Står stilla · ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "711d18cbcaac3673": "Automatisk komprimering",
-  "aab1c62e9884a745": ["vid ", ["tokens"]],
-  "5e203be2391697be": [
-    "Den här tråden komprimeras vid ",
-    ["tokens"],
-    " tokens, en gräns som satts för den."
-  ],
-  "8d67ed342f39d189": "Öppna den nästlade subagenten i den här chatten",
-  "459e29aed31cb7bb": "Står stilla",
-  "89cd6d5531cbcf56": "Öppna den rapporterande tråden",
-  "6b0e5fd8a45fc1ae": "Öppna tråden som den här rapporterar till",
-  "3cb8b4242a9f1771": "Rapporterar till",
-  "bb59701a50f848c0": "Rapporterande trådar",
-  "d0a0c278a6b09e48": [["count"], " står stilla"],
-  "3c98d3702c59f424": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " nästlad"],
-        "other": [["count"], " nästlade"]
-      }
-    ]
-  ],
-  "39d37b9ceb813b02": "Förgrena efter den här turen",
-  "e13bad2621512451": "Förgrenar…",
-  "ae995bf13359c919": "Förgrena",
-  "cb3df7a506730884": ["Efter komprimeringen fortsätter tråden på ", ["account"], "."],
-  "dbf4d73a1570bb49": "Komprimeringen bytte konto",
-  "755d15f77c00518a": "Kontot har ändrats",
-  "d1162d6e9d489f53": "Det gick inte att förgrena konversationen.",
-  "c819f9c122386ffe": "Skrivfält: Komprimera och skicka",
-  "fef57c6429b76178": "Skrivfält: Växla modellhastighet",
-  "513dd2a8c526448a": "Leverans av styrmeddelanden",
-  "ed476fd16eb8467c": "När styrmeddelanden skickas till Claude under en pågående tur.",
-  "4bf8da805ed18a48": "Claudes inbyggda kö",
-  "a07f211561b09cb7": "När verktygsanropen är klara",
-  "4ed377cde728eee0": "Hoppas över",
-  "ecea0195303bda42": "Testar…",
-  "1296bfed3d3a0ecb": "Testa skript",
-  "594c5908a935e365": "Loggar",
-  "f039edb0cedf0c21": "Tillstånd som skulle sparas",
-  "aa8b4388ab4d407a": "Sparat tillstånd",
-  "cf1814912e914cd6": "Behåll tillstånd",
-  "fc92a6381503b23b": "Återställ tillstånd",
-  "00af33a0a074afb5": "Skript",
-  "ddfad02e64f72cf9": "Kontrollskript",
-  "7b2305901df71567": [
-    "JavaScript som körs på servern före varje körning, även webhookkörningar. Returnera ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " för att hoppa över körningen eller ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    ". ",
-    {
-      "i": 3,
-      "v": "v"
-    },
-    " väljer modell för körningen från ",
-    {
-      "i": 4,
-      "v": "v"
-    },
-    ". ",
-    {
-      "i": 5,
-      "v": "v"
-    },
-    " eller ",
-    {
-      "i": 6,
-      "v": "v"
-    },
-    " komprimerar eller återställer först konversationen i den länkade tråden. ",
-    {
-      "i": 7,
-      "v": "v"
-    },
-    " innehåller även användningen för varje konto, den länkade tråden (inklusive när Claude-cachen löper ut), webhookförfrågan och ",
-    {
-      "i": 8,
-      "v": "v"
-    },
-    ", som sparas efter varje kontroll. Körningen misslyckas om skriptet kastar ett fel."
-  ],
-  "680b347b7326d4db": "Exempel",
-  "cd88d564e5d0e710": "För att redigera eller testa ett skript behöver du terminalåtkomst till den här miljön.",
-  "aa81b53ac348e3e6": "Kör skriptet nu utan att starta en körning eller spara tillstånd.",
-  "9afcd65c11cf0b98": [
-    "Körs med ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "9e0e7ae49c87af4b": "I sin tråd startar en ny session.",
-  "3d5b3225e871a11a": "I sin tråd fortsätter konversationen.",
-  "5de0fb8ab1506384": "I sin tråd komprimeras en Claude- eller Codex-konversation först, om inte körningen startar en ny session.",
-  "44cef67714c48861": [
-    "Nästa körning flyttas till ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "ca140901abcb0fa5": "Senaste kontroll",
-  "2113eb9eccb25658": [
-    "Kördes med ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "227afc3f0c269b5b": "Tillståndet rensas när du sparar.",
-  "ad8313efc30d50cb": "Serverns lokala tidszon",
-  "fece6da0e7bd4192": "Tidszon",
-  "903c0e16e8f9529e": "Ingen matchande tidszon.",
-  "b358b57293c5d88f": "Lägg till en titel, en prompt och en modell och välj ett projekt eller ”Inget projekt”.",
-  "c07e32ab5dbae197": "Använd den senaste modellen i familjen",
-  "546feec6033fd5cc": ["Använd den senaste ", ["family"], "-modellen"],
-  "9910dfeee0164231": "Hoppades över av skriptet",
-  "b590d3cbebac61f4": "Körningar använder trådens aktuella modell. Det här valet gäller bara om uppgiften startar en ny tråd. Ett kontrollskript kan välja modell per körning.",
-  "a98027dfe17401f0": "Väntande trådar har en bevakad PR eller ett bevakat ärende, arbete som inväntas, en schemalagd uppgift eller webhook, eller en väntande fråga, maskinlänk, gästmeddelande eller planförslag.",
-  "a94b99190ebe8d40": "Återställ komprimering av väntande trådar till standard",
-  "83d32221c4e73eba": "Minsta antal token för väntande trådar",
-  "c7a81d15306658e4": "Trådar som inte är markerade som klara och som inte har något inställt som väcker dem.",
-  "c6ec0824768a089a": "Återställ komprimering av öppna trådar till standard",
-  "b062b78b8219ea73": "Minsta antal token för öppna trådar",
-  "278de64f78cf6ff2": "Trådar som du har markerat som klara. Stäng av alternativet om du vill lämna dem som de är.",
-  "c4a01c691a3c389b": "Återställ komprimering av klara trådar till standard",
-  "93402058925d9643": "Minsta antal token för klara trådar",
-  "5835ce8c89628a27": "Mappar för rapporterande trådar",
-  "bdec1421e8e57926": "Minimera till meddelandefältet vid stängning",
-  "8e230ef18717939e": "Återställ mappar för rapporterande trådar till standard",
-  "e324a79b4ecc4947": "När fönstret stängs fortsätter T3 Code att köras i meddelandefältet. Avsluta från ikonen där eller med kortkommandot.",
-  "4dc44a0814e0ad41": "Återställ standard för minimering till meddelandefältet",
-  "8bbbe2e0200a7e2c": "Inkludera uppskjutna trådar. Om uppskjutningen löper ut efter cachen räknas det som en återaktivering.",
-  "71be26188a9e829d": "Komprimera uppskjutna trådar",
-  "15c42b1cd21c4089": "När en inaktiv Claude-tråd ska komprimeras. Vid komprimering innan cachen går ut beror den minsta kontextstorleken på om tråden är väntande, öppen eller klar. Inställningen kan åsidosättas för enskilda trådar och leverantörer.",
-  "27c87059058b2ac8": "Agenter kan använda en sparad återställning av användningsgränsen när du ber dem eller deras instruktioner tillåter det. En inlöst återställning går inte att ångra.",
-  "426220b44f32c365": "Låt agenter lösa in återställningskrediter",
-  "f306d2946391e8aa": "Fäll in trådar som rapporterar till en annan tråd i en mapp under den. En tråd som behöver dig visas också på översta nivån.",
-  "9a59ba6e9c44c7f4": "rapport rapporterar till ägare koordinator gruppera kapsla fäll in sidofält mappar report",
-  "cd6080d2dc562de2": "smart väntande öppna klara minimum token tröskelvärde",
-  "7220057ac0c85b70": "Komprimera väntande trådar",
-  "05647b666377587a": "claude komprimering cache upphör bevaka underagent schemalagd återaktivera minimum token",
-  "83fd10d30e3ac51f": "Komprimera öppna trådar",
-  "3e95a3d8d8501762": "claude komprimering cache upphör ej klar minimum token",
-  "4754a434137ae550": "Komprimera klara trådar",
-  "f430782b70c0af2d": "claude komprimering cache upphör klara slutförda minimum token",
-  "6a55b27a72cc5f7e": "Claude komprimering uppskjutning cache upphör",
-  "c9b339af4723e15f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " rapporterande tråd"],
-        "other": [["count"], " rapporterande trådar"]
-      }
-    ]
-  ],
-  "d610f5d932b8ce80": ["Pausad medan ", ["account"], " är vid sin gräns för korta sessioner."],
-  "1f91ce9d8497d3ec": ["Hålls tillbaka medan ", ["account"], " ligger före sin användningstakt."],
-  "471951f31f3805d5": ["Väntar på ", ["account"], ", som hubben inte kan använda just nu."],
-  "e5cfc69a5fdb0212": ["Väntar på ", ["account"], " tills användningsgränsen återställs."],
-  "d06d4b6219e1816f": "Står stilla",
-  "767aca19c6381cd2": "Pausad på grund av routerns användningsreserv.",
-  "6a09262c8594e58a": "Väntar tills användningen återställs för att hålla cachen varm.",
-  "a1598370349f89d4": "Tills användningsgränsen återställs",
-  "7e28a532b74d0814": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " taktad eller stillastående tråd fortsätter av sig själv."],
-        "other": [["count"], " taktade eller stillastående trådar fortsätter av sig själva."]
-      }
-    ]
-  ],
-  "b57f995da1b2a68f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " taktad eller stillastående"],
-        "other": [["count"], " taktade eller stillastående"]
-      }
-    ]
-  ],
-  "0f854d0680c2f6e5": ["Läst ", ["age"], " · ", ["time"]],
-  "38f8a173f3be87d4": "Could not refresh quota.",
-  "104f4794c342a983": "A quota refresh is already running.",
-  "3fc04d6c0fa3f05f": "Quota refresh limit reached.",
-  "c8a6d6a7ba3b5e17": ["Refresh available in ", ["time"]],
-  "ce733a6f56769149": "Abonnemanget löper ut",
-  "ec862d197fafa23c": "Krediter",
-  "c63e0724ea81fa5f": ["till ", ["time"]],
-  "057cc7a5c55628b4": "Det gick inte att ta bort kontot för nya trådar",
-  "f14035d33f7221a7": "Det gick inte att återställa trådens kontoval till Automatiskt",
-  "bb389962d2b26aef": "Sparat i T3. Inställningen förnyas snart på hubben.",
-  "8583ac8349b5536c": "väntar när kvoten tar slut",
-  "1c7159b2a2e3c670": "byter konto när kvoten tar slut",
-  "f7f7c82692c54ab6": "Hubben visar inte den här fästningen. Kontot fästs igen vid nästa tur.",
-  "8e8b87c91d7eacf2": "inställt utanför T3",
-  "8f096e5f87d59e9e": "Okänt konto",
-  "6fa5b120098af5a8": "håller cachen varm",
-  "db20e140f0a8d51a": "väntar på kvot",
-  "6f106400a0fe7d9d": [["percent"], " % av den vanliga marginalen"],
-  "3b28e13aab26a795": ["inställt av ", ["actor"]],
-  "693333b3ffa7a7e4": [
-    "Dirigering · ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "7227fa8bd55c5c1e": "Nya trådar",
-  "4f113bb0bc732b3d": "Rensa",
-  "86994e44d6b6624f": "Fästa trådar",
-  "3f41d09a051eb840": "Pausade förfrågningar",
-  "51a8c878d09e097a": "Åsidosatta säkerhetsmarginaler",
-  "37434722ea3ccff1": "Sparat, men inte aktivt",
-  "d61261788b5b3809": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Visa ", ["count"], " meddelande"],
-        "other": ["Visa alla ", ["count"], " meddelanden"]
-      }
-    ]
-  ],
-  "f88ad790843a4742": "Använd T3:s standard (endast prenumerationskvot)",
-  "03f23d8cc540aa35": "Använd T3:s standard (betalda krediter tillåtna)",
-  "850db3eaedf8da68": [
-    "Förväntad återställning ",
-    ["date"],
-    " (",
-    ["timezone"],
-    ") · ",
-    ["window"]
-  ],
-  "e00ba0437f8293cb": "Codex är pausat",
-  "bd8ed3a9df4655bd": "Väntar på Codex-kvot",
-  "6447741d54b93f86": "Det gick inte att ändra Codex-kvotpolicyn",
-  "6dfa98303775ae3f": "Finansiering för Codex",
-  "219d909a29744678": "Endast prenumerationskvot",
-  "3ca09cbf80144fb9": "Tillåt betalda krediter för den här tråden",
-  "49d793b3a07a4782": "När Codex-kvoten tar slut",
-  "5c89b8b6ca896be3": "Vänta om kvoten återställs inom en timme",
-  "3a1206fe34d97cbd": "Vänta tills kvoten återställs",
-  "f2669155bbe2e9fd": "Returnera fel om användningsgränsen",
-  "17179107188b3674": "Den här körningen startar när Codex återupptas.",
-  "b253f60242d60ac8": "Den här körningen startar när det finns kvot.",
-  "4c1d557636ba4704": ["Rapporterad återställning ", ["time"]],
-  "45620c368c340876": "Det gick inte att återuppta Codex",
-  "2255d8f83c53873c": "Det gick inte att använda krediter",
-  "7d8d24646b0be360": "Återuppta Codex överallt",
-  "b4f727ba6f6803f5": "Använd krediter för den här körningen",
-  "1c5c10144668306a": "Använd som standard prenumerationskvoten för T3:s Codex-trådar",
-  "637b4ebb38213c1a": "Pausa Codex",
-  "a10121c9d204c718": "Använd prenumerationens kvot om inte Codex-tråden uttryckligen tillåter betalda krediter.",
-  "a82391fb6097d383": "Håll nya Codex-körningar tills du återupptar Codex. Redan skickade förfrågningar kan slutföras.",
-  "5e12cb120308e7d8": "Låt agenter tillåta betalda Codex-krediter för en tråd",
-  "a8eeacfd2f0dde0e": "Codex-prenumeration betalda krediter",
-  "8cda06b6262a3119": "Codex pausa återuppta kvot",
-  "92cdc1af3848fec2": "Kräv tillstånd för att använda krediter på den här hubben",
-  "cbb6d6ec6229a334": "Gäller alla klienter som använder den här hubben.",
-  "7cd7cc4a3705f09b": "Alla Codex-konton",
-  "fb55df1adb7cc4c5": [
-    "Bytte från ",
-    ["from"],
-    " till ",
-    ["to"],
-    ": ",
-    ["from"],
-    " har nått sin gräns."
-  ],
-  "662f326c081fd919": "Kör till återställning",
-  "0d341e20a039e8eb": "Tillåt reserv till återställning",
-  "8bb7b8fc3947d56e": "Låter routern använda ett annat konto tills det här kontot återställs (en timme när tiden är okänd), sedan väntar tråden på det igen. Att byta konto skriver kontexten till en ny cache.",
-  "ad79a6910e42e1cb": "Stoppa omgången",
-  "35fa31ada764eea6": "Kontot",
-  "8f331167ea7912b5": ["Taktad: ", ["account"], " ligger före takten till ", ["time"]],
-  "fa4f582c8db941bf": "Startar den köade omgången nu. Senare omgångar förblir taktade.",
-  "2cfa7869a94c89e1": "Sluta takta",
-  "c1bfafc98148de39": ["Av till ", ["time"], ", sedan väntar den igen."],
-  "dac5acc3a6df5791": ["Köat meddelande fortfarande i kö: ", ["reason"]],
-  "07670098aacea52f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " köat meddelande fortfarande i kö"],
-        "other": [["count"], " köade meddelanden fortfarande i kö"]
-      }
-    ]
-  ],
-  "7c2bab11be0ba6a4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Startade ", ["count"], " köat meddelande"],
-        "other": ["Startade ", ["count"], " köade meddelanden"]
-      }
-    ]
-  ],
-  "13da806df44f3e80": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Försökte starta ", ["count"], " köat meddelande"],
-        "other": ["Försökte starta ", ["count"], " köade meddelanden"]
-      }
-    ]
-  ],
-  "0e0d510af4eb8fd3": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Startade ett köat meddelande",
-        "declined": "Avböjde att starta ett köat meddelande",
-        "failed": "Kunde inte starta ett köat meddelande",
-        "inProgress": "Startar ett köat meddelande",
-        "other": "Startar ett köat meddelande",
-        "stopped": "Slutade starta ett köat meddelande"
-      }
-    ]
-  ],
-  "f7447032a1d49888": "Komprimera och byt",
-  "4eda5d9d5a7c8c19": "Komprimerar på det varma kontot, så det nya skriver bara sammanfattningen.",
-  "3706e27f33ba48f8": ["Agentinkorg · ", ["count"]],
-  "ae5c594130a957ab": "Leverans ej bekräftad",
-  "18a7616fd86b2615": ["Opus ", ["opus"], " · Fable ", ["fable"]],
-  "d37cfceb8f3bacaa": "Rapporterande tråd",
-  "05577a4c32ba0980": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " klara"
-  ],
-  "87ce13ed5cc0dd5b": "Den här gränsen gäller bara det här kontot.",
-  "8ca3a2179659481b": [
-    {
-      "t": "span",
-      "i": 1,
-      "c": [
-        "+",
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "om ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
-  "109501b59faf9c25": "Varje konto har en egen gräns",
-  "0d6fdf2f95fffe3b": [["name"], ": gräns på 0 $"],
-  "caff9f9f4fdae9a2": "Gränser per konto",
-  "b13ab3580544068d": "kvar totalt för alla konton",
-  "b67d8567781a6a5e": [["share"], " % av poolen"],
-  "b236fb22b92e59b5": "kvar i poolen",
-  "e901c4123735aae6": "Skicka efter komprimering",
-  "c1b4db29107e67d8": [
-    "Klicka för att skicka efter komprimering, ",
-    ["modifier"],
-    "-klick eller ",
-    ["shortcut"],
-    " för att köa"
-  ],
-  "a6501f5b9e9aa326": [
-    "Klicka för att skicka efter komprimering, ",
-    ["modifier"],
-    "-klick för att köa"
-  ],
-  "d3196a9b92638f49": [
-    "Klicka för att köa, ",
-    ["modifier"],
-    "-klick eller ",
-    ["shortcut"],
-    " för att skicka efter komprimering"
-  ],
-  "6934e14c5a568cef": [
-    "Klicka för att köa, ",
-    ["modifier"],
-    "-klick för att skicka efter komprimering"
-  ],
-  "376d1dc2039b371b": "Automatisk komprimering hoppades över.",
-  "0803e51e181c0cea": "Det gick inte att verifiera en router som bara använder en giltig cache.",
-  "4d285a4b718844e4": "Det var okänt när promptcachen skulle upphöra att gälla.",
-  "b57daf028ac5c6f7": "Promptcachen hade redan gått ut.",
-  "6d9ca146c84063bf": "Promptcachen skulle snart upphöra att gälla.",
-  "f325e9c1a779421f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " inkorgsmeddelande"],
-        "other": [["count"], " inkorgsmeddelanden"]
-      }
-    ]
-  ],
-  "acac25e850bc2064": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " tråd rapporterade"],
-        "other": [["count"], " trådar rapporterade"]
-      }
-    ]
-  ],
-  "bcacec71512b2cf6": [["count"], " turer slutförda"],
-  "629388ee9db5b3d9": "För kännedom",
-  "a4ca8b45c2ea3abe": "Meddelandet är inte tillgängligt.",
-  "adce986904f56c06": "1 tur slutförd",
-  "555b6cd70adc9a09": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " meddelande"],
-        "other": [["count"], " meddelanden"]
-      }
-    ]
-  ],
-  "c66a06d133a94895": ["Återställning förberedd till ", ["date"], ", 1 inlösen"],
-  "a8c0188a2427b22f": ["Återställning förberedd till ", ["date"], ", ", ["count"], " inlösen"],
-  "000873b74cd6eb82": "Körs",
-  "fe7cca7715ae4ad7": "Trådens val har uppdaterats. Den tidigare kontofästningen kan fortfarande vara aktiv på routern.",
-  "b8e15ffa86e0063f": "Koordinator",
-  "8690b1b034af8eb5": "Inga worker-gränser",
-  "74fd54dade282225": "Routerprioritet",
-  "e7ddebd0d371082e": "Det gick inte att uppdatera koordinatormarkeringen"
+  "7fb949a3145125c8": "Parkopplar…"
 }

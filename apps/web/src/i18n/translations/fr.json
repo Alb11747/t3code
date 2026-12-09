@@ -8650,6 +8650,7 @@
   "2d8ddf92810b7fc5": "Épingler le fil",
   "f3d6329e49155a25": "Rouvrir le fil",
   "62430a10261a50af": "Clore le fil",
+  "b4ed06cfd051c3f4": "Réveiller le fil",
   "05c1a270adf3cba8": "Reporter",
   "c15e52da0ef2e91b": "Déplacer vers un groupe…",
   "acddde18cffaf642": "Déplacer vers un groupe",
@@ -10347,18 +10348,53 @@
   "ae51240f58f43cb1": "S’exécute de façon autonome",
   "6e213186f9f6f071": "Ouvrir le parent",
   "660cc8dae49b790d": "Impossible d’envoyer le message en file d’attente",
+  "c2d2854c41d42826": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " message en file d’attente"],
+        "other": [["count"], " messages en file d’attente"]
+      }
+    ]
+  ],
+  "6b837ae5c11a4055": [
+    "Message en file d’attente ",
+    ["position"],
+    " sur ",
+    ["total"],
+    ", non envoyé"
+  ],
+  "6c0182b471cc57c5": ["Démarrer un tour avec ce message (", ["shortcut"], ")"],
+  "26b4f468ec940d81": ["Passer le compactage et envoyer ce message (", ["shortcut"], ")"],
+  "bba3fea528c14d4f": ["Placer cette commande en tête de la file d’attente (", ["shortcut"], ")"],
+  "a2ec16acb81847b5": ["Envoyer dans le tour en cours (", ["shortcut"], ")"],
   "4c6daf4dc3fc84a8": "Démarrer un tour avec ce message",
   "181c55b9cc91f9b9": "Passer le compactage et envoyer ce message",
   "145ee126152c5479": "Placer cette commande en tête de la file d’attente",
   "e22cc8c6ea3fcab1": "Envoyer dans le tour en cours",
+  "916d94493a523a44": "Annuler la modification du message en file d’attente",
   "a9c0add2f73225a3": ["Modifier dans la zone de saisie (", ["shortcut"], ")"],
   "36a859115a6595f4": "Modifier dans la zone de saisie",
+  "d636ea8968d17cf4": "Modifier le message en file d’attente",
+  "2dc9aa6d357cd5bd": "Retirer le message de la file d’attente",
   "c40dd083ef2241c1": "Afficher moins",
+  "a65ef296dab81f1b": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Afficher le message en file d’attente",
+        "other": ["Afficher les ", ["count"], " messages en file d’attente"]
+      }
+    ]
+  ],
   "5d10a3131a8d5949": "Automatisation",
   "5582011065039481": "Agent",
   "d506b798402041ab": "Envoyer maintenant",
   "0a390286be34ef82": "Enregistrement",
   "aa48b4d278b7fae5": "Modification dans la zone de saisie",
+  "49414ffb9aed57ab": "Retirer de la file d’attente",
   "de5c52c3f47ff209": "Envoyé par T3 Code",
   "ded43a280aed9f20": "Ouvrir le fil",
   "7635dd64bbbe10ec": "Ouvrir l’automatisation",
@@ -10823,8 +10859,10 @@
   "3e43ba38dc317506": ["Fusionner cette conversation dans ", ["parentTitle"]],
   "74a75caba8d196d3": "Fusionner cette conversation dans sa source",
   "70072b424c800470": ["Arrêter le sous-agent ", ["threadTitle"]],
+  "010274c4de338057": ["Lignée · ", ["runningCount"], " en cours"],
   "205aebd39280171b": "Lignée",
   "e9cc11706d0f04d4": "Plus d’actions sur le fil",
+  "e570baebc968676c": ["Discussions annexes · ", ["runningSideChats"], " en cours"],
   "f3867dc4375508d8": "Discussions annexes",
   "89dbdb4e59a009c0": [
     "Échec de ",
@@ -10899,6 +10937,7 @@
   "2eb5dc55455e0d27": "(réponse vide)",
   "afe99176d9110617": "Créer un fork depuis cette réponse",
   "11fc20f20336b19a": "Répondre à cette réponse",
+  "f6958f38dc87c712": "Créer un fork depuis cette réponse",
   "72f8e14b1246d224": "Répondre à cette réponse",
   "b4d65967585aebbc": ["Aller au message : ", ["text"]],
   "2e428efbedf8ca48": "Tour précédent",
@@ -11679,6 +11718,7 @@
   ],
   "994ab7ae7bbd56f2": "Interrompez le tour en cours avant de restaurer des points de contrôle.",
   "6742616f8bdf1698": ["Fork de ", ["title"]],
+  "fdf333d770d205eb": "Impossible de créer un fork depuis cette réponse.",
   "9c6f5ea8d239c0b5": "Le fork a été créé, mais les données de son fil ne sont pas parvenues à ce client. Reconnectez-vous et essayez de l’ouvrir depuis la barre latérale.",
   "073385b60f0e5c2c": "Les limites d’utilisation ne sont pas disponibles pour ce fournisseur",
   "4640f697bfdc6447": "approbations",
@@ -18724,6 +18764,7 @@
   "8b479a8cc85ec5d8": "Rechercher des fils",
   "93b04434101c9bf1": "Rechercher dans tous les fils...",
   "541e21fa1e96b792": "La tâche planifiée est incomplète",
+  "e27927a14d0cbb8a": "Ajoutez un titre, un prompt, un projet et un modèle.",
   "a401b88ac0ef40f3": "Filtre non valide",
   "c41d78e668dd462a": "Le secret de signature est requis",
   "7d244941d6f1de30": "Saisissez l’en-tête de signature et le secret.",
@@ -22016,6 +22057,7 @@
   "59e6cdf357f52c19": "La ligne indique où en serait une consommation régulière.",
   "82f94ffdb2c10992": "Utiliser un crédit de réinitialisation ?",
   "2ddc8e12899a5f25": "Utiliser le crédit",
+  "41f3328940bf1211": ["Compte ", ["initials"]],
   "21fbd82ecb2862c7": "Forfait",
   "542b6cc324265cb6": "Via",
   "b542cf2e60ab1a0a": "Restant",
@@ -22026,8 +22068,30 @@
   "978ddc74c8ebe025": ["+", ["percent"], " % du quota"],
   "1d276746d73a51bd": "Utilisation du crédit de réinitialisation…",
   "06ec0d8964fa64d8": [["name"], " : ", ["remaining"], " % restant"],
+  "a8a79aa2f38c0d46": "Segment",
+  "6bbf019322d4310a": "Plafond de 0 $",
   "809a44f7d19a7a67": "Gérer l’utilisation",
   "a00e74aaa421c524": "restant",
+  "79dc57b3b1a40f91": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "↻ +",
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "dans ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
   "8bd6f07136317c8f": "Aucun fournisseur des environnements sélectionnés ne signale de limites d’abonnement.",
   "87f5d0c61b335f38": "Consultez l’utilisation dans ChatGPT avec votre compte connecté.",
   "d57eef71f53204b9": "Coût",
@@ -23123,771 +23187,5 @@
   "cae9a2562d292fb2": "Supprimé lorsque vous vous déconnectez de T3 Connect ou changez de compte.",
   "d26940b4c84bc412": "Impossible d’associer directement",
   "cf60d69dc03bf548": "Cette route a été modifiée ou supprimée pendant l’association.",
-  "7fb949a3145125c8": "Association…",
-  "c71b6ff281d70d92": "Ignorer quand l’utilisation est élevée",
-  "37e9b11558f598b2": "S’exécute uniquement si chaque compte Codex a encore du quota hebdomadaire. Sans relevé, l’exécution est ignorée.",
-  "ea188f767f99701f": "Exécuter moins souvent s’il reste peu de quota",
-  "600736c4de2b504c": "Une tâche quotidienne qui attend trois jours entre les exécutions quand il reste peu de quota hebdomadaire.",
-  "b47642a6cdce53ab": "Passer à un modèle moins coûteux en approchant de la limite",
-  "1ba234925c4989e0": "Utilise le modèle Haiku ou Luna le plus récent lorsque tous les comptes dépassent 90 % d’utilisation sur la période de 5 heures ou hebdomadaire.",
-  "ae76749da7896fd7": "Garder un cache Claude actif",
-  "7294b2a3ed76b1a1": "Programme des exécutions dans une conversation Claude à intervalles réguliers, par exemple toutes les 15 minutes. Envoie un signal juste avant l’expiration du cache de l’invite.",
-  "9220bcb7fca8581e": ["Réponse de ", ["model"]],
-  "d7173fb50721fd74": [
-    "Après la compaction, cette conversation passera de ",
-    ["from"],
-    " à ",
-    ["to"],
-    ". Appuyez de nouveau pour confirmer."
-  ],
-  "0fed1615b3a66666": [
-    "Le compte utilisé passera de ",
-    ["from"],
-    " à ",
-    ["to"],
-    ". Envoyez de nouveau pour confirmer."
-  ],
-  "9ad0ea9ecca76edc": "Jusqu’à la réinitialisation du quota (hebdomadaire)",
-  "8e0887a2c95fe692": ["Jusqu’à la réinitialisation du quota (", ["hours"], " h)"],
-  "5954a83525d3f180": "Jusqu’à la réinitialisation du quota (session)",
-  "b997ec9c19fba71c": "Jusqu’à la réinitialisation du quota",
-  "37cbb45eff3df810": ["En attente de ressources · ", ["label"]],
-  "224891332b2c1775": "En attente d’un sous-agent bloqué",
-  "5e05e000fd6fb098": [["title"], " · ", ["count"], " en attente de ressources"],
-  "e68406ce62b9b61d": "En cours de remise",
-  "5fd3e9d8430ef53c": "En file d’attente",
-  "4000c9e4fca4461d": "Ce message est en cours de remise à l’agent",
-  "4fe31fad257888fd": "Compactage en veille ignoré",
-  "b6cfd43490b9b3a4": "Une capacité de forfait inconnue compte pour 1×.",
-  "fadd75f097ad516e": "La capacité propre au modèle est estimée d’après le forfait.",
-  "f486ec4000936e35": "Illimités",
-  "4d5c1ce83f944507": "Disponibles",
-  "5f5be0bd1c41c30e": "Aucun",
-  "ef31ef3339ca09ab": "Note de contexte…",
-  "f9a4e2b6ad1f1038": [
-    "Installez t3 ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " sur cette machine depuis ",
-    {
-      "c": "les versions du fork",
-      "i": 2,
-      "t": "a"
-    },
-    "."
-  ],
-  "e57d4ecd1a4273ab": "En attente de ressources",
-  "46b22e525ded0dd9": "Impossible de mettre à jour la condensation",
-  "0ec8cb661cc1bef6": "Impossible de modifier le réglage du quota de l’abonnement",
-  "99fe5b977c22aa33": "Impossible de mettre à jour les fils qui rendent compte",
-  "d8334407df110576": "Impossible de mettre à jour le cadencement",
-  "5f2d0a91170668b9": "À la fin",
-  "c996738d3783c0ef": "Condenser avant l’expiration du cache",
-  "f5a870a9cadf1380": "Cette fois uniquement",
-  "2e0c7c606b343e53": "Utiliser uniquement le quota de l’abonnement",
-  "7499c554370e18d5": "Cadencé",
-  "a9e0be43a7a98844": "Désactivé",
-  "6cd668adc41ae312": "Fenêtre de 5 heures",
-  "4047fc713c18607f": "Fenêtre hebdomadaire",
-  "24daab4217fae30b": "Les deux",
-  "a9355a91629c0c1e": "Afficher les fils qui rendent compte au premier niveau",
-  "93e277261df1faed": "Impossible de mettre en veille jusqu’à la réinitialisation du quota",
-  "9df4af61936e4e29": "L’heure de réinitialisation est inconnue.",
-  "4e26aab4f1116773": "L’environnement a renvoyé une URL de fichier non valide.",
-  "42bf1ce4f75bbc09": "L’application de bureau n’a pas pu lancer le téléchargement.",
-  "660ec5ac83cd5fb4": "Le téléchargement a échoué.",
-  "c684f051d6a87c0e": "En attente de ressources",
-  "782caae3cc16b97d": [
-    "Faites un clic droit ou utilisez ",
-    ["shortcut"],
-    " pour condenser d’abord"
-  ],
-  "f3eb5b1b8a2020cc": "Faites un clic droit pour condenser d’abord",
-  "62c42993289aae39": "Impossible d’enregistrer la note de contexte.",
-  "f5caf1c4d0c58a27": "Contexte d’ouverture",
-  "2632e3e3de0e3640": ["Dernière modification par ", ["author"], " · ", ["timestamp"]],
-  "86b32a04ccfbad35": "un agent",
-  "3d517c23916f0f73": "un utilisateur",
-  "f645ece3b0ebb6b2": "Enregistrer la note",
-  "b7c3ab0b86d4a0d0": "Note de contexte",
-  "22e1b00fdee0b4d7": "Donnez aux agents un contexte à jour quand ils lisent ou joignent ce fil. Markdown est pris en charge. La note n’envoie aucun message et ne modifie pas la conversation.",
-  "16062ac4bcd9ab9e": "Remarque",
-  "07b3599742502697": "Avant les messages de départ",
-  "aefb3c6d29b8f6a9": "À la place des messages de départ",
-  "8896453ad633460f": "Supprimer la note",
-  "f3e390a8dd9a4f7f": "Nouvelle tentative sans le raisonnement précédent. Claude pourrait ne pas se souvenir de son raisonnement avant ce point.",
-  "84bd480e448a8d52": "Réessayer en abandonnant le raisonnement précédent",
-  "9fff55b95b3f990c": "Ce nouvel essai peut s’exécuter sans le raisonnement précédent.",
-  "8057be95cfd9b2fb": "Mise en attente suspendue",
-  "f92d1aad3bb5c0dc": ["Les requêtes peuvent être exécutées jusqu’à ", ["time"], "."],
-  "8f7729ff072dd2fd": "le compte sélectionné",
-  "fbddf815c2b0f034": "En attente en raison de la réserve d’utilisation du routeur",
-  "6bdca01a1bf01886": [
-    "Le routeur protège la réserve d’utilisation de ",
-    ["account"],
-    " et vérifiera à nouveau ",
-    ["releaseAt"],
-    "."
-  ],
-  "f7fadde3de8be2bc": [
-    "Le routeur protège la réserve d’utilisation de ",
-    ["account"],
-    ". La fenêtre d’utilisation se réinitialise ",
-    ["resetAt"],
-    ". Le routeur vérifie à nouveau ",
-    ["releaseAt"],
-    "."
-  ],
-  "f6bf19f64237f40f": "Ce compte",
-  "2f0cbd8b31133209": [["account"], " a atteint son plafond pour les sessions courtes"],
-  "47983fef3ad08d2c": [
-    "Le reste de son quota de 5 heures, qui se réinitialise ",
-    ["resetAt"],
-    ", est réservé aux fils de longue durée. Nouvelle vérification ",
-    ["releaseAt"],
-    "."
-  ],
-  "9fceae3cedf23d63": ["Rythme limité sur ", ["account"]],
-  "8acd70400ebc68d8": [
-    ["account"],
-    " est en avance sur son rythme d’utilisation : ce fil attend qu’il revienne à son rythme ",
-    ["resetAt"],
-    ". Nouvelle vérification ",
-    ["releaseAt"],
-    "."
-  ],
-  "8fdb6b18b46a7c10": ["En attente de ", ["account"]],
-  "a850e55cc5924f26": [
-    "Le routeur ne peut pas utiliser ",
-    ["account"],
-    " pour le moment. Il vérifie à nouveau ",
-    ["releaseAt"],
-    "."
-  ],
-  "3fba92b59bb22a64": [
-    "Ce fil est configuré pour attendre ",
-    ["account"],
-    ", dont le quota se réinitialise ",
-    ["resetAt"],
-    "."
-  ],
-  "6a77eb47d618cc62": [
-    "Le routeur met en attente les requêtes de ",
-    ["account"],
-    ". La fenêtre d’utilisation se réinitialise ",
-    ["resetAt"],
-    "."
-  ],
-  "274447b6f3e8d04c": ["Compte Claude ", ["account"]],
-  "2d0124971bafc5bc": "En attente pour garder le cache actif",
-  "30ad1709f53cb5a6": [
-    ["account"],
-    " est en avance sur son rythme d’utilisation jusqu’à ",
-    ["resetAt"],
-    ". Prochaine requête ",
-    ["releaseAt"],
-    "."
-  ],
-  "3e9c43b0e4d9c3c4": [
-    ["account"],
-    " a presque épuisé son quota hebdomadaire, qui se réinitialise ",
-    ["resetAt"],
-    ". Prochaine requête ",
-    ["releaseAt"],
-    "."
-  ],
-  "8bb3cd4d2ccb1846": [
-    ["account"],
-    " a presque épuisé son quota de 5 heures, qui se réinitialise ",
-    ["resetAt"],
-    ". Prochaine requête ",
-    ["releaseAt"],
-    "."
-  ],
-  "0783e66e1ce7a7d2": "Impossible d’exécuter maintenant",
-  "4426393f5ba793f5": "Impossible de rétablir la mise en attente",
-  "c31f7c5a6a4c51a6": "Impossible de changer de compte",
-  "cc2a03e9e0a468db": "Impossible de compacter la conversation",
-  "ffb6424259e42249": "Impossible de mettre la conversation en pause",
-  "6c430206ba8b91fe": "Impossible d’autoriser un compte de remplacement",
-  "69b2b255571329bf": "Impossible de réveiller le fil",
-  "d4b9a4fe29b918ac": ["Exécuter pendant ", ["minutes"], " minutes"],
-  "35e1313561192d07": "Jusqu’à la réinitialisation",
-  "317d1df45fc8f997": "Plus d’actions pour l’attente",
-  "972334b269bdd611": "Compacter",
-  "91fbc797703f3c06": "Rétablir la mise en attente",
-  "886b1dd2bff4174a": "L’exécution immédiate peut atteindre la limite d’utilisation du compte.",
-  "0671f892f8e0b46b": "Changer de compte…",
-  "2f513713b744ca19": "Mettre en pause jusqu’à la réinitialisation",
-  "f2f23e07cf6ed0fc": "Changer de compte",
-  "b2afeab6b76bb6cd": "Déplace ce fil sur un autre compte. Son contexte est écrit une fois dans le cache de ce compte (cache froid). Une conversation liée à son compte perd aussi son raisonnement précédent.",
-  "c455f4894c1cf246": "Choisir un compte…",
-  "4c44b3387b645081": "Compacter",
-  "f87ef993ffdaa685": "Messages en attente et en file d’attente",
-  "a4ae325a6fc1abeb": "Messages en attente",
-  "75ec802a4eef0f25": "Messages en file d’attente",
-  "3ef8ffdb4c88e608": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " message en attente de remise"],
-        "other": [["count"], " messages en attente de remise"]
-      }
-    ]
-  ],
-  "c36eda2d0c817ab7": "Envoyer au tour en cours. Claude peut arrêter les outils en cours d’exécution pour lire le message.",
-  "8045b2e7698a7450": ["Message ", ["position"], " sur ", ["total"], ", ", ["delivery"]],
-  "689f5c08f01eac68": [["description"], " (", ["shortcut"], ")"],
-  "e02e2869a8ada157": "Remise de ce message à l’agent",
-  "ac29b2f5f747b2de": "En attente du prochain point sûr entre deux appels d’outils ou du prochain tour",
-  "44f40ce985d28ddf": ["Annuler la modification du message (", ["delivery"], ")"],
-  "3262ec41145d7fa8": ["Modifier le message (", ["delivery"], ")"],
-  "dd506e79a2c862d1": ["Retirer le message (", ["delivery"], ")"],
-  "2957ea80f9265a9a": "Les messages sont remis dès que l’agent peut les recevoir sans risque.",
-  "80168ef3db6c51b6": "Les messages en file d’attente attendent un tour ultérieur.",
-  "9d2a59bee7efc5d1": "En attente de ressources",
-  "65bbedbce6dd23d4": "Limite de session",
-  "1ab673a0ed313801": "Limite hebdomadaire",
-  "700ad84e997f75a3": "Limite mensuelle",
-  "4409b52cd97376ed": [["limit"], " · de nouveau disponible ", ["time"]],
-  "57bb181f6f2dddd7": ["Réinitialisation de la limite de 5 h ", ["time"]],
-  "e86bff7356b2a7ad": ["L’abonnement se termine le ", ["date"]],
-  "8a68f536794b9281": ["Compte ", ["provider"], " : ", ["account"]],
-  "95ec6cf763b19b3d": ["Prochaine requête : ", ["account"]],
-  "c85b45c96bcd9cc6": [
-    "Le changement renvoie le contexte de la conversation (",
-    ["tokens"],
-    ") avec une écriture à froid dans le cache."
-  ],
-  "4537c2649417bff3": "Le changement renvoie le contexte de la conversation avec une écriture à froid dans le cache.",
-  "a3aba6d212ec05cc": "Compactage préalable",
-  "cffe84a9d67fb1a3": [
-    "Le fil passe au compte ",
-    ["account"],
-    " au tour suivant après le compactage. Si le compactage est ignoré, il garde son compte actuel."
-  ],
-  "c297d4a7f1c069da": "Impossible de changer le compte des nouvelles conversations",
-  "79b5e076bcc33e3e": ["Auto · ", ["account"]],
-  "315e37a329b57760": ["Compte ", ["provider"]],
-  "33ef5feab37c9d7e": ["Choix du routeur · ", ["account"], " serait le prochain compte"],
-  "36c231c10fa83af4": "Choix du routeur",
-  "1ae5a56150551263": "Activé : attend la réinitialisation du quota de ce compte.",
-  "8578f03b3f7fc507": "Désactivé : utilise un autre compte si nécessaire.",
-  "e4baa02ecdcf9110": [
-    ["chosen"],
-    " ne peut pas accepter la prochaine requête, qui ira à ",
-    ["next"],
-    ". Activez « Attendre quand le quota est épuisé » pour patienter."
-  ],
-  "938f94e0b8edb949": [
-    ["chosen"],
-    " ne peut pas accepter la prochaine requête, qui ira à ",
-    ["next"],
-    "."
-  ],
-  "b521e444badc2521": ["Utiliser aussi pour les nouveaux fils ", ["provider"]],
-  "cdcdf0d276f3ebe2": ["Ne plus envoyer les nouveaux fils ", ["provider"], " à ", ["account"]],
-  "55f0e490d25a1d1a": ["Basculer ce fil sur ", ["account"], " ?"],
-  "854f9258bd94691e": "un autre compte",
-  "63db40b6bd86c67b": [
-    "Le raisonnement précédent sera abandonné. Il est lié à ",
-    ["account"],
-    " et le nouveau compte ne peut pas le lire. Les messages, les résultats des outils et les fichiers sont conservés."
-  ],
-  "f41ea53b052c8dd3": "le compte actuel",
-  "3c1689da9e4032a1": "Le compactage préalable utilise le cache encore actif. Le nouveau compte enregistre donc seulement le résumé.",
-  "14384b82f3603917": "utilisé",
-  "b05488f9001219d3": "nouveaux fils",
-  "dcd56cb8b2a3dd75": "5 h",
-  "360d5819b8b461a6": "sem.",
-  "e4e1735515deb34d": [["label"], " : inconnu"],
-  "4fa118f14003a14f": "ce fil",
-  "20081e1ceb9b678a": "Attendre quand le quota est épuisé",
-  "b516a7e7c61d4421": "Compacter d’abord",
-  "40507d6afe770146": "Changer maintenant",
-  "9839ef395e2acd3c": [
-    "En attente de ressources · ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "711d18cbcaac3673": "Compactage auto",
-  "aab1c62e9884a745": ["à ", ["tokens"]],
-  "5e203be2391697be": [
-    "Ce fil se compacte à ",
-    ["tokens"],
-    " jetons, une limite définie pour lui."
-  ],
-  "8d67ed342f39d189": "Ouvrir le sous-agent imbriqué dans ce chat",
-  "459e29aed31cb7bb": "En attente de ressources",
-  "89cd6d5531cbcf56": "Ouvrir le fil qui rend compte",
-  "6b0e5fd8a45fc1ae": "Ouvrir le fil auquel celui-ci rend compte",
-  "3cb8b4242a9f1771": "Rend compte à",
-  "bb59701a50f848c0": "Fils qui rendent compte",
-  "d0a0c278a6b09e48": [["count"], " en attente de ressources"],
-  "3c98d3702c59f424": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " imbriqué"],
-        "other": [["count"], " imbriqués"]
-      }
-    ]
-  ],
-  "39d37b9ceb813b02": "Créer une branche après ce tour",
-  "e13bad2621512451": "Création d’une branche…",
-  "ae995bf13359c919": "Créer une branche",
-  "cb3df7a506730884": ["Après la condensation, la conversation continue sur ", ["account"], "."],
-  "dbf4d73a1570bb49": "La condensation a changé le compte",
-  "755d15f77c00518a": "Compte modifié",
-  "d1162d6e9d489f53": "Impossible de créer une branche de la conversation.",
-  "c819f9c122386ffe": "Saisie : Condenser et envoyer",
-  "fef57c6429b76178": "Saisie : Changer la vitesse du modèle",
-  "513dd2a8c526448a": "Remise des messages de guidage",
-  "ed476fd16eb8467c": "Moment où les messages de guidage sont transmis à Claude pendant un tour en cours.",
-  "4bf8da805ed18a48": "File native de Claude",
-  "a07f211561b09cb7": "Après les appels d’outils en cours",
-  "4ed377cde728eee0": "Ignoré",
-  "ecea0195303bda42": "Test en cours…",
-  "1296bfed3d3a0ecb": "Tester le script",
-  "594c5908a935e365": "Journaux",
-  "f039edb0cedf0c21": "État qui serait enregistré",
-  "aa8b4388ab4d407a": "État enregistré",
-  "cf1814912e914cd6": "Conserver l’état",
-  "fc92a6381503b23b": "Réinitialiser l’état",
-  "00af33a0a074afb5": "Script",
-  "ddfad02e64f72cf9": "Script de vérification",
-  "7b2305901df71567": [
-    "JavaScript exécuté sur le serveur avant chaque lancement, y compris par webhook. Renvoyez ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " pour passer le lancement, ou ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    ". ",
-    {
-      "i": 3,
-      "v": "v"
-    },
-    " choisit le modèle de ce lancement dans ",
-    {
-      "i": 4,
-      "v": "v"
-    },
-    ". ",
-    {
-      "i": 5,
-      "v": "v"
-    },
-    " ou ",
-    {
-      "i": 6,
-      "v": "v"
-    },
-    " compacte ou réinitialise d’abord la conversation du fil lié. ",
-    {
-      "i": 7,
-      "v": "v"
-    },
-    " contient aussi l’utilisation de chaque compte, le fil lié (dont l’expiration du cache Claude), la requête webhook et ",
-    {
-      "i": 8,
-      "v": "v"
-    },
-    ", enregistré après chaque vérification. Si le script lève une erreur, le lancement échoue."
-  ],
-  "680b347b7326d4db": "Exemples",
-  "cd88d564e5d0e710": "L’accès au terminal de cet environnement est nécessaire pour modifier ou tester un script.",
-  "aa81b53ac348e3e6": "Exécute le script maintenant sans lancer de tâche ni enregistrer l’état.",
-  "9afcd65c11cf0b98": [
-    "S’exécute avec ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "9e0e7ae49c87af4b": "Dans son fil, démarre une nouvelle session.",
-  "3d5b3225e871a11a": "Dans son fil, poursuit la conversation.",
-  "5de0fb8ab1506384": "Dans son fil, compacte d’abord une conversation Claude ou Codex, sauf si le lancement démarre une nouvelle session.",
-  "44cef67714c48861": [
-    "La prochaine exécution est déplacée à ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "ca140901abcb0fa5": "Dernière vérification",
-  "2113eb9eccb25658": [
-    "Exécuté avec ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "227afc3f0c269b5b": "L’état sera effacé à l’enregistrement.",
-  "ad8313efc30d50cb": "Fuseau horaire du serveur",
-  "fece6da0e7bd4192": "Fuseau horaire",
-  "903c0e16e8f9529e": "Aucun fuseau horaire correspondant.",
-  "b358b57293c5d88f": "Ajoutez un titre, une consigne et un modèle, puis sélectionnez un projet ou « Aucun projet ».",
-  "c07e32ab5dbae197": "Utiliser le modèle le plus récent de cette famille",
-  "546feec6033fd5cc": ["Utiliser le modèle ", ["family"], " le plus récent"],
-  "9910dfeee0164231": "Ignoré par le script",
-  "b590d3cbebac61f4": "Les exécutions utilisent le modèle actuel de ce fil. Ce choix ne s’applique que si la tâche démarre un nouveau fil. Un script de vérification peut choisir le modèle à chaque exécution.",
-  "a98027dfe17401f0": "Les fils en attente ont une PR ou un ticket suivi, un travail en cours, une tâche planifiée ou un webhook, ou encore une question, une liaison de machine, un message invité ou un plan proposé en attente.",
-  "a94b99190ebe8d40": "Réinitialiser le compactage des fils en attente à la valeur par défaut",
-  "83d32221c4e73eba": "Nombre minimal de jetons pour les fils en attente",
-  "c7a81d15306658e4": "Fils non clos dont la réactivation n’est pas prévue.",
-  "c6ec0824768a089a": "Réinitialiser le compactage des fils ouverts à la valeur par défaut",
-  "b062b78b8219ea73": "Nombre minimal de jetons pour les fils ouverts",
-  "278de64f78cf6ff2": "Fils que vous avez clos. Désactivez cette option pour les laisser tels quels.",
-  "c4a01c691a3c389b": "Réinitialiser le compactage des fils clos à la valeur par défaut",
-  "93402058925d9643": "Nombre minimal de jetons pour les fils clos",
-  "5835ce8c89628a27": "Dossiers des fils qui rendent compte",
-  "bdec1421e8e57926": "Réduire dans la zone de notification à la fermeture",
-  "8e230ef18717939e": "Réinitialiser les dossiers des fils qui rendent compte à la valeur par défaut",
-  "e324a79b4ecc4947": "À la fermeture de la fenêtre, T3 Code continue à fonctionner dans la zone de notification. Quittez-le depuis son icône ou avec le raccourci prévu.",
-  "4dc44a0814e0ad41": "Rétablir le comportement par défaut à la fermeture",
-  "8bbbe2e0200a7e2c": "Inclure les fils mis en veille. Une mise en veille qui se termine après l’expiration du cache compte comme une réactivation.",
-  "71be26188a9e829d": "Condenser les fils mis en veille",
-  "15c42b1cd21c4089": "Quand compacter un fil Claude inactif. Avant l’expiration du cache, la taille minimale du contexte dépend de l’état du fil (en attente, ouvert ou clos). Ce paramètre peut être remplacé pour chaque fil ou fournisseur.",
-  "27c87059058b2ac8": "Les agents peuvent utiliser une réinitialisation de quota en réserve si vous le demandez ou si leurs instructions l’autorisent. Une réinitialisation utilisée ne peut pas être annulée.",
-  "426220b44f32c365": "Autoriser les agents à utiliser les crédits de réinitialisation",
-  "f306d2946391e8aa": "Regroupe les fils qui rendent compte à un autre fil dans un dossier sous celui-ci. Un fil qui a besoin de vous apparaît aussi au premier niveau.",
-  "9a59ba6e9c44c7f4": "rapport rend compte propriétaire coordinateur grouper imbriquer replier barre latérale dossiers report",
-  "cd6080d2dc562de2": "intelligent attente ouverts clos minimum jetons tokens seuil",
-  "7220057ac0c85b70": "Compacter les fils en attente",
-  "05647b666377587a": "claude compactage condensation cache expiration suivi sous-agent planifié réactivation minimum jetons tokens",
-  "83fd10d30e3ac51f": "Compacter les fils ouverts",
-  "3e95a3d8d8501762": "claude compactage condensation cache expiration non clos minimum jetons tokens",
-  "4754a434137ae550": "Compacter les fils clos",
-  "f430782b70c0af2d": "claude compactage condensation cache expiration clos terminés minimum jetons tokens",
-  "6a55b27a72cc5f7e": "Claude condensation mise en veille expiration cache",
-  "c9b339af4723e15f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " fil qui rend compte"],
-        "other": [["count"], " fils qui rendent compte"]
-      }
-    ]
-  ],
-  "d610f5d932b8ce80": [
-    "En attente tant que ",
-    ["account"],
-    " est à son plafond pour les sessions courtes."
-  ],
-  "1f91ce9d8497d3ec": [
-    "En attente tant que ",
-    ["account"],
-    " est en avance sur son rythme d’utilisation."
-  ],
-  "471951f31f3805d5": [
-    "En attente de ",
-    ["account"],
-    ", que le concentrateur ne peut pas utiliser pour l’instant."
-  ],
-  "e5cfc69a5fdb0212": ["En attente de ", ["account"], " jusqu’à la réinitialisation de son quota."],
-  "d06d4b6219e1816f": "En attente de ressources",
-  "767aca19c6381cd2": "En attente en raison de la réserve d’utilisation du routeur.",
-  "6a09262c8594e58a": "En attente de la réinitialisation du quota pour garder le cache actif.",
-  "a1598370349f89d4": "Jusqu’à la réinitialisation du quota",
-  "7e28a532b74d0814": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " fil cadencé ou en attente reprendra tout seul."],
-        "other": [["count"], " fils cadencés ou en attente reprendront tout seuls."]
-      }
-    ]
-  ],
-  "b57f995da1b2a68f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " cadencé ou en attente"],
-        "other": [["count"], " cadencés ou en attente"]
-      }
-    ]
-  ],
-  "0f854d0680c2f6e5": ["Lu ", ["age"], " · ", ["time"]],
-  "38f8a173f3be87d4": "Could not refresh quota.",
-  "104f4794c342a983": "A quota refresh is already running.",
-  "3fc04d6c0fa3f05f": "Quota refresh limit reached.",
-  "c8a6d6a7ba3b5e17": ["Refresh available in ", ["time"]],
-  "ce733a6f56769149": "Fin de l’abonnement",
-  "ec862d197fafa23c": "Crédits",
-  "c63e0724ea81fa5f": ["jusqu’à ", ["time"]],
-  "057cc7a5c55628b4": "Impossible de retirer le compte des nouvelles conversations",
-  "f14035d33f7221a7": "Impossible de repasser la conversation en mode automatique",
-  "bb389962d2b26aef": "Enregistré dans T3. Le choix sera bientôt renouvelé sur le hub.",
-  "8583ac8349b5536c": "attend quand le quota est épuisé",
-  "1c7159b2a2e3c670": "bascule vers un autre compte quand le quota est épuisé",
-  "f7f7c82692c54ab6": "Cette association n’apparaît pas sur le hub. Elle sera rétablie au prochain tour.",
-  "8e8b87c91d7eacf2": "défini en dehors de T3",
-  "8f096e5f87d59e9e": "Compte inconnu",
-  "6fa5b120098af5a8": "garde son cache actif",
-  "db20e140f0a8d51a": "en attente du quota",
-  "6f106400a0fe7d9d": [["percent"], " % de la marge habituelle"],
-  "3b28e13aab26a795": ["défini par ", ["actor"]],
-  "693333b3ffa7a7e4": [
-    "Routage · ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "7227fa8bd55c5c1e": "Nouveaux fils",
-  "4f113bb0bc732b3d": "Effacer",
-  "86994e44d6b6624f": "Fils épinglés",
-  "3f41d09a051eb840": "Requêtes mises en attente",
-  "51a8c878d09e097a": "Dérogations à la marge de sécurité",
-  "37434722ea3ccff1": "Enregistré, mais inactif",
-  "d61261788b5b3809": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Afficher ", ["count"], " message"],
-        "other": ["Afficher les ", ["count"], " messages"]
-      }
-    ]
-  ],
-  "f88ad790843a4742": "Suivre le réglage T3 (quota d’abonnement uniquement)",
-  "03f23d8cc540aa35": "Suivre le réglage T3 (crédits payants autorisés)",
-  "850db3eaedf8da68": [
-    "Réinitialisation prévue le ",
-    ["date"],
-    " (",
-    ["timezone"],
-    ") · ",
-    ["window"]
-  ],
-  "e00ba0437f8293cb": "Codex est en pause",
-  "bd8ed3a9df4655bd": "En attente de quota Codex",
-  "6447741d54b93f86": "Impossible de modifier les règles de quota Codex",
-  "6dfa98303775ae3f": "Financement de Codex",
-  "219d909a29744678": "Quota d’abonnement uniquement",
-  "3ca09cbf80144fb9": "Autoriser les crédits payants pour ce fil",
-  "49d793b3a07a4782": "Lorsque le quota Codex est épuisé",
-  "5c89b8b6ca896be3": "Attendre si le quota se réinitialise dans l’heure",
-  "3a1206fe34d97cbd": "Attendre la réinitialisation",
-  "f2669155bbe2e9fd": "Renvoyer une erreur de limite d’utilisation",
-  "17179107188b3674": "Cette exécution démarrera à la reprise de Codex.",
-  "b253f60242d60ac8": "Cette exécution démarrera lorsque du quota sera disponible.",
-  "4c1d557636ba4704": ["Réinitialisation annoncée ", ["time"]],
-  "45620c368c340876": "Impossible de reprendre Codex",
-  "2255d8f83c53873c": "Impossible d’utiliser les crédits",
-  "7d8d24646b0be360": "Reprendre Codex partout",
-  "b4f727ba6f6803f5": "Utiliser des crédits pour cette exécution",
-  "1c5c10144668306a": "Utiliser par défaut le quota d’abonnement pour les fils Codex de T3",
-  "637b4ebb38213c1a": "Mettre Codex en pause",
-  "a10121c9d204c718": "Utilise le quota de l’abonnement, sauf si le fil Codex autorise explicitement les crédits payants.",
-  "a82391fb6097d383": "Met les nouvelles exécutions Codex en attente jusqu’à la reprise. Les requêtes déjà envoyées peuvent se terminer.",
-  "5e12cb120308e7d8": "Autoriser les agents à activer les crédits Codex payants dans un fil",
-  "a8eeacfd2f0dde0e": "Abonnement Codex crédits payants",
-  "8cda06b6262a3119": "Codex pause reprise quota",
-  "92cdc1af3848fec2": "Exiger une autorisation pour dépenser des crédits sur ce hub",
-  "cbb6d6ec6229a334": "S’applique à tous les clients qui passent par ce hub.",
-  "7cd7cc4a3705f09b": "Tous les comptes Codex",
-  "fb55df1adb7cc4c5": [
-    "Passage de ",
-    ["from"],
-    " à ",
-    ["to"],
-    " : le quota de ",
-    ["from"],
-    " est épuisé."
-  ],
-  "662f326c081fd919": "Exécuter jusqu’à la réinitialisation",
-  "0d341e20a039e8eb": "Autoriser le repli jusqu’à la réinitialisation",
-  "8bb7b8fc3947d56e": "Permet au routeur d’utiliser un autre compte jusqu’à la réinitialisation de ce compte (une heure si elle est inconnue), puis le fil l’attend de nouveau. Changer de compte écrit le contexte dans un nouveau cache.",
-  "ad79a6910e42e1cb": "Arrêter le tour",
-  "35fa31ada764eea6": "Le compte",
-  "8f331167ea7912b5": [
-    "Cadencé : ",
-    ["account"],
-    " est en avance sur son rythme jusqu’à ",
-    ["time"]
-  ],
-  "fa4f582c8db941bf": "Lance maintenant le tour en file d’attente. Les tours suivants restent cadencés.",
-  "2cfa7869a94c89e1": "Arrêter la cadence",
-  "c1bfafc98148de39": ["Désactivé jusqu’à ", ["time"], ", puis attend de nouveau."],
-  "dac5acc3a6df5791": ["Message en file toujours en attente : ", ["reason"]],
-  "07670098aacea52f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " message en file toujours en attente"],
-        "other": [["count"], " messages en file toujours en attente"]
-      }
-    ]
-  ],
-  "7c2bab11be0ba6a4": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " message en file démarré"],
-        "other": [["count"], " messages en file démarrés"]
-      }
-    ]
-  ],
-  "13da806df44f3e80": [
-    [
-      "count",
-      "plural",
-      {
-        "one": ["Tentative de démarrer ", ["count"], " message en file"],
-        "other": ["Tentative de démarrer ", ["count"], " messages en file"]
-      }
-    ]
-  ],
-  "0e0d510af4eb8fd3": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Message en file démarré",
-        "declined": "Démarrage d’un message en file refusé",
-        "failed": "Échec du démarrage d’un message en file",
-        "inProgress": "Démarrage d’un message en file",
-        "other": "Démarrage d’un message en file",
-        "stopped": "Démarrage d’un message en file arrêté"
-      }
-    ]
-  ],
-  "f7447032a1d49888": "Compacter et changer",
-  "4eda5d9d5a7c8c19": "Compacte sur le compte chaud, donc le nouveau n’écrit que le résumé.",
-  "3706e27f33ba48f8": ["Boîte de réception des agents · ", ["count"]],
-  "ae5c594130a957ab": "Livraison non confirmée",
-  "18a7616fd86b2615": ["Opus ", ["opus"], " · Fable ", ["fable"]],
-  "d37cfceb8f3bacaa": "Fil rapporteur",
-  "05577a4c32ba0980": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " terminé(s)"
-  ],
-  "87ce13ed5cc0dd5b": "Ce plafond s'applique uniquement à ce compte.",
-  "8ca3a2179659481b": [
-    {
-      "t": "span",
-      "i": 1,
-      "c": [
-        "+",
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "dans ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
-  "109501b59faf9c25": "Chaque compte a son propre plafond",
-  "0d6fdf2f95fffe3b": [["name"], ": plafond de 0 $"],
-  "caff9f9f4fdae9a2": "Plafonds par compte",
-  "b13ab3580544068d": "restant sur l’ensemble des comptes",
-  "b67d8567781a6a5e": [["share"], " % du quota"],
-  "b236fb22b92e59b5": "restant dans le quota",
-  "e901c4123735aae6": "Envoyer après la compaction",
-  "c1b4db29107e67d8": [
-    "Cliquez pour envoyer après la compaction, ",
-    ["modifier"],
-    " + clic ou ",
-    ["shortcut"],
-    " pour mettre en file d’attente"
-  ],
-  "a6501f5b9e9aa326": [
-    "Cliquez pour envoyer après la compaction, ",
-    ["modifier"],
-    " + clic pour mettre en file d’attente"
-  ],
-  "d3196a9b92638f49": [
-    "Cliquez pour mettre en file d’attente, ",
-    ["modifier"],
-    " + clic ou ",
-    ["shortcut"],
-    " pour envoyer après la compaction"
-  ],
-  "6934e14c5a568cef": [
-    "Cliquez pour mettre en file d’attente, ",
-    ["modifier"],
-    " + clic pour envoyer après la compaction"
-  ],
-  "376d1dc2039b371b": "La compaction automatique a été ignorée.",
-  "0803e51e181c0cea": "Aucun routeur utilisant uniquement un cache encore valide n’a pu être vérifié.",
-  "4d285a4b718844e4": "La date d’expiration du cache des invites était inconnue.",
-  "b57daf028ac5c6f7": "Le cache des invites avait déjà expiré.",
-  "6d9ca146c84063bf": "Le cache des invites allait expirer trop tôt.",
-  "f325e9c1a779421f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " message dans la boîte de réception"],
-        "other": [["count"], " messages dans la boîte de réception"]
-      }
-    ]
-  ],
-  "acac25e850bc2064": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " fil a envoyé un rapport"],
-        "other": [["count"], " fils ont envoyé un rapport"]
-      }
-    ]
-  ],
-  "bcacec71512b2cf6": [["count"], " tours terminés"],
-  "629388ee9db5b3d9": "Pour info",
-  "a4ca8b45c2ea3abe": "Message indisponible.",
-  "adce986904f56c06": "1 tour terminé",
-  "555b6cd70adc9a09": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " message"],
-        "other": [["count"], " messages"]
-      }
-    ]
-  ],
-  "c66a06d133a94895": ["Réinitialisation prête jusqu’au ", ["date"], ", 1 utilisation"],
-  "a8c0188a2427b22f": [
-    "Réinitialisation prête jusqu’au ",
-    ["date"],
-    ", ",
-    ["count"],
-    " utilisations"
-  ],
-  "000873b74cd6eb82": "S’exécute",
-  "fe7cca7715ae4ad7": "Le choix du fil a été mis à jour. L’épinglage du compte précédent est peut-être encore actif sur le routeur.",
-  "b8e15ffa86e0063f": "Coordinateur",
-  "8690b1b034af8eb5": "Sans limites de worker",
-  "74fd54dade282225": "Priorité du routeur",
-  "e7ddebd0d371082e": "Impossible de mettre à jour la marque de coordinateur"
+  "7fb949a3145125c8": "Association…"
 }

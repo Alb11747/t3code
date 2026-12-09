@@ -9506,6 +9506,7 @@
   "2d8ddf92810b7fc5": "Przypnij wątek",
   "f3d6329e49155a25": "Cofnij dokończenie wątku",
   "62430a10261a50af": "Dokończ wątek",
+  "b4ed06cfd051c3f4": "Wybudź wątek",
   "05c1a270adf3cba8": "Uśpij",
   "c15e52da0ef2e91b": "Przenieś do grupy…",
   "acddde18cffaf642": "Przenieś do grupy",
@@ -11265,18 +11266,51 @@
   "ae51240f58f43cb1": "Działa samodzielnie",
   "6e213186f9f6f071": "Otwórz element nadrzędny",
   "660cc8dae49b790d": "Nie udało się wysłać wiadomości z kolejki",
+  "c2d2854c41d42826": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " wiadomości w kolejce"],
+        "many": [["count"], " wiadomości w kolejce"],
+        "one": [["count"], " wiadomość w kolejce"],
+        "other": [["count"], " wiadomości w kolejce"]
+      }
+    ]
+  ],
+  "6b837ae5c11a4055": ["Wiadomość w kolejce ", ["position"], " z ", ["total"], ", niewysłana"],
+  "6c0182b471cc57c5": ["Rozpocznij turę tą wiadomością (", ["shortcut"], ")"],
+  "26b4f468ec940d81": ["Pomiń kompaktowanie i wyślij tę wiadomość (", ["shortcut"], ")"],
+  "bba3fea528c14d4f": ["Przenieś to polecenie na początek kolejki (", ["shortcut"], ")"],
+  "a2ec16acb81847b5": ["Wyślij do bieżącej tury (", ["shortcut"], ")"],
   "4c6daf4dc3fc84a8": "Rozpocznij turę tą wiadomością",
   "181c55b9cc91f9b9": "Pomiń kompaktowanie i wyślij tę wiadomość",
   "145ee126152c5479": "Przenieś to polecenie na początek kolejki",
   "e22cc8c6ea3fcab1": "Wyślij do bieżącej tury",
+  "916d94493a523a44": "Anuluj edycję wiadomości w kolejce",
   "a9c0add2f73225a3": ["Edytuj w kompozytorze (", ["shortcut"], ")"],
   "36a859115a6595f4": "Edytuj w kompozytorze",
+  "d636ea8968d17cf4": "Edytuj wiadomość w kolejce",
+  "2dc9aa6d357cd5bd": "Usuń wiadomość z kolejki",
   "c40dd083ef2241c1": "Pokaż mniej",
+  "a65ef296dab81f1b": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Pokaż wszystkie ", ["count"], " w kolejce"],
+        "many": ["Pokaż wszystkie ", ["count"], " w kolejce"],
+        "one": ["Pokaż wszystkie ", ["count"], " w kolejce"],
+        "other": ["Pokaż wszystkie ", ["count"], " w kolejce"]
+      }
+    ]
+  ],
   "5d10a3131a8d5949": "Automatyzacja",
   "5582011065039481": "Agent",
   "d506b798402041ab": "Wyślij teraz",
   "0a390286be34ef82": "Zapisywanie",
   "aa48b4d278b7fae5": "Edytowanie w kompozytorze",
+  "49414ffb9aed57ab": "Usuń z kolejki",
   "de5c52c3f47ff209": "Wysłane przez T3 Code",
   "ded43a280aed9f20": "Otwórz wątek",
   "7635dd64bbbe10ec": "Otwórz automatyzację",
@@ -11749,8 +11783,10 @@
   "3e43ba38dc317506": ["Scal tę rozmowę z powrotem z ", ["parentTitle"]],
   "74a75caba8d196d3": "Scal tę rozmowę z powrotem z jej źródłem",
   "70072b424c800470": ["Zatrzymaj subagenta ", ["threadTitle"]],
+  "010274c4de338057": ["Pochodzenie · ", ["runningCount"], " w toku"],
   "205aebd39280171b": "Pochodzenie",
   "e9cc11706d0f04d4": "Więcej akcji wątku",
+  "e570baebc968676c": ["Czaty boczne · ", ["runningSideChats"], " w toku"],
   "f3867dc4375508d8": "Czaty boczne",
   "89dbdb4e59a009c0": [
     {
@@ -11825,6 +11861,7 @@
   "2eb5dc55455e0d27": "(pusta odpowiedź)",
   "afe99176d9110617": "Forkuj z tej odpowiedzi",
   "11fc20f20336b19a": "Odpowiedz na tę odpowiedź",
+  "f6958f38dc87c712": "Forkuj z tej odpowiedzi",
   "72f8e14b1246d224": "Odpowiedz na tę odpowiedź",
   "b4d65967585aebbc": ["Przejdź do wiadomości: ", ["text"]],
   "2e428efbedf8ca48": "Poprzednia tura",
@@ -12652,6 +12689,7 @@
   "9f12d507f01db6a8": ["Połącz ponownie ", ["environment"], " przed przywracaniem checkpointów."],
   "994ab7ae7bbd56f2": "Przerwij bieżącą turę przed przywracaniem checkpointów.",
   "6742616f8bdf1698": ["Fork: ", ["title"]],
+  "fdf333d770d205eb": "Nie udało się sforkować tej odpowiedzi.",
   "9c6f5ea8d239c0b5": "Fork został utworzony, ale jego dane wątku nie dotarły do tego klienta. Połącz się ponownie i spróbuj otworzyć go z paska bocznego.",
   "073385b60f0e5c2c": "Limity użycia są niedostępne dla tego dostawcy",
   "4640f697bfdc6447": "zatwierdzenia",
@@ -20063,6 +20101,7 @@
   "8b479a8cc85ec5d8": "Szukaj w wątkach",
   "93b04434101c9bf1": "Szukaj we wszystkich wątkach...",
   "541e21fa1e96b792": "Zaplanowane zadanie jest niekompletne",
+  "e27927a14d0cbb8a": "Dodaj tytuł, prompt, projekt i model.",
   "a401b88ac0ef40f3": "Nieprawidłowy filtr",
   "c41d78e668dd462a": "Sekret podpisu jest wymagany",
   "7d244941d6f1de30": "Podaj nagłówek podpisu i sekret.",
@@ -23540,6 +23579,7 @@
   "59e6cdf357f52c19": "Linia pokazuje, gdzie byłoby zużycie w równym tempie.",
   "82f94ffdb2c10992": "Wykorzystać kredyt resetu?",
   "2ddc8e12899a5f25": "Wykorzystaj kredyt",
+  "41f3328940bf1211": ["Konto ", ["initials"]],
   "21fbd82ecb2862c7": "Plan",
   "542b6cc324265cb6": "Przez",
   "b542cf2e60ab1a0a": "Zostało",
@@ -23550,8 +23590,30 @@
   "978ddc74c8ebe025": ["+", ["percent"], "% puli"],
   "1d276746d73a51bd": "Wykorzystywanie kredytu resetu…",
   "06ec0d8964fa64d8": [["name"], ": zostało ", ["remaining"], "%"],
+  "a8a79aa2f38c0d46": "Segment",
+  "6bbf019322d4310a": "Limit $0",
   "809a44f7d19a7a67": "Zarządzaj użyciem",
   "a00e74aaa421c524": "zostało",
+  "79dc57b3b1a40f91": [
+    {
+      "t": "span",
+      "i": 1,
+      "c": [
+        "↻ +",
+        {
+          "i": 2,
+          "v": "v"
+        },
+        "%"
+      ]
+    },
+    " ",
+    "w ",
+    {
+      "i": 3,
+      "v": "v"
+    }
+  ],
   "8bd6f07136317c8f": "Żaden dostawca w wybranych środowiskach nie raportuje limitów subskrypcji.",
   "87f5d0c61b335f38": "Zobacz użycie w ChatGPT na swoim połączonym koncie.",
   "d57eef71f53204b9": "Koszt",
@@ -24655,787 +24717,5 @@
   "cae9a2562d292fb2": "Usuwane po wylogowaniu z T3 Connect lub zmianie konta.",
   "d26940b4c84bc412": "Nie udało się sparować bezpośrednio",
   "cf60d69dc03bf548": "Podczas parowania ta trasa została zmieniona lub usunięta.",
-  "7fb949a3145125c8": "Parowanie…",
-  "c71b6ff281d70d92": "Pomiń przy dużym wykorzystaniu limitu",
-  "37e9b11558f598b2": "Uruchamia zadanie tylko wtedy, gdy każde konto Codex ma dostępny limit tygodniowy. Pomija uruchomienie, jeśli brakuje odczytu.",
-  "ea188f767f99701f": "Uruchamiaj rzadziej, gdy pozostało niewiele limitu",
-  "600736c4de2b504c": "Codzienne zadanie odczekuje trzy dni między uruchomieniami, gdy pozostało niewiele limitu tygodniowego.",
-  "b47642a6cdce53ab": "Przełącz na tańszy model przed wyczerpaniem limitu",
-  "1ba234925c4989e0": "Używa najnowszego modelu Haiku lub Luna, gdy każde konto wykorzystało ponad 90% limitu 5-godzinnego lub tygodniowego.",
-  "ae76749da7896fd7": "Utrzymuj aktywną pamięć podręczną Claude’a",
-  "7294b2a3ed76b1a1": "Uruchamiaj zadanie w wątku Claude’a w stałych odstępach, na przykład co 15 minut. Zadanie wysyła żądanie tuż przed wygaśnięciem pamięci podręcznej promptu.",
-  "9220bcb7fca8581e": ["Odpowiedź modelu ", ["model"]],
-  "d7173fb50721fd74": [
-    "Po kompaktowaniu ten wątek będzie kontynuowany na ",
-    ["to"],
-    " zamiast na ",
-    ["from"],
-    ". Naciśnij ponownie, aby potwierdzić."
-  ],
-  "0fed1615b3a66666": [
-    "Zostanie użyte ",
-    ["to"],
-    " zamiast ",
-    ["from"],
-    ". Wyślij ponownie, aby potwierdzić."
-  ],
-  "9ad0ea9ecca76edc": "Do resetu limitu tygodniowego",
-  "8e0887a2c95fe692": ["Do resetu limitu (", ["hours"], " godz.)"],
-  "5954a83525d3f180": "Do resetu limitu sesji",
-  "b997ec9c19fba71c": "Do resetu limitu użycia",
-  "37cbb45eff3df810": ["Wstrzymane · ", ["label"]],
-  "224891332b2c1775": "Oczekiwanie na wstrzymanego subagenta",
-  "5e05e000fd6fb098": [["title"], " · wstrzymane: ", ["count"]],
-  "e68406ce62b9b61d": "Przekazywanie",
-  "5fd3e9d8430ef53c": "W kolejce",
-  "4000c9e4fca4461d": "Trwa przekazywanie tej wiadomości agentowi",
-  "4fe31fad257888fd": "Pominięto kompaktowanie podczas bezczynności",
-  "b6cfd43490b9b3a4": "Nieznany limit planu jest liczony jako 1×.",
-  "fadd75f097ad516e": "Limit danego modelu jest szacowany na podstawie wielkości planu.",
-  "f486ec4000936e35": "Bez limitu",
-  "4d5c1ce83f944507": "Dostępne",
-  "5f5be0bd1c41c30e": "Brak",
-  "ef31ef3339ca09ab": "Notatka kontekstowa…",
-  "f9a4e2b6ad1f1038": [
-    "Zainstaluj t3 ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " na tej maszynie z",
-    " ",
-    {
-      "t": "a",
-      "i": 2,
-      "c": "wydań forka"
-    },
-    "."
-  ],
-  "e57d4ecd1a4273ab": "Wstrzymano",
-  "46b22e525ded0dd9": "Nie udało się zmienić ustawienia kompaktowania",
-  "0ec8cb661cc1bef6": "Nie udało się zmienić ustawienia limitu abonamentu",
-  "99fe5b977c22aa33": "Nie udało się zaktualizować wątków raportujących",
-  "d8334407df110576": "Nie udało się zmienić ustawień automatycznego tempa",
-  "5f2d0a91170668b9": "Po zakończeniu",
-  "c996738d3783c0ef": "Kompaktuj przed wygaśnięciem pamięci podręcznej",
-  "f5a870a9cadf1380": "Tylko tym razem",
-  "2e0c7c606b343e53": "Używaj tylko limitu z abonamentu",
-  "7499c554370e18d5": "Regulowane tempo",
-  "a9e0be43a7a98844": "Wyłączone",
-  "6cd668adc41ae312": "Okno 5-godzinne",
-  "4047fc713c18607f": "Okno tygodniowe",
-  "24daab4217fae30b": "Oba",
-  "a9355a91629c0c1e": "Pokazuj wątki raportujące na najwyższym poziomie",
-  "93e277261df1faed": "Nie udało się uśpić wątku do resetu limitu",
-  "9df4af61936e4e29": "Czas resetu limitu jest nieznany.",
-  "4e26aab4f1116773": "Środowisko zwróciło nieprawidłowy adres URL pliku.",
-  "42bf1ce4f75bbc09": "Aplikacja desktopowa nie mogła rozpocząć pobierania.",
-  "660ec5ac83cd5fb4": "Pobieranie nie powiodło się.",
-  "c684f051d6a87c0e": "Wstrzymano",
-  "782caae3cc16b97d": [
-    "Kliknij prawym przyciskiem lub naciśnij ",
-    ["shortcut"],
-    ", aby najpierw skompaktować"
-  ],
-  "f3eb5b1b8a2020cc": "Kliknij prawym przyciskiem, aby najpierw skompaktować",
-  "62c42993289aae39": "Nie udało się zapisać notatki kontekstowej.",
-  "f5caf1c4d0c58a27": "Kontekst początkowy",
-  "2632e3e3de0e3640": ["Ostatnia edycja: ", ["author"], " · ", ["timestamp"]],
-  "86b32a04ccfbad35": "agent",
-  "3d517c23916f0f73": "użytkownik",
-  "f645ece3b0ebb6b2": "Zapisz notatkę",
-  "b7c3ab0b86d4a0d0": "Notatka kontekstowa",
-  "22e1b00fdee0b4d7": "Udostępnij agentom aktualny kontekst, gdy czytają lub załączają ten wątek. Możesz używać Markdownu. Notatka nie wysyła wiadomości ani nie zmienia rozmowy.",
-  "16062ac4bcd9ab9e": "Notatka",
-  "07b3599742502697": "Przed wiadomościami początkowymi",
-  "aefb3c6d29b8f6a9": "Zamiast wiadomości początkowych",
-  "8896453ad633460f": "Usuń notatkę",
-  "f3e390a8dd9a4f7f": "Ponowiono bez wcześniejszego rozumowania. Claude może nie pamiętać toku rozumowania sprzed tego miejsca.",
-  "84bd480e448a8d52": "Ponów bez wcześniejszego rozumowania",
-  "9fff55b95b3f990c": "Ponowienie może przebiec bez wcześniejszego rozumowania.",
-  "8057be95cfd9b2fb": "Tymczasowo zniesiono wstrzymanie",
-  "f92d1aad3bb5c0dc": ["Żądania mogą być wykonywane do ", ["time"], "."],
-  "8f7729ff072dd2fd": "wybrane konto",
-  "fbddf815c2b0f034": "Wstrzymano ze względu na rezerwę użycia routera",
-  "6bdca01a1bf01886": [
-    "Router chroni rezerwę użycia konta ",
-    ["account"],
-    " i sprawdzi ją ponownie ",
-    ["releaseAt"],
-    "."
-  ],
-  "f7fadde3de8be2bc": [
-    "Router chroni rezerwę użycia konta ",
-    ["account"],
-    ". Okres użycia resetuje się ",
-    ["resetAt"],
-    ". Router sprawdzi ponownie ",
-    ["releaseAt"],
-    "."
-  ],
-  "f6bf19f64237f40f": "To konto",
-  "2f0cbd8b31133209": ["Konto ", ["account"], " osiągnęło limit krótkich sesji"],
-  "47983fef3ad08d2c": [
-    "Pozostała część limitu 5-godzinnego, który odnowi się ",
-    ["resetAt"],
-    ", jest zarezerwowana dla długotrwałych wątków. Ponowne sprawdzenie ",
-    ["releaseAt"],
-    "."
-  ],
-  "9fceae3cedf23d63": ["Tempo ograniczone na koncie ", ["account"]],
-  "8acd70400ebc68d8": [
-    "Konto ",
-    ["account"],
-    " wyprzedza swoje tempo użycia, więc ten wątek czeka, aż wróci do tempa ",
-    ["resetAt"],
-    ". Ponowne sprawdzenie ",
-    ["releaseAt"],
-    "."
-  ],
-  "8fdb6b18b46a7c10": ["Oczekiwanie na konto ", ["account"]],
-  "a850e55cc5924f26": [
-    "Router nie może teraz użyć konta ",
-    ["account"],
-    ". Sprawdzi ponownie ",
-    ["releaseAt"],
-    "."
-  ],
-  "3fba92b59bb22a64": [
-    "Ten wątek czeka na konto ",
-    ["account"],
-    ". Limit odnowi się ",
-    ["resetAt"],
-    "."
-  ],
-  "6a77eb47d618cc62": [
-    "Router wstrzymuje żądania konta ",
-    ["account"],
-    ". Okres użycia resetuje się ",
-    ["resetAt"],
-    "."
-  ],
-  "274447b6f3e8d04c": ["Konto Claude ", ["account"]],
-  "2d0124971bafc5bc": "Wstrzymano, aby zachować pamięć podręczną",
-  "30ad1709f53cb5a6": [
-    "Konto ",
-    ["account"],
-    " wyprzedza swoje tempo użycia do ",
-    ["resetAt"],
-    ". Następne żądanie ",
-    ["releaseAt"],
-    "."
-  ],
-  "3e9c43b0e4d9c3c4": [
-    "Konto ",
-    ["account"],
-    " jest bliskie wyczerpania limitu tygodniowego, który odnowi się ",
-    ["resetAt"],
-    ". Następne żądanie ",
-    ["releaseAt"],
-    "."
-  ],
-  "8bb3cd4d2ccb1846": [
-    "Konto ",
-    ["account"],
-    " jest bliskie wyczerpania limitu 5-godzinnego, który odnowi się ",
-    ["resetAt"],
-    ". Następne żądanie ",
-    ["releaseAt"],
-    "."
-  ],
-  "0783e66e1ce7a7d2": "Nie udało się uruchomić teraz",
-  "4426393f5ba793f5": "Nie udało się przywrócić wstrzymania",
-  "c31f7c5a6a4c51a6": "Nie udało się przełączyć konta",
-  "cc2a03e9e0a468db": "Nie udało się skompaktować wątku",
-  "ffb6424259e42249": "Nie udało się wstrzymać wątku",
-  "6c430206ba8b91fe": "Nie udało się zezwolić na konto zastępcze",
-  "69b2b255571329bf": "Nie udało się obudzić wątku",
-  "d4b9a4fe29b918ac": ["Uruchom na ", ["minutes"], " min"],
-  "35e1313561192d07": "Do resetu",
-  "317d1df45fc8f997": "Więcej opcji wstrzymania",
-  "972334b269bdd611": "Kompaktuj",
-  "91fbc797703f3c06": "Przywróć wstrzymanie",
-  "886b1dd2bff4174a": "Natychmiastowe uruchomienie może wyczerpać limit użycia konta.",
-  "0671f892f8e0b46b": "Przełącz konto…",
-  "2f513713b744ca19": "Wstrzymaj do odnowienia limitu",
-  "f2f23e07cf6ed0fc": "Przełącz konto",
-  "b2afeab6b76bb6cd": "Przenosi ten wątek na inne konto. Kontekst trafi jednorazowo do zimnej pamięci podręcznej tego konta. W rozmowie powiązanej z kontem pominięte zostanie też wcześniejsze rozumowanie.",
-  "c455f4894c1cf246": "Wybierz konto…",
-  "4c44b3387b645081": "Skompaktuj",
-  "f87ef993ffdaa685": "Wiadomości oczekujące i w kolejce",
-  "a4ae325a6fc1abeb": "Wiadomości oczekujące",
-  "75ec802a4eef0f25": "Wiadomości w kolejce",
-  "3ef8ffdb4c88e608": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " wiadomości oczekują na przekazanie"],
-        "many": [["count"], " wiadomości oczekuje na przekazanie"],
-        "one": [["count"], " wiadomość oczekuje na przekazanie"],
-        "other": [["count"], " wiadomości oczekuje na przekazanie"]
-      }
-    ]
-  ],
-  "c36eda2d0c817ab7": "Wyślij teraz do bieżącej tury. Claude może przerwać działające narzędzia, żeby przeczytać wiadomość.",
-  "8045b2e7698a7450": ["Wiadomość ", ["position"], " z ", ["total"], ", ", ["delivery"]],
-  "689f5c08f01eac68": [["description"], " (", ["shortcut"], ")"],
-  "e02e2869a8ada157": "Trwa przekazywanie tej wiadomości agentowi",
-  "ac29b2f5f747b2de": "Oczekiwanie na zakończenie pracy narzędzia lub następną turę",
-  "44f40ce985d28ddf": ["Anuluj edycję wiadomości (", ["delivery"], ")"],
-  "3262ec41145d7fa8": ["Edytuj wiadomość (", ["delivery"], ")"],
-  "dd506e79a2c862d1": ["Usuń wiadomość (", ["delivery"], ")"],
-  "2957ea80f9265a9a": "Wiadomości są przekazywane, gdy agent może je bezpiecznie odebrać.",
-  "80168ef3db6c51b6": "Wiadomości w kolejce czekają na następną turę.",
-  "9d2a59bee7efc5d1": "Wstrzymano",
-  "65bbedbce6dd23d4": "Limit sesji",
-  "1ab673a0ed313801": "Limit tygodniowy",
-  "700ad84e997f75a3": "Limit miesięczny",
-  "4409b52cd97376ed": [["limit"], " · odnowi się ", ["time"]],
-  "57bb181f6f2dddd7": ["Limit 5-godzinny odnowi się ", ["time"]],
-  "e86bff7356b2a7ad": ["Plan wygasa ", ["date"]],
-  "8a68f536794b9281": ["Konto ", ["provider"], ": ", ["account"]],
-  "95ec6cf763b19b3d": ["Następne żądanie: ", ["account"]],
-  "c85b45c96bcd9cc6": [
-    "Przełączenie ponownie wyśle kontekst wątku (",
-    ["tokens"],
-    ") i zapisze go w zimnej pamięci podręcznej."
-  ],
-  "4537c2649417bff3": "Zmiana konta ponownie wyśle kontekst wątku i zapisze go w pustej pamięci podręcznej.",
-  "a3aba6d212ec05cc": "Najpierw kompaktowanie",
-  "cffe84a9d67fb1a3": [
-    "Po kompaktowaniu wątek przełączy się na konto ",
-    ["account"],
-    " przy następnej turze. Jeśli kompaktowanie zostanie pominięte, pozostanie na bieżącym koncie."
-  ],
-  "c297d4a7f1c069da": "Nie udało się zmienić konta dla nowych wątków",
-  "79b5e076bcc33e3e": ["Automatycznie · ", ["account"]],
-  "315e37a329b57760": ["Konto ", ["provider"]],
-  "33ef5feab37c9d7e": ["Wybór routera · następne konto: ", ["account"]],
-  "36c231c10fa83af4": "Router wybiera",
-  "1ae5a56150551263": "Wł.: czeka na odnowienie limitu tego konta.",
-  "8578f03b3f7fc507": "Wyłączone: przełącza się na inne konto.",
-  "e4baa02ecdcf9110": [
-    "Konto ",
-    ["chosen"],
-    " nie może obsłużyć następnego żądania, więc trafi ono do ",
-    ["next"],
-    ". Włącz oczekiwanie po wyczerpaniu limitu, aby zaczekać."
-  ],
-  "938f94e0b8edb949": [
-    "Konto ",
-    ["chosen"],
-    " nie może obsłużyć następnego żądania, więc trafi ono do ",
-    ["next"],
-    "."
-  ],
-  "b521e444badc2521": ["Używaj także w nowych wątkach ", ["provider"]],
-  "cdcdf0d276f3ebe2": ["Przestań kierować nowe wątki ", ["provider"], " na konto ", ["account"]],
-  "55f0e490d25a1d1a": ["Przełączyć ten wątek na konto ", ["account"], "?"],
-  "854f9258bd94691e": "inne konto",
-  "63db40b6bd86c67b": [
-    "Wcześniejsze rozumowanie zostanie pominięte. Jest powiązane z kontem ",
-    ["account"],
-    " i nowe konto nie może go odczytać. Wiadomości, wyniki narzędzi i pliki pozostaną dostępne."
-  ],
-  "f41ea53b052c8dd3": "bieżące konto",
-  "3c1689da9e4032a1": "Wcześniejsze kompaktowanie korzysta z aktywnej pamięci podręcznej, więc na nowym koncie zapisywane jest tylko podsumowanie.",
-  "14384b82f3603917": "w użyciu",
-  "b05488f9001219d3": "nowe wątki",
-  "dcd56cb8b2a3dd75": "5 godz.",
-  "360d5819b8b461a6": "tydz.",
-  "e4e1735515deb34d": [["label"], ": brak danych"],
-  "4fa118f14003a14f": "ten wątek",
-  "20081e1ceb9b678a": "Czekaj po wyczerpaniu limitu",
-  "b516a7e7c61d4421": "Najpierw skompaktuj",
-  "40507d6afe770146": "Przełącz teraz",
-  "9839ef395e2acd3c": [
-    "Wstrzymano · ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "711d18cbcaac3673": "Automatyczne kompaktowanie",
-  "aab1c62e9884a745": ["przy ", ["tokens"]],
-  "5e203be2391697be": ["Dla tego wątku ustawiono próg kompaktowania na ", ["tokens"], " tokenów."],
-  "8d67ed342f39d189": "Otwórz zagnieżdżonego subagenta w tym czacie",
-  "459e29aed31cb7bb": "Wstrzymane",
-  "89cd6d5531cbcf56": "Otwórz wątek raportujący",
-  "6b0e5fd8a45fc1ae": "Otwórz wątek, któremu ten raportuje",
-  "3cb8b4242a9f1771": "Raportuje do",
-  "bb59701a50f848c0": "Wątki raportujące",
-  "d0a0c278a6b09e48": ["Wstrzymano: ", ["count"]],
-  "3c98d3702c59f424": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " zagnieżdżone"],
-        "many": [["count"], " zagnieżdżonych"],
-        "one": [["count"], " zagnieżdżony"],
-        "other": [["count"], " zagnieżdżone"]
-      }
-    ]
-  ],
-  "39d37b9ceb813b02": "Forkuj po tej turze",
-  "e13bad2621512451": "Forkowanie…",
-  "ae995bf13359c919": "Odgałęź",
-  "cb3df7a506730884": ["Po kompaktowaniu wątek będzie kontynuowany na koncie ", ["account"], "."],
-  "dbf4d73a1570bb49": "Kompaktowanie przeniosło wątek na inne konto",
-  "755d15f77c00518a": "Zmieniono konto",
-  "d1162d6e9d489f53": "Nie udało się odgałęzić rozmowy.",
-  "c819f9c122386ffe": "Kompozytor: skompaktuj i wyślij",
-  "fef57c6429b76178": "Kompozytor: zmień szybkość modelu",
-  "513dd2a8c526448a": "Przekazywanie wiadomości sterujących",
-  "ed476fd16eb8467c": "Określa, kiedy zwykłe wiadomości sterujące trafiają do Claude w trakcie tury.",
-  "4bf8da805ed18a48": "Wbudowana kolejka Claude",
-  "a07f211561b09cb7": "Po zakończeniu pracy narzędzia",
-  "4ed377cde728eee0": "Pominięcia",
-  "ecea0195303bda42": "Testowanie…",
-  "1296bfed3d3a0ecb": "Przetestuj skrypt",
-  "594c5908a935e365": "Dzienniki",
-  "f039edb0cedf0c21": "Stan, który zostałby zapisany",
-  "aa8b4388ab4d407a": "Zapisany stan",
-  "cf1814912e914cd6": "Zachowaj stan",
-  "fc92a6381503b23b": "Wyzeruj stan",
-  "00af33a0a074afb5": "Skrypt",
-  "ddfad02e64f72cf9": "Skrypt sprawdzający",
-  "7b2305901df71567": [
-    "JavaScript wykonywany na serwerze przed każdym uruchomieniem, również z webhooka. Zwróć",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    "aby pominąć uruchomienie, lub",
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    ".",
-    " ",
-    {
-      "i": 3,
-      "v": "v"
-    },
-    " ",
-    "wybiera model tego uruchomienia z",
-    " ",
-    {
-      "i": 4,
-      "v": "v"
-    },
-    ", a",
-    " ",
-    {
-      "i": 5,
-      "v": "v"
-    },
-    " ",
-    "lub",
-    " ",
-    {
-      "i": 6,
-      "v": "v"
-    },
-    " ",
-    "najpierw kompaktuje lub resetuje rozmowę w powiązanym wątku.",
-    " ",
-    {
-      "i": 7,
-      "v": "v"
-    },
-    " ",
-    "zawiera też informacje o wykorzystaniu limitu każdego konta, powiązany wątek (w tym czas wygaśnięcia jego pamięci podręcznej Claude), żądanie webhooka oraz",
-    " ",
-    {
-      "i": 8,
-      "v": "v"
-    },
-    ", zapisywany po każdym sprawdzeniu. Gdy skrypt zgłosi wyjątek, uruchomienie się nie powiedzie."
-  ],
-  "680b347b7326d4db": "Przykłady",
-  "cd88d564e5d0e710": "Edycja lub testowanie skryptu wymaga dostępu do terminala w tym środowisku.",
-  "aa81b53ac348e3e6": "Wykonuje skrypt teraz, bez uruchamiania zadania i zapisywania stanu.",
-  "9afcd65c11cf0b98": [
-    "Działa na modelu ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "9e0e7ae49c87af4b": "Rozpoczyna nową sesję w swoim wątku.",
-  "3d5b3225e871a11a": "Kontynuuje rozmowę w swoim wątku.",
-  "5de0fb8ab1506384": "Najpierw kompaktuje rozmowę Claude lub Codex w swoim wątku, chyba że rozpoczyna nową sesję.",
-  "44cef67714c48861": [
-    "Następne uruchomienie przejdzie na",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "ca140901abcb0fa5": "Ostatnie sprawdzenie",
-  "2113eb9eccb25658": [
-    "Uruchomiono na modelu ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    "."
-  ],
-  "227afc3f0c269b5b": "Zapis spowoduje wyczyszczenie stanu.",
-  "ad8313efc30d50cb": "Czas lokalny serwera",
-  "fece6da0e7bd4192": "Strefa czasowa",
-  "903c0e16e8f9529e": "Brak pasującej strefy czasowej.",
-  "b358b57293c5d88f": "Dodaj tytuł, prompt i model, a następnie wybierz projekt lub opcję Bez projektu.",
-  "c07e32ab5dbae197": "Używaj najnowszego modelu z tej rodziny",
-  "546feec6033fd5cc": ["Używaj najnowszego modelu z rodziny ", ["family"]],
-  "9910dfeee0164231": "pominięto na podstawie skryptu",
-  "b590d3cbebac61f4": "Uruchomienia używają bieżącego modelu tego wątku. Tutaj wybrany model ma znaczenie tylko w nowym wątku. Skrypt sprawdzający może wybrać model dla każdego uruchomienia.",
-  "a98027dfe17401f0": "Wątki oczekujące mają obserwowany PR lub zgłoszenie, oczekiwaną pracę, zaplanowane zadanie lub webhook, albo pytanie, połączenie z maszyną, wiadomość gościa lub proponowany plan wymagający odpowiedzi.",
-  "a94b99190ebe8d40": "Przywróć domyślne kompaktowanie wątków oczekujących",
-  "83d32221c4e73eba": "Minimalna liczba tokenów dla wątków oczekujących",
-  "c7a81d15306658e4": "Niezakończone wątki bez zdarzenia, które je wybudzi.",
-  "c6ec0824768a089a": "Przywróć domyślne kompaktowanie otwartych wątków",
-  "b062b78b8219ea73": "Minimalna liczba tokenów dla otwartych wątków",
-  "278de64f78cf6ff2": "Wątki oznaczone przez Ciebie jako zakończone. Wyłącz tę opcję, aby ich nie zmieniać.",
-  "c4a01c691a3c389b": "Przywróć domyślne kompaktowanie zakończonych wątków",
-  "93402058925d9643": "Minimalna liczba tokenów dla zakończonych wątków",
-  "5835ce8c89628a27": "Foldery wątków raportujących",
-  "bdec1421e8e57926": "Zamykaj do zasobnika",
-  "8e230ef18717939e": "Zresetuj foldery wątków raportujących do domyślnych",
-  "e324a79b4ecc4947": "Zamknięcie okna pozostawia T3 Code w obszarze powiadomień. Zamknij aplikację za pomocą ikony w zasobniku lub skrótu klawiszowego.",
-  "4dc44a0814e0ad41": "Przywróć domyślne zamykanie do zasobnika",
-  "8bbbe2e0200a7e2c": "Uwzględnia odroczone wątki. Koniec odroczenia po wygaśnięciu pamięci podręcznej liczy się jako wybudzenie.",
-  "71be26188a9e829d": "Kompaktuj odroczone wątki",
-  "15c42b1cd21c4089": "Określa, kiedy kompaktować bezczynny wątek Claude. Przed wygaśnięciem pamięci podręcznej minimalny rozmiar kontekstu zależy od tego, czy wątek jest oczekujący, otwarty, czy zakończony. Można to zmienić dla wybranego wątku lub dostawcy.",
-  "27c87059058b2ac8": "Agenci mogą wykorzystać zapisany reset limitu użycia, jeśli ich o to poprosisz lub jeśli pozwalają im na to instrukcje. Wykorzystanego resetu nie można cofnąć.",
-  "426220b44f32c365": "Pozwól agentom wykorzystać kredyty resetowania limitu",
-  "f306d2946391e8aa": "Zwiń wątki raportujące do innego wątku do folderu pod nim. Wątek, który Cię potrzebuje, pojawia się też na najwyższym poziomie.",
-  "9a59ba6e9c44c7f4": "raport raportuje do właściciel koordynator grupuj zagnieżdżaj zwiń pasek boczny foldery report",
-  "cd6080d2dc562de2": "inteligentne oczekujące otwarte zakończone próg minimum tokenów",
-  "7220057ac0c85b70": "Kompaktuj wątki oczekujące",
-  "05647b666377587a": "claude kompaktowanie wygaśnięcie pamięci podręcznej obserwowanie subagent zaplanowane wybudzenie minimum tokenów",
-  "83fd10d30e3ac51f": "Kompaktuj otwarte wątki",
-  "3e95a3d8d8501762": "claude kompaktowanie wygaśnięcie pamięci podręcznej niezakończone minimum tokenów",
-  "4754a434137ae550": "Kompaktuj zakończone wątki",
-  "f430782b70c0af2d": "claude kompaktowanie wygaśnięcie pamięci podręcznej zakończone gotowe minimum tokenów",
-  "6a55b27a72cc5f7e": "claude kompaktowanie odroczenie wygaśnięcie pamięci podręcznej",
-  "c9b339af4723e15f": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " wątki raportujące"],
-        "many": [["count"], " wątków raportujących"],
-        "one": [["count"], " wątek raportujący"],
-        "other": [["count"], " wątku raportującego"]
-      }
-    ]
-  ],
-  "d610f5d932b8ce80": [
-    "Wstrzymano, dopóki konto ",
-    ["account"],
-    " ma wyczerpany limit krótkich sesji."
-  ],
-  "1f91ce9d8497d3ec": ["Wstrzymano, dopóki konto ", ["account"], " wyprzedza swoje tempo użycia."],
-  "471951f31f3805d5": ["Oczekiwanie na konto ", ["account"], ", którego hub nie może teraz użyć."],
-  "e5cfc69a5fdb0212": ["Oczekiwanie na odnowienie limitu konta ", ["account"], "."],
-  "d06d4b6219e1816f": "Wstrzymane",
-  "767aca19c6381cd2": "Wstrzymano ze względu na rezerwę użycia routera.",
-  "6a09262c8594e58a": "Wstrzymano do odnowienia limitu, aby zachować pamięć podręczną.",
-  "a1598370349f89d4": "Do odnowienia limitu",
-  "7e28a532b74d0814": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " wątki wstrzymane lub o dostosowanym tempie wznowią się same."],
-        "many": [
-          ["count"],
-          " wątków wstrzymanych lub o dostosowanym tempie wznowi się samoczynnie."
-        ],
-        "one": [["count"], " wątek wstrzymany lub o dostosowanym tempie wznowi się sam."],
-        "other": [
-          ["count"],
-          " wątku wstrzymanego lub o dostosowanym tempie wznowi się samoczynnie."
-        ]
-      }
-    ]
-  ],
-  "b57f995da1b2a68f": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " wątki wstrzymane lub o dostosowanym tempie"],
-        "many": [["count"], " wątków wstrzymanych lub o dostosowanym tempie"],
-        "one": [["count"], " wątek wstrzymany lub o dostosowanym tempie"],
-        "other": [["count"], " wątku wstrzymanego lub o dostosowanym tempie"]
-      }
-    ]
-  ],
-  "0f854d0680c2f6e5": ["Odczytano ", ["age"], " · ", ["time"]],
-  "38f8a173f3be87d4": "Nie udało się odświeżyć limitu użycia.",
-  "104f4794c342a983": "Odświeżanie limitu użycia już trwa.",
-  "3fc04d6c0fa3f05f": "Osiągnięto limit odświeżania odczytów.",
-  "c8a6d6a7ba3b5e17": ["Odświeżenie będzie dostępne za ", ["time"]],
-  "ce733a6f56769149": "Koniec planu",
-  "ec862d197fafa23c": "Kredyty",
-  "c63e0724ea81fa5f": ["do ", ["time"]],
-  "057cc7a5c55628b4": "Nie udało się usunąć ustawienia konta dla nowych wątków",
-  "f14035d33f7221a7": "Nie udało się przywrócić automatycznego wyboru konta dla wątku",
-  "bb389962d2b26aef": "Zapisano w T3. Ustawienie zostanie wkrótce odnowione w hubie.",
-  "8583ac8349b5536c": "czeka po wyczerpaniu limitu",
-  "1c7159b2a2e3c670": "zmienia konto po wyczerpaniu limitu",
-  "f7f7c82692c54ab6": "Hub nie pokazuje tego przypisania konta. Następna tura przypisze je ponownie.",
-  "8e8b87c91d7eacf2": "ustawione poza T3",
-  "8f096e5f87d59e9e": "Nieznane konto",
-  "6fa5b120098af5a8": "utrzymuje aktywną pamięć podręczną",
-  "db20e140f0a8d51a": "czeka na dostępny limit",
-  "6f106400a0fe7d9d": [["percent"], "% zwykłego zapasu"],
-  "3b28e13aab26a795": ["ustawione przez ", ["actor"]],
-  "693333b3ffa7a7e4": [
-    "Kierowanie żądań · ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "7227fa8bd55c5c1e": "Nowe wątki",
-  "4f113bb0bc732b3d": "Wyczyść",
-  "86994e44d6b6624f": "Przypięte wątki",
-  "3f41d09a051eb840": "Wstrzymane żądania",
-  "51a8c878d09e097a": "Nadpisania marginesu bezpieczeństwa",
-  "37434722ea3ccff1": "zapisano, nieaktywne",
-  "d61261788b5b3809": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Pokaż wszystkie ", ["count"], " wiadomości"],
-        "many": ["Pokaż wszystkie ", ["count"], " wiadomości"],
-        "one": ["Pokaż ", ["count"], " wiadomość"],
-        "other": ["Pokaż wszystkie ", ["count"], " wiadomości"]
-      }
-    ]
-  ],
-  "f88ad790843a4742": "Użyj ustawienia T3 (tylko limit subskrypcji)",
-  "03f23d8cc540aa35": "Użyj ustawienia T3 (płatne kredyty dozwolone)",
-  "850db3eaedf8da68": ["Przewidywany reset ", ["date"], " (", ["timezone"], ") · ", ["window"]],
-  "e00ba0437f8293cb": "Codex jest wstrzymany",
-  "bd8ed3a9df4655bd": "Oczekiwanie na limit Codex",
-  "6447741d54b93f86": "Nie udało się zmienić zasad limitu Codex",
-  "6dfa98303775ae3f": "Finansowanie Codex",
-  "219d909a29744678": "Tylko limit subskrypcji",
-  "3ca09cbf80144fb9": "Zezwól na płatne kredyty w tym wątku",
-  "49d793b3a07a4782": "Po wyczerpaniu limitu Codex",
-  "5c89b8b6ca896be3": "Czekaj, jeśli limit odnowi się w ciągu godziny",
-  "3a1206fe34d97cbd": "Czekaj na odnowienie limitu",
-  "f2669155bbe2e9fd": "Zwróć błąd przekroczenia limitu",
-  "17179107188b3674": "To zadanie rozpocznie się po wznowieniu Codex.",
-  "b253f60242d60ac8": "To zadanie rozpocznie się, gdy limit będzie dostępny.",
-  "4c1d557636ba4704": ["Zgłoszony termin odnowienia ", ["time"]],
-  "45620c368c340876": "Nie udało się wznowić Codex",
-  "2255d8f83c53873c": "Nie udało się użyć kredytów",
-  "7d8d24646b0be360": "Wznów Codex wszędzie",
-  "b4f727ba6f6803f5": "Użyj kredytów dla tego zadania",
-  "1c5c10144668306a": "Domyślnie używaj limitu subskrypcji w wątkach Codex w T3",
-  "637b4ebb38213c1a": "Wstrzymaj Codex",
-  "a10121c9d204c718": "Używaj limitu subskrypcji, chyba że wątek Codex wyraźnie zezwala na płatne kredyty.",
-  "a82391fb6097d383": "Wstrzymaj nowe uruchomienia Codex do czasu wznowienia. Wysłane żądania mogą się zakończyć.",
-  "5e12cb120308e7d8": "Pozwól agentom włączać płatne kredyty Codex w wątku",
-  "a8eeacfd2f0dde0e": "Subskrypcja Codex płatne kredyty",
-  "8cda06b6262a3119": "Codex wstrzymaj wznów limit",
-  "92cdc1af3848fec2": "Wymagaj zgody na wydawanie kredytów w tym hubie",
-  "cbb6d6ec6229a334": "Dotyczy wszystkich klientów korzystających z tego huba.",
-  "7cd7cc4a3705f09b": "Wszystkie konta Codex",
-  "fb55df1adb7cc4c5": [
-    "Przełączono z ",
-    ["from"],
-    " na ",
-    ["to"],
-    ": ",
-    ["from"],
-    " wyczerpało limit."
-  ],
-  "662f326c081fd919": "Uruchom do resetu",
-  "0d341e20a039e8eb": "Zezwól na zapasowe konto do resetu",
-  "8bb7b8fc3947d56e": "Pozwala routerowi używać innego konta do resetu tego konta (przez godzinę, gdy czas resetu jest nieznany), po czym wątek znów na nie czeka. Zmiana konta zapisuje kontekst w nowej pamięci podręcznej.",
-  "ad79a6910e42e1cb": "Zatrzymaj turę",
-  "35fa31ada764eea6": "Konto",
-  "8f331167ea7912b5": ["Tempo: ", ["account"], " wyprzedza tempo do ", ["time"]],
-  "fa4f582c8db941bf": "Uruchamia teraz turę z kolejki. Kolejne tury nadal podlegają tempu.",
-  "2cfa7869a94c89e1": "Wyłącz tempo",
-  "c1bfafc98148de39": ["Wyłączone do ", ["time"], ", potem znów czeka."],
-  "dac5acc3a6df5791": ["Wiadomość w kolejce nadal czeka: ", ["reason"]],
-  "07670098aacea52f": [
-    [
-      "count",
-      "plural",
-      {
-        "few": [["count"], " wiadomości w kolejce nadal czekają"],
-        "many": [["count"], " wiadomości w kolejce nadal czeka"],
-        "one": [["count"], " wiadomość w kolejce nadal czeka"],
-        "other": [["count"], " wiadomości w kolejce nadal czeka"]
-      }
-    ]
-  ],
-  "7c2bab11be0ba6a4": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Uruchomiono ", ["count"], " wiadomości z kolejki"],
-        "many": ["Uruchomiono ", ["count"], " wiadomości z kolejki"],
-        "one": ["Uruchomiono ", ["count"], " wiadomość z kolejki"],
-        "other": ["Uruchomiono ", ["count"], " wiadomości z kolejki"]
-      }
-    ]
-  ],
-  "13da806df44f3e80": [
-    [
-      "count",
-      "plural",
-      {
-        "few": ["Próbowano uruchomić ", ["count"], " wiadomości z kolejki"],
-        "many": ["Próbowano uruchomić ", ["count"], " wiadomości z kolejki"],
-        "one": ["Próbowano uruchomić ", ["count"], " wiadomość z kolejki"],
-        "other": ["Próbowano uruchomić ", ["count"], " wiadomości z kolejki"]
-      }
-    ]
-  ],
-  "0e0d510af4eb8fd3": [
-    [
-      "status",
-      "select",
-      {
-        "completed": "Uruchomiono wiadomość z kolejki",
-        "declined": "Odmówiono uruchomienia wiadomości z kolejki",
-        "failed": "Nie udało się uruchomić wiadomości z kolejki",
-        "inProgress": "Uruchamianie wiadomości z kolejki",
-        "other": "Uruchamianie wiadomości z kolejki",
-        "stopped": "Zatrzymano uruchamianie wiadomości z kolejki"
-      }
-    ]
-  ],
-  "f7447032a1d49888": "Skompaktuj i przełącz",
-  "4eda5d9d5a7c8c19": "Kompaktuje na ciepłym koncie, więc nowe zapisuje tylko podsumowanie.",
-  "3706e27f33ba48f8": ["Skrzynka odbiorcza agentów · ", ["count"]],
-  "ae5c594130a957ab": "Dostarczenie niepotwierdzone",
-  "18a7616fd86b2615": ["Opus ", ["opus"], " · Fable ", ["fable"]],
-  "d37cfceb8f3bacaa": "Wątek raportujący",
-  "05577a4c32ba0980": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ukończone"
-  ],
-  "87ce13ed5cc0dd5b": "Ten limit dotyczy tylko tego konta.",
-  "8ca3a2179659481b": [
-    {
-      "t": "span",
-      "i": 1,
-      "c": [
-        "+",
-        {
-          "i": 2,
-          "v": "v"
-        },
-        "%"
-      ]
-    },
-    " ",
-    "w ",
-    {
-      "i": 3,
-      "v": "v"
-    }
-  ],
-  "109501b59faf9c25": "Każde konto ma własny limit",
-  "0d6fdf2f95fffe3b": [["name"], ": limit 0 $"],
-  "caff9f9f4fdae9a2": "Limity poszczególnych kont",
-  "b13ab3580544068d": "pozostało łącznie na wszystkich kontach",
-  "b67d8567781a6a5e": [["share"], "% puli"],
-  "b236fb22b92e59b5": "pozostało w puli",
-  "e901c4123735aae6": "Wyślij po kompresji",
-  "c1b4db29107e67d8": [
-    "Kliknij, aby wysłać po kompresji, ",
-    ["modifier"],
-    " + kliknięcie lub ",
-    ["shortcut"],
-    " aby dodać do kolejki"
-  ],
-  "a6501f5b9e9aa326": [
-    "Kliknij, aby wysłać po kompresji, ",
-    ["modifier"],
-    " + kliknięcie aby dodać do kolejki"
-  ],
-  "d3196a9b92638f49": [
-    "Kliknij, aby dodać do kolejki, ",
-    ["modifier"],
-    " + kliknięcie lub ",
-    ["shortcut"],
-    " aby wysłać po kompresji"
-  ],
-  "6934e14c5a568cef": [
-    "Kliknij, aby dodać do kolejki, ",
-    ["modifier"],
-    " + kliknięcie aby wysłać po kompresji"
-  ],
-  "376d1dc2039b371b": "Pominięto automatyczną kompakcję.",
-  "0803e51e181c0cea": "Nie udało się zweryfikować routera używającego wyłącznie ważnej pamięci podręcznej.",
-  "4d285a4b718844e4": "Czas wygaśnięcia pamięci podręcznej promptu był nieznany.",
-  "b57daf028ac5c6f7": "Pamięć podręczna promptu już wygasła.",
-  "6d9ca146c84063bf": "Pamięć podręczna promptu miała wkrótce wygasnąć.",
-  "f325e9c1a779421f": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " wiadomość w skrzynce odbiorczej"],
-        "other": [["count"], " wiadomości w skrzynce odbiorczej"]
-      }
-    ]
-  ],
-  "acac25e850bc2064": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " wątek przesłał raport"],
-        "other": [["count"], " wątków przesłało raport"],
-        "few": [["count"], " wątki przesłały raport"]
-      }
-    ]
-  ],
-  "bcacec71512b2cf6": ["Ukończone tury: ", ["count"]],
-  "629388ee9db5b3d9": "Do wiadomości",
-  "a4ca8b45c2ea3abe": "Wiadomość jest niedostępna.",
-  "adce986904f56c06": "Ukończono 1 turę",
-  "555b6cd70adc9a09": [
-    [
-      "count",
-      "plural",
-      {
-        "one": [["count"], " wiadomość"],
-        "other": [["count"], " wiadomości"]
-      }
-    ]
-  ],
-  "c66a06d133a94895": ["Reset przygotowany do ", ["date"], ", 1 wykorzystanie"],
-  "a8c0188a2427b22f": ["Reset przygotowany do ", ["date"], ", ", ["count"], " wykorzystań"],
-  "000873b74cd6eb82": "Uruchomienia",
-  "fe7cca7715ae4ad7": "Wybór wątku został zaktualizowany. Poprzednie przypięcie konta może być nadal aktywne na routerze.",
-  "b8e15ffa86e0063f": "Koordynator",
-  "8690b1b034af8eb5": "Bez limitów workera",
-  "74fd54dade282225": "Priorytet routera",
-  "e7ddebd0d371082e": "Nie udało się zaktualizować oznaczenia koordynatora"
+  "7fb949a3145125c8": "Parowanie…"
 }

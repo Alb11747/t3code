@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { execFileSync, spawnSync } = require("node:child_process");
-const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = require("node:fs");
+const { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
@@ -96,6 +96,7 @@ cat "\${0%/*}/pr-$3" 2>/dev/null || { echo "HTTP 502: Bad Gateway" >&2; exit 1; 
   const files = () => git(fork, "ls-tree", "--name-only", "HEAD").split("\n");
   return {
     git,
+    upstream,
     fork,
     bin,
     commit,
@@ -256,4 +257,25 @@ test("stops before changing anything when PR metadata cannot be read", (t) => {
   assert.equal(result.status, 1);
   assert.match(result.stderr, /HTTP 502/);
   assert.equal(git(fork, "rev-parse", "HEAD"), before);
+});
+
+test("merges translation catalogs per key with the fork's driver", (t) => {
+  const { git, upstream, fork, commit, sync } = fixture(t);
+  const file = "apps/web/src/i18n/translations/en.json";
+  const catalog = (...keys) => `{\n${keys.map((key) => `  "${key}": "${key}"`).join(",\n")}\n}\n`;
+  commit(upstream, file, catalog("shared", "upstream"), "upstream catalog");
+  const driver = "fork/scripts/i18n-catalog-merge.cjs";
+  commit(
+    fork,
+    driver,
+    readFileSync(path.join(__dirname, "i18n-catalog-merge.cjs"), "utf8"),
+    "driver",
+  );
+  commit(fork, file, catalog("shared", "fork"), "fork catalog");
+
+  const result = sync();
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^status=synced$/m);
+  assert.equal(git(fork, "show", `HEAD:${file}`) + "\n", catalog("shared", "upstream", "fork"));
 });
