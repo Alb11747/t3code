@@ -6,6 +6,7 @@ import {
   CodexSettings,
   ServerSettings,
   type ServerSettingsError,
+  isSecretReference,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -16,7 +17,9 @@ import {
   applyMergePatch,
   checkAgentSettingsPatch,
 } from "./agentSettingsPolicy.fork.ts";
+import { knownDriverLabels } from "./policy/managedProviders.ts";
 import { ServerSettingsService, redactServerSettingsForClient } from "./serverSettings.ts";
+import { SOURCE_CONTROL_HOST_SECRET_FIELDS } from "./sourceControl/sourceControlHostSecrets.ts";
 import { SECRET_REDACTED } from "./settingsSecrets.ts";
 
 export class AgentSettingsError extends Schema.TaggedError<AgentSettingsError>()(
@@ -97,12 +100,43 @@ const view = (settings: ServerSettings) =>
       httpUsageLimitSources: true,
     }),
   ).pipe(
-    Effect.map((encoded) => markStored(encoded)),
+    Effect.map((encoded) => markStored(withoutUnknownConfigs(encoded))),
     Effect.orDie,
   );
 
+const KNOWN_DRIVERS: ReadonlySet<string> = new Set(knownDriverLabels().map(({ driver }) => driver));
+
+/**
+ * Settings redaction knows only this build's secret fields, so a config from a driver or host
+ * kind it does not know (one a newer build wrote) shows only that it is stored.
+ */
+const withoutUnknownConfigs = (encoded: unknown): unknown => {
+  if (!isRecord(encoded)) return encoded;
+  const instances = isRecord(encoded.providerInstances) ? encoded.providerInstances : {};
+  const hosts = isRecord(encoded.sourceControlHosts) ? encoded.sourceControlHosts : {};
+  return {
+    ...encoded,
+    providerInstances: Object.fromEntries(
+      Object.entries(instances).map(([id, instance]) => [
+        id,
+        isRecord(instance) &&
+        instance.config !== undefined &&
+        !(typeof instance.driver === "string" && KNOWN_DRIVERS.has(instance.driver))
+          ? { ...instance, config: { stored: true } }
+          : instance,
+      ]),
+    ),
+    sourceControlHosts: Object.fromEntries(
+      Object.entries(hosts).map(([kind, fields]) => [
+        kind,
+        SOURCE_CONTROL_HOST_SECRET_FIELDS.has(kind) ? fields : { stored: true },
+      ]),
+    ),
+  };
+};
+
 const markStored = (value: unknown): unknown => {
-  if (value === SECRET_REDACTED) return { stored: true };
+  if (value === SECRET_REDACTED || isSecretReference(value)) return { stored: true };
   // A provider environment variable keeps its secret reference beside its value; settings
   // redaction leaves variables alone, so the reference is hidden here.
   if (isRecord(value) && typeof value.name === "string" && isRecord(value.secret)) {

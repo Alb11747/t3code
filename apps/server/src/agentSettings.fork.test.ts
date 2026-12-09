@@ -120,7 +120,12 @@ describe("agent settings policy", () => {
       '{"projectSettingsOverrides": {"constructor": {"defaultAutoPull": true}}}',
       "projectSettingsOverrides.constructor",
     ],
-  ])("rejects a prototype key %s", (_name, json, path) => {
+    [
+      "as a number JSON cannot hold",
+      '{"sourceControlHosts": {"github": {"x": 1e400}}}',
+      "sourceControlHosts.github.x",
+    ],
+  ])("rejects a prototype key or non-finite number %s", (_name, json, path) => {
     expect(outcome(JSON.parse(json)).invalid).toEqual([path]);
   });
 
@@ -193,6 +198,34 @@ describe("agent settings service", () => {
               ],
             },
           },
+        }),
+      ),
+    ),
+  );
+
+  it.effect("reads a config this build cannot redact only as stored", () =>
+    Effect.gen(function* () {
+      const value = yield* AgentSettings.read([]);
+      const text = JSON.stringify(value);
+      expect(text).not.toContain("op://");
+      expect(text).not.toContain("plain-literal");
+      expect(value).toMatchObject({
+        providerInstances: { future: { config: { stored: true } } },
+        sourceControlHosts: { futurehost: { stored: true } },
+      });
+    }).pipe(
+      Effect.provide(
+        Settings.layerTest({
+          providerInstances: {
+            [ProviderInstanceId.make("future")]: {
+              driver: ProviderDriverKind.make("futuredriver"),
+              config: {
+                apiKey: { provider: "op", reference: "op://Private/Leak/credential" },
+                token: "plain-literal-token",
+              },
+            },
+          },
+          sourceControlHosts: { futurehost: { pat: "plain-literal-pat" } },
         }),
       ),
     ),
