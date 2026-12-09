@@ -188,6 +188,8 @@ const TOP_LEVEL: Exhaustive<ServerSettings> = {
   hideTaggedThreads: "user",
   guestSharingEnabled: "user",
   linkedEnvironmentsEnabled: "user",
+  // On lets agents edit thread groups; off hides groups from the user.
+  threadGroupsEnabled: "user",
   // Runs every workflow file in the T3 home.
   workflowsEnabled: "user",
   // Lowering it deletes run records.
@@ -207,6 +209,7 @@ const TOP_LEVEL: Exhaustive<ServerSettings> = {
   defaultAppearance: "theme",
   defaultAppearanceSetAt: "theme",
   environmentIcon: "agent",
+  environmentName: "agent",
   defaultThreadEnvMode: "agent",
   newWorktreesStartFromOrigin: "agent",
   worktreeSubmodules: "agent",
