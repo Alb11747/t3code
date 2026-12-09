@@ -300,7 +300,7 @@ The steps below cover review, validation, push and release.
    - **Check sync status:** Run `fork/scripts/check-sync-request.sh`. Pushes do not sync with upstream first: the release builds on whatever nightly main already has, and the watchdog syncs about every three days (_Syncing with upstream_). Do not dispatch **Fork sync** to get a newer upstream for your change; each conflicting sync starts a model-driven resolver. Exit 3 means a sync request is open: when someone is working on it, watch that issue and resume automatically (_Waiting for a sync_); when it is stuck, resolve it yourself (_A stuck sync_). Then run the script again.
    - **Rebase and record validation:** Fetch `origin` and rebase the task branch's own commits onto current `origin/main` (they are not on `main` yet, so this rewrites nothing published); rerun focused checks if the rebase touched the change's files. If the rebased tree equals the validated one (`git diff <validated-sha> <new-sha>` is empty), reuse that validation instead of rerunning the full gate; if only other files changed, rerun just the checks whose inputs changed (for example the direct-importer tests of files the new base touched). Record the local validation receipt (step 5) after any rebase and before pushing to `main`; otherwise the release falls back to the hosted matrix.
    - **Push:** From the task worktree, run `git push origin HEAD:main` (a plain push: it must fast-forward). If the push is rejected because another thread pushed first, `git fetch origin`, rebase onto `origin/main`, re-record the receipt if needed, and push again.
-   - **Releasing:** a push doesn't release. When every change planned for the release is on `main` (_Release lineage_), the coordinator, or the user, starts it: `gh workflow run fork-release.yml -R Alb11747/t3code --ref main` (add `gh workflow run fork-android.yml -R Alb11747/t3code --ref main` when mobile code changed). Fork release runs the validation gate, skipping hosted checks when a local receipt or matching hosted pass exists on the exact release commit (both the normal release and Labs fallback use this gate), then builds and publishes. It first compares files with the newest published release and stops when only workflows, actions or `fork/` differ. A newer release run cancels an older one.
+   - **Releasing:** a push doesn't release. When every change planned for the release is on `main` (_Release lineage_), the coordinator, or the user, starts it: `gh workflow run fork-release.yml -R Alb11747/t3code --ref main` (add `gh workflow run fork-android.yml -R Alb11747/t3code --ref main` only when the release contains fork mobile changes; see the mobile rule in [AGENTS.md](AGENTS.md)). Fork release runs the validation gate, skipping hosted checks when a local receipt or matching hosted pass exists on the exact release commit (both the normal release and Labs fallback use this gate), then builds and publishes. It first compares files with the newest published release and stops when only workflows, actions or `fork/` differ. A newer release run cancels an older one.
 
    For a CI-only push, fetch current `origin/main`, confirm no open `fork-sync`
    issue (unless the push is the fix for that sync, _A stuck sync_), rebase
@@ -910,8 +910,10 @@ Follow the [release and install rules](AGENTS.md#syncs-and-releases).
 ## Repository settings
 
 Android releases use the separate `android-fork-…` tag namespace and package
-`com.alb11747.t3code`. **Fork Android APK** builds on mobile-related `main`
-changes or manual dispatch, using native Gradle without Expo credentials. It
+`com.alb11747.t3code`. **Fork Android APK** builds only on manual dispatch, using native Gradle
+without Expo credentials. Sync promotions don't start it; dispatch it only for a
+release that contains fork mobile changes (see the mobile rule in
+[AGENTS.md](AGENTS.md)). It
 embeds the app bundle and disables upstream OTA. Android version codes count
 minutes since 2020-01-01 UTC, so a run refuses to publish a commit that does not
 contain the newest Android release's commit; to republish, dispatch it on

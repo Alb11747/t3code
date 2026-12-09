@@ -387,7 +387,7 @@ jobs:
       - name: Start the release
         run: |
           gh workflow run fork-release.yml --ref main
-          gh workflow run fork-android.yml --ref main
+          # No automatic Android release: it ships only fork mobile work (fork/AGENTS.md).
 
       - name: Close review PR and tracking issue
         run: |
