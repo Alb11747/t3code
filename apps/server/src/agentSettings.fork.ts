@@ -104,6 +104,7 @@ const view = (settings: ServerSettings) =>
     Effect.orDie,
   );
 
+// Assumes every driver the policy list knows has its secret fields in settingsSecrets.ts.
 const KNOWN_DRIVERS: ReadonlySet<string> = new Set(knownDriverLabels().map(({ driver }) => driver));
 
 /**
