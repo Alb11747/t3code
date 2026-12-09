@@ -33,6 +33,7 @@ export function observeTimelineRun(
   return { observation, anchorMessageId: input.messageId };
 }
 import type { RunAttemptId } from "@t3tools/contracts";
+import { readStoredTimelinePosition, storeTimelinePosition } from "./timelinePositionStorage.fork";
 
 // Match the titlebar fade inset so draft promotion preserves the first row's position.
 export const CHAT_TIMELINE_ANCHOR_OFFSET = 24;
@@ -110,7 +111,7 @@ export interface RememberedTimelinePosition {
 const rememberedTimelinePositions = new Map<string, RememberedTimelinePosition>();
 
 export function readTimelinePosition(threadKey: string) {
-  return rememberedTimelinePositions.get(threadKey);
+  return rememberedTimelinePositions.get(threadKey) ?? readStoredTimelinePosition(threadKey);
 }
 
 export function rememberTimelinePosition(
@@ -119,10 +120,9 @@ export function rememberTimelinePosition(
   liveFollowEnabled: boolean,
 ) {
   rememberedTimelinePositions.delete(threadKey);
-  rememberedTimelinePositions.set(threadKey, {
-    ...position,
-    atEnd: liveFollowEnabled || position.atEnd,
-  });
+  const remembered = { ...position, atEnd: liveFollowEnabled || position.atEnd };
+  rememberedTimelinePositions.set(threadKey, remembered);
+  storeTimelinePosition(threadKey, remembered);
   if (rememberedTimelinePositions.size > 100) {
     const oldest = rememberedTimelinePositions.keys().next().value;
     if (oldest !== undefined) rememberedTimelinePositions.delete(oldest);

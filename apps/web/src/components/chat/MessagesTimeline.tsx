@@ -164,6 +164,8 @@ import { useStableHandoffRuns, useIncrementalTimelineRows, useStableRows } from 
 import { useClientSettings } from "../../hooks/useSettings";
 import { useAtomValue } from "@effect/atom-react";
 import { serverEnvironment } from "../../state/server";
+import { UnreadDividerRule, UnreadJumpControl } from "./UnreadDivider.fork";
+import { resolveUnreadBoundary, type UnreadWindow } from "./unreadDivider.fork.logic";
 
 function timelineListStateFor(identity: string): {
   readonly identity: string;
@@ -368,6 +370,8 @@ interface MessagesTimelineProps {
   findQuery?: string;
   activeFindMatch?: ThreadFindMatch | null;
   findNavigationId?: number;
+  /** Which rows are new since the last visit; see useUnreadAnchor. */
+  unreadWindow?: UnreadWindow | null;
 }
 
 export function MessagesTimeline(props: MessagesTimelineProps) {
@@ -474,6 +478,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   emptyPlaceholderInset,
   topFadeEnabled = false,
   historyControls,
+  unreadWindow = null,
 }: MessagesTimelineProps) {
   const windowsHost =
     useAtomValue(serverEnvironment.configValueAtom(activeThreadEnvironmentId))?.environment.platform
@@ -802,6 +807,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
             ).then(() => toastReadAloudError(id, gt`Could not read aloud`));
           },
         };
+  const unreadBoundary = resolveUnreadBoundary(
+    rows,
+    unreadWindow,
+    historyControls?.hasMoreHistory ?? false,
+  );
+  const unreadRowId = unreadBoundary?.kind === "row" ? unreadBoundary.rowId : null;
   const matchedApprovalRequestIds = new Set<string>();
   for (const row of pendingApprovalRequestIds.size > 0 ? rows : []) {
     const entries =
@@ -1626,6 +1637,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const renderItem = ({ item }: { item: MessagesTimelineRow }) => (
     <TimelineRowCtx value={sharedState}>
       {gapControls(item.id)}
+      {item.id === unreadRowId ? <UnreadDividerRule threadKey={listIdentityKey} /> : null}
       <div
         className="messages-timeline-row-frame"
         onPlayCapture={(event) => onAudioPlaybackChange(item.id, event)}
@@ -1651,6 +1663,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     sharedState,
     gapRowsKey,
     gapLoading: gapSeamsByRow.size > 0 && historyLoading,
+    unreadRowId,
   };
   const timelineListFooter = (
     <TimelineListFooter
@@ -1794,6 +1807,20 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 void listRef.current?.scrollToIndex({
                   index: item.rowIndex,
                   animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+                  viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
+                });
+              }}
+            />
+            <UnreadJumpControl
+              threadKey={listIdentityKey}
+              boundary={unreadBoundary}
+              rowCount={rows.length}
+              history={historyControls}
+              onJump={(index) => {
+                navigateTimeline();
+                void listRef.current?.scrollToIndex({
+                  index,
+                  animated: !prefersReducedMotion,
                   viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
                 });
               }}

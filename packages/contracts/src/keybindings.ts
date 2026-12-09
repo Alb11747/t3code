@@ -111,6 +111,8 @@ export const STATIC_KEYBINDING_COMMANDS = [
   "chat.newLocal",
   "chat.newWithoutProject",
   "chat.find",
+  // Fork: jump to the "New since last visit" rule.
+  "chat.jumpToUnread",
   "editor.openFavorite",
   "usage.cost",
   "usage.tokens",

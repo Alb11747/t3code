@@ -102,8 +102,11 @@ export function startTimelinePositionRestore({
     stop();
     onPositioned(listIdentityKey);
   };
+  // A stored position from an earlier session has no offset; a row outside the loaded history opens at the end.
+  const restoresRow =
+    position?.atEnd === false && (index >= 0 || Number.isFinite(position.scrollOffset));
   const scrolling =
-    position?.atEnd === false
+    position !== undefined && restoresRow
       ? index >= 0
         ? list.scrollToIndex({
             index,
@@ -113,10 +116,10 @@ export function startTimelinePositionRestore({
           })
         : list.scrollToOffset({ offset: position.scrollOffset, animated: false })
       : // initialScrollAtEnd measured this target; scrollToEnd would replace it with an estimate.
-        listOpenedOn === listIdentityKey
+        listOpenedOn === listIdentityKey && position?.atEnd !== false
         ? undefined
         : list.scrollToEnd({ animated: false });
-  const settlesAtEnd = position?.atEnd !== false && scrolling !== undefined;
+  const settlesAtEnd = !restoresRow && scrolling !== undefined;
   void Promise.resolve(scrolling).then(async () => {
     if (cancelled) return;
     if (settlesAtEnd) {

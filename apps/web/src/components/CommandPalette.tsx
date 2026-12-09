@@ -85,11 +85,13 @@ import {
   PlugIcon,
   SquarePenIcon,
   TextSearchIcon,
+  HistoryIcon,
   UserPlusIcon,
   WorkflowIcon,
 } from "lucide-react";
 import { openThreadFind } from "./chat/threadFindStore";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
+import { requestUnreadJump, useUnreadJumpStore } from "./chat/unreadJumpStore.fork";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
 import {
@@ -881,6 +883,9 @@ function OpenCommandPaletteDialog(props: {
   const activeThreadPreviewOpen = useRightPanelStore(
     (state) => selectActiveRightPanel(state.byThreadKey, previewPanelThreadRef) === "preview",
   );
+  const unreadJumpAvailable = useUnreadJumpStore(
+    (state) => activeThreadKey !== null && state.availableThreadKey === activeThreadKey,
+  );
   const supportsThreadFind =
     environments.find((environment) => environment.environmentId === activeThread?.environmentId)
       ?.serverConfig?.threadFind === true;
@@ -1599,6 +1604,20 @@ function OpenCommandPaletteDialog(props: {
       shortcutCommand: "chat.find",
       run: async () => {
         openThreadFind(activeThreadKey);
+      },
+    });
+  }
+
+  if (activeThreadKey !== null && unreadJumpAvailable) {
+    actionItems.push({
+      kind: "action",
+      value: "jump-to-unread",
+      title: gt`Jump to where you left off`,
+      searchTerms: ["unread", "new", "last visit", "left off", "jump"],
+      icon: <HistoryIcon className={ITEM_ICON_CLASS} />,
+      shortcutCommand: "chat.jumpToUnread",
+      run: async () => {
+        requestUnreadJump(activeThreadKey);
       },
     });
   }
@@ -3068,6 +3087,13 @@ function OpenCommandPaletteDialog(props: {
       if (activeThreadReferenceCopyTarget === null) return;
       setOpen(false);
       void copyActiveThreadReference();
+      return;
+    }
+    if (command === "chat.jumpToUnread" && activeThreadKey !== null && unreadJumpAvailable) {
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      requestUnreadJump(activeThreadKey);
       return;
     }
     // ChatView ignores shortcuts while the palette is open, so intercept find here.
