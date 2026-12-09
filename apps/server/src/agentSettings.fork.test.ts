@@ -89,6 +89,7 @@ describe("agent settings policy", () => {
       "providerInstances.extra",
     ],
     ["deleting a stored null", { projectScriptOverrides: { p: null } }, "projectScriptOverrides"],
+    ["re-enabling a skill the user disabled", { disabledSkills: [] }, "disabledSkills"],
     [
       "adding a usage source",
       { usageLimitSources: { extra: { label: "x" } } },

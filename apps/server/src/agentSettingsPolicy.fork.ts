@@ -180,7 +180,8 @@ const TOP_LEVEL: Exhaustive<ServerSettings> = {
   workflowsEnabled: "user",
   // Lowering it deletes run records.
   workflowSkippedRunsKept: "user",
-  promptSuggestionsEnabled: "agent",
+  // A model call after every completed turn.
+  promptSuggestionsEnabled: "user",
   // Lets agents reach servers T3 signed in to.
   mcpGatewayEnabled: "user",
   sidebarAutoSettleKeepPullRequests: "user",
@@ -233,7 +234,8 @@ const TOP_LEVEL: Exhaustive<ServerSettings> = {
   usageModelAliases: "agent",
   usageModelFilter: "agent",
   mcpServers: "user",
-  disabledSkills: "agent",
+  // Re-enabling a skill undoes the user's choice; projects inherit this owner.
+  disabledSkills: "user",
 };
 
 // A project's override of a key belongs to whoever owns the key itself.
