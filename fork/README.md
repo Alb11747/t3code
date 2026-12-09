@@ -292,6 +292,11 @@ The steps below cover review, validation, push and release.
    validation. Unattended syncs retain their hosted checks. A matching full
    hosted `fork-checks` pass can also satisfy the release gate; a selected
    `fork-checks-selected` pass cannot (_Fork checks_).
+   The gate also requires `fork-checks.yml` at the pass's workflow commit
+   to match the release commit's copy. When a change edits that workflow,
+   dispatch the checks with `--ref` set to the change's branch; a run
+   dispatched from the old `main` cannot be reused, and the release reruns
+   the whole suite (about 11 jobs).
 
    For an upstream PR, prefer upstream CI over duplicate fork jobs for the
    same coverage. Confirm the run covers the current PR head (or its tested
