@@ -24,6 +24,7 @@ export function resolveUnreadAnchorAt(input: UnreadAnchorInput): string | null {
   if (Number.isNaN(visitedAtMs)) return null;
   const run = input.latestRun;
   const completedAtMs = Date.parse(run?.completedAt ?? "");
+  // Same test as `markedUnread` in client-runtime's threadVisits.ts; change both together.
   if (!Number.isNaN(completedAtMs) && visitedAtMs === completedAtMs - 1) {
     const runStartMs = Date.parse(run?.requestedAt ?? run?.startedAt ?? "");
     if (!Number.isNaN(runStartMs)) return new Date(runStartMs - 1).toISOString();
@@ -35,7 +36,7 @@ interface UnreadRow {
   readonly id: string;
   readonly kind: string;
   readonly createdAt: string | null;
-  readonly message?: { readonly role: string };
+  readonly message?: { readonly role: string; readonly createdBy?: string | undefined };
 }
 
 export type UnreadBoundary =
@@ -71,8 +72,13 @@ export function resolveUnreadBoundary(
     if (row.createdAt === null || TRANSIENT_ROW_KINDS.has(row.kind)) continue;
     const createdAtMs = Date.parse(row.createdAt);
     if (Number.isNaN(createdAtMs)) continue;
-    // The user wrote their own messages, so one counts as read wherever it was sent from.
-    if (createdAtMs <= anchorMs || (row.kind === "message" && row.message?.role === "user")) {
+    // A message the person typed counts as read wherever they sent it from. Agent sends, steers and
+    // scheduled prompts are role "user" too; only createdBy tells them apart.
+    const typedByUser =
+      row.kind === "message" &&
+      row.message?.role === "user" &&
+      (row.message.createdBy === undefined || row.message.createdBy === "user");
+    if (createdAtMs <= anchorMs || typedByUser) {
       reachedRead = true;
       break;
     }

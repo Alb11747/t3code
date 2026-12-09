@@ -4,8 +4,9 @@ import type { RememberedTimelinePosition } from "./timelineScrollAnchoring";
 /**
  * Keeps each thread's reading position across reloads and desktop restarts, which drop the
  * in-memory positions in timelineScrollAnchoring. Only a row id and the offset within it are
- * stored: a thread that no longer exists is never opened, so its entry just ages out of the cap.
+ * stored: a deleted thread is never opened, so its entry just ages out of the cap.
  */
+// Expanded work groups and runs are not stored: a position inside one reopens near its row, not on it.
 const STORAGE_KEY = "t3code:timeline-positions:v1";
 // Same cap as the in-memory positions.
 const MAX_POSITIONS = 100;
@@ -18,45 +19,62 @@ interface StoredPosition {
 }
 
 let positions: Map<string, StoredPosition> | null = null;
+// This tab's changes since its last write (null removes); a write applies only these onto what
+// storage holds then, so tabs keep each other's positions for other threads.
+const changes = new Map<string, StoredPosition | null>();
 let writeTimer: ReturnType<typeof setTimeout> | undefined;
-// Another tab's writes survive a tab that changed nothing; tabs that both change positions still race.
-let dirty = false;
 
-function load(): Map<string, StoredPosition> {
-  if (positions !== null) return positions;
-  positions = new Map();
+function readStorage(): Map<string, StoredPosition> {
+  const read = new Map<string, StoredPosition>();
   try {
     const saved: unknown = JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? "[]");
-    if (Array.isArray(saved)) {
-      for (const entry of saved.slice(-MAX_POSITIONS)) {
-        if (!Array.isArray(entry)) continue;
-        const [threadKey, rowId, offsetWithinRow] = entry as unknown[];
-        if (
-          typeof threadKey === "string" &&
-          typeof rowId === "string" &&
-          typeof offsetWithinRow === "number" &&
-          Number.isFinite(offsetWithinRow)
-        ) {
-          positions.set(threadKey, { rowId, offsetWithinRow });
-        }
+    if (!Array.isArray(saved)) return read;
+    for (const entry of saved.slice(-MAX_POSITIONS)) {
+      if (!Array.isArray(entry)) continue;
+      const [threadKey, rowId, offsetWithinRow] = entry as unknown[];
+      if (
+        typeof threadKey === "string" &&
+        typeof rowId === "string" &&
+        typeof offsetWithinRow === "number" &&
+        Number.isFinite(offsetWithinRow)
+      ) {
+        read.set(threadKey, { rowId, offsetWithinRow });
       }
     }
   } catch {
-    // Unreadable storage (private mode, corrupt JSON) starts empty; positions are a convenience.
+    // Unreadable storage (private mode, corrupt JSON) reads as empty; positions are a convenience.
   }
+  return read;
+}
+
+function load(): Map<string, StoredPosition> {
+  positions ??= readStorage();
   return positions;
+}
+
+function put(map: Map<string, StoredPosition>, threadKey: string, value: StoredPosition | null) {
+  map.delete(threadKey);
+  if (value === null) return;
+  map.set(threadKey, value);
+  if (map.size > MAX_POSITIONS) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
 }
 
 function flush() {
   if (writeTimer !== undefined) clearTimeout(writeTimer);
   writeTimer = undefined;
-  if (positions === null || !dirty) return;
-  dirty = false;
+  if (changes.size === 0) return;
+  const merged = readStorage();
+  for (const [threadKey, value] of changes) put(merged, threadKey, value);
+  changes.clear();
+  positions = merged;
   try {
     window.localStorage.setItem(
       STORAGE_KEY,
       JSON.stringify(
-        [...positions].map(([threadKey, { rowId, offsetWithinRow }]) => [
+        [...merged].map(([threadKey, { rowId, offsetWithinRow }]) => [
           threadKey,
           rowId,
           Math.round(offsetWithinRow),
@@ -88,9 +106,9 @@ export function storeTimelinePosition(threadKey: string, position: RememberedTim
   if (typeof window === "undefined") return;
   const stored = load();
   const previous = stored.get(threadKey);
+  let next: StoredPosition | null = null;
   if (position.atEnd) {
     if (previous === undefined) return;
-    stored.delete(threadKey);
   } else {
     if (
       previous?.rowId === position.rowId &&
@@ -98,13 +116,9 @@ export function storeTimelinePosition(threadKey: string, position: RememberedTim
     ) {
       return;
     }
-    stored.delete(threadKey);
-    stored.set(threadKey, { rowId: position.rowId, offsetWithinRow: position.offsetWithinRow });
-    if (stored.size > MAX_POSITIONS) {
-      const oldest = stored.keys().next().value;
-      if (oldest !== undefined) stored.delete(oldest);
-    }
+    next = { rowId: position.rowId, offsetWithinRow: position.offsetWithinRow };
   }
-  dirty = true;
-  if (writeTimer === undefined) writeTimer = setTimeout(flush, WRITE_DELAY_MS);
+  put(stored, threadKey, next);
+  changes.set(threadKey, next);
+  writeTimer ??= setTimeout(flush, WRITE_DELAY_MS);
 }

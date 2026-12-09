@@ -7,22 +7,8 @@ import { create } from "zustand";
  */
 export const useUnreadJumpStore = create<{
   readonly availableThreadKey: string | null;
-  /** The thread whose rule is on screen; a rule scrolled out of the list's draw buffer unmounts. */
-  readonly ruleVisibleThreadKey: string | null;
   readonly request: { readonly threadKey: string; readonly nonce: number } | null;
-}>()(() => ({ availableThreadKey: null, ruleVisibleThreadKey: null, request: null }));
-
-export function setUnreadRuleVisible(threadKey: string, visible: boolean) {
-  useUnreadJumpStore.setState((state) =>
-    visible
-      ? state.ruleVisibleThreadKey === threadKey
-        ? state
-        : { ruleVisibleThreadKey: threadKey }
-      : state.ruleVisibleThreadKey === threadKey
-        ? { ruleVisibleThreadKey: null }
-        : state,
-  );
-}
+}>()(() => ({ availableThreadKey: null, request: null }));
 
 export function setUnreadJumpAvailable(threadKey: string, available: boolean) {
   useUnreadJumpStore.setState((state) =>

@@ -1,44 +1,26 @@
 import { useGT } from "gt-react";
-import { HistoryIcon } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { ArrowDownIcon, ArrowUpIcon } from "lucide-react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
+import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import type { UnreadBoundary } from "./unreadDivider.fork.logic";
-import {
-  setUnreadJumpAvailable,
-  setUnreadRuleVisible,
-  useUnreadJumpStore,
-} from "./unreadJumpStore.fork";
+import { setUnreadJumpAvailable, useUnreadJumpStore } from "./unreadJumpStore.fork";
 
 // Matches the history loader's own auto-continue cap (MAX_AUTO_CONTINUE_HISTORY_PAGES).
 const MAX_JUMP_HISTORY_PAGES = 16;
 
 /** The "New since last visit" rule, drawn above the first new row. */
-export function UnreadDividerRule({ threadKey }: { readonly threadKey: string }) {
+export function UnreadDividerRule() {
   const gt = useGT();
-  const ruleRef = useRef<HTMLDivElement | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reports whether the rule is on screen, which only an IntersectionObserver knows
-  useEffect(() => {
-    const element = ruleRef.current;
-    if (!element) return;
-    const observer = new IntersectionObserver(([entry]) =>
-      setUnreadRuleVisible(threadKey, entry?.isIntersecting === true),
-    );
-    observer.observe(element);
-    return () => {
-      observer.disconnect();
-      setUnreadRuleVisible(threadKey, false);
-    };
-  }, [threadKey]);
   const label = gt`New since last visit`;
   return (
     <div className="messages-timeline-row-frame">
       <div
-        ref={ruleRef}
         role="separator"
         aria-label={label}
         data-unread-divider="true"
-        className="chat-content-lane flex items-center gap-3 pb-3 text-primary text-xs"
+        className="chat-content-lane flex items-center gap-3 pt-2 pb-3 text-primary text-xs"
       >
         <span aria-hidden="true" className="h-px flex-1 bg-primary/50" />
         <span aria-hidden="true" className="shrink-0 font-medium">
@@ -50,6 +32,8 @@ export function UnreadDividerRule({ threadKey }: { readonly threadKey: string })
   );
 }
 
+type RuleSide = "visible" | "above" | "below";
+
 interface UnreadJumpHistory {
   readonly hasMoreHistory: boolean;
   readonly loading: boolean;
@@ -58,25 +42,64 @@ interface UnreadJumpHistory {
 }
 
 /**
- * The "Jump to where you left off" pill. Shows while the rule is off screen, and while older history
- * is being loaded to find a boundary that is not loaded yet. Also serves palette and shortcut requests.
+ * The "Jump to new messages" pill, on the side of the view the rule is on. Shows while the rule is off
+ * screen, and while older history pages in to find a rule that is not loaded yet; clicking it then
+ * cancels. Also serves palette and shortcut requests.
  */
 export function UnreadJumpControl({
   threadKey,
   boundary,
   rowCount,
   history,
+  bottomInset,
+  listReady,
+  getScrollNode,
+  estimateSide,
   onJump,
 }: {
   readonly threadKey: string;
   readonly boundary: UnreadBoundary | null;
   readonly rowCount: number;
   readonly history: UnreadJumpHistory | undefined;
+  /** Clearance above the composer; the pill stacks above "Scroll to end" when the rule is below. */
+  readonly bottomInset: number;
+  /** The list has mounted its scroll node. */
+  readonly listReady: boolean;
+  readonly getScrollNode: () => HTMLElement | null;
+  /** For a rule outside the list's draw buffer, from its estimated row positions. */
+  readonly estimateSide: (index: number) => "above" | "below";
   readonly onJump: (index: number) => void;
 }) {
   const gt = useGT();
   const available = boundary !== null;
-  const ruleVisible = useUnreadJumpStore((state) => state.ruleVisibleThreadKey === threadKey);
+  const [ruleSide, setRuleSide] = useState<RuleSide>("above");
+  const boundaryIndex = boundary?.kind === "row" ? boundary.index : null;
+  const measureRuleSide = useEffectEvent(() => {
+    const node = getScrollNode();
+    if (node === null || boundaryIndex === null) return;
+    const rule = node.querySelector("[data-unread-divider]")?.getBoundingClientRect();
+    const view = node.getBoundingClientRect();
+    const next: RuleSide =
+      rule === undefined
+        ? estimateSide(boundaryIndex)
+        : rule.bottom <= view.top
+          ? "above"
+          : rule.top >= view.bottom
+            ? "below"
+            : "visible";
+    setRuleSide((current) => (current === next ? current : next));
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- follows the list's scroll position, which lives in the DOM; state changes only when the rule changes side
+  useEffect(() => {
+    const node = listReady ? getScrollNode() : null;
+    if (node === null || boundaryIndex === null) return;
+    const frame = requestAnimationFrame(measureRuleSide);
+    node.addEventListener("scroll", measureRuleSide, { passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      node.removeEventListener("scroll", measureRuleSide);
+    };
+  }, [getScrollNode, listReady, boundaryIndex]);
   const request = useUnreadJumpStore((state) =>
     state.request?.threadKey === threadKey ? state.request.nonce : null,
   );
@@ -88,6 +111,8 @@ export function UnreadJumpControl({
     readonly started: boolean;
   } | null>(null);
   const [scrollRequest, setScrollRequest] = useState<{ readonly index: number } | null>(null);
+  // The timeline is not keyed by thread, so paging for a thread the user left must not resume later.
+  if (pending !== null && pending.threadKey !== threadKey) setPending(null);
   const activePending = pending?.threadKey === threadKey ? pending : null;
 
   // Pages older history in, one page at a time, until the boundary loads.
@@ -133,7 +158,9 @@ export function UnreadJumpControl({
   });
 
   const jump = () => {
-    if (boundary?.kind === "row") onJump(boundary.index);
+    // A click while paging cancels; the loader may never report a page that adds nothing.
+    if (activePending !== null) setPending(null);
+    else if (boundary?.kind === "row") onJump(boundary.index);
     else if (boundary?.kind === "before-loaded" && history?.hasMoreHistory)
       setPending({ threadKey, pages: 1, rowCount, started: false });
   };
@@ -146,20 +173,31 @@ export function UnreadJumpControl({
     jump();
   });
 
-  if (!available || (ruleVisible && activePending === null)) return null;
+  if (!available || (ruleSide === "visible" && activePending === null)) return null;
+  const side = boundary.kind === "before-loaded" || ruleSide === "visible" ? "above" : ruleSide;
   return (
-    <div className="chat-scroll-to-bottom pointer-events-none absolute top-3 z-30 flex justify-center py-1.5">
+    <div
+      className={cn(
+        "chat-scroll-to-bottom pointer-events-none absolute z-30 flex justify-center py-1.5",
+        side === "above" && "top-3",
+      )}
+      // "Scroll to end" sits just above the composer; stack above it.
+      style={side === "below" ? { bottom: bottomInset + 40 } : undefined}
+    >
       <Button
-        data-unread-jump="true"
+        data-unread-jump={side}
         onPointerDown={(event) => event.preventDefault()}
         onClick={jump}
-        disabled={activePending !== null}
         className="pointer-events-auto"
         size="xs"
         variant="glass"
       >
-        <HistoryIcon className="size-3.5" />
-        {activePending !== null ? gt`Finding where you left off…` : gt`Jump to where you left off`}
+        {side === "above" ? (
+          <ArrowUpIcon className="size-3.5" />
+        ) : (
+          <ArrowDownIcon className="size-3.5" />
+        )}
+        {activePending !== null ? gt`Finding new messages…` : gt`Jump to new messages`}
       </Button>
     </div>
   );

@@ -1612,7 +1612,7 @@ function OpenCommandPaletteDialog(props: {
     actionItems.push({
       kind: "action",
       value: "jump-to-unread",
-      title: gt`Jump to where you left off`,
+      title: gt`Jump to new messages`,
       searchTerms: ["unread", "new", "last visit", "left off", "jump"],
       icon: <HistoryIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "chat.jumpToUnread",

@@ -103,6 +103,7 @@ export function startTimelinePositionRestore({
     onPositioned(listIdentityKey);
   };
   // A stored position from an earlier session has no offset; a row outside the loaded history opens at the end.
+  // initialScrollAtEnd was off for it, so this scrollToEnd starts from an estimate; settleListScroll corrects it.
   const restoresRow =
     position?.atEnd === false && (index >= 0 || Number.isFinite(position.scrollOffset));
   const scrolling =

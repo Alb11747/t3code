@@ -1637,7 +1637,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const renderItem = ({ item }: { item: MessagesTimelineRow }) => (
     <TimelineRowCtx value={sharedState}>
       {gapControls(item.id)}
-      {item.id === unreadRowId ? <UnreadDividerRule threadKey={listIdentityKey} /> : null}
+      {item.id === unreadRowId ? <UnreadDividerRule /> : null}
       <div
         className="messages-timeline-row-frame"
         onPlayCapture={(event) => onAudioPlaybackChange(item.id, event)}
@@ -1689,6 +1689,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     </TimelineListFooter>
   );
 
+  const getTimelineScrollNode = useStableCallback(
+    () => listRef.current?.getScrollableNode() ?? null,
+  );
   const forwardMinimapWheel = (event: WheelEvent) => {
     const scrollNode = listRef.current?.getScrollableNode();
     if (scrollNode) forwardWheelToTimeline(event, scrollNode);
@@ -1816,6 +1819,16 @@ const ConversationTimeline = memo(function ConversationTimeline({
               boundary={unreadBoundary}
               rowCount={rows.length}
               history={historyControls}
+              bottomInset={contentInsetEndAdjustment}
+              listReady={findListReady}
+              getScrollNode={getTimelineScrollNode}
+              estimateSide={(index) => {
+                const state = listRef.current?.getState();
+                const top = state?.positionAtIndex(index);
+                return state !== undefined && top !== undefined && top >= state.scroll
+                  ? "below"
+                  : "above";
+              }}
               onJump={(index) => {
                 navigateTimeline();
                 void listRef.current?.scrollToIndex({

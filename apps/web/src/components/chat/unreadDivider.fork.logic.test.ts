@@ -2,12 +2,13 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { resolveUnreadAnchorAt, resolveUnreadBoundary } from "./unreadDivider.fork.logic";
 
-const row = (id: string, createdAt: string, kind = "message", role = "assistant") => ({
-  id,
-  kind,
-  createdAt,
-  message: { role },
-});
+const row = (
+  id: string,
+  createdAt: string,
+  kind = "message",
+  role = "assistant",
+  createdBy?: "user" | "agent",
+) => ({ id, kind, createdAt, message: { role, createdBy } });
 const rows = [
   row("reply-0", "2026-12-01T09:30:00.000Z"),
   row("reply-1", "2026-12-01T10:00:05.000Z"),
@@ -15,6 +16,13 @@ const rows = [
   row("reply-2", "2026-12-01T11:00:05.000Z"),
   row("work-2", "2026-12-01T11:00:07.000Z", "work"),
   row("working", "2026-12-01T11:00:09.000Z", "working"),
+];
+// A steer or report another agent sent is role "user" but still new to the person.
+const agentSentRows = [
+  rows[0]!,
+  row("reply-a", "2026-12-01T10:00:00.000Z"),
+  row("steer", "2026-12-01T10:00:01.000Z", "message", "user", "agent"),
+  row("reply-b", "2026-12-01T10:00:02.000Z"),
 ];
 
 describe("resolveUnreadAnchorAt", () => {
@@ -38,23 +46,31 @@ describe("resolveUnreadBoundary", () => {
   it.each([
     [
       "nothing when caught up",
-      6,
+      rows,
       "2026-12-01T12:00:00.000Z",
       "2026-12-01T12:00:00.000Z",
       false,
       null,
     ],
     [
-      "the first new row after the user's own message, past placeholders",
-      6,
+      "the first new row after a message the user typed, past placeholders",
+      rows,
       "2026-12-01T09:45:00.000Z",
       "2026-12-01T11:00:08.000Z",
       false,
       { kind: "row", rowId: "reply-2", index: 3 },
     ],
     [
+      "the first new row before an agent-sent message",
+      agentSentRows,
+      "2026-12-01T09:45:00.000Z",
+      "2026-12-01T10:00:03.000Z",
+      false,
+      { kind: "row", rowId: "reply-a", index: 1 },
+    ],
+    [
       "nothing when the new rows arrived after the open",
-      6,
+      rows,
       "2026-12-01T11:00:02.000Z",
       "2026-12-01T11:00:04.000Z",
       false,
@@ -62,7 +78,7 @@ describe("resolveUnreadBoundary", () => {
     ],
     [
       "the first row when every loaded row is new",
-      2,
+      rows.slice(0, 2),
       "2026-12-01T09:00:00.000Z",
       "2026-12-01T10:00:06.000Z",
       false,
@@ -70,15 +86,15 @@ describe("resolveUnreadBoundary", () => {
     ],
     [
       "unloaded history",
-      2,
+      rows.slice(0, 2),
       "2026-12-01T09:00:00.000Z",
       "2026-12-01T10:00:06.000Z",
       true,
       { kind: "before-loaded" },
     ],
-  ])("finds %s", (_, rowCount, anchorAt, seenUntil, hasMoreHistory, expected) => {
-    expect(
-      resolveUnreadBoundary(rows.slice(0, rowCount), { anchorAt, seenUntil }, hasMoreHistory),
-    ).toEqual(expected);
+  ])("finds %s", (_, timeline, anchorAt, seenUntil, hasMoreHistory, expected) => {
+    expect(resolveUnreadBoundary(timeline, { anchorAt, seenUntil }, hasMoreHistory)).toEqual(
+      expected,
+    );
   });
 });
