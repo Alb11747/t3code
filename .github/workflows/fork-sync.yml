@@ -295,11 +295,16 @@ jobs:
     needs: [sync]
     if: needs.sync.outputs.candidate_sha != ''
     permissions:
+      # fork-checks.yml declares actions: read for its job budget step, unused here.
+      actions: read
       contents: read
       statuses: write
     uses: ./.github/workflows/fork-checks.yml
     with:
       ref: ${{ needs.sync.outputs.candidate_sha }}
+      # Upstream's own changes reach nearly every package, so this is usually a
+      # full run; it skips packages with no fork difference from upstream.
+      mode: selected
 
   review:
     name: Open review PR

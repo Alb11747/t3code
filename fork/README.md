@@ -90,10 +90,10 @@ the user. Include a recommendation when you ask.
 | `fork/scripts/t3-resolver/`            | Claims, prepares, publishes, or reports failed T3 requests.  |
 | `fork/T3-RESOLVER.md`                  | Trusted procedure for the webhook-started T3 Codex agent.    |
 | `.github/workflows/fork-sync.yml`      | When dispatched: sync, check, promote or review PR.          |
-| `.github/workflows/fork-checks.yml`    | Upstream's release checks on GitHub-hosted runners.          |
+| `.github/workflows/fork-checks.yml`    | Upstream's release checks, full or selected (_Fork checks_). |
 | `.github/workflows/fork-release.yml`   | By hand or after a sync: check, build, publish a prerelease. |
 | `.github/workflows/fork-android.yml`   | Build and sign a standalone fork Android APK.                |
-| `.github/workflows/fork-pr-checks.yml` | Optional hosted checks, dispatched on demand.                |
+| `.github/workflows/fork-pr-checks.yml` | Hosted checks on demand; full on main every Sunday.          |
 | `fork/scripts/local-validation.cjs`    | Records local validation on the exact commit for release.    |
 
 Everything else is upstream code. Upstream's own workflows are disabled in the
@@ -289,8 +289,9 @@ The steps below cover review, validation, push and release.
 
    **Fork PR checks** and _Labs checks_ remain optional when their additional
    platform coverage is needed; do not dispatch them routinely after local
-   validation. Unattended syncs retain their hosted checks. A matching hosted
-   `fork-checks` pass can also satisfy the release gate.
+   validation. Unattended syncs retain their hosted checks. A matching full
+   hosted `fork-checks` pass can also satisfy the release gate; a selected
+   `fork-checks-selected` pass cannot (_Fork checks_).
 
    For an upstream PR, prefer upstream CI over duplicate fork jobs for the
    same coverage. Confirm the run covers the current PR head (or its tested
@@ -422,6 +423,53 @@ commits onto current `origin/main`, and repeat checks affected by the rebase.
 Continue through the normal exact-commit checks and push/release/install steps
 within the user's authorized scope. If no wake mechanism is available, report
 that limitation explicitly; do not claim the issue is being watched.
+
+### Fork checks: full and selected runs
+
+`fork-checks.yml` spends hosted time only where the fork differs from what
+already passed. Upstream's merged code passed upstream's blocking CI, and an
+earlier fork pass covers everything older than it. `mode: selected` (the Fork
+PR checks default, and syncs) plans the run in its first job with
+`fork/scripts/fork-checks-plan.cjs`, which also checks the job budget:
+
+- **Base:** the nearest first-parent ancestor, within 100 commits, with a
+  passing `fork-checks` or `fork-checks-selected` status from the same
+  `fork-checks.yml`. Without one, the run is full. Upstream PR branches have
+  none; use upstream CI for them.
+- **Packages:** a package runs when it or a workspace package it depends on
+  changed since the base, and also differs from upstream. Within it, vitest's
+  `--changed <base>` runs the tests whose import graph reaches a change. A
+  changed file outside that graph (not code, or outside `src/`, such as
+  fixtures and spawned scripts) runs the package in full. A change outside
+  `apps/*` and `packages/*` (lockfile, `patches/`, root configs, `scripts/`)
+  runs everything; docs, `fork/`, `evals/` and workflows don't.
+- **Shards:** one server and one web shard, or today's 3 and 4 when
+  contracts, shared or provider-core changed.
+- **Always:** Quality (`vp check`, the whole typecheck, fork script tests).
+  Mobile typechecks and lints; its tests run only on the `fork/mobile` branch.
+
+A selected pass records `fork-checks-selected`, never `fork-checks`, so it
+can't replace a full pass, and releases still need a full pass or local
+validation. It does count as the hosted substitute for a `HOSTMEM` t3ci step.
+The catch point for anything selection misses (tests that read files or spawn
+processes by computed path, a flaky pass later runs built on, runner image
+drift) is the full run Fork PR checks makes on main every Sunday. Check it
+before a release, and treat a failure there as a fork bug. For a full run on
+demand: `gh workflow run fork-pr-checks.yml -R Alb11747/t3code -f ref=<sha> -f
+mode=full`.
+
+The upstream side skips nothing yet. Measured on 9e588016 (December 2026),
+every package depended on fork-changed `packages/contracts` and
+`packages/shared`. Even at file level it would skip little: the forked server
+fixture `orchestration-v2/testkit/fixtures/message_steering/claude_transcript.ndjson`
+and desktop's `resources/installer.nsh` put those packages in full, which
+leaves about 20 job-minutes a week across syncs. Moving fork test cases and
+fixtures out of upstream files (`*.fork.test.ts` companions, fork-only fixture
+paths) and dropping fork changes from contracts and shared is what would let
+it skip real work; then a file-level upstream check is worth building. Keep
+it in the form related(fork diff) ∩ related(changes since base): related of
+the intersection of the two file lists would miss a test that reaches an
+upstream change in one file and a fork change in another.
 
 ### Labs checks: Lazarus, then Blacksmith
 

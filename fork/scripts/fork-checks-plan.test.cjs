@@ -1,0 +1,121 @@
+const assert = require("node:assert/strict");
+const test = require("node:test");
+const { acceptedBase, outputs, planSelection } = require("./fork-checks-plan.cjs");
+
+const packages = new Map([
+  ["packages/contracts", { name: "@t3tools/contracts", deps: [] }],
+  ["packages/shared", { name: "@t3tools/shared", deps: ["packages/contracts"] }],
+  ["packages/tailscale", { name: "@t3tools/tailscale", deps: ["packages/shared"] }],
+  ["apps/web", { name: "@t3tools/web", deps: ["packages/shared"] }],
+  ["apps/server", { name: "t3", deps: ["packages/shared", "apps/web"] }],
+  ["apps/mobile", { name: "@t3tools/mobile", deps: ["packages/shared"] }],
+]);
+const everywhere = ["packages/contracts/src/a.ts"];
+const plan = (changed, upstreamChanged = everywhere, upstreamRootChange = false) =>
+  planSelection({ changed, upstreamChanged, upstreamRootChange, packages });
+
+test("a server-only change runs one server shard and nothing else", () => {
+  assert.deepEqual(plan(["apps/server/src/x.ts", "fork/CHANGES.md"]), {
+    serverShards: [1],
+    webShards: [],
+    serverFull: false,
+    webFull: false,
+    testsFull: [],
+    testsChanged: [],
+  });
+});
+
+test("a contracts change runs dependents with today's shards, never mobile", () => {
+  const result = plan(["packages/contracts/src/a.ts"]);
+  assert.deepEqual(result.serverShards, [1, 2, 3]);
+  assert.deepEqual(result.webShards, [1, 2, 3, 4]);
+  assert.deepEqual(result.testsChanged, [
+    "@t3tools/contracts",
+    "@t3tools/shared",
+    "@t3tools/tailscale",
+  ]);
+});
+
+test("a file outside the import graph runs its package in full", () => {
+  for (const file of ["apps/server/scripts/mock-agent.ts", "apps/server/src/fixtures/a.ndjson"]) {
+    assert.equal(plan([file]).serverFull, true, file);
+  }
+  assert.deepEqual(plan(["packages/shared/test/fixture.txt"]).testsFull, ["@t3tools/shared"]);
+  assert.equal(plan(["apps/server/package.json"]).serverFull, false);
+});
+
+test("root and unknown paths run everything; docs and fork files do not", () => {
+  for (const file of [
+    "pnpm-lock.yaml",
+    "package.json",
+    "vite.config.ts",
+    "patches/x.patch",
+    "scripts/build.ts",
+  ]) {
+    assert.ok(plan([file]).full, file);
+  }
+  assert.deepEqual(
+    plan(["docs/x.md", "fork/README.md", "evals/a.ndjson", ".github/workflows/ci.yml"])
+      .serverShards,
+    [],
+  );
+});
+
+test("packages with no fork difference from upstream are left to upstream CI", () => {
+  const result = plan(["packages/tailscale/src/a.ts"], ["packages/tailscale/src/a.ts"]);
+  assert.deepEqual(result.testsChanged, ["@t3tools/tailscale"]);
+  assert.deepEqual(plan(["packages/shared/src/a.ts"], ["apps/web/src/a.ts"]), {
+    serverShards: [1, 2, 3],
+    webShards: [1, 2, 3, 4],
+    serverFull: false,
+    webFull: false,
+    testsFull: [],
+    testsChanged: [],
+  });
+  assert.deepEqual(plan(["packages/tailscale/src/a.ts"], [], true).testsChanged, [
+    "@t3tools/tailscale",
+  ]);
+});
+
+test("a base needs a passing status from the same fork-checks.yml", () => {
+  const sha = "a".repeat(40);
+  const blobAt = (commit) => (commit === sha ? "blob1" : "blob2");
+  const status = (context, state, description) => ({ context, state, description });
+  assert.ok(acceptedBase([status("fork-checks", "success", `checks@${sha}`)], blobAt, "blob1"));
+  assert.ok(
+    acceptedBase(
+      [status("fork-checks-selected", "success", `checks@${sha} since 0123456789ab`)],
+      blobAt,
+      "blob1",
+    ),
+  );
+  assert.ok(!acceptedBase([status("fork-checks", "success", `checks@${sha}`)], blobAt, "blob2"));
+  assert.ok(!acceptedBase([status("fork-checks", "failure", `checks@${sha}`)], blobAt, "blob1"));
+  assert.ok(
+    !acceptedBase([status("fork-local-validation", "success", `local@${sha}`)], blobAt, "blob1"),
+  );
+});
+
+test("outputs fall back to a full run and pass --changed only where selected", () => {
+  assert.deepEqual(outputs("s", undefined, { full: "pnpm-lock.yaml changed" }), {
+    sha: "s",
+    selected: "false",
+    reason: "pnpm-lock.yaml changed",
+  });
+  const base = "b".repeat(40);
+  const selected = outputs("s", base, {
+    serverShards: [1],
+    webShards: [],
+    serverFull: true,
+    webFull: false,
+    testsFull: ["@t3tools/shared"],
+    testsChanged: ["@t3tools/contracts", "@t3tools/tailscale"],
+  });
+  assert.equal(selected.server_args, "");
+  assert.equal(selected.web_args, `--changed ${base}`);
+  assert.equal(selected.tests_full_filters, "--filter @t3tools/shared");
+  assert.equal(
+    selected.tests_changed_filters,
+    "--filter @t3tools/contracts --filter @t3tools/tailscale",
+  );
+});

@@ -6,6 +6,14 @@ name: Fork PR checks
 # Upstream PR branches start from upstream main and don't contain this file,
 # so pushes to them can't trigger it. Start it from main instead:
 #   gh workflow run fork-pr-checks.yml -R Alb11747/t3code -f ref=<branch-or-sha>
+# Add -f mode=full for the whole suite. The default, selected, runs only what
+# changed since the nearest passing ancestor (fork-checks.yml); upstream PR
+# branches have none, so they run in full.
+#
+# Every Sunday it runs the whole suite on main. That run catches whatever
+# selected runs missed: tests outside vitest's import graph, a flaky pass that
+# later runs built on, or runner image drift. Releases still require their own
+# full pass or local validation.
 
 on:
   workflow_dispatch:
@@ -14,9 +22,16 @@ on:
         description: Branch or commit to check
         required: true
         type: string
+      mode:
+        description: selected (changes since the last pass) or full
+        type: choice
+        options: [selected, full]
+        default: selected
+  schedule:
+    - cron: "17 9 * * 0"
 
 concurrency:
-  group: fork-pr-checks-${{ inputs.ref }}
+  group: fork-pr-checks-${{ inputs.ref || 'weekly' }}
   cancel-in-progress: true
 
 permissions:
@@ -25,16 +40,15 @@ permissions:
   contents: read
 
 jobs:
-  budget:
-    name: Job budget
-    uses: ./.github/workflows/fork-budget.yml
-
   checks:
     name: Checks
-    needs: [budget]
     permissions:
+      actions: read
       contents: read
       statuses: write
     uses: ./.github/workflows/fork-checks.yml
     with:
-      ref: ${{ inputs.ref }}
+      # A scheduled run checks main's exact commit.
+      ref: ${{ inputs.ref || github.sha }}
+      mode: ${{ inputs.mode || 'full' }}
+      check_budget: true

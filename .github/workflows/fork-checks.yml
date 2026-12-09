@@ -6,13 +6,22 @@ name: Fork checks
 # by fork-release.yml when no exact-commit validation has been recorded.
 #
 # When every check passes on a ref given as a full commit SHA, the record job
-# sets a `fork-checks` commit status on that commit, naming the commit this
-# workflow file came from. Fork
-# release skips its checks when that status is on the commit it releases and
-# this file is unchanged there (a promoted sync candidate, or a branch checked
-# with Fork PR checks and pushed to main unchanged). Only the record job can
-# write statuses: the check jobs run the checked ref's code, which could
-# otherwise forge a pass. Callers grant statuses: write.
+# sets a commit status on that commit, naming the commit this workflow file
+# came from: `fork-checks` for a full run, `fork-checks-selected` for a
+# selected one. Fork release skips its checks only when a full `fork-checks`
+# status is on the commit it releases and this file is unchanged there (a
+# promoted sync candidate, or a branch checked with Fork PR checks and pushed
+# to main unchanged). Only the record job can write statuses: the check jobs
+# run the checked ref's code, which could otherwise forge a pass. Callers grant
+# statuses: write.
+#
+# mode: selected runs only tests affected since the nearest passing ancestor,
+# skipping packages with no fork difference from upstream, which upstream's
+# own CI covers (fork/scripts/fork-checks-plan.cjs). It falls back to a full
+# run when no base qualifies or a root input changed. Quality (check and
+# typecheck) always runs in full. A weekly full run on main (fork-pr-checks.yml)
+# catches what selection misses. Mobile tests run only on the fork/mobile
+# branch, never here; mobile still typechecks and lints.
 
 on:
   workflow_call:
@@ -23,20 +32,78 @@ on:
       ref:
         required: true
         type: string
+      mode:
+        description: full, or selected (see above)
+        default: full
+        type: string
+      check_budget:
+        description: Fail before any runner starts once the fork's job budget is used up
+        default: false
+        type: boolean
 
 permissions:
   contents: read
 
 jobs:
+  # Plans a selected run and checks the job budget in one job, so neither costs
+  # an extra job. Needs no install: a blobless clone and the GitHub API.
+  plan:
+    name: Plan
+    if: inputs.mode == 'selected' || inputs.check_budget
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      statuses: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      LIMIT: ${{ vars.FORK_JOB_BUDGET || 150 }}
+      REF: ${{ inputs.ref }}
+      SOURCE: ${{ inputs.repository }}
+    outputs:
+      sha: ${{ steps.plan.outputs.sha }}
+      selected: ${{ steps.plan.outputs.selected }}
+      base: ${{ steps.plan.outputs.base }}
+      server_shards: ${{ steps.plan.outputs.server_shards }}
+      web_shards: ${{ steps.plan.outputs.web_shards }}
+      server_args: ${{ steps.plan.outputs.server_args }}
+      web_args: ${{ steps.plan.outputs.web_args }}
+      tests_full_filters: ${{ steps.plan.outputs.tests_full_filters }}
+      tests_changed_filters: ${{ steps.plan.outputs.tests_changed_filters }}
+    steps:
+      # Fetches the scripts from this workflow's commit instead of checking out
+      # the repository.
+      - name: Check job budget
+        if: inputs.check_budget
+        run: |
+          set -euo pipefail
+          gh api -H "Accept: application/vnd.github.raw" \
+            "repos/$GITHUB_REPOSITORY/contents/fork/scripts/job-budget.sh?ref=$GITHUB_SHA" > "$RUNNER_TEMP/job-budget.sh"
+          bash "$RUNNER_TEMP/job-budget.sh"
+
+      - name: Plan selected run
+        id: plan
+        if: inputs.mode == 'selected'
+        run: |
+          set -euo pipefail
+          gh api -H "Accept: application/vnd.github.raw" \
+            "repos/$GITHUB_REPOSITORY/contents/fork/scripts/fork-checks-plan.cjs?ref=$GITHUB_SHA" > "$RUNNER_TEMP/fork-checks-plan.cjs"
+          git clone --quiet --filter=blob:none --no-checkout "https://github.com/$SOURCE" "$RUNNER_TEMP/source"
+          cd "$RUNNER_TEMP/source"
+          node "$RUNNER_TEMP/fork-checks-plan.cjs"
+
   quality:
     name: Quality
+    needs: [plan]
+    if: ${{ !cancelled() && (needs.plan.result == 'success' || needs.plan.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
         with:
           repository: ${{ inputs.repository }}
-          ref: ${{ inputs.ref }}
+          ref: ${{ needs.plan.outputs.sha || inputs.ref }}
           sparse-checkout: |
             /*
             !/.repos/
@@ -57,15 +124,34 @@ jobs:
       - name: Typecheck
         run: vp run typecheck
 
+      - name: Test fork scripts
+        if: hashFiles('fork/scripts/*.test.cjs') != ''
+        run: node --test 'fork/scripts/*.test.cjs'
+
+  # Every package except the server, web and mobile apps. A selected run lists
+  # the packages to run in full and those to run with --changed.
   test:
     name: Tests
+    needs: [plan]
+    if: >-
+      ${{ !cancelled() && (needs.plan.result == 'success' || needs.plan.result == 'skipped') && (needs.plan.outputs.selected != 'true' ||
+      needs.plan.outputs.tests_full_filters != '' || needs.plan.outputs.tests_changed_filters != '') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    env:
+      SELECTED: ${{ needs.plan.outputs.selected }}
+      BASE: ${{ needs.plan.outputs.base }}
+      FULL_FILTERS: ${{ needs.plan.outputs.tests_full_filters }}
+      CHANGED_FILTERS: ${{ needs.plan.outputs.tests_changed_filters }}
     steps:
+      # A selected run checks out the planned commit with its history, which
+      # vitest's --changed needs to diff against the base (blobs load lazily).
       - uses: actions/checkout@v6
         with:
           repository: ${{ inputs.repository }}
-          ref: ${{ inputs.ref }}
+          ref: ${{ needs.plan.outputs.sha || inputs.ref }}
+          fetch-depth: ${{ needs.plan.outputs.selected == 'true' && '0' || '1' }}
+          filter: ${{ needs.plan.outputs.selected == 'true' && 'blob:none' || '' }}
           sparse-checkout: |
             /*
             !/.repos/
@@ -83,27 +169,45 @@ jobs:
       - name: Install browser secret helper build libraries
         run: sudo apt-get update && sudo apt-get install -y libsecret-1-dev pkg-config build-essential
 
+      # Filters are package names from the plan, split on purpose.
       - name: Test
-        run: vp run --parallel --concurrency-limit 4 --filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web' test
-
-      - name: Test fork scripts
-        if: hashFiles('fork/scripts/*.test.cjs') != ''
-        run: node --test 'fork/scripts/*.test.cjs'
+        run: |
+          set -euo pipefail
+          if [[ $SELECTED != true ]]; then
+            vp run --parallel --concurrency-limit 4 --filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web' \
+              --filter '!@t3tools/mobile' --filter '!@t3tools/mobile-nitro' test
+            exit 0
+          fi
+          if [[ -n $FULL_FILTERS ]]; then
+            vp run --parallel --concurrency-limit 4 $FULL_FILTERS test
+          fi
+          if [[ -n $CHANGED_FILTERS ]]; then
+            vp run --parallel --concurrency-limit 4 $CHANGED_FILTERS test --changed "$BASE"
+          fi
 
   # Four shards keep the 639-file web run to about 160 files per 4-vCPU runner.
+  # A selected run uses one unless contracts, shared or provider-core changed.
   test_web:
     name: Web tests ${{ matrix.shard }}
+    needs: [plan]
+    if: ${{ !cancelled() && (needs.plan.result == 'success' || needs.plan.result == 'skipped') && needs.plan.outputs.web_shards != '[]' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: ${{ fromJSON(needs.plan.outputs.web_shards || '[1, 2, 3, 4]') }}
+    env:
+      ARGS: ${{ needs.plan.outputs.web_args }}
     steps:
+      # A selected run checks out the planned commit with its history, which
+      # vitest's --changed needs to diff against the base (blobs load lazily).
       - uses: actions/checkout@v6
         with:
           repository: ${{ inputs.repository }}
-          ref: ${{ inputs.ref }}
+          ref: ${{ needs.plan.outputs.sha || inputs.ref }}
+          fetch-depth: ${{ needs.plan.outputs.selected == 'true' && '0' || '1' }}
+          filter: ${{ needs.plan.outputs.selected == 'true' && 'blob:none' || '' }}
           sparse-checkout: |
             /*
             !/.repos/
@@ -128,27 +232,35 @@ jobs:
       # of its 15s limit but these 4-vCPU ones under parallel load do not.
       - name: Test attachment previews and app mount
         if: matrix.shard == 1
-        run: vp run --filter @t3tools/web test src/components/files/AttachmentFilePreview.browser.test.tsx src/components/ChatView.browser.test.tsx --no-file-parallelism
+        run: vp run --filter @t3tools/web test src/components/files/AttachmentFilePreview.browser.test.tsx src/components/ChatView.browser.test.tsx --no-file-parallelism $ARGS
 
       - name: Test
         if: ${{ !cancelled() }}
         run: >-
           vp run --filter @t3tools/web test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
-          --exclude '**/AttachmentFilePreview.browser.test.tsx' --exclude '**/ChatView.browser.test.tsx'
+          --exclude '**/AttachmentFilePreview.browser.test.tsx' --exclude '**/ChatView.browser.test.tsx' $ARGS
 
   test_server:
     name: Server tests ${{ matrix.shard }}
+    needs: [plan]
+    if: ${{ !cancelled() && (needs.plan.result == 'success' || needs.plan.result == 'skipped') && needs.plan.outputs.server_shards != '[]' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: ${{ fromJSON(needs.plan.outputs.server_shards || '[1, 2, 3]') }}
+    env:
+      ARGS: ${{ needs.plan.outputs.server_args }}
     steps:
+      # A selected run checks out the planned commit with its history, which
+      # vitest's --changed needs to diff against the base (blobs load lazily).
       - uses: actions/checkout@v6
         with:
           repository: ${{ inputs.repository }}
-          ref: ${{ inputs.ref }}
+          ref: ${{ needs.plan.outputs.sha || inputs.ref }}
+          fetch-depth: ${{ needs.plan.outputs.selected == 'true' && '0' || '1' }}
+          filter: ${{ needs.plan.outputs.selected == 'true' && 'blob:none' || '' }}
           sparse-checkout: |
             /*
             !/.repos/
@@ -164,27 +276,38 @@ jobs:
         run: node apps/server/node_modules/playwright-core/cli.js install --with-deps --only-shell chromium
 
       - name: Test
-        run: vp run --filter t3 test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+        run: vp run --filter t3 test --shard ${{ matrix.shard }}/${{ strategy.job-total }} $ARGS
 
   record:
     name: Record pass
-    needs: [quality, test, test_web, test_server]
+    needs: [plan, quality, test, test_web, test_server]
+    if: >-
+      ${{ !cancelled() && needs.quality.result == 'success' &&
+      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       statuses: write
     env:
       GH_TOKEN: ${{ github.token }}
-      REF: ${{ inputs.ref }}
+      REF: ${{ needs.plan.outputs.sha || inputs.ref }}
+      SELECTED: ${{ needs.plan.outputs.selected }}
+      BASE: ${{ needs.plan.outputs.base }}
     steps:
       # Only a full commit SHA proves every job checked the same commit; a
       # branch can move between their checkouts. A local reusable workflow
-      # comes from the caller's commit, GITHUB_SHA.
+      # comes from the caller's commit, GITHUB_SHA. A selected pass gets its own
+      # context so it never replaces a full pass, which releases require
+      # (fork/scripts/local-validation.cjs).
       - run: |
           if [[ ! $REF =~ ^[0-9a-f]{40}$ ]]; then
             echo "Checked ref $REF is not a full commit SHA; not recording a reusable pass."
             exit 0
           fi
-          gh api "repos/$GITHUB_REPOSITORY/statuses/$REF" -f state=success -f context=fork-checks \
-            -f "description=checks@$GITHUB_SHA" \
+          context=fork-checks description="checks@$GITHUB_SHA"
+          if [[ $SELECTED == true ]]; then
+            context=fork-checks-selected description="checks@$GITHUB_SHA since ${BASE:0:12}"
+          fi
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$REF" -f state=success -f "context=$context" \
+            -f "description=$description" \
             -f "target_url=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > /dev/null

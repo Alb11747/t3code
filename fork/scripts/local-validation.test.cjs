@@ -100,6 +100,17 @@ test("release reuses an exact local receipt or a hosted pass from the same check
       statuses: [{ context: "fork-checks", state: "pending", description: `checks@${other}` }],
       expected: false,
     },
+    // A selected run skips tests, so it never proves a release.
+    {
+      statuses: [
+        {
+          context: "fork-checks-selected",
+          state: "success",
+          description: `checks@${other} since 0123456789ab`,
+        },
+      ],
+      expected: false,
+    },
     { statuses: [], expected: false },
   ]) {
     const api = (endpoint) =>

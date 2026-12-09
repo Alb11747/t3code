@@ -234,12 +234,16 @@ jobs:
     # preserving exact-source validation reused by either release path.
     if: ${{ !cancelled() && needs.preflight.result == 'success' && needs.preflight.outputs.checked != 'true' }}
     permissions:
+      # fork-checks.yml declares actions: read for its job budget step, unused here.
+      actions: read
       contents: read
       statuses: write
     uses: ./.github/workflows/fork-checks.yml
     with:
       repository: Alb11747/t3code
       ref: ${{ needs.preflight.outputs.sha }}
+      # Releases prove the whole suite; a selected pass never stands in.
+      mode: full
 
   # Local validation skips oxlint for ChatView.tsx (oxc-project/oxc#30737: its
   # React Compiler rules need ~6 GiB). When that validation replaces the
