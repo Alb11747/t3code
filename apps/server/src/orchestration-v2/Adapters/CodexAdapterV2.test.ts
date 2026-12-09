@@ -8924,8 +8924,50 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             );
             id += 1;
           };
-          const bgEntry = (label: string) =>
-            backgroundExecTranscript.entries.find((entry) => entry.label === label)!;
+          const bgEntry = (label: string) => {
+            const entry = backgroundExecTranscript.entries.find(
+              (candidate) => "label" in candidate && candidate.label === label,
+            );
+            assert(entry?.type === "emit_inbound");
+            return entry;
+          };
+          const marks = {
+            "model_providers.fixture.http_headers.X-T3-Router-Delegate": "1",
+            "model_providers.fixture.http_headers.X-T3-Router-Worker": "1",
+          };
+          const reload = (headers: Record<string, string>) => {
+            exchange(
+              "thread/unsubscribe",
+              { threadId: BG_NATIVE_THREAD },
+              { status: "unsubscribed" },
+            );
+            entries.push({
+              type: "emit_inbound",
+              label: "thread/closed",
+              frame: { method: "thread/closed", params: { threadId: BG_NATIVE_THREAD } },
+            });
+            exchange(
+              "thread/resume",
+              {
+                threadId: BG_NATIVE_THREAD,
+                excludeTurns: true,
+                config: { ...CodexAdapterV2.CODEX_THREAD_CONFIG, ...headers },
+              },
+              codexReplayThreadResult({ nativeThreadId: BG_NATIVE_THREAD, forkedFromId: null }),
+            );
+          };
+          const completeTurn = (turnId: string) =>
+            entries.push({
+              type: "emit_inbound",
+              label: `${turnId} turn/completed`,
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: BG_NATIVE_THREAD,
+                  turn: makeCodexReplayTurn({ id: turnId, status: "completed" }),
+                },
+              },
+            });
 
           hubConfig();
           entries.push(withReplayRequestId(initial[3]!, id), withReplayRequestId(initial[4]!, id));
@@ -8935,7 +8977,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             { threadId: BG_NATIVE_THREAD, name: CODEX_TEST_THREAD_TITLE },
             {},
           );
+          // The delegated run loads the marks before any work runs.
           hubConfig();
+          reload(marks);
           promptTurn(BG_NATIVE_TURN, BG_PROMPT);
           entries.push(
             bgEntry("item/started/command"),
@@ -8944,23 +8988,16 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             ...backgroundTerminalLive(id),
           );
           id += 1;
-          // The delegated run's marks differ, but the command still runs: no thread/unsubscribe.
+          // A coordinator's send drops Delegate, but the command still runs: no thread/unsubscribe.
           hubConfig();
-          promptTurn("marked-turn", "Marked");
-          entries.push(
-            {
-              type: "emit_inbound",
-              label: "marked turn/completed",
-              frame: {
-                method: "turn/completed",
-                params: {
-                  threadId: BG_NATIVE_THREAD,
-                  turn: makeCodexReplayTurn({ id: "marked-turn", status: "completed" }),
-                },
-              },
-            },
-            { ...bgEntry("item/completed/command-late"), afterMs: 0 },
-          );
+          promptTurn("unmarked-turn", "Unmarked");
+          completeTurn("unmarked-turn");
+          entries.push({ ...bgEntry("item/completed/command-late"), afterMs: 0 });
+          // Once the command ended, the next start applies the deferred key.
+          hubConfig();
+          reload({});
+          promptTurn("reloaded-turn", "Reloaded");
+          completeTurn("reloaded-turn");
 
           const requests: string[] = [];
           const harness = yield* makeCodexReplayHarness(
@@ -8979,13 +9016,13 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               attemptId: RunAttemptId.make(attempt),
               text,
             });
-          yield* harness.runtime.startTurn(makeTurn("unmarked", BG_PROMPT));
-          yield* harness.awaitTerminal(1);
-          const marked = makeTurn("marked", "Marked");
+          const marked = makeTurn("marked", BG_PROMPT);
           yield* harness.runtime.startTurn({
             ...marked,
             runtimePolicy: { ...marked.runtimePolicy, routerDelegate: true, routerWorker: true },
           });
+          yield* harness.awaitTerminal(1);
+          yield* harness.runtime.startTurn(makeTurn("unmarked", "Unmarked"));
           yield* harness.awaitTerminal(2);
           const commandStatuses = () =>
             harness.events.flatMap((event) =>
@@ -8994,7 +9031,16 @@ describe("CodexAdapterV2 post-settle continuation", () => {
                 : [],
             );
           yield* harness.until(() => commandStatuses().at(-1) === "completed");
-          assert.notInclude(requests, "thread/unsubscribe");
+          assert.deepEqual(
+            requests.filter((method) => method === "thread/unsubscribe"),
+            ["thread/unsubscribe"],
+          );
+          yield* harness.runtime.startTurn(makeTurn("reloaded", "Reloaded"));
+          yield* harness.awaitTerminal(3);
+          assert.deepEqual(
+            requests.filter((method) => method === "thread/unsubscribe"),
+            ["thread/unsubscribe", "thread/unsubscribe"],
+          );
           assert.deepEqual(commandStatuses(), ["running", "completed"]);
         }).pipe(
           Effect.provide(

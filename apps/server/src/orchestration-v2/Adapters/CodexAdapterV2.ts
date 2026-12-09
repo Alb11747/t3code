@@ -9183,31 +9183,49 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           );
         });
 
+        /** Retained work in the root turns `isRoot` picks or their native subagent turns. */
+        const hasRetainedWorkUnder = Effect.fnUntraced(function* (
+          isRoot: (context: ActiveCodexTurnContext) => boolean,
+        ) {
+          const active = yield* Ref.get(activeTurns);
+          const contexts = [...active.values(), ...(yield* Ref.get(settledTurns)).values()];
+          const roots = contexts.filter(isRoot);
+          for (const context of contexts) {
+            if (!roots.some((root) => context === root || isDescendantCodexTurn(context, root)))
+              continue;
+            if (yield* turnHasRetainedBackgroundWork(context.nativeTurnId)) return true;
+            if (context.subagent !== null && active.has(context.nativeTurnId)) return true;
+          }
+          return false;
+        });
+
         // Fork: unloading kills the thread's background terminals (exit -1), so a change in
         // router work marks alone waits until that work ends; funding changes still reload.
+        // Stale marks are harmless today: the quota router (e6de3f4) reads Delegate only for
+        // Claude requests and reads Worker nowhere. Revisit if it starts acting on Codex marks.
         const keepsLoadedHeaders = Effect.fnUntraced(function* (
           nativeThreadId: string,
           loaded: CodexRouterHeaderKey | undefined,
           next: CodexRouterHeaderKey,
         ) {
-          if (loaded === undefined || !codexKeysDifferOnlyInMarks(loaded, next)) return false;
-          for (const context of [
-            ...(yield* Ref.get(activeTurns)).values(),
-            ...(yield* Ref.get(settledTurns)).values(),
-          ]) {
-            if (
-              context.providerThread.nativeThreadRef?.nativeId === nativeThreadId &&
-              (yield* turnHasRetainedBackgroundWork(context.nativeTurnId))
-            ) {
-              yield* Effect.logInfo("orchestration-v2.codex-header-reload-deferred", {
-                nativeThreadId,
-                loaded,
-                next,
-              });
-              return true;
-            }
+          // A closing thread is no longer loaded, so the resume after it applies the new key.
+          if (
+            loaded === undefined ||
+            threadClosings.has(nativeThreadId) ||
+            !codexKeysDifferOnlyInMarks(loaded, next)
+          )
+            return false;
+          const busy = yield* hasRetainedWorkUnder(
+            (context) => context.providerThread.nativeThreadRef?.nativeId === nativeThreadId,
+          );
+          if (busy) {
+            yield* Effect.logInfo("orchestration-v2.codex-header-reload-deferred", {
+              nativeThreadId,
+              loaded,
+              next,
+            });
           }
-          return false;
+          return busy;
         });
 
         // Codex refuses to resume a session archived elsewhere until it is unarchived, and
@@ -10022,24 +10040,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           hasPendingBackgroundWorkForThread: Effect.fnUntraced(function* (providerThread) {
             const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
             if (nativeThreadId != null && nativeTurnAcceptances.has(nativeThreadId)) return true;
-            const contexts = [
-              ...(yield* Ref.get(activeTurns)).values(),
-              ...(yield* Ref.get(settledTurns)).values(),
-            ];
-            const roots = contexts.filter(
+            return yield* hasRetainedWorkUnder(
               (context) => context.providerThread.id === providerThread.id,
             );
-            for (const context of contexts) {
-              if (!roots.some((root) => context === root || isDescendantCodexTurn(context, root)))
-                continue;
-              if (yield* turnHasRetainedBackgroundWork(context.nativeTurnId)) return true;
-              if (
-                context.subagent !== null &&
-                (yield* Ref.get(activeTurns)).has(context.nativeTurnId)
-              )
-                return true;
-            }
-            return false;
           }),
           ensureThread: (threadInput) =>
             rejectIfRetired.pipe(

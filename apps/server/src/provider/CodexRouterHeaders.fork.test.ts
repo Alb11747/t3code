@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 
 import {
+  codexKeysDifferOnlyInMarks,
   codexRouterHeaderKey,
   codexRouterHeaderKeyFromConfig,
   codexRouterHeadersConfig,
@@ -31,4 +32,16 @@ it("sends T3's router marks only to a custom Codex endpoint", () => {
   assert.isUndefined(
     codexRouterHeadersConfig({ openai_base_url: "https://api.openai.com/v1" }, key!),
   );
+});
+
+it("tells work-mark changes from funding changes", () => {
+  const delegate = "X-T3-Router-Delegate,X-T3-Router-Worker";
+  assert.isTrue(codexKeysDifferOnlyInMarks(delegate, "X-T3-Router-Worker"));
+  assert.isTrue(codexKeysDifferOnlyInMarks(delegate, null));
+  assert.isTrue(codexKeysDifferOnlyInMarks("X-T3-Plan-Only", "X-T3-Plan-Only,X-T3-Router-Worker"));
+  assert.isFalse(codexKeysDifferOnlyInMarks("X-T3-Allow-Credits", "X-T3-Plan-Only"));
+  assert.isFalse(
+    codexKeysDifferOnlyInMarks("X-T3-Allow-Credits,X-T3-Router-Worker", "X-T3-Router-Worker"),
+  );
+  assert.isFalse(codexKeysDifferOnlyInMarks(delegate, delegate));
 });
