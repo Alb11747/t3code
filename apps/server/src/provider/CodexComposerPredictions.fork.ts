@@ -47,7 +47,7 @@ class PredictionError extends Schema.TaggedError<PredictionError>()("CodexPredic
 }) {}
 const isPredictionError = Schema.is(PredictionError);
 
-/** Turns read for the prediction prompt; a turn holds one user message and usually one reply. */
+/** Turns read for the prediction prompt; in the summary view each holds a prompt and its reply. */
 const PREDICTION_TURNS = 10;
 
 interface PredictionInput {
@@ -140,12 +140,13 @@ export const makeCodexComposerPredictions = Effect.gen(function* () {
     }
 
     // Threads reach thousands of turns, so read only the newest page; the prompt keeps at most
-    // the last 20 messages anyway. Full items are needed for message text.
+    // the last 20 messages anyway. The summary view holds each turn's user message and final
+    // reply; full items carried MB of tool output per page in a Dec 9 probe (summary: ~15 KB).
     const { data: newestFirst } = yield* input.client.request("thread/turns/list", {
       threadId: input.nativeThreadId,
       limit: PREDICTION_TURNS,
       sortDirection: "desc",
-      itemsView: "full",
+      itemsView: "summary",
     });
     const messages: Array<{ role: "user" | "assistant"; text: string }> = [];
     for (const turn of newestFirst.toReversed()) {
