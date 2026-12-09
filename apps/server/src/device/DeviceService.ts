@@ -702,7 +702,8 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
                 device.platform === "android" &&
                 !device.physical &&
                 DeviceHost.isEmulatorSerial(device.id) &&
-                androidEmulatorStates?.get(device.id) !== "device"
+                androidEmulatorStates !== undefined &&
+                androidEmulatorStates.get(device.id) !== "device"
                   ? { ...device, booted: false }
                   : device,
               ),

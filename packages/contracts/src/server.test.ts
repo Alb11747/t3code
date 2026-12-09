@@ -43,6 +43,7 @@ const serverConfigStreamEventJson = Schema.toCodecJson(ServerConfigStreamEvent);
 const decodeServerConfigStreamEvent = Schema.decodeUnknownSync(serverConfigStreamEventJson);
 const serverSettingsJson = Schema.toCodecJson(ServerSettings);
 const encodeServerSettingsJson = Schema.encodeSync(serverSettingsJson);
+const decodeServerSettingsJson = Schema.decodeUnknownSync(serverSettingsJson);
 const serverSettingsUpdateResultJson = Schema.toCodecJson(ServerSettingsUpdateResult);
 const encodeServerSettingsUpdateResult = Schema.encodeSync(serverSettingsUpdateResultJson);
 const decodeServerSettingsUpdateResult = Schema.decodeUnknownSync(serverSettingsUpdateResultJson);
@@ -629,7 +630,7 @@ describe("SERVER_SETTINGS_DEFAULTS_DIGEST", () => {
     expect(canonicalJsonDigest({ a: 1, b: { y: true, x: "hi" } })).toBe(
       canonicalJsonDigest({ b: { x: "hi", y: true }, a: 1 }),
     );
-    const encodedDefaults = encodeServerSettingsJson(DEFAULT_SERVER_SETTINGS) as Record<
+    const encodedDefaults = encodeServerSettingsJson(decodeServerSettingsJson({})) as Record<
       string,
       unknown
     >;
@@ -662,13 +663,20 @@ describe("SERVER_SETTINGS_DEFAULTS_DIGEST", () => {
 });
 
 describe("sparse ServerSettings wire encoding", () => {
+  const idleCompactionTiers = {
+    idleCompactionOpen: DEFAULT_SERVER_SETTINGS.idleCompactionOpen,
+    idleCompactionSettled: DEFAULT_SERVER_SETTINGS.idleCompactionSettled,
+    idleCompactionWaiting: DEFAULT_SERVER_SETTINGS.idleCompactionWaiting,
+  };
+
   it("strips default fields and restores defaults and derived legacy maps identically", () => {
     const serverNormalizedDefault = {
       ...DEFAULT_SERVER_SETTINGS,
       idleCompaction: "onReturn" as const,
     };
     const sparseDefault = encodeSparseServerSettings(serverNormalizedDefault);
-    expect(sparseDefault).toEqual({ idleCompaction: "onReturn" });
+    expect(sparseDefault).toEqual({ idleCompaction: "onReturn", ...idleCompactionTiers });
+    expect(decodeSparseServerSettings({})).toEqual(decodeServerSettingsJson({}));
     expect(decodeSparseServerSettings(sparseDefault)).toEqual(serverNormalizedDefault);
 
     const fullBytes = utf8Bytes(JSON.stringify(encodeServerSettingsJson(serverNormalizedDefault)));
@@ -815,7 +823,7 @@ describe("sparse ServerSettings wire encoding", () => {
     );
     expect(sparseWire).toEqual({
       _tag: "SparseServerSettings",
-      settings: { idleCompaction: "onReturn", defaultAutoPull: true },
+      settings: { idleCompaction: "onReturn", defaultAutoPull: true, ...idleCompactionTiers },
     });
     const decodedSparse = decodeServerSettingsUpdateResult(sparseWire);
     expect(decodedSparse).not.toHaveProperty("sparseWire");
@@ -911,7 +919,7 @@ describe("sparse ServerSettings wire encoding", () => {
     expect(emptySparse.type).toBe("compactSnapshot");
     if (emptySparse.type === "compactSnapshot") {
       expect(expandCompactServerConfig(emptySparse.config).settings).toEqual(
-        DEFAULT_SERVER_SETTINGS,
+        decodeServerSettingsJson({}),
       );
     }
 

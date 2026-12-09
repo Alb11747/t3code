@@ -1634,45 +1634,49 @@ const make = Effect.gen(function* () {
           return undefined;
         }
       }
-      const { pending, messages } =
+      const fullResult =
         dropped.size === 0
           ? yield* orchestrator
               .readDelegatedTaskResult(input.threadId)
               .pipe(Effect.mapError(loadError))
-          : {
-              pending: (yield* Effect.forEach(
-                records.runs.filter(
-                  (run) => run.id === resultRun.id || runRanAfter(run, resultRun),
-                ),
-                orchestrator.restartContinuationPending,
-              )).includes(true),
-              messages: (yield* getProjectThreadRecords(input, ["messages"], {
-                messageRoles: ["user"],
-                messageRunIds: records.runs.map((run) => run.id),
-              })).messages,
-            };
+          : undefined;
+      const pending =
+        fullResult?.pending ??
+        (yield* Effect.forEach(
+          records.runs.filter((run) => run.id === resultRun.id || runRanAfter(run, resultRun)),
+          orchestrator.restartContinuationPending,
+        )).includes(true);
       if (pending) return undefined;
-      // Reuse the messages loaded for the continuation check. Compaction is not a new answer.
+      const monitorRuns = monitorUpdateRunIds(records.messages, records.runs);
+      const earlier = records.runs.filter(
+        (run) =>
+          run.id !== resultRun.id &&
+          isTerminalRunStatus(run.status) &&
+          run.status !== "rolled_back" &&
+          !monitorRuns.has(run.id) &&
+          (run.startedAt !== null || run.ordinal === 1) &&
+          runRanAfter(resultRun, run),
+      );
+      if (earlier.length === 0) return resultRun;
+
+      // Only check compaction when this scope contains an earlier answer to return.
+      const messages =
+        fullResult?.messages ??
+        (yield* getProjectThreadRecords(input, ["messages"], {
+          messageRoles: ["user"],
+          messageRunIds: [resultRun.id, ...earlier.map((run) => run.id)],
+        })).messages;
       const resultMessage = messages.findLast((message) => message.id === resultRun.userMessageId);
       if (resultMessage === undefined || !isCompactionCommandMessage(resultMessage))
         return resultRun;
       const compactions = new Set(
         messages.filter(isCompactionCommandMessage).map((message) => message.id),
       );
-      const monitorRuns = monitorUpdateRunIds(records.messages, records.runs);
-      const earlier = records.runs
-        .filter(
-          (run) =>
-            run.id !== resultRun.id &&
-            isTerminalRunStatus(run.status) &&
-            run.status !== "rolled_back" &&
-            !monitorRuns.has(run.id) &&
-            !compactions.has(run.userMessageId) &&
-            (run.startedAt !== null || run.ordinal === 1) &&
-            runRanAfter(resultRun, run),
-        )
-        .toSorted((a, b) => (runRanAfter(a, b) ? -1 : runRanAfter(b, a) ? 1 : 0));
-      return earlier[0] ?? resultRun;
+      return (
+        earlier
+          .filter((run) => !compactions.has(run.userMessageId))
+          .toSorted((a, b) => (runRanAfter(a, b) ? -1 : runRanAfter(b, a) ? 1 : 0))[0] ?? resultRun
+      );
     });
     const evaluate = Effect.fn("orchestrationV2.threadManagement.evaluate")(function* (
       runs: ReadonlyArray<OrchestrationV2Run>,

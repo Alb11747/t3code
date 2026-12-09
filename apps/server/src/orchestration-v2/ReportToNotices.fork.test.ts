@@ -864,9 +864,9 @@ it.effect("with on: turn, tells the owner after every turn, and failures at once
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect(
-  "a router worker 503 arms default recovery at reset and tells the owner it will resume",
-  () =>
+it.effect.each(["live", "recovery"] as const)(
+  "a router worker 503 arms default recovery at reset and tells the owner it will resume (%s)",
+  (delivery) =>
     Effect.gen(function* () {
       yield* setup({ threadId: ownerId, on: "never" });
       yield* send(childId, "Continue");
@@ -911,7 +911,10 @@ it.effect(
           },
         ],
       });
-      yield* notices.handle(yield* endRun(run!, "failed"));
+      const ended = yield* endRun(run!, "failed");
+      if (delivery === "live") yield* notices.handle(ended);
+      else yield* notices.recover();
+      yield* notices.recover();
       const candidate = (yield* store.getLimitRecoveryCandidates({
         now,
         autoResume: false,
@@ -932,7 +935,9 @@ it.effect(
         type: "message.dispatch",
         usageLimitContinuationOfRunId: run!.id,
       });
-      const [notice] = yield* ownerNotices;
+      const sent = yield* ownerNotices;
+      expect(sent).toHaveLength(1);
+      const [notice] = sent;
       expect(notice?.notification?.outcome).toBe("updated");
       expect(notice?.text).toContain(`is paused until ${resetAt} and will resume automatically.`);
     }).pipe(Effect.provide(layerTest)),

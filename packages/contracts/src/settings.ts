@@ -1958,8 +1958,10 @@ export type ServerSettingsWirePatch = typeof ServerSettingsWirePatch.Type;
 const ServerSettingsJsonCodec = Schema.toCodecJson(ServerSettings);
 const encodeServerSettingsJson = Schema.encodeSync(ServerSettingsJsonCodec);
 const decodeServerSettingsJson = Schema.decodeUnknownSync(ServerSettingsJsonCodec);
+// Optional capability fields are absent from older servers. Keep them on the wire
+// when advertised, even if their values match the server's configured defaults.
 const ENCODED_DEFAULT_SERVER_SETTINGS = encodeServerSettingsJson(
-  DEFAULT_SERVER_SETTINGS,
+  decodeServerSettingsJson({}),
 ) as Readonly<Record<string, unknown>>;
 
 const SPARSE_NESTED_SETTINGS_KEYS: ReadonlySet<string> = new Set([

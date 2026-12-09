@@ -1,7 +1,6 @@
 import {
   claudeWindowApplies,
   type ProviderDriverKind,
-  type ServerProvider,
   type ServerProviderUsageLimits,
   type ServerProviderUsageWindow,
   type PacedWindow,
@@ -30,11 +29,8 @@ export function accountResetAtMs(
       ? limits.windows.filter((window) => claudeWindowApplies(window, model))
       : limits.windows;
   const blocks = (candidates: ReadonlyArray<ServerProviderUsageWindow>, at: number) =>
-    exhaustedUsageWindow(
-      { driver, usageLimits: { ...limits, windows: candidates } } as ServerProvider,
-      at,
-      model,
-    ) !== undefined;
+    exhaustedUsageWindow({ driver, usageLimits: { ...limits, windows: candidates } }, at, model) !==
+    undefined;
   const upcomingResets = (candidates: ReadonlyArray<ServerProviderUsageWindow>) =>
     candidates
       .map((window) => (window.resetsAt === undefined ? Number.NaN : Date.parse(window.resetsAt)))

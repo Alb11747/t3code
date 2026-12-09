@@ -700,7 +700,6 @@ const make = Effect.gen(function* () {
             ),
           );
         yield* keepGoing(holdReactions.withLock(thread.id, reconcileCodexHolds(thread.id)));
-        if (thread.reportTo?.on === "never") continue;
         yield* keepGoing(
           Effect.gen(function* () {
             const reportTo = thread.reportTo;
@@ -731,6 +730,8 @@ const make = Effect.gen(function* () {
                 runStatuses: [],
               });
               for (const run of runs) {
+                // Quota-pause failures can still report to a lineage-only owner.
+                if (reportTo?.on === "never" && run.status !== "failed") continue;
                 // Reports skipped by the legacy default are not missed FYIs.
                 if (
                   reportTo?.on === undefined &&
@@ -755,6 +756,7 @@ const make = Effect.gen(function* () {
             }
           }),
         );
+        if (thread.reportTo?.on === "never") continue;
         yield* keepGoing(
           Effect.gen(function* () {
             const { runtimeRequests } = yield* projections.getThreadRecords(

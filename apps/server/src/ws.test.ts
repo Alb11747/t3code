@@ -5687,9 +5687,19 @@ it.effect(
         Object.keys(decodedCompactBootstrap.config.modelCapabilityProfiles ?? {}).length,
         3,
       );
-      assert.isDefined(decodedCompactBootstrap.config.sparseSettings);
-      assert.equal(decodedCompactBootstrap.config.sparseSettings?.idleCompaction, "onReturn");
-      assert.isAtMost(Object.keys(decodedCompactBootstrap.config.sparseSettings ?? {}).length, 3);
+      assert.sameMembers(Object.keys(decodedCompactBootstrap.config.sparseSettings ?? {}), [
+        "providerDisplayNamesMigrated",
+        "idleCompaction",
+        "idleCompactionWaiting",
+        "idleCompactionOpen",
+        "idleCompactionSettled",
+        "compactSnoozedThreads",
+        "agentsCanRedeemResetCredits",
+      ]);
+      assert.equal(
+        decodedCompactBootstrap.config.sparseSettings?.idleCompaction,
+        "beforeCacheExpires",
+      );
 
       const expandedBootstrap = {
         ...expandCompactServerConfig(decodedCompactBootstrap.config),

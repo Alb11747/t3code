@@ -2168,7 +2168,7 @@ it.effect.each([
           return ProviderSessionManager.ProviderSessionManagerV2.of({
             ...sessions,
             releaseUnlessBusy: (input) =>
-              promoted.pipe(
+              (viaMcp ? Effect.void : promoted).pipe(
                 Effect.andThen(
                   startedBeforeRelease ? worker.drain().pipe(Effect.orDie) : Effect.void,
                 ),
@@ -2317,9 +2317,17 @@ it.effect.each([
               );
               assert.isFalse(yield* sessions.isLive(started[0]!.providerThread.providerSessionId!));
 
-              const followUp = yield* call("t3_thread_send", { message: "follow-up" });
-              assert.isNotTrue(followUp.isError);
+              const afterSequence = yield* orchestrator.getThreadEventSequence(threadId);
+              // The MCP receipt observes startup, so let the worker start the run before joining it.
+              const pendingSend = yield* call("t3_thread_send", { message: "follow-up" }).pipe(
+                Effect.forkChild,
+              );
+              yield* orchestrator
+                .streamStoredEventsFrom({ threadId, afterSequence, eventType: "run.created" })
+                .pipe(Stream.runHead);
               yield* worker.drain();
+              const followUp = yield* Fiber.join(pendingSend);
+              assert.isNotTrue(followUp.isError);
               const retry = yield* call("t3_thread_force_stop", { runId });
               assert.isTrue(retry.isError);
               const error = retry.content[0];

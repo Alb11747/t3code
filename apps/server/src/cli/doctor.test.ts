@@ -25,6 +25,8 @@ import * as ProcessRunner from "../processRunner.ts";
 import { acquireServerOwnership } from "../serverOwnership.ts";
 import { makePersistedServerRuntimeState } from "../serverRuntimeState.ts";
 
+vi.mock("node:fs/promises", { spy: true });
+
 // An empty home, so no boot service unit installed on this machine is read.
 const layerHost = Layer.mergeAll(
   ProcessRunner.layer,
