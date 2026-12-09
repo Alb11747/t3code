@@ -8,7 +8,8 @@ const row = (
   kind = "message",
   role = "assistant",
   createdBy?: "user" | "agent",
-) => ({ id, kind, createdAt, message: { role, createdBy } });
+  creationSource?: "web" | "server",
+) => ({ id, kind, createdAt, message: { role, createdBy, creationSource } });
 const rows = [
   row("reply-0", "2026-12-01T09:30:00.000Z"),
   row("reply-1", "2026-12-01T10:00:05.000Z"),
@@ -23,6 +24,12 @@ const agentSentRows = [
   row("reply-a", "2026-12-01T10:00:00.000Z"),
   row("steer", "2026-12-01T10:00:01.000Z", "message", "user", "agent"),
   row("reply-b", "2026-12-01T10:00:02.000Z"),
+];
+// A server resend is createdBy "user" but nobody typed it.
+const serverSentRows = [
+  rows[0]!,
+  row("resend", "2026-12-01T10:00:00.000Z", "message", "user", "user", "server"),
+  row("reply-c", "2026-12-01T10:00:02.000Z"),
 ];
 
 describe("resolveUnreadAnchorAt", () => {
@@ -75,6 +82,14 @@ describe("resolveUnreadBoundary", () => {
       "2026-12-01T11:00:08.000Z",
       false,
       { kind: "row", rowId: "reply-1", index: 1 },
+    ],
+    [
+      "a server resend as the first new row",
+      serverSentRows,
+      "2026-12-01T09:45:00.000Z",
+      "2026-12-01T10:00:03.000Z",
+      false,
+      { kind: "row", rowId: "resend", index: 1 },
     ],
     [
       "nothing when the new rows arrived after the open",

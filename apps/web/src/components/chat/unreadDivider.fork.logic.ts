@@ -39,6 +39,7 @@ interface UnreadRow {
   readonly message?: {
     readonly role: string;
     readonly createdBy?: string | undefined;
+    readonly creationSource?: string | undefined;
     readonly createdAt?: string;
   };
 }
@@ -82,11 +83,15 @@ export function resolveUnreadBoundary(
     }
     // A message the person typed is never where the line starts, wherever they sent it from, but
     // it does not end the unread run: "Mark unread from here" can sit above later typed messages.
-    // Agent sends, steers and scheduled prompts are role "user" too; only createdBy tells them apart.
+    // Agent sends, steers and scheduled prompts are role "user" too, and server resends are
+    // createdBy "user"; createdBy and creationSource tell typed messages apart (as the server does).
+    const message = row.kind === "message" ? row.message : undefined;
     const typedByUser =
-      row.kind === "message" &&
-      row.message?.role === "user" &&
-      (row.message.createdBy === undefined || row.message.createdBy === "user");
+      message?.role === "user" &&
+      (message.createdBy === undefined || message.createdBy === "user") &&
+      (message.creationSource === undefined ||
+        message.creationSource === "web" ||
+        message.creationSource === "mobile");
     if (!typedByUser) first = index;
   }
   if (first === -1 || Date.parse(rows[first]!.createdAt!) > seenUntilMs) return null;

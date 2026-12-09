@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
   CommandId,
+  MessageId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -11,6 +12,7 @@ import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAda
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
@@ -81,6 +83,57 @@ it.effect("marks a thread unread from a point, before or after its watermark", (
         (yield* projections.getThread(threadId)).lastVisitedAt,
         DateTime.subtract(unreadFrom, { milliseconds: 1 }),
       );
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("a typed send marks the thread read up to it; agent and server sends do not", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = ThreadId.make("thread:typed-send-read");
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("create-typed-send-read"),
+      threadId,
+      projectId: ProjectId.make("project:typed-send-read"),
+      title: "Read on send",
+      modelSelection: { instanceId, model: "gpt-5.1-codex" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const send = (
+      name: string,
+      createdBy: "user" | "agent",
+      creationSource: "web" | "mcp" | "server",
+    ) =>
+      orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`send-${name}`),
+        threadId,
+        messageId: MessageId.make(`send-${name}`),
+        text: name,
+        attachments: [],
+        dispatchMode: { type: "defer_start" },
+        createdBy,
+        creationSource,
+      });
+    yield* send("first", "user", "web");
+    yield* TestClock.adjust("1 minute");
+    yield* send("typed", "user", "web");
+    const readUpTo = DateTime.subtract(yield* DateTime.now, { milliseconds: 1 });
+    assert.deepEqual((yield* projections.getThread(threadId)).lastVisitedAt, readUpTo);
+    for (const [name, createdBy, creationSource] of [
+      ["agent", "agent", "mcp"],
+      ["resend", "user", "server"],
+    ] as const) {
+      yield* TestClock.adjust("1 minute");
+      yield* send(name, createdBy, creationSource);
+      assert.deepEqual((yield* projections.getThread(threadId)).lastVisitedAt, readUpTo);
     }
   }).pipe(Effect.provide(layerTest)),
 );

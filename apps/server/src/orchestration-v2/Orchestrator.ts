@@ -9804,6 +9804,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         },
       });
       projection = applyToProjection(projection, event);
+    } else if (
+      // Fork: a message the person typed marks everything before it read, on every client. Agent,
+      // scheduled and server sends (including server resends tagged "user") leave read state alone.
+      command.createdBy === "user" &&
+      (command.creationSource === "web" || command.creationSource === "mobile") &&
+      !isNativeMaintenanceCommand(command)
+    ) {
+      const now = yield* DateTime.now;
+      const readUpTo = DateTime.subtract(now, { milliseconds: 1 });
+      const lastVisitedAt = projection.thread.lastVisitedAt;
+      if (
+        lastVisitedAt === null ||
+        DateTime.toEpochMillis(readUpTo) > DateTime.toEpochMillis(lastVisitedAt)
+      ) {
+        const event = yield* emit(
+          events,
+          command,
+        )({
+          type: "thread.visit-recorded",
+          threadId: command.threadId,
+          providerInstanceId: projection.thread.providerInstanceId,
+          occurredAt: now,
+          payload: { lastVisitedAt: readUpTo },
+        });
+        projection = applyToProjection(projection, event);
+      }
     }
 
     // A run the thread queues for itself continues the task of the run that sent it.
