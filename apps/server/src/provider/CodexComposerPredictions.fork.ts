@@ -89,12 +89,15 @@ export const makeCodexComposerPredictions = Effect.gen(function* () {
     const provider = providers[providerName];
     let endpoint: string;
     let headers: Record<string, string>;
+    // Only a rejected ChatGPT token is worth a forced refresh; a proxy key's 401 is not.
+    let generationUsesChatGptToken = true;
     if (provider?.base_url) {
       endpoint = `${provider.base_url.replace(/\/+$/, "")}/responses`;
       const token =
         provider.experimental_bearer_token ||
         (provider.env_key ? input.environment[provider.env_key] : undefined) ||
         (provider.requires_openai_auth ? auth.authToken : undefined);
+      generationUsesChatGptToken = token === auth.authToken;
       headers = {
         ...(token ? { authorization: `Bearer ${token}` } : {}),
         ...provider.http_headers,
@@ -170,7 +173,15 @@ export const makeCodexComposerPredictions = Effect.gen(function* () {
     };
     const response = yield* http.execute(
       HttpClientRequest.post(endpoint).pipe(
-        HttpClientRequest.setHeaders({ ...headers, accept: "text/event-stream" }),
+        // Codex's HTTP transport sends the turn metadata as a header; client_metadata mirrors it
+        // for websockets. The responses-lite header is left out: through CLIProxy it turned this
+        // request into HTTP 400 (Dec 9 live check), while the body marker alone succeeded.
+        HttpClientRequest.setHeaders({
+          ...headers,
+          accept: "text/event-stream",
+          session_id: input.nativeThreadId,
+          "x-codex-turn-metadata": encodeMetadata(metadata),
+        }),
         HttpClientRequest.bodyJsonUnsafe({
           model: input.model,
           stream: true,
@@ -215,7 +226,7 @@ export const makeCodexComposerPredictions = Effect.gen(function* () {
     if (response.status < 200 || response.status >= 300) {
       return yield* new PredictionError({
         reason: `generation HTTP ${response.status}`,
-        status: response.status,
+        ...(generationUsesChatGptToken ? { status: response.status } : {}),
       });
     }
     const result = yield* response.stream.pipe(
