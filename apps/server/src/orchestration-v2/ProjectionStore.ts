@@ -571,10 +571,11 @@ export interface ProjectionRecordFilter {
   readonly subagentIds?: ReadonlyArray<NodeId>;
   readonly subagentRunIds?: ReadonlyArray<RunId>;
   readonly subagentChildThreadIds?: ReadonlyArray<ThreadId>;
-  readonly openOrMatchingRemoteRun?: {
+  readonly followedRemoteRun?: {
     readonly environmentId: EnvironmentId;
     readonly threadId: ThreadId;
     readonly runId: RunId;
+    readonly runRequestedAt?: string;
   };
   readonly nodeIds?: ReadonlyArray<NodeId>;
   readonly nodeRunId?: RunId;
@@ -5485,12 +5486,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ${filter?.subagentChildThreadIds === undefined ? sql`` : sql`AND child_thread_id IN (SELECT value FROM json_each(${encodeIdList(filter.subagentChildThreadIds)}))`}
               ${filter?.subagentRunIds === undefined ? sql`` : sql`AND run_id IN (SELECT value FROM json_each(${encodeIdList(filter.subagentRunIds)}))`}
               ${
-                filter?.openOrMatchingRemoteRun === undefined
+                filter?.followedRemoteRun === undefined
                   ? sql``
                   : sql`
-                AND json_extract(payload_json, '$.remoteChild.environmentId') = ${filter.openOrMatchingRemoteRun.environmentId}
-                AND json_extract(payload_json, '$.remoteChild.threadId') = ${filter.openOrMatchingRemoteRun.threadId}
-                AND (json_type(payload_json, '$.result') = 'null' OR json_extract(payload_json, '$.remoteChild.runId') = ${filter.openOrMatchingRemoteRun.runId})
+                AND json_extract(payload_json, '$.remoteChild.environmentId') = ${filter.followedRemoteRun.environmentId}
+                AND json_extract(payload_json, '$.remoteChild.threadId') = ${filter.followedRemoteRun.threadId}
+                AND (
+                  json_type(payload_json, '$.result') = 'null'
+                  OR json_extract(payload_json, '$.remoteChild.runId') = ${filter.followedRemoteRun.runId}
+                  OR julianday(json_extract(payload_json, '$.remoteChild.runRequestedAt')) >
+                    julianday(${filter.followedRemoteRun.runRequestedAt ?? null})
+                )
               `
               }
               ${

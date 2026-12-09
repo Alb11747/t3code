@@ -378,7 +378,13 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
     }),
   );
 
-  it.effect.each(["explicit", "follower", "follower with a newer parent run"] as const)(
+  const overlappingFollowups = [
+    "explicit",
+    "follower",
+    "follower with a newer parent run",
+    "newer explicit already settled",
+  ] as const;
+  it.effect.each(overlappingFollowups)(
     "records one remote follow-up when the %s records it first",
     (first) =>
       Effect.gen(function* () {
@@ -412,11 +418,13 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
         });
 
         const runId = RunId.make("run:on-the-box-later");
+        const lateFollower = first === "newer explicit already settled";
+        const explicitFirst = first === "explicit" || lateFollower;
         const explicit = orchestrator.dispatch({
           ...request,
           commandId: CommandId.make(`command:explicit:${first}`),
           task: "Summarize the check.",
-          remoteChild: { ...remoteChild, runId },
+          remoteChild: { ...remoteChild, runId, runRequestedAt: "2026-12-09T04:00:02.000Z" },
           completionWake: "always",
         });
         const follower = orchestrator.dispatch({
@@ -424,7 +432,10 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
           commandId: CommandId.make(`command:follower:${first}`),
           parentThreadId: parent.threadId,
           taskId: source.id,
-          remoteRunId: runId,
+          remoteRunId: lateFollower ? RunId.make("run:older-on-the-box") : runId,
+          remoteRunRequestedAt: lateFollower
+            ? "2026-12-09T04:00:01.000Z"
+            : "2026-12-09T04:00:02.000Z",
         });
         if (first === "follower with a newer parent run") {
           const sink = yield* EventSink.EventSinkV2;
@@ -464,7 +475,7 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
             ],
           });
         }
-        yield* first === "explicit" ? explicit : follower;
+        yield* explicitFirst ? explicit : follower;
         const recorded = (yield* projection).subagents.find((task) => task.id !== source.id)!;
         const complete = orchestrator.dispatch({
           type: "delegated_task.remote.complete",
@@ -476,7 +487,7 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
           stoppedThere: "ran-out",
         });
         if (first !== "explicit") yield* complete;
-        yield* first === "explicit" ? follower : explicit;
+        yield* explicitFirst ? follower : explicit;
         if (first === "explicit") yield* complete;
 
         const final = yield* projection;

@@ -532,6 +532,25 @@ const make = Effect.gen(function* () {
     },
   );
 
+  const remoteRunRequestedAt = Effect.fn("RemoteDelegation.remoteRunRequestedAt")(
+    function* (
+      scope: McpInvocationContext.McpInvocationScope,
+      environmentId: EnvironmentId,
+      threadId: ThreadId,
+      runId: RunId,
+    ) {
+      const read = yield* forwarding.readThread(scope, environmentId, {
+        threadId,
+        limit: 1,
+        maxCharsPerItem: 1,
+        runLimit: 50,
+      });
+      return read.recentRuns.find((run) => run.runId === runId)?.requestedAt;
+    },
+    Effect.tapError((cause) => Effect.logWarning("Unable to read linked run creation time", cause)),
+    Effect.orElseSucceed(() => undefined),
+  );
+
   const followUp: RemoteDelegation["Service"]["followUp"] = Effect.fn("RemoteDelegation.followUp")(
     function* (scope, environmentId, request, sent) {
       // A steer joins a run that is already some task's, or no one's.
@@ -580,6 +599,9 @@ const make = Effect.gen(function* () {
       const commandId = CommandId.make(
         `command:remote-followup:${encodeURIComponent(parentThreadId)}:${encodeURIComponent(environmentId)}:${encodeURIComponent(sent.messageId)}`,
       );
+      const requestedAt =
+        sent.runRequestedAt ??
+        (yield* remoteRunRequestedAt(scope, environmentId, sent.threadId, sent.runId));
       const recorded = yield* threads
         .dispatch({
           type: "delegated_task.remote.request",
@@ -596,6 +618,10 @@ const make = Effect.gen(function* () {
             threadId: sent.threadId,
             label: previous.remoteChild.label,
             runId: sent.runId,
+            ...(sent.runCreatedSequence === undefined
+              ? {}
+              : { runCreatedSequence: sent.runCreatedSequence }),
+            ...(requestedAt === undefined ? {} : { runRequestedAt: requestedAt }),
           },
           status: openTaskStatus(sent.status, sent.queueHeld),
           completionWake: "always",
@@ -1200,6 +1226,12 @@ const make = Effect.gen(function* () {
       return false;
     }
     laterTurnPolls.delete(task.id);
+    const requestedAt = yield* remoteRunRequestedAt(
+      scope,
+      remote.environmentId,
+      remote.threadId,
+      latest,
+    );
     const recorded = yield* threads
       .dispatch({
         type: "delegated_task.remote.followup",
@@ -1207,6 +1239,7 @@ const make = Effect.gen(function* () {
         parentThreadId,
         taskId: task.id,
         remoteRunId: latest,
+        ...(requestedAt === undefined ? {} : { remoteRunRequestedAt: requestedAt }),
       })
       .pipe(
         // Refused once a Stop or cancel here took the task: the next look settles that.

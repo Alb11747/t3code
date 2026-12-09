@@ -35,7 +35,6 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Tracer from "effect/Tracer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -45,6 +44,7 @@ import { McpSchema, McpServer } from "effect/ai";
 import * as ServerConfig from "../config.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import { OrchestratorToolkit } from "../mcp/toolkits/orchestrator/tools.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -123,6 +123,7 @@ interface BoxThread {
   readonly laterError: Ref.Ref<string | null>;
   /** A later run's reply, after the task's own, as a follow-up message would leave. */
   readonly laterReply: Ref.Ref<string | null>;
+  readonly queuedReply: Ref.Ref<string | null>;
   /** The reply of the wake for the later run's delegated work. */
   readonly nestedReply: Ref.Ref<string | null>;
   /** The run the box names as that wake's answer, and the reply's run. */
@@ -137,7 +138,7 @@ interface BoxThread {
   readonly nested: Ref.Ref<boolean>;
   /** Completed once a wait there blocks on that task. */
   readonly nestedWaiting: Deferred.Deferred<void>;
-  /** That task settled and the run it woke answered, with `laterReply`. */
+  /** That task settled and the run it woke answered. */
   readonly nestedSettled: Deferred.Deferred<void>;
   /** Waiting there fails with this, as a thread deleted there does. */
   readonly gone: Ref.Ref<boolean>;
@@ -162,6 +163,10 @@ interface BoxThread {
   readonly sent: Ref.Ref<ReadonlyArray<string>>;
   /** The queued run started there; one wait on it then ends without it, as a timed-out wait does. */
   readonly queuedStarted: Deferred.Deferred<void>;
+  readonly queuedFinished: Deferred.Deferred<void>;
+  readonly queueHeld: Ref.Ref<boolean>;
+  readonly queueReceived: Ref.Ref<boolean>;
+  readonly receiptOrder: Ref.Ref<boolean>;
   /** Runs as the launch there is answered, before the laptop hears back. */
   readonly afterLaunch: Ref.Ref<Effect.Effect<void>>;
   /** Tracked background work the thread there still runs. */
@@ -188,6 +193,7 @@ const makeBoxThread = Effect.gen(function* () {
     error: yield* Ref.make<string | null>(null),
     laterError: yield* Ref.make<string | null>(null),
     laterReply: yield* Ref.make<string | null>(null),
+    queuedReply: yield* Ref.make<string | null>(null),
     nestedReply: yield* Ref.make<string | null>(null),
     nestedRunId: yield* Ref.make(boxWakeRunId),
     restart: yield* Ref.make<{ readonly of: RunId; readonly reply: string } | null>(null),
@@ -211,6 +217,10 @@ const makeBoxThread = Effect.gen(function* () {
     releaseStop: yield* Deferred.make<void>(),
     sent: yield* Ref.make<ReadonlyArray<string>>([]),
     queuedStarted: yield* Deferred.make<void>(),
+    queuedFinished: yield* Deferred.make<void>(),
+    queueHeld: yield* Ref.make(false),
+    queueReceived: yield* Ref.make(false),
+    receiptOrder: yield* Ref.make(true),
     afterLaunch: yield* Ref.make<Effect.Effect<void>>(Effect.void),
     backgroundWork: yield* Ref.make<ReadonlyArray<OrchestrationV2PendingBackgroundTask>>([]),
     real: yield* Ref.make<ThreadManagement.ThreadManagementService["Service"] | null>(null),
@@ -300,6 +310,9 @@ const boxToolkitLayer = (
       const model = yield* Ref.get(thread.executedModel);
       const sent = yield* Ref.get(thread.sent);
       const laterEnded = yield* Deferred.isDone(thread.laterFinished);
+      const queueReceived = yield* Ref.get(thread.queueReceived);
+      const queuedStarted = yield* Deferred.isDone(thread.queuedStarted);
+      const queuedFinished = yield* Deferred.isDone(thread.queuedFinished);
       return shell === null
         ? (null as never)
         : {
@@ -315,8 +328,21 @@ const boxToolkitLayer = (
                           ...runOf(laterEnded ? "completed" : "running"),
                           id: boxLaterRunId,
                           ordinal: 2,
+                          requestedAt: DateTime.makeUnsafe(1_000),
                         },
                       ]),
+                  ...(queueReceived
+                    ? [
+                        {
+                          ...runOf(
+                            queuedFinished ? "completed" : queuedStarted ? "running" : "queued",
+                          ),
+                          id: boxQueuedRunId,
+                          ordinal: 3,
+                          requestedAt: DateTime.makeUnsafe(2_000),
+                        },
+                      ]
+                    : []),
                 ],
             providerTurns: (model === null
               ? []
@@ -368,12 +394,23 @@ const boxToolkitLayer = (
         // The queued run's own task stays open while the follow-up ahead of it settles.
         if (input.runId === boxQueuedRunId) {
           yield* Deferred.await(thread.queuedStarted);
-          if (queuedStartSeen) return yield* Effect.never;
-          queuedStartSeen = true;
+          if (!queuedStartSeen) {
+            queuedStartSeen = true;
+            return {
+              threadId: input.threadId,
+              run: { id: boxQueuedRunId, status: "running" } as OrchestrationV2Run,
+              timedOut: true,
+            };
+          }
+          yield* Deferred.await(thread.queuedFinished);
+          const restarted = (yield* Ref.get(thread.restart))?.of === boxQueuedRunId;
           return {
             threadId: input.threadId,
-            run: { id: boxQueuedRunId, status: "running" } as OrchestrationV2Run,
-            timedOut: true,
+            run: {
+              id: restarted ? continuationOf(boxQueuedRunId) : boxQueuedRunId,
+              status: "completed",
+            } as OrchestrationV2Run,
+            timedOut: false,
           };
         }
         if (input.runId === boxLaterRunId) {
@@ -460,6 +497,7 @@ const boxToolkitLayer = (
         }
         const reply = yield* Ref.get(thread.reply);
         const later = yield* Ref.get(thread.laterReply);
+        const queued = yield* Ref.get(thread.queuedReply);
         const wakeReply = yield* Ref.get(thread.nestedReply);
         const wakeRunId = yield* Ref.get(thread.nestedRunId);
         const error = yield* Ref.get(thread.error);
@@ -499,6 +537,16 @@ const boxToolkitLayer = (
                     runId: boxLaterRunId,
                     text: laterError,
                     type: "error",
+                  },
+                ]),
+            ...(queued === null
+              ? []
+              : [
+                  {
+                    id: TurnItemId.make("item:queued-reply"),
+                    runId: boxQueuedRunId,
+                    text: queued,
+                    type: "assistant_message",
                   },
                 ]),
             ...(wakeReply === null
@@ -592,17 +640,35 @@ const boxToolkitLayer = (
         : Effect.die(`The box does not expect ${command.type}`),
     stopDelegatedTasks: (input) => recordStop(input.commandId, "delegated-tasks"),
     sendToThread: (input) =>
-      Ref.update(thread.sent, (seen) => [...seen, input.text]).pipe(
-        Effect.as(
-          (input.mode === "queue"
+      Effect.gen(function* () {
+        yield* Ref.update(thread.sent, (seen) => [...seen, input.text]);
+        if (input.mode === "queue") yield* Ref.set(thread.queueReceived, true);
+        const receiptOrder = yield* Ref.get(thread.receiptOrder);
+        // Simulate receipts for a later send and the run queued behind it.
+        return (
+          input.mode === "queue"
             ? {
-                run: { id: boxQueuedRunId, status: "queued", queueHeld: true },
+                run: {
+                  id: boxQueuedRunId,
+                  status: "queued",
+                  queueHeld: yield* Ref.get(thread.queueHeld),
+                  requestedAt: DateTime.makeUnsafe(1_000),
+                },
+                ...(receiptOrder ? { runCreatedSequence: 3 } : {}),
                 delivery: "queued",
                 message: { atToolBoundary: false },
               }
-            : { run: { id: boxLaterRunId, status: "running" }, delivery: "started" }) as never,
-        ),
-      ),
+            : {
+                run: {
+                  id: boxLaterRunId,
+                  status: "running",
+                  requestedAt: DateTime.makeUnsafe(1_000),
+                },
+                ...(receiptOrder ? { runCreatedSequence: 2 } : {}),
+                delivery: "started",
+              }
+        ) as never;
+      }),
   } satisfies Partial<Threads>;
   const layerBoxThreads = Layer.mock(ThreadManagement.ThreadManagementService)({
     getThreadShell: (threadId) =>
@@ -964,6 +1030,7 @@ const makeLaptop = (
       settings: Context.get(linking, ServerSettings.ServerSettingsService),
       orchestrator: Context.get(here, Orchestrator.OrchestratorV2),
       remote: Context.get(here, RemoteDelegation.RemoteDelegation),
+      forwarding: Context.get(here, PeerForwarding.PeerForwarding),
       threads: Context.get(here, ThreadManagement.ThreadManagementService),
       projections: Context.get(here, ProjectionStore.ProjectionStoreV2),
       sink: Context.get(here, EventSink.EventSinkV2),
@@ -2430,11 +2497,16 @@ it.effect("stopping the parent stops follow-up work on a task there that has its
 
 it.effect.each([
   { order: "sent", queuedFirst: false },
-  // Concurrent sends may be recorded here in the opposite order they run there.
   { order: "recorded out of order", queuedFirst: true },
+  {
+    order: "older receipt arrives after settlement",
+    queuedFirst: true,
+    settleBeforeOlderReceipt: true,
+  },
+  { order: "recorded out of order with an older peer", queuedFirst: true, receiptOrder: false },
 ])(
-  "both remote sends share a task that returns the settled thread reply ($order)",
-  ({ queuedFirst }) =>
+  "both remote sends share a task that returns the latest linked reply ($order)",
+  ({ queuedFirst, settleBeforeOlderReceipt = false, receiptOrder = true }) =>
     Effect.scoped(
       Effect.gen(function* () {
         const thread = yield* makeBoxThread;
@@ -2464,31 +2536,43 @@ it.effect.each([
           message: "Then the flaky suite.",
           mode: "queue",
         });
+        yield* Ref.set(thread.queueHeld, true);
+        yield* Ref.set(thread.receiptOrder, receiptOrder);
         const [first, second] = queuedFirst
           ? [sendQueued, sendFollowUp]
           : [sendFollowUp, sendQueued];
         const firstSent = yield* first;
+        expect(firstSent.isError, JSON.stringify(firstSent.structuredContent)).toBe(false);
         const taskId = (firstSent.structuredContent as { taskId: NodeId }).taskId;
-        const status = () =>
+        const readTask = () =>
           a.orchestrator
             .getThreadRecords(parentThreadId, ["subagents"], { subagentIds: [taskId] })
-            .pipe(Effect.map(({ subagents }) => subagents[0]?.status));
-        expect(yield* status()).toBe(queuedFirst ? "idle" : "running");
-        yield* TestClock.adjust("1 second");
-        const secondSent = yield* second;
-        expect(yield* status()).toBe(queuedFirst ? "running" : "idle");
-        const [followUp, queued] = queuedFirst ? [secondSent, firstSent] : [firstSent, secondSent];
-        const followUpId = (followUp.structuredContent as { taskId: NodeId }).taskId;
-        expect((queued.structuredContent as { taskId?: NodeId }).taskId).toBe(followUpId);
-
-        // The thread there settles on the queued run, after the follow-up's own run ended.
-        yield* Ref.set(thread.laterReply, "The slow suite passes too.");
-        yield* Ref.set(thread.queuedReply, "The flaky suite passes.");
-        yield* Deferred.succeed(thread.laterFinished, undefined);
-        expect(yield* taskResult(a, followUpId)).toMatchObject({
-          status: "completed",
-          result: "The flaky suite passes.",
+            .pipe(Effect.map(({ subagents }) => subagents[0]));
+        expect((yield* readTask())?.status).toBe(queuedFirst ? "idle" : "running");
+        const finish = Effect.gen(function* () {
+          yield* Ref.set(thread.laterReply, "The slow suite passes too.");
+          yield* Deferred.succeed(thread.laterFinished, undefined);
+          yield* Ref.set(thread.queuedReply, "The flaky suite passes.");
+          yield* Deferred.succeed(thread.queuedStarted, undefined);
+          yield* Deferred.succeed(thread.queuedFinished, undefined);
+          expect(yield* taskResult(a, taskId)).toMatchObject({
+            status: "completed",
+            result: "The flaky suite passes.",
+          });
         });
+        if (settleBeforeOlderReceipt) yield* finish;
+
+        const secondSent = yield* second;
+        expect(secondSent.isError, JSON.stringify(secondSent.structuredContent)).toBe(false);
+        expect(secondSent.structuredContent).toMatchObject({ taskId });
+        expect(yield* readTask()).toMatchObject({
+          status: settleBeforeOlderReceipt ? "completed" : "idle",
+          remoteChild: { runId: boxQueuedRunId },
+          prompt: "Then the flaky suite.",
+        });
+        if (!settleBeforeOlderReceipt) yield* finish;
+        const { subagents } = yield* a.orchestrator.getThreadRecords(parentThreadId, ["subagents"]);
+        expect(subagents.map((task) => task.id)).toEqual([delegated.taskId, taskId]);
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
@@ -2547,6 +2631,8 @@ it.effect.each([
         yield* Ref.set(thread.queuedReply, queuedReply);
         yield* Ref.set(thread.restart, { of, reply: restartReply });
         yield* Deferred.succeed(thread.laterFinished, undefined);
+        yield* Deferred.succeed(thread.queuedStarted, undefined);
+        yield* Deferred.succeed(thread.queuedFinished, undefined);
         expect(yield* taskResult(a, followUpId)).toMatchObject({
           status: "completed",
           result: "The flaky suite passes.",
@@ -2755,7 +2841,14 @@ const followUpsBehindEachOther = Effect.fnUntraced(function* (
       );
   const started = yield* send("Now run the slow suite too.");
   const queued = queueBehind ? yield* send("Then the e2e suite.", "queue") : undefined;
-  return { thread, a, b, started, queued, remoteThreadId, send };
+  const queueOnBox = () =>
+    a.forwarding.call(parentScope, OrchestratorToolkit.tools.t3_thread_send, box.environmentId, {
+      environmentId: box.environmentId,
+      threadId: remoteThreadId,
+      message: "Then the e2e suite.",
+      mode: "queue",
+    });
+  return { thread, a, b, started, queued, remoteThreadId, queueOnBox };
 });
 
 it.effect(
@@ -2784,9 +2877,9 @@ it.effect(
           });
           const before = yield* a.orchestrator.getThreadProjection(remoteThreadId);
           const parent = yield* a.orchestrator.getThreadProjection(parentThreadId);
-          const targetRunId = parent.subagents.find((task) => task.id === queued)?.remoteChild
-            ?.runId;
-          expect(before.runs.find((run) => run.id === targetRunId)?.status).toBe("queued");
+          const target = parent.subagents.find((task) => task.id === queued)?.remoteChild;
+          expect(target?.runCreatedSequence).toEqual(expect.any(Number));
+          expect(before.runs.find((run) => run.id === target?.runId)?.status).toBe("queued");
           const localRun = before.runs.find((run) => run.userMessageId === localMessageId);
           expect(localRun?.status).toBe("queued");
           expect(localRun?.queueHeld ?? false).toBe(false);
@@ -2827,6 +2920,7 @@ it.effect("a follow-up queued there runs here once its run starts there", () =>
             (stored) =>
               stored.event.type === "subagent.updated" &&
               stored.event.payload.id === queued &&
+              stored.event.payload.remoteChild?.runId === boxQueuedRunId &&
               stored.event.payload.status === "running",
           ),
           Stream.runHead,
@@ -2845,7 +2939,9 @@ it.effect("a follow-up queued there runs here once its run starts there", () =>
 it.effect("a follow-up ends here when its own run ends there, with another queued behind it", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { thread, a, started } = yield* followUpsBehindEachOther();
+      const { thread, a, started, queueOnBox } = yield* followUpsBehindEachOther(false);
+      const queued = yield* queueOnBox();
+      expect(queued).toMatchObject({ runId: boxQueuedRunId, delivery: "queued" });
       yield* Ref.set(thread.laterReply, "The slow suite passes too.");
       yield* Deferred.succeed(thread.laterFinished, undefined);
       expect(yield* taskResult(a, started)).toMatchObject({
@@ -2859,7 +2955,7 @@ it.effect("a follow-up ends here when its own run ends there, with another queue
 it.effect("a follow-up whose run there waits on its own task ends with the answer after it", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { thread, a, started, send } = yield* followUpsBehindEachOther(false);
+      const { thread, a, started, queueOnBox } = yield* followUpsBehindEachOther(false);
       // The follow-up's run there ends after delegating a review of its own.
       yield* Ref.set(thread.nested, true);
       yield* Ref.set(thread.laterReply, "Started the review.");
@@ -2870,8 +2966,8 @@ it.effect("a follow-up whose run there waits on its own task ends with the answe
       );
       expect(first).toBe("waiting there");
 
-      // The next send queues while the thread there is answering the review's result.
-      yield* send("Then the e2e suite.", "queue");
+      // Unrelated work queues there while this task is answering the review's result.
+      yield* queueOnBox();
       yield* Ref.set(thread.nestedReply, "The review found nothing.");
       yield* Deferred.succeed(thread.nestedSettled, undefined);
       expect(yield* taskResult(a, started)).toMatchObject({
@@ -2885,15 +2981,37 @@ it.effect("a follow-up whose run there waits on its own task ends with the answe
 it.effect("a follow-up keeps its own answer when an older box names another's restarted run", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { thread, a, b, started, send } = yield* followUpsBehindEachOther(false);
+      const { thread, a, b, started, queueOnBox } = yield* followUpsBehindEachOther(false);
       yield* Ref.set(b.descriptor, olderBox);
       yield* Ref.set(thread.nested, true);
       yield* Ref.set(thread.laterReply, "The slow suite passes too.");
       yield* Deferred.succeed(thread.laterFinished, undefined);
       yield* Deferred.await(thread.nestedWaiting);
 
-      // The send queued behind it runs and restarts there, and the box names that as the answer.
-      yield* send("Then the e2e suite.", "queue");
+      // A different open task for this thread can still be present in data from older builds.
+      yield* queueOnBox();
+      const { subagents } = yield* a.orchestrator.getThreadRecords(parentThreadId, ["subagents"]);
+      const source = subagents.find((task) => task.id === started)!;
+      const siblingId = NodeId.make("node:legacy-queued-followup");
+      yield* a.sink.write({
+        commandId: CommandId.make("command:legacy-queued-followup"),
+        events: [
+          {
+            type: "subagent.updated",
+            id: EventId.make("event:legacy-queued-followup"),
+            threadId: parentThreadId,
+            nodeId: siblingId,
+            driver: source.driver,
+            occurredAt: source.updatedAt,
+            payload: {
+              ...source,
+              id: siblingId,
+              remoteChild: { ...source.remoteChild!, runId: boxQueuedRunId },
+            },
+          },
+        ],
+      });
+      // The older box mistakes the other task's restarted run for this task's answer.
       yield* Ref.set(thread.nestedRunId, continuationOf(boxQueuedRunId));
       yield* Ref.set(thread.nestedReply, "The e2e suite passes.");
       yield* Deferred.succeed(thread.nestedSettled, undefined);

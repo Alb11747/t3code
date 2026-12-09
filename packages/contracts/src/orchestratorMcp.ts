@@ -992,6 +992,9 @@ export const OrchestratorMcpThreadSendResult = Schema.Struct({
   link: Schema.optional(Schema.String),
   messageId: MessageId,
   runId: RunId,
+  /** The receiving server's immutable run creation order, supplied to linked callers. */
+  runCreatedSequence: Schema.optional(NonNegativeInt),
+  runRequestedAt: Schema.optional(IsoDateTime),
   taskId: Schema.optional(NodeId),
   status: OrchestrationV2RunStatus,
   delivery: Schema.Literals(["started", "queued", "steered", "restarted"]),

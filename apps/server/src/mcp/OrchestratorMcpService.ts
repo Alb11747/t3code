@@ -5508,6 +5508,12 @@ const make = Effect.gen(function* () {
         link: threadLinkFor(scope, input.threadId, target.thread.title),
         messageId,
         runId: result.run.id,
+        ...(destination === undefined || result.runCreatedSequence === undefined
+          ? {}
+          : {
+              runCreatedSequence: result.runCreatedSequence,
+              runRequestedAt: DateTime.formatIso(result.run.requestedAt),
+            }),
         ...(result.run.delegatedTaskId === undefined ? {} : { taskId: result.run.delegatedTaskId }),
         status: runReceiptStatus(observed?.status ?? result.run.status, startOutcome),
         delivery: result.delivery,

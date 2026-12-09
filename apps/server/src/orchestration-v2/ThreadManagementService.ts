@@ -99,6 +99,7 @@ import { ClaudeKeepWarm } from "../provider/ClaudeKeepWarm.fork.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
+import { routerWorkQuotaPending } from "./RouterQuotaPause.fork.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
 export type ThreadManagementSendMode = "auto" | "queue" | "steer" | "restart";
@@ -212,6 +213,7 @@ export interface ThreadManagementSendResult {
   readonly dispatch: Orchestrator.OrchestratorV2DispatchResult;
   readonly message: OrchestrationV2ConversationMessage;
   readonly run: OrchestrationV2Run;
+  readonly runCreatedSequence?: number;
   readonly turnItem: Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }> | null;
   readonly delivery: "started" | "queued" | "steered" | "restarted";
 }
@@ -1280,12 +1282,11 @@ const make = Effect.gen(function* () {
         event.payload.runId !== run.id,
     )?.event;
     const restartedAsNextTurn = mode === "restart" && interrupt !== undefined;
-    const queuedAtDispatch = dispatched.storedEvents.some(
-      ({ event }) =>
-        event.type === "run.created" &&
-        event.payload.id === run.id &&
-        event.payload.status === "queued",
+    const runCreated = dispatched.storedEvents.find(
+      ({ event }) => event.type === "run.created" && event.payload.id === run.id,
     );
+    const queuedAtDispatch =
+      runCreated?.event.type === "run.created" && runCreated.event.payload.status === "queued";
     const delivery: ThreadManagementSendResult["delivery"] = restartedAsNextTurn
       ? "restarted"
       : queuedAtDispatch ||
@@ -1322,7 +1323,14 @@ const make = Effect.gen(function* () {
         }),
       );
     }
-    return { dispatch: dispatched, message, run, turnItem, delivery };
+    return {
+      dispatch: dispatched,
+      message,
+      run,
+      ...(runCreated === undefined ? {} : { runCreatedSequence: runCreated.sequence }),
+      turnItem,
+      delivery,
+    };
   });
 
   const submitRunOutput: ThreadManagementServiceShape["submitRunOutput"] = Effect.fn(
@@ -1473,7 +1481,7 @@ const make = Effect.gen(function* () {
           ? latestUnheldRun(runs.filter((candidate) => candidate.ordinal <= found.ordinal))
           : undefined) ??
         found;
-      if (receivingRun !== undefined) anchorRun = receivingRun;
+      anchorRun = current;
       targetRunId = current.id;
       const run = latestRestartContinuation(runs, current);
       const terminal = isTerminalRunStatus(run.status);
@@ -1617,6 +1625,15 @@ const make = Effect.gen(function* () {
       // The thread-wide check would count the runs left out above, so check the kept runs from
       // the result on, as that check does.
       const resultRun = progress.resultRun;
+      if (dropped.size > 0 && resultRun.status === "failed") {
+        const { thread, turnItems } = yield* getProjectThreadRecords(input, ["turnItems"], {
+          turnItemRunIds: [resultRun.id],
+          turnItemTypes: ["error"],
+        });
+        if (routerWorkQuotaPending(resultRun, thread, turnItems, yield* Clock.currentTimeMillis)) {
+          return undefined;
+        }
+      }
       const { pending, messages } =
         dropped.size === 0
           ? yield* orchestrator

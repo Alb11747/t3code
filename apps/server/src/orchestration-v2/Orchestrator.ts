@@ -13842,7 +13842,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
     const now = yield* DateTime.now;
-    const { environmentId, threadId, runId } = command.remoteChild;
+    const { environmentId, threadId, runId, runCreatedSequence, runRequestedAt } =
+      command.remoteChild;
     const sameThread = (task: OrchestrationV2Subagent) =>
       task.remoteChild?.environmentId === environmentId && task.remoteChild.threadId === threadId;
     const matchingRun =
@@ -13857,10 +13858,44 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command,
         events,
         matchingRun,
-        matchingRun.remoteChild,
+        {
+          ...matchingRun.remoteChild,
+          runCreatedSequence: runCreatedSequence ?? matchingRun.remoteChild.runCreatedSequence,
+          runRequestedAt: runRequestedAt ?? matchingRun.remoteChild.runRequestedAt,
+        },
         matchingRun.status,
         command.task,
       );
+      return;
+    }
+    // Linked send receipts can arrive in reverse order. A newer task owns the wake even
+    // if it has already settled. Record its identity for retries without retargeting it.
+    const newerTask = parentProjection.subagents.findLast((task) => {
+      const bound = task.remoteChild;
+      if (!sameThread(task) || bound === undefined) return false;
+      if (bound.runCreatedSequence !== undefined && runCreatedSequence !== undefined) {
+        return bound.runCreatedSequence > runCreatedSequence;
+      }
+      return (
+        bound.runRequestedAt !== undefined &&
+        runRequestedAt !== undefined &&
+        Date.parse(bound.runRequestedAt) > Date.parse(runRequestedAt)
+      );
+    });
+    if (newerTask !== undefined) {
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "subagent.updated",
+        threadId: command.parentThreadId,
+        ...(newerTask.runId === null ? {} : { runId: newerTask.runId }),
+        nodeId: newerTask.id,
+        driver: newerTask.driver,
+        providerInstanceId: newerTask.providerInstanceId,
+        occurredAt: now,
+        payload: newerTask,
+      });
       return;
     }
     const parentRun = parentProjection.runs.find(
@@ -13896,7 +13931,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command,
         events,
         open,
-        { ...open.remoteChild, ...command.remoteChild },
+        { ...open.remoteChild, ...command.remoteChild, runCreatedSequence, runRequestedAt },
         command.status ?? open.status,
         command.task,
         command.completionWake,
@@ -14335,8 +14370,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const now = yield* DateTime.now;
     const taskId = idAllocator.derive.delegatedTaskNode({ commandId: command.commandId });
     const { backgroundWork: _sourceWork, ...sourceTask } = source;
-    const { stoppedThere: _stopped, stopCount: _stops, ...remote } = source.remoteChild;
-    const remoteChild = { ...remote, runId: command.remoteRunId };
+    const {
+      stoppedThere: _stopped,
+      stopCount: _stops,
+      runCreatedSequence: _sourceRunSequence,
+      runRequestedAt: _sourceRunRequestedAt,
+      ...remote
+    } = source.remoteChild;
+    const remoteChild = {
+      ...remote,
+      runId: command.remoteRunId,
+      ...(command.remoteRunRequestedAt === undefined
+        ? {}
+        : { runRequestedAt: command.remoteRunRequestedAt }),
+    };
     const emitEvent = emit(events, command);
     yield* emitEvent({
       type: "subagent.updated",
@@ -14351,9 +14398,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         updatedAt: now,
       },
     });
+    // Another send may have settled while the follower was reading the remote run.
     const { subagents } = yield* projectionStore
       .getThreadRecords(command.parentThreadId, ["subagents"], {
-        openOrMatchingRemoteRun: remoteChild,
+        followedRemoteRun: remoteChild,
       })
       .pipe(mapDispatchError(command));
     if (subagents.some((task) => task.id !== source.id)) return;

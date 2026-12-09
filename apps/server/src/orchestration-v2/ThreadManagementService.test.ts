@@ -20,6 +20,7 @@ import {
   ProviderInstanceId,
   RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
@@ -42,6 +43,7 @@ import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import { ROUTER_WORK_QUOTA_PAUSE } from "./RouterQuotaPause.fork.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -1036,12 +1038,20 @@ it.effect("a run's delegated work does not include a message queued behind it", 
         id,
         ordinal,
         status,
+        userMessageId: MessageId.make(`message:${id}`),
         startedAt: status === "queued" ? null : at(end - 1),
         completedAt: status === "completed" ? at(end) : null,
       }) as unknown as OrchestrationV2Run;
     // The run ended; another message was sent to the thread and waits behind it.
     let runs = [run(runId, 1, "completed", 1), run(queuedRunId, 2, "queued", 0)];
-    let messages: Array<object> = [{ runId: queuedRunId, role: "user", createdBy: "agent" }];
+    const send = (id: RunId, text: string) => ({
+      id: MessageId.make(`message:${id}`),
+      runId: id,
+      role: "user",
+      createdBy: "agent",
+      text,
+    });
+    let messages = [send(queuedRunId, "Run the next suite.")];
     let subagents: Array<object> = [];
     const stored = (sequence: number, event: object) =>
       ({ sequence, event: { threadId, ...event } }) as unknown as OrchestrationV2StoredEvent;
@@ -1066,7 +1076,9 @@ it.effect("a run's delegated work does not include a message queued behind it", 
                   thread: { id: threadId, projectId, deletedAt: null },
                   runs,
                   // Only a read of the runs' own messages sees the send; the other reads monitor notices.
-                  messages: filter?.messageRunIds === undefined ? [] : messages,
+                  messages: messages.filter((message) =>
+                    filter?.messageRunIds?.includes(message.runId),
+                  ),
                   subagents,
                   providerThreads: [],
                 }) as unknown as OrchestrationV2ThreadProjection,
@@ -1097,11 +1109,97 @@ it.effect("a run's delegated work does not include a message queued behind it", 
     yield* Effect.raceFirst(Deferred.await(subscribed), Fiber.await(fiber));
     subagents = [{ runId, status: "completed" }];
     runs = [...runs, run(wakeRunId, 3, "completed", 3)];
-    messages = [...messages, { runId: wakeRunId, role: "user", delegatedCompletion: {} }];
+    const wake = {
+      ...send(wakeRunId, "The task completed."),
+      delegatedCompletion: { parentRunId: runId, generation: 1, taskIds: [] },
+    };
+    messages = [...messages, wake];
     yield* Queue.offer(events, stored(1, { type: "subagent.updated", payload: {} }));
     expect(yield* Fiber.join(fiber)).toMatchObject({
       timedOut: false,
       resultRun: { id: wakeRunId, status: "completed" },
+    });
+  }),
+);
+
+it.effect("a scoped wait follows a queued run after another run starts ahead of it", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:wait-queued-reordered");
+    const threadId = ThreadId.make("thread:wait-queued-reordered");
+    const runId = RunId.make("run:queued-first");
+    const aheadRunId = RunId.make("run:started-first");
+    const subscribed = yield* Deferred.make<void>();
+    const events = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
+    const run = (id: RunId, ordinal: number, status: OrchestrationV2Run["status"]) =>
+      ({
+        id,
+        ordinal,
+        status,
+        userMessageId: MessageId.make(`message:${id}`),
+        startedAt: status === "queued" ? null : DateTime.makeUnsafe(ordinal * 1_000),
+        completedAt: status === "queued" ? null : DateTime.makeUnsafe(ordinal * 2_000),
+      }) as unknown as OrchestrationV2Run;
+    let runs = [run(runId, 1, "queued")];
+    const layerTest = ThreadManagementService.layer.pipe(
+      Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
+      Layer.provide(
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          getThreadEventSequence: () => Effect.succeed(0),
+          restartContinuationPending: () => Effect.succeed(false),
+          streamStoredEventsFrom: (input) =>
+            input?.eventType === "run.updated"
+              ? Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
+                  Stream.drain,
+                  Stream.concat(Stream.fromQueue(events)),
+                )
+              : Stream.never,
+          getThreadRecords: (_threadId, _fields, filter) =>
+            Effect.sync(
+              () =>
+                ({
+                  thread: { id: threadId, projectId, deletedAt: null },
+                  runs,
+                  messages: runs
+                    .filter((run) => filter?.messageRunIds?.includes(run.id))
+                    .map((run) => ({
+                      id: run.userMessageId,
+                      runId: run.id,
+                      role: "user",
+                      text: "Run the suite.",
+                    })),
+                  subagents: [],
+                  providerThreads: [],
+                }) as unknown as OrchestrationV2ThreadProjection,
+            ),
+        }),
+      ),
+      Layer.provide(ServerSettings.layerTest()),
+      Layer.provide(layerReceiptsTest),
+    );
+    const service = yield* ThreadManagementService.ThreadManagementService.pipe(
+      Effect.provide(layerTest),
+    );
+    const waited = yield* service
+      .waitForThread({
+        projectId,
+        threadId,
+        runId,
+        timeoutMs: 1_000,
+        untilDelegatedWorkSettled: true,
+      })
+      .pipe(Effect.forkChild);
+    yield* Deferred.await(subscribed);
+    // The queued run started after the other one and was assigned a new ordinal.
+    const target = run(runId, 3, "completed");
+    runs = [run(aheadRunId, 2, "completed"), target];
+    yield* Queue.offer(events, {
+      sequence: 1,
+      event: { type: "run.updated", threadId, payload: target },
+    } as unknown as OrchestrationV2StoredEvent);
+    yield* TestClock.adjust("1 second");
+    expect(yield* Fiber.join(waited)).toMatchObject({
+      timedOut: false,
+      resultRun: { id: runId, ordinal: 3, status: "completed" },
     });
   }),
 );
@@ -1114,21 +1212,28 @@ it.effect("a run's delegated work excludes an earlier run's tasks, not a later r
     const runId = RunId.make("run:thread-management:wait-earlier");
     const monitorRunId = RunId.make("run:thread-management:wait-earlier:monitor");
     const at = (seconds: number) => DateTime.makeUnsafe(seconds * 1_000);
+    const rootNodeId = NodeId.make("node:wait-earlier:root");
     const run = (id: RunId, ordinal: number) =>
       ({
         id,
         ordinal,
         status: "completed",
+        rootNodeId,
+        userMessageId: MessageId.make(`message:${id}`),
         startedAt: at(ordinal - 1),
         completedAt: at(ordinal),
       }) as unknown as OrchestrationV2Run;
     const monitorNotice = {
+      id: MessageId.make(`message:${monitorRunId}`),
       runId: monitorRunId,
       role: "user",
+      text: "Monitor update.",
       notification: { source: { kind: "monitor" }, outcome: "updated" },
     };
     // The earlier run's task is still running; a monitor update after the run lost its process.
     let monitorContinuationPending = true;
+    let scopedRun = run(runId, 2);
+    let settledOverride: "settled" | null = null;
     const layerTest = ThreadManagementService.layer.pipe(
       Layer.provide(Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({})),
       Layer.provide(
@@ -1137,14 +1242,41 @@ it.effect("a run's delegated work excludes an earlier run's tasks, not a later r
           restartContinuationPending: (pendingRun) =>
             Effect.sync(() => pendingRun.id === monitorRunId && monitorContinuationPending),
           streamStoredEventsFrom: () => Stream.never,
-          getThreadRecords: () =>
-            Effect.succeed({
-              thread: { id: threadId, projectId, deletedAt: null },
-              runs: [run(earlierRunId, 1), run(runId, 2), run(monitorRunId, 3)],
-              messages: [monitorNotice],
-              subagents: [{ runId: earlierRunId, status: "running" }],
-              providerThreads: [],
-            } as unknown as OrchestrationV2ThreadProjection),
+          getThreadRecords: (_threadId, fields) =>
+            Effect.sync(
+              () =>
+                ({
+                  thread: {
+                    id: threadId,
+                    projectId,
+                    deletedAt: null,
+                    archivedAt: null,
+                    settledOverride,
+                  },
+                  runs: [run(earlierRunId, 1), scopedRun, run(monitorRunId, 3)],
+                  messages: [monitorNotice],
+                  subagents: [{ runId: earlierRunId, status: "running" }],
+                  providerThreads: [],
+                  turnItems: fields.some((field) => field === "turnItems")
+                    ? [
+                        {
+                          id: TurnItemId.make("item:quota-pause"),
+                          type: "error",
+                          status: "failed",
+                          runId,
+                          nodeId: rootNodeId,
+                          ordinal: 1,
+                          updatedAt: at(2),
+                          failure: {
+                            class: "usage_limit",
+                            code: ROUTER_WORK_QUOTA_PAUSE,
+                            resetAt: DateTime.formatIso(at(60)),
+                          },
+                        },
+                      ]
+                    : [],
+                }) as unknown as OrchestrationV2ThreadProjection,
+            ),
         }),
       ),
       Layer.provide(ServerSettings.layerTest()),
@@ -1172,6 +1304,17 @@ it.effect("a run's delegated work excludes an earlier run's tasks, not a later r
       timedOut: false,
       resultRun: { id: runId },
     });
+
+    // The same scoped wait must also wait for the fork's automatic quota recovery.
+    scopedRun = { ...scopedRun, status: "failed" };
+    const quotaPaused = yield* service.waitForThread(wait).pipe(Effect.forkChild);
+    yield* TestClock.adjust("1 second");
+    expect(yield* Fiber.join(quotaPaused)).toMatchObject({ timedOut: true });
+    settledOverride = "settled";
+    expect(yield* service.waitForThread(wait)).toMatchObject({
+      timedOut: false,
+      resultRun: { id: runId, status: "failed" },
+    });
   }),
 );
 
@@ -1190,19 +1333,27 @@ it.effect("a run's delegated work follows its task results into later runs, not 
         id,
         ordinal,
         status,
+        userMessageId: MessageId.make(`message:${id}`),
         startedAt: at(end - 1),
         completedAt: status === "completed" ? at(end) : null,
       }) as unknown as OrchestrationV2Run;
-    const send = (id: RunId) => ({ runId: id, role: "user", createdBy: "agent" });
-    const wake = (id: RunId, parentRunId: RunId) => ({
+    const send = (id: RunId) => ({
+      id: MessageId.make(`message:${id}`),
       runId: id,
       role: "user",
+      createdBy: "agent",
+      text: "Run the next suite.",
+    });
+    const wake = (id: RunId, parentRunId: RunId) => ({
+      ...send(id),
+      id: MessageId.make(`message:wake:${id}`),
+      text: "The task completed.",
       delegatedCompletion: { parentRunId, generation: 1, taskIds: [] },
     });
     // A send started after the run delegated a task of its own, whose result was later
     // steered into the send's run.
     let runs = [run(runId, 1, "completed", 1), run(sendRunId, 2, "running", 2)];
-    let messages: Array<object> = [send(sendRunId), wake(sendRunId, runId)];
+    let messages = [send(sendRunId), wake(sendRunId, runId)];
     let subagents: Array<object> = [{ runId, status: "completed" }];
     const stored = (sequence: number, event: object) =>
       ({ sequence, event: { threadId, ...event } }) as unknown as OrchestrationV2StoredEvent;
@@ -1212,7 +1363,11 @@ it.effect("a run's delegated work follows its task results into later runs, not 
         Layer.mock(Orchestrator.OrchestratorV2)({
           getThreadEventSequence: () => Effect.succeed(0),
           restartContinuationPending: () => Effect.succeed(false),
-          delegatedTaskResultPending: () => Effect.succeed(false),
+          readDelegatedTaskResult: () =>
+            Effect.sync(() => ({
+              pending: false,
+              messages: messages as unknown as OrchestrationV2ThreadProjection["messages"],
+            })),
           streamStoredEventsFrom: (input) =>
             input?.eventType === "subagent.updated"
               ? Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
@@ -1226,7 +1381,9 @@ it.effect("a run's delegated work follows its task results into later runs, not 
                 ({
                   thread: { id: threadId, projectId, deletedAt: null },
                   runs,
-                  messages: filter?.messageRunIds === undefined ? [] : messages,
+                  messages: messages.filter((message) =>
+                    filter?.messageRunIds?.includes(message.runId),
+                  ),
                   subagents,
                   providerThreads: [],
                 }) as unknown as OrchestrationV2ThreadProjection,
@@ -1909,13 +2066,20 @@ it.effect("a settled wait names the last answer, not a later compaction, as the 
     const service = yield* ThreadManagementService.ThreadManagementService.pipe(
       Effect.provide(layerTest),
     );
-    const result = yield* service.waitForThread({
+    const wait = {
       projectId,
       threadId,
-      runId: runIdOf("compact"),
       timeoutMs: 60 * 60 * 1_000,
       untilDelegatedWorkSettled: true,
+    };
+    expect(yield* service.waitForThread(wait)).toMatchObject({
+      timedOut: false,
+      run: { id: runIdOf("compact") },
+      resultRun: { id: runIdOf("answer") },
     });
-    expect(result).toMatchObject({ timedOut: false, resultRun: { id: runIdOf("answer") } });
+    expect(yield* service.waitForThread({ ...wait, runId: runIdOf("compact") })).toMatchObject({
+      timedOut: false,
+      resultRun: { id: runIdOf("compact") },
+    });
   }),
 );

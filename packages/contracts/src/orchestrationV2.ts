@@ -1236,6 +1236,10 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
   title: Schema.optional(Schema.String),
   /** The run there that carries the task; absent on tasks recorded before it was kept. */
   runId: Schema.optional(RunId),
+  /** The peer's creation sequence for this run, when returned in its send receipt. */
+  runCreatedSequence: Schema.optional(NonNegativeInt),
+  /** Creation time for comparisons with peers and tasks without a creation sequence. */
+  runRequestedAt: Schema.optional(IsoDateTime),
   /**
    * Nothing is left to stop there: a stop reached it, was refused for good, or the thread
    * or link is gone. A run ending there by itself sets it too, unless the task here was
@@ -4789,6 +4793,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     taskId: NodeId,
     /** The later run there the follow-up carries. */
     remoteRunId: RunId,
+    remoteRunRequestedAt: Schema.optional(IsoDateTime),
   }),
   /**
    * Owes a stop to the thread there of a remote task that already has its result, as Stop on
