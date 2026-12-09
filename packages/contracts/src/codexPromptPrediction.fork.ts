@@ -53,5 +53,8 @@ export function withoutLiveCodexConfig<Instance extends ProviderInstanceLike>(
 ): Instance {
   if (codexInstancePromptPrediction(instance) === undefined) return instance;
   const { promptSuggestions: _live, ...config } = instance.config as Record<string, unknown>;
-  return { ...instance, config };
+  // A default instance built without a config compares equal to one holding only the switch.
+  if (Object.keys(config).length > 0) return { ...instance, config };
+  const { config: _empty, ...rest } = instance;
+  return rest as Instance;
 }

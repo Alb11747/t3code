@@ -418,8 +418,10 @@ describe("Codex composer predictions", () => {
               })
             : base.request(method as never, params as never)) as typeof base.request,
       };
+      const requests: Array<{ method: string; headers: Record<string, string | undefined> }> = [];
       const http = HttpClient.make((request) =>
         Effect.sync(() => {
+          requests.push({ method: request.method, headers: request.headers });
           if (request.headers.authorization !== "Bearer fresh-token")
             return HttpClientResponse.fromWeb(request, new Response(null, { status: 401 }));
           if (request.method === "GET")
@@ -437,6 +439,13 @@ describe("Codex composer predictions", () => {
       assert.equal(yield* predictions.predict({ ...requestInput, client }), "Next");
       assert.deepEqual(refreshes, [false, true]);
       assert.equal(generations, 1);
+      const generation = requests.find((request) => request.method === "POST")!;
+      assert.isUndefined(generation.headers["x-openai-internal-codex-responses-lite"]);
+      assert.equal(generation.headers.session_id, "native-thread");
+      assert.equal(
+        JSON.parse(generation.headers["x-codex-turn-metadata"]!).thread_source,
+        "composer_predictions",
+      );
     }),
   );
 
@@ -498,7 +507,46 @@ describe("Codex composer predictions", () => {
       withoutLiveCodexConfig({ ...on, config: { ...on.config, promptSuggestions: false } }),
       withoutLiveCodexConfig({ driver: "codex", config: { launchArgs: "--x" } }),
     );
+    assert.deepEqual(
+      withoutLiveCodexConfig({ driver: "codex", config: { promptSuggestions: true } }),
+      { driver: "codex" },
+      "Matches a default instance that has no config",
+    );
     const claude = { driver: "claude", config: { promptSuggestions: true } };
     assert.strictEqual(withoutLiveCodexConfig(claude), claude);
   });
+
+  it.effect("does not refresh the ChatGPT token for a proxy key's 401", () =>
+    Effect.gen(function* () {
+      const refreshes: Array<unknown> = [];
+      const base = clientFor({
+        model_provider: "proxy",
+        model_providers: {
+          proxy: { base_url: "https://proxy.example/v1", experimental_bearer_token: "bad-key" },
+        },
+      });
+      const client = {
+        ...base,
+        request: ((method: string, params: { refreshToken?: boolean }) => {
+          if (method === "getAuthStatus") refreshes.push(params.refreshToken);
+          return base.request(method as never, params as never);
+        }) as typeof base.request,
+      };
+      const http = HttpClient.make((request) =>
+        Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            request.method === "GET"
+              ? Response.json({ is_enabled: true, prompt: "Predict" })
+              : new Response(null, { status: 401 }),
+          ),
+        ),
+      );
+      const predictions = yield* makeCodexComposerPredictions.pipe(
+        Effect.provideService(HttpClient.HttpClient, http),
+      );
+      assert.isNull(yield* predictions.predict({ ...requestInput, client }));
+      assert.deepEqual(refreshes, [false]);
+    }),
+  );
 });
