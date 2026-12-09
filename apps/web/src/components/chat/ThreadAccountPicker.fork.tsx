@@ -30,6 +30,7 @@ import {
   subscribeDocumentActivity,
   subscribeDocumentReturn,
 } from "../../lib/documentActivity";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { cn } from "../../lib/utils";
@@ -232,9 +233,10 @@ function ThreadAccountPickerChip(
     canWaitForAccount &&
     props.contextTokens !== null &&
     props.contextTokens >= THREAD_ACCOUNT_MOVE_COMPACTION_MIN_TOKENS;
+  const formattingLocale = useFormattingLocale();
   const contextNote =
     props.contextTokens !== null && props.contextTokens > 0
-      ? gt`Switching re-sends the thread's ${{ tokens: formatContextWindowTokens(props.contextTokens) }} context as a cold cache write.`
+      ? gt`Switching re-sends the thread's ${{ tokens: formatContextWindowTokens(props.contextTokens, formattingLocale) }} context as a cold cache write.`
       : gt`Switching re-sends the thread's context as a cold cache write.`;
 
   const fail = (title: string, result: Parameters<typeof squashAtomCommandFailure>[0]) => {

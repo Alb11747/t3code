@@ -259,7 +259,7 @@ export function ThreadDetailsContext({
             label={gt({ context: "context window row label" })`Auto-compact`}
             fill={null}
             tone={null}
-            value={gt`at ${{ tokens: formatContextWindowTokens(autoCompactLimit) }}`}
+            value={gt`at ${{ tokens: formatContextWindowTokens(autoCompactLimit, formattingLocale) }}`}
             tooltip={
               <span className="text-foreground">
                 {gt`This thread compacts at ${{ tokens: autoCompactLimit.toLocaleString(locale) }} tokens, a limit set for it.`}

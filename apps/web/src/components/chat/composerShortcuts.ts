@@ -9,6 +9,7 @@ const COMPOSER_SHORTCUT_KEYS = [
   "modelPicker.toggle",
   "composer.increaseEffort",
   "composer.decreaseEffort",
+  "composer.toggleFastMode",
   "composer.host",
   "composer.effort",
   "composer.mode",

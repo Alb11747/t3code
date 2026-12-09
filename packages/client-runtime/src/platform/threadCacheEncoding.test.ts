@@ -125,9 +125,8 @@ describe("cooperative thread cache encoding", () => {
 
   it.effect("writes versions that clients without deferred-turn folds discard", () =>
     Effect.gen(function* () {
-      // Clients before deferred-turn folds read only 5 (full) and 6 (compact). They would open
-      // a `deferredTurn` anchor as a work-only fold and hide its replies.
-      const preDeferredTurnVersions = [5, 6];
+      // The previous fork client reads 7 and 8 and would open deferred turns as work-only folds.
+      const preDeferredTurnVersions = [5, 6, 7, 8];
       const projection = projectionWith(8);
       for (const format of ["full", "compact"] as const) {
         const payload = Option.getOrThrow(
@@ -138,7 +137,7 @@ describe("cooperative thread cache encoding", () => {
         // Their records hold no deferred-turn folds, so this client still reads them.
         const legacy = JSON.stringify({
           ...record,
-          schemaVersion: format === "full" ? 5 : 6,
+          schemaVersion: format === "full" ? 7 : 8,
         });
         expect((yield* decodeStoredThreadSnapshot(legacy)).snapshot.projection).toEqual(projection);
       }

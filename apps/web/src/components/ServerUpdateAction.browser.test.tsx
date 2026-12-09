@@ -187,6 +187,7 @@ describe("ServerUpdateAction", () => {
         serverLabel="Test server"
         fromVersion={fromVersion}
         targetVersion="0.0.46-nightly.20261015.3176.fork.3"
+        switchedOn={false}
       />,
     );
     await click(screen);

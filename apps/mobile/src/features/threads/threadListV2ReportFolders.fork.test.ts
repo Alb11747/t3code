@@ -1,9 +1,13 @@
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { makeThreadShellFixture } from "../../test-fixtures";
-import { buildThreadListV2Items, buildThreadListV2ListItems } from "./threadListV2";
+import {
+  buildThreadListV2Items,
+  buildThreadListV2ListItems,
+  visibleThreadListV2Threads,
+} from "./threadListV2";
 import { resolveThreadListV2ReportRollup } from "./threadListV2ReportFolders.fork";
 
 const environmentId = EnvironmentId.make("environment-1");
@@ -99,6 +103,54 @@ describe("thread list reporting-thread folders", () => {
     expect(keys).toContain(`v2-report-child:${key("child")}`);
     expect(keys).toContain(`v2-thread:${key("child")}`);
     expect(result.items.find((item) => item.reportFolder)?.reportFolder?.rollup).toBeNull();
+  });
+
+  it("keeps open reporting folders inside their project and selects each thread once", () => {
+    const project = ProjectId.make("first");
+    const otherProject = ProjectId.make("second");
+    const owner = thread("owner", { projectId: project });
+    const child = thread("child", {
+      projectId: project,
+      reportsTo: "owner",
+      hasPendingApprovals: true,
+    });
+    const other = thread("other", { projectId: otherProject });
+    const result = buildThreadListV2Items({
+      threads: [owner, child, other],
+      environmentId: null,
+      searchQuery: "",
+      now: NOW,
+      projectFolders: {
+        groups: [project, otherProject].map((projectId) => ({
+          key: projectId,
+          memberProjectRefs: [{ environmentId, projectId }],
+        })),
+        collapsedKeys: new Set(),
+        showAllKeys: new Set(),
+      },
+      reportFolders: { expandedOwnerKeys: new Set([key("owner")]) },
+    });
+    const rows = buildThreadListV2ListItems({
+      items: result.items,
+      projectFolders: result.projectFolders ?? null,
+      pendingTasks: [],
+    });
+    const rowKeys = rows.map((row) => row.key);
+    const ownerIndex = rowKeys.indexOf(`v2-thread:${key("owner")}`);
+    expect(rowKeys.slice(ownerIndex, ownerIndex + 3)).toEqual([
+      `v2-thread:${key("owner")}`,
+      `v2-report-folder:${key("owner")}`,
+      `v2-report-child:${key("child")}`,
+    ]);
+    expect(rowKeys.slice(-2)).toEqual([
+      `v2-project-folder:${otherProject}`,
+      `v2-thread:${key("other")}`,
+    ]);
+    expect(
+      visibleThreadListV2Threads(rows)
+        .map(({ id }) => id)
+        .sort(),
+    ).toEqual(["child", "other", "owner"]);
   });
 
   it("folds nothing under an owner that keeps its reporting threads at the top", () => {

@@ -89,6 +89,7 @@ import {
 } from "../../modelSelection";
 import { useTextGenerationTargets } from "../../textGenerators";
 import { ensureLocalApi, readLocalApi } from "../../localApi";
+import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
 import { isDefaultSidebarRowLayout, resolveSidebarRowLayout } from "../sidebar/sidebarRowLayout";
 import {
@@ -1984,6 +1985,7 @@ function ScopedCompactIdleThreadsRow() {
 }
 
 function IdleCompactionTierRow({ tier }: { readonly tier: IdleCompactionTierName }) {
+  const formattingLocale = useFormattingLocale();
   const setting = useSearchableSetting();
   const gt = useGT();
   const messages = useMessages();
@@ -2033,7 +2035,7 @@ function IdleCompactionTierRow({ tier }: { readonly tier: IdleCompactionTierName
                   ? gt`Mixed`
                   : computed === null
                     ? undefined
-                    : gt`Opus ${{ opus: formatContextWindowTokens(computed.opus) }} · Fable ${{ fable: formatContextWindowTokens(computed.fable) }}`
+                    : gt`Opus ${{ opus: formatContextWindowTokens(computed.opus, formattingLocale) }} · Fable ${{ fable: formatContextWindowTokens(computed.fable, formattingLocale) }}`
               }
               onCommit={(next) => {
                 if (next.trim() === "") {

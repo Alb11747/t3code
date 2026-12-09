@@ -530,7 +530,7 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
       subscriptionType = "max";
       const planObservedAt = "2026-12-02T00:00:01.000Z";
       yield* TestClock.adjust("1 second");
-      yield* instance!.snapshot.refreshUsage!;
+      yield* instance!.snapshot.refreshUsage!();
       const after = yield* instance!.snapshot.getSnapshot;
       expect(after.auth).toMatchObject({
         type: "max",
