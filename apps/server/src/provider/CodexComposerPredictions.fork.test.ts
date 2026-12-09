@@ -25,16 +25,29 @@ const sse = (text: string, terminal = "response.completed") =>
     .map((event) => `data: ${JSON.stringify(event)}\r\n\r\n`)
     .join("");
 
-function clientFor(config: Schema.Json, chatGpt = true, messages: ReadonlyArray<Schema.Json> = []) {
+const turnListRequests: Array<unknown> = [];
+
+function clientFor(
+  config: Schema.Json,
+  chatGpt = true,
+  messages: ReadonlyArray<Schema.Json> = [],
+  // Newest first, as thread/turns/list returns them with sortDirection "desc".
+  turns: ReadonlyArray<{ readonly items: ReadonlyArray<Schema.Json> }> = [{ items: messages }],
+) {
   // Test boundary: the app-server's generated request API is generic by method.
-  const request = ((method: string) =>
-    Effect.succeed(
-      method === "getAuthStatus"
-        ? { authMethod: chatGpt ? "chatgpt" : "apikey", authToken: "chatgpt-token" }
-        : method === "config/read"
-          ? { config }
-          : { thread: { turns: [{ items: messages }] } },
-    )) as CodexClient.CodexAppServerClient["Service"]["request"];
+  const request = ((method: string, params: unknown) => {
+    if (method === "getAuthStatus")
+      return Effect.succeed({
+        authMethod: chatGpt ? "chatgpt" : "apikey",
+        authToken: "chatgpt-token",
+      });
+    if (method === "config/read") return Effect.succeed({ config });
+    if (method === "thread/turns/list") {
+      turnListRequests.push(params);
+      return Effect.succeed({ data: turns });
+    }
+    return Effect.die(`unexpected app-server request ${method}`);
+  }) as CodexClient.CodexAppServerClient["Service"]["request"];
   return {
     request,
     raw: {
@@ -499,15 +512,15 @@ describe("Codex composer predictions", () => {
 
   it("leaves only the live switch out of the instance rebuild comparison", () => {
     const on = { driver: "codex", config: { promptSuggestions: true, launchArgs: "--x" } };
-    assert.deepEqual(withoutLiveCodexConfig(on), {
+    assert.deepEqual<unknown>(withoutLiveCodexConfig(on), {
       driver: "codex",
       config: { launchArgs: "--x" },
     });
-    assert.deepEqual(
+    assert.deepEqual<unknown>(
       withoutLiveCodexConfig({ ...on, config: { ...on.config, promptSuggestions: false } }),
       withoutLiveCodexConfig({ driver: "codex", config: { launchArgs: "--x" } }),
     );
-    assert.deepEqual(
+    assert.deepEqual<unknown>(
       withoutLiveCodexConfig({ driver: "codex", config: { promptSuggestions: true } }),
       { driver: "codex" },
       "Matches a default instance that has no config",
@@ -547,6 +560,46 @@ describe("Codex composer predictions", () => {
       );
       assert.isNull(yield* predictions.predict({ ...requestInput, client }));
       assert.deepEqual(refreshes, [false]);
+    }),
+  );
+
+  it.effect("reads only the newest page of turns, oldest message first", () =>
+    Effect.gen(function* () {
+      let history: Array<string> = [];
+      const http = HttpClient.make((request) =>
+        Effect.sync(() => {
+          if (request.method === "GET")
+            return HttpClientResponse.fromWeb(
+              request,
+              Response.json({ is_enabled: true, prompt: "Predict" }),
+            );
+          if (request.body._tag === "Uint8Array") {
+            const body = JSON.parse(new TextDecoder().decode(request.body.body));
+            history = body.input
+              .slice(0, -1)
+              .map((item: { content: Array<{ text: string }> }) => item.content[0]!.text);
+          }
+          return HttpClientResponse.fromWeb(request, new Response(sse('{"suggestion":null}')));
+        }),
+      );
+      const predictions = yield* makeCodexComposerPredictions.pipe(
+        Effect.provideService(HttpClient.HttpClient, http),
+      );
+      const turn = (n: number) => ({
+        items: [
+          { type: "userMessage", content: [{ type: "text", text: `ask ${n}` }] },
+          { type: "agentMessage", text: `reply ${n}` },
+        ],
+      });
+      turnListRequests.length = 0;
+      yield* predictions.predict({
+        ...requestInput,
+        client: clientFor({}, true, [], [turn(2), turn(1)]),
+      });
+      assert.deepEqual(turnListRequests, [
+        { threadId: "native-thread", limit: 10, sortDirection: "desc", itemsView: "full" },
+      ]);
+      assert.deepEqual(history, ["ask 1", "reply 1", "ask 2", "reply 2"]);
     }),
   );
 });
