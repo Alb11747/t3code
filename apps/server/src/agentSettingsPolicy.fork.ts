@@ -275,6 +275,8 @@ export interface AgentSettingsCheck {
   }>;
 }
 
+const UNMIGRATED_CLIENT_LISTS = ["favorites", "providerModelPreferences"] as const;
+
 const jsonEqual = (left: unknown, right: unknown): boolean =>
   JSON.stringify(left) === JSON.stringify(right);
 
@@ -308,6 +310,20 @@ export function checkAgentSettingsPatch(current: unknown, patch: unknown): Agent
     invalid.push({ path: forbidden, reason: "is not allowed" });
     return { denied, invalid };
   }
+  // Null means clients still hold these lists and copy them in once while it stays null; any write
+  // would drop the user's hidden models and favorites from clients that have not synced yet.
+  for (const key of UNMIGRATED_CLIENT_LISTS) {
+    if (
+      isRecord(current) &&
+      current[key] === null &&
+      isRecord(patch) &&
+      patch[key] !== undefined &&
+      patch[key] !== null
+    ) {
+      denied.push({ path: [key], owner: "user" });
+    }
+  }
+  if (denied.length > 0) return { denied, invalid };
   if (containsSecretReference(patch)) {
     denied.push({ path: [], owner: "user" });
     return { denied, invalid };

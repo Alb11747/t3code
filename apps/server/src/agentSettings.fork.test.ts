@@ -135,6 +135,16 @@ describe("agent settings policy", () => {
     expect(outcome(JSON.parse(json)).invalid).toEqual([path]);
   });
 
+  it.each([
+    ["favorites", { favorites: [] }],
+    ["model preferences", { providerModelPreferences: { codex: { modelOrder: ["a"] } } }],
+  ])("refuses %s while clients still hold them", (key, patch) => {
+    const unmigrated = { favorites: null, providerModelPreferences: null };
+    expect(
+      checkAgentSettingsPatch(unmigrated, patch).denied.map(({ path }) => path.join(".")),
+    ).toEqual([Object.keys(patch)[0]]);
+  });
+
   it("rejects a token limit that is not a positive whole number", () => {
     expect(
       outcome({ providerInstances: { codex: { config: { autoCompactLimits: { luna: "200k" } } } } })
