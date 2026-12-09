@@ -1708,7 +1708,7 @@ export function ExistingThreadSettingsRouteScreen({
     ) ?? null;
   const updateModelSelection = (selection: ModelSelection) =>
     selectThreadModel(route.params, selection);
-  // Fork: pacing and plan-only usage follow the thread's provider, not an unsent model choice.
+  // Fork: plan-only usage follows the thread's provider, not an unsent model choice.
   const threadProvider = serverConfig?.providers.find(
     (provider) => provider.instanceId === selectedThread.modelSelection.instanceId,
   );

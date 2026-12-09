@@ -16,7 +16,9 @@ interface ProviderInstanceLike {
 export function withoutLiveProviderConfig<Instance extends ProviderInstanceLike>(
   instance: Instance,
 ): Instance {
-  const live = LIVE_PROVIDER_CONFIG_KEYS[instance.driver];
+  const live = Object.hasOwn(LIVE_PROVIDER_CONFIG_KEYS, instance.driver)
+    ? LIVE_PROVIDER_CONFIG_KEYS[instance.driver]
+    : undefined;
   const config = instance.config;
   if (live === undefined || typeof config !== "object" || config === null) return instance;
   if (!live.some((key) => key in config)) return instance;

@@ -112,6 +112,8 @@ export const ThreadAccountState = Schema.NullOr(
     accounts: Schema.Array(UsageLimitSourceAccount),
     /** The account the router would use for this thread's next request, when it can tell. */
     next: Schema.NullOr(RouterAccountAlias),
+    /** Retired router steer; always null. Remove after one release (batch 3 = 2026-12-10). */
+    steer: Schema.optional(Schema.NullOr(RouterAccountAlias)),
     /** The account an account-bound conversation is tied to; only an explicit move changes it. */
     owner: Schema.NullOr(RouterAccountAlias),
     /** The host takes `compactFirst` on a set; older hosts omit it and would switch at once. */
@@ -195,6 +197,17 @@ const RoutedThread = Schema.NullOr(Schema.Struct({ id: ThreadId, title: Schema.S
 const routingNaming = <Account extends Schema.Top>(account: Account) =>
   Schema.NullOr(
     Schema.Struct({
+      /** Retired router steers; always empty. Remove after one release (batch 3 = 2026-12-10). */
+      steers: Schema.optional(
+        Schema.Array(
+          Schema.Struct({
+            provider: RouterProvider,
+            account,
+            active: Schema.Boolean,
+            expiresAt: Schema.optional(IsoDateTime),
+          }),
+        ),
+      ),
       pins: Schema.Array(
         Schema.Struct({
           account,
@@ -347,10 +360,14 @@ export const ThreadAccountUsage = Schema.Struct({
       routing: Schema.optional(routingNaming(AccountName)),
       routingCounts: Schema.optional(
         Schema.Struct({
+          /** Retired; always 0. Remove after one release (batch 3 = 2026-12-10). */
+          steers: Schema.optional(NonNegativeInt),
           pins: NonNegativeInt,
           held: NonNegativeInt,
           margins: NonNegativeInt,
           ends: NonNegativeInt,
+          /** Retired; always 0. Remove after one release (batch 3 = 2026-12-10). */
+          pace: Schema.optional(NonNegativeInt),
         }),
       ),
     }),

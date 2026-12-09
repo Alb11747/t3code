@@ -75,7 +75,7 @@ export function parseDelegatedUsageHoldNotice(messageId: string, prefix: string)
 const SAME_RESET_TOLERANCE_MS = 60_000;
 
 // Fields of `delegatedUsageHoldDetails` that make a new hold for the owner. The router re-checks
-// every few minutes and can flip reason, reserve, pacing, waiting, override or window flags while
+// every few minutes and can flip reason, reserve, waiting, override or window flags while
 // the hold is unchanged for the owner, and each extra notice re-reads the owner's whole context.
 const ACCOUNT = 0;
 const RESET = 1;

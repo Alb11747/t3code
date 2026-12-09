@@ -562,6 +562,8 @@ export const make = Effect.gen(function* () {
             instanceId: input.modelSelection.instanceId,
             accounts: [],
             next: null,
+            // Older clients require it; remove after one release (batch 3 = 2026-12-10).
+            steer: null,
             owner: null,
           };
     }
@@ -580,6 +582,8 @@ export const make = Effect.gen(function* () {
       instanceId: target.instanceId,
       accounts: target.accounts,
       next: alias(pick?.account),
+      // Older clients require it; remove after one release (batch 3 = 2026-12-10).
+      steer: null,
       owner: alias(pick?.owner),
       compactFirst: true,
       compactsHeld: true,
@@ -1403,6 +1407,8 @@ export const make = Effect.gen(function* () {
       return endsAt === undefined || account === null ? [] : [{ account, endsAt }];
     });
     const result: ThreadAccountRouting = {
+      // Older clients require it; remove after one release (batch 3 = 2026-12-10).
+      steers: [],
       pins,
       held: [...held.values()],
       margins,
@@ -1503,10 +1509,13 @@ export const make = Effect.gen(function* () {
                 ? { routing: routes && namedRouting(routes, namer(accounts)) }
                 : routes && {
                     routingCounts: {
+                      // Older clients require them; remove after one release (batch 3 = 2026-12-10).
+                      steers: 0,
                       pins: routes.pins.length,
                       held: routes.held?.length ?? 0,
                       margins: routes.margins?.length ?? 0,
                       ends: routes.ends?.length ?? 0,
+                      pace: 0,
                     },
                   }),
             };

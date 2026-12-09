@@ -1400,6 +1400,7 @@ describe("ThreadAccountService.routing", () => {
       const service = yield* ThreadAccountService.make;
       const routing = yield* service.routing({ sourceId: "hub" as never });
       expect(routing).toEqual({
+        steers: [],
         pins: [
           {
             account: OTHER,
