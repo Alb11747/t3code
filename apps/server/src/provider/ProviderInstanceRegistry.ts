@@ -13,6 +13,7 @@ import {
   type SettingsSecretSlot,
   withSettingsSecrets,
 } from "@t3tools/contracts";
+import { withoutLiveCodexConfig } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -80,8 +81,12 @@ const withoutPresentation = ({
 }: ProviderInstanceConfig) => runtime;
 
 // Labels and the usage access grant must not stop the instance's sessions; drivers read the grant live.
+// Fork: Codex also reads its free prediction switch live.
 const runtimeEqual = (a: ProviderInstanceConfig, b: ProviderInstanceConfig): boolean =>
-  Equal.equals(withoutPresentation(a), withoutPresentation(b));
+  Equal.equals(
+    withoutPresentation(withoutLiveCodexConfig(a)),
+    withoutPresentation(withoutLiveCodexConfig(b)),
+  );
 
 // Drivers stamp the presentation they were created with into every snapshot, so a renamed
 // instance kept live restamps what it reports.

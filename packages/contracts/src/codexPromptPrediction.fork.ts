@@ -23,17 +23,35 @@ interface ProviderInstanceLike {
   readonly config?: unknown;
 }
 
+/** The instance's stored fork setting, or undefined when it has none. */
+export function codexInstancePromptPrediction(instance: ProviderInstanceLike): boolean | undefined {
+  if (instance.driver !== "codex") return undefined;
+  const config = instance.config;
+  return typeof config === "object" &&
+    config !== null &&
+    "promptSuggestions" in config &&
+    typeof config.promptSuggestions === "boolean"
+    ? config.promptSuggestions
+    : undefined;
+}
+
 /** Whether any enabled Codex instance turns the fork's free prediction on. */
 export function codexPromptPredictionEnabled(settings: {
   readonly providerInstances: Readonly<Record<string, ProviderInstanceLike>>;
 }): boolean {
   return Object.values(settings.providerInstances).some(
-    (instance) =>
-      instance.driver === "codex" &&
-      instance.enabled !== false &&
-      typeof instance.config === "object" &&
-      instance.config !== null &&
-      "promptSuggestions" in instance.config &&
-      instance.config.promptSuggestions === true,
+    (instance) => instance.enabled !== false && codexInstancePromptPrediction(instance) === true,
   );
+}
+
+/**
+ * The instance config without the keys Codex reads live, so changing them does not rebuild the
+ * instance and interrupt its running turns.
+ */
+export function withoutLiveCodexConfig<Instance extends ProviderInstanceLike>(
+  instance: Instance,
+): Instance {
+  if (codexInstancePromptPrediction(instance) === undefined) return instance;
+  const { promptSuggestions: _live, ...config } = instance.config as Record<string, unknown>;
+  return { ...instance, config };
 }
