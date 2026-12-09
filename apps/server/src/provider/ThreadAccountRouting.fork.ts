@@ -35,6 +35,9 @@ const STEER_RENEWAL = "6 hours";
 // Turn starts share a few effect-worker slots, so a dead hub must not hold them; a missed renewal
 // only lets the week-long pin run a little closer to expiry.
 const TURN_PIN_TIMEOUT = "3 seconds";
+// Each pin restarts the router's hold on the session and labels it cold, so a turn re-sends an
+// unchanged pin only once it is this close to expiring (Dec 9: a busy thread re-pinned every turn).
+const PIN_RENEW_BEFORE_MS = 24 * 60 * 60 * 1000;
 // Applying a move reads the router's pick, pins and records the choice: a few hub round trips.
 const MOVE_TIMEOUT = "10 seconds";
 
@@ -237,6 +240,8 @@ export class ThreadAccountRouting extends Context.Reference<{
    * sends, so only this process's turns need it gone, and a restart leaves the warning shown.
    */
   readonly oweUnpin: (threadId: ThreadId, owed: ReadonlyArray<OwedUnpin>) => Effect.Effect<void>;
+  /** Makes the next turn send the thread's pin again; call when the pin changes elsewhere. */
+  readonly forgetPin: (threadId: ThreadId) => Effect.Effect<void>;
 }>("t3/provider/ThreadAccountRouting", {
   defaultValue: () => ({
     prepareTurn: () => Effect.succeed(false),
@@ -246,6 +251,7 @@ export class ThreadAccountRouting extends Context.Reference<{
     cancelMove: () => Effect.void,
     pendingMove: () => Effect.undefined,
     oweUnpin: () => Effect.void,
+    forgetPin: () => Effect.void,
   }),
 }) {}
 
@@ -258,6 +264,10 @@ export const make = Effect.gen(function* () {
   const failedWaitingPins = new Set<ThreadId>();
   const pendingMoves = new Map<ThreadId, DeferredAccountMove>();
   const owedUnpins = new Map<ThreadId, ReadonlyArray<OwedUnpin>>();
+  // The last pin each thread's turn start confirmed. In memory: after a restart the first turn
+  // pins again, and any change of account, stall, move or session sends a new pin. A pin removed
+  // outside T3 (AgentBridge, proxy_control) is not detected until it nears expiry.
+  const confirmedPins = new Map<ThreadId, { readonly key: string; readonly expiresAtMs: number }>();
 
   // A pin left behind by going back to Automatic keeps the thread waiting on its old account, so
   // each turn retries it; a hub that still does not answer costs the turn at most the pin timeout.
@@ -276,7 +286,7 @@ export const make = Effect.gen(function* () {
           : Effect.gen(function* () {
               const hub = yield* sources.hub(entry.sourceId);
               if (hub === null) return yield* Effect.fail("Router control is unavailable.");
-              yield* sources.unpin(hub, entry.sessions);
+              yield* sources.unpin(hub, entry.sessions, threadId);
               yield* Effect.logInfo("Removed a router pin left from going back to Automatic.", {
                 threadId,
                 sourceId: entry.sourceId,
@@ -353,6 +363,7 @@ export const make = Effect.gen(function* () {
       : yield* applyPendingMove(input.appThread.id, input.providerThread);
     if (moved !== null) {
       failedWaitingPins.delete(input.appThread.id);
+      confirmedPins.delete(input.appThread.id);
       return moved;
     }
     const choice = threadAccountChoiceFor(
@@ -379,6 +390,7 @@ export const make = Effect.gen(function* () {
     const routerProvider = routerProviderOf(input.providerThread.driver);
     if (!choice || !routerProvider) {
       failedWaitingPins.delete(input.appThread.id);
+      confirmedPins.delete(input.appThread.id);
       return drops;
     }
     const provider = (yield* providers.getProviders).find(
@@ -399,6 +411,7 @@ export const make = Effect.gen(function* () {
     const hubSource = provider ? instanceAccountHub(provider, snapshots) : null;
     if (hubSource?.id !== choice.sourceId) {
       failedWaitingPins.delete(input.appThread.id);
+      confirmedPins.delete(input.appThread.id);
       return drops;
     }
     if (!stall) failedWaitingPins.delete(input.appThread.id);
@@ -407,14 +420,28 @@ export const make = Effect.gen(function* () {
       if (!session) return false;
       const hub = yield* sources.hub(choice.sourceId);
       if (hub === null) return false;
+      const account = (yield* sources.routerAlias(choice.sourceId))(choice.account);
+      const key = [choice.sourceId, session, account, stall, drops].join("\0");
+      const now = yield* DateTime.now;
+      const confirmed = confirmedPins.get(input.appThread.id);
+      if (
+        confirmed?.key === key &&
+        confirmed.expiresAtMs - DateTime.toEpochMillis(now) > PIN_RENEW_BEFORE_MS
+      ) {
+        return true;
+      }
+      confirmedPins.delete(input.appThread.id);
+      const expiresAt = controlExpiry(now);
       yield* sources.pin(hub, {
         sessions: [session],
-        account: (yield* sources.routerAlias(choice.sourceId))(choice.account),
+        account,
         stall,
-        expiresAt: controlExpiry(yield* DateTime.now),
+        expiresAt,
         renew: true,
         move: drops,
+        threadId: input.appThread.id,
       });
+      confirmedPins.set(input.appThread.id, { key, expiresAtMs: Date.parse(expiresAt) });
       return true;
     }).pipe(
       Effect.timeout(TURN_PIN_TIMEOUT),
@@ -516,6 +543,7 @@ export const make = Effect.gen(function* () {
     cancelMove,
     pendingMove,
     oweUnpin,
+    forgetPin: (threadId: ThreadId) => Effect.sync(() => void confirmedPins.delete(threadId)),
   } satisfies (typeof ThreadAccountRouting)["Service"];
 });
 

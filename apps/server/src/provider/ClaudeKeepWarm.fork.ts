@@ -380,7 +380,7 @@ export const make = Effect.gen(function* () {
         detail: "Could not identify the quota router for this usage hold.",
       });
     }
-    yield* api.overrideUsageHold(config, session, expiresAt);
+    yield* api.overrideUsageHold(config, session, expiresAt, turn.threadId);
     if (expiresAt === null) overridden.delete(session);
     else overridden.set(session, { sourceId: config.sourceId, url: config.url, expiresAt });
     cached = null;

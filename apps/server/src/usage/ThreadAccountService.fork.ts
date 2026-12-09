@@ -626,11 +626,12 @@ export const make = Effect.gen(function* () {
   const unpinSource = Effect.fn("ThreadAccounts.unpinSource")(function* (
     sourceId: UsageLimitSourceId,
     sessions: ReadonlyArray<string>,
+    threadId: ThreadId,
   ) {
     if (sessions.length === 0) return true;
     const hub = yield* sources.hub(sourceId);
     if (hub === null) return false;
-    yield* api.unpin(hub, sessions);
+    yield* api.unpin(hub, sessions, threadId);
     return true;
   });
 
@@ -934,6 +935,8 @@ export const make = Effect.gen(function* () {
     input: ThreadAccountSetInput,
     options?: { readonly compactFirst?: boolean },
   ) {
+    // This changes the router pin outside turn starts, so the next turn must not trust its memory.
+    yield* accountRouting.forgetPin(input.threadId);
     const waiting = yield* accountRouting.pendingMove(input.threadId);
     const thread = yield* threadOf(input.threadId);
     const target = yield* resolveTarget(thread.modelSelection.instanceId);
@@ -964,7 +967,7 @@ export const make = Effect.gen(function* () {
       const affectedSources = new Set([storedSourceId, target?.source.id]);
       const unconfirmed = yield* Effect.forEach(affectedSources, (id) =>
         Effect.gen(function* () {
-          if (id === undefined || (yield* unpinSource(id, sessions))) return [];
+          if (id === undefined || (yield* unpinSource(id, sessions, input.threadId))) return [];
           return yield* saveWithoutConfirmedPin("Router control is unavailable.");
         }).pipe(
           Effect.catch(saveWithoutConfirmedPin),
@@ -1006,6 +1009,7 @@ export const make = Effect.gen(function* () {
                 account: rename(saved.account),
                 stall: false,
                 expiresAt: controlExpiry(now),
+                threadId: input.threadId,
               });
               return "applied" as const;
             }).pipe(Effect.catch(saveWithoutConfirmedPin))
@@ -1203,6 +1207,7 @@ export const make = Effect.gen(function* () {
       const cleared = yield* unpinSource(
         previousSourceId,
         yield* threadSessions(input.threadId, session),
+        input.threadId,
       );
       if (!cleared) {
         return yield* fail(
@@ -1216,7 +1221,7 @@ export const make = Effect.gen(function* () {
         undefined,
         storedChoice.instanceId,
       )).filter((id) => id !== session);
-      if (sessions.length > 0) yield* api.unpin(target.hub, sessions);
+      if (sessions.length > 0) yield* api.unpin(target.hub, sessions, input.threadId);
     }
     if (session) {
       yield* api.pin(target.hub, {
@@ -1225,6 +1230,7 @@ export const make = Effect.gen(function* () {
         stall,
         expiresAt: controlExpiry(now),
         move: moved,
+        threadId: input.threadId,
       });
     }
     yield* orchestrator.dispatch({

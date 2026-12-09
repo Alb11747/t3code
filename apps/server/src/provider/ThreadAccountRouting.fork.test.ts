@@ -12,6 +12,7 @@ import {
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -89,6 +90,9 @@ function prepareTurn(input: {
   readonly endpoint?: string;
   readonly listUnavailable?: boolean;
   readonly pin?: Effect.Effect<undefined, UsageLimitSourceError>;
+  /** More turns on the same thread, each after advancing the clock this far. */
+  readonly laterTurns?: ReadonlyArray<Duration.Input>;
+  readonly forgetBeforeLaterTurns?: boolean;
 }) {
   const pins: Pin[] = [];
   const driver = input.driver ?? "claudeAgent";
@@ -96,27 +100,32 @@ function prepareTurn(input: {
   return Effect.gen(function* () {
     yield* TestClock.setTime(Date.parse("2026-11-14T12:00:00.000Z"));
     const routing = yield* ThreadAccountRouting.make;
-    const fiber = yield* routing
-      .prepareTurn({
-        appThread: {
-          id: "thread-1",
-          accountChoice: input.accountChoice,
-          accountMovedAtByProviderThread: input.accountMovedAtByProviderThread,
-        } as never,
-        providerThread: {
-          id: PROVIDER_THREAD,
-          driver,
-          providerInstanceId: instanceId,
-          nativeThreadRef:
-            input.nativeThreadId === null ? null : { nativeId: input.nativeThreadId ?? "native" },
-        } as never,
-        loadCompactions: Effect.succeed([]),
-      })
-      .pipe(Effect.result, Effect.forkChild);
+    const turn = routing.prepareTurn({
+      appThread: {
+        id: "thread-1",
+        accountChoice: input.accountChoice,
+        accountMovedAtByProviderThread: input.accountMovedAtByProviderThread,
+      } as never,
+      providerThread: {
+        id: PROVIDER_THREAD,
+        driver,
+        providerInstanceId: instanceId,
+        nativeThreadRef:
+          input.nativeThreadId === null ? null : { nativeId: input.nativeThreadId ?? "native" },
+      } as never,
+      loadCompactions: Effect.succeed([]),
+    });
+    const fiber = yield* turn.pipe(Effect.result, Effect.forkChild);
     // The turn-start pin gives up after three seconds.
     yield* TestClock.adjust("3 seconds");
+    const result = yield* Fiber.join(fiber);
+    if (input.forgetBeforeLaterTurns) yield* routing.forgetPin("thread-1" as never);
+    for (const delay of input.laterTurns ?? []) {
+      yield* TestClock.adjust(delay);
+      yield* turn;
+    }
     return {
-      result: yield* Fiber.join(fiber),
+      result,
       pins,
       pinFailed: yield* routing.pinFailed("thread-1" as never),
     };
@@ -188,7 +197,7 @@ describe("latestTokenUsage", () => {
 describe("ThreadAccountRouting.prepareTurn", () => {
   it.effect.each([
     {
-      name: "renews the thread's chosen account for a week at each turn",
+      name: "pins the thread's chosen account for a week",
       input: { accountChoice: CHOICE },
       pins: [
         {
@@ -198,7 +207,59 @@ describe("ThreadAccountRouting.prepareTurn", () => {
           expiresAt: "2026-11-21T11:00:00.000Z",
           renew: true,
           move: false,
+          threadId: "thread-1",
         },
+      ],
+      drops: false,
+    },
+    // Each pin restarts the router's hold and labels it cold (Dec 9 audit: ~35 re-pins in an hour).
+    {
+      name: "sends no pin on a later turn on the same account",
+      input: { accountChoice: CHOICE, laterTurns: [Duration.minutes(1), Duration.days(2)] },
+      pins: [expect.objectContaining({ account: CHOICE.account })],
+      drops: false,
+    },
+    {
+      name: "renews an unchanged pin within a day of its expiry",
+      input: { accountChoice: CHOICE, laterTurns: [Duration.minutes(1), Duration.days(6)] },
+      pins: [
+        expect.objectContaining({ expiresAt: "2026-11-21T11:00:00.000Z" }),
+        expect.objectContaining({ expiresAt: "2026-11-27T11:01:03.000Z" }),
+      ],
+      drops: false,
+    },
+    {
+      name: "pins again once the account choice changed elsewhere",
+      input: {
+        accountChoice: CHOICE,
+        forgetBeforeLaterTurns: true,
+        laterTurns: [Duration.minutes(1)],
+      },
+      pins: [
+        expect.objectContaining({ account: CHOICE.account }),
+        expect.objectContaining({ account: CHOICE.account }),
+      ],
+      drops: false,
+    },
+    {
+      name: "pins again once a stopped wait's reset passes",
+      input: {
+        accountChoice: { ...CHOICE, stall: false, stallResumesAt: "2026-11-14T13:00:00.000Z" },
+        laterTurns: [Duration.minutes(1), Duration.hours(2), Duration.minutes(1)],
+      },
+      pins: [expect.objectContaining({ stall: false }), expect.objectContaining({ stall: true })],
+      drops: false,
+    },
+    {
+      name: "retries a pin that failed",
+      input: {
+        accountChoice: { ...CHOICE, stall: false },
+        pin: Effect.fail(new UsageLimitSourceError({ detail: "503" })),
+        laterTurns: [Duration.minutes(1)],
+      },
+      pins: [
+        expect.objectContaining({ account: CHOICE.account }),
+        expect.objectContaining({ account: CHOICE.account }),
       ],
       drops: false,
     },

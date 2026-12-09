@@ -784,7 +784,12 @@ export const makeCliproxyApi = Effect.gen(function* () {
     path: string,
     body?: unknown,
     // `conflict` replaces the generic text for an HTTP 409, whose body stays unread like any other.
-    options: { readonly method?: "DELETE" | "PUT"; readonly conflict?: string } = {},
+    // `threadId` names the T3 thread behind a control write; the router's audit log records it.
+    options: {
+      readonly method?: "DELETE" | "PUT";
+      readonly conflict?: string;
+      readonly threadId?: string;
+    } = {},
   ) {
     const url = yield* Effect.try({
       try: () => {
@@ -799,7 +804,12 @@ export const makeCliproxyApi = Effect.gen(function* () {
       body === undefined
         ? HttpClientRequest.get(url)
         : HttpClientRequest.make(options.method ?? "POST")(url)
-    ).pipe(HttpClientRequest.setHeader("Authorization", `Bearer ${hub.managementKey}`));
+    ).pipe(
+      HttpClientRequest.setHeader("Authorization", `Bearer ${hub.managementKey}`),
+      options.threadId === undefined
+        ? (request) => request
+        : HttpClientRequest.setHeader("X-T3-Thread-Id", options.threadId),
+    );
     const response = yield* client
       .execute(body === undefined ? request : request.pipe(HttpClientRequest.bodyJsonUnsafe(body)))
       .pipe(
@@ -1205,16 +1215,19 @@ export const makeCliproxyApi = Effect.gen(function* () {
     config: CliproxyHub,
     session: string,
     expiresAt: string | null,
+    threadId?: string,
   ) {
     const body = { sessions: [session] };
+    const thread = threadId === undefined ? {} : { threadId };
     const control = yield* (
       expiresAt === null
-        ? management(config, "control/keep-warm", body, { method: "DELETE" })
-        : management(config, "control/keep-warm", {
-            ...body,
-            override: true,
-            expires_at: expiresAt,
-          })
+        ? management(config, "control/keep-warm", body, { method: "DELETE", ...thread })
+        : management(
+            config,
+            "control/keep-warm",
+            { ...body, override: true, expires_at: expiresAt },
+            thread,
+          )
     ).pipe(
       Effect.flatMap(decodeControl),
       Effect.catchTags({
@@ -1436,8 +1449,10 @@ export const makeCliproxyApi = Effect.gen(function* () {
       readonly expiresAt: string;
       readonly move?: boolean;
       readonly renew?: boolean;
+      readonly threadId?: string;
     },
   ) {
+    const thread = input.threadId === undefined ? {} : { threadId: input.threadId };
     const response = yield* management(
       config,
       "control/pin",
@@ -1449,11 +1464,14 @@ export const makeCliproxyApi = Effect.gen(function* () {
         ...(input.move ? { move: true } : {}),
         ...(input.renew ? { renew: true } : {}),
       },
-      { conflict: "The router refused the pin: this conversation is bound to another account." },
+      {
+        conflict: "The router refused the pin: this conversation is bound to another account.",
+        ...thread,
+      },
     ).pipe(
       Effect.tapError(() =>
         input.move && !input.renew
-          ? unpin(config, input.sessions).pipe(Effect.ignore)
+          ? unpin(config, input.sessions, input.threadId).pipe(Effect.ignore)
           : Effect.void,
       ),
     );
@@ -1467,7 +1485,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
       );
     if (moved) return;
     if (!input.renew || Option.isSome(reply)) {
-      yield* unpin(config, input.sessions).pipe(Effect.ignore);
+      yield* unpin(config, input.sessions, input.threadId).pipe(Effect.ignore);
     }
     return yield* new UsageLimitSourceError({
       detail:
@@ -1495,8 +1513,14 @@ export const makeCliproxyApi = Effect.gen(function* () {
   const unpin = Effect.fn("CliproxyApi.unpin")(function* (
     config: CliproxyHub,
     sessions: ReadonlyArray<string>,
+    threadId?: string,
   ) {
-    yield* management(config, "control/pin", { sessions }, { method: "DELETE" });
+    yield* management(
+      config,
+      "control/pin",
+      { sessions },
+      { method: "DELETE", ...(threadId === undefined ? {} : { threadId }) },
+    );
   });
 
   const steer = Effect.fn("CliproxyApi.steer")(function* (
