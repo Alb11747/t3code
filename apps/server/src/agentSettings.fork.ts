@@ -103,6 +103,11 @@ const view = (settings: ServerSettings) =>
 
 const markStored = (value: unknown): unknown => {
   if (value === SECRET_REDACTED) return { stored: true };
+  // A provider environment variable keeps its secret reference beside its value; settings
+  // redaction leaves variables alone, so the reference is hidden here.
+  if (isRecord(value) && typeof value.name === "string" && isRecord(value.secret)) {
+    return { ...value, secret: { stored: true } };
+  }
   if (Array.isArray(value)) return value.map(markStored);
   if (!isRecord(value)) return value;
   return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, markStored(entry)]));

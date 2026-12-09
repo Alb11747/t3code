@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import * as AgentSettings from "./agentSettings.fork.ts";
@@ -16,6 +16,7 @@ const current = {
     risky: { defaultRuntimeMode: "full-access", defaultAutoPull: true },
     plain: { defaultAutoPull: true },
   },
+  projectScriptOverrides: { p: null },
   defaultAutoPull: false,
 };
 
@@ -87,6 +88,7 @@ describe("agent settings policy", () => {
       { providerInstances: { extra: { driver: "codex", config: {} } } },
       "providerInstances.extra",
     ],
+    ["deleting a stored null", { projectScriptOverrides: { p: null } }, "projectScriptOverrides"],
     [
       "adding a usage source",
       { usageLimitSources: { extra: { label: "x" } } },
@@ -165,6 +167,33 @@ describe("agent settings service", () => {
       expect(value).toEqual({ openai: { stored: true }, xai: "", openrouter: "" });
     }).pipe(
       Effect.provide(Settings.layerTest({ cloudSpeechCredentials: { openai: "sk-test-secret" } })),
+    ),
+  );
+
+  it.effect("reads a provider environment variable's secret reference only as stored", () =>
+    Effect.gen(function* () {
+      const value = yield* AgentSettings.read(["providerInstances", "codex", "environment"]);
+      expect(JSON.stringify(value)).not.toContain("op://");
+      expect(value).toEqual([
+        expect.objectContaining({ name: "OPENAI_API_KEY", secret: { stored: true } }),
+      ]);
+    }).pipe(
+      Effect.provide(
+        Settings.layerTest({
+          providerInstances: {
+            [ProviderInstanceId.make("codex")]: {
+              driver: ProviderDriverKind.make("codex"),
+              environment: [
+                {
+                  name: "OPENAI_API_KEY",
+                  value: { provider: "op", reference: "op://Private/OpenAI/credential" },
+                  sensitive: true,
+                },
+              ],
+            },
+          },
+        }),
+      ),
     ),
   );
 
