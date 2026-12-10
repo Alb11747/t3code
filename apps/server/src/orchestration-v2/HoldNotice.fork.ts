@@ -4,7 +4,7 @@ import { DELEGATED_CODEX_HOLD_PREFIX } from "./CodexHoldNotice.fork.ts";
 
 /**
  * Fork: Claude router wait notice ids name the run, a generation, the kind and (held) the account,
- * so gaps, re-places and restarts re-derive an id and the dispatch dedupes (router rules 3.3). A
+ * so gaps, re-places and restarts re-derive an id and the dispatch dedupes (router rule wait-reports). A
  * kind or account change, or the same wait after its notice was dropped unread, takes a new one.
  */
 export const HOLD_NOTICE_PREFIX = "message:hold:";

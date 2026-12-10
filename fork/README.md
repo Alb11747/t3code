@@ -28,7 +28,7 @@ one-time cold starts after a planned restart are fine.
 
 ## Hold and stall notices
 
-An owner (a delegated task's parent or a thread's `reportTo` owner) hears of a router hold or stall only when it starts, changes account or kind, ends early or fails; an unchanged router re-check sends nothing (router rules, section 3.3 (CLIProxyQuotaRouter docs/rules.md)). Delegated usage-hold notices compare only account, kind and reset (`sameDelegatedUsageHold`), so new release times, reset jitter under a minute and reason or flag changes stay silent. Why: on Dec 9, re-check notices for seven held delegates woke the dailies coordinator about 20 times in an hour, each a full-context turn.
+An owner (a delegated task's parent or a thread's `reportTo` owner) hears of a router hold or stall only when it starts, changes account or kind, ends early or fails; an unchanged router re-check sends nothing (router rule `wait-reports`, CLIProxyQuotaRouter docs/rules.md). Delegated usage-hold notices compare only account, kind and reset (`sameDelegatedUsageHold`), so new release times, reset jitter under a minute and reason or flag changes stay silent. Why: on Dec 9, re-check notices for seven held delegates woke the dailies coordinator about 20 times in an hour, each a full-context turn.
 
 ## User-requested issues and pull requests
 

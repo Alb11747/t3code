@@ -554,7 +554,7 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
           run.delegatedTaskId!,
         );
       });
-    // One notice per run and kind, and per account for a held wait (router rules 3.3).
+    // One notice per run and kind, and per account for a held wait (router rule wait-reports).
     const { kind: _pin, ...stalled } = hold.payload.keepWarm;
     const afterStall = yield* observeHold("stalled", stalled);
     assert.lengthOf(afterStall, 2);
