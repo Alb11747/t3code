@@ -102,6 +102,9 @@ export interface ClaudeAdapterForkSuiteInput<HarnessError, CaptureError> {
     readonly onHandoff?: (
       handoff: NonNullable<Parameters<ClaudeAdapterV2.ClaudeAgentSdkQuerySession["offer"]>[2]>,
     ) => void;
+    readonly backgroundTasks?: (
+      toolUseId: string,
+    ) => Effect.Effect<boolean, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>;
   }) => Effect.Effect<WakeHarness, HarnessError, HarnessServices>;
   readonly makeClaudeTestTurnInput: (input: {
     readonly threadId: ThreadId;
@@ -1749,6 +1752,164 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       ),
     );
   });
+
+  // The held-subagent guard's premise: a T3 steer into a parent blocked on a held foreground
+  // subagent moves the subagent to the background before Claude can read the steer, so the
+  // parent's wait ends without an interrupt, and the subagent's later result still wakes it.
+  it.effect(
+    "backgrounds a held foreground subagent before a T3 steer and wakes the parent with its result",
+    () => {
+      const sessions: Array<ClaudeKeepWarm.ClaudeKeepWarmSession> = [];
+      const TOOL_USE_ID = "toolu-held-foreground";
+      const TASK_ID = "task-held-foreground";
+      return Effect.gen(function* () {
+        const moves: Array<{ readonly toolUseId: string; readonly offeredBefore: number }> = [];
+        let offeredSoFar = () => -1;
+        const harness = yield* makeWakeHarnessWithOptions({
+          close: Queue.shutdown,
+          backgroundTasks: (toolUseId) =>
+            Effect.sync(() => {
+              moves.push({ toolUseId, offeredBefore: offeredSoFar() });
+              return true;
+            }),
+        });
+        offeredSoFar = () => harness.offeredMessages.length;
+        const now = yield* DateTime.now;
+        const attemptId = RunAttemptId.make("attempt-held-foreground-subagent");
+        const input = makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId,
+          providerTurnOrdinal: 1,
+          text: "Audit the repo with a subagent.",
+          attachments: [],
+        });
+        yield* harness.runtime.startTurn(input);
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "command_lifecycle",
+            command_uuid: harness.promptUuid(0),
+            state: "started",
+            uuid: "00000000-0000-4000-8000-000000003a00",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "system",
+            subtype: "task_started",
+            task_id: TASK_ID,
+            tool_use_id: TOOL_USE_ID,
+            description: TASK_ID,
+            subagent_type: "general-purpose",
+            is_backgrounded: false,
+            task_type: "local_agent",
+            prompt: "Audit.",
+            uuid: "00000000-0000-4000-8000-000000003a01",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        // The router lists the subagent's held request under the parent's session.
+        const session = sessions[0]!;
+        const turn = (yield* session.turn)!;
+        yield* session.show(turn, {
+          resetAt: DateTime.formatIso(DateTime.add(now, { hours: 3 })),
+          releaseAt: DateTime.formatIso(DateTime.add(now, { minutes: 59 })),
+        });
+        yield* Queue.take(harness.systemNoticeReceipts);
+
+        const offered = harness.offeredMessages.length;
+        const messageId = MessageId.make("message-held-subagent-steer");
+        yield* harness.runtime.steerTurn({
+          threadId: harness.threadId,
+          runId: input.runId,
+          providerThread: harness.providerThread,
+          providerTurnId: (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
+            driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+            nativeTurnId: `turn:${attemptId}`,
+          }),
+          message: {
+            createdBy: "agent",
+            creationSource: "server",
+            messageId,
+            text: "[T3: your subagent is held by the quota router; T3 moved it to the background.]",
+            attachments: [],
+          },
+        });
+        // The move was requested before the steer reached Claude's input queue.
+        assert.deepEqual(moves, [{ toolUseId: TOOL_USE_ID, offeredBefore: offered }]);
+        assert.equal(harness.offeredMessages.length, offered + 1);
+
+        // Claude reads the steer once the Agent call returns "running in the background".
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "command_lifecycle",
+            command_uuid: harness.promptUuid(offered),
+            state: "started",
+            uuid: "00000000-0000-4000-8000-000000003a02",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        yield* harness.until(() =>
+          harness.events.some(
+            (event) =>
+              event.type === "steer.updated" &&
+              event.messageId === messageId &&
+              event.status === "completed",
+          ),
+        );
+        yield* harness.offerAndWait(
+          makeResultFrame({
+            uuid: "00000000-0000-4000-8000-000000003a03",
+            result: "The audit reports later.",
+          }),
+        );
+        yield* harness.awaitTerminal(1);
+        assert.equal(harness.terminalEvents()[0]?.status, "completed");
+        // The moved subagent still runs, so the idle parent keeps background work.
+        assert.isTrue(yield* harness.hasPendingBackgroundWork);
+
+        // The router releases the subagent; its result wakes the idle parent.
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "system",
+            subtype: "task_notification",
+            task_id: TASK_ID,
+            tool_use_id: TOOL_USE_ID,
+            status: "completed",
+            output_file: `/tmp/${TASK_ID}.output`,
+            summary: "AUDITED",
+            uuid: "00000000-0000-4000-8000-000000003a04",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        yield* harness.offerAndWait(wakeTurnInit);
+        yield* harness.awaitContinuation(1);
+        assert.equal(
+          harness.continuationRequests[0]?.notification?.summary,
+          `Subagent "${TASK_ID}" finished`,
+        );
+        assert.isFalse(yield* harness.hasPendingBackgroundWork);
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(ClaudeKeepWarm.ClaudeKeepWarm, {
+          register: (session) => Effect.sync(() => void sessions.push(session)),
+          find: () => Effect.succeed(null),
+          release: () => Effect.void,
+          forget: Effect.void,
+        }),
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      );
+    },
+  );
 
   it.effect("pauses a compaction held by the weekly reserve", () => {
     const sessions: Array<ClaudeKeepWarm.ClaudeKeepWarmSession> = [];
