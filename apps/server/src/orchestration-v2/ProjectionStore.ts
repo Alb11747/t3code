@@ -1142,6 +1142,8 @@ export interface ProjectionStoreV2Shape {
   >;
   readonly canStartQueuedRun: (
     threadId: ThreadId,
+    /** Fork: a timed FYI that may lead its own flush turn, held only by the usual guards. */
+    inboxFlushRunId?: RunId,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   readonly getHeldQueuedRuns: (
     threadId: ThreadId,
@@ -8590,7 +8592,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       (${isPendingInboxRun()} OR
         (status = 'cancelled' AND json_extract(payload_json, '$.startedAt') IS NULL))
     )`;
-    const canStartQueuedRun: ProjectionStoreV2Shape["canStartQueuedRun"] = (threadId) =>
+    const canStartQueuedRun: ProjectionStoreV2Shape["canStartQueuedRun"] = (
+      threadId,
+      inboxFlushRunId,
+    ) =>
       sql
         .withTransaction(
           Effect.gen(function* () {
@@ -8600,9 +8605,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           WHERE thread.thread_id = ${threadId} AND thread.archived_at IS NULL AND thread.deleted_at IS NULL
             AND EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
               WHERE thread_id = ${threadId} AND status = 'queued'
-                AND NOT ${isPendingInboxRun()}
+                AND ${
+                  inboxFlushRunId === undefined
+                    ? sql`NOT ${isPendingInboxRun()}`
+                    : sql`run_id = ${inboxFlushRunId} AND json_extract(payload_json, '$.inboxFlushAt') IS NOT NULL`
+                }
                 AND json_extract(payload_json, '$.queueHeld') IS NOT 1
                 AND json_extract(payload_json, '$.boundaryOffer') IS NULL)
+            ${
+              inboxFlushRunId === undefined
+                ? sql``
+                : sql`AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
+              WHERE thread_id = ${threadId} AND status = 'queued'
+                AND json_extract(payload_json, '$.queueHeld') IS 1)`
+            }
             AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
               WHERE thread_id = ${threadId}
                 AND status IN ('preparing', 'starting', 'running', 'waiting'))`;

@@ -1,4 +1,4 @@
-import { inboxRunFields } from "./FyiInbox.fork.ts";
+import { inboxRunFields, isTimedInboxRun } from "./FyiInbox.fork.ts";
 import { claudeHoldNoticeIsStale } from "./HoldNoticeStale.fork.ts";
 import {
   DELEGATED_ROUTER_PAUSE_PREFIX,
@@ -3604,7 +3604,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly inboxFlush?: boolean;
       },
     ) {
-      if (options?.inboxFlush !== true && !(yield* projectionStore.canStartQueuedRun(threadId)))
+      if (
+        !(yield* projectionStore.canStartQueuedRun(
+          threadId,
+          options?.inboxFlush === true ? options.queuedRunId : undefined,
+        ))
+      )
         return;
       const recentRuns: ProjectionRecordFilter["recentCommandRuns"] = {
         omitOlderCompletedRuns: true,
@@ -3647,7 +3652,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               (run) =>
                 run.id === options.queuedRunId &&
                 run.status === "queued" &&
-                run.boundaryOffer === undefined,
+                run.boundaryOffer === undefined &&
+                (options.inboxFlush !== true || (isTimedInboxRun(run) && run.queueHeld !== true)),
             );
       while (storedQueuedRun !== undefined) {
         if (
@@ -21447,14 +21453,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const selectedRunId = command.type === "queued-run.start" ? command.runId : undefined;
         const selectedRun = queued.find((run) => run.id === selectedRunId);
         const inboxFlush = command.type === "queued-run.start" && command.inboxFlush === true;
-        // Fork: a due timed FYI starts a turn of pending FYIs; it never releases a held queue.
+        // Fork: a timed FYI leads a turn of pending FYIs through the normal start guard; a refusal
+        // records no event, so nothing rechecks on it.
         if (
           inboxFlush &&
-          (selectedRun === undefined ||
-            !isPassiveInboxRun(selectedRun) ||
-            selectedRun.inboxFlushAt === undefined ||
-            queued.some((run) => run.queueHeld === true) ||
-            projection.runs.some(isActiveRun))
+          (!(yield* projectionStore
+            .canStartQueuedRun(command.threadId, command.runId)
+            .pipe(
+              Effect.mapError(
+                (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+              ),
+            )) ||
+            (thread.handoff !== undefined && thread.handoff.state !== "failed"))
         ) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,

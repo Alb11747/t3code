@@ -396,7 +396,7 @@ it.effect("retries a flush a held queue refused, under a new command id", () =>
       yield* setUserRun("queued", "event:held");
       expect(yield* fyi.flush(ownerId)).toBe(false);
       yield* setUserRun("cancelled", "event:released");
-      yield* TestClock.adjust(1);
+      yield* TestClock.adjust(MINUTE_MS);
       expect(yield* fyi.flush(ownerId)).toBe(true);
       expect(runFor((yield* runsOf(ownerId)).runs, "timed-fyi")?.status).toBe("starting");
     }),
@@ -469,16 +469,14 @@ it.effect("sends a notice at once when its kind's delay is zero", () =>
   ).pipe(Effect.provide(layerFor({ failureMinutes: 1, holdMinutes: 0 }))),
 );
 
-it.effect("keeps a guarded flush passive and timed, and retries it", () =>
+it.effect("refuses a flush during a pending move without events, once per minute", () =>
   Effect.scoped(
     Effect.gen(function* () {
       yield* setup;
-      yield* (yield* FyiFlush.FyiFlush).start();
+      const fyi = yield* FyiFlush.FyiFlush;
       const engine = yield* Orchestrator.OrchestratorV2;
       const sink = yield* EventSink.EventSinkV2;
-      yield* sendTo(ownerId, "timed-fyi", { inbox: true, flushInMs: MINUTE_MS });
-      yield* sendTo(ownerId, "second-fyi", { inbox: true, flushInMs: 2 * MINUTE_MS });
-      // A pending move accepts the flush command but starts nothing.
+      yield* sendTo(ownerId, "timed-fyi", { inbox: true, flushInMs: 15 * MINUTE_MS });
       const owner = (yield* engine.getThreadProjection(ownerId)).thread;
       const now = yield* DateTime.now;
       const withHandoff = (id: string, handoff: typeof owner.handoff) =>
@@ -499,21 +497,71 @@ it.effect("keeps a guarded flush passive and timed, and retries it", () =>
         environmentId: EnvironmentId.make("environment:other"),
         label: "Other machine",
       });
-      yield* TestClock.adjust(MINUTE_MS);
-      const guarded = yield* runsOf(ownerId);
-      expect(runFor(guarded.runs, "timed-fyi")).toMatchObject({
+      // The cache-expiry check would call this on every thread event; a refusal adds none.
+      const before = yield* sink.latestSequence();
+      for (let attempt = 0; attempt < 3; attempt++) expect(yield* fyi.flush(ownerId)).toBe(false);
+      expect(yield* sink.latestSequence()).toBe(before);
+      expect(runFor((yield* runsOf(ownerId)).runs, "timed-fyi")).toMatchObject({
         status: "queued",
         inboxOnly: true,
       });
-      expect(runFor(guarded.runs, "timed-fyi")?.inboxFlushAt).toBeDefined();
       yield* withHandoff("event:handoff-cleared", undefined);
+      expect(yield* fyi.flush(ownerId)).toBe(false);
       yield* TestClock.adjust(MINUTE_MS);
-      const started = yield* runsOf(ownerId);
-      expect(runFor(started.runs, "timed-fyi")?.status).toBe("starting");
-      expect(runFor(started.runs, "second-fyi")).toMatchObject({
-        status: "queued",
-        inboxOnly: true,
+      expect(yield* fyi.flush(ownerId)).toBe(true);
+    }),
+  ).pipe(Effect.provide(layerFor())),
+);
+
+it.effect("does not start anything when a flush command replays against a held queue", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* setup;
+      const engine = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      yield* sendTo(ownerId, "timed-fyi", { inbox: true, flushInMs: MINUTE_MS });
+      const lead = runFor((yield* runsOf(ownerId)).runs, "timed-fyi")!;
+      const flush = {
+        type: "queued-run.start" as const,
+        commandId: CommandId.make("server:fyi-flush:replayed"),
+        threadId: ownerId,
+        runId: lead.id,
+        inboxFlush: true as const,
+      };
+      yield* engine.dispatch(flush);
+      const started = runFor((yield* runsOf(ownerId)).runs, "timed-fyi")!;
+      expect(started.status).toBe("starting");
+      const now = yield* DateTime.now;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("event:lead-done"),
+            type: "run.updated",
+            threadId: ownerId,
+            runId: started.id,
+            occurredAt: now,
+            payload: { ...started, status: "completed", startedAt: now, completedAt: now },
+          },
+        ],
       });
+      yield* sendTo(ownerId, "user-work");
+      const userRun = runFor((yield* runsOf(ownerId)).runs, "user-work")!;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("event:user-held"),
+            type: "run.updated",
+            threadId: ownerId,
+            runId: userRun.id,
+            occurredAt: now,
+            payload: { ...userRun, status: "queued", queueHeld: true, startedAt: null },
+          },
+        ],
+      });
+      yield* engine.dispatch(flush);
+      const after = yield* runsOf(ownerId);
+      expect(after.runs.filter((run) => run.status === "starting")).toEqual([]);
+      expect(runFor(after.runs, "user-work")).toMatchObject({ status: "queued", queueHeld: true });
     }),
   ).pipe(Effect.provide(layerFor())),
 );

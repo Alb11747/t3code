@@ -102,10 +102,16 @@ export const make = Effect.gen(function* () {
     return runs[0] !== undefined && isTimedInboxRun(runs[0]) ? ("failed" as const) : "started";
   });
 
+  // Lead run -> last pre-expiry attempt. A guard can accept a flush and start nothing, and the
+  // cache-expiry check rechecks on thread events; the deadline timer retries within a minute.
+  const lastAttempt = new Map<RunId, number>();
   const flush: FyiFlush["Service"]["flush"] = Effect.fn("FyiFlush.flush")(
     function* (threadId) {
       const { lead, busy } = yield* pending(threadId);
       if (lead === undefined || busy) return false;
+      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+      if (nowMs - (lastAttempt.get(lead.id) ?? -Infinity) < 60_000) return false;
+      lastAttempt.set(lead.id, nowMs);
       return (yield* flushRun(threadId, lead.id)) === "started";
     },
     (effect, threadId) =>
