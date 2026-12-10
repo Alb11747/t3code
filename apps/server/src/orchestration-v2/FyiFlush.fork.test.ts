@@ -4,6 +4,7 @@ import {
   CommandId,
   DEFAULT_FYI_FLUSH_DELAYS,
   DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
   EventId,
   FyiFlushDelays,
   MessageId,
@@ -15,6 +16,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   resolveFyiFlushDelayMs,
+  RunId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,
@@ -26,6 +28,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
+import { SqlClient } from "effect/sql/SqlClient";
 
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -35,6 +38,7 @@ import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as FyiFlush from "./FyiFlush.fork.ts";
+import { sentClaudeWaitNoticesQuery } from "./HoldNoticeStale.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -442,7 +446,9 @@ it.effect("keeps questions immediate and times failures by their own delay", () 
         occurredAt: now,
         payload: request,
       });
-      const [question] = yield* ownerNotices;
+      const question = (yield* ownerNotices).find(({ message }) =>
+        message.text.includes("is waiting for a person"),
+      );
       expect(question!.run.inboxOnly).toBeUndefined();
       expect(question!.run.status).toBe("starting");
     }),
@@ -461,6 +467,101 @@ it.effect("sends a notice at once when its kind's delay is zero", () =>
       expect(notice!.run.status).toBe("starting");
     }),
   ).pipe(Effect.provide(layerFor({ failureMinutes: 1, holdMinutes: 0 }))),
+);
+
+it.effect("keeps a guarded flush passive and timed, and retries it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* setup;
+      yield* (yield* FyiFlush.FyiFlush).start();
+      const engine = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      yield* sendTo(ownerId, "timed-fyi", { inbox: true, flushInMs: MINUTE_MS });
+      yield* sendTo(ownerId, "second-fyi", { inbox: true, flushInMs: 2 * MINUTE_MS });
+      // A pending move accepts the flush command but starts nothing.
+      const owner = (yield* engine.getThreadProjection(ownerId)).thread;
+      const now = yield* DateTime.now;
+      const withHandoff = (id: string, handoff: typeof owner.handoff) =>
+        sink.write({
+          events: [
+            {
+              id: EventId.make(id),
+              type: "thread.metadata-updated",
+              threadId: ownerId,
+              occurredAt: now,
+              payload: { ...owner, handoff },
+            },
+          ],
+        });
+      yield* withHandoff("event:handoff", {
+        state: "pending",
+        handoffId: "handoff-1",
+        environmentId: EnvironmentId.make("environment:other"),
+        label: "Other machine",
+      });
+      yield* TestClock.adjust(MINUTE_MS);
+      const guarded = yield* runsOf(ownerId);
+      expect(runFor(guarded.runs, "timed-fyi")).toMatchObject({
+        status: "queued",
+        inboxOnly: true,
+      });
+      expect(runFor(guarded.runs, "timed-fyi")?.inboxFlushAt).toBeDefined();
+      yield* withHandoff("event:handoff-cleared", undefined);
+      yield* TestClock.adjust(MINUTE_MS);
+      const started = yield* runsOf(ownerId);
+      expect(runFor(started.runs, "timed-fyi")?.status).toBe("starting");
+      expect(runFor(started.runs, "second-fyi")).toMatchObject({
+        status: "queued",
+        inboxOnly: true,
+      });
+    }),
+  ).pipe(Effect.provide(layerFor())),
+);
+
+it.effect("finds a run's wait notices by a message-id range, not the owner's history", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient;
+    const plan = yield* sentClaudeWaitNoticesQuery(sql, childId, RunId.make("run:plan"), true);
+    const detail = plan.map((row) => String(row.detail)).join("\n");
+    expect(detail).toMatch(/message_id>\? AND message_id<\?/);
+  }).pipe(Effect.provide(layerDatabase)),
+);
+
+it.effect("does not reuse an earlier owner's wait notice id after the owner changes", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* setup;
+      const engine = yield* Orchestrator.OrchestratorV2;
+      yield* engine.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:second-owner"),
+        projectId: ProjectId.make("project:fyi"),
+        threadId: ThreadId.make("thread:second-owner"),
+        title: "Second owner",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const run = yield* childRun("rebound");
+      const resetAt = DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 1 }));
+      yield* observe(yield* waitItem(run, "item:rebound", stall(resetAt)));
+      yield* engine.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("rebind:child"),
+        threadId: childId,
+        reportTo: { threadId: ThreadId.make("thread:second-owner") },
+      });
+      yield* observe(yield* waitItem(run, "item:rebound-2", stall(resetAt)));
+      const second = yield* runsOf(ThreadId.make("thread:second-owner"));
+      expect(
+        second.messages.filter((message) => message.id.startsWith("message:hold:")),
+      ).toHaveLength(1);
+    }),
+  ).pipe(Effect.provide(layerFor())),
 );
 
 it("resolves delays globally with a whole-value project override", () => {

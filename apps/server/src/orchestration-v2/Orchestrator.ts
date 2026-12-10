@@ -3600,9 +3600,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly beforeAgentNow?: boolean;
         /** The restart continuation of the latest run has finished deciding. */
         readonly continuationSettled?: boolean;
+        /** Fork: starts the passive timed FYI `queuedRunId`; any guard leaves it passive and timed. */
+        readonly inboxFlush?: boolean;
       },
     ) {
-      if (!(yield* projectionStore.canStartQueuedRun(threadId))) return;
+      if (options?.inboxFlush !== true && !(yield* projectionStore.canStartQueuedRun(threadId)))
+        return;
       const recentRuns: ProjectionRecordFilter["recentCommandRuns"] = {
         omitOlderCompletedRuns: true,
         keepRunIds: [options?.failedRunId, options?.endedRunId, options?.queuedRunId].flatMap(
@@ -4371,6 +4374,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         orderedQueue[0]?.id === storedQueuedRun.id;
       const startingRun: OrchestrationV2Run = {
         ...queuedRun,
+        ...(options?.inboxFlush === true ? { inboxOnly: undefined, inboxFlushAt: undefined } : {}),
         providerThreadId: queuedProviderThread.id,
         ordinal,
         status: "starting",
@@ -4698,7 +4702,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     startNextQueuedRunOnce(...args).pipe(
       Effect.flatMap((result) => {
         if (result === "compaction-refused") {
-          const { queuedRunId: _queuedRunId, userStarted: _userStarted, ...origin } = args[1] ?? {};
+          const {
+            queuedRunId: _queuedRunId,
+            userStarted: _userStarted,
+            inboxFlush: _inboxFlush,
+            ...origin
+          } = args[1] ?? {};
           return startNextQueuedRunOnce(args[0], origin);
         }
         return result === true ? startNextQueuedRunOnce(args[0]) : Effect.void;
@@ -21531,8 +21540,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
         const now = yield* DateTime.now;
+        // A flush changes nothing until its start commits, so a guard leaves the FYI timed.
         const releasable = inboxFlush
-          ? queued.filter((run) => run.id === selectedRunId)
+          ? []
           : queued.filter((run) => run.deliveryUncertain !== true || run.id === selectedRunId);
         // A turn-end capture can defer the start; the selected message stays next in line.
         const messageOrder =
@@ -21559,9 +21569,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ...run,
               queueHeld: false,
               ...(run.deliveryUncertain === true ? { deliveryUncertain: undefined } : {}),
-              ...(run.id === selectedRunId
-                ? { inboxOnly: undefined, inboxFlushAt: undefined }
-                : {}),
+              ...(run.id === selectedRunId ? { inboxOnly: undefined } : {}),
               ...(command.type === "queued-run.start" &&
               command.requestedBy !== "agent" &&
               run.id === selectedRunId &&
@@ -21724,6 +21732,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         startNextQueuedRun(command.threadId, {
           userStarted: !(command.type === "queued-run.start" && command.inboxFlush === true),
           ...(command.type === "queued-run.start" ? { queuedRunId: command.runId } : {}),
+          ...(command.type === "queued-run.start" && command.inboxFlush === true
+            ? { inboxFlush: true }
+            : {}),
         }),
       );
     }
@@ -22101,6 +22112,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ? { latestRunEnded: true }
             : {}),
           ...(queuedRunId === undefined ? {} : { queuedRunId }),
+          ...(command.type === "queued-run.start" && command.inboxFlush === true
+            ? { inboxFlush: true }
+            : {}),
         }),
       );
     }

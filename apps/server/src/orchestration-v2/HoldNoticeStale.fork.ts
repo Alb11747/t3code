@@ -1,10 +1,16 @@
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import { SqlClient } from "effect/sql/SqlClient";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 import { QUOTA_PIN_HOLD_GRACE_MS } from "../provider/ClaudeKeepWarm.fork.ts";
 import type { RunId, ThreadId } from "@t3tools/contracts";
 
-import { parseClaudeHoldNotice, sameClaudeWait } from "./HoldNotice.fork.ts";
+import {
+  claudeRunHoldNoticePrefix,
+  parseClaudeHoldNotice,
+  sameClaudeWait,
+} from "./HoldNotice.fork.ts";
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 
 const ACTIVE_RUN_STATUSES = new Set(["preparing", "starting", "running", "waiting"]);
@@ -64,4 +70,44 @@ export const claudeHoldNoticeIsStale = Effect.fn("HoldNotice.isStale")(function*
       (item.status === "running" ||
         nowMs - DateTime.toEpochMillis(item.updatedAt) < QUOTA_PIN_HOLD_GRACE_MS),
   );
+});
+
+/** A range read on the message-id key; no owner filter, so the plan stays on that key. */
+export const sentClaudeWaitNoticesQuery = (
+  sql: SqlClient["Service"],
+  childThreadId: ThreadId,
+  runId: RunId,
+  explain = false,
+) => {
+  const prefix = claudeRunHoldNoticePrefix(childThreadId, runId);
+  return sql<Record<string, unknown>>`
+    ${explain ? sql.literal("EXPLAIN QUERY PLAN") : sql``}
+    SELECT message_id, run_id, thread_id FROM orchestration_v2_projection_messages
+    WHERE message_id >= ${prefix} AND message_id < ${prefix + "\uffff"}
+  `;
+};
+
+/** Every owner's wait notices for one run, newest generation first. */
+export const sentClaudeWaitNotices = Effect.fn("HoldNotice.sent")(function* (
+  childThreadId: ThreadId,
+  runId: RunId,
+) {
+  const sql = yield* SqlClient;
+  const rows = yield* sentClaudeWaitNoticesQuery(sql, childThreadId, runId).pipe(
+    NodeSqliteClient.readOnly,
+  );
+  return rows
+    .flatMap((row) => {
+      const notice = parseClaudeHoldNotice(String(row.message_id));
+      return notice === undefined
+        ? []
+        : [
+            {
+              ...notice,
+              ownerThreadId: row.thread_id as ThreadId,
+              ownerRunId: (row.run_id ?? null) as RunId | null,
+            },
+          ];
+    })
+    .toSorted((left, right) => right.generation - left.generation);
 });

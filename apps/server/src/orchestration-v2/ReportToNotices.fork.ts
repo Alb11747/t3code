@@ -66,10 +66,13 @@ import { QUOTA_PIN_HOLD_GRACE_MS } from "../provider/ClaudeKeepWarm.fork.ts";
 import {
   claudeHoldNoticeIds,
   claudeRunHoldNoticePrefix,
-  parseClaudeHoldNotice,
   sameClaudeWait,
 } from "./HoldNotice.fork.ts";
-import { claudeHoldNoticeIsStale, currentWaitItems } from "./HoldNoticeStale.fork.ts";
+import {
+  claudeHoldNoticeIsStale,
+  currentWaitItems,
+  sentClaudeWaitNotices,
+} from "./HoldNoticeStale.fork.ts";
 import {
   DELEGATED_COMPLETION_HOLD_PREFIX,
   isReportToHoldNotice,
@@ -570,26 +573,6 @@ const make = Effect.gen(function* () {
     });
   });
 
-  /** Fork: this owner's Claude wait notices for one run, newest generation first. */
-  const sentWaitNotices = Effect.fnUntraced(function* (
-    ownerId: ThreadId,
-    childThreadId: ThreadId,
-    runId: RunId,
-  ) {
-    const prefix = claudeRunHoldNoticePrefix(childThreadId, runId);
-    const rows = yield* sql<{ readonly message_id: string; readonly run_id: RunId | null }>`
-      SELECT message_id, run_id FROM orchestration_v2_projection_messages
-      WHERE message_id >= ${prefix} AND message_id < ${prefix + "\uffff"}
-        AND thread_id = ${ownerId}
-    `.pipe(NodeSqliteClient.readOnly);
-    return rows
-      .flatMap((row) => {
-        const notice = parseClaudeHoldNotice(row.message_id);
-        return notice === undefined ? [] : [{ ...notice, ownerRunId: row.run_id }];
-      })
-      .toSorted((left, right) => right.generation - left.generation);
-  });
-
   /**
    * Fork: the one sender of Claude router wait notices: to the parent of an unresolved delegated
    * task, else to the reportTo owner (even "never"). Ids name the wait, not the item; a new
@@ -618,16 +601,23 @@ const make = Effect.gen(function* () {
     const owner: ThreadReportTo | undefined =
       task !== undefined ? { threadId: task.ownerId } : (thread.reportTo ?? undefined);
     if (owner === undefined) return;
+    // Generations count across owners, so a new owner never reuses an earlier owner's id.
+    const [latest] = yield* sentClaudeWaitNotices(thread.id, run.id).pipe(
+      Effect.provideService(SqlClient, sql),
+    );
     let generation = 1;
-    if (owner.environmentId === undefined) {
-      const [latest] = yield* sentWaitNotices(owner.threadId, thread.id, run.id);
-      if (latest !== undefined) {
+    if (latest !== undefined) {
+      if (
+        owner.environmentId === undefined &&
+        latest.ownerThreadId === owner.threadId &&
+        sameClaudeWait(latest, hold)
+      ) {
         const { runs } = yield* projections.getThreadRecords(owner.threadId, ["runs"], {
           runIds: latest.ownerRunId === null ? [] : [latest.ownerRunId],
         });
-        if (sameClaudeWait(latest, hold) && runs[0]?.status !== "cancelled") return;
-        generation = latest.generation + 1;
+        if (runs[0]?.status !== "cancelled") return;
       }
+      generation = latest.generation + 1;
     }
     const notice = keepWarmHoldNotice(hold);
     yield* send({

@@ -123,6 +123,19 @@ export const peerReportTo = McpToolAccess.writesThreads(
         message: "The reportTo relationship would wake both threads in a loop.",
       });
 
+    // A timed notice comes without inboxOnly, so an older receiver delivers it at once. A failure
+    // to an owner that is mid-turn keeps the old next-tool-boundary delivery, as locally.
+    const timed =
+      notice.inboxOnly !== true &&
+      notice.flushAfterMs !== undefined &&
+      !(
+        notice.outcome === "failed" &&
+        (yield* threads
+          .getThreadRecords(owner.id, ["runs"], {
+            runStatuses: ["preparing", "starting", "running", "waiting"],
+          })
+          .pipe(Effect.mapError(unavailable))).runs.length > 0
+      );
     yield* threads
       .dispatch({
         type: "message.dispatch",
@@ -130,11 +143,8 @@ export const peerReportTo = McpToolAccess.writesThreads(
         messageId,
         threadId: owner.id,
         text: notice.text,
-        // A timed notice comes without inboxOnly, so an older receiver delivers it at once.
-        ...(notice.inboxOnly === true || notice.flushAfterMs !== undefined
-          ? { inboxOnly: true as const }
-          : {}),
-        ...(notice.inboxOnly !== true && notice.flushAfterMs !== undefined
+        ...(notice.inboxOnly === true || timed ? { inboxOnly: true as const } : {}),
+        ...(timed && notice.flushAfterMs !== undefined
           ? {
               inboxFlushAt: DateTime.add(yield* DateTime.now, {
                 milliseconds: notice.flushAfterMs,

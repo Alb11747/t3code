@@ -4,6 +4,8 @@ import {
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
+import * as NodeCrypto from "node:crypto";
+
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -15,7 +17,7 @@ import * as Stream from "effect/Stream";
 
 import { forkParked } from "../serverActivation.ts";
 import { isActiveRun } from "./CommandPolicy.ts";
-import { earliestTimedInboxRun } from "./FyiInbox.fork.ts";
+import { earliestTimedInboxRun, isTimedInboxRun } from "./FyiInbox.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -65,20 +67,19 @@ export const make = Effect.gen(function* () {
   });
 
   const flushRun = Effect.fn("FyiFlush.flushRun")(function* (threadId: ThreadId, runId: RunId) {
-    return yield* orchestrator
+    const outcome = yield* orchestrator
       .dispatch({
         type: "queued-run.start",
-        // Per attempt: a refusal (a turn or held queue won the race) leaves a rejected receipt,
-        // and the same id would replay that rejection on every later try.
+        // Unique per attempt: a refusal leaves a rejected receipt that a reused id would replay.
         commandId: CommandId.make(
-          `server:fyi-flush:${encodeURIComponent(runId)}:${DateTime.toEpochMillis(yield* DateTime.now)}`,
+          `server:fyi-flush:${encodeURIComponent(runId)}:${NodeCrypto.randomUUID()}`,
         ),
         threadId,
         runId,
         inboxFlush: true,
       })
       .pipe(
-        Effect.as<"started" | "deferred" | "failed">("started"),
+        Effect.as<"accepted" | "deferred" | "failed">("accepted"),
         // A turn, a held queue or a usage limit got there first; its end checks again.
         Effect.catchTags({
           OrchestratorDispatchError: (cause) =>
@@ -94,6 +95,11 @@ export const make = Effect.gen(function* () {
         // A recheck replaces the thread's timer; it must not cut a dispatch off before its start.
         Effect.uninterruptible,
       );
+    if (outcome !== "accepted") return outcome;
+    // An accepted flush whose start a guard stopped (a handoff, a restart continuation) leaves
+    // the FYI passive and timed; nothing else wakes the timer then, so it tries again.
+    const { runs } = yield* projections.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
+    return runs[0] !== undefined && isTimedInboxRun(runs[0]) ? ("failed" as const) : "started";
   });
 
   const flush: FyiFlush["Service"]["flush"] = Effect.fn("FyiFlush.flush")(
@@ -137,7 +143,7 @@ export const make = Effect.gen(function* () {
           yield* Effect.sleep(Duration.millis(waitMs));
           continue;
         }
-        // An unexpected failure keeps the FYI timed: try again in a minute.
+        // A failure or a guarded start keeps the FYI timed: try again in a minute.
         if ((yield* flushRun(threadId, lead.id)) !== "failed") return;
         yield* Effect.sleep(Duration.minutes(1));
       }
