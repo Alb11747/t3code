@@ -29,8 +29,6 @@ export class FyiFlush extends Context.Service<
   FyiFlush,
   {
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
-    /** Whether the thread may hold timed FYIs. Memory only: true means "read to be sure". */
-    readonly mayHoldTimedFyis: (threadId: ThreadId) => boolean;
     /** The earliest pending deadline, from a read of the thread's queued runs. */
     readonly nextDeadline: (threadId: ThreadId) => Effect.Effect<DateTime.Utc | undefined>;
     /** Starts the FYI turn now, whatever the deadline. False when nothing was started. */
@@ -70,16 +68,28 @@ export const make = Effect.gen(function* () {
     return yield* orchestrator
       .dispatch({
         type: "queued-run.start",
-        commandId: CommandId.make(`server:fyi-flush:${encodeURIComponent(runId)}`),
+        // Per attempt: a refusal (a turn or held queue won the race) leaves a rejected receipt,
+        // and the same id would replay that rejection on every later try.
+        commandId: CommandId.make(
+          `server:fyi-flush:${encodeURIComponent(runId)}:${DateTime.toEpochMillis(yield* DateTime.now)}`,
+        ),
         threadId,
         runId,
         inboxFlush: true,
       })
       .pipe(
-        Effect.as(true),
+        Effect.as<"started" | "deferred" | "failed">("started"),
         // A turn, a held queue or a usage limit got there first; its end checks again.
+        Effect.catchTags({
+          OrchestratorDispatchError: (cause) =>
+            Effect.logDebug("timed FYI flush deferred", { threadId, cause }).pipe(
+              Effect.as("deferred" as const),
+            ),
+        }),
         Effect.catch((cause) =>
-          Effect.logDebug("timed FYI flush deferred", { threadId, cause }).pipe(Effect.as(false)),
+          Effect.logWarning("timed FYI flush failed", { threadId, cause }).pipe(
+            Effect.as("failed" as const),
+          ),
         ),
         // A recheck replaces the thread's timer; it must not cut a dispatch off before its start.
         Effect.uninterruptible,
@@ -90,7 +100,7 @@ export const make = Effect.gen(function* () {
     function* (threadId) {
       const { lead, busy } = yield* pending(threadId);
       if (lead === undefined || busy) return false;
-      return yield* flushRun(threadId, lead.id);
+      return (yield* flushRun(threadId, lead.id)) === "started";
     },
     (effect, threadId) =>
       effect.pipe(
@@ -127,8 +137,9 @@ export const make = Effect.gen(function* () {
           yield* Effect.sleep(Duration.millis(waitMs));
           continue;
         }
-        yield* flushRun(threadId, lead.id);
-        return;
+        // An unexpected failure keeps the FYI timed: try again in a minute.
+        if ((yield* flushRun(threadId, lead.id)) !== "failed") return;
+        yield* Effect.sleep(Duration.minutes(1));
       }
     },
     (effect, threadId) =>
@@ -174,7 +185,6 @@ export const make = Effect.gen(function* () {
 
   return FyiFlush.of({
     start,
-    mayHoldTimedFyis: (threadId) => watched.has(threadId),
     nextDeadline,
     flush,
   });

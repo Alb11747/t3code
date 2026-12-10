@@ -130,8 +130,11 @@ export const peerReportTo = McpToolAccess.writesThreads(
         messageId,
         threadId: owner.id,
         text: notice.text,
-        ...(notice.inboxOnly === true ? { inboxOnly: true as const } : {}),
-        ...(notice.inboxOnly === true && notice.flushAfterMs !== undefined
+        // A timed notice comes without inboxOnly, so an older receiver delivers it at once.
+        ...(notice.inboxOnly === true || notice.flushAfterMs !== undefined
+          ? { inboxOnly: true as const }
+          : {}),
+        ...(notice.inboxOnly !== true && notice.flushAfterMs !== undefined
           ? {
               inboxFlushAt: DateTime.add(yield* DateTime.now, {
                 milliseconds: notice.flushAfterMs,

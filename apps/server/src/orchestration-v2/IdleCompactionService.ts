@@ -294,7 +294,11 @@ export const make = Effect.gen(function* () {
     const current = yield* settings.getSettings;
     const thread = yield* projections.getThread(threadId);
     if (!isClaudeInstance(current, thread.providerInstanceId)) return undefined;
-    const records = yield* loadRecords(threadId, thread.activeProviderThreadId, undefined);
+    // The window needs the last executed run's prompt, which loads only by that run's id.
+    const first = yield* loadRecords(threadId, thread.activeProviderThreadId, undefined);
+    const latest = lastStartedOrPendingRun(first.runs.filter((run) => !isPassiveInboxRun(run)));
+    if (latest === undefined) return undefined;
+    const records = yield* loadRecords(threadId, thread.activeProviderThreadId, latest.id);
     // The flush delivers every pending FYI, so none of them keeps the cache from being used.
     const window = idleCompactionWindow(
       { ...records, runs: records.runs.filter((run) => !isPassiveInboxRun(run)) },
@@ -319,8 +323,8 @@ export const make = Effect.gen(function* () {
             yield* Effect.sleep(Duration.millis(waitMs));
             continue;
           }
-          yield* fyiFlush.value.flush(threadId);
-          return;
+          // A refused flush (a turn or held queue came first) leaves the compaction decision.
+          if (yield* fyiFlush.value.flush(threadId)) return;
         }
         const decision = yield* evaluateClaude(threadId, runId);
         if (decision.kind === "skip") return;

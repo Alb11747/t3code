@@ -559,21 +559,21 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
     const afterStall = yield* observeHold("stalled", stalled);
     assert.lengthOf(afterStall, 2);
     assert.isTrue(afterStall.some((row) => row.text.includes("is stalled")));
-    // Back to the same held wait: its notice already exists, so nothing repeats.
-    assert.lengthOf(yield* observeHold("first-again", hold.payload.keepWarm), 2);
+    // Back to held is a kind change again, so the owner hears it once more.
+    assert.lengthOf(yield* observeHold("first-again", hold.payload.keepWarm), 3);
     const otherAccount = { ...hold.payload.keepWarm, account: "other@example.com" };
-    assert.lengthOf(yield* observeHold("other-account", otherAccount), 3);
+    assert.lengthOf(yield* observeHold("other-account", otherAccount), 4);
     assert.lengthOf(
       yield* observeHold("other-account-rechecked", { ...otherAccount, releaseAt: resetAt }),
-      3,
+      4,
     );
-    // Reset and check times are details of the same wait.
+    // Back on the first account is another change; reset and check times are details of a wait.
     const unknown = { ...hold.payload.keepWarm, resetUnknown: true, resetAt: releaseAt };
-    assert.lengthOf(yield* observeHold("unknown-reset", unknown), 3);
+    assert.lengthOf(yield* observeHold("unknown-reset", unknown), 5);
     const laterResetAt = DateTime.formatIso(DateTime.add(now, { hours: 5 }));
     assert.lengthOf(
       yield* observeHold("known-reset", { ...hold.payload.keepWarm, resetAt: laterResetAt }),
-      3,
+      5,
     );
 
     // The wait ends; past the poll grace its queued notices are stale and never reach the owner.

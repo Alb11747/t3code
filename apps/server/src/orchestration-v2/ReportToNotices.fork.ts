@@ -63,8 +63,13 @@ import { EventSinkV2 } from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import { QUOTA_PIN_HOLD_GRACE_MS } from "../provider/ClaudeKeepWarm.fork.ts";
-import { claudeHoldNoticeIds } from "./HoldNotice.fork.ts";
-import { claudeHoldNoticeIsStale } from "./HoldNoticeStale.fork.ts";
+import {
+  claudeHoldNoticeIds,
+  claudeRunHoldNoticePrefix,
+  parseClaudeHoldNotice,
+  sameClaudeWait,
+} from "./HoldNotice.fork.ts";
+import { claudeHoldNoticeIsStale, currentWaitItems } from "./HoldNoticeStale.fork.ts";
 import {
   DELEGATED_COMPLETION_HOLD_PREFIX,
   isReportToHoldNotice,
@@ -172,8 +177,8 @@ const make = Effect.gen(function* () {
   const settings = yield* Effect.serviceOption(ServerSettingsService.ServerSettingsService);
 
   const holdReactions = yield* KeyedLock.make<ThreadId>();
-  // Keyed by wait notice id: a newer end of the same wait restarts its grace.
-  const endedWaitChecks = yield* FiberMap.make<MessageId>();
+  // Keyed by child and run: a newer wait end on the run restarts its grace.
+  const endedWaitChecks = yield* FiberMap.make<string>();
   const reportingThread = Effect.fnUntraced(function* (
     threadId: ThreadId,
     operationalHold = false,
@@ -204,6 +209,13 @@ const make = Effect.gen(function* () {
       ownerThread?.projectId ?? thread.projectId,
       kind,
     );
+  });
+
+  const ownerBusy = Effect.fnUntraced(function* (ownerId: ThreadId) {
+    const { runs } = yield* projections.getThreadRecords(ownerId, ["runs"], {
+      runStatuses: ["preparing", "starting", "running", "waiting"],
+    });
+    return runs.length > 0;
   });
 
   const send = Effect.fnUntraced(function* (input: {
@@ -240,14 +252,17 @@ const make = Effect.gen(function* () {
       active,
       inboxOnly,
     } = input;
+    // A busy local owner gets a failure at its next tool boundary, as before, so the one-minute
+    // promise holds mid-turn. A peer gets flushAfterMs without inboxOnly: an older peer ignores
+    // it and delivers at once instead of keeping a passive notice forever.
     const flushAfterMs =
-      input.flush === undefined ? 0 : yield* flushDelayMs(input.flush, destination, thread);
-    const delivery =
-      inboxOnly === true
-        ? { inboxOnly }
-        : flushAfterMs > 0
-          ? { inboxOnly: true as const, flushAfterMs }
-          : {};
+      input.flush === undefined ||
+      (input.flush === "failure" &&
+        destination.environmentId === undefined &&
+        (yield* ownerBusy(destination.threadId)))
+        ? 0
+        : yield* flushDelayMs(input.flush, destination, thread);
+    const delivery = inboxOnly === true ? { inboxOnly } : flushAfterMs > 0 ? { flushAfterMs } : {};
     if (destination.environmentId !== undefined) {
       yield* remote.enqueue(
         thread,
@@ -555,10 +570,30 @@ const make = Effect.gen(function* () {
     });
   });
 
+  /** Fork: this owner's Claude wait notices for one run, newest generation first. */
+  const sentWaitNotices = Effect.fnUntraced(function* (
+    ownerId: ThreadId,
+    childThreadId: ThreadId,
+    runId: RunId,
+  ) {
+    const prefix = claudeRunHoldNoticePrefix(childThreadId, runId);
+    const rows = yield* sql<{ readonly message_id: string; readonly run_id: RunId | null }>`
+      SELECT message_id, run_id FROM orchestration_v2_projection_messages
+      WHERE message_id >= ${prefix} AND message_id < ${prefix + "\uffff"}
+        AND thread_id = ${ownerId}
+    `.pipe(NodeSqliteClient.readOnly);
+    return rows
+      .flatMap((row) => {
+        const notice = parseClaudeHoldNotice(row.message_id);
+        return notice === undefined ? [] : [{ ...notice, ownerRunId: row.run_id }];
+      })
+      .toSorted((left, right) => right.generation - left.generation);
+  });
+
   /**
-   * Fork: the one sender of Claude router wait notices. A delegated child's notice goes to the
-   * parent whose task it works on, as that task's update; otherwise to its reportTo owner, even
-   * one set to "never". The id names the wait, not the item, so re-checks cannot repeat it.
+   * Fork: the one sender of Claude router wait notices: to the parent of an unresolved delegated
+   * task, else to the reportTo owner (even "never"). Ids name the wait, not the item; a new
+   * generation reports a kind or account change, or the same wait after a notice dropped unread.
    */
   const onClaudeWait = Effect.fnUntraced(function* (
     threadId: ThreadId,
@@ -566,11 +601,13 @@ const make = Effect.gen(function* () {
     hold: ClaudeKeepWarmHold,
   ) {
     if (hold.released === true || item.runId === null) return;
-    const {
-      thread,
-      runs: [run],
-    } = yield* projections.getThreadRecords(threadId, ["runs"], { runIds: [item.runId] });
-    if (run === undefined || thread.deletedAt !== null) return;
+    const { thread, run, items } = yield* currentWaitItems(projections, threadId, item.runId);
+    if (
+      run === undefined ||
+      thread.deletedAt !== null ||
+      !items.some((current) => current.id === item.id)
+    )
+      return;
     const delegated = yield* delegatedOwner(projections, thread, run);
     const task =
       delegated !== undefined &&
@@ -578,51 +615,69 @@ const make = Effect.gen(function* () {
       delegated.task.completionDelivery?.state !== "disposed"
         ? delegated
         : undefined;
-    const reportTo = thread.reportTo ?? undefined;
     const owner: ThreadReportTo | undefined =
-      task !== undefined &&
-      (reportTo === undefined ||
-        (reportTo.environmentId === undefined && reportTo.threadId === task.ownerId))
-        ? { threadId: task.ownerId }
-        : reportTo;
+      task !== undefined ? { threadId: task.ownerId } : (thread.reportTo ?? undefined);
     if (owner === undefined) return;
+    let generation = 1;
+    if (owner.environmentId === undefined) {
+      const [latest] = yield* sentWaitNotices(owner.threadId, thread.id, run.id);
+      if (latest !== undefined) {
+        const { runs } = yield* projections.getThreadRecords(owner.threadId, ["runs"], {
+          runIds: latest.ownerRunId === null ? [] : [latest.ownerRunId],
+        });
+        if (sameClaudeWait(latest, hold) && runs[0]?.status !== "cancelled") return;
+        generation = latest.generation + 1;
+      }
+    }
     const notice = keepWarmHoldNotice(hold);
-    const toTask =
-      task !== undefined && owner.threadId === task.ownerId && owner.environmentId === undefined;
     yield* send({
       thread,
       owner,
       key: "",
-      ids: claudeHoldNoticeIds(thread.id, run.id, hold),
-      ...(toTask ? { delegated: { taskId: task.task.id } } : {}),
-      // No item check at a peer: the item changes across re-checks; dropEndedWait cancels instead.
+      ids: claudeHoldNoticeIds(thread.id, run.id, hold, generation),
+      ...(task === undefined ? {} : { delegated: { taskId: task.task.id } }),
       flush: "hold",
-      text: toTask
-        ? `[T3 Code: delegated task ${task.task.id} in ${threadName(thread)} is ${notice.state}. The next router release or check is at ${hold.releaseAt}.]\n\n${notice.body}`
-        : `[T3 Code: ${threadName(thread)}, which reports to you, is ${notice.state}.]\n\n${notice.body}`,
+      text:
+        task === undefined
+          ? `[T3 Code: ${threadName(thread)}, which reports to you, is ${notice.state}.]\n\n${notice.body}`
+          : `[T3 Code: delegated task ${task.task.id} in ${threadName(thread)} is ${notice.state}. The next router release or check is at ${hold.releaseAt}.]\n\n${notice.body}`,
       outcome: "updated",
-      summary: `${toTask ? "Delegated task" : threadName(thread)} is ${notice.state}`,
+      summary: `${task === undefined ? threadName(thread) : "Delegated task"} is ${notice.state}`,
     });
   });
 
-  /** Fork: drops a still-undelivered wait notice once its wait is over, after the poll grace. */
-  const dropEndedWait = Effect.fnUntraced(function* (
-    threadId: ThreadId,
-    runId: RunId,
-    hold: ClaudeKeepWarmHold,
-  ) {
-    const { messageId } = claudeHoldNoticeIds(threadId, runId, hold);
-    if ((yield* claudeHoldNoticeIsStale(projections, messageId)) !== true) return;
+  /**
+   * Fork: drops this run's still-undelivered wait notices once their wait is over, after the
+   * poll grace. Known limit: a peer owner's timed notice is not cancelled; it flushes stale.
+   */
+  const dropEndedWait = Effect.fnUntraced(function* (threadId: ThreadId, runId: RunId) {
     const thread = yield* projections.findThread(threadId);
     if (thread == null) return;
     const { runs } = yield* projections.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
     const delegated =
       runs[0] === undefined ? undefined : yield* delegatedOwner(projections, thread, runs[0]);
-    const owners = [
-      ...(thread.reportTo == null ? [] : [thread.reportTo]),
-      ...(delegated === undefined ? [] : [{ threadId: delegated.ownerId }]),
-    ];
-    for (const owner of owners) yield* cancelQueuedMessage(owner, threadId, messageId);
+    const owners = new Set([
+      ...(thread.reportTo == null || thread.reportTo.environmentId !== undefined
+        ? []
+        : [thread.reportTo.threadId]),
+      ...(delegated === undefined ? [] : [delegated.ownerId]),
+    ]);
+    const prefix = claudeRunHoldNoticePrefix(threadId, runId);
+    for (const ownerId of owners) {
+      const { runs: queued } = yield* projections.getThreadRecords(ownerId, ["runs"], {
+        runStatuses: ["queued"],
+      });
+      for (const notice of queued) {
+        if (!notice.userMessageId.startsWith(prefix)) continue;
+        if ((yield* claudeHoldNoticeIsStale(projections, notice.userMessageId)) !== true) continue;
+        yield* engine.dispatch({
+          type: "queued-run.cancel",
+          commandId: CommandId.make(`server:report-to-cancel:${notice.userMessageId}`),
+          threadId: ownerId,
+          runId: notice.id,
+        });
+      }
+    }
   });
 
   const cancelQueued = (owner: ThreadReportTo, childThreadId: ThreadId, key: string) =>
@@ -769,12 +824,11 @@ const make = Effect.gen(function* () {
             yield* cancelQueued(context.reportTo, event.threadId, `hold:${item.id}`);
           const runId = item.runId;
           if (runId !== null) {
-            const hold = item.keepWarm;
             yield* FiberMap.run(
               endedWaitChecks,
-              claudeHoldNoticeIds(event.threadId, runId, hold).messageId,
+              `${event.threadId}\u0000${runId}`,
               Effect.sleep(Duration.millis(QUOTA_PIN_HOLD_GRACE_MS)).pipe(
-                Effect.andThen(dropEndedWait(event.threadId, runId, hold)),
+                Effect.andThen(dropEndedWait(event.threadId, runId)),
                 Effect.catchCause((cause) =>
                   Effect.logWarning("dropping an ended wait notice failed", { cause }),
                 ),

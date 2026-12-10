@@ -193,7 +193,15 @@ it.effect.each([
             Effect.succeed(kind === "idle-compactions" ? [threadId] : []),
           getThread: () => Effect.succeed(data.thread),
           hasIdleCompactionWait: () => Effect.succeed(true),
-          getThreadRecords: () => Effect.succeed(data),
+          // Like the store, messages load only for the runs named in messageRunIds.
+          getThreadRecords: (_threadId, _keys, options) =>
+            Effect.succeed({
+              ...data,
+              messages: data.messages.filter(
+                (message) =>
+                  message.runId !== null && (options?.messageRunIds ?? []).includes(message.runId),
+              ),
+            }),
         }),
         Layer.mock(FyiFlush)({
           nextDeadline: () => Effect.succeed(test.fyi ? holdNotice.inboxFlushAt : undefined),

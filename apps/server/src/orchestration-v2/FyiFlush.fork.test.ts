@@ -317,6 +317,84 @@ it.effect("drops the undelivered notice of a hold that ends before its flush", (
       expect((yield* ownerNotices)[0]?.run.status).toBe("cancelled");
       yield* TestClock.adjust(15 * MINUTE_MS);
       expect((yield* runsOf(ownerId)).runs.some((row) => row.status === "starting")).toBe(false);
+      // The same wait comes back after its notice was dropped unread: the owner hears it again.
+      yield* observe(yield* waitItem(run, "item:short-again", stall(resetAt)));
+      const notices = yield* ownerNotices;
+      expect(notices).toHaveLength(2);
+      expect(notices.map(({ run }) => run.status).toSorted()).toEqual(["cancelled", "queued"]);
+      // Still stalled 15 minutes later, so its notice wakes the owner.
+      yield* TestClock.adjust(15 * MINUTE_MS);
+      expect((yield* ownerNotices).map(({ run }) => run.status).toSorted()).toEqual([
+        "cancelled",
+        "starting",
+      ]);
+    }),
+  ).pipe(Effect.provide(layerFor())),
+);
+
+it.effect("tells a busy owner about a failure at its next tool boundary", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* setup;
+      yield* sendTo(ownerId, "owner-work");
+      const run = yield* childRun("failing-work");
+      const now = yield* DateTime.now;
+      const failed = {
+        id: EventId.make("event:busy-failed"),
+        type: "run.updated",
+        threadId: childId,
+        runId: run.id,
+        occurredAt: now,
+        payload: { ...run, status: "failed", startedAt: now, completedAt: now },
+      } satisfies OrchestrationV2DomainEvent;
+      yield* (yield* EventSink.EventSinkV2).write({ events: [failed] });
+      yield* (yield* ReportToNotices.ReportToNotices).handle(failed);
+      const failure = (yield* ownerNotices).find(({ message }) =>
+        message.text.includes("failed its turn"),
+      );
+      expect(failure?.run).toMatchObject({ status: "queued" });
+      expect(failure?.run.inboxOnly).toBeUndefined();
+      expect(failure?.run.inboxFlushAt).toBeUndefined();
+    }),
+  ).pipe(Effect.provide(layerFor())),
+);
+
+it.effect("retries a flush a held queue refused, under a new command id", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* setup;
+      const fyi = yield* FyiFlush.FyiFlush;
+      const sink = yield* EventSink.EventSinkV2;
+      yield* sendTo(ownerId, "timed-fyi", { inbox: true, flushInMs: MINUTE_MS });
+      yield* sendTo(ownerId, "user-work");
+      const userRun = runFor((yield* runsOf(ownerId)).runs, "user-work")!;
+      const now = yield* DateTime.now;
+      const setUserRun = (status: "queued" | "cancelled", id: string) =>
+        sink.write({
+          events: [
+            {
+              id: EventId.make(id),
+              type: "run.updated",
+              threadId: ownerId,
+              runId: userRun.id,
+              occurredAt: now,
+              payload: {
+                ...userRun,
+                status,
+                queueHeld: status === "queued" ? true : undefined,
+                startedAt: null,
+                completedAt: status === "cancelled" ? now : null,
+              },
+            },
+          ],
+        });
+      // A stopped thread's held queue wins the race, so the flush is refused.
+      yield* setUserRun("queued", "event:held");
+      expect(yield* fyi.flush(ownerId)).toBe(false);
+      yield* setUserRun("cancelled", "event:released");
+      yield* TestClock.adjust(1);
+      expect(yield* fyi.flush(ownerId)).toBe(true);
+      expect(runFor((yield* runsOf(ownerId)).runs, "timed-fyi")?.status).toBe("starting");
     }),
   ).pipe(Effect.provide(layerFor())),
 );
@@ -327,6 +405,25 @@ it.effect("keeps questions immediate and times failures by their own delay", () 
       yield* setup;
       const notices = yield* ReportToNotices.ReportToNotices;
       const now = yield* DateTime.now;
+      const run = yield* childRun("failing-work");
+      const sink = yield* EventSink.EventSinkV2;
+      const failed = {
+        id: EventId.make("event:failed"),
+        type: "run.updated",
+        threadId: childId,
+        runId: run.id,
+        occurredAt: now,
+        payload: { ...run, status: "failed", startedAt: now, completedAt: now },
+      } satisfies OrchestrationV2DomainEvent;
+      yield* sink.write({ events: [failed] });
+      yield* notices.handle(failed);
+      const failure = (yield* ownerNotices).find(({ message }) =>
+        message.text.includes("failed its turn"),
+      );
+      expect(failure?.run).toMatchObject({ status: "queued", inboxOnly: true });
+      expect(DateTime.toEpochMillis(failure!.run.inboxFlushAt!)).toBe(
+        DateTime.toEpochMillis(now) + 2 * MINUTE_MS,
+      );
       const request = {
         id: RuntimeRequestId.make("request:question"),
         nodeId: NodeId.make("node:question"),
@@ -348,26 +445,6 @@ it.effect("keeps questions immediate and times failures by their own delay", () 
       const [question] = yield* ownerNotices;
       expect(question!.run.inboxOnly).toBeUndefined();
       expect(question!.run.status).toBe("starting");
-
-      const run = yield* childRun("failing-work");
-      const sink = yield* EventSink.EventSinkV2;
-      const failed = {
-        id: EventId.make("event:failed"),
-        type: "run.updated",
-        threadId: childId,
-        runId: run.id,
-        occurredAt: now,
-        payload: { ...run, status: "failed", startedAt: now, completedAt: now },
-      } satisfies OrchestrationV2DomainEvent;
-      yield* sink.write({ events: [failed] });
-      yield* notices.handle(failed);
-      const failure = (yield* ownerNotices).find(({ message }) =>
-        message.text.includes("failed its turn"),
-      );
-      expect(failure?.run).toMatchObject({ status: "queued", inboxOnly: true });
-      expect(DateTime.toEpochMillis(failure!.run.inboxFlushAt!)).toBe(
-        DateTime.toEpochMillis(now) + 2 * MINUTE_MS,
-      );
     }),
   ).pipe(Effect.provide(layerFor({ failureMinutes: 2, holdMinutes: 15 }))),
 );
