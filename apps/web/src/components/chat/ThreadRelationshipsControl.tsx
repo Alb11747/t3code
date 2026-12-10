@@ -181,7 +181,7 @@ function lineageHeading(
           context: "running agents started by this thread's subagents, or deeper",
         })`${plural({ count: nested }, { one: part`${{ count: nested }} nested`, other: part`${{ count: nested }} nested` })}`
       : null,
-    stalled > 0 ? gt`${{ count: stalled }} stalling` : null,
+    stalled > 0 ? gt`${{ count: stalled }} stalled or held` : null,
   ]
     .filter((part) => part !== null)
     .join(" · ");
@@ -241,7 +241,7 @@ function ThreadLineageGroup<Row extends LineageRow>(props: {
             <SectionHeaderStatus tone="running">{gt`${{ count: running }} running`}</SectionHeaderStatus>
           ) : null}
           {stalled > 0 ? (
-            <SectionHeaderStatus tone="stalled">{gt`${{ count: stalled }} stalling`}</SectionHeaderStatus>
+            <SectionHeaderStatus tone="stalled">{gt`${{ count: stalled }} stalled or held`}</SectionHeaderStatus>
           ) : null}
           {failedCount > 0 ? (
             <SectionHeaderStatus>
@@ -1137,7 +1137,7 @@ export function ThreadRelationshipsPanel(props: {
         </span>
         {rowStatus === "running" && stalledChildren > 0 ? (
           <span className="shrink-0 text-2xs text-warning-foreground">
-            {gt`${{ count: stalledChildren }} stalling`}
+            {gt`${{ count: stalledChildren }} stalled or held`}
           </span>
         ) : null}
         {agent || isReportingRelationship ? null : (

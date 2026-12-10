@@ -362,6 +362,8 @@ export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEn
       childThreadId={childThreadId}
       taskIds={item.source.kind === "delegated_task" ? item.source.taskIds : undefined}
       outcome={item.outcome}
+      wait={item.wait}
+      waitReason={item.waitReason}
       createdAt={props.workEntry.createdAt}
       timestampFormat={ctx.timestampFormat}
       onOpenThread={ctx.onOpenThread}

@@ -138,6 +138,7 @@ const CreditList = Schema.Struct({
 /** A held request from `GET control`; pin holds without a known reset repeat `releaseAt`. */
 interface RouterHold {
   readonly kind?: "pin";
+  readonly routerReason?: string;
   readonly reason?: "short_cap";
   readonly protectedReserve?: true;
   readonly waitingForAccount?: true;
@@ -148,15 +149,12 @@ interface RouterHold {
   readonly resetAt: string;
   readonly quotaWaitSince?: string;
   readonly resetUnknown?: boolean;
-  readonly staysOnPinChange?: boolean;
   readonly window?: "7d";
+  /** The router verified the row as a direct request on its session (not a subagent's). */
+  readonly rootRequest?: true;
+  /** When the router began holding the request. */
+  readonly since?: string;
 }
-
-// Since 0.27.0 a pin change wakes held requests to be placed again.
-const movesHeldOnPinChange = (version: string | undefined) => {
-  const [major = 0, minor = 0] = (version ?? "").split(".").map((part) => Number.parseInt(part));
-  return major > 0 || minor >= 27;
-};
 
 const Control = Schema.Struct({
   codex_credits: Schema.optional(CodexCreditPolicy),
@@ -199,8 +197,6 @@ const Control = Schema.Struct({
           reset_at: Schema.optional(Schema.NullOr(Schema.String)),
           window: Schema.optional(Schema.String),
           kind: Schema.optional(Schema.String),
-          // 0.27.0: "steer" marks a hold bound by the provider's stall steer instead of a pin.
-          control: Schema.optional(Schema.String),
           reason: Schema.optional(Schema.String),
         }),
       ),
@@ -1066,79 +1062,74 @@ export const makeCliproxyApi = Effect.gen(function* () {
       ),
     );
   });
-  // Quota-router control: keep-warm holds, and stall-pin holds (kind "pin", or no kind from older
-  // routers; a pin's hold reports the session of the pin it follows, a parent's for a subagent).
-  // Short-cap holds (0.40.0) also use kind "pin" but need no pin. Stall-steer holds are left out.
-  // `listing` comes from the same read, to name the accounts.
+  // Quota-router control: every held row, with the router's kind (router rule stall-or-hold:
+  // `keep_warm` is a stall, `pin` a hold) and reason taken as reported. A pin's hold reports the
+  // session of the pin it follows, a parent's for a subagent. `listing` comes from the same read,
+  // to name the accounts.
   const keepWarmHolds = Effect.fn("CliproxyApi.keepWarmHolds")(function* (config: CliproxyHub) {
     const control = yield* management(config, "control").pipe(Effect.flatMap(decodeControl));
     // Go writes RFC3339 with nanoseconds or offsets; clients compare ISO strings.
     const iso = (value: string | null | undefined) =>
       value ? Option.getOrNull(Option.map(DateTime.make(value), DateTime.formatIso)) : null;
-    const version = control.plugin?.version;
-    const movesHeld = movesHeldOnPinChange(version);
     const override = control.usage_override ? { usageHoldOverride: true as const } : {};
     const stallPinned = new Map(
       (control.pins ?? [])
         .filter((pin) => pin.stall === true)
         .map((pin) => [bare(pin.session), pin.account]),
     );
+    const unknownKinds = new Set<string>();
     const holds = (control.held ?? []).flatMap((held): ReadonlyArray<RouterHold> => {
       const releaseAt = iso(held.release_at);
-      const resetAt = iso(held.reset_at);
-      const policy =
-        held.reason === "short_cap"
-          ? { reason: "short_cap" as const }
-          : held.reason === "protected_reserve"
-            ? { protectedReserve: true as const }
-            : {};
       if (releaseAt === null) return [];
-      if (held.kind === "keep_warm") {
-        const since = iso(held.since);
-        return resetAt === null
-          ? []
-          : [
-              {
-                session: held.session,
-                account: held.account,
-                ...policy,
-                ...override,
-                releaseAt,
-                resetAt,
-                ...(since === null ? {} : { quotaWaitSince: since }),
-                ...(held.window === "7d" ? { window: "7d" as const } : {}),
-              },
-            ];
+      if (held.kind !== "keep_warm" && held.kind !== "pin") {
+        // A contract break: guessing a kind would label the wait wrongly.
+        unknownKinds.add(held.kind ?? "(none)");
+        return [];
       }
-      if (held.control === "steer" || (held.kind !== undefined && held.kind !== "pin")) return [];
-      // Routers before 0.27.0 do not mark stall-steer holds, so only a listed stall pin counts.
+      const resetAt = iso(held.reset_at);
+      const since = iso(held.since);
+      const pin = held.kind === "pin";
       const waitingAccount = stallPinned.get(bare(held.session));
-      if (!movesHeld && waitingAccount === undefined) return [];
-      const quotaWaitSince =
-        held.root_request === true &&
-        (resetAt === null || held.window === "5h" || held.window === "7d")
-          ? iso(held.since)
-          : null;
+      const quotaWaitSince = pin
+        ? held.root_request === true &&
+          (resetAt === null || held.window === "5h" || held.window === "7d")
+          ? since
+          : null
+        : since;
       return [
         {
-          kind: "pin" as const,
-          ...policy,
+          ...(pin ? { kind: "pin" as const } : {}),
+          ...(held.reason ? { routerReason: held.reason } : {}),
+          // Older clients read these two reasons from their own flags.
+          ...(held.reason === "short_cap"
+            ? { reason: "short_cap" as const }
+            : held.reason === "protected_reserve"
+              ? { protectedReserve: true as const }
+              : {}),
           ...override,
-          ...(waitingAccount !== undefined &&
+          ...(pin &&
+          waitingAccount !== undefined &&
           (held.account === undefined || waitingAccount === held.account)
             ? { waitingForAccount: true as const }
             : {}),
           session: held.session,
-          account: held.account ?? waitingAccount,
+          account: held.account ?? (pin ? waitingAccount : undefined),
           releaseAt,
           resetAt: resetAt ?? releaseAt,
           ...(quotaWaitSince === null ? {} : { quotaWaitSince }),
           ...(resetAt === null ? { resetUnknown: true } : {}),
-          ...(movesHeld ? {} : { staysOnPinChange: true }),
           ...(held.window === "7d" ? { window: "7d" as const } : {}),
+          ...(held.root_request === true ? { rootRequest: true as const } : {}),
+          ...(since === null ? {} : { since }),
         },
       ];
     });
+    if (unknownKinds.size > 0) {
+      yield* Effect.logWarning("quota router listed held requests without a known kind", {
+        kinds: [...unknownKinds],
+        version: control.plugin?.version,
+      });
+    }
     return { holds, listing: control.accounts };
   });
 

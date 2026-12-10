@@ -186,8 +186,9 @@ describe("resolveThreadStatusPill", () => {
       pulse: false,
     });
     const stalledChild = { stalledSubagentThreadIds: [ThreadId.make("child")] };
+    // The parent is not itself stalled or held; only its subagent's wait is.
     expect(resolveThreadStatusPill({ thread: { ...blocked, ...stalledChild } })).toMatchObject({
-      label: "Stalling",
+      label: "Subagent waiting",
       pulse: false,
     });
 

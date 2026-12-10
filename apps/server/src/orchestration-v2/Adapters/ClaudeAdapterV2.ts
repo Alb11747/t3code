@@ -11892,16 +11892,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             failure: makeProviderFailure({
               class: "usage_limit",
               code: "keep_warm_paused",
-              message:
-                hold.reason === "short_cap"
-                  ? `Paused until ${hold.account ?? "the account"}'s 5-hour limit resets.`
-                  : hold.protectedReserve
-                    ? `Paused until the usage window resets for ${hold.account ?? "the account"}'s reserve.`
-                    : hold.kind === "pin"
-                      ? `Paused until ${hold.account ?? "the chosen account"} has quota again.`
-                      : hold.window === "7d"
-                        ? "Paused to keep Claude's prompt cache warm until its weekly limit resets."
-                        : "Paused to keep Claude's prompt cache warm until its 5-hour limit resets.",
+              message: ClaudeKeepWarm.describeKeepWarmPause(hold),
               retryable: true,
               resetAt: hold.resetAt,
             }),

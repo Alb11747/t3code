@@ -70,6 +70,7 @@ import { ProviderInstanceIcon, providerTextColor } from "./ProviderInstanceIcon"
 import { cn } from "~/lib/utils";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { subagentResumedSince } from "./V2LifecycleRow.logic";
+import { waitLabel } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import { Button, InlineButton } from "../ui/button";
 import { T3Wordmark } from "../T3Wordmark";
 
@@ -405,6 +406,9 @@ export function SubagentNotificationLink(props: {
   readonly childThreadId: ThreadId;
   readonly taskIds?: ReadonlyArray<NodeId> | undefined;
   readonly outcome: OrchestrationV2Notification["outcome"];
+  /** Fork: a router wait notice names the router's kind and reason instead of "Updated". */
+  readonly wait?: OrchestrationV2Notification["wait"];
+  readonly waitReason?: string | undefined;
   readonly createdAt: string;
   readonly timestampFormat: TimestampFormat;
   readonly onOpenThread: (
@@ -450,7 +454,10 @@ export function SubagentNotificationLink(props: {
         : {
             event: {
               status: NOTIFICATION_OUTCOME_STATUS[props.outcome],
-              label: m(NOTIFICATION_OUTCOME_LABEL[props.outcome]),
+              label:
+                props.wait === undefined
+                  ? m(NOTIFICATION_OUTCOME_LABEL[props.outcome])
+                  : waitLabel({ kind: props.wait, reason: props.waitReason ?? null }, m),
               timestamp: formatShortTimestamp(props.createdAt, props.timestampFormat),
             },
           })}
@@ -516,7 +523,7 @@ function SubagentTimelineLink(props: {
   const status = props.event ? props.event.status : liveStatus;
   const statusLabel =
     props.event?.label ??
-    (stalled ? m(msg("Stalling")) : m(subagentStatusVisual(liveStatus).label));
+    (stalled ? m(msg("Stalled or held")) : m(subagentStatusVisual(liveStatus).label));
   const result = (agent?.result ?? props.result)?.trim();
   const progress = (agent?.progress ?? props.progress)?.trim();
   const settled = SETTLED_SUBAGENT_STATUSES.has(status ?? liveStatus);

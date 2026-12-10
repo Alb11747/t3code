@@ -184,7 +184,7 @@ export function SubagentTooltipContent(props: {
         >
           <StatusIcon aria-hidden className="size-3 shrink-0" />
           {props.stalled
-            ? gt({ context: "subagent status" })`Stalling`
+            ? gt({ context: "subagent status" })`Stalled or held`
             : (props.statusLabel ??
               (props.status === "idle"
                 ? gt({ context: "subagent status" })`idle`

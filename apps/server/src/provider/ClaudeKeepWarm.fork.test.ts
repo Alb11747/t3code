@@ -214,21 +214,13 @@ it.effect.each([
   }).pipe(Effect.scoped, Effect.provide(layer));
 });
 
-it.effect("shows the session's earliest keep-warm hold, with one control read per interval", () => {
+it.effect("shows the session's newest hold, with one control read per interval", () => {
   const { requests, layer } = fixture(
     {
       status: 200,
       body: {
         pins: [],
         held: [
-          // A provider stall steer's hold is not the thread's choice, and that steer is going away.
-          {
-            session: "root",
-            kind: "pin",
-            control: "steer",
-            release_at: "2026-11-03T13:00:00Z",
-            window: "5h",
-          },
           {
             session: "root",
             kind: "keep_warm",
@@ -240,6 +232,7 @@ it.effect("shows the session's earliest keep-warm hold, with one control read pe
             session: "root",
             account: "account-d35f1b129b54c235",
             kind: "keep_warm",
+            since: "2026-11-03T13:30:00Z",
             release_at: "2026-11-03T13:59:00+00:00",
             reset_at: "2026-11-03T15:00:00Z",
           },
@@ -262,14 +255,15 @@ it.effect("shows the session's earliest keep-warm hold, with one control read pe
     yield* keepWarm.register(second.session);
     yield* TestClock.adjust("30 seconds");
     // The hold names its account by email, read once from the hub's account list.
-    assert.deepEqual(first.shown, [{ ...hold, account: WARM }]);
+    const newest = { ...hold, account: WARM, quotaWaitSince: "2026-11-03T13:30:00.000Z" };
+    assert.deepEqual(first.shown, [newest]);
     assert.deepEqual(second.shown, [null]);
     assert.deepEqual(
       requests.map((request) => request.path),
       ["/v0/management/control", "/v0/management/auth-files"],
     );
     const found = yield* keepWarm.find(ThreadId.make(`${threadId}-1`));
-    assert.deepEqual(found?.turn.hold, { ...hold, account: WARM });
+    assert.deepEqual(found?.turn.hold, newest);
     yield* keepWarm.release("root", hold.resetAt);
     assert.lengthOf(requests, 3);
     assert.deepInclude(requests.at(-1), {
@@ -300,37 +294,46 @@ it.effect("keeps the weekly window of a keep-warm hold", () => {
     yield* keepWarm.register(weekly.session);
     yield* TestClock.adjust("30 seconds");
     assert.deepEqual(weekly.shown, [{ ...hold, window: "7d" }]);
-    assert.include(ClaudeKeepWarm.describeKeepWarmHold({ ...hold, window: "7d" }), "weekly limit");
+    assert.include(ClaudeKeepWarm.describeKeepWarmHold({ ...hold, window: "7d" }), "weekly");
   }).pipe(Effect.provide(layer), Effect.scoped);
 });
 
-it.effect("shows a stall pin's hold as a pin hold, ahead of the session's keep-warm hold", () => {
+it.effect("shows the router's root row for a session, never preferring a kind", () => {
   const { layer } = fixture({
     status: 200,
     body: {
-      plugin: { version: "0.28.0" },
       held: [
         {
           session: "root",
           kind: "keep_warm",
+          reason: "protected_reserve",
+          since: "2026-11-03T13:00:00Z",
           release_at: "2026-11-03T13:30:00Z",
           reset_at: "2026-11-03T15:00:00Z",
+          root_request: true,
         },
-        // A native subagent's request held under its parent's pin reports the parent's session.
+        // A native subagent's newer request reports the parent's session; its fresh prefix is
+        // cold, so the router lists it as a pin. It must not relabel the stalled turn as held.
         {
           session: "root",
           account: "account-d35f1b129b54c235",
           kind: "pin",
-          since: "2026-11-03T13:00:00Z",
+          since: "2026-11-03T13:10:00Z",
           release_at: "2026-11-03T13:59:00Z",
           reset_at: "2026-11-03T15:00:20Z",
-          // Pausing records the weekly window this hold waits for, not the 5-hour one.
           window: "7d",
+        },
+        // A stall the router reports without a reset still shows, as reset unknown.
+        {
+          session: "noreset",
+          kind: "keep_warm",
+          release_at: "2026-11-03T13:45:00Z",
         },
         // An excluded account has no reset.
         {
           session: "excluded",
           account: "account-d35f1b129b54c235",
+          kind: "pin",
           release_at: "2026-11-03T13:40:00Z",
           window: "unknown",
           reason: "excluded",
@@ -340,23 +343,33 @@ it.effect("shows a stall pin's hold as a pin hold, ahead of the session's keep-w
   });
   return Effect.gen(function* () {
     const keepWarm = yield* ClaudeKeepWarm.ClaudeKeepWarm;
-    const pinned = fakeSession("root", 1);
+    const root = fakeSession("root", 1);
     const excluded = fakeSession("excluded", 2);
-    yield* keepWarm.register(pinned.session);
+    const noReset = fakeSession("noreset", 3);
+    yield* keepWarm.register(root.session);
     yield* keepWarm.register(excluded.session);
+    yield* keepWarm.register(noReset.session);
     yield* TestClock.adjust("30 seconds");
-    assert.deepEqual(pinned.shown, [
+    assert.deepEqual(root.shown, [
       {
-        kind: "pin",
-        account: WARM,
-        releaseAt: "2026-11-03T13:59:00.000Z",
-        resetAt: "2026-11-03T15:00:20.000Z",
-        window: "7d",
+        routerReason: "protected_reserve",
+        protectedReserve: true,
+        releaseAt: "2026-11-03T13:30:00.000Z",
+        resetAt: "2026-11-03T15:00:00.000Z",
+        quotaWaitSince: "2026-11-03T13:00:00.000Z",
+      },
+    ]);
+    assert.deepEqual(noReset.shown, [
+      {
+        releaseAt: "2026-11-03T13:45:00.000Z",
+        resetAt: "2026-11-03T13:45:00.000Z",
+        resetUnknown: true,
       },
     ]);
     assert.deepEqual(excluded.shown, [
       {
         kind: "pin",
+        routerReason: "excluded",
         account: WARM,
         releaseAt: "2026-11-03T13:40:00.000Z",
         resetAt: "2026-11-03T13:40:00.000Z",
@@ -397,6 +410,7 @@ it.effect.each([
     yield* TestClock.adjust("30 seconds");
     const shown = {
       kind: "pin",
+      routerReason: reason,
       ...(reason === "short_cap" ? { reason } : { protectedReserve: true as const }),
       account: WARM,
       releaseAt: "2026-11-03T13:05:00.000Z",
@@ -411,42 +425,34 @@ it.effect.each([
   }).pipe(Effect.provide(layer), Effect.scoped);
 });
 
-it.effect("trusts an older router's unmarked hold only where it lists a stall pin", () => {
+it.effect("drops held rows without a known kind instead of guessing one", () => {
   const { layer } = fixture({
     status: 200,
     body: {
-      plugin: { version: "0.26.0" },
-      pins: [{ session: "claude:pinned", account: "account-d35f1b129b54c235", stall: true }],
       held: [
-        // Before 0.27.0 a stall steer's hold looks the same, so an unpinned session's is one.
         {
-          session: "steered",
+          session: "unmarked",
           release_at: "2026-11-03T13:40:00Z",
           reset_at: "2026-11-03T15:00:00Z",
         },
-        { session: "pinned", release_at: "2026-11-03T13:40:00Z", reset_at: "2026-11-03T15:00:00Z" },
+        {
+          session: "other",
+          kind: "steer",
+          release_at: "2026-11-03T13:40:00Z",
+          reset_at: "2026-11-03T15:00:00Z",
+        },
       ],
     },
   });
   return Effect.gen(function* () {
     const keepWarm = yield* ClaudeKeepWarm.ClaudeKeepWarm;
-    const steered = fakeSession("steered", 1);
-    const pinned = fakeSession("pinned", 2);
-    yield* keepWarm.register(steered.session);
-    yield* keepWarm.register(pinned.session);
+    const unmarked = fakeSession("unmarked", 1);
+    const other = fakeSession("other", 2);
+    yield* keepWarm.register(unmarked.session);
+    yield* keepWarm.register(other.session);
     yield* TestClock.adjust("30 seconds");
-    assert.deepEqual(steered.shown, [null]);
-    // Such a router keeps a held request on its old pin, so a change must restart the turn.
-    assert.deepEqual(pinned.shown, [
-      {
-        kind: "pin",
-        account: WARM,
-        waitingForAccount: true,
-        releaseAt: "2026-11-03T13:40:00.000Z",
-        resetAt: "2026-11-03T15:00:00.000Z",
-        staysOnPinChange: true,
-      },
-    ]);
+    assert.deepEqual(unmarked.shown, [null]);
+    assert.deepEqual(other.shown, [null]);
   }).pipe(Effect.provide(layer), Effect.scoped);
 });
 

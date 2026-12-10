@@ -5,12 +5,17 @@ import { claudeWindowApplies } from "./providerUsageLimits.ts";
 import type { ThreadAccountState } from "./threadAccount.fork.ts";
 
 /**
- * A CLIProxyAPI quota router holding a Claude turn's requests. Warm stalls refresh the
- * prompt cache periodically. A `kind: "pin"` hold blocks the request until placement changes
- * or the account admits it. The cause can be a waiting pin or a router policy.
+ * A CLIProxyAPI quota router holding a Claude turn's requests. The router reports the kind: its
+ * `keep_warm` rows (no `kind` here) are stalls, which refresh the prompt cache periodically; its
+ * `pin` rows are holds, which block the request until placement changes or the account admits it.
  */
 export const ClaudeKeepWarmHold = Schema.Struct({
   kind: Schema.optionalKey(Schema.Literal("pin")),
+  /**
+   * The router's own reason for the wait, verbatim (for example `protected_reserve`, `short_cap`,
+   * `worker_pace`, `account_bound`). Absent on older servers and when the router names none.
+   */
+  routerReason: Schema.optionalKey(Schema.String),
   /**
    * The account reached its short-session cap, which can hold pinned and unpinned threads.
    */
@@ -30,8 +35,6 @@ export const ClaudeKeepWarmHold = Schema.Struct({
   resetUnknown: Schema.optionalKey(Schema.Boolean),
   /** The hold's blocking window is the weekly one; absent means the 5-hour window. */
   window: Schema.optionalKey(Schema.Literal("7d")),
-  /** A router before 0.27.0 keeps a held request on its old pin, so a change must restart it. */
-  staysOnPinChange: Schema.optionalKey(Schema.Boolean),
   /** When the proxy forwards the held request, or for a pin hold checks the account again. */
   releaseAt: IsoDateTime,
   /**
@@ -47,6 +50,61 @@ export const ClaudeKeepWarmHold = Schema.Struct({
   overrideUntil: Schema.optionalKey(IsoDateTime),
 });
 export type ClaudeKeepWarmHold = typeof ClaudeKeepWarmHold.Type;
+
+/** Router rule `stall-or-hold`: a warm wait is stalled, a cold one held. */
+export type ClaudeWaitKind = "stalled" | "held";
+
+export interface ClaudeWaitState {
+  /** Taken verbatim from the router's report (`keep_warm` → stalled, `pin` → held). */
+  readonly kind: ClaudeWaitKind;
+  /** The router's reason, or null when it gave none. */
+  readonly reason: string | null;
+  /** A compaction or a run on the same account would wait too. */
+  readonly accountBlocked: boolean;
+}
+
+/**
+ * Fork: the one place that names a Claude router wait. The kind comes only from the router's
+ * report; no reason flag, cache time or other T3-side signal changes it. A `released` hold runs
+ * under an override, so it is not a wait.
+ */
+export function classifyWait(hold: ClaudeKeepWarmHold | null | undefined): ClaudeWaitState | null {
+  return hold == null || hold.released === true ? null : claudeWaitOf(hold);
+}
+
+/** `classifyWait` for a hold known to be a wait, such as the one an ended or released notice had. */
+export function claudeWaitOf(hold: ClaudeKeepWarmHold): ClaudeWaitState {
+  const kind: ClaudeWaitKind = hold.kind === "pin" ? "held" : "stalled";
+  // Holds persisted before `routerReason` carry only the two reasons T3 used to keep.
+  const reason =
+    hold.routerReason ||
+    (hold.protectedReserve
+      ? "protected_reserve"
+      : hold.reason === "short_cap"
+        ? "short_cap"
+        : null);
+  return {
+    kind,
+    reason,
+    accountBlocked: kind === "held" || reason === "protected_reserve" || reason === "short_cap",
+  };
+}
+
+const ROUTER_REASON_TEXT: ReadonlyMap<string, string> = new Map([
+  ["protected_reserve", "usage reserve"],
+  ["short_cap", "short-session cap"],
+  ["worker_pace", "worker pace"],
+  ["paced_session", "session pace"],
+  ["account_bound", "bound to its account"],
+  ["no_room", "no account has room"],
+  ["excluded", "account excluded"],
+  ["near_reset", "near its reset"],
+  ["admission", "admission limit"],
+]);
+
+/** Server text for a router reason; a reason this version doesn't know shows as the router wrote it. */
+export const routerReasonText = (reason: string): string =>
+  ROUTER_REASON_TEXT.get(reason) ?? reason.replaceAll("_", " ");
 
 /** A manual switch can pick an account even when its usage reading is unavailable. */
 export function hasHoldAccountChoice(
@@ -92,12 +150,16 @@ export function hasHoldAccountAlternative(
 }
 
 /**
- * What MCP thread summaries report while a running thread's requests are held: the turn is
- * waiting on the provider's usage limit, not hung. About one model step still runs per hour.
+ * What MCP thread summaries report while a running thread is stalled (the router's `keep_warm`
+ * kind): the turn waits on a usage limit with its prompt cache kept warm, not hung.
  */
 export const OrchestratorMcpThreadStall = Schema.Struct({
   kind: Schema.Literal("keep_warm"),
   reason: Schema.optional(Schema.Literal("short_cap")),
+  /** The router's reason for the stall, verbatim. */
+  routerReason: Schema.optional(Schema.String),
+  /** The router knows no reset; `resetAt` repeats `releaseAt`. */
+  resetUnknown: Schema.optional(Schema.Literal(true)),
   protectedReserve: Schema.optional(Schema.Literal(true)),
   usageHoldOverride: Schema.optional(Schema.Literal(true)),
   /** When the usage limit resets and the thread runs at full speed again. */
@@ -107,11 +169,14 @@ export const OrchestratorMcpThreadStall = Schema.Struct({
 });
 
 /**
- * What MCP thread summaries report while a router blocks the current request, whether because
- * of a waiting pin or a router policy. Older environments decode this separately from `stalled`.
+ * What MCP thread summaries report while a thread is held (the router's `pin` kind): the router
+ * blocks the current request and keeps no cache warm. Sent as `held` and, for older
+ * environments, as `accountHold`.
  */
 export const OrchestratorMcpThreadAccountHold = Schema.Struct({
   reason: Schema.optional(Schema.Literal("short_cap")),
+  /** The router's reason for the hold, verbatim. */
+  routerReason: Schema.optional(Schema.String),
   protectedReserve: Schema.optional(Schema.Literal(true)),
   waitingForAccount: Schema.optional(Schema.Literal(true)),
   usageHoldOverride: Schema.optional(Schema.Literal(true)),

@@ -4,7 +4,7 @@ import {
   resolveThreadConnectionStatus,
   resolveThreadWorkingStartedAt,
 } from "@t3tools/client-runtime/state/models";
-import { threadShowsKeepWarmStall } from "@t3tools/client-runtime/state/claudeKeepWarm";
+import { threadShowsKeepWarmStall, threadWait } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import { isShownUnderParent } from "@t3tools/client-runtime/state/threads";
 import {
   filterVisibleThreadListThreads,
@@ -818,6 +818,7 @@ type ThreadStatusInput = Pick<
   | "latestRun"
   | "runtime"
   | "keepWarmStalled"
+  | "keepWarmHold"
   | "stalledSubagentThreadIds"
   | "connectionPhase"
   | "remoteWorking"
@@ -1239,11 +1240,22 @@ export function resolveWorkingStartedAt(
 }
 
 const STALLING_PILL: ThreadStatusPill = {
-  label: msg("Stalling"),
+  label: msg("Stalled"),
   colorClass: "text-warning-foreground",
   dotClass: "bg-warning",
   pulse: false,
 };
+
+// Fork: the router's kind for the thread's own wait; a parent that only waits on a subagent's is
+// neither stalled nor held itself.
+function waitPill(thread: ThreadStatusInput): ThreadStatusPill {
+  const wait = threadWait(thread);
+  return {
+    ...STALLING_PILL,
+    label:
+      wait === null ? msg("Subagent waiting") : wait.kind === "held" ? msg("Held") : msg("Stalled"),
+  };
+}
 
 export function resolveThreadStatusPill(input: {
   thread: ThreadStatusInput;
@@ -1305,7 +1317,7 @@ export function resolveThreadStatusPill(input: {
     (thread.runtime?.status === "running" && thread.blockedOnThreadWait !== true) ||
     thread.runtime?.status === "waiting"
   ) {
-    if (threadShowsKeepWarmStall(thread, false)) return STALLING_PILL;
+    if (threadShowsKeepWarmStall(thread, false)) return waitPill(thread);
     return {
       label: msg("Working"),
       colorClass: "text-sky-600 dark:text-sky-300/80",
@@ -1334,7 +1346,7 @@ export function resolveThreadStatusPill(input: {
     pulse: false,
   };
   if (thread.runtime?.status === "running" && thread.blockedOnThreadWait === true) {
-    return threadShowsKeepWarmStall(thread, true) ? STALLING_PILL : waiting;
+    return threadShowsKeepWarmStall(thread, true) ? waitPill(thread) : waiting;
   }
 
   // A failed run goes to the inbox even while background work holds the thread.
@@ -1348,7 +1360,7 @@ export function resolveThreadStatusPill(input: {
   }
 
   if (backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])) {
-    return threadShowsKeepWarmStall(thread, true) ? STALLING_PILL : waiting;
+    return threadShowsKeepWarmStall(thread, true) ? waitPill(thread) : waiting;
   }
 
   const hasPlanReadyPrompt =

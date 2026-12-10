@@ -4645,9 +4645,7 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
               parent.messages.some(
                 (message) =>
                   message.notification?.outcome === "updated" &&
-                  message.text.includes(
-                    `is paused until ${resetAt} and will resume automatically.`,
-                  ),
+                  message.text.includes(`hit a usage limit that resets at ${resetAt}`),
               ),
             );
           }

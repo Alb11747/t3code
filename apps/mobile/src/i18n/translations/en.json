@@ -13956,7 +13956,6 @@
   ],
   "8057be95cfd9b2fb": "Usage hold overridden",
   "f92d1aad3bb5c0dc": ["Requests may run until ", ["time"], "."],
-  "fbddf815c2b0f034": "Held by the router’s usage reserve",
   "6bdca01a1bf01886": [
     "The router protects the usage reserve on ",
     ["account"],
@@ -13973,15 +13972,6 @@
     ["releaseAt"],
     "."
   ],
-  "2f0cbd8b31133209": [["account"], " reached its short-session cap"],
-  "47983fef3ad08d2c": [
-    "The rest of its 5-hour limit, which resets ",
-    ["resetAt"],
-    ", is kept for long-running threads. It checks again ",
-    ["releaseAt"],
-    "."
-  ],
-  "8fdb6b18b46a7c10": ["Waiting for ", ["account"]],
   "a850e55cc5924f26": [
     "The router cannot use ",
     ["account"],
@@ -14004,7 +13994,6 @@
     "."
   ],
   "274447b6f3e8d04c": ["Claude account ", ["account"]],
-  "2d0124971bafc5bc": "Stalled to keep cache warm",
   "3e9c43b0e4d9c3c4": [
     ["account"],
     " is nearly out of its weekly limit, which resets ",
@@ -14125,5 +14114,34 @@
   "c66a06d133a94895": ["Reset primed until ", ["date"], ", 1 claim"],
   "a8c0188a2427b22f": ["Reset primed until ", ["date"], ", ", ["count"], " claims"],
   "fe7cca7715ae4ad7": "The thread’s choice was updated. The previous account pin may still be active on the router.",
-  "b8e15ffa86e0063f": "Coordinator"
+  "b8e15ffa86e0063f": "Coordinator",
+  "069b195c7b74cd96": "Held",
+  "5a06944b3cd8eb05": "Stalled",
+  "f0754c9a110f41a3": "usage reserve",
+  "b3b6fa360514eca4": "short-session cap",
+  "fb549620ec1f5770": "worker pace",
+  "57b9576d5749229d": "session pace",
+  "270377bab10339bc": "bound to its account",
+  "9618b261cd6fb1d9": "no account has room",
+  "559c9ce45d492db9": "account excluded",
+  "2536a9d3ba937163": "near its reset",
+  "56581fa10837352f": "admission limit",
+  "7c3d5bcbfa184dee": [["kind"], " · ", ["reason"]],
+  "413ee191eceb8ff5": [
+    ["account"],
+    " reached its short-session cap. The rest of its 5-hour limit, which resets ",
+    ["resetAt"],
+    ", is kept for long-running threads. It checks again ",
+    ["releaseAt"],
+    "."
+  ],
+  "74c4c57018ffdd14": [
+    "The prompt cache on ",
+    ["account"],
+    " is kept warm while it waits. The usage window resets ",
+    ["resetAt"],
+    ". Next request ",
+    ["releaseAt"],
+    "."
+  ]
 }
