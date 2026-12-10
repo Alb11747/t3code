@@ -4,7 +4,6 @@ import {
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
-import * as NodeCrypto from "node:crypto";
 
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -54,6 +53,8 @@ const mayChangeEligibility = (event: OrchestrationV2DomainEvent) =>
 export const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const processStartMs = DateTime.toEpochMillis(yield* DateTime.now);
+  let attempts = 0;
   // Threads that may hold timed FYIs, so the event stream reads only those.
   const watched = new Set<ThreadId>();
 
@@ -69,10 +70,12 @@ export const make = Effect.gen(function* () {
     yield* orchestrator
       .dispatch({
         type: "queued-run.start",
-        // Unique per attempt: a refusal leaves a rejected receipt that a reused id would replay.
+        // Unique per attempt (this process's start time and a counter): a refusal leaves a
+        // rejected receipt that a reused id would replay.
         commandId: CommandId.make(
-          `server:fyi-flush:${encodeURIComponent(runId)}:${NodeCrypto.randomUUID()}`,
+          `server:fyi-flush:${encodeURIComponent(runId)}:${processStartMs}-${++attempts}`,
         ),
+
         threadId,
         runId,
         inboxFlush: true,

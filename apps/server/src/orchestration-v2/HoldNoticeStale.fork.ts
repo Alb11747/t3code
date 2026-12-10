@@ -74,7 +74,7 @@ export const claudeHoldNoticeIsStale = Effect.fn("HoldNotice.isStale")(function*
 
 /** A range read on the message-id key; no owner filter, so the plan stays on that key. */
 export const sentClaudeWaitNoticesQuery = (
-  sql: SqlClient["Service"],
+  sql: SqlClient,
   childThreadId: ThreadId,
   runId: RunId,
   explain = false,
