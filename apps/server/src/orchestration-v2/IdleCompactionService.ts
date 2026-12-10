@@ -51,6 +51,8 @@ import {
   type PrepareRestartError,
 } from "./PrepareRestart.fork.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { FyiFlush } from "./FyiFlush.fork.ts";
+import { isPassiveInboxRun } from "./QueuedRunOrder.ts";
 
 export class IdleCompactionService extends Context.Service<
   IdleCompactionService,
@@ -84,6 +86,7 @@ export const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const settings = yield* ServerSettingsService.ServerSettingsService;
   const scheduledTasks = yield* ScheduledTaskService;
+  const fyiFlush = yield* Effect.serviceOption(FyiFlush);
   const isClaudeInstance = (current: ServerSettings, providerInstanceId: ProviderInstanceId) =>
     Object.hasOwn(current.providerInstances, providerInstanceId)
       ? current.providerInstances[providerInstanceId]?.driver === "claudeAgent"
@@ -278,12 +281,47 @@ export const make = Effect.gen(function* () {
     });
   });
 
+  /**
+   * Fork: when this thread's FYIs with deadlines should go out to catch its warm cache, or
+   * undefined when none wait or the cache expiry is unknown. Every Claude thread gets this check,
+   * whatever its compaction setting: the FYI turn refreshes the cache, so it replaces a compaction.
+   */
+  const timedFyiWindowStart = Effect.fn("IdleCompactionService.timedFyiWindowStart")(function* (
+    threadId: ThreadId,
+  ) {
+    if (fyiFlush._tag === "None") return undefined;
+    if ((yield* fyiFlush.value.nextDeadline(threadId)) === undefined) return undefined;
+    const current = yield* settings.getSettings;
+    const thread = yield* projections.getThread(threadId);
+    if (!isClaudeInstance(current, thread.providerInstanceId)) return undefined;
+    const records = yield* loadRecords(threadId, thread.activeProviderThreadId, undefined);
+    // The flush delivers every pending FYI, so none of them keeps the cache from being used.
+    const window = idleCompactionWindow(
+      { ...records, runs: records.runs.filter((run) => !isPassiveInboxRun(run)) },
+      DateTime.toEpochMillis(yield* DateTime.now),
+      { compactSnoozed: true, scheduledWakesMs: [] },
+    );
+    return window?.startMs;
+  });
+
   const compactWhenDue = Effect.fn("IdleCompactionService.compactWhenDue")(
     // Without a run, takes the latest completed run.
     function* (threadId: ThreadId, completedRunId: RunId | undefined) {
       let runId = completedRunId;
       // Loops after the wait or a retarget: the thread may have moved on.
       while (true) {
+        // Fork: one cache-expiry decision. Waiting timed FYIs are sent; otherwise a thread with
+        // compaction on compacts; otherwise nothing happens.
+        const fyiStartMs = yield* timedFyiWindowStart(threadId);
+        if (fyiStartMs !== undefined && fyiFlush._tag === "Some") {
+          const waitMs = fyiStartMs - DateTime.toEpochMillis(yield* DateTime.now);
+          if (waitMs > 0) {
+            yield* Effect.sleep(Duration.millis(waitMs));
+            continue;
+          }
+          yield* fyiFlush.value.flush(threadId);
+          return;
+        }
         const decision = yield* evaluateClaude(threadId, runId);
         if (decision.kind === "skip") return;
         if (decision.kind === "sleep") {
@@ -330,6 +368,8 @@ export const make = Effect.gen(function* () {
           canAddIdleWake(event) ||
           // Fork: a queued run or a blocking request held the check, and its end rearms nothing.
           (event.type === "run.updated" && event.payload.status === "cancelled") ||
+          // Fork: a timed FYI on an idle thread goes out before its warm cache expires.
+          (event.type === "run.created" && event.payload.inboxFlushAt !== undefined) ||
           (event.type === "runtime-request.updated" && event.payload.status !== "pending")
         )
           return recheck(event.threadId);

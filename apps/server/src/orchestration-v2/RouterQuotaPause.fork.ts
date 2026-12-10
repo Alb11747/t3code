@@ -8,7 +8,7 @@ import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2Thread
 
 import { MAX_OVERDUE_ARM_MS } from "./UsageLimitRecoveryWorker.ts";
 
-export const DELEGATED_ROUTER_PAUSE_PREFIX = "message:delegated-router-quota-pause:";
+export { DELEGATED_ROUTER_PAUSE_PREFIX } from "./HoldNotice.fork.ts";
 
 export const ROUTER_WORK_QUOTA_PAUSE = "router_work_quota_pause";
 

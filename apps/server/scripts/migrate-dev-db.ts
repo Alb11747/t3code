@@ -213,6 +213,7 @@ const RECOVERY_KIND_SET = {
   "unread-steers": true,
   "codex-usage-holds": true,
   "idle-compactions": true,
+  "timed-fyis": true,
 } satisfies Record<ProjectionStore.ProjectionRecoveryKind, true>;
 const RECOVERY_KINDS = Object.keys(
   RECOVERY_KIND_SET,

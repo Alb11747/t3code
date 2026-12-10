@@ -272,6 +272,7 @@ import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
 import * as ThreadSettlementService from "./orchestration-v2/ThreadSettlementService.ts";
 import * as IdleCompactionService from "./orchestration-v2/IdleCompactionService.ts";
+import * as FyiFlush from "./orchestration-v2/FyiFlush.fork.ts";
 import * as PrepareRestartHttp from "./orchestration-v2/PrepareRestartHttp.fork.ts";
 import * as ThreadPullRequestService from "./orchestration-v2/ThreadPullRequestService.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
@@ -734,12 +735,18 @@ const layerThreadSettlementWorker = Layer.effectDiscard(
 
 const layerThreadAccounts = ThreadAccountService.layer.pipe(Layer.provide(ProjectionStoreV2.layer));
 
+const layerFyiFlush = FyiFlush.layer.pipe(Layer.provide(ProjectionStoreV2.layer));
+
 const layerIdleCompactionService = IdleCompactionService.layer.pipe(
   Layer.provide(ProjectionStoreV2.layer),
+  Layer.provideMerge(layerFyiFlush),
 );
 
 const layerIdleCompactionWorker = Layer.effectDiscard(
-  IdleCompactionService.IdleCompactionService.pipe(Effect.flatMap((service) => service.start())),
+  Effect.gen(function* () {
+    yield* (yield* FyiFlush.FyiFlush).start();
+    yield* (yield* IdleCompactionService.IdleCompactionService).start();
+  }),
 ).pipe(Layer.provideMerge(layerIdleCompactionService));
 
 const layerThreadPullRequestWorker = Layer.effectDiscard(

@@ -7,6 +7,7 @@ import type { AgentMessageOffer } from "@t3tools/provider-core/server/ProviderCo
 import { hasClaudeSkillMention } from "../provider/Drivers/ClaudeSkillDispatch.ts";
 import { coalesceInboxReports, compareInboxArrival } from "./ReportInboxBatch.fork.ts";
 import { isBufferedProviderNotification } from "./NotificationMailbox.ts";
+import { isDelegatedUsageNoticeId } from "./HoldNotice.fork.ts";
 
 // Commands and skills need their own prompt. Attachments and composer context belong only to
 // their original message. QueuedRunOrder checks constraints that belong to the run.
@@ -48,6 +49,8 @@ export function isBatchableAgentMessage(message: OrchestrationV2ConversationMess
       notification?.source.kind === "reporting_thread" ||
       notification?.source.kind === "background_task" ||
       (notification?.source.kind === "command" && notification.outcome !== "updated") ||
+      // Fork: usage notices to a delegated owner wait as timed FYIs and join any turn.
+      (notification?.source.kind === "delegated_task" && isDelegatedUsageNoticeId(message.id)) ||
       message.delegatedCompletion !== undefined) &&
     message.scheduledTaskId === undefined &&
     hasBatchableText(message)

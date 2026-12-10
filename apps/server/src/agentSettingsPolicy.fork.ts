@@ -251,6 +251,8 @@ const TOP_LEVEL: Exhaustive<ServerSettings> = {
   mcpServers: "user",
   // Re-enabling a skill undoes the user's choice; projects inherit this owner.
   disabledSkills: "user",
+  // When timed FYIs (failure, hold and usage notices) wake an owner; questions stay immediate.
+  fyiFlushDelays: "agent",
 };
 
 // A project's override of a key belongs to whoever owns the key itself.

@@ -11,6 +11,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import type { EventSinkV2Shape } from "./EventSink.ts";
+import { holdNoticePrefix } from "./HoldNotice.fork.ts";
 import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
 
 type Failure = {
@@ -29,7 +30,8 @@ export const reportToHoldNoticePrefix = (threadId: ThreadId) =>
   `${REPORT_TO_NOTICE_MESSAGE_PREFIX}${encodeURIComponent(threadId)}:hold:`;
 
 export const isReportToHoldNotice = (threadId: ThreadId, messageId: MessageId) =>
-  messageId.startsWith(reportToHoldNoticePrefix(threadId));
+  messageId.startsWith(reportToHoldNoticePrefix(threadId)) ||
+  messageId.startsWith(holdNoticePrefix(threadId));
 
 export const reportToDeliveryFailureItemId = (messageId: MessageId) =>
   TurnItemId.make(`${REPORT_TO_DELIVERY_FAILURE_ITEM_PREFIX}${messageId}`);

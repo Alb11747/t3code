@@ -4,6 +4,8 @@ import * as Schema from "effect/Schema";
 export const ReportToNotice = Schema.Struct({
   messageId: MessageId,
   inboxOnly: Schema.optional(Schema.Literal(true)),
+  /** A timed FYI: the owner's server starts a turn this long after receipt if none starts. */
+  flushAfterMs: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
   text: Schema.String.check(Schema.isMaxLength(32 * 1024)),
   outcome: OrchestrationV2Notification.fields.outcome,
   summary: TrimmedNonEmptyString,

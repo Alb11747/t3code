@@ -239,7 +239,9 @@ export type ProjectionRecoveryKind =
   | "unread-steers"
   | "codex-usage-holds"
   // Fork: threads whose prompt cache can still be warm, for idle compaction after a restart.
-  | "idle-compactions";
+  | "idle-compactions"
+  // Fork: threads holding an FYI with a delivery deadline.
+  | "timed-fyis";
 
 export type ProjectionLimitRecoveryCandidate = Pick<
   OrchestrationV2ThreadShell,
@@ -6752,6 +6754,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               return sql`
                 SELECT DISTINCT thread_id FROM orchestration_v2_projection_runs
                 WHERE status IN ('completed', 'interrupted') AND completed_at > ${idleSince}
+              `;
+            // Startup only, like the other kinds; the timers keep it in memory afterwards.
+            case "timed-fyis":
+              return sql`
+                SELECT DISTINCT thread_id FROM orchestration_v2_projection_runs
+                WHERE status = 'queued'
+                  AND json_extract(payload_json, '$.inboxOnly') IS 1
+                  AND json_extract(payload_json, '$.inboxFlushAt') IS NOT NULL
               `;
             case "boundary-offers":
               return sql`

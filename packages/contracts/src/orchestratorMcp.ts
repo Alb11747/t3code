@@ -937,6 +937,15 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
       description: "Save a plain-text FYI in the inbox without steering or waking the thread.",
     }),
   ),
+  deliverWithinMinutes: Schema.optional(
+    Schema.Number.check(
+      Schema.isFinite(),
+      Schema.isBetween({ minimum: 0, maximum: 24 * 60 }),
+    ).annotate({
+      description:
+        "With priority:'fyi': if no turn starts within this many minutes, start one that delivers it with every other pending FYI. Omit to wait for the next turn.",
+    }),
+  ),
   contextPolicy: Schema.optional(AgentMessageContextPolicy),
   maxPendingMessages: Schema.optional(CompactionMaxPendingMessages),
   mode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),

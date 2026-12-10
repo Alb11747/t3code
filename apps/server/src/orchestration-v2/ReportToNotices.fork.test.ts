@@ -1054,8 +1054,11 @@ it.effect.each(["turn", "never"] as const)("notifies a %s owner of a reporter's 
   Effect.gen(function* () {
     const notices = yield* ReportToNotices.ReportToNotices;
     const engine = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
     yield* setup({ threadId: ownerId, on });
     if (on === "never") yield* send(ownerId, "busy-with-reporting-off");
+    yield* send(childId, "held-work");
+    const [heldRun] = yield* childRuns;
     const now = yield* DateTime.now;
     const until = DateTime.formatIso(DateTime.add(now, { minutes: 10 }));
     const hold = {
@@ -1067,7 +1070,7 @@ it.effect.each(["turn", "never"] as const)("notifies a %s owner of a reporter's 
         type: "system_notice",
         id: TurnItemId.make("item:hold"),
         threadId: childId,
-        runId: null,
+        runId: heldRun!.id,
         nodeId: null,
         providerThreadId: null,
         providerTurnId: null,
@@ -1083,6 +1086,7 @@ it.effect.each(["turn", "never"] as const)("notifies a %s owner of a reporter's 
         keepWarm: { kind: "pin", resetAt: until, releaseAt: until },
       },
     } satisfies OrchestrationV2DomainEvent;
+    yield* sink.write({ events: [hold] });
     yield* notices.handle(hold);
     const [notice] = yield* ownerNotices;
     expect(notice?.text).toContain("is held");
@@ -1091,11 +1095,15 @@ it.effect.each(["turn", "never"] as const)("notifies a %s owner of a reporter's 
     expect(noticeRun?.inboxOnly).toBeUndefined();
     expect(noticeRun?.status).toBe(on === "never" ? "queued" : "starting");
     if (on === "never") {
-      yield* notices.handle({
+      const ended = {
         ...hold,
         id: EventId.make("event:hold-released"),
         payload: { ...hold.payload, status: "completed", completedAt: now },
-      });
+      } satisfies OrchestrationV2DomainEvent;
+      yield* sink.write({ events: [ended] });
+      yield* notices.handle(ended);
+      // The next router poll may show the same wait again, so the drop waits out its grace.
+      yield* TestClock.adjust("46 seconds");
       const released = yield* engine.getThreadProjection(ownerId);
       expect(released.runs.find((run) => run.id === noticeRun?.id)?.status).toBe("cancelled");
     }

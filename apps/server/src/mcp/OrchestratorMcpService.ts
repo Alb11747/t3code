@@ -5371,6 +5371,12 @@ const make = Effect.gen(function* () {
         scope.client,
       );
 
+      if (input.deliverWithinMinutes !== undefined && input.priority !== "fyi") {
+        return yield* failure(
+          "invalid_request",
+          "deliverWithinMinutes applies only to priority:'fyi'.",
+        );
+      }
       const mode = input.mode ?? "auto";
       const key = yield* requestKey(input.clientRequestId);
       const operation = threadSendOperation(input.alias);
@@ -5399,6 +5405,13 @@ const make = Effect.gen(function* () {
             : { maxPendingMessages: input.maxPendingMessages }),
           mode,
           ...(input.priority === "fyi" ? { inboxOnly: true } : {}),
+          ...(input.priority === "fyi" && input.deliverWithinMinutes !== undefined
+            ? {
+                inboxFlushAt: DateTime.add(yield* DateTime.now, {
+                  milliseconds: Math.round(input.deliverWithinMinutes * 60_000),
+                }),
+              }
+            : {}),
           ...(input.freshContext ? { freshContext: true } : {}),
           ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
           createdBy: "agent",

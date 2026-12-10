@@ -2,6 +2,7 @@ import { CommandId, MessageId, OrchestratorMcpFailure } from "@t3tools/contracts
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Digest from "effect/crypto/Digest";
 import * as Hex from "effect/encoding/Hex";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 
 import { isReportToRecipient } from "../../../orchestration-v2/DispatchModeLimit.ts";
@@ -130,6 +131,13 @@ export const peerReportTo = McpToolAccess.writesThreads(
         threadId: owner.id,
         text: notice.text,
         ...(notice.inboxOnly === true ? { inboxOnly: true as const } : {}),
+        ...(notice.inboxOnly === true && notice.flushAfterMs !== undefined
+          ? {
+              inboxFlushAt: DateTime.add(yield* DateTime.now, {
+                milliseconds: notice.flushAfterMs,
+              }),
+            }
+          : {}),
         linkedSender: sender,
         notification: {
           source: {

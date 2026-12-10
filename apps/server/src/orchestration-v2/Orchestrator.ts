@@ -1,3 +1,5 @@
+import { inboxRunFields } from "./FyiInbox.fork.ts";
+import { claudeHoldNoticeIsStale } from "./HoldNoticeStale.fork.ts";
 import {
   DELEGATED_ROUTER_PAUSE_PREFIX,
   routerWorkQuotaPending,
@@ -225,7 +227,6 @@ import {
   DELEGATED_HOLD_PREFIX,
   DELEGATED_CODEX_HOLD_PREFIX,
   DELEGATED_USAGE_HOLD_PREFIX,
-  isDelegatedUsageHoldNotice,
 } from "./CodexHoldNotice.fork.ts";
 import {
   decideGuestMessageSend,
@@ -3368,6 +3369,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     messageId: MessageId,
     notification: OrchestrationV2ThreadProjection["messages"][number]["notification"],
   ) {
+    // Fork: a Claude wait notice is stale once its wait ends, whoever it was sent to.
+    if (notification?.outcome === "updated") {
+      const holdStale = yield* claudeHoldNoticeIsStale(projectionStore, messageId).pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: projection.thread.id, cause }),
+        ),
+      );
+      if (holdStale !== undefined) return holdStale;
+    }
     if (notification?.source.kind !== "delegated_task" || notification.outcome !== "updated")
       return false;
     const source = notification.source;
@@ -3431,15 +3441,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             (cause) => new OrchestratorProjectionError({ threadId: childThreadId, cause }),
           ),
         );
+      // Fork: notices queued under the retired per-detail ids; message:hold: ids replaced them.
       return !turnItems.some(
         (item) =>
           item.type === "system_notice" &&
           item.keepWarm !== undefined &&
           !item.keepWarm.released &&
-          item.runId !== null &&
-          (isDelegatedUsageHoldNotice(messageId, task.id, item.runId, item.keepWarm) ||
-            // Notices queued before holds were keyed by their details.
-            messageId === `${DELEGATED_USAGE_HOLD_PREFIX}${item.id}`),
+          item.runId !== null,
       );
     }
     // The child releases its queue before the parent's task leaves idle.
@@ -10955,7 +10963,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         rootNodeId,
         activeAttemptId: attemptId,
         status: "queued",
-        ...(command.inboxOnly === true ? { inboxOnly: true as const } : {}),
+        ...inboxRunFields(command),
         ...(command.nowDelivery === true ||
         (command.steerFollowUpOfRunId !== undefined &&
           command.createdBy === "agent" &&
@@ -11449,7 +11457,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : "starting",
         queuePosition: null,
         ...(command.nowDelivery === true ? { nowDelivery: true as const } : {}),
-        ...(command.inboxOnly === true ? { inboxOnly: true as const } : {}),
+        ...inboxRunFields(command),
         requestedAt: now,
         startedAt: null,
         completedAt: null,
@@ -12309,7 +12317,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       activeAttemptId: attemptId,
       status: queuesWithoutActiveRun ? "queued" : "starting",
       ...(command.nowDelivery === true ? { nowDelivery: true as const } : {}),
-      ...(command.inboxOnly === true ? { inboxOnly: true as const } : {}),
+      ...inboxRunFields(command),
       queuePosition: null,
       requestedAt: now,
       startedAt: null,
@@ -21429,7 +21437,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const projection = { thread, runs, messages };
         const selectedRunId = command.type === "queued-run.start" ? command.runId : undefined;
         const selectedRun = queued.find((run) => run.id === selectedRunId);
-        if (selectedRunId !== undefined) {
+        const inboxFlush = command.type === "queued-run.start" && command.inboxFlush === true;
+        // Fork: a due timed FYI starts a turn of pending FYIs; it never releases a held queue.
+        if (
+          inboxFlush &&
+          (selectedRun === undefined ||
+            !isPassiveInboxRun(selectedRun) ||
+            selectedRun.inboxFlushAt === undefined ||
+            queued.some((run) => run.queueHeld === true) ||
+            projection.runs.some(isActiveRun))
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "The thread has no due FYI to deliver, or a turn or held queue comes first.",
+          });
+        }
+        if (selectedRunId !== undefined && !inboxFlush) {
           const selectedMessage = projection.messages.find(
             (message) => message.id === selectedRun?.userMessageId,
           );
@@ -21507,9 +21531,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
         const now = yield* DateTime.now;
-        const releasable = queued.filter(
-          (run) => run.deliveryUncertain !== true || run.id === selectedRunId,
-        );
+        const releasable = inboxFlush
+          ? queued.filter((run) => run.id === selectedRunId)
+          : queued.filter((run) => run.deliveryUncertain !== true || run.id === selectedRunId);
         // A turn-end capture can defer the start; the selected message stays next in line.
         const messageOrder =
           selectedRun === undefined
@@ -21535,7 +21559,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ...run,
               queueHeld: false,
               ...(run.deliveryUncertain === true ? { deliveryUncertain: undefined } : {}),
-              ...(run.id === selectedRunId ? { inboxOnly: undefined } : {}),
+              ...(run.id === selectedRunId
+                ? { inboxOnly: undefined, inboxFlushAt: undefined }
+                : {}),
               ...(command.type === "queued-run.start" &&
               command.requestedBy !== "agent" &&
               run.id === selectedRunId &&
@@ -21696,7 +21722,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (command.type === "queue.resume" || command.type === "queued-run.start") {
       yield* mapDispatchError(command)(
         startNextQueuedRun(command.threadId, {
-          userStarted: true,
+          userStarted: !(command.type === "queued-run.start" && command.inboxFlush === true),
           ...(command.type === "queued-run.start" ? { queuedRunId: command.runId } : {}),
         }),
       );
@@ -22063,6 +22089,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       (command.type === "thread.runtime-mode.set" && runtimeModeCeiling !== undefined)
     ) {
       const automatic =
+        (command.type === "queued-run.start" && command.inboxFlush === true) ||
         command.type === "thread.runtime-mode.set" ||
         command.type === "boundary-offers.withdraw" ||
         command.type === "thread.metadata.update";

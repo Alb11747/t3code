@@ -1,0 +1,404 @@
+import { expect, it } from "@effect/vitest";
+import {
+  type ClaudeKeepWarmHold,
+  CommandId,
+  DEFAULT_FYI_FLUSH_DELAYS,
+  DEFAULT_SERVER_SETTINGS,
+  EventId,
+  FyiFlushDelays,
+  MessageId,
+  NodeId,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2Run,
+  type OrchestrationV2RuntimeRequest,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  resolveFyiFlushDelayMs,
+  RuntimeRequestId,
+  ThreadId,
+  TurnItemId,
+} from "@t3tools/contracts";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as RemoteReport from "../peer/RemoteReportToDelivery.fork.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import * as EventSink from "./EventSink.ts";
+import * as EventStore from "./EventStore.ts";
+import * as FyiFlush from "./FyiFlush.fork.ts";
+import * as Orchestrator from "./Orchestrator.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import { queuedAgentReportBatch } from "./QueuedRunOrder.ts";
+import * as ReportToNotices from "./ReportToNotices.fork.ts";
+import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+
+const MINUTE_MS = 60_000;
+const decodeDelays = Schema.decodeUnknownSync(FyiFlushDelays);
+const instanceId = ProviderInstanceId.make("codex");
+const modelSelection = { instanceId, model: "test" };
+const layerDatabase = SqlitePersistence.layerMemory;
+const layerFor = (fyiFlushDelays?: FyiFlushDelays) =>
+  Layer.mergeAll(ReportToNotices.layer, FyiFlush.layer).pipe(
+    Layer.provide(layerDatabase),
+    Layer.provide(ServerSettings.layerTest(fyiFlushDelays === undefined ? {} : { fyiFlushDelays })),
+    Layer.provideMerge(
+      Layer.mergeAll(
+        Layer.mock(RemoteReport.RemoteReportToDelivery)({}),
+        EventStore.layerFromOrchestrationEventStore.pipe(
+          Layer.provide(OrchestrationEventStore.layer),
+          Layer.provide(layerDatabase),
+        ),
+        ProjectionStore.layer.pipe(
+          Layer.provide(NodeCrypto.layerDigest),
+          Layer.provide(layerDatabase),
+        ),
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "fyi-flush" },
+          ProviderAdapterRegistry.layerFromAdapters([
+            {
+              instanceId,
+              driver: ProviderDriverKind.make("codex"),
+              getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+              planSelectionTransition: () =>
+                Effect.succeed({ type: "apply_on_next_turn" as const }),
+              openSession: () => Effect.die("FYI flush tests must not open a provider process"),
+            } as ProviderAdapter.ProviderAdapterV2["Service"],
+          ]),
+          { databaseLayer: layerDatabase, runEffectWorker: false },
+        ),
+      ),
+    ),
+  );
+
+const ownerId = ThreadId.make("thread:owner");
+const childId = ThreadId.make("thread:child");
+
+const setup = Effect.gen(function* () {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  for (const [threadId, title, extra] of [
+    [ownerId, "Coordinator", {}],
+    [childId, "Worker", { reportTo: { threadId: ownerId } }],
+  ] as const) {
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make(`create:${threadId}`),
+      projectId: ProjectId.make("project:fyi"),
+      threadId,
+      title,
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+      ...extra,
+    });
+  }
+});
+
+const sendTo = (
+  threadId: ThreadId,
+  id: string,
+  options: { readonly inbox?: boolean; readonly flushInMs?: number } = {},
+) =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const now = yield* DateTime.now;
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make(`dispatch:${id}`),
+      messageId: MessageId.make(id),
+      threadId,
+      text: `Update ${id}`,
+      attachments: [],
+      dispatchMode: { type: "queue_after_active" },
+      createdBy: options.inbox === true ? "agent" : "user",
+      creationSource: options.inbox === true ? "mcp" : "web",
+      ...(options.inbox === true ? { inboxOnly: true as const } : {}),
+      ...(options.flushInMs === undefined
+        ? {}
+        : { inboxFlushAt: DateTime.add(now, { milliseconds: options.flushInMs }) }),
+    });
+  });
+
+const runsOf = (threadId: ThreadId) =>
+  Effect.flatMap(Orchestrator.OrchestratorV2, (orchestrator) =>
+    orchestrator.getThreadProjection(threadId),
+  );
+const runFor = (runs: ReadonlyArray<OrchestrationV2Run>, id: string) =>
+  runs.find((run) => run.userMessageId === MessageId.make(id));
+
+it.effect("starts one turn of every pending FYI at the earliest deadline", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* setup;
+      yield* (yield* FyiFlush.FyiFlush).start();
+      yield* sendTo(ownerId, "plain-fyi", { inbox: true });
+      yield* sendTo(ownerId, "later-fyi", { inbox: true, flushInMs: 30 * MINUTE_MS });
+      yield* sendTo(ownerId, "timed-fyi", { inbox: true, flushInMs: 15 * MINUTE_MS });
+      yield* TestClock.adjust(15 * MINUTE_MS - 1);
+      for (const run of (yield* runsOf(ownerId)).runs)
+        expect(run).toMatchObject({ status: "queued", inboxOnly: true });
+
+      yield* TestClock.adjust(1);
+      const owner = yield* runsOf(ownerId);
+      const lead = runFor(owner.runs, "timed-fyi")!;
+      expect(lead.status).toBe("starting");
+      expect(lead.inboxOnly).toBeUndefined();
+      expect(lead.inboxFlushAt).toBeUndefined();
+      // The turn carries the other FYIs, timed or not.
+      const message = owner.messages.find((candidate) => candidate.id === lead.userMessageId)!;
+      expect(queuedAgentReportBatch(owner, lead, message).map(({ message }) => message.id)).toEqual(
+        expect.arrayContaining([MessageId.make("plain-fyi"), MessageId.make("later-fyi")]),
+      );
+      expect(owner.runs.filter((run) => run.status === "starting")).toHaveLength(1);
+    }),
+  ).pipe(Effect.provide(layerFor())),
+);
+
+it.effect("leaves FYIs to a turn that starts before their deadline", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* setup;
+      yield* (yield* FyiFlush.FyiFlush).start();
+      yield* sendTo(ownerId, "timed-fyi", { inbox: true, flushInMs: 15 * MINUTE_MS });
+      yield* TestClock.adjust(5 * MINUTE_MS);
+      yield* sendTo(ownerId, "user-turn");
+      const started = yield* runsOf(ownerId);
+      const turn = runFor(started.runs, "user-turn")!;
+      expect(turn.status).toBe("starting");
+      // That turn's prompt takes the inbox as it does today.
+      // The deadline passes during that turn; no second turn starts.
+      yield* TestClock.adjust(20 * MINUTE_MS);
+      const after = yield* runsOf(ownerId);
+      expect(runFor(after.runs, "timed-fyi")).toMatchObject({ status: "queued", inboxOnly: true });
+      expect(after.runs.filter((run) => run.status === "starting")).toHaveLength(1);
+    }),
+  ).pipe(Effect.provide(layerFor())),
+);
+
+it.effect("rearms after a restart from the stored deadline", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* setup;
+      yield* sendTo(ownerId, "timed-fyi", { inbox: true, flushInMs: 15 * MINUTE_MS });
+      // Started after the FYI was stored, as after a server restart.
+      yield* (yield* FyiFlush.FyiFlush).start();
+      yield* TestClock.adjust(15 * MINUTE_MS);
+      expect(runFor((yield* runsOf(ownerId)).runs, "timed-fyi")?.status).toBe("starting");
+    }),
+  ).pipe(Effect.provide(layerFor())),
+);
+
+const childRun = (id: string) =>
+  Effect.gen(function* () {
+    yield* sendTo(childId, id);
+    return runFor((yield* runsOf(childId)).runs, id)!;
+  });
+
+const waitItem = (
+  run: OrchestrationV2Run,
+  id: string,
+  keepWarm: ClaudeKeepWarmHold,
+  status: "running" | "completed" = "running",
+) =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    return {
+      type: "turn-item.updated",
+      id: EventId.make(`event:${id}:${status}`),
+      threadId: childId,
+      occurredAt: now,
+      payload: {
+        type: "system_notice",
+        id: TurnItemId.make(id),
+        threadId: childId,
+        runId: run.id,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status,
+        title: "Usage hold",
+        message: "Waiting on the usage router.",
+        startedAt: now,
+        completedAt: status === "running" ? null : now,
+        updatedAt: now,
+        keepWarm,
+      },
+    } satisfies OrchestrationV2DomainEvent;
+  });
+
+const observe = (event: OrchestrationV2DomainEvent) =>
+  Effect.gen(function* () {
+    yield* (yield* EventSink.EventSinkV2).write({ events: [event] });
+    yield* (yield* ReportToNotices.ReportToNotices).handle(event);
+  });
+
+const ownerNotices = Effect.map(runsOf(ownerId), ({ messages, runs }) =>
+  messages
+    .filter((message) => message.notification?.source.kind === "reporting_thread")
+    .map((message) => ({ message, run: runs.find((run) => run.userMessageId === message.id)! })),
+);
+
+const stall = (resetAt: string): ClaudeKeepWarmHold => ({
+  protectedReserve: true,
+  account: "claude3",
+  resetAt,
+  releaseAt: resetAt,
+});
+
+// Main's Dec 9 report: three children, each paused and then stalled on claude3's reserve, sent
+// seven notices where two each were due. Keyed by item, a stall the router listing dropped for
+// one poll came back as a new item and a new notice for the same wait.
+it.effect("sends one notice per wait across re-checks and delivers it at its deadline", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* setup;
+      yield* (yield* FyiFlush.FyiFlush).start();
+      const run = yield* childRun("held-work");
+      const resetAt = DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 5 }));
+      yield* observe(yield* waitItem(run, "item:stall-1", stall(resetAt)));
+      yield* TestClock.adjust(30_000);
+      yield* observe(yield* waitItem(run, "item:stall-1", stall(resetAt), "completed"));
+      yield* TestClock.adjust(10_000);
+      yield* observe(yield* waitItem(run, "item:stall-2", stall(resetAt)));
+      yield* TestClock.adjust(60_000);
+      const notices = yield* ownerNotices;
+      expect(notices).toHaveLength(1);
+      expect(notices[0]!.message.text).toContain("is stalled");
+      expect(notices[0]!.run).toMatchObject({ status: "queued", inboxOnly: true });
+      expect(DateTime.formatIso(notices[0]!.run.inboxFlushAt!)).toBe(
+        DateTime.formatIso(DateTime.makeUnsafe(DEFAULT_FYI_FLUSH_DELAYS.holdMinutes * MINUTE_MS)),
+      );
+      // A kind change is a new wait, and the owner hears about it.
+      yield* observe(yield* waitItem(run, "item:stall-2", stall(resetAt), "completed"));
+      yield* observe(yield* waitItem(run, "item:held", { ...stall(resetAt), kind: "pin" }));
+      expect(yield* ownerNotices).toHaveLength(2);
+
+      yield* TestClock.adjust(15 * MINUTE_MS);
+      const delivered = yield* ownerNotices;
+      // The stalled notice went stale when the wait turned into a hold; the hold's notice leads.
+      expect(delivered.find(({ message }) => message.text.includes("is held"))?.run.status).toBe(
+        "starting",
+      );
+      expect(delivered.find(({ message }) => message.text.includes("is stalled"))?.run.status).toBe(
+        "cancelled",
+      );
+    }),
+  ).pipe(Effect.provide(layerFor())),
+);
+
+it.effect("drops the undelivered notice of a hold that ends before its flush", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* setup;
+      yield* (yield* FyiFlush.FyiFlush).start();
+      const run = yield* childRun("short-hold");
+      const resetAt = DateTime.formatIso(DateTime.add(yield* DateTime.now, { minutes: 5 }));
+      yield* observe(yield* waitItem(run, "item:short", stall(resetAt)));
+      expect((yield* ownerNotices)[0]?.run.status).toBe("queued");
+      yield* TestClock.adjust(5 * MINUTE_MS);
+      yield* observe(yield* waitItem(run, "item:short", stall(resetAt), "completed"));
+      yield* TestClock.adjust(46_000);
+      expect((yield* ownerNotices)[0]?.run.status).toBe("cancelled");
+      yield* TestClock.adjust(15 * MINUTE_MS);
+      expect((yield* runsOf(ownerId)).runs.some((row) => row.status === "starting")).toBe(false);
+    }),
+  ).pipe(Effect.provide(layerFor())),
+);
+
+it.effect("keeps questions immediate and times failures by their own delay", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* setup;
+      const notices = yield* ReportToNotices.ReportToNotices;
+      const now = yield* DateTime.now;
+      const request = {
+        id: RuntimeRequestId.make("request:question"),
+        nodeId: NodeId.make("node:question"),
+        providerTurnId: null,
+        nativeRequestRef: null,
+        kind: "user_input",
+        status: "pending",
+        responseCapability: { type: "message" },
+        createdAt: now,
+        resolvedAt: null,
+      } satisfies OrchestrationV2RuntimeRequest;
+      yield* notices.handle({
+        id: EventId.make("event:question"),
+        type: "runtime-request.updated",
+        threadId: childId,
+        occurredAt: now,
+        payload: request,
+      });
+      const [question] = yield* ownerNotices;
+      expect(question!.run.inboxOnly).toBeUndefined();
+      expect(question!.run.status).toBe("starting");
+
+      const run = yield* childRun("failing-work");
+      const sink = yield* EventSink.EventSinkV2;
+      const failed = {
+        id: EventId.make("event:failed"),
+        type: "run.updated",
+        threadId: childId,
+        runId: run.id,
+        occurredAt: now,
+        payload: { ...run, status: "failed", startedAt: now, completedAt: now },
+      } satisfies OrchestrationV2DomainEvent;
+      yield* sink.write({ events: [failed] });
+      yield* notices.handle(failed);
+      const failure = (yield* ownerNotices).find(({ message }) =>
+        message.text.includes("failed its turn"),
+      );
+      expect(failure?.run).toMatchObject({ status: "queued", inboxOnly: true });
+      expect(DateTime.toEpochMillis(failure!.run.inboxFlushAt!)).toBe(
+        DateTime.toEpochMillis(now) + 2 * MINUTE_MS,
+      );
+    }),
+  ).pipe(Effect.provide(layerFor({ failureMinutes: 2, holdMinutes: 15 }))),
+);
+
+it.effect("sends a notice at once when its kind's delay is zero", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* setup;
+      const run = yield* childRun("zero-delay");
+      const resetAt = DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 1 }));
+      yield* observe(yield* waitItem(run, "item:zero", stall(resetAt)));
+      const [notice] = yield* ownerNotices;
+      expect(notice!.run.inboxOnly).toBeUndefined();
+      expect(notice!.run.status).toBe("starting");
+    }),
+  ).pipe(Effect.provide(layerFor({ failureMinutes: 1, holdMinutes: 0 }))),
+);
+
+it("resolves delays globally with a whole-value project override", () => {
+  expect(decodeDelays({})).toEqual(DEFAULT_FYI_FLUSH_DELAYS);
+  const settings = {
+    ...DEFAULT_SERVER_SETTINGS,
+    fyiFlushDelays: { failureMinutes: 3, holdMinutes: 20 },
+    projectSettingsOverrides: {
+      "project:quiet": { fyiFlushDelays: { failureMinutes: 0.5, holdMinutes: 60 } },
+    },
+  };
+  expect(resolveFyiFlushDelayMs(DEFAULT_SERVER_SETTINGS, "project:any", "hold")).toBe(
+    15 * MINUTE_MS,
+  );
+  expect(resolveFyiFlushDelayMs(settings, "project:any", "failure")).toBe(3 * MINUTE_MS);
+  expect(resolveFyiFlushDelayMs(settings, "project:quiet", "failure")).toBe(30_000);
+  expect(resolveFyiFlushDelayMs(settings, "project:quiet", "hold")).toBe(60 * MINUTE_MS);
+});

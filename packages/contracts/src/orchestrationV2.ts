@@ -1037,6 +1037,8 @@ export const OrchestrationV2Run = Schema.Struct({
   explicitQueue: Schema.optional(Schema.Literal(true)),
   nowDelivery: Schema.optional(Schema.Literal(true)),
   inboxOnly: Schema.optional(Schema.Literal(true)),
+  /** Fork: a timed FYI. With no turn by then, T3 starts one that delivers every pending FYI. */
+  inboxFlushAt: Schema.optional(Schema.DateTimeUtc),
   /** Legacy sends omit this field and keep their independent queue delivery. */
   queueIntent: Schema.optionalKey(Schema.Literals(["auto", "queue"])),
   steerWhenReadyRunId: Schema.optional(RunId),
@@ -3252,6 +3254,7 @@ export const OrchestrationV2RunJson = OrchestrationV2Run.mapFields((fields) => (
   startedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   completedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   workStartedAt: Schema.optional(Schema.DateTimeUtcFromString),
+  inboxFlushAt: Schema.optional(Schema.DateTimeUtcFromString),
 }));
 export type OrchestrationV2RunJson = typeof OrchestrationV2RunJson.Type;
 
@@ -4280,6 +4283,8 @@ export const OrchestrationV2Command = Schema.Union([
     explicitQueue: Schema.optional(Schema.Literal(true)),
     nowDelivery: Schema.optional(Schema.Literal(true)),
     inboxOnly: Schema.optional(Schema.Literal(true)),
+    /** Fork: the FYI's delivery deadline; ignored without inboxOnly. */
+    inboxFlushAt: Schema.optional(Schema.DateTimeUtc),
     queueIntent: Schema.optionalKey(Schema.Literals(["auto", "queue"])),
     delegatedCompletion: Schema.optional(
       Schema.Struct({
@@ -4395,6 +4400,8 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     runId: RunId,
     requestedBy: Schema.optional(Schema.Literal("agent")),
+    /** Fork: the server delivers a due timed FYI and, with it, every pending FYI. */
+    inboxFlush: Schema.optional(Schema.Literal(true)),
   }),
   Schema.Struct({
     type: Schema.Literal("queued-run.reorder"),

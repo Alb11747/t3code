@@ -1,4 +1,3 @@
-import { delegatedUsageHoldDetails, sameDelegatedUsageHold } from "./CodexHoldNotice.fork.ts";
 import { assert } from "@effect/vitest";
 import {
   type ClaudeKeepWarmHold,
@@ -20,6 +19,7 @@ import * as Layer from "effect/Layer";
 import * as Context from "effect/Context";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import { ServerActivation } from "../serverActivation.ts";
 import * as DelegatedTaskHoldReactor from "./DelegatedTaskHoldReactor.fork.ts";
@@ -384,7 +384,7 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
     const wakes = holdNotices(childThreadId, parent, run.delegatedTaskId!);
     assert.lengthOf(wakes, 1);
     const [wake] = wakes;
-    assert.include(wake!.text, "protect its usage reserve");
+    assert.include(wake!.text, "protecting its account's usage reserve");
     assert.include(wake!.text, resetAt);
     const firstWakeRun = parent.runs.find((row) => row.userMessageId === wake!.id)!;
     assert.equal(firstWakeRun.status, "queued");
@@ -473,13 +473,6 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
       );
     }
 
-    // A reset that moved by minutes, or another account, is a new hold state.
-    const sentDetails = delegatedUsageHoldDetails(coldRecheck.payload.keepWarm);
-    const keepWarm = coldRecheck.payload.keepWarm;
-    const later = DateTime.formatIso(DateTime.add(now, { hours: 4, minutes: 2 }));
-    assert.isFalse(sameDelegatedUsageHold(sentDetails, { ...keepWarm, resetAt: later }));
-    assert.isFalse(sameDelegatedUsageHold(sentDetails, { ...keepWarm, account: "other" }));
-
     const reopened = {
       ...hold,
       id: EventId.make("event:delegated-usage-hold:reopened"),
@@ -561,62 +554,43 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
           run.delegatedTaskId!,
         );
       });
+    // One notice per run and kind, and per account for a held wait (router rules 3.3).
     const { kind: _pin, ...stalled } = hold.payload.keepWarm;
     const afterStall = yield* observeHold("stalled", stalled);
     assert.lengthOf(afterStall, 2);
-    assert.isTrue(afterStall.some((row) => row.text.includes("is stalled on a usage limit")));
-    assert.lengthOf(yield* observeHold("first-again", hold.payload.keepWarm), 3);
+    assert.isTrue(afterStall.some((row) => row.text.includes("is stalled")));
+    // Back to the same held wait: its notice already exists, so nothing repeats.
+    assert.lengthOf(yield* observeHold("first-again", hold.payload.keepWarm), 2);
     const otherAccount = { ...hold.payload.keepWarm, account: "other@example.com" };
-    assert.lengthOf(yield* observeHold("other-account", otherAccount), 4);
+    assert.lengthOf(yield* observeHold("other-account", otherAccount), 3);
     assert.lengthOf(
       yield* observeHold("other-account-rechecked", { ...otherAccount, releaseAt: resetAt }),
-      4,
+      3,
     );
-
-    // An unknown reset repeats each check time; only a known reset is new.
+    // Reset and check times are details of the same wait.
     const unknown = { ...hold.payload.keepWarm, resetUnknown: true, resetAt: releaseAt };
-    assert.lengthOf(yield* observeHold("unknown-reset", unknown), 5);
-    const laterCheck = DateTime.formatIso(DateTime.add(now, { minutes: 10 }));
-    assert.lengthOf(
-      yield* observeHold("unknown-reset-checked", {
-        ...unknown,
-        releaseAt: laterCheck,
-        resetAt: laterCheck,
-      }),
-      5,
-    );
+    assert.lengthOf(yield* observeHold("unknown-reset", unknown), 3);
     const laterResetAt = DateTime.formatIso(DateTime.add(now, { hours: 5 }));
-    const afterKnown = yield* observeHold("known-reset", {
-      ...hold.payload.keepWarm,
-      resetAt: laterResetAt,
-    });
-    assert.lengthOf(afterKnown, 6);
-    assert.isTrue(afterKnown.some((row) => row.text.includes(laterResetAt)));
+    assert.lengthOf(
+      yield* observeHold("known-reset", { ...hold.payload.keepWarm, resetAt: laterResetAt }),
+      3,
+    );
 
-    // A notice discarded unread in a recheck gap is sent again on the next observation.
-    const pendingKnown = Effect.gen(function* () {
-      const owner = yield* orchestrator.getThreadProjection(parentThreadId);
-      return holdNotices(childThreadId, owner, run.delegatedTaskId!).flatMap((message) => {
-        const queued = owner.runs.find(
-          (row) => row.userMessageId === message.id && row.status === "queued",
-        );
-        return queued !== undefined && message.text.includes(laterResetAt) ? [queued] : [];
-      });
+    // The wait ends; past the poll grace its queued notices are stale and never reach the owner.
+    yield* eventSink.write({
+      events: [
+        {
+          ...previous,
+          type: "turn-item.updated" as const,
+          threadId: childThreadId,
+          runId: run.id,
+          occurredAt: now,
+          id: EventId.make("event:delegated-usage-hold:wait-ended"),
+          payload: { ...previous.payload, status: "completed", completedAt: now },
+        },
+      ],
     });
-    const known = previous.payload.keepWarm;
-    for (let round = 1; round <= 4; round++) {
-      const [pending, ...extra] = yield* pendingKnown;
-      assert.isDefined(pending);
-      assert.isEmpty(extra);
-      yield* orchestrator.dispatch({
-        type: "queued-run.cancel",
-        commandId: CommandId.make(`command:delegated-usage-hold:discard-${round}`),
-        threadId: parentThreadId,
-        runId: pending!.id,
-      });
-      assert.lengthOf(yield* observeHold(`rechecked-${round}`, known), 6 + round);
-    }
-    assert.lengthOf(yield* pendingKnown, 1);
+    yield* TestClock.adjust("46 seconds");
 
     const endedSequence = yield* eventSink.latestSequence();
     const ownerRun = parent.runs.find((row) => row.status === "running")!;
