@@ -2,8 +2,11 @@ import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2Thread
 import { routerWorkQuotaNotice, routerWorkQuotaReset } from "./RouterQuotaPause.fork.ts";
 import { delegatedOwner } from "./DelegatedRunOwner.fork.ts";
 import {
+  claudeWaitOf,
   type ClaudeKeepWarmHold,
+  type ClaudeWaitKind,
   DEFAULT_THREAD_REPORT_ON,
+  routerReasonText,
   type FyiFlushKind,
   resolveFyiFlushDelayMs,
   CommandId,
@@ -115,41 +118,38 @@ export const finishedReportToNoticeMessageId = (
 ) => reportToNoticeIds(childThreadId, `${runId}:finished`).messageId;
 
 /**
- * A reportTo notice for a router or usage wait. A keep-warm wait (any kind but `pin`) is stalled:
- * its cache stays warm and a move would rewrite it cold, so the notice must never suggest one. A
- * pin wait is held cold, where moving to an account with quota costs nothing extra.
+ * A reportTo notice for a Claude router wait, labeled with the router's kind and reason. A stall
+ * keeps its cache warm and a move would rewrite it cold, so the notice must never suggest one. A
+ * hold is cold, where moving to an account with quota costs nothing extra.
  */
 export function keepWarmHoldNotice(hold: ClaudeKeepWarmHold): {
-  readonly state: "stalled" | "held";
+  readonly state: ClaudeWaitKind;
+  readonly reason: string | null;
   readonly body: string;
 } {
+  const wait = claudeWaitOf(hold);
   const account = hold.account === undefined ? "its account" : `account ${hold.account}`;
-  const window = hold.window === "7d" ? "weekly" : "5-hour";
-  if (hold.kind !== "pin") {
-    const why = hold.protectedReserve
-      ? `the usage router is protecting ${account}'s usage reserve until ${hold.resetAt}`
-      : hold.reason === "short_cap"
-        ? `${account} reached its short-session cap until ${hold.resetAt}`
-        : `${account} is nearly out of its ${window} quota until ${hold.resetAt}`;
+  const because =
+    wait.reason === null ? "" : ` The router's reason: ${routerReasonText(wait.reason)}.`;
+  if (wait.kind === "stalled") {
+    const until = hold.resetUnknown
+      ? `The router checks again at ${hold.releaseAt}.`
+      : `The usage window resets at ${hold.resetAt}.`;
     return {
       state: "stalled",
-      body: `It is stalled because ${why}. Its prompt cache is kept warm, and it resumes on its own by then; just wait for it. Do not move it to another account (t3_thread_configure or a stall switch): a move rewrites its whole cache cold.`,
+      reason: wait.reason,
+      body: `It is stalled on ${account}.${because} ${until} Its prompt cache is kept warm, and it resumes on its own; just wait for it. Do not move it to another account (t3_thread_configure or a stall switch): a move rewrites its whole cache cold.`,
     };
   }
   // The router reports no reset for an account it cannot use right now; it names the next check.
   const until = hold.resetUnknown
     ? `until the router can use ${account} again (it checks again at ${hold.releaseAt})`
     : `until ${hold.resetAt}`;
-  const why = hold.protectedReserve
-    ? `The usage router is protecting ${account}'s usage reserve`
-    : hold.reason === "short_cap"
-      ? `${account} reached its short-session cap`
-      : hold.resetUnknown
-        ? `It is pinned to ${account}, which the router cannot use right now, and waits`
-        : `It is pinned to ${account}, which is out of quota in its ${window} window, and waits for it`;
+  const pinned = hold.waitingForAccount ? " It is pinned to wait for that account." : "";
   return {
     state: "held",
-    body: `${why} ${until}. Its prompt cache is cold. It continues on its own when the hold ends; you need not act unless the work cannot wait (then move it to another account with t3_thread_configure).`,
+    reason: wait.reason,
+    body: `It is held on ${account} ${until}.${because}${pinned} Its prompt cache is cold. It continues on its own when the hold ends; you need not act unless the work cannot wait (then move it to another account with t3_thread_configure).`,
   };
 }
 
@@ -236,6 +236,9 @@ const make = Effect.gen(function* () {
       | { readonly holdId: TurnItemId };
     readonly text: string;
     readonly outcome: OrchestrationV2Notification["outcome"];
+    /** Fork: a Claude wait notice's kind and router reason, for the owner's lifecycle row. */
+    readonly wait?: OrchestrationV2Notification["wait"];
+    readonly waitReason?: string;
     readonly summary: string;
     readonly preview?: string | undefined;
   }) {
@@ -333,6 +336,8 @@ const make = Effect.gen(function* () {
                   childThreadId: input.thread.id,
                 },
           outcome: input.outcome,
+          ...(input.wait === undefined ? {} : { wait: input.wait }),
+          ...(input.waitReason === undefined ? {} : { waitReason: input.waitReason }),
           summary,
           preview,
         },
@@ -481,7 +486,7 @@ const make = Effect.gen(function* () {
         flush: "hold",
         text: `[T3 Code: ${threadName(thread)}, which reports to you, ${routerWorkQuotaNotice(reset)}]`,
         outcome: "updated",
-        summary: `${threadName(thread)} is paused until its quota resets`,
+        summary: `${threadName(thread)} hit a usage limit until its quota resets`,
       });
       return;
     }
@@ -632,6 +637,8 @@ const make = Effect.gen(function* () {
           ? `[T3 Code: ${threadName(thread)}, which reports to you, is ${notice.state}.]\n\n${notice.body}`
           : `[T3 Code: delegated task ${task.task.id} in ${threadName(thread)} is ${notice.state}. The next router release or check is at ${hold.releaseAt}.]\n\n${notice.body}`,
       outcome: "updated",
+      wait: notice.state,
+      ...(notice.reason === null ? {} : { waitReason: notice.reason }),
       summary: `${task === undefined ? threadName(thread) : "Delegated task"} is ${notice.state}`,
     });
   });

@@ -22788,7 +22788,6 @@
     },
     "."
   ],
-  "e57d4ecd1a4273ab": "Stalling",
   "46b22e525ded0dd9": "Failed to update compaction",
   "0ec8cb661cc1bef6": "Failed to update plan usage",
   "99fe5b977c22aa33": "Failed to update reporting threads",
@@ -22804,7 +22803,6 @@
   "4e26aab4f1116773": "The environment returned an invalid file URL.",
   "42bf1ce4f75bbc09": "The desktop app could not start the download.",
   "660ec5ac83cd5fb4": "The download failed.",
-  "c684f051d6a87c0e": "Stalling",
   "782caae3cc16b97d": ["Right-click or ", ["shortcut"], " to compact first"],
   "f3eb5b1b8a2020cc": "Right-click to compact first",
   "62c42993289aae39": "Could not save the context note.",
@@ -22825,7 +22823,6 @@
   "8057be95cfd9b2fb": "Usage hold overridden",
   "f92d1aad3bb5c0dc": ["Requests may run until ", ["time"], "."],
   "8f7729ff072dd2fd": "the chosen account",
-  "fbddf815c2b0f034": "Held by the router’s usage reserve",
   "6bdca01a1bf01886": [
     "The router protects the usage reserve on ",
     ["account"],
@@ -22843,15 +22840,6 @@
     "."
   ],
   "f6bf19f64237f40f": "This account",
-  "2f0cbd8b31133209": [["account"], " reached its short-session cap"],
-  "47983fef3ad08d2c": [
-    "The rest of its 5-hour limit, which resets ",
-    ["resetAt"],
-    ", is kept for long-running threads. It checks again ",
-    ["releaseAt"],
-    "."
-  ],
-  "8fdb6b18b46a7c10": ["Waiting for ", ["account"]],
   "a850e55cc5924f26": [
     "The router cannot use ",
     ["account"],
@@ -22874,7 +22862,6 @@
     "."
   ],
   "274447b6f3e8d04c": ["Claude account ", ["account"]],
-  "2d0124971bafc5bc": "Stalled to keep cache warm",
   "3e9c43b0e4d9c3c4": [
     ["account"],
     " is nearly out of its weekly limit, which resets ",
@@ -22933,7 +22920,6 @@
   "dd506e79a2c862d1": ["Remove ", ["delivery"], " message"],
   "2957ea80f9265a9a": "Messages are delivered when the agent can safely receive them.",
   "80168ef3db6c51b6": "Queued messages wait for a later turn.",
-  "9d2a59bee7efc5d1": "Stalling",
   "65bbedbce6dd23d4": "Session limit",
   "1ab673a0ed313801": "Weekly limit",
   "700ad84e997f75a3": "Monthly limit",
@@ -22984,23 +22970,14 @@
   "20081e1ceb9b678a": "Wait when it runs out",
   "b516a7e7c61d4421": "Compact first",
   "40507d6afe770146": "Switch now",
-  "9839ef395e2acd3c": [
-    "Stalling · ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "711d18cbcaac3673": "Auto-compact",
   "aab1c62e9884a745": ["at ", ["tokens"]],
   "5e203be2391697be": ["This thread compacts at ", ["tokens"], " tokens, a limit set for it."],
   "8d67ed342f39d189": "Open nested subagent in this chat",
-  "459e29aed31cb7bb": "Stalling",
   "89cd6d5531cbcf56": "Open reporting thread",
   "6b0e5fd8a45fc1ae": "Open the thread this one reports to",
   "3cb8b4242a9f1771": "Reports to",
   "bb59701a50f848c0": "Reporting threads",
-  "d0a0c278a6b09e48": [["count"], " stalling"],
   "3c98d3702c59f424": [
     [
       "count",
@@ -23169,12 +23146,6 @@
       }
     ]
   ],
-  "d610f5d932b8ce80": ["Held while ", ["account"], " is at its short-session cap."],
-  "471951f31f3805d5": ["Waiting for ", ["account"], ", which the hub cannot use right now."],
-  "e5cfc69a5fdb0212": ["Waiting for ", ["account"], " until its usage resets."],
-  "d06d4b6219e1816f": "Stalling",
-  "767aca19c6381cd2": "Held by the router’s usage reserve.",
-  "6a09262c8594e58a": "Stalled to keep cache warm until the usage reset.",
   "a1598370349f89d4": "Until usage resets",
   "0f854d0680c2f6e5": ["Read ", ["age"], " · ", ["time"]],
   "38f8a173f3be87d4": "Could not refresh quota.",
@@ -23436,5 +23407,48 @@
   "a818f29362a27f2b": "Compaction limit",
   "92c11d0472d625a6": "Tokens at which this project's threads compact when they set no limit of their own. Empty uses the provider's setting.",
   "17c08e95622fa8b5": [["_gt_1"], " compaction limit"],
-  "e796c96ad9291aa6": "Default"
+  "e796c96ad9291aa6": "Default",
+  "069b195c7b74cd96": "Held",
+  "5a06944b3cd8eb05": "Stalled",
+  "f0754c9a110f41a3": "usage reserve",
+  "b3b6fa360514eca4": "short-session cap",
+  "fb549620ec1f5770": "worker pace",
+  "57b9576d5749229d": "session pace",
+  "270377bab10339bc": "bound to its account",
+  "9618b261cd6fb1d9": "no account has room",
+  "559c9ce45d492db9": "account excluded",
+  "2536a9d3ba937163": "near its reset",
+  "56581fa10837352f": "admission limit",
+  "7c3d5bcbfa184dee": [["kind"], " · ", ["reason"]],
+  "413ee191eceb8ff5": [
+    ["account"],
+    " reached its short-session cap. The rest of its 5-hour limit, which resets ",
+    ["resetAt"],
+    ", is kept for long-running threads. It checks again ",
+    ["releaseAt"],
+    "."
+  ],
+  "74c4c57018ffdd14": [
+    "The prompt cache on ",
+    ["account"],
+    " is kept warm while it waits. The usage window resets ",
+    ["resetAt"],
+    ". Next request ",
+    ["releaseAt"],
+    "."
+  ],
+  "d10e573dbff25601": "Stalled or held",
+  "da48dc8eecc58d87": "Stalled or held",
+  "c7b70da5cd0da0ed": [
+    "Stalled or held · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b921b717dc26d25c": "Stalled or held",
+  "680f3f69ff7574b1": [["count"], " stalled or held"],
+  "35f3409aacfe584d": "Stalled or held",
+  "8decc0585c4dc454": [["wait"], " on ", ["account"]],
+  "7208987bf5a8ffbe": "Subagent waiting"
 }

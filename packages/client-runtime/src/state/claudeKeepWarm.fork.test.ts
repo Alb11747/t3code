@@ -13,6 +13,7 @@ import {
   heldRunIsCompaction,
   keepWarmHoldActions,
   keepWarmHoldCopy,
+  threadWait,
   stalledSubagentsByThread,
 } from "./claudeKeepWarm.fork.ts";
 
@@ -214,16 +215,34 @@ describe("keepWarmHoldActions", () => {
   });
 });
 
+describe("threadWait", () => {
+  // Router rule stall-or-hold: the thread's label is the router's kind for its own hold.
+  it("names a thread's own wait by the router's kind", () => {
+    const hold = { releaseAt: "2026-12-10T12:00:00.000Z", resetAt: "2026-12-10T15:00:00.000Z" };
+    expect(threadWait({ keepWarmStalled: true, keepWarmHold: hold })?.kind).toBe("stalled");
+    expect(
+      threadWait({ keepWarmStalled: true, keepWarmHold: { ...hold, kind: "pin" } })?.kind,
+    ).toBe("held");
+    expect(threadWait({ keepWarmStalled: false, keepWarmHold: null })).toBeNull();
+    // A server that predates `keepWarmHold` sends only the flag.
+    expect(threadWait({ keepWarmStalled: true })).toEqual({
+      kind: "stalled",
+      reason: null,
+      accountBlocked: false,
+    });
+  });
+});
+
 describe("keepWarmHoldCopy", () => {
   it("describes a waiting pin with the client's time format", () => {
     expect(keepWarmHoldCopy(pinHold, (iso) => `<${iso.slice(11, 16)}>`)).toEqual({
-      title: `Waiting for ${HELD}`,
+      title: "Held",
       description: `This thread is set to wait for ${HELD}, which resets <12:00>.`,
     });
   });
 
-  // Fork rule: a warm turn is stalled, never held; only a pin's reserve wait is held.
-  it("calls a warm reserve wait stalled and a pin's held", () => {
+  // Router rule stall-or-hold: the router's kind names the wait, never a reason flag.
+  it("calls a warm reserve wait stalled and a pin's held, with the router's reason", () => {
     const {
       kind: _kind,
       waitingForAccount: _waiting,
@@ -232,9 +251,12 @@ describe("keepWarmHoldCopy", () => {
       ...pinHold,
       protectedReserve: true as const,
     };
-    expect(keepWarmHoldCopy(warm, (iso) => iso).title).toBe("Stalled to keep cache warm");
+    expect(keepWarmHoldCopy(warm, (iso) => iso).title).toBe("Stalled · usage reserve");
     expect(keepWarmHoldCopy({ ...warm, kind: "pin" }, (iso) => iso).title).toBe(
-      "Held by the router’s usage reserve",
+      "Held · usage reserve",
     );
+    expect(
+      keepWarmHoldCopy({ ...warm, kind: "pin", routerReason: "new_rule" }, (iso) => iso).title,
+    ).toBe("Held · new rule");
   });
 });

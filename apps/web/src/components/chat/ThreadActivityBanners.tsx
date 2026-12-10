@@ -273,7 +273,7 @@ export function backgroundWorkNowItem(
         <>
           {presentation.stalledCount > 0 ? (
             <T>
-              Stalling · <Var>{only.label}</Var>
+              Stalled or held · <Var>{only.label}</Var>
             </T>
           ) : presentation.waiting ? (
             <T>

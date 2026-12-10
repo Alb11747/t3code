@@ -1,6 +1,7 @@
 import {
   type AccountUsageSummary,
   agentsCanRedeemResetCreditsOf,
+  classifyWait,
   CommandId,
   IDLE_COMPACTION_TEXT,
   isCompactionCommandMessage,
@@ -1083,13 +1084,12 @@ export const make = Effect.gen(function* () {
     const held = leavesCache ? yield* keepWarm.find(input.threadId) : null;
     // A warm stall's request stops and continues after the compaction, which the proxy sends
     // unheld to the warm account. Other holds need their account now: a compaction would wait too.
+    const heldWait = classifyWait(held?.turn.hold);
     const warmHeld =
       options?.compactFirst === true &&
       held !== null &&
-      held.turn.hold.released !== true &&
-      held.turn.hold.kind !== "pin" &&
-      held.turn.hold.protectedReserve !== true &&
-      held.turn.hold.reason !== "short_cap";
+      heldWait?.kind === "stalled" &&
+      !heldWait.accountBlocked;
     const stopsHeld = warmHeld && (yield* queueYieldsToCompaction(input.threadId, held.turn.runId));
     if (
       leavesCache &&

@@ -319,7 +319,6 @@ function testLayer(input: {
                       ? {}
                       : {
                           kind: "pin",
-                          ...(input.heldByPin === "stays" ? { staysOnPinChange: true } : {}),
                         },
                 },
               } as never),

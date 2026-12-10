@@ -939,7 +939,7 @@ it.effect.each(["live", "recovery"] as const)(
       expect(sent).toHaveLength(1);
       const [notice] = sent;
       expect(notice?.notification?.outcome).toBe("updated");
-      expect(notice?.text).toContain(`is paused until ${resetAt} and will resume automatically.`);
+      expect(notice?.text).toContain(`hit a usage limit that resets at ${resetAt}`);
     }).pipe(Effect.provide(layerTest)),
 );
 
@@ -1116,7 +1116,13 @@ it.each([
     name: "a warm reserve stall",
     hold: { protectedReserve: true, account: "a@example.com", resetAt: "2026-12-08T05:00:00.000Z" },
     state: "stalled",
-    says: ["kept warm", "Do not move it", "2026-12-08T05:00:00.000Z"],
+    says: ["kept warm", "Do not move it", "2026-12-08T05:00:00.000Z", "usage reserve"],
+  },
+  {
+    name: "a stall with a router reason this version does not know",
+    hold: { routerReason: "new_rule", resetAt: "2026-12-08T05:00:00.000Z" },
+    state: "stalled",
+    says: ["The router's reason: new rule."],
   },
   {
     name: "a cold pin hold with no known reset",
@@ -1128,7 +1134,7 @@ it.each([
     },
     state: "held",
     says: [
-      "which the router cannot use right now",
+      "until the router can use account a@example.com again",
       "checks again at 2026-12-08T03:00:00.000Z",
       "then move it",
     ],

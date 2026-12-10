@@ -6365,12 +6365,14 @@ describe("OrchestratorMcpService thread list", () => {
           ["thread:b-snoozed", "project:b"],
         ],
       );
-      // A keep-warm hold omits its account; a pin hold appears only as `accountHold`.
+      // A keep-warm stall omits its account; a pin hold appears as `held` and, for older
+      // environments, as `accountHold`.
+      const held = { account: "spare@example.com", resetAt: null, releaseAt: stall.releaseAt };
       assert.deepStrictEqual(
-        listed.threads.map((thread) => [thread.stalled, thread.accountHold]),
+        listed.threads.map((thread) => [thread.stalled, thread.held, thread.accountHold]),
         [
-          [undefined, { account: "spare@example.com", resetAt: null, releaseAt: stall.releaseAt }],
-          [{ kind: "keep_warm", ...stall }, undefined],
+          [undefined, held, held],
+          [{ kind: "keep_warm", ...stall }, undefined, undefined],
         ],
       );
       assert.deepStrictEqual(

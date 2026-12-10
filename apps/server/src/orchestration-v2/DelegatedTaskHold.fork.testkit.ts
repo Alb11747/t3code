@@ -384,7 +384,7 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
     const wakes = holdNotices(childThreadId, parent, run.delegatedTaskId!);
     assert.lengthOf(wakes, 1);
     const [wake] = wakes;
-    assert.include(wake!.text, "protecting its account's usage reserve");
+    assert.include(wake!.text, "The router's reason: usage reserve.");
     assert.include(wake!.text, resetAt);
     const firstWakeRun = parent.runs.find((row) => row.userMessageId === wake!.id)!;
     assert.equal(firstWakeRun.status, "queued");

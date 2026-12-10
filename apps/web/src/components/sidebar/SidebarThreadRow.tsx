@@ -24,7 +24,12 @@ import {
   resolveThreadActivityTimestamp,
 } from "@t3tools/client-runtime/state/thread-sort";
 import { type EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
-import { threadShowsKeepWarmStall } from "@t3tools/client-runtime/state/claudeKeepWarm";
+import {
+  threadShowsKeepWarmStall,
+  threadWait,
+  waitKindLabel,
+  waitLabel,
+} from "@t3tools/client-runtime/state/claudeKeepWarm";
 import {
   formatWorkingDurationLabel,
   resolveThreadProviderStack,
@@ -354,6 +359,7 @@ function SidebarThreadTooltip({
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(thread.environmentId);
   const gt = useGT();
   const m = useMessages();
+  const ownWait = threadWait(thread);
   return (
     <>
       <ThreadHoverCard
@@ -370,25 +376,15 @@ function SidebarThreadTooltip({
           ) : null
         }
       >
-        {thread.keepWarmHold?.protectedReserve && thread.keepWarmHold.kind === "pin" ? (
+        {ownWait !== null ? (
           <div className="text-warning-foreground">
-            <T>Held by the router’s usage reserve.</T>
-          </div>
-        ) : thread.keepWarmHold?.kind === "pin" ? (
-          <div className="text-warning-foreground">
-            {thread.keepWarmHold.reason === "short_cap"
-              ? gt`Held while ${{ account: thread.keepWarmHold.account ?? "its account" }} is at its short-session cap.`
-              : thread.keepWarmHold.resetUnknown
-                ? gt`Waiting for ${{ account: thread.keepWarmHold.account ?? "its chosen account" }}, which the hub cannot use right now.`
-                : gt`Waiting for ${{ account: thread.keepWarmHold.account ?? "its chosen account" }} until its usage resets.`}
-          </div>
-        ) : thread.keepWarmStalled ? (
-          <div className="text-warning-foreground">
-            <T>Stalled to keep cache warm until the usage reset.</T>
+            {thread.keepWarmHold?.account
+              ? gt`${{ wait: waitLabel(ownWait, m) }} on ${{ account: thread.keepWarmHold.account }}`
+              : waitLabel(ownWait, m)}
           </div>
         ) : (thread.stalledSubagentThreadIds?.length ?? 0) > 0 ? (
           <div className="text-warning-foreground">
-            {gt`${{ count: thread.stalledSubagentThreadIds?.length ?? 0 }} stalling`}
+            {gt`${{ count: thread.stalledSubagentThreadIds?.length ?? 0 }} stalled or held`}
           </div>
         ) : null}
         {projectDisplayName ? (
@@ -998,8 +994,12 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     isActive: props.isActive,
     isSelected,
   });
+  const rowWait = threadWait(thread);
   const stallingStatus = {
-    label: gt({ context: "thread status" })`Stalling`,
+    label:
+      rowWait === null
+        ? gt({ context: "thread status" })`Subagent waiting`
+        : waitKindLabel(rowWait.kind, messages),
     icon: "stalling" as const,
     className: "text-warning-foreground",
   };
@@ -1094,7 +1094,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           (runStatus?.icon === "working" ||
             runStatus === null ||
             (status === "waiting" && codexHold == null && runStatus === stallingStatus))
-        ? { ...stallingStatus, label: gt`${{ count: stalledSubagentCount }} stalling` }
+        ? { ...stallingStatus, label: gt`${{ count: stalledSubagentCount }} stalled or held` }
         : runStatus;
   const isWokeStatus = topStatus?.icon === "woke";
 

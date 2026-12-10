@@ -1,4 +1,5 @@
 import {
+  claudeWaitOf,
   CommandId,
   ProviderDriverKind,
   type RunId,
@@ -1191,33 +1192,36 @@ function threadSnooze(
   };
 }
 
-// Fork: the router hold behind the UI's Stalling status, so agents can tell it from a hung turn.
+// Fork: the router wait behind the UI's Stalled or Held status, so agents can tell it from a hung
+// turn. The kind and reason are the router's (router rule stall-or-hold).
 function threadStall(
   shell: Pick<OrchestrationV2ThreadShell, "keepWarmHold">,
-): Pick<OrchestratorMcpThreadListItem, "stalled" | "accountHold"> {
+): Pick<OrchestratorMcpThreadListItem, "stalled" | "held" | "accountHold"> {
   const hold = shell.keepWarmHold;
   if (!hold) return {};
-  if (hold.kind === "pin") {
-    return {
-      accountHold: {
-        ...(hold.reason === undefined ? {} : { reason: hold.reason }),
-        ...(hold.protectedReserve ? { protectedReserve: true as const } : {}),
-        ...(hold.waitingForAccount ? { waitingForAccount: true as const } : {}),
-        ...(hold.usageHoldOverride ? { usageHoldOverride: true as const } : {}),
-        ...(hold.account === undefined ? {} : { account: hold.account }),
-        resetAt: hold.resetUnknown ? null : hold.resetAt,
-        releaseAt: hold.releaseAt,
-      },
+  const wait = claudeWaitOf(hold);
+  const shared = {
+    ...(hold.reason === undefined ? {} : { reason: hold.reason }),
+    ...(wait.reason === null ? {} : { routerReason: wait.reason }),
+    ...(hold.protectedReserve ? { protectedReserve: true as const } : {}),
+    ...(hold.usageHoldOverride ? { usageHoldOverride: true as const } : {}),
+    releaseAt: hold.releaseAt,
+  };
+  if (wait.kind === "held") {
+    const held = {
+      ...shared,
+      ...(hold.waitingForAccount ? { waitingForAccount: true as const } : {}),
+      ...(hold.account === undefined ? {} : { account: hold.account }),
+      resetAt: hold.resetUnknown ? null : hold.resetAt,
     };
+    return { held, accountHold: held };
   }
   return {
     stalled: {
       kind: "keep_warm",
-      ...(hold.reason === undefined ? {} : { reason: hold.reason }),
-      ...(hold.protectedReserve ? { protectedReserve: true as const } : {}),
-      ...(hold.usageHoldOverride ? { usageHoldOverride: true as const } : {}),
+      ...shared,
+      ...(hold.resetUnknown ? { resetUnknown: true as const } : {}),
       resetAt: hold.resetAt,
-      releaseAt: hold.releaseAt,
     },
   };
 }

@@ -20,8 +20,10 @@ export function routerWorkQuotaReset(failure: OrchestrationV2ProviderFailure | n
     : undefined;
 }
 
+// The router marks no hold on this error yet, so it is a usage-limit error (router rule terms):
+// not "held", and not "paused", which names a pause the user made.
 export const routerWorkQuotaNotice = (resetAt: string) =>
-  `is paused until ${resetAt} and will resume automatically.`;
+  `hit a usage limit that resets at ${resetAt}, and resumes automatically then.`;
 
 /**
  * Whether a paused worker run still waits for limit recovery to resume it, so its parent's task

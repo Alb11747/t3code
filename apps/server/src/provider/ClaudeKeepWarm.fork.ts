@@ -1,4 +1,6 @@
 import {
+  claudeWaitOf,
+  routerReasonText,
   UsageLimitSourceError,
   UsageLimitSourceConfig,
   settingsSecretLiteral,
@@ -189,7 +191,12 @@ export const make = Effect.gen(function* () {
   let cached: {
     readonly at: number;
     readonly holds: ReadonlyArray<
-      { readonly session: string; readonly hub: HubTarget } & ClaudeKeepWarmHold
+      {
+        readonly session: string;
+        readonly hub: HubTarget;
+        readonly rootRequest?: true;
+        readonly since?: string;
+      } & ClaudeKeepWarmHold
     >;
   } | null = null;
 
@@ -299,18 +306,18 @@ export const make = Effect.gen(function* () {
     yield* Effect.forEach(
       active,
       ({ session, turn }) => {
-        // A subagent's hold reports its root session (its pin's, for an inherited pin). A pin hold
-        // blocks the turn outright, so it shows first; else the earliest release is the next send.
-        const pinFirst = (candidate: ClaudeKeepWarmHold) => (candidate.kind === "pin" ? 0 : 1);
+        // A subagent's hold reports its root session (its pin's, for an inherited pin), so one
+        // session can list several rows. The router's kind is never a tiebreak (router rule
+        // stall-or-hold): this turn's rows first, then the router's verified root row, then the
+        // newest. A subagent's fresh-prefix row must not relabel a stalled root turn as held.
         const held = holds
           .filter((candidate) => candidate.session === turn.session)
           .toSorted(
             (left, right) =>
               Number(routerHoldFollowsTurn(right, turn.startedAt)) -
                 Number(routerHoldFollowsTurn(left, turn.startedAt)) ||
-              Number(quotaPinHoldDeadline(right, turn.startedAt) !== null) -
-                Number(quotaPinHoldDeadline(left, turn.startedAt) !== null) ||
-              pinFirst(left) - pinFirst(right) ||
+              Number(right.rootRequest === true) - Number(left.rootRequest === true) ||
+              (right.since ?? "").localeCompare(left.since ?? "") ||
               left.releaseAt.localeCompare(right.releaseAt),
           )[0];
         if (held === undefined) return session.show(turn, null);
@@ -325,7 +332,7 @@ export const make = Effect.gen(function* () {
           )
             return session.show(turn, null);
         }
-        const { session: _session, hub, ...hold } = held;
+        const { session: _session, hub, rootRequest: _root, since: _since, ...hold } = held;
         if (hold.usageHoldOverride) reportedHubs.set(hold, hub);
         return session.show(turn, hold);
       },
@@ -529,44 +536,39 @@ function formatWait(ms: number): string {
   return minutes === 0 ? `${hours}h` : `${hours}h ${minutes}m`;
 }
 
+/** "stalled (usage reserve)": the router's kind, with its reason when it gave one. */
+export function describeClaudeWait(hold: ClaudeKeepWarmHold): string {
+  const wait = claudeWaitOf(hold);
+  return wait.reason === null ? wait.kind : `${wait.kind} (${routerReasonText(wait.reason)})`;
+}
+
 export function describeKeepWarmHold(hold: ClaudeKeepWarmHold): string {
   const account = hold.account ?? "the chosen account";
   const timing = hold.resetUnknown
     ? `The router checks again at ${hold.releaseAt}.`
-    : `The usage window resets at ${hold.resetAt}.`;
-  // A keep-warm wait is a stall, never a hold: its cache is warm, and moving it rewrites it cold.
-  const warm = hold.kind === "pin" ? "" : " Stalled with the prompt cache kept warm.";
-  if (hold.protectedReserve) {
-    return `The router is holding requests on ${account} to protect its usage reserve.${warm} ${timing}`;
+    : `The ${hold.window === "7d" ? "weekly" : "5-hour"} usage window resets at ${hold.resetAt}.`;
+  const wait = describeClaudeWait(hold);
+  if (hold.kind !== "pin") {
+    return `${capitalize(wait)} on ${account}, with the prompt cache kept warm. ${timing}`;
   }
-  if (hold.reason === "short_cap") {
-    return `${hold.account ?? "This account"} reached its short-session cap, which keeps the rest of its 5-hour limit for long-running threads.${warm} ${timing}`;
-  }
-  if (hold.kind === "pin") {
-    const why = hold.waitingForAccount
-      ? `This thread is set to wait for ${account} when it runs out.`
-      : `The router is holding requests on ${account}.`;
-    return `${why} ${timing}`;
-  }
-  return hold.window === "7d"
-    ? "Claude is nearly out of its weekly limit. Holding requests about once an hour to keep the prompt cache warm until the limit resets."
-    : "Claude is nearly out of its 5-hour limit. Holding requests about once an hour to keep the prompt cache warm until the limit resets.";
+  const pinned = hold.waitingForAccount ? " This thread is set to wait for that account." : "";
+  return `${capitalize(wait)} on ${account}; its prompt cache is cold.${pinned} ${timing}`;
 }
 
 export function routerHoldOutcome(
   threadId: ThreadId,
   hold: ClaudeKeepWarmHold,
 ): Required<Extract<OrchestratorMcpRunStartOutcome, { state: "held" }>> {
-  const [kind, reason] = hold.protectedReserve
-    ? (["reserve", "Usage reserve"] as const)
-    : hold.reason === "short_cap"
-      ? (["short_cap", "Short-session cap"] as const)
-      : hold.kind === "pin"
-        ? ([
-            "account_hold",
-            hold.waitingForAccount ? "Waiting for chosen account" : "Router account hold",
-          ] as const)
-        : (["keep_warm", "Keeping prompt cache warm"] as const);
+  const wait = claudeWaitOf(hold);
+  // Older environments decode `kind` as a closed literal set, so it keeps its old values.
+  const kind =
+    wait.reason === "protected_reserve"
+      ? "reserve"
+      : wait.reason === "short_cap"
+        ? "short_cap"
+        : wait.kind === "held"
+          ? "account_hold"
+          : "keep_warm";
   const action =
     hold.usageHoldOverride || hold.kind !== "pin"
       ? "release"
@@ -582,14 +584,16 @@ export function routerHoldOutcome(
     until: hold.resetUnknown ? null : hold.releaseAt,
     hold: {
       kind,
+      wait: wait.kind,
+      ...(wait.reason === null ? {} : { routerReason: wait.reason }),
       ...(hold.account === undefined ? {} : { account: hold.account }),
-      reason,
+      reason: capitalize(describeClaudeWait(hold)),
       resetAt: hold.resetUnknown ? null : hold.resetAt,
       releaseAt: hold.releaseAt,
       action,
     },
     next:
-      hold.kind === "pin"
+      wait.kind === "held"
         ? `The run is held. To unblock it early, use t3_thread_stall_action { threadId: ${JSON.stringify(threadId)}, action: ${JSON.stringify(action)}${requirement} }.${fallback}`
         : `The run is stalled with its prompt cache kept warm and resumes on its own; do not move it to another account, which rewrites its cache cold. To run it now anyway, use t3_thread_stall_action { threadId: ${JSON.stringify(threadId)}, action: ${JSON.stringify(action)} }.`,
   };
@@ -600,11 +604,13 @@ export function describeKeepWarmHoldEnd(
   startedAtMs: number,
   nowMs: number,
 ): string {
-  const waited = formatWait(nowMs - startedAtMs);
-  if (hold.protectedReserve)
-    return `Waited ${waited} on ${hold.account ?? "the account"}'s usage reserve.`;
-  if (hold.reason === "short_cap")
-    return `Waited ${waited} for ${hold.account ?? "the account"}'s short-session cap.`;
-  if (hold.kind === "pin") return `Waited ${waited} for ${hold.account ?? "the chosen account"}.`;
-  return `Held Claude's requests for ${waited} to keep the prompt cache warm.`;
+  return `${capitalize(describeClaudeWait(hold))} for ${formatWait(nowMs - startedAtMs)} on ${hold.account ?? "the chosen account"}.`;
 }
+
+/** The message of a stall or hold the user (or an agent) paused until the reset. */
+export function describeKeepWarmPause(hold: ClaudeKeepWarmHold): string {
+  const account = hold.account ?? "the account";
+  return `Paused until the usage window resets for ${account}; it was ${describeClaudeWait(hold)}.`;
+}
+
+const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);

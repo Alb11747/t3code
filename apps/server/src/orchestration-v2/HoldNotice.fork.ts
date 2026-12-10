@@ -1,4 +1,12 @@
-import { type ClaudeKeepWarmHold, CommandId, MessageId, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  claudeWaitOf,
+  type ClaudeKeepWarmHold,
+  type ClaudeWaitKind,
+  CommandId,
+  MessageId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
 
 import { DELEGATED_CODEX_HOLD_PREFIX } from "./CodexHoldNotice.fork.ts";
 
@@ -9,10 +17,7 @@ import { DELEGATED_CODEX_HOLD_PREFIX } from "./CodexHoldNotice.fork.ts";
  */
 export const HOLD_NOTICE_PREFIX = "message:hold:";
 
-export type ClaudeWaitKind = "stalled" | "held";
-
-export const claudeWaitKind = (hold: ClaudeKeepWarmHold): ClaudeWaitKind =>
-  hold.kind === "pin" ? "held" : "stalled";
+export const claudeWaitKind = (hold: ClaudeKeepWarmHold): ClaudeWaitKind => claudeWaitOf(hold).kind;
 
 export const holdNoticePrefix = (childThreadId: ThreadId) =>
   `${HOLD_NOTICE_PREFIX}${encodeURIComponent(childThreadId)}:`;

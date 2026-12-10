@@ -413,6 +413,10 @@ const OrchestratorMcpExecutedModel = Schema.NullOr(Schema.String).annotate({
 const OrchestratorMcpRouterHold = Schema.Struct({
   // "paced": linked environments on versions before pacing was removed.
   kind: Schema.Literals(["keep_warm", "account_hold", "paced", "reserve", "short_cap"]),
+  /** The router's kind: stalled keeps the prompt cache warm, held does not. Absent from older environments. */
+  wait: Schema.optional(Schema.Literals(["stalled", "held"])),
+  /** The router's reason, verbatim. */
+  routerReason: Schema.optional(Schema.String),
   account: Schema.optional(Schema.String),
   reason: Schema.String,
   resetAt: Schema.NullOr(IsoDateTime),
@@ -699,6 +703,8 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
   snoozed: Schema.Boolean,
   snoozedUntil: Schema.NullOr(IsoDateTime),
   stalled: Schema.optional(Schema.NullOr(OrchestratorMcpThreadStall)),
+  held: Schema.optional(OrchestratorMcpThreadAccountHold),
+  /** Deprecated: the same as `held`, kept for linked environments that predate it. */
   accountHold: Schema.optional(OrchestratorMcpThreadAccountHold),
   /** Fork: the thread this one reports to; absent when none. */
   reportTo: Schema.optional(OrchestratorMcpThreadReportTo),
@@ -831,6 +837,8 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   snoozed: Schema.Boolean,
   snoozedUntil: Schema.NullOr(IsoDateTime),
   stalled: Schema.optional(Schema.NullOr(OrchestratorMcpThreadStall)),
+  held: Schema.optional(OrchestratorMcpThreadAccountHold),
+  /** Deprecated: the same as `held`, kept for linked environments that predate it. */
   accountHold: Schema.optional(OrchestratorMcpThreadAccountHold),
   /** Fork: the thread this one reports to; absent when none. */
   reportTo: Schema.optional(OrchestratorMcpThreadReportTo),

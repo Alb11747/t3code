@@ -167,7 +167,7 @@ export function BackgroundWorkDetails(props: {
                     <h3 className="font-medium">{title}</h3>
                     <span className="shrink-0 text-xs text-muted-foreground">
                       {childThreadId && props.stalledSubagentThreadIds?.includes(childThreadId)
-                        ? gt({ context: "status of background work" })`Stalling`
+                        ? gt({ context: "status of background work" })`Stalled or held`
                         : backgroundWorkHoldsCompletion([task])
                           ? gt({ context: "status of background work" })`Waiting`
                           : gt({ context: "status of background work" })`Running`}

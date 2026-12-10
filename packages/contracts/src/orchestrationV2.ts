@@ -1795,6 +1795,10 @@ export const OrchestrationV2Notification = Schema.Struct({
   preview: Schema.optional(Schema.String),
   completedTurns: Schema.optional(PositiveInt),
   fyiCount: Schema.optional(PositiveInt),
+  /** Fork: a router wait notice's kind, which clients show instead of the `updated` outcome. */
+  wait: Schema.optional(Schema.Literals(["stalled", "held"])),
+  /** Fork: the router's reason for that wait, verbatim. */
+  waitReason: Schema.optional(Schema.String),
 });
 export type OrchestrationV2Notification = typeof OrchestrationV2Notification.Type;
 

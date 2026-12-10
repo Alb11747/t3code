@@ -1,4 +1,8 @@
 import {
+  classifyWait,
+  claudeWaitOf,
+  type ClaudeWaitKind,
+  type ClaudeWaitState,
   isCompactionCommandMessage,
   hasHoldAccountAlternative,
   hasHoldAccountChoice,
@@ -96,6 +100,61 @@ export function threadShowsKeepWarmStall(
     thread.keepWarmStalled === true ||
     (waiting && (thread.stalledSubagentThreadIds?.length ?? 0) > 0)
   );
+}
+
+/**
+ * Fork: a thread's own Claude router wait, with the router's kind and reason. A shell from a
+ * server that sends only `keepWarmStalled` reads as an unexplained stall, as it always showed.
+ */
+export function threadWait(
+  thread: Pick<EnvironmentThreadShell, "keepWarmHold" | "keepWarmStalled">,
+): ClaudeWaitState | null {
+  return (
+    classifyWait(thread.keepWarmHold) ??
+    (thread.keepWarmStalled === true && thread.keepWarmHold === undefined
+      ? { kind: "stalled", reason: null, accountBlocked: false }
+      : null)
+  );
+}
+
+export const waitKindLabel = (kind: ClaudeWaitKind, resolve: M = mFallback): string =>
+  kind === "held" ? resolve(msg("Held")) : resolve(msg("Stalled"));
+
+/** A router reason in words; a reason this client doesn't know shows as the router wrote it. */
+export function routerReasonLabel(reason: string, resolve: M = mFallback): string {
+  switch (reason) {
+    case "protected_reserve":
+      return resolve(msg("usage reserve"));
+    case "short_cap":
+      return resolve(msg("short-session cap"));
+    case "worker_pace":
+      return resolve(msg("worker pace"));
+    case "paced_session":
+      return resolve(msg("session pace"));
+    case "account_bound":
+      return resolve(msg("bound to its account"));
+    case "no_room":
+      return resolve(msg("no account has room"));
+    case "excluded":
+      return resolve(msg("account excluded"));
+    case "near_reset":
+      return resolve(msg("near its reset"));
+    case "admission":
+      return resolve(msg("admission limit"));
+    default:
+      return reason.replaceAll("_", " ");
+  }
+}
+
+/** "Held · usage reserve": the router's kind and, when it gave one, its reason. */
+export function waitLabel(
+  wait: Pick<ClaudeWaitState, "kind" | "reason">,
+  resolve: M = mFallback,
+): string {
+  const kind = waitKindLabel(wait.kind, resolve);
+  return wait.reason === null
+    ? kind
+    : resolve(msg`${{ kind }} · ${{ reason: routerReasonLabel(wait.reason, resolve) }}`);
 }
 
 /**
@@ -225,14 +284,12 @@ export function keepWarmHoldCopy(
       ),
     };
   }
+  // Router rule wait-reports: every surface names the router's kind and reason.
+  const title = waitLabel(claudeWaitOf(hold), resolve);
   if (hold.protectedReserve) {
     const account = hold.account ?? resolve(msg("the chosen account"));
     return {
-      // A keep-warm reserve wait is a warm stall; only a pin's is held.
-      title:
-        hold.kind === "pin"
-          ? resolve(msg("Held by the router’s usage reserve"))
-          : resolve(msg("Stalled to keep cache warm")),
+      title,
       description: hold.resetUnknown
         ? resolve(
             msg`The router protects the usage reserve on ${{ account }} and checks again ${{ releaseAt }}.`,
@@ -245,16 +302,16 @@ export function keepWarmHoldCopy(
   if (hold.reason === "short_cap") {
     const account = hold.account ?? resolve(msg("This account"));
     return {
-      title: resolve(msg`${{ account }} reached its short-session cap`),
+      title,
       description: resolve(
-        msg`The rest of its 5-hour limit, which resets ${{ resetAt }}, is kept for long-running threads. It checks again ${{ releaseAt }}.`,
+        msg`${{ account }} reached its short-session cap. The rest of its 5-hour limit, which resets ${{ resetAt }}, is kept for long-running threads. It checks again ${{ releaseAt }}.`,
       ),
     };
   }
   if (hold.kind === "pin") {
     const account = hold.account ?? resolve(msg("the chosen account"));
     return {
-      title: resolve(msg`Waiting for ${{ account }}`),
+      title,
       description: hold.resetUnknown
         ? resolve(
             msg`The router cannot use ${{ account }} right now. It checks again ${{ releaseAt }}.`,
@@ -271,8 +328,16 @@ export function keepWarmHoldCopy(
   const account = hold.account
     ? resolve(msg`Claude account ${{ account: hold.account }}`)
     : "Claude";
+  if (hold.routerReason) {
+    return {
+      title,
+      description: resolve(
+        msg`The prompt cache on ${{ account }} is kept warm while it waits. The usage window resets ${{ resetAt }}. Next request ${{ releaseAt }}.`,
+      ),
+    };
+  }
   return {
-    title: resolve(msg("Stalled to keep cache warm")),
+    title,
     description:
       hold.window === "7d"
         ? resolve(
