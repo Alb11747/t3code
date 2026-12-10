@@ -1,8 +1,10 @@
 import { expect, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
+  EventId,
   MessageId,
   NodeId,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   ProjectId,
@@ -16,6 +18,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -232,6 +235,78 @@ it.effect.each([
             ? [`dispatch server:idle-compact:${threadId}:${runId}`]
             : [],
       );
+    }),
+  ),
+);
+
+it.effect("sends waiting FYIs once a move pending at the window start is cleared", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const data = projection([completedRun, holdNotice]);
+      const actions: Array<string> = [];
+      let moving = true;
+      const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+      const dependencies = Layer.mergeAll(
+        Layer.mock(ScheduledTaskService)({
+          list: () => Effect.succeed({ tasks: [] }),
+          subscribeList: () => Stream.empty,
+        }),
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          streamDomainEvents: Stream.fromQueue(events),
+          dispatch: (command) =>
+            Effect.sync(() => {
+              actions.push(`dispatch ${command.commandId}`);
+              return { sequence: 1, storedEvents: [] };
+            }),
+        }),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getRecoveryThreadIds: (kind) =>
+            Effect.succeed(kind === "idle-compactions" ? [threadId] : []),
+          getThread: () => Effect.succeed(data.thread),
+          hasIdleCompactionWait: () => Effect.succeed(true),
+          getThreadRecords: (_threadId, _keys, options) =>
+            Effect.succeed({
+              ...data,
+              messages: data.messages.filter(
+                (message) =>
+                  message.runId !== null && (options?.messageRunIds ?? []).includes(message.runId),
+              ),
+            }),
+        }),
+        // The move refuses the start: the real flush returns false and writes nothing.
+        Layer.mock(FyiFlush)({
+          nextDeadline: () => Effect.succeed(holdNotice.inboxFlushAt),
+          flush: () => Effect.sync(() => (actions.push(moving ? "refused" : "flush"), !moving)),
+        }),
+        Layer.mock(ServerSettings.ServerSettingsService)({
+          streamChanges: Stream.never,
+          getSettings: Effect.succeed({
+            ...DEFAULT_SERVER_SETTINGS,
+            idleCompaction: "beforeCacheExpires",
+            idleCompactionWaiting: { enabled: true, minTokens: 60_000 },
+          }),
+        }),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* IdleCompactionService.make;
+        yield* service.start();
+        yield* TestClock.adjust(8 * MINUTE_MS + 10_000);
+        // Refused: compaction is skipped because the FYI waits, and nothing runs again by itself.
+        expect(actions).toEqual(["refused"]);
+        yield* TestClock.adjust(20_000);
+        expect(actions).toEqual(["refused"]);
+        moving = false;
+        yield* Queue.offer(events, {
+          id: EventId.make("event:move-cleared"),
+          type: "thread.metadata-updated",
+          threadId,
+          occurredAt: at(8 * MINUTE_MS + 30_000),
+          payload: data.thread,
+        });
+        yield* TestClock.adjust(1);
+      }).pipe(Effect.provide(dependencies));
+      expect(actions).toEqual(["refused", "flush"]);
     }),
   ),
 );

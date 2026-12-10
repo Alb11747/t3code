@@ -21550,7 +21550,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
         const now = yield* DateTime.now;
-        // A flush changes nothing until its start commits, so a guard leaves the FYI timed.
         const releasable = inboxFlush
           ? []
           : queued.filter((run) => run.deliveryUncertain !== true || run.id === selectedRunId);
@@ -21590,7 +21589,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             },
           });
         }
-        if (releasable.length === 0) {
+        // Fork: a flush changes nothing before its start commits. A command needs an event, so it
+        // records the lead unchanged; the FYI watcher ignores updates of a still-timed FYI.
+        if (inboxFlush && selectedRun !== undefined) {
+          yield* emit(
+            events,
+            command,
+          )({
+            type: "run.updated",
+            threadId: command.threadId,
+            runId: selectedRun.id,
+            providerInstanceId: selectedRun.providerInstanceId,
+            occurredAt: now,
+            payload: selectedRun,
+          });
+        } else if (releasable.length === 0) {
           yield* emit(
             events,
             command,

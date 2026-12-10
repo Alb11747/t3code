@@ -8608,7 +8608,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND ${
                   inboxFlushRunId === undefined
                     ? sql`NOT ${isPendingInboxRun()}`
-                    : sql`run_id = ${inboxFlushRunId} AND json_extract(payload_json, '$.inboxFlushAt') IS NOT NULL`
+                    : sql`run_id = ${inboxFlushRunId} AND ${isPendingInboxRun()}
+                        AND json_extract(payload_json, '$.inboxFlushAt') IS NOT NULL`
                 }
                 AND json_extract(payload_json, '$.queueHeld') IS NOT 1
                 AND json_extract(payload_json, '$.boundaryOffer') IS NULL)

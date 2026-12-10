@@ -40,18 +40,15 @@ export class FyiFlush extends Context.Service<
 
 const ACTIVE_OR_QUEUED = ["queued", "preparing", "starting", "running", "waiting"] as const;
 
-const touchesTimedInbox = (event: OrchestrationV2DomainEvent) =>
-  (event.type === "run.created" || event.type === "run.updated") &&
-  event.payload.inboxFlushAt !== undefined;
-
-const endsRun = (event: OrchestrationV2DomainEvent) =>
-  event.type === "run.updated" &&
-  (event.payload.status === "completed" ||
-    event.payload.status === "failed" ||
-    event.payload.status === "interrupted" ||
-    event.payload.status === "cancelled" ||
-    // A released queue can let the FYI turn start.
-    (event.payload.status === "queued" && event.payload.queueHeld === false));
+/**
+ * Changes that can make a held-back flush startable: a run is created, ends, queues or is
+ * released, or the thread's metadata (a handoff, its mode) changes. An update that leaves a run a
+ * timed FYI is skipped: a flush records its lead that way, and rechecking on it would loop.
+ */
+const mayChangeEligibility = (event: OrchestrationV2DomainEvent) =>
+  event.type === "run.created" ||
+  (event.type === "run.updated" && !isTimedInboxRun(event.payload)) ||
+  event.type === "thread.metadata-updated";
 
 export const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -66,8 +63,9 @@ export const make = Effect.gen(function* () {
     return { lead: earliestTimedInboxRun(runs), busy: runs.some(isActiveRun) };
   });
 
+  /** Starts the lead now if the normal start guard allows it. A refusal changes nothing. */
   const flushRun = Effect.fn("FyiFlush.flushRun")(function* (threadId: ThreadId, runId: RunId) {
-    const outcome = yield* orchestrator
+    yield* orchestrator
       .dispatch({
         type: "queued-run.start",
         // Unique per attempt: a refusal leaves a rejected receipt that a reused id would replay.
@@ -79,40 +77,23 @@ export const make = Effect.gen(function* () {
         inboxFlush: true,
       })
       .pipe(
-        Effect.as<"accepted" | "deferred" | "failed">("accepted"),
-        // A turn, a held queue or a usage limit got there first; its end checks again.
         Effect.catchTags({
           OrchestratorDispatchError: (cause) =>
-            Effect.logDebug("timed FYI flush deferred", { threadId, cause }).pipe(
-              Effect.as("deferred" as const),
-            ),
+            Effect.logDebug("timed FYI flush not startable yet", { threadId, cause }),
         }),
-        Effect.catch((cause) =>
-          Effect.logWarning("timed FYI flush failed", { threadId, cause }).pipe(
-            Effect.as("failed" as const),
-          ),
-        ),
-        // A recheck replaces the thread's timer; it must not cut a dispatch off before its start.
+        Effect.catch((cause) => Effect.logWarning("timed FYI flush failed", { threadId, cause })),
+        // A recheck replaces the thread's fiber; it must not cut a dispatch off before its start.
         Effect.uninterruptible,
       );
-    if (outcome !== "accepted") return outcome;
-    // An accepted flush whose start a guard stopped (a handoff, a restart continuation) leaves
-    // the FYI passive and timed; nothing else wakes the timer then, so it tries again.
     const { runs } = yield* projections.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
-    return runs[0] !== undefined && isTimedInboxRun(runs[0]) ? ("failed" as const) : "started";
+    return runs[0] !== undefined && !isTimedInboxRun(runs[0]);
   });
 
-  // Lead run -> last pre-expiry attempt. A guard can accept a flush and start nothing, and the
-  // cache-expiry check rechecks on thread events; the deadline timer retries within a minute.
-  const lastAttempt = new Map<RunId, number>();
   const flush: FyiFlush["Service"]["flush"] = Effect.fn("FyiFlush.flush")(
     function* (threadId) {
       const { lead, busy } = yield* pending(threadId);
       if (lead === undefined || busy) return false;
-      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-      if (nowMs - (lastAttempt.get(lead.id) ?? -Infinity) < 60_000) return false;
-      lastAttempt.set(lead.id, nowMs);
-      return (yield* flushRun(threadId, lead.id)) === "started";
+      return yield* flushRun(threadId, lead.id);
     },
     (effect, threadId) =>
       effect.pipe(
@@ -132,27 +113,23 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  /**
+   * Sleeps until the earliest deadline, then starts the lead if it can. When it can't (a turn,
+   * held queue, move or other start guard), it ends; the next eligibility event rechecks.
+   */
   const flushWhenDue = Effect.fn("FyiFlush.flushWhenDue")(
     function* (threadId: ThreadId) {
-      while (true) {
-        const { lead, busy } = yield* pending(threadId);
-        if (lead === undefined) {
-          watched.delete(threadId);
-          return;
-        }
-        watched.add(threadId);
-        // The running turn's end checks again.
-        if (busy) return;
-        const waitMs =
-          DateTime.toEpochMillis(lead.inboxFlushAt) - DateTime.toEpochMillis(yield* DateTime.now);
-        if (waitMs > 0) {
-          yield* Effect.sleep(Duration.millis(waitMs));
-          continue;
-        }
-        // A failure or a guarded start keeps the FYI timed: try again in a minute.
-        if ((yield* flushRun(threadId, lead.id)) !== "failed") return;
-        yield* Effect.sleep(Duration.minutes(1));
+      const { lead, busy } = yield* pending(threadId);
+      if (lead === undefined) {
+        watched.delete(threadId);
+        return;
       }
+      watched.add(threadId);
+      if (busy) return;
+      const waitMs =
+        DateTime.toEpochMillis(lead.inboxFlushAt) - DateTime.toEpochMillis(yield* DateTime.now);
+      if (waitMs > 0) yield* Effect.sleep(Duration.millis(waitMs));
+      yield* flush(threadId);
     },
     (effect, threadId) =>
       effect.pipe(
@@ -166,11 +143,11 @@ export const make = Effect.gen(function* () {
     const recheck = (threadId: ThreadId) => FiberMap.run(timers, threadId, flushWhenDue(threadId));
     yield* forkParked(
       Stream.runForEach(orchestrator.streamDomainEvents, (event) => {
-        if (touchesTimedInbox(event)) {
+        if (event.type === "run.created" && event.payload.inboxFlushAt !== undefined) {
           watched.add(event.threadId);
           return recheck(event.threadId);
         }
-        return endsRun(event) && watched.has(event.threadId)
+        return mayChangeEligibility(event) && watched.has(event.threadId)
           ? recheck(event.threadId)
           : Effect.void;
       }).pipe(

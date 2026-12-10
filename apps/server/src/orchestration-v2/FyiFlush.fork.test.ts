@@ -469,14 +469,15 @@ it.effect("sends a notice at once when its kind's delay is zero", () =>
   ).pipe(Effect.provide(layerFor({ failureMinutes: 1, holdMinutes: 0 }))),
 );
 
-it.effect("refuses a flush during a pending move without events, once per minute", () =>
+// Codex owner with no other work: only the deadline watcher can wake it.
+it.effect("starts one turn when a move pending at the deadline is cleared", () =>
   Effect.scoped(
     Effect.gen(function* () {
       yield* setup;
-      const fyi = yield* FyiFlush.FyiFlush;
+      yield* (yield* FyiFlush.FyiFlush).start();
       const engine = yield* Orchestrator.OrchestratorV2;
       const sink = yield* EventSink.EventSinkV2;
-      yield* sendTo(ownerId, "timed-fyi", { inbox: true, flushInMs: 15 * MINUTE_MS });
+      yield* sendTo(ownerId, "timed-fyi", { inbox: true, flushInMs: MINUTE_MS });
       const owner = (yield* engine.getThreadProjection(ownerId)).thread;
       const now = yield* DateTime.now;
       const withHandoff = (id: string, handoff: typeof owner.handoff) =>
@@ -497,18 +498,19 @@ it.effect("refuses a flush during a pending move without events, once per minute
         environmentId: EnvironmentId.make("environment:other"),
         label: "Other machine",
       });
-      // The cache-expiry check would call this on every thread event; a refusal adds none.
       const before = yield* sink.latestSequence();
-      for (let attempt = 0; attempt < 3; attempt++) expect(yield* fyi.flush(ownerId)).toBe(false);
+      yield* TestClock.adjust(MINUTE_MS);
+      // The refusal writes nothing and leaves the FYI timed.
       expect(yield* sink.latestSequence()).toBe(before);
       expect(runFor((yield* runsOf(ownerId)).runs, "timed-fyi")).toMatchObject({
         status: "queued",
         inboxOnly: true,
       });
       yield* withHandoff("event:handoff-cleared", undefined);
-      expect(yield* fyi.flush(ownerId)).toBe(false);
-      yield* TestClock.adjust(MINUTE_MS);
-      expect(yield* fyi.flush(ownerId)).toBe(true);
+      yield* TestClock.adjust(1);
+      const after = yield* runsOf(ownerId);
+      expect(runFor(after.runs, "timed-fyi")?.status).toBe("starting");
+      expect(after.runs.filter((run) => run.status === "starting")).toHaveLength(1);
     }),
   ).pipe(Effect.provide(layerFor())),
 );
