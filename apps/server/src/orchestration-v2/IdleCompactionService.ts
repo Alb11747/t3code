@@ -139,7 +139,8 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const evaluateClaude = Effect.fn("IdleCompactionService.evaluateClaude")(function* (
+  // Untraced: evaluateClaude below owns the span, so the annotations here land on it.
+  const decideClaude = Effect.fnUntraced(function* (
     threadId: ThreadId,
     initialRunId: RunId | undefined,
     options?: {
@@ -236,17 +237,33 @@ export const make = Effect.gen(function* () {
       });
       if (window === null || window.runId !== runId) return skip("not_eligible");
 
+      const tiers = idleCompactionTiersOf(current, records.thread.modelSelection.model);
+      const hasWakeSignal =
+        window.hasWakeSignal || wakes.some((task) => task.schedule.type === "webhook");
       const compacts = yield* idleCompactionCompacts(
         scope,
-        idleCompactionTiersOf(current, records.thread.modelSelection.model),
-        {
-          ...window,
-          hasWakeSignal:
-            window.hasWakeSignal || wakes.some((task) => task.schedule.type === "webhook"),
-        },
+        tiers,
+        { ...window, hasWakeSignal },
         projections.hasIdleCompactionWait(threadId),
       );
-      if (!compacts) return skip("not_eligible");
+      yield* Effect.annotateCurrentSpan({
+        "idleCompaction.scope": scope,
+        "idleCompaction.usedTokens": window.usedTokens,
+        "idleCompaction.settled": window.settled,
+        "idleCompaction.hasWakeSignal": hasWakeSignal,
+        ...Object.fromEntries(
+          Object.entries(tiers).flatMap(([name, tier]) => [
+            [`idleCompaction.tier.${name}.minTokens`, tier.minTokens],
+            [`idleCompaction.tier.${name}.enabled`, tier.enabled],
+          ]),
+        ),
+        "idleCompaction.compacts": compacts,
+      });
+      if (!compacts) {
+        // The skip reason contract has no below-threshold case; the span keeps it distinct.
+        yield* Effect.annotateCurrentSpan({ "idleCompaction.skipDetail": "below_threshold" });
+        return skip("not_eligible");
+      }
       const decidedMs = DateTime.toEpochMillis(yield* DateTime.now);
       if (decidedMs >= window.endMs) return skip("outside_window");
 
@@ -260,6 +277,20 @@ export const make = Effect.gen(function* () {
       }
       return { kind: "sleep" as const, runId, sleepMs: window.startMs - decidedMs };
     }
+  });
+
+  const evaluateClaude = Effect.fn("IdleCompactionService.evaluateClaude")(function* (
+    threadId: ThreadId,
+    initialRunId: RunId | undefined,
+    options?: Parameters<typeof decideClaude>[2],
+  ) {
+    yield* Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": threadId });
+    const decision = yield* decideClaude(threadId, initialRunId, options);
+    yield* Effect.annotateCurrentSpan({
+      "idleCompaction.decision": decision.kind,
+      ...(decision.kind === "skip" ? { "idleCompaction.skipReason": decision.reason } : {}),
+    });
+    return decision;
   });
 
   const dispatchClaude = Effect.fn("IdleCompactionService.dispatchClaude")(function* (
@@ -311,6 +342,7 @@ export const make = Effect.gen(function* () {
   const compactWhenDue = Effect.fn("IdleCompactionService.compactWhenDue")(
     // Without a run, takes the latest completed run.
     function* (threadId: ThreadId, completedRunId: RunId | undefined) {
+      yield* Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": threadId });
       let runId = completedRunId;
       // Loops after the wait or a retarget: the thread may have moved on.
       while (true) {
@@ -324,7 +356,9 @@ export const make = Effect.gen(function* () {
             continue;
           }
           // A refused flush (a turn or held queue came first) leaves the compaction decision.
-          if (yield* fyiFlush.value.flush(threadId)) return;
+          const flushed = yield* fyiFlush.value.flush(threadId);
+          yield* Effect.annotateCurrentSpan({ "idleCompaction.fyiFlushed": flushed });
+          if (flushed) return;
         }
         const decision = yield* evaluateClaude(threadId, runId);
         if (decision.kind === "skip") return;
