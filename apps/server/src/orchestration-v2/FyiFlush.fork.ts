@@ -43,11 +43,12 @@ const ACTIVE_OR_QUEUED = ["queued", "preparing", "starting", "running", "waiting
 /**
  * Changes that can make a held-back flush startable: a run is created, ends, queues or is
  * released, or the thread's metadata (a handoff, its mode) changes. An update that leaves a run a
- * timed FYI is skipped: a flush records its lead that way, and rechecking on it would loop.
+ * timed FYI is skipped unless it releases a held queue: a flush records its lead that way.
  */
 const mayChangeEligibility = (event: OrchestrationV2DomainEvent) =>
   event.type === "run.created" ||
-  (event.type === "run.updated" && !isTimedInboxRun(event.payload)) ||
+  (event.type === "run.updated" &&
+    (!isTimedInboxRun(event.payload) || event.payload.queueHeld === false)) ||
   event.type === "thread.metadata-updated";
 
 export const make = Effect.gen(function* () {

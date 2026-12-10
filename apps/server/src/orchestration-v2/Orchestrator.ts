@@ -21601,7 +21601,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             runId: selectedRun.id,
             providerInstanceId: selectedRun.providerInstanceId,
             occurredAt: now,
-            payload: selectedRun,
+            // Never an explicit false: the FYI watcher reads that as a queue release.
+            payload: { ...selectedRun, queueHeld: undefined },
           });
         } else if (releasable.length === 0) {
           yield* emit(

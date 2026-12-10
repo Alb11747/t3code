@@ -363,6 +363,46 @@ it.effect("tells a busy owner about a failure at its next tool boundary", () =>
   ).pipe(Effect.provide(layerFor())),
 );
 
+it.effect("starts one turn when a stopped queue of timed FYIs is resumed", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* setup;
+      yield* (yield* FyiFlush.FyiFlush).start();
+      const engine = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      yield* sendTo(ownerId, "timed-fyi", { inbox: true, flushInMs: MINUTE_MS });
+      const fyi = runFor((yield* runsOf(ownerId)).runs, "timed-fyi")!;
+      // Stop holds the queue, which here is only the timed FYI.
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("event:stopped"),
+            type: "run.updated",
+            threadId: ownerId,
+            runId: fyi.id,
+            occurredAt: yield* DateTime.now,
+            payload: { ...fyi, queueHeld: true },
+          },
+        ],
+      });
+      yield* TestClock.adjust(MINUTE_MS);
+      expect(runFor((yield* runsOf(ownerId)).runs, "timed-fyi")).toMatchObject({
+        status: "queued",
+        queueHeld: true,
+      });
+      yield* engine.dispatch({
+        type: "queue.resume",
+        commandId: CommandId.make("resume:owner"),
+        threadId: ownerId,
+      });
+      yield* TestClock.adjust(1);
+      const after = yield* runsOf(ownerId);
+      expect(runFor(after.runs, "timed-fyi")?.status).toBe("starting");
+      expect(after.runs.filter((run) => run.status === "starting")).toHaveLength(1);
+    }),
+  ).pipe(Effect.provide(layerFor())),
+);
+
 it.effect("retries a flush a held queue refused, under a new command id", () =>
   Effect.scoped(
     Effect.gen(function* () {
