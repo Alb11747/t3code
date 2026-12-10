@@ -157,6 +157,7 @@ function layerProjectionStore(
       findThread: () => Effect.die("unused findThread"),
       getSettlementCandidates: () => Effect.die("unused getSettlementCandidates"),
       getThreadsWithPullRequests: () => Effect.die("unused getThreadsWithPullRequests"),
+      getLastCompactionTokens: () => Effect.die("unused getLastCompactionTokens"),
       hasIdleCompactionWait: () => Effect.die("unused hasIdleCompactionWait"),
       getThreadsWithIssueWatches: () => Effect.die("unused getThreadsWithIssueWatches"),
       getThreadsWithAccountChoices: () => Effect.die("unused getThreadsWithAccountChoices"),

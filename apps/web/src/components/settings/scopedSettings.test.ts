@@ -251,11 +251,11 @@ describe("scoped settings writes", () => {
     });
     const on = target({ enabled: true, minTokens: 500_000 });
     const off = target({ enabled: false, minTokens: 500_000 });
-    // Unset, the minimum is computed per model.
+    // Unset, the minimum is computed per model for a thread that compacts at 1M.
     expect(scopedIdleCompactionTier([target()], "settled")).toEqual({
       enabled: false,
       minTokens: undefined,
-      computed: { opus: 587_000, fable: 585_000 },
+      computed: { opus: 509_000, fable: 510_000 },
     });
     const refitted = {
       settings: { ...target().settings, idleCompactionCosts: { returnRates: { settled: 0.2 } } },

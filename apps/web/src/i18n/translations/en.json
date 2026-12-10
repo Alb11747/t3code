@@ -23147,7 +23147,6 @@
   "4dc44a0814e0ad41": "Reset close to tray to default",
   "8bbbe2e0200a7e2c": "Include snoozed threads. A snooze that ends after the cache expires counts as a wake.",
   "71be26188a9e829d": "Compact snoozed threads",
-  "15c42b1cd21c4089": "When to compact an idle Claude thread. Before the cache expires, the minimum context size depends on whether the thread is waiting, open, or settled. Threads and providers can override this.",
   "27c87059058b2ac8": "Agents can use a banked rate-limit reset when you ask them to or their instructions allow it. A redeemed reset cannot be taken back.",
   "426220b44f32c365": "Let agents redeem reset credits",
   "f306d2946391e8aa": "Fold threads that report to another thread into a folder under it. A thread that needs you also shows at the top level.",
@@ -23428,5 +23427,6 @@
         "other": [["count"], " stalled"]
       }
     ]
-  ]
+  ],
+  "a7df371e63f79acc": "When to compact an idle Claude thread. Before the cache expires, the minimum context size depends on whether the thread is waiting, open, or settled. Shown minimums are for threads that compact at 1M tokens; a thread that compacts earlier on its own uses a lower one. Threads and providers can override this."
 }

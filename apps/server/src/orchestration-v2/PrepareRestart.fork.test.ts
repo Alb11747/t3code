@@ -378,6 +378,7 @@ describe("PrepareRestart", () => {
             getRecoveryThreadIds: () => Effect.succeed(Array.from(threads.keys())),
             getThread: (id) => Effect.succeed(threads.get(id)!.thread),
             getThreadRecords: (id) => Effect.succeed(threads.get(id)!),
+            getLastCompactionTokens: () => Effect.succeed(null),
             hasIdleCompactionWait: () => Effect.succeed(false),
           }),
           Layer.mock(Orchestrator.OrchestratorV2)({
@@ -475,6 +476,7 @@ describe("PrepareRestart", () => {
             getRecoveryThreadIds: () => Effect.succeed([id]),
             getThread: () => Effect.succeed(projection.thread),
             getThreadRecords: () => Effect.succeed(projection),
+            getLastCompactionTokens: () => Effect.succeed(null),
             hasIdleCompactionWait: () => Effect.succeed(false),
           }),
           Layer.mock(Orchestrator.OrchestratorV2)({
@@ -528,6 +530,7 @@ describe("PrepareRestart", () => {
             getRecoveryThreadIds: () => Effect.succeed(ids),
             getThread: (id) => Effect.succeed(threads.get(id)!.thread),
             getThreadRecords: (id) => Effect.succeed(threads.get(id)!),
+            getLastCompactionTokens: () => Effect.succeed(null),
             hasIdleCompactionWait: () => Effect.succeed(false),
           }),
           Layer.mock(Orchestrator.OrchestratorV2)({
@@ -617,6 +620,7 @@ describe("PrepareRestart", () => {
             getRecoveryThreadIds: () => Effect.succeed([id]),
             getThread: () => Effect.succeed(base.thread),
             getThreadRecords: () => Effect.succeed(base),
+            getLastCompactionTokens: () => Effect.succeed(null),
             hasIdleCompactionWait: () => Effect.succeed(false),
           }),
           Layer.mock(Orchestrator.OrchestratorV2)({
@@ -692,6 +696,7 @@ describe("PrepareRestart", () => {
               if (filter?.runIds !== undefined) requestedRunIds.push(filter.runIds);
               return dispatched ? { ...base, runs: [...base.runs, completedRun] } : base;
             }),
+          getLastCompactionTokens: () => Effect.succeed(null),
           hasIdleCompactionWait: () => Effect.succeed(false),
         }),
         Layer.mock(Orchestrator.OrchestratorV2)({
@@ -769,6 +774,7 @@ describe("PrepareRestart", () => {
                 blockPrepareEval
                   ? Deferred.succeed(recheckStarted, undefined).pipe(Effect.andThen(Effect.never))
                   : Effect.succeed(projection),
+              getLastCompactionTokens: () => Effect.succeed(null),
               hasIdleCompactionWait: () => Effect.succeed(false),
             }),
             Layer.mock(Orchestrator.OrchestratorV2)({
@@ -845,6 +851,7 @@ describe("PrepareRestart", () => {
             getRecoveryThreadIds: () => Effect.succeed(ids),
             getThread: (id) => Effect.succeed(threads.get(id)!.thread),
             getThreadRecords: (id) => Effect.succeed(threads.get(id)!),
+            getLastCompactionTokens: () => Effect.succeed(null),
             hasIdleCompactionWait: () => Effect.succeed(false),
           }),
           Layer.mock(Orchestrator.OrchestratorV2)({

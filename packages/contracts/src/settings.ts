@@ -965,24 +965,39 @@ const DEFAULT_IDLE_COMPACTION_COSTS = {
 } as const;
 
 /**
- * Plan multiples scale each rate equally and cancel from the break-even inequality.
- * With return probability p, compact when p * (N - compacted) * write > N * read + summary * output.
+ * Fork: where a thread compacts when nothing else compacts it first: Claude's 1M context. Threads
+ * with no measured compaction and no limit of their own use it, and settings show minimums for it.
+ */
+export const IDLE_COMPACTION_DEFAULT_COMPACTS_AT_TOKENS = 1_000_000;
+
+/**
+ * Plan multiples cancel. Compact when p(N-R)w + p(N-R)/(T-R)·C > Nr + So, C = So + Tr + Rw: a
+ * returning thread compacting at T also skips (N-R)/(T-R) of a warm cycle C, so T ≤ R or
+ * unknown drops that term.
  */
 function idleCompactionBreakEvenTokens(
   costs: IdleCompactionCosts | undefined,
   tier: IdleCompactionTierName,
   family: keyof typeof DEFAULT_IDLE_COMPACTION_COSTS.models,
+  compactsAtTokens: number | undefined,
 ): number {
   const defaults = DEFAULT_IDLE_COMPACTION_COSTS;
   const rates = costs?.models?.[family] ?? defaults.models[family];
   const p = costs?.returnRates?.[tier] ?? defaults.returnRates[tier];
   const summary = costs?.summaryTokens ?? defaults.summaryTokens;
   const compacted = costs?.compactedContextTokens ?? defaults.compactedContextTokens;
-  const perToken = p * rates.cacheWrite - rates.cacheRead;
+  let perToken = p * rates.cacheWrite - rates.cacheRead;
+  let fixed = summary * rates.output + p * compacted * rates.cacheWrite;
+  if (compactsAtTokens !== undefined && compactsAtTokens > compacted) {
+    const cycle =
+      summary * rates.output + compactsAtTokens * rates.cacheRead + compacted * rates.cacheWrite;
+    const continuation = (p * cycle) / (compactsAtTokens - compacted);
+    perToken += continuation;
+    fixed += continuation * compacted;
+  }
   // A return too unlikely to repay even the cached read never pays.
   if (perToken <= 0) return Number.MAX_SAFE_INTEGER;
-  const tokens = (summary * rates.output + p * compacted * rates.cacheWrite) / perToken;
-  return Math.ceil(tokens / 1_000) * 1_000;
+  return Math.ceil(fixed / perToken / 1_000) * 1_000;
 }
 
 const InstanceIdleCompaction = Schema.Literals(
@@ -2289,10 +2304,15 @@ export const storedIdleCompactionTiersOf = (
   settled: settings.idleCompactionSettled ?? DEFAULT_IDLE_COMPACTION_TIERS.settled,
 });
 
-/** The tiers with each minimum resolved for the model: the user's, else the computed break-even. */
+/**
+ * The tiers with each minimum resolved for the model: the user's, else the computed break-even.
+ * `compactsAtTokens` is where the thread would compact on its own; undefined counts only the
+ * cold rewrite.
+ */
 export const idleCompactionTiersOf = (
   settings: IdleCompactionTierSettings,
   model: string,
+  compactsAtTokens?: number,
 ): Record<IdleCompactionTierName, IdleCompactionTier> => {
   const stored = storedIdleCompactionTiersOf(settings);
   // Unfitted models use Opus as a placeholder because the fitted rate ratios give similar minimums.
@@ -2301,7 +2321,7 @@ export const idleCompactionTiersOf = (
     enabled: stored[tier].enabled,
     minTokens:
       stored[tier].minTokens ??
-      idleCompactionBreakEvenTokens(settings.idleCompactionCosts, tier, family),
+      idleCompactionBreakEvenTokens(settings.idleCompactionCosts, tier, family, compactsAtTokens),
   });
   return { waiting: resolve("waiting"), open: resolve("open"), settled: resolve("settled") };
 };

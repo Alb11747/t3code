@@ -915,6 +915,13 @@ export interface ProjectionStoreV2Shape {
   readonly hasIdleCompactionWait: (
     threadId: ThreadId,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
+  /**
+   * Fork: the context size before this thread's latest compaction, skipping T3's own compactions
+   * before a cache expires, or null when none recorded one.
+   */
+  readonly getLastCompactionTokens: (
+    threadId: ThreadId,
+  ) => Effect.Effect<number | null, ProjectionStoreV2Error>;
   readonly getThreadsWithPullRequests: (
     threadId?: ThreadId,
     options?: { readonly includeArchived?: boolean },
@@ -11038,6 +11045,37 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       },
       (effect, threadId) => effect.pipe(Effect.mapError(controlReadError(threadId))),
     );
+    // Idle compaction sizes would feed back into its own minimum, so only compactions the thread
+    // chose count: provider auto-compactions, user `/compact` and compact-first sends (onReturn).
+    // Bounded by the thread's compactions through the (thread_id, type, status) index.
+    const getLastCompactionTokens: ProjectionStoreV2Shape["getLastCompactionTokens"] = Effect.fn(
+      "ProjectionStore.getLastCompactionTokens",
+    )(
+      function* (threadId) {
+        const rows = yield* sql<{ readonly tokens: number }>`
+          SELECT json_extract(item.payload_json, '$.beforeTokenCount') AS tokens
+          FROM orchestration_v2_projection_turn_items item
+            INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+          WHERE item.thread_id = ${threadId}
+            AND item.type = 'compaction' AND item.status = 'completed'
+            AND json_valid(item.payload_json)
+            AND json_extract(item.payload_json, '$.beforeTokenCount') > 0
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs run
+              JOIN orchestration_v2_projection_messages prompt
+                ON prompt.message_id = json_extract(run.payload_json, '$.userMessageId')
+              WHERE run.run_id = item.run_id
+                AND ${isIdleCompactionMessage("prompt")}
+                AND json_extract(prompt.payload_json, '$.idleCompaction') IS NOT 'onReturn'
+            )
+          ORDER BY item.updated_at DESC
+          LIMIT 1
+        `;
+        const tokens = rows[0]?.tokens;
+        return typeof tokens === "number" && Number.isSafeInteger(tokens) ? tokens : null;
+      },
+      (effect, threadId) => effect.pipe(Effect.mapError(controlReadError(threadId))),
+    );
     // Mirrors isSilentRunForShell.
     const isSilentShellRun = (alias: string) => {
       const run = sql.literal(alias);
@@ -13286,6 +13324,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       findThread: readOnReader(findThread),
       getSettlementCandidates: readOnReader(getSettlementCandidates),
       hasIdleCompactionWait: readOnReader(hasIdleCompactionWait),
+      getLastCompactionTokens: readOnReader(getLastCompactionTokens),
       getThreadsWithPullRequests: readOnReader(getThreadsWithPullRequests),
       getThreadsWithIssueWatches: readOnReader(getThreadsWithIssueWatches),
       getThreadsWithAccountChoices: readOnReader(getThreadsWithAccountChoices),

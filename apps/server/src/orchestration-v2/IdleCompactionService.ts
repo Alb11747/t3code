@@ -1,6 +1,7 @@
 import {
   CommandId,
   compactSnoozedThreadsOf,
+  IDLE_COMPACTION_DEFAULT_COMPACTS_AT_TOKENS,
   IDLE_COMPACTION_TEXT,
   idleCompactionTiersOf,
   MessageId,
@@ -237,7 +238,16 @@ export const make = Effect.gen(function* () {
       });
       if (window === null || window.runId !== runId) return skip("not_eligible");
 
-      const tiers = idleCompactionTiersOf(current, records.thread.modelSelection.model);
+      // Where this thread compacts on its own: measured, else its limit, else Claude's window.
+      const compactsAtTokens =
+        (yield* projections.getLastCompactionTokens(threadId)) ??
+        records.thread.autoCompactLimit ??
+        IDLE_COMPACTION_DEFAULT_COMPACTS_AT_TOKENS;
+      const tiers = idleCompactionTiersOf(
+        current,
+        records.thread.modelSelection.model,
+        compactsAtTokens,
+      );
       const hasWakeSignal =
         window.hasWakeSignal || wakes.some((task) => task.schedule.type === "webhook");
       const compacts = yield* idleCompactionCompacts(
@@ -249,6 +259,7 @@ export const make = Effect.gen(function* () {
       yield* Effect.annotateCurrentSpan({
         "idleCompaction.scope": scope,
         "idleCompaction.usedTokens": window.usedTokens,
+        "idleCompaction.compactsAtTokens": compactsAtTokens,
         "idleCompaction.settled": window.settled,
         "idleCompaction.hasWakeSignal": hasWakeSignal,
         ...Object.fromEntries(

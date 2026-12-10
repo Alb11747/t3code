@@ -475,14 +475,14 @@ describe("IdleCompactionService", () => {
     {
       mode: "beforeCacheExpires",
       model: "claude-opus-5-5",
-      usedTokens: 154_000,
+      usedTokens: 143_500,
       reads: 1,
       waitReads: 0,
     },
     {
       mode: "beforeCacheExpires",
       model: "claude-fable-5-2",
-      usedTokens: 154_000,
+      usedTokens: 143_500,
       reads: 1,
       dispatches: 0,
       waitReads: 1,
@@ -643,6 +643,7 @@ describe("IdleCompactionService", () => {
             Layer.mock(ProjectionStore.ProjectionStoreV2)({
               getRecoveryThreadIds: () => Effect.succeed([]),
               getThread: () => Effect.succeed(data.thread),
+              getLastCompactionTokens: () => Effect.succeed(null),
               hasIdleCompactionWait: () =>
                 Effect.sync(() => {
                   waitReads++;
@@ -747,6 +748,7 @@ describe("IdleCompactionService", () => {
           getRecoveryThreadIds: (kind) =>
             Effect.succeed(kind === "idle-compactions" ? recentThreadIds : []),
           getThread: () => Effect.succeed(data.thread),
+          getLastCompactionTokens: () => Effect.succeed(null),
           hasIdleCompactionWait: () => Effect.succeed(false),
           getThreadRecords: (_threadId, _keys, options) =>
             beforeRead().pipe(
@@ -1152,6 +1154,7 @@ describe("IdleCompactionService", () => {
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
             getRecoveryThreadIds: () => Effect.succeed([]),
             getThread: () => Effect.succeed(data.thread),
+            getLastCompactionTokens: () => Effect.succeed(null),
             hasIdleCompactionWait: () => Effect.succeed(false),
             getThreadRecords: (_threadId, _keys, options) =>
               Effect.succeed({

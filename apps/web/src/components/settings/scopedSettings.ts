@@ -5,6 +5,7 @@ import {
   DEFAULT_IDLE_COMPACTION_TIERS,
   type EnvironmentId,
   globalIdleCompaction,
+  IDLE_COMPACTION_DEFAULT_COMPACTS_AT_TOKENS,
   type IdleCompactionTierName,
   idleCompactionTiersOf,
   storedIdleCompactionTiersOf,
@@ -265,8 +266,9 @@ export function scopedIdleCompaction(targets: readonly Pick<ScopedSettingsTarget
 
 /**
  * A reuse tier's switch and the minimum the user set across targets, each null where targets
- * differ; an unset minimum is undefined. `computed` is the break-even per plan, "mixed" where
- * targets' cost tables give different ones.
+ * differ; an unset minimum is undefined. `computed` is the break-even per model for a thread that
+ * compacts at the default 1M (threads that compact earlier use lower ones), "mixed" where targets'
+ * cost tables give different ones.
  */
 export function scopedIdleCompactionTier(
   targets: readonly Pick<ScopedSettingsTarget, "settings">[],
@@ -278,8 +280,10 @@ export function scopedIdleCompactionTier(
   const computedOf = (settings: ScopedSettingsTarget["settings"]) => {
     const unset = { ...settings, [tierKey(tier)]: undefined };
     return {
-      opus: idleCompactionTiersOf(unset, "opus")[tier].minTokens,
-      fable: idleCompactionTiersOf(unset, "fable")[tier].minTokens,
+      opus: idleCompactionTiersOf(unset, "opus", IDLE_COMPACTION_DEFAULT_COMPACTS_AT_TOKENS)[tier]
+        .minTokens,
+      fable: idleCompactionTiersOf(unset, "fable", IDLE_COMPACTION_DEFAULT_COMPACTS_AT_TOKENS)[tier]
+        .minTokens,
     };
   };
   const computed = targets.map(({ settings }) => computedOf(settings));

@@ -195,6 +195,7 @@ it.effect.each([
           getRecoveryThreadIds: (kind) =>
             Effect.succeed(kind === "idle-compactions" ? [threadId] : []),
           getThread: () => Effect.succeed(data.thread),
+          getLastCompactionTokens: () => Effect.succeed(null),
           hasIdleCompactionWait: () => Effect.succeed(true),
           // Like the store, messages load only for the runs named in messageRunIds.
           getThreadRecords: (_threadId, _keys, options) =>
@@ -264,6 +265,7 @@ it.effect("sends waiting FYIs once a move pending at the window start is cleared
           getRecoveryThreadIds: (kind) =>
             Effect.succeed(kind === "idle-compactions" ? [threadId] : []),
           getThread: () => Effect.succeed(data.thread),
+          getLastCompactionTokens: () => Effect.succeed(null),
           hasIdleCompactionWait: () => Effect.succeed(true),
           getThreadRecords: (_threadId, _keys, options) =>
             Effect.succeed({

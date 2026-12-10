@@ -2083,7 +2083,7 @@ function IdleCompactionModeRow({
       {...setting("compact-idle-threads")}
       description={
         idleCompaction.tiersAvailable
-          ? gt`When to compact an idle Claude thread. Before the cache expires, the minimum context size depends on whether the thread is waiting, open, or settled. Threads and providers can override this.`
+          ? gt`When to compact an idle Claude thread. Before the cache expires, the minimum context size depends on whether the thread is waiting, open, or settled. Shown minimums are for threads that compact at 1M tokens; a thread that compacts earlier on its own uses a lower one. Threads and providers can override this.`
           : gt`When to compact an idle Claude thread over 200,000 tokens: after you return, just before its prompt cache expires, or never. Each Claude provider can override this.`
       }
       resetAction={
