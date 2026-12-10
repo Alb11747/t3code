@@ -3290,28 +3290,89 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     )
       return false;
     const modelSelection = command.modelSelection ?? projection.thread.modelSelection;
-    const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
-    if (resolveIdleCompaction(settings, modelSelection.instanceId) === "off") return false;
-    const { targetProviderThread } = yield* resolveMessageDestination(
-      projection,
-      modelSelection,
-    ).pipe(mapDispatchError(command));
+    const target = yield* coldLargeWakeTarget(command, projection, modelSelection);
+    if (target === undefined) return false;
     if (command.delegatedCompletion !== undefined) {
       const parent = projection.runs.find(
         (run) => run.id === command.delegatedCompletion?.parentRunId,
       );
       if (
         parent === undefined ||
-        targetProviderThread === undefined ||
-        authorizedCompletionThread(projection, parent, modelSelection.instanceId)?.id !==
-          targetProviderThread.id
+        authorizedCompletionThread(projection, parent, modelSelection.instanceId)?.id !== target.id
       )
         return false;
     }
-    return (
-      !(yield* deliveryProviderSession(projection, targetProviderThread)).inconsistent &&
+    return true;
+  });
+
+  /** The conversation a wake on `modelSelection` would start cold and large, if it compacts first. */
+  const coldLargeWakeTarget = Effect.fnUntraced(function* (
+    command: Pick<OrchestrationV2ServerCommand, "commandId" | "type">,
+    projection: OrchestrationV2ThreadProjection,
+    modelSelection: ModelSelection,
+  ) {
+    if (projection.thread.compactBeforeCacheExpires === false) return undefined;
+    const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+    if (resolveIdleCompaction(settings, modelSelection.instanceId) === "off") return undefined;
+    const { targetProviderThread } = yield* resolveMessageDestination(
+      projection,
+      modelSelection,
+    ).pipe(mapDispatchError(command));
+    return !(yield* deliveryProviderSession(projection, targetProviderThread)).inconsistent &&
       (yield* isColdLargeClaudeConversation(projection, targetProviderThread))
+      ? targetProviderThread
+      : undefined;
+  });
+
+  /**
+   * Fork: a timed FYI flush onto a cold, large Claude conversation compacts it first, as a server
+   * wake does. The compaction's end rechecks the flush; it then starts whatever the result (unless
+   * a usage limit holds the queue), since this compaction exists once per lead.
+   */
+  const compactsBeforeInboxFlush = Effect.fn("Orchestrator.compactsBeforeInboxFlush")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "queued-run.start" }>,
+    lead: OrchestrationV2Run,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+  ) {
+    const messageId = MessageId.make(`${lead.userMessageId}:compact`);
+    const { messages } = yield* loadProjectionForCommand(command, ["messages"], {
+      messageIds: [messageId],
+    });
+    if (messages.length > 0) return false;
+    const projection = yield* getProjectionWithPendingEvents(command.threadId, events, {
+      omitNodes: true,
+      recentCommandRuns: { keepRunIds: [lead.id], keepMessageId: lead.userMessageId },
+    });
+    const modelSelection = queuedRunModelSelection(projection, lead);
+    // Fails open: a destination error must not refuse the flush, which writes nothing to retry on.
+    const target = yield* coldLargeWakeTarget(command, projection, modelSelection).pipe(
+      Effect.catch((cause) =>
+        Effect.logWarning("Could not check the timed FYI flush for compaction", {
+          threadId: command.threadId,
+          cause,
+        }).pipe(Effect.as(undefined)),
+      ),
     );
+    if (target === undefined) return false;
+    yield* dispatchMessage(
+      {
+        type: "message.dispatch",
+        commandId: command.commandId,
+        threadId: command.threadId,
+        messageId,
+        text: "/compact",
+        attachments: [],
+        idleCompaction: "onReturn",
+        modelSelection,
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+      },
+      events,
+      effects,
+    );
+    return true;
   });
 
   const dispatchCompactBeforeServerWake = Effect.fn("Orchestrator.dispatchCompactBeforeServerWake")(
@@ -9813,9 +9874,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : run.id === command.restartContinuationOfRunId,
       )?.delegatedTaskId;
 
-    // Fork: idle compaction of a settled thread keeps it settled.
+    // Fork: idle compaction of a settled thread keeps it settled, and so does the compaction
+    // before a timed FYI flush, which starts no turn of its own; a wake it precedes unsettles.
     const serverIdleCompaction =
-      command.creationSource === "server" && command.idleCompaction === "beforeCacheExpires";
+      command.creationSource === "server" &&
+      (command.idleCompaction === "beforeCacheExpires" || command.idleCompaction === "onReturn");
     if (
       projection.thread.settledOverride !== null &&
       !serverIdleCompaction &&
@@ -21549,6 +21612,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause: "Retry worktree setup or choose a workspace before resuming the queue.",
           });
         }
+        // Fork: after every start guard, so a refused flush compacts nothing.
+        if (
+          inboxFlush &&
+          selectedRun !== undefined &&
+          (yield* compactsBeforeInboxFlush(command, selectedRun, events, effects))
+        )
+          break;
         const now = yield* DateTime.now;
         const releasable = inboxFlush
           ? []

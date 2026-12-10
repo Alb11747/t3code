@@ -238,7 +238,10 @@ export const make = Effect.gen(function* () {
       });
       if (window === null || window.runId !== runId) return skip("not_eligible");
 
-      // Where this thread compacts on its own: measured, else its limit, else Claude's window.
+      // Where this thread compacts on its own: measured, else its limit, else Claude's window. The
+      // limit gets no 100K floor like a measured point: it is set on purpose, not a one-off early
+      // `/compact`. A limit at or under the compacted size drops the continuation term, and one past
+      // the model's window only makes idle compaction rarer, so neither end churns.
       const compactsAtTokens =
         (yield* projections.getLastCompactionTokens(threadId)) ??
         records.thread.autoCompactLimit ??
