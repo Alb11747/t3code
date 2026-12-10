@@ -916,8 +916,8 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
   ) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   /**
-   * Fork: the context size before this thread's latest compaction, skipping T3's own compactions
-   * before a cache expires, or null when none recorded one.
+   * Fork: the context size before this thread's latest Claude compaction of at least 100K, skipping
+   * T3's own compactions before a cache expires, or null when none qualifies.
    */
   readonly getLastCompactionTokens: (
     threadId: ThreadId,
@@ -11045,8 +11045,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       },
       (effect, threadId) => effect.pipe(Effect.mapError(controlReadError(threadId))),
     );
-    // Idle compaction sizes would feed back into its own minimum, so only compactions the thread
-    // chose count: provider auto-compactions, user `/compact` and compact-first sends (onReturn).
+    // Below this, the continuation term compacts barely above the compacted size for almost no
+    // saving, and one early `/compact` would pin that forever; the fallback applies instead.
+    const MIN_MEASURED_COMPACTION_POINT_TOKENS = 100_000;
+    // Pre-expiry idle compaction sizes would feed back into their own minimum, so they are skipped;
+    // auto-compactions, user `/compact` and every onReturn-tagged compact-first send count.
     // Bounded by the thread's compactions through the (thread_id, type, status) index.
     const getLastCompactionTokens: ProjectionStoreV2Shape["getLastCompactionTokens"] = Effect.fn(
       "ProjectionStore.getLastCompactionTokens",
@@ -11059,7 +11062,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           WHERE item.thread_id = ${threadId}
             AND item.type = 'compaction' AND item.status = 'completed'
             AND json_valid(item.payload_json)
-            AND json_extract(item.payload_json, '$.beforeTokenCount') > 0
+            AND json_extract(item.payload_json, '$.driver') = 'claudeAgent'
+            AND json_extract(item.payload_json, '$.beforeTokenCount')
+              >= ${MIN_MEASURED_COMPACTION_POINT_TOKENS}
             AND NOT EXISTS (
               SELECT 1 FROM orchestration_v2_projection_runs run
               JOIN orchestration_v2_projection_messages prompt

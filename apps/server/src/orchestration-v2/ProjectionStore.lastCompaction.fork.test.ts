@@ -71,6 +71,7 @@ const compactedRun = (
     | { readonly kind: "work" }
     | { readonly kind: "compact"; readonly idleCompaction?: OrchestrationV2IdleCompaction },
   status: "completed" | "running" = "completed",
+  itemDriver = driver,
 ): ReadonlyArray<OrchestrationV2DomainEvent> => {
   const runId = RunId.make(`run:${name}`);
   const messageId = MessageId.make(`message:${name}`);
@@ -85,7 +86,7 @@ const compactedRun = (
       payload: {
         id: runId,
         threadId,
-        ordinal: minute,
+        ordinal: minute + 1,
         providerInstanceId: instanceId,
         modelSelection,
         providerThreadId: null,
@@ -140,7 +141,7 @@ const compactedRun = (
         parentItemId: null,
         ordinal: 1,
         type: "compaction",
-        driver,
+        driver: itemDriver,
         status,
         title: "Context compacted",
         startedAt: at(minute),
@@ -160,15 +161,19 @@ it.effect("reads the size of the thread's last compaction, skipping T3's pre-exp
     yield* apply([created]);
     assert.isNull(yield* store.getLastCompactionTokens(threadId));
 
+    // An early `/compact` at 75K is too small to set the point, so the fallback applies.
+    yield* apply(compactedRun("early", 0, 75_000, { kind: "work" }));
+    assert.isNull(yield* store.getLastCompactionTokens(threadId));
+
     // Claude auto-compacted during ordinary work.
     yield* apply(compactedRun("auto", 1, 140_000, { kind: "work" }));
     assert.equal(yield* store.getLastCompactionTokens(threadId), 140_000);
 
     // Idle compactions, current and legacy (no marker), would pull the point down to themselves.
     yield* apply(
-      compactedRun("idle", 2, 95_000, { kind: "compact", idleCompaction: "beforeCacheExpires" }),
+      compactedRun("idle", 2, 120_000, { kind: "compact", idleCompaction: "beforeCacheExpires" }),
     );
-    yield* apply(compactedRun("legacy-idle", 3, 92_000, { kind: "compact" }));
+    yield* apply(compactedRun("legacy-idle", 3, 110_000, { kind: "compact" }));
     assert.equal(yield* store.getLastCompactionTokens(threadId), 140_000);
 
     // A compact-first send (contextPolicy "compact") is the agent's own milestone compaction.
@@ -180,6 +185,17 @@ it.effect("reads the size of the thread's last compaction, skipping T3's pre-exp
     // Running compactions and ones without a recorded size do not count.
     yield* apply(compactedRun("running", 5, 160_000, { kind: "work" }, "running"));
     yield* apply(compactedRun("unsized", 6, undefined, { kind: "work" }));
+    // A compaction by another provider before a switch is not where Claude compacts.
+    yield* apply(
+      compactedRun(
+        "codex",
+        7,
+        200_000,
+        { kind: "work" },
+        "completed",
+        ProviderDriverKind.make("codex"),
+      ),
+    );
     assert.equal(yield* store.getLastCompactionTokens(threadId), 150_000);
   }).pipe(Effect.provide(layerTest)),
 );
