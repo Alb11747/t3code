@@ -510,6 +510,8 @@ describe("Codex composer predictions", () => {
     }),
   );
 
+  // Cache-miss regression: on Dec 9, 2026 an agent set claudeAgent steerDelivery through
+  // t3_settings_update on the PC, which rebuilt the instance and interrupted live Claude turns.
   it("leaves only live-read config keys out of the instance rebuild comparison", () => {
     const on = { driver: "codex", config: { promptSuggestions: true, launchArgs: "--x" } };
     assert.deepEqual<unknown>(withoutLiveProviderConfig(on), {
