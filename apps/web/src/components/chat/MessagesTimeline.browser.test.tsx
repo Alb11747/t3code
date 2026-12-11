@@ -436,7 +436,7 @@ describe("MessagesTimeline work rows", () => {
     await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
   });
 
-  it.each(["delegated", "legacy", "missing"] as const)(
+  it.each(["delegated", "legacy", "missing", "remote"] as const)(
     "uses the reported task for %s completion notifications",
     async (source) => {
       setup();
@@ -456,7 +456,17 @@ describe("MessagesTimeline work rows", () => {
         driver: ProviderDriverKind.make("claudeAgent"),
         providerInstanceId: ProviderInstanceId.make("claudeAgent"),
         providerThreadId: null,
-        childThreadId,
+        // A task in a linked environment has no child thread here, so its notice names only the task.
+        ...(source === "remote"
+          ? {
+              childThreadId: null,
+              remoteChild: {
+                environmentId: EnvironmentId.make("environment-linked"),
+                threadId: ThreadId.make("linked-thread"),
+                label: "Lazarus",
+              },
+            }
+          : { childThreadId }),
         nativeTaskRef: null,
         prompt: "Simplify delivery",
         title: "Simplify delivery",
@@ -483,7 +493,12 @@ describe("MessagesTimeline work rows", () => {
       );
       const onOpenThread = vi.fn();
       await using screen = await renderTimeline(
-        (source === "delegated" ? ["continued", "follow-up"] : [source]).map((id) =>
+        (source === "delegated"
+          ? ["continued", "follow-up"]
+          : source === "remote"
+            ? ["continued"]
+            : [source]
+        ).map((id) =>
           work(`notification-${id}`, {
             label: "Notification fallback",
             tone: "info",
@@ -493,7 +508,9 @@ describe("MessagesTimeline work rows", () => {
               source:
                 source === "legacy"
                   ? { kind: "subagent", childThreadId }
-                  : { kind: "delegated_task", childThreadId, taskIds: [NodeId.make(id)] },
+                  : source === "remote"
+                    ? { kind: "delegated_task", taskIds: [NodeId.make(id)] }
+                    : { kind: "delegated_task", childThreadId, taskIds: [NodeId.make(id)] },
               outcome: "completed",
               summary: "Notification fallback",
             }),
@@ -509,6 +526,10 @@ describe("MessagesTimeline work rows", () => {
         await click(screen.buttons("Open Simplify delivery")[0]!);
         // A subagent's card says how it was clicked, so it opens beside the thread or in its place.
         expect(onOpenThread).toHaveBeenCalledWith(childThreadId, undefined, "primary");
+      } else if (source === "remote") {
+        expect(screen.text()).toContain("Final implementation report");
+        expect(screen.text()).toContain("on Lazarus");
+        expect(screen.text()).not.toContain("Notification fallback");
       } else if (source === "legacy") {
         expect(screen.text()).toContain("Old interrupted progress");
       } else {
