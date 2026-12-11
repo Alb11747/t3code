@@ -9704,6 +9704,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   finishPromptSubmission,
                 );
               }).pipe(Effect.ensuring(finishPromptSubmission ?? Effect.void));
+              // Codex applies turn/start's model without a settings update, so the thread's last
+              // update would still name the previous model.
+              if (subagentSelections.has(threadId)) {
+                yield* updateSubagentSelection(
+                  threadId,
+                  turnStartParams.model ?? null,
+                  turnStartParams.effort,
+                  turnStartParams.serviceTier,
+                );
+              }
               const previousTurn =
                 previousTurns.get(turn.id) ?? (yield* Ref.get(activeTurns)).get(turn.id);
               if (
