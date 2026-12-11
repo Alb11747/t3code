@@ -14,18 +14,11 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
 import { usageSourceRefreshDelay } from "./usageSourceRetry.fork.ts";
 
-it("backs off from 30 seconds up to the idle interval", () => {
+it("backs off from 30 seconds to 4 minutes, then returns to the idle interval", () => {
   const idle = 15 * 60_000;
-  expect([0, 1, 2, 3, 4, 5, 6, 40].map((failed) => usageSourceRefreshDelay(failed, idle))).toEqual([
-    idle,
-    30_000,
-    60_000,
-    120_000,
-    240_000,
-    480_000,
-    idle,
-    idle,
-  ]);
+  expect(
+    [0, 1, 2, 3, 4, 5, 6, 7, 40].map((failed) => usageSourceRefreshDelay(failed, idle)),
+  ).toEqual([idle, 30_000, 60_000, 120_000, 240_000, 240_000, 240_000, idle, idle]);
 });
 
 it.effect("re-reads a hub that failed sooner than the idle interval, then returns to it", () => {
