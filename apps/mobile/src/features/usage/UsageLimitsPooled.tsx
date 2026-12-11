@@ -27,8 +27,9 @@ import {
   formatUsageCredits,
   poolCapacityNote,
 } from "@t3tools/shared/usageLimitsCopy";
+import { arrangeUsageLimits, orderByUsageDriver } from "@t3tools/shared/usageProviderOrder";
 import { msg, T, useGT, useLocale, useMessages, Var, plural, part } from "gt-react-native";
-import { Fragment, type ReactNode, use, useId, useState } from "react";
+import { type ReactNode, use, useId, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useNowAfter, useNowMinuteMs } from "../../lib/clock";
 import { relativeTime } from "../../lib/time";
@@ -611,6 +612,103 @@ function PoolWindowCard({
   );
 }
 
+/** One HTTP quota source's accounts and windows, such as the quota router's Antigravity copy. */
+function HttpQuotaSourceCard({
+  source,
+  now,
+}: {
+  readonly source: HttpQuotaSource;
+  readonly now: number;
+}) {
+  const m = useMessages();
+  const gt = useGT();
+  const colors = useProviderColors();
+  return (
+    <View className="gap-3 rounded-[24px] bg-grouped-card p-4">
+      <Text className="text-base font-t3-medium text-foreground">{source.label}</Text>
+      {source.quotaAccounts?.map((account) => (
+        <View key={account.id} className="gap-1">
+          <View className="flex-row items-start justify-between gap-3">
+            <Text className="shrink text-sm font-t3-medium text-foreground">{account.label}</Text>
+            {account.refreshable ? (
+              <RefreshHttpQuota source={source} account={account} now={now} />
+            ) : null}
+          </View>
+          {account.readAt !== undefined && Number.isFinite(Date.parse(account.readAt)) ? (
+            <Text className="text-xs text-foreground-muted">
+              {gt`Read ${{ age: relativeTime(account.readAt, now, m) }} ago · ${{
+                time: new Date(account.readAt).toLocaleString(undefined, {
+                  dateStyle: "medium",
+                  timeStyle: "short",
+                }),
+              }}`}
+            </Text>
+          ) : null}
+          {groupHttpQuotaWindows(account.windows).map(([group, windows]) => (
+            <View key={group} className="gap-1.5 border-t border-border pt-2">
+              {group ? (
+                <Text className="text-xs font-t3-medium text-foreground">{group}</Text>
+              ) : null}
+              {windows.map((window) => (
+                <WindowRow
+                  key={window.id}
+                  window={window}
+                  color={account.providerInstanceId === "antigravity" ? colors.antigravity : null}
+                  now={now}
+                  compact
+                />
+              ))}
+            </View>
+          ))}
+        </View>
+      ))}
+    </View>
+  );
+}
+
+/** One provider's pooled limit windows. */
+function PoolSection({
+  pool,
+  now,
+  selectedEnvironmentIds,
+  wide,
+}: {
+  readonly pool: ReturnType<typeof collectLimitPools>[number];
+  readonly now: number;
+  readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
+  readonly wide: boolean;
+}) {
+  const m = useMessages();
+  const colors = useProviderColors();
+  const windows = displayLimitWindows(pool);
+  return (
+    <View className="gap-3">
+      <View className="flex-row items-center gap-2 px-1">
+        <ProviderIcon provider={pool.driver} size={18} />
+        <Text className="text-base font-t3-medium text-foreground">
+          {providerClients.get(pool.driver)?.label ?? pool.driver}
+        </Text>
+      </View>
+      {windows.map((window) => {
+        const details =
+          pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined;
+        return (
+          <PoolWindowCard
+            key={`${window.kind}:${window.id}`}
+            pool={window}
+            color={colors[usageProviderKind(pool.driver) ?? "codex"]}
+            now={now}
+            environmentIds={selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds]}
+            label={details?.label}
+            description={details?.description}
+            wide={wide}
+          />
+        );
+      })}
+    </View>
+  );
+}
+
 export function UsageLimitsSection({
   now,
   failedLabels,
@@ -631,20 +729,32 @@ export function UsageLimitsSection({
       ? presentations
       : new Map([...presentations].filter(([id]) => selectedEnvironmentIds.has(id)));
   const pools = collectLimitPools(collectLimitAccounts(selected), now);
-  const quotaSources = collectHttpQuotaSources(selected);
+  // Fork: Codex, Claude, Antigravity lead, with one Antigravity card (web uses the same rule).
+  const arranged = arrangeUsageLimits(pools, collectHttpQuotaSources(selected), selected);
+  const cards = orderByUsageDriver(
+    [
+      ...arranged.pools.map((pool) => ({ key: `pool:${pool.driver}`, driver: pool.driver, pool })),
+      ...arranged.providerQuotaSources.map(({ source, driver }) => ({
+        key: source.key,
+        driver,
+        pool: null,
+        source,
+      })),
+    ],
+    ({ driver }) => driver,
+  );
   const codexCreditSources = collectCodexCreditPolicies(selected);
   const m = useMessages();
   const notices = collectLimitNotices(selected, m);
   const externalLinks = collectExternalUsageLinks(selected, m);
-  const colors = useProviderColors();
   const gt = useGT();
   return (
     <View className="gap-6">
-      {pools.length === 0 &&
+      {cards.length === 0 &&
       notices.length === 0 &&
       failedLabels.length === 0 &&
       externalLinks.length === 0 &&
-      quotaSources.length === 0 &&
+      arranged.otherQuotaSources.length === 0 &&
       codexCreditSources.length === 0 ? (
         <Text className="py-12 text-center text-base text-foreground-muted">
           {selected.size === 0
@@ -652,89 +762,25 @@ export function UsageLimitsSection({
             : gt`No provider on the selected environments reports subscription limits.`}
         </Text>
       ) : null}
+      {cards.map((card) =>
+        card.pool ? (
+          <PoolSection
+            key={card.key}
+            pool={card.pool}
+            now={now}
+            selectedEnvironmentIds={selectedEnvironmentIds}
+            wide={wide}
+          />
+        ) : (
+          <HttpQuotaSourceCard key={card.key} source={card.source} now={now} />
+        ),
+      )}
       {codexCreditSources.map((source) => (
         <CodexCreditProtection key={source.key} source={source} />
       ))}
-      {quotaSources.map((source) => (
-        <View key={source.key} className="gap-3 rounded-[24px] bg-grouped-card p-4">
-          <Text className="text-base font-t3-medium text-foreground">{source.label}</Text>
-          {source.quotaAccounts?.map((account) => (
-            <View key={account.id} className="gap-1">
-              <View className="flex-row items-start justify-between gap-3">
-                <Text className="shrink text-sm font-t3-medium text-foreground">
-                  {account.label}
-                </Text>
-                {account.refreshable ? (
-                  <RefreshHttpQuota source={source} account={account} now={now} />
-                ) : null}
-              </View>
-              {account.readAt !== undefined && Number.isFinite(Date.parse(account.readAt)) ? (
-                <Text className="text-xs text-foreground-muted">
-                  {gt`Read ${{ age: relativeTime(account.readAt, now, m) }} ago · ${{
-                    time: new Date(account.readAt).toLocaleString(undefined, {
-                      dateStyle: "medium",
-                      timeStyle: "short",
-                    }),
-                  }}`}
-                </Text>
-              ) : null}
-              {groupHttpQuotaWindows(account.windows).map(([group, windows]) => (
-                <View key={group} className="gap-1.5 border-t border-border pt-2">
-                  {group ? (
-                    <Text className="text-xs font-t3-medium text-foreground">{group}</Text>
-                  ) : null}
-                  {windows.map((window) => (
-                    <WindowRow
-                      key={window.id}
-                      window={window}
-                      color={
-                        account.providerInstanceId === "antigravity" ? colors.antigravity : null
-                      }
-                      now={now}
-                      compact
-                    />
-                  ))}
-                </View>
-              ))}
-            </View>
-          ))}
-        </View>
+      {arranged.otherQuotaSources.map((source) => (
+        <HttpQuotaSourceCard key={source.key} source={source} now={now} />
       ))}
-      {pools.map((pool) => {
-        const windows = displayLimitWindows(pool);
-        return (
-          <Fragment key={pool.driver}>
-            <View className="gap-3">
-              <View className="flex-row items-center gap-2 px-1">
-                <ProviderIcon provider={pool.driver} size={18} />
-                <Text className="text-base font-t3-medium text-foreground">
-                  {providerClients.get(pool.driver)?.label ?? pool.driver}
-                </Text>
-              </View>
-              {windows.map((window) => {
-                const details =
-                  pool.driver === "cursor"
-                    ? cursorUsageWindowDetails(window.id, pool, m)
-                    : undefined;
-                return (
-                  <PoolWindowCard
-                    key={`${window.kind}:${window.id}`}
-                    pool={window}
-                    color={colors[usageProviderKind(pool.driver) ?? "codex"]}
-                    now={now}
-                    environmentIds={
-                      selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds]
-                    }
-                    label={details?.label}
-                    description={details?.description}
-                    wide={wide}
-                  />
-                );
-              })}
-            </View>
-          </Fragment>
-        );
-      })}
       {externalLinks.map((link) => (
         <View key={link.url} className="gap-3 rounded-xl border border-border-subtle p-4">
           <Text className="text-base font-t3-medium text-foreground">{link.label}</Text>
