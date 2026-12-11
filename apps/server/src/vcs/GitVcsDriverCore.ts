@@ -726,6 +726,42 @@ function classifyGitFailure(stderr: string): GitCommandFailureReason | null {
   return null;
 }
 
+/** `git config --list -z` rows as [key, value]; a key with no `=` has an empty value. */
+function parseConfigListRows(stdout: string) {
+  return stdout.split("\0").map((row) => {
+    const separator = row.indexOf("\n");
+    return separator < 0
+      ? ([row, ""] as const)
+      : ([row.slice(0, separator), row.slice(separator + 1)] as const);
+  });
+}
+
+/**
+ * What `for-each-ref --format=%(upstream:remotename)` prints for the branch, read from config in
+ * the common layouts: no upstream, a local (`.`) upstream, or a remote with Git's default fetch
+ * refspec. Undefined for anything else, so the caller asks Git.
+ */
+export function upstreamRemoteFromConfig(
+  config: Pick<GitVcsDriver.ExecuteGitResult, "stdout" | "stdoutTruncated">,
+  branch: string,
+): string | undefined {
+  if (config.stdoutTruncated || config.stdout.includes("\ufffd")) return undefined;
+  const branchPrefix = `branch.${branch}.`;
+  const rows = parseConfigListRows(config.stdout);
+  const branchValues = (name: string) =>
+    rows.filter(([key]) => key === `${branchPrefix}${name}`).map(([, value]) => value);
+  // Git uses the last `remote` and the first `merge`.
+  const remote = branchValues("remote").at(-1);
+  const merge = branchValues("merge")[0];
+  if (remote === undefined || merge === undefined || merge === "") return "";
+  if (!merge.startsWith("refs/heads/")) return undefined;
+  if (remote === ".") return remote;
+  const defaultRefspec = `+refs/heads/*:refs/remotes/${remote}/*`;
+  return rows.some(([key, value]) => key === `remote.${remote}.fetch` && value === defaultRefspec)
+    ? remote
+    : undefined;
+}
+
 function parseDefaultBranchFromRemoteHeadRef(value: string, remoteName: string): string | null {
   const trimmed = trimAsciiWhitespace(value);
   const prefix = `refs/remotes/${remoteName}/`;
@@ -2321,11 +2357,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       fileSystem.makeTempDirectory({ directory: objectsPath, prefix: "tmp_objdir-t3code-" }),
       Effect.fnUntraced(function* (privateObjects) {
         const sshEnv = yield* statusFetchSshEnv(fetchCwd, gitCommonDir);
-        const objectDirectories = yield* runGitStdout(
-          "GitVcsDriver.fetchRemoteForStatus.alternates",
-          fetchCwd,
-          ["--git-dir", gitCommonDir, "count-objects", "-v"],
-        );
+        // `count-objects` lists alternates from only these two places, and almost no repository
+        // has either, so each poll skips a process. One added in between costs a redundant download.
+        const mayHaveAlternates =
+          (yield* HostProcess.Environment).GIT_ALTERNATE_OBJECT_DIRECTORIES !== undefined ||
+          (yield* fileSystem
+            .exists(path.join(objectsPath, "info", "alternates"))
+            .pipe(Effect.orElseSucceed(() => true)));
+        const objectDirectories = mayHaveAlternates
+          ? yield* runGitStdout("GitVcsDriver.fetchRemoteForStatus.alternates", fetchCwd, [
+              "--git-dir",
+              gitCommonDir,
+              "count-objects",
+              "-v",
+            ])
+          : "";
         const options = (writableObjects: string) => ({
           ...fetchOptions,
           env: {
@@ -2825,6 +2871,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const refreshStatusUpstreamIfStale = Effect.fn("refreshStatusUpstreamIfStale")(function* (
     cwd: string,
     knownHeadRef?: string,
+    knownUpstreamRemote?: string,
   ) {
     if (Duration.isZero(yield* automaticFetchInterval)) return undefined;
     const headRef =
@@ -2836,14 +2883,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         true,
       ).pipe(Effect.map(trimAsciiWhitespace)));
     if (headRef.length === 0) return undefined;
-    const upstreamRemote = yield* executeGit(
-      "GitVcsDriver.refreshStatusUpstreamIfStale.upstreamRemote",
-      cwd,
-      ["for-each-ref", "--format=%(upstream:remotename)", headRef],
-      { allowNonZeroExit: true },
-    );
-    if (upstreamRemote.exitCode !== 0) return undefined;
-    const remoteName = trimAsciiWhitespace(upstreamRemote.stdout);
+    let remoteName = knownUpstreamRemote;
+    if (remoteName === undefined) {
+      const upstreamRemote = yield* executeGit(
+        "GitVcsDriver.refreshStatusUpstreamIfStale.upstreamRemote",
+        cwd,
+        ["for-each-ref", "--format=%(upstream:remotename)", headRef],
+        { allowNonZeroExit: true },
+      );
+      if (upstreamRemote.exitCode !== 0) return undefined;
+      remoteName = trimAsciiWhitespace(upstreamRemote.stdout);
+    }
     // Empty means no upstream; `.` means the upstream is a local branch.
     if (remoteName.length === 0 || remoteName === ".") return remoteName;
     const gitCommonDir = yield* resolveGitCommonDir(cwd);
@@ -3633,9 +3683,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     };
   });
 
+  const readConfigList = (cwd: string) =>
+    executeGit("GitVcsDriver.readStatusInputs", cwd, ["config", "--list", "-z"]);
   const encodeStatusInputs = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
   const readStatusInputs = Effect.fn("GitVcsDriver.readStatusInputs")(
-    function* (cwd: string, branch: string | null) {
+    function* (cwd: string, branch: string | null, configRead?: GitVcsDriver.ExecuteGitResult) {
       const operation = "GitVcsDriver.readStatusInputs";
       const env = yield* HostProcess.Environment;
       if (env.GIT_REPLACE_REF_BASE || env.GIT_SHALLOW_FILE || env.GIT_GRAFT_FILE) return null;
@@ -3653,7 +3705,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             "info/grafts",
             ...(branch === null ? ["HEAD"] : []),
           ]),
-          executeGit(operation, cwd, ["config", "--list", "-z"]),
+          configRead === undefined ? readConfigList(cwd) : Effect.succeed(configRead),
           listRemoteNames(cwd),
         ],
         { concurrency: "unbounded" },
@@ -3683,12 +3735,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const branchPrefix = `branch.${branch}.`;
       const isCurrentBranchKey = (key: string) =>
         branch !== null && key.slice(0, key.lastIndexOf(".") + 1) === branchPrefix;
-      const configRows = config.stdout.split("\0").map((row) => {
-        const separator = row.indexOf("\n");
-        return separator < 0
-          ? ([row, ""] as const)
-          : ([row.slice(0, separator), row.slice(separator + 1)] as const);
-      });
+      const configRows = parseConfigListRows(config.stdout);
       const branchConfig = new Map(configRows.filter(([key]) => isCurrentBranchKey(key)));
       const configValue = (key: string) => trimAsciiWhitespace(branchConfig.get(key) ?? "");
       const configuredBaseRef = configValue(`${branchPrefix}t3-merge-base-ref`);
@@ -3926,13 +3973,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     "GitVcsDriver.readStatusPoll",
   )(
     function* (cwd, branch, refreshUpstream) {
+      // One config read names the fetch's remote and feeds the status inputs, so the poll does not
+      // spawn `for-each-ref` for the upstream. The inputs then see config from before the fetch.
+      const configRead =
+        refreshUpstream && branch !== null
+          ? yield* readConfigList(cwd).pipe(Effect.option, Effect.map(Option.getOrUndefined))
+          : undefined;
       if (refreshUpstream) {
         yield* refreshStatusUpstreamIfStale(
           cwd,
           branch === null ? "" : `refs/heads/${branch}`,
+          configRead === undefined || branch === null
+            ? undefined
+            : upstreamRemoteFromConfig(configRead, branch),
         ).pipe(Effect.ignoreCause({ log: true }));
       }
-      const inputs = yield* readStatusInputs(cwd, branch);
+      const inputs = yield* readStatusInputs(cwd, branch, configRead);
       if (inputs === null) return null;
       const { details, remoteBase } = inputs;
       const needsBaseCount =
