@@ -30,13 +30,13 @@ export const watchDomainEvents = Effect.fn("DomainEventWatch.watch")(function* <
       yield* Stream.runForEach(events, onEvent);
     }).pipe(
       Effect.as(true),
-      Effect.catchCause((cause) =>
-        // Shutdown interrupts the watch; only a real failure resubscribes.
-        Cause.hasInterruptsOnly(cause)
-          ? Effect.failCause(cause)
-          : Effect.logWarning(`${options.name} event stream failed; resubscribing`, {
-              cause,
-            }).pipe(Effect.as(false)),
+      // Shutdown interrupts the watch; only a real failure resubscribes.
+      Effect.catchCauseIf(
+        (cause) => !Cause.hasInterruptsOnly(cause),
+        (cause) =>
+          Effect.logWarning(`${options.name} event stream failed; resubscribing`, { cause }).pipe(
+            Effect.as(false),
+          ),
       ),
     );
     if (ended) return;
