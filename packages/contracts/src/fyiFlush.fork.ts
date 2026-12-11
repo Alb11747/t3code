@@ -1,5 +1,6 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 
 /**
  * Fork: how long a timed FYI waits in the owner's inbox for a turn to start on its own. When the
@@ -20,6 +21,35 @@ export const FyiFlushDelays = Schema.Struct({
   holdMinutes: FlushMinutes(DEFAULT_FYI_FLUSH_DELAYS.holdMinutes),
 });
 export type FyiFlushDelays = typeof FyiFlushDelays.Type;
+
+const isFlushMinutes = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 24 * 60;
+
+/**
+ * The delays as read from the settings file. A bad value (a hand or agent edit) falls back to its
+ * default instead of failing the file, which would run the server on locked-down defaults.
+ * Updates still decode with the strict `FyiFlushDelays` and reject it.
+ */
+export const StoredFyiFlushDelays = Schema.Unknown.pipe(
+  Schema.decodeTo(
+    FyiFlushDelays,
+    SchemaTransformation.transform<typeof FyiFlushDelays.Encoded, unknown>({
+      decode: (raw) => {
+        const stored: Record<string, unknown> =
+          typeof raw === "object" && raw !== null ? { ...raw } : {};
+        return {
+          failureMinutes: isFlushMinutes(stored.failureMinutes)
+            ? stored.failureMinutes
+            : DEFAULT_FYI_FLUSH_DELAYS.failureMinutes,
+          holdMinutes: isFlushMinutes(stored.holdMinutes)
+            ? stored.holdMinutes
+            : DEFAULT_FYI_FLUSH_DELAYS.holdMinutes,
+        };
+      },
+      encode: (delays) => delays,
+    }),
+  ),
+);
 
 export type FyiFlushKind = "failure" | "hold";
 

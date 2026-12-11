@@ -31,6 +31,7 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import { forkParked } from "../serverActivation.ts";
+import { watchDomainEvents } from "./DomainEventWatch.fork.ts";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import {
@@ -398,8 +399,16 @@ export const make = Effect.gen(function* () {
     // than defer to it, so a change seen mid-check is never dropped; checks are idempotent.
     const recheck = (threadId: ThreadId) =>
       FiberMap.run(timers, threadId, compactWhenDue(threadId, undefined));
+    // Fork: timers live in memory, so after a restart every thread whose cache can still be warm
+    // gets its check again; without it each restart let those caches expire uncompacted.
+    const resume = projections.getRecoveryThreadIds("idle-compactions").pipe(
+      Effect.flatMap((threadIds) => Effect.forEach(threadIds, recheck, { discard: true })),
+      Effect.catch((cause) =>
+        Effect.logWarning("idle compaction could not resume timers after start", { cause }),
+      ),
+    );
     yield* forkParked(
-      Stream.runForEach(orchestrator.streamDomainEvents, (event) => {
+      watchDomainEvents(orchestrator, { name: "idle compaction", catchUp: resume }, (event) => {
         if (
           event.type === "run.updated" &&
           (event.payload.status === "completed" || event.payload.status === "interrupted")
@@ -428,14 +437,7 @@ export const make = Effect.gen(function* () {
         return Effect.void;
       }),
     );
-    // Fork: timers live in memory, so after a restart every thread whose cache can still be warm
-    // gets its check again; without it each restart let those caches expire uncompacted.
-    yield* projections.getRecoveryThreadIds("idle-compactions").pipe(
-      Effect.flatMap((threadIds) => Effect.forEach(threadIds, recheck, { discard: true })),
-      Effect.catch((cause) =>
-        Effect.logWarning("idle compaction could not resume timers after start", { cause }),
-      ),
-    );
+    yield* resume;
     // Removing or retargeting a task can make its former thread eligible, so recheck both lists.
     let boundThreadIds = new Set<ThreadId>();
     let taskBindings: ReadonlyArray<ThreadId> = [];

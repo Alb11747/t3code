@@ -26,6 +26,7 @@ import {
   type SecretReference,
   withAgentResetCreditRedemption,
   withIdleCompaction,
+  StoredFyiFlushDelays,
 } from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
@@ -513,6 +514,7 @@ const PersistedServerSettings = Schema.Struct({
       Schema.Struct({
         ...ProjectSettingsOverrides.fields,
         responseStreamingMode: Schema.optionalKey(PersistedResponseStreamingMode),
+        fyiFlushDelays: Schema.optionalKey(StoredFyiFlushDelays),
       }),
     ),
   ).pipe(Schema.withDecodingDefault(Effect.succeed({}))),

@@ -1,7 +1,7 @@
 import { ReadAloudPreference, ReadAloudSettings } from "./readAloud.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import { CodexPromptPredictionSetting } from "./codexPromptPrediction.fork.ts";
-import { FyiFlushDelays } from "./fyiFlush.fork.ts";
+import { FyiFlushDelays, StoredFyiFlushDelays } from "./fyiFlush.fork.ts";
 import {
   AuthOrchestrationOperateScope,
   AuthAccessWriteScope,
@@ -1685,7 +1685,7 @@ export const ServerSettings = Schema.Struct({
   ),
   /** Holds an OS sleep inhibitor while any run is active; closing a laptop lid still sleeps it. */
   keepAwakeWhileAgentsWork: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
-  fyiFlushDelays: FyiFlushDelays.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  fyiFlushDelays: StoredFyiFlushDelays.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   /** New T3 Connect device keys wait for approval from someone already trusted here. */
   requireConnectDeviceApproval: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),

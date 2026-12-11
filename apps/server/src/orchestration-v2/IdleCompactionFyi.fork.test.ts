@@ -24,6 +24,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { DOMAIN_EVENT_RESUBSCRIBE_DELAY } from "./DomainEventWatch.fork.ts";
 import { FyiFlush } from "./FyiFlush.fork.ts";
 import * as IdleCompactionService from "./IdleCompactionService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -309,6 +310,66 @@ it.effect("sends waiting FYIs once a move pending at the window start is cleared
         yield* TestClock.adjust(1);
       }).pipe(Effect.provide(dependencies));
       expect(actions).toEqual(["refused", "flush"]);
+    }),
+  ),
+);
+
+// fork.5 audit, Dec 10, 2026: one failed domain event stream stopped idle compaction for good.
+it.effect("resubscribes after the event stream fails and rechecks the threads it missed", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const data = projection([completedRun]);
+      const actions: Array<string> = [];
+      // The run completes while the watch is down, so only the catch-up scan finds it.
+      let recoveries = 0;
+      const dependencies = Layer.mergeAll(
+        Layer.mock(ScheduledTaskService)({
+          list: () => Effect.succeed({ tasks: [] }),
+          subscribeList: () => Stream.empty,
+        }),
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          streamDomainEvents: Stream.die(new Error("event stream lost")),
+          domainEventsFromNow: Effect.succeed(Stream.never),
+          dispatch: (command) =>
+            Effect.sync(() => {
+              actions.push(`dispatch ${command.commandId}`);
+              return { sequence: 1, storedEvents: [] };
+            }),
+        }),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getRecoveryThreadIds: (kind) =>
+            Effect.sync(() => (kind === "idle-compactions" && recoveries++ > 0 ? [threadId] : [])),
+          getThread: () => Effect.succeed(data.thread),
+          getLastCompactionTokens: () => Effect.succeed(null),
+          hasIdleCompactionWait: () => Effect.succeed(true),
+          getThreadRecords: (_threadId, _keys, options) =>
+            Effect.succeed({
+              ...data,
+              messages: data.messages.filter(
+                (message) =>
+                  message.runId !== null && (options?.messageRunIds ?? []).includes(message.runId),
+              ),
+            }),
+        }),
+        Layer.mock(FyiFlush)({ nextDeadline: () => Effect.undefined }),
+        Layer.mock(ServerSettings.ServerSettingsService)({
+          streamChanges: Stream.never,
+          getSettings: Effect.succeed({
+            ...DEFAULT_SERVER_SETTINGS,
+            idleCompaction: "beforeCacheExpires",
+            idleCompactionWaiting: { enabled: true, minTokens: 60_000 },
+          }),
+        }),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* IdleCompactionService.make;
+        yield* service.start();
+        yield* TestClock.adjust(DOMAIN_EVENT_RESUBSCRIBE_DELAY);
+        expect(recoveries).toBe(2);
+        yield* TestClock.adjust(9 * MINUTE_MS);
+      }).pipe(Effect.provide(dependencies));
+      expect(actions).toEqual([`dispatch server:idle-compact:${threadId}:${runId}`]);
     }),
   ),
 );

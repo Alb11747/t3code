@@ -12,9 +12,9 @@ import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
-import * as Stream from "effect/Stream";
 
 import { forkParked } from "../serverActivation.ts";
+import { watchDomainEvents } from "./DomainEventWatch.fork.ts";
 import { isActiveRun } from "./CommandPolicy.ts";
 import { earliestTimedInboxRun, isTimedInboxRun } from "./FyiInbox.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -145,21 +145,8 @@ export const make = Effect.gen(function* () {
     // One timer per thread, for its earliest deadline; a recheck replaces it.
     const timers = yield* FiberMap.make<ThreadId>();
     const recheck = (threadId: ThreadId) => FiberMap.run(timers, threadId, flushWhenDue(threadId));
-    yield* forkParked(
-      Stream.runForEach(orchestrator.streamDomainEvents, (event) => {
-        if (event.type === "run.created" && event.payload.inboxFlushAt !== undefined) {
-          watched.add(event.threadId);
-          return recheck(event.threadId);
-        }
-        return mayChangeEligibility(event) && watched.has(event.threadId)
-          ? recheck(event.threadId)
-          : Effect.void;
-      }).pipe(
-        Effect.catchCause((cause) => Effect.logWarning("timed FYI event stream failed", { cause })),
-      ),
-    );
     // Timers live in memory; a restart rearms every thread still holding a timed FYI.
-    yield* projections.getRecoveryThreadIds("timed-fyis").pipe(
+    const rearm = projections.getRecoveryThreadIds("timed-fyis").pipe(
       Effect.flatMap((threadIds) =>
         Effect.forEach(
           threadIds,
@@ -174,6 +161,18 @@ export const make = Effect.gen(function* () {
         Effect.logWarning("timed FYIs could not resume after start", { cause }),
       ),
     );
+    yield* forkParked(
+      watchDomainEvents(orchestrator, { name: "timed FYI", catchUp: rearm }, (event) => {
+        if (event.type === "run.created" && event.payload.inboxFlushAt !== undefined) {
+          watched.add(event.threadId);
+          return recheck(event.threadId);
+        }
+        return mayChangeEligibility(event) && watched.has(event.threadId)
+          ? recheck(event.threadId)
+          : Effect.void;
+      }),
+    );
+    yield* rearm;
   });
 
   return FyiFlush.of({

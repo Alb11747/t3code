@@ -638,11 +638,36 @@ const make = Effect.gen(function* () {
 
   /**
    * Fork: drops this run's still-undelivered wait notices once their wait is over, after the
-   * poll grace. Known limit: a peer owner's timed notice is not cancelled; it flushes stale.
+   * poll grace. A peer owner gets a cancel for each one sent, which drops it if still queued.
    */
   const dropEndedWait = Effect.fnUntraced(function* (threadId: ThreadId, runId: RunId) {
     const thread = yield* projections.findThread(threadId);
     if (thread == null) return;
+    const peer = thread.reportTo;
+    if (peer?.environmentId != null) {
+      const sendPrefix = peerReportEffectPrefix(peer, "send");
+      const cancelPrefix = peerReportEffectPrefix(peer, "cancel");
+      const from = sendPrefix + claudeRunHoldNoticePrefix(threadId, runId);
+      // A range read on the outbox key, like the Codex hold reconcile: this run's sends only.
+      const rows = yield* sql<{ readonly message_id: string }>`
+        SELECT substr(sent.effect_id, ${sendPrefix.length + 1}) AS message_id
+        FROM orchestration_v2_effect_outbox AS sent
+        WHERE sent.effect_id >= ${from} AND sent.effect_id < ${from + "\uffff"}
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_effect_outbox AS cancelled
+            WHERE cancelled.effect_id =
+              ${cancelPrefix} || substr(sent.effect_id, ${sendPrefix.length + 1})
+          )
+      `.pipe(NodeSqliteClient.readOnly);
+      for (const { message_id } of rows) {
+        if ((yield* claudeHoldNoticeIsStale(projections, message_id)) !== true) continue;
+        yield* remote.enqueue(
+          thread,
+          { ...peer, environmentId: peer.environmentId },
+          { cancel: MessageId.make(message_id) },
+        );
+      }
+    }
     const { runs } = yield* projections.getThreadRecords(threadId, ["runs"], { runIds: [runId] });
     const delegated =
       runs[0] === undefined ? undefined : yield* delegatedOwner(projections, thread, runs[0]);

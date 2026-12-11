@@ -33,6 +33,7 @@ import {
   reportToHoldNoticePrefix,
 } from "../orchestration-v2/ReportToDeliveryFailure.fork.ts";
 import { activeCodexHoldNotice, CODEX_HOLD_KEY } from "../orchestration-v2/CodexHoldNotice.fork.ts";
+import { claudeHoldNoticeIsStale } from "../orchestration-v2/HoldNoticeStale.fork.ts";
 import { forkParked } from "../serverActivation.ts";
 import { PeerLinks } from "./PeerLinks.ts";
 import { PeerMcpClient, transportFailure, unconfirmedReplyDetail } from "./PeerMcpClient.ts";
@@ -97,6 +98,9 @@ export const layer = Layer.effect(
               messageId.slice(holdPrefix.length),
             ))
           )
+            return;
+          // A wait that ended while the peer was unreachable must not reach it after its cancel.
+          if ("send" in notice && (yield* claudeHoldNoticeIsStale(projections, messageId)) === true)
             return;
           const active = "send" in notice ? notice.active : undefined;
           if (active !== undefined) {

@@ -27,19 +27,27 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { SqlClient } from "effect/sql/SqlClient";
 
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as RemoteReport from "../peer/RemoteReportToDelivery.fork.ts";
+import { PeerLinks } from "../peer/PeerLinks.ts";
+import { PeerMcpClient } from "../peer/PeerMcpClient.ts";
+import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as FyiFlush from "./FyiFlush.fork.ts";
+import { DOMAIN_EVENT_RESUBSCRIBE_DELAY } from "./DomainEventWatch.fork.ts";
+import { claudeHoldNoticeIds } from "./HoldNotice.fork.ts";
 import { sentClaudeWaitNoticesQuery } from "./HoldNoticeStale.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -60,25 +68,61 @@ const codexAdapter = {
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: () => Effect.die("FYI flush tests must not open a provider process"),
 } as ProviderAdapter.ProviderAdapterV2["Service"];
-const layerFor = (fyiFlushDelays?: FyiFlushDelays, adapter = codexAdapter) =>
-  Layer.mergeAll(ReportToNotices.layer, FyiFlush.layer).pipe(
+const peerEnvironmentId = EnvironmentId.make("owner-environment");
+// The real delivery service writes its outbox rows; it is never started, so nothing is sent.
+const layerRemoteOutbox = RemoteReport.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      Layer.mock(PeerMcpClient)({}),
+      Layer.mock(PeerLinks)({}),
+      Layer.succeed(ServerEnvironmentIdentity, {
+        getEnvironmentId: Effect.succeed(EnvironmentId.make("reporter-environment")),
+      }),
+    ),
+  ),
+);
+// The first event stream fails, as a store outage would; resubscribing reads the real one.
+const layerFailingFirstStream = Layer.effect(
+  Orchestrator.OrchestratorV2,
+  Effect.map(Orchestrator.OrchestratorV2, (orchestrator) => ({
+    ...orchestrator,
+    streamDomainEvents: Stream.die(new Error("event stream lost")),
+  })),
+);
+const layerFor = (
+  fyiFlushDelays?: FyiFlushDelays,
+  adapter = codexAdapter,
+  variant: { readonly peerOutbox?: true; readonly failFirstStream?: true } = {},
+) =>
+  Layer.mergeAll(
+    ReportToNotices.layer,
+    variant.failFirstStream === true
+      ? FyiFlush.layer.pipe(Layer.provide(layerFailingFirstStream))
+      : FyiFlush.layer,
+  ).pipe(
     Layer.provide(layerDatabase),
     Layer.provide(ServerSettings.layerTest(fyiFlushDelays === undefined ? {} : { fyiFlushDelays })),
     Layer.provideMerge(
-      Layer.mergeAll(
-        Layer.mock(RemoteReport.RemoteReportToDelivery)({}),
-        EventStore.layerFromOrchestrationEventStore.pipe(
-          Layer.provide(OrchestrationEventStore.layer),
-          Layer.provide(layerDatabase),
-        ),
-        ProjectionStore.layer.pipe(
-          Layer.provide(NodeCrypto.layerDigest),
-          Layer.provide(layerDatabase),
-        ),
-        ProviderReplayHarness.layerWithRegistry(
-          { name: "fyi-flush" },
-          ProviderAdapterRegistry.layerFromAdapters([adapter]),
-          { databaseLayer: layerDatabase, runEffectWorker: false },
+      (variant.peerOutbox === true
+        ? layerRemoteOutbox
+        : Layer.mock(RemoteReport.RemoteReportToDelivery)({})
+      ).pipe(
+        Layer.provideMerge(
+          Layer.mergeAll(
+            EventStore.layerFromOrchestrationEventStore.pipe(
+              Layer.provide(OrchestrationEventStore.layer),
+              Layer.provide(layerDatabase),
+            ),
+            ProjectionStore.layer.pipe(
+              Layer.provide(NodeCrypto.layerDigest),
+              Layer.provide(layerDatabase),
+            ),
+            ProviderReplayHarness.layerWithRegistry(
+              { name: "fyi-flush" },
+              ProviderAdapterRegistry.layerFromAdapters([adapter]),
+              { databaseLayer: layerDatabase, runEffectWorker: false },
+            ),
+          ),
         ),
       ),
     ),
@@ -334,6 +378,79 @@ it.effect("drops the undelivered notice of a hold that ends before its flush", (
       ]);
     }),
   ).pipe(Effect.provide(layerFor())),
+);
+
+// fork.5 audit, Dec 10, 2026: cancellation did not cross machines, so a peer owner still got a
+// stall notice 15 minutes after a short stall ended (router rule wait-reports).
+it.effect("cancels a peer owner's wait notice when the hold ends before its flush", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const engine = yield* Orchestrator.OrchestratorV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const peerOwner = {
+        threadId: ThreadId.make("thread:peer-owner"),
+        environmentId: peerEnvironmentId,
+      };
+      yield* engine.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`create:${childId}`),
+        projectId: ProjectId.make("project:fyi"),
+        threadId: childId,
+        title: "Worker",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+        reportTo: peerOwner,
+      });
+      const reportTo = (yield* engine.getThreadRecords(childId, [])).thread.reportTo!;
+      const run = yield* childRun("peer-short-hold");
+      const resetAt = DateTime.formatIso(DateTime.add(yield* DateTime.now, { minutes: 5 }));
+      const hold = stall(resetAt);
+      yield* observe(yield* waitItem(run, "item:peer-short", hold));
+      const { messageId } = claudeHoldNoticeIds(childId, run.id, hold);
+      const sent = EffectOutbox.peerReportEffectPrefix(reportTo, "send") + messageId;
+      const cancel = EffectOutbox.peerReportEffectPrefix(reportTo, "cancel") + messageId;
+      expect(Option.isSome(yield* outbox.get(sent))).toBe(true);
+
+      yield* TestClock.adjust(5 * MINUTE_MS);
+      yield* observe(yield* waitItem(run, "item:peer-short", hold, "completed"));
+      // Within the poll grace the same wait can come back, so nothing is cancelled yet.
+      expect(Option.isNone(yield* outbox.get(cancel))).toBe(true);
+      yield* TestClock.adjust(46_000);
+      expect(Option.getOrThrow(yield* outbox.get(cancel)).request).toMatchObject({
+        type: "peer-report-to.deliver",
+        environmentId: peerEnvironmentId,
+        notice: { cancel: messageId },
+      });
+    }),
+  ).pipe(Effect.provide(layerFor(undefined, codexAdapter, { peerOutbox: true }))),
+);
+
+// fork.5 audit, Dec 10, 2026: one failed domain event stream stopped timed FYIs for good.
+it.effect("resubscribes after the event stream fails and catches up on the gap", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* setup;
+      yield* (yield* FyiFlush.FyiFlush).start();
+      // Sent while the watch is down: only the catch-up can find it.
+      yield* sendTo(ownerId, "gap-fyi", { inbox: true, flushInMs: 15 * MINUTE_MS });
+      yield* TestClock.adjust(DOMAIN_EVENT_RESUBSCRIBE_DELAY);
+      // Sent after resubscribing: the live stream sees it and its earlier deadline leads.
+      yield* sendTo(ownerId, "live-fyi", { inbox: true, flushInMs: 2 * MINUTE_MS });
+      yield* TestClock.adjust(2 * MINUTE_MS);
+      const owner = yield* runsOf(ownerId);
+      expect(runFor(owner.runs, "live-fyi")?.status).toBe("starting");
+      const lead = runFor(owner.runs, "live-fyi")!;
+      const message = owner.messages.find((candidate) => candidate.id === lead.userMessageId)!;
+      expect(
+        queuedAgentReportBatch(owner, lead, message).map(({ message }) => message.id),
+      ).toContain(MessageId.make("gap-fyi"));
+    }),
+  ).pipe(Effect.provide(layerFor(undefined, codexAdapter, { failFirstStream: true }))),
 );
 
 it.effect("tells a busy owner about a failure at its next tool boundary", () =>
