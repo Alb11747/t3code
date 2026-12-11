@@ -10,6 +10,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
 
@@ -33,6 +34,11 @@ export interface TraceArchiveOptions {
 // across rotations and restarts. Compact ISO keeps names valid on Windows and sorted by age.
 export const archiveName = (mtime: Date) =>
   `server.trace.${mtime.toISOString().replace(/[-:.]/g, "")}${ARCHIVE_SUFFIX}`;
+
+class TraceArchiveError extends Schema.TaggedError<TraceArchiveError>()("TraceArchiveError", {
+  file: Schema.String,
+  cause: Schema.Defect(),
+}) {}
 
 const isNotFound = (cause: unknown) =>
   cause instanceof Error && "code" in cause && cause.code === "ENOENT";
@@ -99,16 +105,16 @@ export const archiveOnce = Effect.fnUntraced(function* (options: TraceArchiveOpt
     const source = path.join(traceDir, entry);
     const name = yield* Effect.tryPromise({
       try: (signal) => archiveSegment(source, options.archiveDir, archived, signal),
-      catch: (cause) => cause,
+      catch: (cause) => new TraceArchiveError({ file: source, cause }),
     }).pipe(
-      Effect.catch((cause) =>
+      Effect.catch((error) =>
         // Rotation moved or dropped the file after the listing; the next tick sees its new name.
-        isNotFound(cause)
+        isNotFound(error.cause)
           ? Effect.undefined
           : warn(
               "server trace archive could not archive a segment",
               source,
-            )(cause).pipe(Effect.as(undefined)),
+            )(error.cause).pipe(Effect.as(undefined)),
       ),
     );
     if (name !== undefined) archived.add(name);
