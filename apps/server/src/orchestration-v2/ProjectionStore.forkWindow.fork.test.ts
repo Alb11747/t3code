@@ -192,7 +192,8 @@ it.effect("pages a fork's bounded snapshot into an inherited turn longer than a 
     // Paging older history from the snapshot's cursor reaches every visible row once.
     const seen = bounded.projection.visibleTurnItems.map((row) => row.sourceItemId);
     let cursor = bounded.historyCursor;
-    while (cursor !== null) {
+    for (let pages = 0; cursor !== null; pages += 1) {
+      assert.isBelow(pages, 20, "history paging stopped advancing");
       const page = yield* store.getThreadHistoryPage(forkId, cursor);
       seen.unshift(...page.items.map((row) => row.sourceItemId));
       cursor = page.hasMoreHistory ? page.nextCursor : null;
@@ -200,6 +201,19 @@ it.effect("pages a fork's bounded snapshot into an inherited turn longer than a 
     assert.deepEqual(
       seen,
       full.projection.visibleTurnItems.map((row) => row.sourceItemId),
+    );
+
+    // Web and desktop clients open threads with deferred turn work.
+    const deferred = yield* store.getThreadSnapshotWindow(forkId, {
+      rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+      userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+      deferWork: "turn",
+    });
+    assert.isTrue(
+      buildBoundedThreadProjection({
+        projection: deferred.projection,
+        snapshotSequence: deferred.snapshotSequence,
+      }).hasMoreHistory,
     );
   }).pipe(Effect.provide(layerTest)),
 );

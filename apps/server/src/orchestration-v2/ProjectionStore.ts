@@ -6012,6 +6012,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           };
         }
 
+        const localRows = activeLocalTurnItems(projection);
+        const localUserTurns = localRows.filter((row) => isThreadHistoryUserTurn(row.item)).length;
         // Filled local pages need only the inherited count for cursor positions.
         // Run-forked parents still need the recursive read to include their ancestry.
         if (
@@ -6019,8 +6021,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           window.historyAnchor === undefined &&
           seenThreadIds.size === 0 &&
           sourceWindow !== undefined &&
-          activeLocalTurnItems(projection).filter((row) => isThreadHistoryUserTurn(row.item))
-            .length >= Math.max(window.userTurnLimit, THREAD_HISTORY_PAGE_POLICY.maxUserTurns)
+          localUserTurns >= Math.max(window.userTurnLimit, THREAD_HISTORY_PAGE_POLICY.maxUserTurns)
         ) {
           const inheritedWindowPlan = yield* retainedWindowRows(forkedFrom.threadId, {
             ...sourceWindow,
@@ -6053,18 +6054,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         }
 
         // A local user turn makes the page take whole turns, up to the turn row limit. Read the
-        // source that far too, or a source tail inside one long turn arrives with the item row
-        // limit and the page holds all of it, reporting no older history.
+        // source until local and inherited rows reach it, or a source tail inside one long turn
+        // arrives with the item row limit and the page holds all of it, reporting no older history.
         const sourceProjection = yield* readProjection(
           forkedFrom.threadId,
           new Set([...seenThreadIds, threadId]),
           sourceWindow !== undefined &&
             sourceWindow.userTurnLimit !== undefined &&
             sourceWindow.rowLimit > 0 &&
-            activeLocalTurnItems(projection).some((row) => isThreadHistoryUserTurn(row.item))
+            localUserTurns > 0
             ? {
                 ...sourceWindow,
-                rowLimit: Math.max(sourceWindow.rowLimit, THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT),
+                rowLimit: Math.max(
+                  sourceWindow.rowLimit,
+                  THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT - localRows.length,
+                ),
               }
             : sourceWindow,
         );
