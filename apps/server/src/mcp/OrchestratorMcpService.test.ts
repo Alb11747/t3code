@@ -586,7 +586,7 @@ describe("OrchestratorMcpService", () => {
           const cancelError = yield* service.cancelTask(scope, { taskId }).pipe(Effect.flip);
           for (const error of [readError, cancelError]) {
             assert.equal(error.code, "invalid_request");
-            assert.include(error.message, "Pass the exact taskId");
+            assert.include(error.message, "matches more than one of your delegated tasks");
           }
         }
         for (const address of [

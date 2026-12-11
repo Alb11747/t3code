@@ -35,6 +35,14 @@ import {
 } from "./linkOrigin.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { readThreadAddressLink, resolveThreadAddresses } from "./mcpAddresses.fork.ts";
+import {
+  resolveEnvironmentAddress,
+  resolveIdAddresses,
+  withNearMissHints,
+} from "./mcpIdAddresses.fork.ts";
+
+const isOrchestratorMcpFailure = (error: unknown): error is OrchestratorMcpFailure =>
+  Predicate.isTagged(error, "OrchestratorMcpFailure");
 import { stableCommandId, threadSendOperation } from "./OrchestratorMcpService.ts";
 import { isThreadAlias, resolveThreadAlias } from "../orchestration-v2/ThreadAlias.fork.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
@@ -510,7 +518,17 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         typeof params.threadId !== "string" ||
         !isThreadAlias(params.threadId)
       ) {
-        return resolveThreadAddresses(params).pipe(Effect.flatMap(handle));
+        // Hints read the resolved parameters, so an address that resolved is never "near" itself.
+        return resolveThreadAddresses(params).pipe(
+          Effect.flatMap((threadsResolved) => resolveIdAddresses(name, threadsResolved)),
+          Effect.flatMap((resolved) =>
+            handle(resolved).pipe(
+              Effect.catchIf(isOrchestratorMcpFailure, (error) =>
+                withNearMissHints(name, resolved, error),
+              ),
+            ),
+          ),
+        );
       }
       const { threadId: alias, clientRequestId } = params as OrchestratorMcpThreadSendInput;
       return Effect.gen(function* () {
@@ -560,7 +578,7 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
       params: object,
     ) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>;
     handlers[name] = ({
-      environmentId,
+      environmentId: environmentAddress,
       ...params
     }: {
       readonly environmentId?: EnvironmentId;
@@ -568,6 +586,10 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
     }) =>
       Effect.gen(function* () {
         const scope = yield* McpInvocationContext.McpInvocationContext;
+        const environmentId =
+          environmentAddress === undefined
+            ? undefined
+            : yield* resolveEnvironmentAddress(environmentAddress, { hint: true });
         const link =
           params.threadId === undefined ? undefined : readThreadAddressLink(params.threadId);
         const linkEnvironment = link?.environmentId ?? undefined;

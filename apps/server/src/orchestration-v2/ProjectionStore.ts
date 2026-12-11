@@ -867,6 +867,18 @@ export interface ProjectionStoreV2Shape {
     }>,
     ProjectionStoreV2Error
   >;
+  /**
+   * Fork: every live thread's id, title and archived flag, for "did you mean" hints after an MCP
+   * thread lookup fails. Reads only on that failure path, never per turn or in the background.
+   */
+  readonly listThreadIdHints: () => Effect.Effect<
+    ReadonlyArray<{
+      readonly threadId: ThreadId;
+      readonly title: string;
+      readonly archived: boolean;
+    }>,
+    ProjectionStoreV2Error
+  >;
   readonly hasProviderThread: (
     threadId: ThreadId,
     providerThreadId: ProviderThreadId,
@@ -13168,6 +13180,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       }));
     }, Effect.mapError(shellSnapshotReadError));
 
+    const listThreadIdHints: ProjectionStoreV2Shape["listThreadIdHints"] = Effect.fn(
+      "ProjectionStore.listThreadIdHints",
+    )(function* () {
+      const rows = yield* sql<{
+        readonly thread_id: string;
+        readonly title: string;
+        readonly archived: number;
+      }>`
+        SELECT thread_id, title, archived_at IS NOT NULL AS archived
+        FROM orchestration_v2_projection_threads
+        WHERE deleted_at IS NULL
+      `;
+      return rows.map((row) => ({
+        threadId: ThreadId.make(row.thread_id),
+        title: row.title,
+        archived: row.archived === 1,
+      }));
+    }, Effect.mapError(shellSnapshotReadError));
+
     const listOlderSettledThreads: ProjectionStoreV2Shape["listOlderSettledThreads"] = Effect.fn(
       "ProjectionStore.listOlderSettledThreads",
     )(function* ({ before, projectIds, limit }) {
@@ -13323,6 +13354,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       listOlderSettledThreads: readOnReader(listOlderSettledThreads),
       getThreadShell: readOnReader(getThreadShell),
       findThreadIdsContaining: readOnReader(findThreadIdsContaining),
+      listThreadIdHints: readOnReader(listThreadIdHints),
       hasProviderThread: readOnReader(hasProviderThread),
       findGuestShareThreadId: readOnReader(findGuestShareThreadId),
       getThread: readOnReader(getThread),
