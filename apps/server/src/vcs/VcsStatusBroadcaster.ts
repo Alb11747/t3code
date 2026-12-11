@@ -630,6 +630,27 @@ export const make = Effect.gen(function* () {
   const getOrLoadLocalStatus = (cwd: string, options?: { readonly reload?: boolean }) =>
     localRefreshLocks.withLock(cwd, getOrLoadLocalStatusUnlocked(cwd, options));
 
+  // Under the same rule, each background poll reads its branch without starting Git.
+  const readCurrentBranch = Effect.fn("VcsStatusBroadcaster.readCurrentBranch")(function* (
+    cwd: string,
+  ) {
+    const watch = yield* readyHeadWatch(cwd);
+    const cached = (yield* getCachedStatus(cwd))?.local?.value;
+    if (watch !== undefined && cached && branchConfirmedUnder.get(cwd) === watch) {
+      return cached.refName;
+    }
+    const generation = headGenerations.get(cwd);
+    const branch = yield* workflow.currentBranch(cwd);
+    if (
+      watch !== undefined &&
+      headGenerations.get(cwd) === generation &&
+      (yield* getCachedStatus(cwd))?.local?.value.refName === branch
+    ) {
+      branchConfirmedUnder.set(cwd, watch);
+    }
+    return branch;
+  });
+
   const getStatusParts = Effect.fn("VcsStatusBroadcaster.getStatusParts")(function* (cwd: string) {
     const cached = yield* getCachedStatus(cwd);
     if (cached?.local) {
@@ -726,7 +747,8 @@ export const make = Effect.gen(function* () {
     options?: Parameters<GitWorkflowService.GitWorkflowService["Service"]["remoteStatus"]>[1],
     readPollInputs = false,
   ) {
-    const branch = yield* workflow.currentBranch(cwd);
+    // Only the background poll trusts the watch; requests right after a change read Git.
+    const branch = yield* (readPollInputs ? readCurrentBranch : workflow.currentBranch)(cwd);
     // GitManager's remote TTL cache is keyed by cwd, not the checked-out branch.
     yield* workflow.invalidateRemoteStatus(cwd);
     const previousRemote = (yield* getCachedStatus(cwd))?.remote;
@@ -761,6 +783,7 @@ export const make = Effect.gen(function* () {
               : {}),
             ...(refsRevision === undefined ? {} : { refsRevision }),
           };
+    // Always Git: this catches a checkout the watch missed or has not reported yet.
     const currentBranch = yield* workflow.currentBranch(cwd);
     const cached = yield* getCachedStatus(cwd);
     const refreshedLocal =
