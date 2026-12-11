@@ -1,6 +1,11 @@
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import type { ServerProvider, ThreadId } from "@t3tools/contracts";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
+import {
+  type SubagentWait,
+  subagentWaitDetail,
+  subagentWaitStatusLabel,
+} from "@t3tools/client-runtime/state/claudeKeepWarm";
 import { useGT, useMessages } from "gt-react";
 
 import type { NestedSubagentRow } from "../../state/nestedSubagents.fork";
@@ -17,6 +22,8 @@ export function ThreadLineageNestedRows(props: {
   readonly providers: ReadonlyArray<ServerProvider> | undefined;
   readonly providerEntries: ReadonlyArray<ProviderInstanceEntry>;
   readonly onOpenThread: (threadId: ThreadId) => void;
+  /** Held subagents' router waits, so a stalled row says Stalled or Held. */
+  readonly waits: ReadonlyMap<ThreadId, SubagentWait>;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -24,6 +31,7 @@ export function ThreadLineageNestedRows(props: {
     const provider = props.providers?.find((entry) => entry.instanceId === row.providerInstanceId);
     const { status, startedAt } = row;
     const title = formatSubagentDisplayTitle(row.title);
+    const wait = status === "stalled" ? props.waits.get(row.threadId) : undefined;
     return (
       <li
         key={row.threadId}
@@ -63,6 +71,8 @@ export function ThreadLineageNestedRows(props: {
                   }}
                   compact
                 />
+              ) : status === "stalled" ? (
+                subagentWaitStatusLabel(wait, m)
               ) : (
                 threadRelationshipStatusLabel(status, m)
               )}
@@ -70,6 +80,9 @@ export function ThreadLineageNestedRows(props: {
           </TooltipTrigger>
           <TooltipPopup side="left">
             <span className="block font-medium">{title}</span>
+            {status === "stalled" ? (
+              <span className="block text-warning-foreground">{subagentWaitDetail(wait, m)}</span>
+            ) : null}
             <span className="block text-muted-foreground">
               {gt`Open nested subagent in this chat`}
             </span>

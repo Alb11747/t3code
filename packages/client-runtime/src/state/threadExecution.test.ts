@@ -498,11 +498,11 @@ describe("presentPendingBackgroundWork", () => {
     };
     expect(presentPendingBackgroundWork([review])?.title).toBe("Waiting · Review");
     expect(presentPendingBackgroundWork([review], undefined, [child])).toMatchObject({
-      title: "Stalling · Review",
+      title: "Stalled or held · Review",
       stalledCount: 1,
     });
     expect(presentPendingBackgroundWork([review, lint], undefined, [child])?.title).toBe(
-      "Waiting on 2 subagents · 1 stalling",
+      "Waiting on 2 subagents · 1 stalled or held",
     );
   });
 });

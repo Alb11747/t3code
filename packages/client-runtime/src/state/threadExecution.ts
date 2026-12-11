@@ -46,6 +46,11 @@ import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
 
 import {
+  stalledRollupLabel,
+  type SubagentWait,
+  subagentWaitStatusLabel,
+} from "./claudeKeepWarm.fork.ts";
+import {
   threadRuntimeIsActive,
   type ThreadRunSummary,
   type ThreadRuntimeSummary,
@@ -877,6 +882,7 @@ export function presentPendingBackgroundWork(
   tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
   resolve: M = mFallback,
   stalledSubagentThreadIds: ReadonlyArray<ThreadId> = [],
+  subagentWaits: ReadonlyMap<ThreadId, SubagentWait> = new Map(),
 ): PendingBackgroundWorkPresentation | null {
   if (tasks.length === 0) return null;
   const waiting = backgroundWorkHoldsCompletion(tasks);
@@ -906,18 +912,21 @@ export function presentPendingBackgroundWork(
       (left, right) =>
         BACKGROUND_WORK_KINDS[left.kind].order - BACKGROUND_WORK_KINDS[right.kind].order,
     );
-  const stalledCount = items.filter(
-    (item) =>
-      item.childThreadId !== undefined && stalledSubagentThreadIds.includes(item.childThreadId),
-  ).length;
+  const stalledIds = items.flatMap((item) =>
+    item.childThreadId !== undefined && stalledSubagentThreadIds.includes(item.childThreadId)
+      ? [item.childThreadId]
+      : [],
+  );
+  const stalledCount = stalledIds.length;
   const [only] = items;
   if (items.length === 1 && only !== undefined) {
     const noun = resolve(BACKGROUND_WORK_KINDS[only.kind].singular);
     const named = only.label !== noun;
     if (stalledCount > 0) {
+      const status = subagentWaitStatusLabel(subagentWaits.get(stalledIds[0]!), resolve);
       const title = named
-        ? resolve(msg`Stalling · ${{ label: only.label }}`)
-        : resolve(msg("Waiting on a stalled subagent"));
+        ? resolve(msg`${{ status }} · ${{ label: only.label }}`)
+        : resolve(msg`Waiting on a subagent · ${{ status }}`);
       return { title, items, waiting, stalledCount };
     }
     const title = named
@@ -938,7 +947,16 @@ export function presentPendingBackgroundWork(
     : resolve(msg`Running ${{ groups }}`);
   return {
     title:
-      stalledCount > 0 ? resolve(msg`${{ title }} · ${{ count: stalledCount }} stalling`) : title,
+      stalledCount > 0
+        ? resolve(
+            msg`${{ title }} · ${{
+              stalled: stalledRollupLabel(
+                stalledIds.map((id) => subagentWaits.get(id)),
+                resolve,
+              ),
+            }}`,
+          )
+        : title,
     items,
     waiting,
     stalledCount,

@@ -52,6 +52,8 @@ export function SubagentTooltipContent(props: {
   statusLabel?: string | undefined;
   /** Held by a keep-warm stall, directly or through a subagent below it. */
   stalled?: boolean | undefined;
+  /** Fork: the stalled status with the router's kind and reason; generic when unknown. */
+  stalledLabel?: string | undefined;
   result?: string | null | undefined;
   progress?: string | null | undefined;
 }) {
@@ -184,7 +186,7 @@ export function SubagentTooltipContent(props: {
         >
           <StatusIcon aria-hidden className="size-3 shrink-0" />
           {props.stalled
-            ? gt({ context: "subagent status" })`Stalled or held`
+            ? (props.stalledLabel ?? gt({ context: "subagent status" })`Stalled or held`)
             : (props.statusLabel ??
               (props.status === "idle"
                 ? gt({ context: "subagent status" })`idle`

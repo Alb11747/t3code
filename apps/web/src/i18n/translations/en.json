@@ -22760,9 +22760,6 @@
   "8e0887a2c95fe692": ["Until usage resets (", ["hours"], "h)"],
   "5954a83525d3f180": "Until usage resets (Session)",
   "b997ec9c19fba71c": "Until usage resets",
-  "37cbb45eff3df810": ["Stalling · ", ["label"]],
-  "224891332b2c1775": "Waiting on a stalled subagent",
-  "5e05e000fd6fb098": [["title"], " · ", ["count"], " stalling"],
   "e68406ce62b9b61d": "Delivering",
   "5fd3e9d8430ef53c": "Queued",
   "4000c9e4fca4461d": "This message is being delivered to the agent",
@@ -23429,15 +23426,7 @@
     ["releaseAt"],
     "."
   ],
-  "d10e573dbff25601": "Stalled or held",
   "da48dc8eecc58d87": "Stalled or held",
-  "c7b70da5cd0da0ed": [
-    "Stalled or held · ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "b921b717dc26d25c": "Stalled or held",
   "680f3f69ff7574b1": [["count"], " stalled or held"],
   "35f3409aacfe584d": "Stalled or held",
@@ -23449,5 +23438,11 @@
     " is kept warm while it waits. The router knows no reset and checks again ",
     ["releaseAt"],
     "."
-  ]
+  ],
+  "7eac9171cf50b833": ["Waiting on a subagent · ", ["wait"]],
+  "cf6d0b43350c9860": [["count"], " stalled"],
+  "8b276c8eecc61ac3": [["count"], " held"],
+  "a6317d124074f0c0": [["status"], " · ", ["label"]],
+  "aee7bdeaf9d03f52": ["Waiting on a subagent · ", ["status"]],
+  "25ff812e57026e67": [["title"], " · ", ["stalled"]]
 }
