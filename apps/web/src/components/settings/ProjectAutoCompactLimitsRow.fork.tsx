@@ -27,7 +27,8 @@ export function ProjectAutoCompactLimitsRow() {
     const text = input.value.trim();
     const saved = limits[driver];
     if (text === (saved === undefined ? "" : String(saved))) return;
-    const { [driver]: _, ...rest } = limits;
+    // React Compiler can't lower a computed key in a destructuring pattern.
+    const rest = Object.fromEntries(Object.entries(limits).filter(([key]) => key !== driver));
     // With no provider left, the project's override is removed.
     if (text === "")
       return Object.keys(rest).length === 0
