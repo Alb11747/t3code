@@ -49,6 +49,7 @@ import {
   stalledRollupLabel,
   type SubagentWait,
   subagentWaitStatusLabel,
+  waitKindLabel,
 } from "./claudeKeepWarm.fork.ts";
 import {
   threadRuntimeIsActive,
@@ -923,10 +924,19 @@ export function presentPendingBackgroundWork(
     const noun = resolve(BACKGROUND_WORK_KINDS[only.kind].singular);
     const named = only.label !== noun;
     if (stalledCount > 0) {
-      const status = subagentWaitStatusLabel(subagentWaits.get(stalledIds[0]!), resolve);
+      const wait = subagentWaits.get(stalledIds[0]!);
       const title = named
-        ? resolve(msg`${{ status }} · ${{ label: only.label }}`)
-        : resolve(msg`Waiting on a subagent · ${{ status }}`);
+        ? resolve(
+            msg`${{ status: subagentWaitStatusLabel(wait, resolve) }} · ${{ label: only.label }}`,
+          )
+        : resolve(
+            msg`Waiting on a subagent · ${{
+              status:
+                wait === undefined
+                  ? subagentWaitStatusLabel(wait, resolve)
+                  : waitKindLabel(wait.wait.kind, resolve),
+            }}`,
+          );
       return { title, items, waiting, stalledCount };
     }
     const title = named

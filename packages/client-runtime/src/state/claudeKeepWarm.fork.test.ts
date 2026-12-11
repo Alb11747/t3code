@@ -109,6 +109,12 @@ describe("subagentWaitsByThread", () => {
     expect(ids.every((id) => waits.has(id))).toBe(true);
     expect(stalledRollupLabel(ids.map((id) => waits.get(id)))).toBe("1 stalled · 1 held");
     expect(stalledRollupLabel([undefined])).toBe("1 stalled or held");
+    // A released hold stays listed until its reset and keeps the router's kind.
+    const released = subagentWaitsByThread([
+      ...threads.slice(0, 3),
+      { ...threads[3]!, keepWarmHold: { ...threads[3]!.keepWarmHold!, released: true } },
+    ]);
+    expect(subagentWaitStatusLabel(released.get(ThreadId.make("pinned")))).toBe("Held");
 
     const task = (childId: string, description: string) => ({
       taskId: `task-${childId}`,

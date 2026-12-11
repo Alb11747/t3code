@@ -102,6 +102,18 @@ const UNEXPLAINED_STALL: ClaudeWaitState = { kind: "stalled", reason: null, acco
 // A Codex usage hold keeps no cache warm, so it waits as held; the router gives it no reason.
 const CODEX_HOLD: ClaudeWaitState = { kind: "held", reason: null, accountBlocked: false };
 
+// A released hold keeps `keepWarmStalled` until its reset; it still names the router's kind.
+function heldThreadWait(thread: {
+  readonly keepWarmHold?: ClaudeKeepWarmHold | null | undefined;
+  readonly keepWarmStalled?: boolean | undefined;
+  readonly codexUsageHold?: unknown;
+}): ClaudeWaitState | null {
+  if (thread.keepWarmStalled === true) {
+    return thread.keepWarmHold == null ? UNEXPLAINED_STALL : claudeWaitOf(thread.keepWarmHold);
+  }
+  return thread.codexUsageHold != null ? CODEX_HOLD : null;
+}
+
 /**
  * Fork: the wait behind every subagent `stalledSubagentsByThread` lists, keyed by the subagent.
  * Same single walk up each held subagent's parent chain, so rows read one entry, never the list.
@@ -123,11 +135,7 @@ export function subagentWaitsByThread(
   if (held.length === 0) return NO_SUBAGENT_WAITS;
   const waits = new Map<ThreadId, SubagentWait>();
   for (const thread of held) {
-    const wait =
-      thread.keepWarmStalled === true
-        ? (classifyWait(thread.keepWarmHold) ?? UNEXPLAINED_STALL)
-        : CODEX_HOLD;
-    waits.set(thread.id, { wait, viaSubagent: false });
+    waits.set(thread.id, { wait: heldThreadWait(thread)!, viaSubagent: false });
   }
   const byId = new Map(threads.map((thread) => [thread.id, thread] as const));
   for (const thread of held) {
@@ -155,14 +163,15 @@ export function relatedThreadWait(
     | {
         readonly keepWarmHold?: ClaudeKeepWarmHold | null | undefined;
         readonly keepWarmStalled?: boolean | undefined;
+        readonly codexUsageHold?: unknown;
       }
     | null
     | undefined,
   waits: ReadonlyMap<ThreadId, SubagentWait>,
 ): SubagentWait | undefined {
   const entry = waits.get(threadId);
-  if (entry !== undefined || thread?.keepWarmStalled !== true) return entry;
-  return { wait: classifyWait(thread.keepWarmHold) ?? UNEXPLAINED_STALL, viaSubagent: false };
+  const wait = entry === undefined && thread != null ? heldThreadWait(thread) : null;
+  return wait === null ? entry : { wait, viaSubagent: false };
 }
 
 /** A held subagent row's status: its own kind, or Subagent waiting; unknown stays generic. */
