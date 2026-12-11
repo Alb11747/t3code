@@ -463,8 +463,11 @@ export function planScopedSettingsPatch(
                   next[key] = { instanceId: base.instanceId, model: base.model, ...value };
                   continue;
                 }
+                // Fork: the row sends the whole per-provider map, so a cleared provider stays cleared.
                 next[key] =
-                  isPlainObject(value) && isPlainObject(base) ? { ...base, ...value } : value;
+                  isPlainObject(value) && isPlainObject(base) && key !== "defaultAutoCompactLimits"
+                    ? { ...base, ...value }
+                    : value;
               }
               return next as ProjectSettingsOverrides;
             })

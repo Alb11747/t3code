@@ -5,7 +5,11 @@ import type { KeyboardEvent } from "react";
 import { Input } from "../ui/input";
 import { toastManager } from "../ui/toast";
 import { SettingsRow } from "./settingsLayout";
-import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
+import {
+  useClearScopedSettings,
+  useScopedSettings,
+  useUpdateScopedSettings,
+} from "./useScopedSettings";
 
 const DRIVERS = ["claudeAgent", "codex"] as const;
 
@@ -14,6 +18,7 @@ export function ProjectAutoCompactLimitsRow() {
   const gt = useGT();
   const limits = useScopedSettings((settings) => settings.defaultAutoCompactLimits);
   const updateSettings = useUpdateScopedSettings();
+  const clearSettings = useClearScopedSettings();
   const labels = { claudeAgent: gt`Claude`, codex: gt`Codex` };
 
   const commit = (driver: (typeof DRIVERS)[number], input: HTMLInputElement) => {
@@ -21,7 +26,11 @@ export function ProjectAutoCompactLimitsRow() {
     const saved = limits[driver];
     if (text === (saved === undefined ? "" : String(saved))) return;
     const { [driver]: _, ...rest } = limits;
-    if (text === "") return updateSettings({ defaultAutoCompactLimits: rest });
+    // With no provider left, the project's override is removed.
+    if (text === "")
+      return Object.keys(rest).length === 0
+        ? clearSettings(["defaultAutoCompactLimits"])
+        : updateSettings({ defaultAutoCompactLimits: rest });
     const limit = Number(text);
     if (!Number.isSafeInteger(limit) || limit < MIN_PROJECT_AUTO_COMPACT_LIMIT) {
       input.value = saved === undefined ? "" : String(saved);
@@ -48,9 +57,8 @@ export function ProjectAutoCompactLimitsRow() {
               // Remounts with the saved value when it changes elsewhere.
               key={`${driver}:${limits[driver] ?? ""}`}
               className="w-32"
-              type="number"
-              min={MIN_PROJECT_AUTO_COMPACT_LIMIT}
-              step={10_000}
+              // Text, not number: a number input reports invalid text as "", which would clear it.
+              inputMode="numeric"
               defaultValue={limits[driver] ?? ""}
               aria-label={gt`${labels[driver]} compaction limit`}
               placeholder={labels[driver]}
