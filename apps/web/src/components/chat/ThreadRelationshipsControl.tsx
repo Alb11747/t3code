@@ -1058,6 +1058,9 @@ export function ThreadRelationshipsPanel(props: {
         ?.filter((row) => row.depth === 1 && row.status === "stalled")
         .map((row) => subagentWaits.get(row.threadId)) ?? [];
     const wait = stalled ? relatedThreadWait(threadId, node?.thread, subagentWaits) : undefined;
+    const statusLabel = stalled
+      ? subagentWaitStatusLabel(wait, m)
+      : threadRelationshipStatusLabel(rowStatus, m);
     const RelationshipIcon = isParent
       ? CornerLeftUpIcon
       : isSubagent || isReportingRelationship
@@ -1187,9 +1190,7 @@ export function ThreadRelationshipsPanel(props: {
                 : `shrink-0 text-2xs ${failed ? "text-destructive" : stalled ? "text-warning-foreground" : "text-muted-foreground"} ${trailingVisibilityClass}`
             }
           >
-            {stalled
-              ? subagentWaitStatusLabel(wait, m)
-              : threadRelationshipStatusLabel(rowStatus, m)}
+            {statusLabel}
           </span>
         ) : null}
       </>
@@ -1244,7 +1245,7 @@ export function ThreadRelationshipsPanel(props: {
                     size="sm"
                     variant="ghost"
                     part="primary"
-                    aria-label={`${threadTitle} ${threadRelationshipStatusLabel(rowStatus, m)}`}
+                    aria-label={`${threadTitle} ${statusLabel}`}
                     onClick={() => openThread(threadId)}
                   />
                 }
@@ -1285,7 +1286,7 @@ export function ThreadRelationshipsPanel(props: {
               side="left"
             />
             <span className="shrink-0 border border-transparent ps-1 pe-2.5 text-2xs font-medium text-muted-foreground">
-              {threadRelationshipStatusLabel(rowStatus, m)}
+              {statusLabel}
             </span>
           </div>
         ) : (
