@@ -23435,5 +23435,6 @@
   "9a66d80403e922fb": ["Use a whole number of tokens, at least ", ["_gt_1"], "."],
   "a818f29362a27f2b": "Compaction limit",
   "92c11d0472d625a6": "Tokens at which this project's threads compact when they set no limit of their own. Empty uses the provider's setting.",
-  "17c08e95622fa8b5": [["_gt_1"], " compaction limit"]
+  "17c08e95622fa8b5": [["_gt_1"], " compaction limit"],
+  "e796c96ad9291aa6": "Default"
 }
