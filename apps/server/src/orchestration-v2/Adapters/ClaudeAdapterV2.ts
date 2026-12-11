@@ -16536,13 +16536,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }),
           );
 
-        // Fork: only an expiry already past is cold; with none reported, keeping the process is safe.
-        const promptCacheCold = Effect.fnUntraced(function* (live: ClaudeLiveQueryContext) {
-          return (
-            live.promptCacheExpiresAt !== undefined &&
-            Date.parse(live.promptCacheExpiresAt) <= DateTime.toEpochMillis(yield* DateTime.now)
-          );
-        });
         const liveProcessRunsBackgroundWork = Effect.fnUntraced(function* (
           live: ClaudeLiveQueryContext,
           options?: { readonly forGoalCheck?: boolean },
@@ -16813,9 +16806,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? undefined
               : yield* getNativeConversationHeadId(turnInput.providerThread);
           const existing = yield* Ref.get(queryContext);
-          // Fork: a Coordinator change alone keeps a warm or busy process, since a new one recomputes
-          // per-launch context (git status, date, CLAUDE.md) at the front and can rewrite the cache.
-          // A Worker or Delegate drop still reopens at once, even behind a pending Coordinator change,
+          // Fork: a Coordinator change alone waits only for background work a reopen would end; a
+          // warm reopen still reads the cache, since resume replays the stored per-launch context.
+          // A Worker or Delegate drop reopens at once, even behind a pending Coordinator change,
           // so a settled delegate's turn never carries Delegate.
           const policy = turnInput.runtimePolicy;
           const dropsWorkMark =
@@ -16835,8 +16828,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             !existing.stopping &&
             existing.routerMarks.routerCoordinator !== requestedRouterMarks.routerCoordinator &&
             existing.queryPolicyKey === queryPolicyKeyWith(existing.routerMarks) &&
-            (!(yield* promptCacheCold(existing)) ||
-              (yield* liveProcessRunsBackgroundWork(existing)))
+            (yield* liveProcessRunsBackgroundWork(existing))
           ) {
             routerWorkMarks = existing.routerMarks;
           }
