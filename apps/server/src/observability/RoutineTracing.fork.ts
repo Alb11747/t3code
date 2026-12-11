@@ -4,8 +4,9 @@
  * Upstream samples fast, successful routine spans (SQLite statements and spans marked
  * `t3.trace.routine`) to one in 256 in `server.trace.ndjson`, but only at the default
  * `Info` trace level. A desktop install running at `T3CODE_TRACE_MIN_LEVEL=Debug` wrote every
- * span instead: in a December 2026 sample about 15 MB a minute, so ten 10 MB rotated files plus
- * the archive held barely an hour and incident evidence rotated away. Two changes fix that:
+ * span instead: in a December 2026 sample about 15 MB a minute, so the plain rotation (that
+ * install overrode it to ten 10 MB files) plus the archive held barely an hour and incident
+ * evidence rotated away. Two changes fix that:
  *
  * - Routine sampling stays on at `Debug`. Only `Trace` (or `All`) keeps every routine span, as
  *   the explicit "record everything" level. Slow, failed and evented spans are always kept.
@@ -28,6 +29,8 @@ export const ROUTINE_RPC_METHODS: ReadonlySet<string> = new Set([
 /**
  * Marks the RPC span and every span under it routine for a bulk method. The annotation reaches
  * the handler's child spans too, so the service and SQLite spans of one call are sampled alike.
+ * It also reaches fibers the handler forks; wrap shared work started there (a cache fill other
+ * callers reuse) in `withoutRoutineSpans` if its fast spans matter as evidence.
  */
 export const withRoutineRpcSpans =
   (method: string) =>
