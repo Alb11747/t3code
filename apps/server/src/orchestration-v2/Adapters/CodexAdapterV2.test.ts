@@ -1991,6 +1991,89 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       };
     });
 
+  // A thread moved from gpt-6-luna to another model keeps Codex's last settings update, and
+  // Codex sends no new one when turn/start changes the model.
+  it.effect("records the turn's requested model over an older settings update", () =>
+    Effect.gen(function* () {
+      const nativeThreadId = "model-switch-thread";
+      const nativeTurnId = "model-switch-turn";
+      const prompt = "Say hi.";
+      const olderSettings: CodexReplay.CodexAppServerReplayEntry = {
+        type: "emit_inbound",
+        frame: {
+          method: "thread/settings/updated",
+          params: {
+            threadId: nativeThreadId,
+            threadSettings: {
+              model: "gpt-6-luna",
+              effort: "medium",
+              serviceTier: null,
+              modelProvider: "openai",
+              cwd: "/workspace",
+              approvalPolicy: "never",
+              approvalsReviewer: "auto_review",
+              collaborationMode: { mode: "default", settings: { model: "gpt-6-luna" } },
+              sandboxPolicy: { type: "dangerFullAccess" },
+            },
+          },
+        },
+      };
+      const preamble = codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt });
+      const turnStart = preamble.findIndex(
+        (entry) => entry.type === "expect_outbound" && entry.label === "turn/start",
+      );
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "model-switch-label",
+          entries: [
+            ...preamble.slice(0, turnStart),
+            olderSettings,
+            ...preamble.slice(turnStart),
+            {
+              type: "emit_inbound",
+              frame: {
+                method: "turn/completed",
+                params: {
+                  threadId: nativeThreadId,
+                  turn: makeCodexReplayTurn({ id: nativeTurnId, status: "completed" }),
+                },
+              },
+            },
+          ],
+        }),
+      );
+      yield* harness.runtime.startTurn(
+        makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("model-switch-attempt"),
+          text: prompt,
+        }),
+      );
+      yield* harness.firstTerminal;
+      const completed = harness.events.findLast(
+        (event) =>
+          event.type === "provider_turn.updated" && event.providerTurn.status === "completed",
+      );
+      // The test turn asks for gpt-5.4.
+      assert.equal(
+        completed?.type === "provider_turn.updated" ? completed.providerTurn.model : null,
+        "gpt-5.4",
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect.each([
     { serverName: "t3-code", asked: true, expected: { own: true } },
     // A server T3 Code did not register, or a request T3 Code did not make: named as ever.
