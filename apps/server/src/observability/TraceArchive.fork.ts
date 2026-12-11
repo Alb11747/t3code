@@ -1,5 +1,7 @@
-// @effect-diagnostics nodeBuiltinImport:off - streaming gzip needs node:zlib and node:fs streams.
+// @effect-diagnostics nodeBuiltinImport:off - streaming gzip from one open handle needs node:fs, node:zlib and node:stream.
 import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
 import * as NodeStreamPromises from "node:stream/promises";
 import * as NodeZlib from "node:zlib";
 
@@ -32,14 +34,44 @@ export interface TraceArchiveOptions {
 export const archiveName = (mtime: Date) =>
   `server.trace.${mtime.toISOString().replace(/[-:.]/g, "")}${ARCHIVE_SUFFIX}`;
 
-const gzipFile = (source: string, target: string) =>
-  Effect.tryPromise(() =>
-    NodeStreamPromises.pipeline(
-      NodeFS.createReadStream(source),
-      NodeZlib.createGzip(),
-      NodeFS.createWriteStream(target),
-    ),
-  );
+const isNotFound = (cause: unknown) =>
+  cause instanceof Error && "code" in cause && cause.code === "ENOENT";
+
+/**
+ * Archives one rotated segment unless an archive of it exists. Identity and content come from
+ * one open handle, so a rotation between reading the name and the data cannot mix segments.
+ */
+const archiveSegment = (
+  source: string,
+  archiveDir: string,
+  archived: ReadonlySet<string>,
+  signal: AbortSignal,
+) =>
+  NodeFSP.open(source, "r").then(async (handle) => {
+    let temporary: string | undefined;
+    try {
+      const name = archiveName((await handle.stat()).mtime);
+      if (archived.has(name)) return undefined;
+      const target = NodePath.join(archiveDir, name);
+      temporary = `${target}.tmp`;
+      await NodeStreamPromises.pipeline(
+        handle.createReadStream({ autoClose: false }),
+        NodeZlib.createGzip(),
+        NodeFS.createWriteStream(temporary),
+        { signal },
+      );
+      await NodeFSP.rename(temporary, target);
+      return name;
+    } catch (cause) {
+      if (temporary !== undefined) await NodeFSP.rm(temporary, { force: true });
+      throw cause;
+    } finally {
+      await handle.close();
+    }
+  });
+
+const warn = (message: string, file: string) => (cause: unknown) =>
+  Effect.logWarning(message, { file, cause });
 
 /** Archives rotated segments not yet archived, then drops the oldest archives over budget. */
 export const archiveOnce = Effect.fnUntraced(function* (options: TraceArchiveOptions) {
@@ -52,30 +84,34 @@ export const archiveOnce = Effect.fnUntraced(function* (options: TraceArchiveOpt
   const archived = new Set(yield* fs.readDirectory(options.archiveDir));
   for (const name of archived) {
     // Left by a tick that died mid-write; only one tick runs at a time.
-    if (name.endsWith(".tmp")) yield* fs.remove(path.join(options.archiveDir, name));
+    if (!name.endsWith(".tmp")) continue;
+    const file = path.join(options.archiveDir, name);
+    yield* fs
+      .remove(file, { force: true })
+      .pipe(Effect.catch(warn("server trace archive could not remove a partial file", file)));
   }
 
+  // Each failure is logged and the tick moves on, so pruning always runs.
   for (const entry of yield* fs.readDirectory(traceDir)) {
     if (!entry.startsWith(`${traceBase}.`) || !/^\d+$/.test(entry.slice(traceBase.length + 1))) {
       continue;
     }
     const source = path.join(traceDir, entry);
-    // Rotation may move or drop the file between listing and reading; the next tick sees it.
-    const info = yield* fs.stat(source).pipe(Effect.option);
-    if (Option.isNone(info) || info.value.type !== "File") continue;
-    const mtime = Option.getOrUndefined(info.value.mtime);
-    if (mtime === undefined) continue;
-    const name = archiveName(mtime);
-    if (archived.has(name)) continue;
-    const target = path.join(options.archiveDir, name);
-    const temporary = `${target}.tmp`;
-    const written = yield* gzipFile(source, temporary).pipe(Effect.isSuccess);
-    if (written) {
-      yield* fs.rename(temporary, target);
-      archived.add(name);
-    } else {
-      yield* fs.remove(temporary, { force: true });
-    }
+    const name = yield* Effect.tryPromise({
+      try: (signal) => archiveSegment(source, options.archiveDir, archived, signal),
+      catch: (cause) => cause,
+    }).pipe(
+      Effect.catch((cause) =>
+        // Rotation moved or dropped the file after the listing; the next tick sees its new name.
+        isNotFound(cause)
+          ? Effect.undefined
+          : warn(
+              "server trace archive could not archive a segment",
+              source,
+            )(cause).pipe(Effect.as(undefined)),
+      ),
+    );
+    if (name !== undefined) archived.add(name);
   }
 
   const archives: Array<{ readonly name: string; readonly size: number }> = [];
@@ -86,7 +122,10 @@ export const archiveOnce = Effect.fnUntraced(function* (options: TraceArchiveOpt
   let total = archives.reduce((sum, archive) => sum + archive.size, 0);
   for (const archive of archives) {
     if (total <= options.maxArchiveBytes) break;
-    yield* fs.remove(path.join(options.archiveDir, archive.name), { force: true });
+    const file = path.join(options.archiveDir, archive.name);
+    yield* fs
+      .remove(file, { force: true })
+      .pipe(Effect.catch(warn("server trace archive could not remove an old archive", file)));
     total -= archive.size;
   }
 });
