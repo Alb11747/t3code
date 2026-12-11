@@ -2,6 +2,7 @@ import {
   CommandId,
   compactSnoozedThreadsOf,
   IDLE_COMPACTION_DEFAULT_COMPACTS_AT_TOKENS,
+  IDLE_COMPACTION_MESSAGE_PREFIX,
   IDLE_COMPACTION_TEXT,
   idleCompactionTiersOf,
   MessageId,
@@ -318,7 +319,7 @@ export const make = Effect.gen(function* () {
       type: "message.dispatch",
       // One compaction per completed run, even across duplicate events.
       commandId: CommandId.make(`server:idle-compact:${threadId}:${runId}`),
-      messageId: MessageId.make(`idle-compact:${threadId}:${runId}`),
+      messageId: MessageId.make(`${IDLE_COMPACTION_MESSAGE_PREFIX}${threadId}:${runId}`),
       threadId,
       text: IDLE_COMPACTION_TEXT,
       attachments: [],
