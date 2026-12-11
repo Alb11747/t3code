@@ -44,6 +44,7 @@ import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts
 import * as ProjectService from "./project/ProjectService.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./vcs/VcsAutomaticFetchInterval.ts";
+import { watchedAutoPullProjects } from "./vcs/WatchedAutoPull.fork.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
@@ -584,7 +585,7 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
     const autoPullEnabledProjects = Effect.gen(function* () {
       const projects = yield* projectStore.listShells();
       const settings = yield* serverSettings.getSettings;
-      yield* autoPullProjects(projects, settings);
+      yield* autoPullProjects(yield* watchedAutoPullProjects(projects, settings), settings);
     }).pipe(
       Effect.catch((cause) =>
         Effect.logWarning("Failed to load projects for automatic pull", { cause }),

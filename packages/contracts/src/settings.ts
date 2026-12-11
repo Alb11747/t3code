@@ -1775,6 +1775,8 @@ export const ServerSettings = Schema.Struct({
   idleCompactionCosts: Schema.optionalKey(IdleCompactionCosts),
   /** Lets idle compaction include snoozed threads; read through `compactSnoozedThreadsOf`. */
   compactSnoozedThreads: Schema.optionalKey(Schema.Boolean),
+  /** Fork: background auto-pull only for watched projects; read through `autoPullWatchedOnlyOf`. */
+  autoPullWatchedOnly: Schema.optionalKey(Schema.Boolean),
   snoozeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   autoResumeLimitedThreads: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   codexPlanUsageOnly: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
@@ -2574,6 +2576,7 @@ export const ServerSettingsPatch = Schema.Struct({
   idleCompactionSettled: Schema.optionalKey(IdleCompactionTierPatch),
   idleCompactionCosts: Schema.optionalKey(Schema.NullOr(IdleCompactionCosts)),
   compactSnoozedThreads: Schema.optionalKey(Schema.Boolean),
+  autoPullWatchedOnly: Schema.optionalKey(Schema.Boolean),
   sidebarAutoSettleKeepPullRequests: Schema.optionalKey(Schema.Boolean),
   sidebarAutoSettleOnMerge: Schema.optionalKey(Schema.Boolean),
   autoResumeLimitedThreads: Schema.optionalKey(Schema.Boolean),

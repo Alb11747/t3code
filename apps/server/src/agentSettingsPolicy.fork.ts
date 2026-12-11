@@ -176,6 +176,8 @@ const TOP_LEVEL: Exhaustive<ServerSettings> = {
   idleCompactionSettled: "agent",
   idleCompactionCosts: "agent",
   compactSnoozedThreads: "agent",
+  // Fewer background fetches; a project still fetches once someone opens or uses it.
+  autoPullWatchedOnly: "agent",
   snoozeLimitedThreads: "agent",
   // Spends quota on its own after a reset.
   autoResumeLimitedThreads: "user",
