@@ -134,8 +134,17 @@ jobs:
       - name: Check
         run: vp check
 
+      # Repeats the errors at the end of the log and in the job summary; they
+      # were easy to miss among hundreds of suggestion lines. The script comes
+      # from this workflow's commit, so refs without it are summarized too.
       - name: Typecheck
-        run: vp run typecheck
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          GH_TOKEN="$TOKEN" gh api -H "Accept: application/vnd.github.raw" \
+            "repos/$GITHUB_REPOSITORY/contents/fork/scripts/typecheck-summary.cjs?ref=$GITHUB_SHA" > "$RUNNER_TEMP/typecheck-summary.cjs"
+          node "$RUNNER_TEMP/typecheck-summary.cjs"
 
       - name: Test fork scripts
         if: hashFiles('fork/scripts/*.test.cjs') != ''
