@@ -319,6 +319,21 @@ describe("threadWait", () => {
       accountBlocked: false,
     });
   });
+
+  // A released hold keeps `keepWarmStalled` until its reset, so the row still shows a wait; it
+  // read "Subagent waiting" with no subagent below it until threadWait kept the router's kind.
+  it("names a released hold by the router's kind while the thread still shows it", () => {
+    const hold = {
+      releaseAt: "2026-12-10T12:00:00.000Z",
+      resetAt: "2026-12-10T15:00:00.000Z",
+      released: true,
+    };
+    expect(threadWait({ keepWarmStalled: true, keepWarmHold: hold })?.kind).toBe("stalled");
+    expect(
+      threadWait({ keepWarmStalled: true, keepWarmHold: { ...hold, kind: "pin" } })?.kind,
+    ).toBe("held");
+    expect(threadWait({ keepWarmStalled: false, keepWarmHold: hold })).toBeNull();
+  });
 });
 
 describe("keepWarmHoldCopy", () => {

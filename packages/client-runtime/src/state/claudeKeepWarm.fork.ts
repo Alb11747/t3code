@@ -236,16 +236,14 @@ export function threadShowsKeepWarmStall(
 /**
  * Fork: a thread's own Claude router wait, with the router's kind and reason. A shell from a
  * server that sends only `keepWarmStalled` reads as an unexplained stall, as it always showed.
+ * A released hold keeps `keepWarmStalled` until its reset and still names the router's kind, so
+ * a row showing that wait never falls back to "Subagent waiting".
  */
 export function threadWait(
   thread: Pick<EnvironmentThreadShell, "keepWarmHold" | "keepWarmStalled">,
 ): ClaudeWaitState | null {
-  return (
-    classifyWait(thread.keepWarmHold) ??
-    (thread.keepWarmStalled === true && thread.keepWarmHold == null
-      ? { kind: "stalled", reason: null, accountBlocked: false }
-      : null)
-  );
+  if (thread.keepWarmStalled !== true) return classifyWait(thread.keepWarmHold);
+  return thread.keepWarmHold == null ? UNEXPLAINED_STALL : claudeWaitOf(thread.keepWarmHold);
 }
 
 export const waitKindLabel = (kind: ClaudeWaitKind, resolve: M = mFallback): string =>
