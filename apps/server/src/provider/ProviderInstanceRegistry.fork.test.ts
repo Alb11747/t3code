@@ -93,6 +93,11 @@ describe("ProviderInstanceRegistry live-read config keys", () => {
       name: "question waits",
       change: { questionMinWaitMinutes: 2, questionMaxWaitMinutes: 30 },
     },
+    {
+      driver: "claudeAgent",
+      name: "autoCompactWindow",
+      change: { autoCompactWindow: "300000" },
+    },
     { driver: "codex", name: "promptSuggestions", change: { promptSuggestions: true } },
     {
       driver: "codex",

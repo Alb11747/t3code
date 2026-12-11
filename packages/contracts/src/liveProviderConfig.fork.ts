@@ -10,6 +10,8 @@ const LIVE_PROVIDER_CONFIG_KEYS: Readonly<Record<string, ReadonlyArray<string>>>
     "autoCompactLimits",
     "questionMinWaitMinutes",
     "questionMaxWaitMinutes",
+    // Read at each process launch; a running process keeps the window it started with.
+    "autoCompactWindow",
   ],
 };
 

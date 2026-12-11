@@ -6587,6 +6587,8 @@ interface ClaudeLiveQueryContext {
   nativeThreadId: string;
   readonly settingsCwd: string | null;
   readonly launchArgSettings: ClaudeSdkSettings | undefined;
+  /** Fork: the saved autoCompactWindow this process launched with; later edits apply at the next launch. */
+  readonly settingsAutoCompactWindow: string;
   readonly query: ClaudeAgentSdkQuerySession;
   readonly queryPolicyKey: string;
   readonly queryPolicyKeyWithoutWorkspace: string;
@@ -7380,6 +7382,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
     modelSelection: ModelSelection,
     launchArgSettings: ClaudeSdkSettings | undefined,
     threadWindow: number | undefined,
+    settingsWindow: string,
   ) {
     const launchEnvString = (name: string) => {
       const value = launchArgSettings?.env?.[name];
@@ -7410,8 +7413,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
     );
     if (explicitEnabled?.autoCompactEnabled === false) return "";
     if (threadWindow !== undefined) return String(threadWindow);
-    if (adapterOptions.settings.autoCompactWindow !== "")
-      return adapterOptions.settings.autoCompactWindow;
+    if (settingsWindow !== "") return settingsWindow;
     const validWindow = (value: unknown) => {
       const selected = Option.getOrUndefined(decodeClaudeCompactWindow(value));
       return typeof selected === "number" && selected >= 100_000 && selected <= 1_000_000
@@ -17369,6 +17371,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 ),
               ),
             );
+          // Fork: read live so an edit applies at the next launch without rebuilding the instance.
+          const { autoCompactWindow: settingsAutoCompactWindow } = yield* liveSettings;
           const sdkSettings = withThreadSkillSettings(
             launchArgSettings === undefined
               ? undefined
@@ -17391,7 +17395,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? {}
               : { workspace: turnInput.runtimePolicy.workspace }),
             attachmentsDir,
-            settings: adapterOptions.settings,
+            settings: { ...adapterOptions.settings, autoCompactWindow: settingsAutoCompactWindow },
             // Delegated threads have no one typing, so they never ask for suggestions.
             promptSuggestions:
               !isDelegatedAppThread(turnInput.appThread) && (yield* promptSuggestionsEnabled),
@@ -17667,6 +17671,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               nativeThreadId,
               settingsCwd: turnInput.runtimePolicy.cwd,
               launchArgSettings,
+              settingsAutoCompactWindow,
               query: querySession,
               queryPolicyKey,
               queryPolicyKeyWithoutWorkspace: queryPolicyKeyWith(routerWorkMarks, false),
@@ -18372,6 +18377,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               turnInput.modelSelection,
               querySession.launchArgSettings,
               querySession.selection.autoCompactLimit,
+              querySession.settingsAutoCompactWindow,
             ).pipe(traceStartStep(turnInput, "resolveAutoCompactWindow"));
             const context: ActiveClaudeTurnContext = {
               input:

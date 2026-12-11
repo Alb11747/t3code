@@ -2493,6 +2493,53 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
     ),
   );
 
+  // Incident: 2026-12-09 main coordinator settings update. autoCompactWindow went into the launch
+  // environment from the built config, so changing it had to rebuild the instance and end turns.
+  it.effect("launches Claude with the saved auto-compact window without a rebuild", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarnessWithOptions({
+        settings: { ...DEFAULT_CLAUDE_SETTINGS, autoCompactWindow: "150000" },
+      });
+      const now = yield* DateTime.now;
+      yield* harness.runtime.startTurn({
+        ...makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-claude-live-auto-compact-window"),
+          text: "Work",
+          attachments: [],
+          providerTurnOrdinal: 1,
+          modelSelection: { ...CLAUDE_TEST_MODEL_SELECTION, options: [] },
+        }),
+        threadIdleBeforeMessageMs: null,
+      });
+      const settings = harness.getOpenedOptions()?.settings as
+        | { readonly env?: Record<string, string>; readonly autoCompactWindow?: number }
+        | undefined;
+      assert.equal(settings?.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW, "300000");
+      assert.equal(settings?.autoCompactWindow, 300_000);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          ServerSettingsService.layerTest({
+            providerInstances: {
+              [ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID]: {
+                driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+                config: { autoCompactWindow: "300000" },
+              },
+            },
+          }),
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect("times a question out by the saved question wait without a rebuild", () =>
     Effect.gen(function* () {
       const harness = yield* makeWakeHarness;
