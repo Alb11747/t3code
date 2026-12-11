@@ -45,6 +45,8 @@ import {
   isCompactionCommandMessage,
   TIMED_IDLE_COMPACTION_MESSAGE_PREFIX,
   isDelegatedAppThread,
+  isIdleCompactionMessageId,
+  isUnfinishedIdleCompactionRun,
   isDeliveredProviderTurn,
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
@@ -169,6 +171,7 @@ import {
   idleCompactionUsageFilter,
   idleCompactionWarning,
   IDLE_COMPACTION_SEND_MARGIN_MS,
+  lastStartedOrPendingRun,
 } from "./IdleCompaction.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import {
@@ -1613,6 +1616,8 @@ function cancelCoversRun(
   if (cancelled === undefined || cancelled.completedAt === null) return false;
   const neverResult =
     cancelled.startedAt === null ||
+    // Fork: a cancel can stop the idle compaction a delegated child runs after its report.
+    isUnfinishedIdleCompactionRun(cancelled) ||
     (cancelled.status === "completed" &&
       monitorUpdateRunIds(controls.messages, [cancelled]).has(cancelled.id));
   return neverResult && runRanAfter(cancelled, run);
@@ -1639,6 +1644,8 @@ function reportRunsRead(
       candidate.startedAt !== null &&
       candidate.status !== "rolled_back" &&
       !monitorRuns.has(candidate.id) &&
+      // Fork: as delegatedTaskReportRuns, which walks past these.
+      !isUnfinishedIdleCompactionRun(candidate) &&
       runRanAfter(oldest, candidate) &&
       ranSince(candidate, floor),
   );
@@ -9877,11 +9884,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A run the thread queues for itself continues the task of the run that sent it.
     const continuedTaskId =
       routerQuotaContinuationTaskId ??
-      projection.runs.find((run) =>
-        command.restartContinuationOfRunId === undefined
-          ? command.senderThreadId === command.threadId && isActiveRun(run)
-          : run.id === command.restartContinuationOfRunId,
-      )?.delegatedTaskId;
+      // Fork: T3's idle compaction belongs to the task whose run it follows, so a restart, cancel
+      // or wake after it still finds that task.
+      (command.idleCompaction === "beforeCacheExpires" &&
+      isIdleCompactionMessageId(command.messageId)
+        ? lastStartedOrPendingRun(projection.runs)?.delegatedTaskId
+        : projection.runs.find((run) =>
+            command.restartContinuationOfRunId === undefined
+              ? command.senderThreadId === command.threadId && isActiveRun(run)
+              : run.id === command.restartContinuationOfRunId,
+          )?.delegatedTaskId);
 
     // Fork: idle compaction of a settled thread keeps it settled, and so does the compaction
     // before a timed FYI flush, which starts no turn of its own; a wake it precedes unsettles.
@@ -13472,7 +13484,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? []
         : [
             ...childRuns
-              .filter((row) => row.id !== run.id && row.delegatedTaskId !== undefined)
+              .filter(
+                (row) =>
+                  row.id !== run.id &&
+                  row.delegatedTaskId !== undefined &&
+                  // Fork: a follow-up whose compaction did not finish is still held on its work.
+                  !isUnfinishedIdleCompactionRun(row),
+              )
               .toSorted((a, b) => b.ordinal - a.ordinal)
               .reduce((newest, row) => {
                 if (!newest.has(row.delegatedTaskId!)) newest.set(row.delegatedTaskId!, row);

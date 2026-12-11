@@ -1,4 +1,4 @@
-import { threadAccountChoiceFor } from "@t3tools/contracts";
+import { isUnfinishedIdleCompactionRun, threadAccountChoiceFor } from "@t3tools/contracts";
 import type {
   EventId,
   MessageId,
@@ -316,6 +316,8 @@ export function delegatedTaskReportRuns(
         candidate.startedAt !== null &&
         candidate.status !== "rolled_back" &&
         !monitorRuns.has(candidate.id) &&
+        // Fork: a compaction that did not finish sits between a task's report and its later wakes.
+        !isUnfinishedIdleCompactionRun(candidate) &&
         runRanAfter(run, candidate),
     )
     .toSorted((a, b) => (runRanAfter(a, b) ? -1 : 1));
@@ -507,7 +509,13 @@ export function delegatedTaskProgress(
       backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []),
     );
   const resultRun = workRuns
-    .filter((run) => terminal(run.status) && (run.startedAt !== null || run.ordinal === 1))
+    .filter(
+      (run) =>
+        terminal(run.status) &&
+        (run.startedAt !== null || run.ordinal === 1) &&
+        // Fork: a delegated child idle-compacts while it waits on its own background work.
+        !isUnfinishedIdleCompactionRun(run),
+    )
     .toSorted((a, b) => (runRanAfter(a, b) ? -1 : runRanAfter(b, a) ? 1 : 0))[0];
   return {
     state:

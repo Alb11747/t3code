@@ -254,7 +254,8 @@ describe("idleCompactionWindow", () => {
     expect(idleCompactionWindow(delegated, NOW_MS)).toMatchObject({ runId, settled: true });
     const resumed = { ...delegated, runs: delegated.runs.map((run) => ({ ...run, ordinal: 2 })) };
     expect(idleCompactionWindow(resumed, NOW_MS)).toMatchObject({ runId, settled: false });
-    // Waiting on its own subagent it has not reported, and a /compact would become its result.
+    // Waiting on its own backgrounded subagent, it would otherwise pay a full cold rewrite on the
+    // wake (backlog finding 5, Dec 10, 2026 held-subagent design), so it compacts as a waiting thread.
     const reporting = {
       ...resumed,
       providerThreads: [
@@ -264,7 +265,7 @@ describe("idleCompactionWindow", () => {
         },
       ],
     };
-    expect(idleCompactionWindow(reporting, NOW_MS)).toBeNull();
+    expect(idleCompactionWindow(reporting, NOW_MS)).toMatchObject({ runId, hasWakeSignal: true });
     // A native subagent has no session of its own to compact.
     delegated.thread = { ...delegated.thread, activeProviderThreadId: null };
     expect(idleCompactionWindow(delegated, NOW_MS)).toBeNull();

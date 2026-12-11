@@ -171,8 +171,9 @@ export function idleCompactionWindow(
     thread.snoozedUntil == null ? null : DateTime.toEpochMillis(thread.snoozedUntil);
   const snoozed = snoozeEndMs !== null && snoozeEndMs > nowMs;
   // Fork: delegated tasks are subagents with their own Claude session and are resumed later, so
-  // they compact like listed threads. A native subagent has no session of its own and is skipped
-  // by the session check below.
+  // they compact like listed threads, also while waiting on their own background work (result
+  // picks pass over T3's compaction runs). A native subagent has no session of its own and is
+  // skipped by the session check below.
   if (thread.lineage.sideChat === true || thread.lineage.workflowStep === true) return null;
   // A removed or steered queued message leaves a cancelled run that never started.
   const latestRun = runs
@@ -229,9 +230,6 @@ export function idleCompactionWindow(
     issueWatches: thread.issueWatches,
   });
   const delegated = thread.lineage.relationshipToParent === "subagent";
-  // Fork: a delegated task waiting on its own background work has not reported yet, and a /compact
-  // now would become the run its parent reads the result from.
-  if (delegated && backgroundWorkHoldsCompletion(backgroundWork)) return null;
   return {
     runId: latestRun.id,
     startMs: endMs - LEAD_MS,

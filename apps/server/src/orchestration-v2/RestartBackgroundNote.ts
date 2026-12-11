@@ -1,5 +1,6 @@
 import {
   isDeliveredProviderTurn,
+  isUnfinishedIdleCompactionRun,
   type NodeId,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2PendingBackgroundTask,
@@ -386,7 +387,11 @@ export function delegatedTaskResultRun(
 ): OrchestrationV2Run | undefined {
   const taskRuns = runs.toSorted((a, b) => b.ordinal - a.ordinal);
   const awaited = taskRuns.filter(
-    (run) => !cancelledBeforeStart(run) && !(run.status === "queued" && run.queueHeld === true),
+    (run) =>
+      !cancelledBeforeStart(run) &&
+      !(run.status === "queued" && run.queueHeld === true) &&
+      // Fork: the task's idle compaction holds no report unless it finished.
+      !isUnfinishedIdleCompactionRun(run),
   );
   // Executing work reports the task's state; a reordered queue can finish a newer run before an older one.
   const executing = awaited.find((run) =>

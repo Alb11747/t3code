@@ -77,6 +77,10 @@ import {
   verifyUsageHoldWakesOwner,
   verifySettledFollowUpSaysUnread,
 } from "./DelegatedTaskHold.fork.testkit.ts";
+import {
+  verifyCancelDuringIdleCompactionKeepsReport,
+  verifyIdleCompactionJoinsFollowUp,
+} from "./DelegatedIdleCompaction.fork.testkit.ts";
 
 const layerPlatformTest = Layer.merge(
   Layer.mergeAll(NodeServices.layer, NodeCrypto.layer),
@@ -2551,6 +2555,41 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
     );
     it.effect("a follow-up settled unread says it never ran", () =>
       verifySettledFollowUpSaysUnread(seedFinishedChild),
+    );
+    it.effect("a cancel during a delegate's idle compaction keeps its report", () =>
+      verifyCancelDuringIdleCompactionKeepsReport((name) =>
+        Effect.gen(function* () {
+          const now = yield* DateTime.now;
+          const parentThreadId = ThreadId.make(`thread:${name}-parent`);
+          const projectId = ProjectId.make(`project:${name}`);
+          const parentRunId = RunId.make(`run:${name}-parent`);
+          const rootNodeId = NodeId.make(`node:${name}-parent`);
+          yield* seedParentWithTerminalTask({
+            threadId: parentThreadId,
+            projectId,
+            runId: parentRunId,
+            rootNodeId,
+            taskId: NodeId.make(`node:${name}-seed`),
+            deliveryState: "delivered",
+            now,
+          });
+          const child = yield* seedRestartCancelledChild({
+            parentThreadId,
+            projectId,
+            parentRunId,
+            rootNodeId,
+            name: `${name}-child`,
+            completionWake: "always",
+            continuationPending: false,
+            runStatus: "running",
+            now,
+          });
+          return { parentThreadId, ...child };
+        }),
+      ),
+    );
+    it.effect("a follow-up's idle compaction belongs to the follow-up", () =>
+      verifyIdleCompactionJoinsFollowUp(seedFinishedChild),
     );
 
     it.effect("checkpoint retry releases a pending sibling after its wake offer failed", () =>

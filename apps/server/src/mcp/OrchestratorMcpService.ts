@@ -78,6 +78,7 @@ import {
   SECRET_REQUEST_UNSAVED_NOTE,
   threadAccountChoiceFor,
   threadAccountChoiceStalls,
+  isUnfinishedIdleCompactionRun,
 } from "@t3tools/contracts";
 import {
   queuedStartOutcome,
@@ -1063,6 +1064,8 @@ function latestTerminalResultRun(
         !monitorRunIds.has(run.id) &&
         !supersededRunIds.has(run.id) &&
         run.status !== "rolled_back" &&
+        // Fork: a delegated child's stopped or failed idle compaction is not its outcome.
+        !isUnfinishedIdleCompactionRun(run) &&
         (run.id === delegatedRun?.id || run.startedAt !== null),
     )
     .reduce<OrchestrationV2Run | undefined>(
