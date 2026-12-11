@@ -265,8 +265,8 @@ const TOP_LEVEL: Exhaustive<ServerSettings> = {
   disabledSkills: "user",
   // When timed FYIs (failure, hold and usage notices) wake an owner; questions stay immediate.
   fyiFlushDelays: "agent",
-  // Only a project's override is used (projectAutoCompactLimits.fork.ts).
-  defaultAutoCompactLimits: projectAutoCompactLimits,
+  // Only a project's override is used (projectAutoCompactLimits.fork.ts); the top level does nothing.
+  defaultAutoCompactLimits: "internal",
 };
 
 // A project's override of a key belongs to whoever owns the key itself.
@@ -277,6 +277,7 @@ function projectOverrides(): Exhaustive<ProjectSettingsOverrides> {
   return {
     ...shared,
     providerInstances: { each: () => ({ fields: { enabled: "user" } }) },
+    defaultAutoCompactLimits: projectAutoCompactLimits,
   };
 }
 

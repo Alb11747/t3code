@@ -870,6 +870,8 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           commandId: yield* newCommandId(),
         })
         .pipe(Effect.mapError(projectFailure));
+      // Saved after the project update; the schema already enforces the floor, so only a
+      // settings write failure can fail here, after the project's own fields were saved.
       if (autoCompactLimits !== undefined)
         yield* saveProjectAutoCompactLimits(input.projectId, autoCompactLimits);
       const saved = yield* readProjectAutoCompactLimits(input.projectId).pipe(
