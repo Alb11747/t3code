@@ -352,15 +352,21 @@ export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEn
   if (isThreadInboxNotice(item)) return <ThreadInboxRow entry={props.workEntry} />;
   const childThreadId =
     item?.type === "notification" ? notificationChildThreadId(item.source) : undefined;
-  if (item?.type !== "notification" || childThreadId === undefined) {
+  const taskIds =
+    item?.type === "notification" && item.source.kind === "delegated_task"
+      ? item.source.taskIds
+      : undefined;
+  // A task in a linked environment has no child thread here, so its one task id names the agent.
+  // A notice for several tasks also has none and keeps its combined summary row.
+  if (item?.type !== "notification" || (childThreadId === undefined && taskIds?.length !== 1)) {
     return <WorkEntryLogRow {...props} />;
   }
   const ctx = use(TimelineRowCtx);
   return (
     <SubagentNotificationLink
       parentRef={scopeThreadRef(ctx.activeThreadEnvironmentId, item.threadId)}
-      childThreadId={childThreadId}
-      taskIds={item.source.kind === "delegated_task" ? item.source.taskIds : undefined}
+      childThreadId={childThreadId ?? null}
+      taskIds={taskIds}
       outcome={item.outcome}
       wait={item.wait}
       waitReason={item.waitReason}
