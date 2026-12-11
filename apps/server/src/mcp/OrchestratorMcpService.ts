@@ -196,8 +196,10 @@ import {
   findScheduledTask,
   prefixlessDelegatedThreadId,
   readThreadAddressLink,
+  scheduledTaskNearMiss,
   trailingIdMatches,
 } from "./mcpAddresses.fork.ts";
+import { ambiguousMessage, findNearMiss, nearMissHint } from "./shortIds.fork.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
@@ -2598,6 +2600,17 @@ const make = Effect.gen(function* () {
       open.length > MAX_LISTED_TASKS ? `, and ${open.length - MAX_LISTED_TASKS} more` : "";
     const restoredId = prefixlessDelegatedThreadId(taskId);
     const canonicalHint = restoredId === undefined ? "" : ` Check the full ID \`${restoredId}\`.`;
+    // Fork: a near-miss among every task this thread delegated, settled ones included.
+    const owned = (yield* loadThreadRecords(scope.thread.threadId, ["subagents"])).subagents.filter(
+      (task) => task.origin === "app_owned" && task.threadId === scope.thread.threadId,
+    );
+    const nearMiss =
+      restoredId === undefined
+        ? findNearMiss(
+            taskId,
+            owned.map((task) => ({ id: task.id, title: task.title ?? undefined })),
+          )
+        : undefined;
     return yield* failure(
       "task_not_found",
       `No delegated task with id ${taskId} exists on thread ${scope.thread.threadId}. ` +
@@ -2605,6 +2618,7 @@ const make = Effect.gen(function* () {
           ? "This thread has no open delegated tasks."
           : `Open delegated tasks on this thread: ${listed}${more}.`) +
         canonicalHint +
+        (nearMiss === undefined ? "" : nearMissHint(nearMiss)) +
         " To read a thread you did not delegate, use t3_thread_read with its thread address.",
     );
   });
@@ -2656,7 +2670,11 @@ const make = Effect.gen(function* () {
     if (matches.length > 1) {
       return yield* failure(
         "invalid_request",
-        "This address matches more than one of your delegated tasks. Pass the exact taskId from delegate_task.",
+        ambiguousMessage(
+          taskId,
+          "of your delegated tasks",
+          matches.map((task) => ({ id: task.id, title: task.title ?? undefined })),
+        ),
       );
     }
     return matches[0];
@@ -3291,7 +3309,8 @@ const make = Effect.gen(function* () {
     if (task === undefined) {
       return yield* failure(
         "task_not_found",
-        `Scheduled task ${scheduledTaskId} was not found. Find its scheduledTaskId with list_scheduled_tasks.`,
+        `Scheduled task ${scheduledTaskId} was not found. Find its scheduledTaskId with list_scheduled_tasks.` +
+          scheduledTaskNearMiss(tasks, scheduledTaskId),
       );
     }
     yield* requireScheduledTaskWithinLimits(task, limits);

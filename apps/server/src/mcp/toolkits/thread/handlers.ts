@@ -44,7 +44,7 @@ import type * as ThreadManagement from "../../../orchestration-v2/ThreadManageme
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
-import { findScheduledTask } from "../../mcpAddresses.fork.ts";
+import { findScheduledTask, scheduledTaskNearMiss } from "../../mcpAddresses.fork.ts";
 import {
   isPassiveInboxRun,
   queuedRunsInDeliveryOrder,
@@ -219,7 +219,8 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         return yield* new OrchestratorMcpFailure({
           code: "invalid_request",
           message:
-            "The scheduled task was not found. Find its scheduledTaskId with list_scheduled_tasks.",
+            "The scheduled task was not found. Find its scheduledTaskId with list_scheduled_tasks." +
+            scheduledTaskNearMiss(tasks, input.taskId),
         });
       const { task, threadId } = yield* scheduler
         .runNow({ id: existing.id })

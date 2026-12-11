@@ -737,6 +737,15 @@ export interface OrchestratorV2Shape {
   readonly findThreadIdentity: (
     threadId: ThreadId,
   ) => Effect.Effect<Pick<OrchestrationV2AppThread, "deletedAt"> | null, OrchestratorV2Error>;
+  /** Fork: live thread ids for near-miss hints; see ProjectionStore. */
+  readonly listThreadIdHints: () => Effect.Effect<
+    ReadonlyArray<{
+      readonly threadId: ThreadId;
+      readonly title: string;
+      readonly archived: boolean;
+    }>,
+    OrchestratorV2Error
+  >;
   /** Fork: prefix and optional native UUID lookup; see ProjectionStore. */
   readonly findThreadIdsContaining: (
     hex: string,
@@ -23661,6 +23670,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return findThread(threadId).pipe(
         Effect.map((thread) => (thread === null ? null : { deletedAt: thread.deletedAt })),
       );
+    }),
+    listThreadIdHints: Effect.fn("OrchestratorV2.listThreadIdHints")(function () {
+      return projectionStore.listThreadIdHints().pipe(Effect.mapError(shellProjectionError));
     }),
     findThreadIdsContaining: Effect.fn("OrchestratorV2.findThreadIdsContaining")(
       function (hex, nativeOwner) {

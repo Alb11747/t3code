@@ -11,23 +11,21 @@ import * as Predicate from "effect/Predicate";
 
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
+import {
+  ambiguousMessage,
+  decodeFully,
+  decodeOnce,
+  findNearMiss,
+  nearMissHint,
+  shortIdPrefix,
+  trailingIdMatches,
+  trailingIdToken,
+} from "./shortIds.fork.ts";
 import { unavailable } from "./threadAccess.ts";
 
-/** Fewer hex digits would make collisions between a busy machine's threads common. */
-const SHORT_THREAD_ID_MIN_HEX = 8;
-/** Enough to list an ambiguous short id's candidates; a longer prefix narrows the rest. */
-const CANDIDATE_LIMIT = 10;
+export { trailingIdMatches };
+
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-
-const decode = (text: string) => {
-  try {
-    return decodeURIComponent(text);
-  } catch {
-    return text;
-  }
-};
-
-const decodeFully = (text: string) => decode(decode(decode(text)));
 
 const delegatedTaskThreadPrefix = "thread:delegated-task:";
 const delegatedTaskNodePrefix = "node:delegated-task:";
@@ -73,32 +71,18 @@ export const delegatedTaskAddresses = (address: string, kind: "thread" | "node")
       addresses.add(prefix + suffix);
       addresses.add(prefix + encodeURIComponent(suffix));
     }
-    const next = decode(decoded);
+    const next = decodeOnce(decoded);
     if (next === decoded) break;
     decoded = next;
   }
   return [...addresses];
 };
 
-/**
- * The lowercase prefix a short id names, or null when the text is not one. Hyphens may stay in,
- * so a whole trailing UUID (`mcp:<uuid>`, a delegate's task UUID) or a copied part of one resolves.
- */
-const shortThreadIdPrefix = (text: string): string | null =>
-  /^[0-9a-f][0-9a-f-]*$/i.test(text) && text.replaceAll("-", "").length >= SHORT_THREAD_ID_MIN_HEX
-    ? text.toLowerCase()
-    : null;
+type ScheduledTaskLike = { readonly id: ScheduledTaskId; readonly title?: string };
 
-/** The uuid or hash a thread id ends with, decoded and lowercase. */
-const trailingThreadIdToken = (threadId: string): string =>
-  decodeFully(threadId).toLowerCase().split(":").at(-1) ?? "";
+const scheduledTaskCandidate = (task: ScheduledTaskLike) => ({ id: task.id, title: task.title });
 
-export const trailingIdMatches = (address: string, storedId: string): boolean => {
-  const prefix = shortThreadIdPrefix(address);
-  return prefix !== null && trailingThreadIdToken(storedId).startsWith(prefix);
-};
-
-export const findScheduledTask = <Task extends { readonly id: ScheduledTaskId }>(
+export const findScheduledTask = <Task extends ScheduledTaskLike>(
   tasks: ReadonlyArray<Task>,
   address: ScheduledTaskId,
 ) => {
@@ -116,17 +100,25 @@ export const findScheduledTask = <Task extends { readonly id: ScheduledTaskId }>
     : Effect.fail(
         new OrchestratorMcpFailure({
           code: "invalid_request",
-          message:
-            "This address matches more than one scheduled task. Pass the scheduledTaskId from list_scheduled_tasks.",
+          message: ambiguousMessage(address, "scheduled task", matches.map(scheduledTaskCandidate)),
         }),
       );
+};
+
+/** " Did you mean …?" for a scheduled task address that matched nothing, or "". */
+export const scheduledTaskNearMiss = (
+  tasks: ReadonlyArray<ScheduledTaskLike>,
+  address: ScheduledTaskId,
+) => {
+  const nearMiss = findNearMiss(address, tasks.map(scheduledTaskCandidate));
+  return nearMiss === undefined ? "" : nearMissHint(nearMiss);
 };
 
 /**
  * The T3 thread-id parameters tools take. Listed, not matched by name: `reviewThreadId` names a
  * forge review conversation, which must reach the forge as given.
  */
-const THREAD_ID_PARAMETERS = new Set([
+export const THREAD_ID_PARAMETERS: ReadonlySet<string> = new Set([
   "threadId",
   "targetThreadId",
   "senderThreadId",
@@ -165,7 +157,7 @@ export const resolveThreadAddresses = Effect.fn("mcp.resolveThreadAddresses")(fu
     const isTaskHandle =
       decoded.startsWith(delegatedTaskNodePrefix) || decoded.startsWith(delegatedTaskItemPrefix);
     const alternates = isTaskHandle ? [] : delegatedTaskAddresses(address, "thread");
-    const search = shortThreadIdPrefix(address);
+    const search = shortIdPrefix(address);
     const hasAlternate = decoded !== address || alternates.some((id) => id !== address);
     if (search === null && restoredId === undefined && !hasAlternate && !isTaskHandle) continue;
     // Toolkits that never read threads do not provide the service; their ids stay as given.
@@ -266,20 +258,19 @@ export const resolveThreadAddresses = Effect.fn("mcp.resolveThreadAddresses")(fu
     const matches = contained
       .filter(
         (row) =>
-          !row.nativeMatch &&
-          !row.deleted &&
-          trailingThreadIdToken(row.threadId).startsWith(search),
+          !row.nativeMatch && !row.deleted && trailingIdToken(row.threadId).startsWith(search),
       )
       .map((row) => row.threadId);
     if (matches.length > 1) {
       const scope = yield* McpInvocationContext.McpInvocationContext;
-      const listed = matches
-        .slice(0, CANDIDATE_LIMIT)
-        .map((id) => `- \`${id}\` ${McpInvocationContext.threadLinkFor(scope, id)}`);
-      const more = matches.length > CANDIDATE_LIMIT ? "\n- (more not listed)" : "";
       return yield* new OrchestratorMcpFailure({
         code: "invalid_request",
-        message: `\`${value}\` matches more than one thread. Pass one of these full IDs:\n${listed.join("\n")}${more}`,
+        message: ambiguousMessage(
+          value,
+          "thread",
+          matches.map((id) => ({ id })),
+          ({ id }) => `\`${id}\` ${McpInvocationContext.threadLinkFor(scope, ThreadId.make(id))}`,
+        ),
       });
     }
     const selected = matches[0] ?? contained.find((row) => row.nativeMatch)?.threadId;
