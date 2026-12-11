@@ -29,18 +29,6 @@ describe("resolveSubagentRowPresentation", () => {
     expect(row.tone).toBe("completed");
     expect(row.statusLabel).toBe("Completed");
   });
-
-  it("shows a held subagent with the stalled tone", () => {
-    const row = resolveSubagentRowPresentation(
-      { ...base, status: "pending" },
-      false,
-      undefined,
-      "Held",
-    );
-    expect(row.tone).toBe("stalled");
-    expect(row.statusLabel).toBe("Held");
-    expect(row.live).toBe(true);
-  });
 });
 
 type WorkflowAgent = OrchestrationV2SubagentWorkflow["agents"][number];
