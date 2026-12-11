@@ -542,6 +542,11 @@ export const make = Effect.gen(function* () {
     const pending = pendingMoves.get(threadId);
     if (pending === undefined || !pending.dispatched) return null;
     const conversation = providerThread.nativeThreadRef?.nativeId;
+    // A move whose compaction is still to run waits, whatever conversation this turn is in.
+    const state = yield* pending.compaction;
+    if (state === "live") return null;
+    // A move replaced meanwhile is the newer move's to settle.
+    if (pendingMoves.get(threadId) !== pending) return null;
     if (providerThread.id !== pending.providerThreadId || conversation !== pending.session) {
       // Its confirmation named one conversation; a turn in another drops it rather than
       // dropping that conversation's thinking unasked.
@@ -552,9 +557,6 @@ export const make = Effect.gen(function* () {
       });
       return null;
     }
-    const state = yield* pending.compaction;
-    // A move replaced meanwhile is the newer move's to settle.
-    if (state === "live" || pendingMoves.get(threadId) !== pending) return null;
     // A confirmed switch always goes through: without its compaction it moves the whole context,
     // dropping the old account's thinking (a cold rewrite), rather than staying put.
     if (state === "ended") {

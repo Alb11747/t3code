@@ -1350,12 +1350,35 @@ export const make = Effect.gen(function* () {
     );
   // Refusals stay ThreadAccountError (the move no longer applies); anything else is a hub or
   // router failure the next turn start retries.
+  // A refusal while the thread's hub cannot be read (its account listing failed, or it has no
+  // key) says nothing about the move, so it is retried too.
+  const hubReadable = Effect.fn("ThreadAccounts.hubReadable")(function* (threadId: ThreadId) {
+    const thread = yield* threadOf(threadId);
+    const provider = (yield* providers.getProviders).find(
+      (candidate) => candidate.instanceId === thread.modelSelection.instanceId,
+    );
+    const source = provider ? hubSourceOf(provider, yield* sources.current) : null;
+    return (
+      !!source &&
+      source.error === undefined &&
+      source.accounts.length > 0 &&
+      (yield* sources.hub(source.id)) !== null
+    );
+  });
   applyMove = (input) =>
     change(input).pipe(
-      Effect.mapError((error) =>
-        isThreadAccountError(error)
-          ? error
-          : new AccountRouting.AccountMoveRetryable({ cause: error }),
+      Effect.catch((error) =>
+        Effect.gen(function* () {
+          if (!isThreadAccountError(error)) {
+            return yield* new AccountRouting.AccountMoveRetryable({ cause: error });
+          }
+          const readable = yield* hubReadable(input.threadId).pipe(
+            Effect.orElseSucceed(() => false),
+          );
+          return yield* readable
+            ? Effect.fail(error)
+            : Effect.fail(new AccountRouting.AccountMoveRetryable({ cause: error }));
+        }),
       ),
       Effect.map((result) => result.startsWith("moved")),
       Effect.ensuring(forgetPicks),

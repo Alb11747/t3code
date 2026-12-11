@@ -145,6 +145,8 @@ function testLayer(input: {
   readonly accountChoiceAt?: string;
   // Saves each choice command, as the orchestrator's projection does in the same transaction.
   readonly persistChoices?: boolean;
+  // While set, the hub's account listing failed, as a refresh records it.
+  readonly brokenListing?: { current: boolean };
 }) {
   const saved = new Map<string, { accountChoice: unknown; accountChoiceAt: string | undefined }>();
   const runsCodex = input.codex || input.separateCodexHub;
@@ -213,7 +215,15 @@ function testLayer(input: {
             }) as never,
           );
         }),
-      current: Effect.succeed(sources),
+      current: Effect.sync(() =>
+        input.brokenListing?.current
+          ? (sources.map((source) => ({
+              ...source,
+              accounts: [],
+              error: "Could not list hub accounts.",
+            })) as never)
+          : sources,
+      ),
       streamChanges: Stream.make(sources),
       routerAlias: () => Effect.succeed((alias) => input.renamed?.[alias] ?? alias),
       removedEndAlias: (_sourceId, _hub, alias) => Effect.succeed(input.renamed?.[alias] ?? alias),
@@ -1078,6 +1088,77 @@ describe("ThreadAccountService.set on a router with account choices", () => {
       expect(overrides).toHaveLength(2);
     }),
   );
+});
+
+describe("ThreadAccountService deferred moves on an unreadable hub", () => {
+  it.effect("retries a compacted move while the hub's account listing fails", () => {
+    const commands: OrchestrationV2ServerCommand[] = [];
+    const pins: Array<Parameters<UsageLimitSources.UsageLimitSources["Service"]["pin"]>[1]> = [];
+    const runs: Array<{ id: string; userMessageId: unknown; status: string }> = [];
+    const providerThreadId = ProviderThreadId.make("provider-thread:routed");
+    const turnItems: Array<{ readonly runId: string }> = [];
+    const attempts: Array<unknown> = [];
+    const brokenListing = { current: false };
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const routing = yield* ThreadAccountRouting.make;
+      const service = yield* ThreadAccountService.make.pipe(
+        Effect.provideService(ThreadAccountRouting.ThreadAccountRouting, routing),
+      );
+      expect(yield* service.move({ threadId, account: OTHER, stall: true })).toBe("pending");
+      const command = commands.at(-1) as unknown as { messageId: never };
+      runs.push({ id: "run:0", userMessageId: command.messageId, status: "completed" });
+      turnItems.push({
+        type: "compaction",
+        status: "completed",
+        runId: "run:0",
+        providerThreadId,
+        completedAt: DateTime.makeUnsafe(NOW),
+      } as never);
+      attempts.push({ runId: "run:0", providerThreadId, nativeThreadId: "native-session" });
+      const turnStart = routing.prepareTurn({
+        appThread: { id: threadId, accountChoice: null } as never,
+        providerThread: {
+          id: providerThreadId,
+          driver: "claudeAgent",
+          providerInstanceId: "claude",
+          nativeThreadRef: { nativeId: "native-session" },
+        } as never,
+        loadCompactions: Effect.succeed([]),
+      });
+      // The confirmed move waits out a failed listing instead of being dropped.
+      brokenListing.current = true;
+      expect(yield* turnStart).toBe(false);
+      expect(yield* service.pendingMove(threadId)).not.toBeNull();
+      brokenListing.current = false;
+      expect(yield* turnStart).toBe(true);
+      expect(pins).toMatchObject([{ account: OTHER, move: true }]);
+      expect(yield* service.pendingMove(threadId)).toBeNull();
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        testLayer({
+          owner: OWNER,
+          pins,
+          commands,
+          runs,
+          turnItems,
+          attempts,
+          brokenListing,
+          providerTurns: [
+            {
+              providerThreadId,
+              tokenUsage: {
+                usedTokens: 143_000,
+                promptCacheExpiresAt: DateTime.formatIso(DateTime.makeUnsafe(NOW + 30 * 60_000)),
+                updatedAt: DateTime.formatIso(DateTime.makeUnsafe(NOW - 1_000)),
+              },
+            },
+          ],
+        }),
+      ),
+    );
+  });
 });
 
 describe("ThreadAccountService.move (unowned cache)", () => {
