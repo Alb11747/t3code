@@ -7,6 +7,7 @@ import type * as RpcGroup from "effect/rpc/RpcGroup";
 import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 
 import { rpcRequestDuration, rpcRequestsTotal, withMetrics } from "./Metrics.ts";
+import { withRoutineRpcSpans } from "./RoutineTracing.fork.ts";
 
 type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
 
@@ -341,6 +342,8 @@ export const rpcInstrumentationLayer = Layer.succeed(RpcInstrumentation)((effect
             "rpc.aggregate": RPC_AGGREGATES[method as WsRpcMethod],
           },
         }),
+        // Fork: bulk client RPCs are routine, so the local trace file samples them.
+        withRoutineRpcSpans(method),
       ),
     ),
   );
