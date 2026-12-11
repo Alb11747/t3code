@@ -14,6 +14,8 @@ import {
 const DRIVERS = ["claudeAgent", "codex"] as const;
 
 /** Fork: a project's default compaction limit per provider, for threads that set none. */
+// Gap: a write replaces the whole map, so across several environments with different values,
+// editing one provider copies this target's other provider to the rest.
 export function ProjectAutoCompactLimitsRow() {
   const gt = useGT();
   const limits = useScopedSettings((settings) => settings.defaultAutoCompactLimits);
