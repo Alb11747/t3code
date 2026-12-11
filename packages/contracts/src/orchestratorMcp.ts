@@ -165,7 +165,7 @@ export const OrchestratorMcpLaunchCoordinator = Schema.optional(
 );
 export const OrchestratorMcpConfigureCoordinator = Schema.optional(
   Schema.Boolean.annotate({
-    description: `Quota router coordinator tier, ${coordinatorGuard} Set it on a coordinator, its standby or one taking over; false clears it, as on an outgoing coordinator. It can move a warm thread to another account instead of waiting. A live Claude process keeps its old mark until it restarts (cold cache, compaction); the read's coordinatorPending is true until then.`,
+    description: `Quota router coordinator tier, ${coordinatorGuard} Set it on a coordinator, its standby or one taking over; false clears it, as on an outgoing coordinator. It can move a warm thread to another account instead of waiting. A live Claude process running background work keeps its old mark until that work ends; the read's coordinatorPending is true until then.`,
   }),
 );
 

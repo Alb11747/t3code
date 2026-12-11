@@ -2818,23 +2818,15 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       else assert.notInclude(headers(), ": 1");
       yield* finish("00000000-0000-4000-8000-000000000a01");
 
-      // A marks-only change keeps a process whose cache is warm: a reopen recomputes per-launch
-      // context at the front of the request and could rewrite the whole cache.
-      // Marked while its task is still open: Coordinator alone changes.
-      const openTask = {
-        routerCoordinator: true,
-        routerDelegateUnderCoordinator: true,
-        routerWorkerUnderCoordinator: true,
-      };
-      yield* harness.runtime.startTurn(turn(2, openTask));
-      assert.lengthOf(harness.processQueues, 1);
-      assert.equal(yield* pending(true), router);
-      assert.isFalse(yield* pending(false));
-      yield* finish("00000000-0000-4000-8000-000000000a02");
-
-      // Once the cache is cold, the next turn reopens with the new marks.
-      yield* TestClock.adjust("6 minutes");
-      yield* harness.runtime.startTurn(turn(3, openTask));
+      // Marked while its task is still open: Coordinator alone changes. With no background work
+      // the warm process reopens at once; the resumed session reads the cache fully.
+      yield* harness.runtime.startTurn(
+        turn(2, {
+          routerCoordinator: true,
+          routerDelegateUnderCoordinator: true,
+          routerWorkerUnderCoordinator: true,
+        }),
+      );
       assert.lengthOf(harness.processQueues, router ? 2 : 1);
       if (router) assert.equal(headers(), "X-Team: blue\nX-T3-Router-Coordinator: 1");
       else assert.notInclude(headers(), ": 1");
@@ -2842,15 +2834,20 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
     }).pipe(Effect.scoped, Effect.provide(routerHubLayer)),
   );
 
-  it.effect("drops a settled task's Delegate mark that a pending Coordinator change kept", () =>
+  it.effect("keeps a Coordinator change pending only while background work runs", () =>
     Effect.gen(function* () {
       const { harness, turn, finish, pending, headers } = yield* routerMarksHarness(
         "https://gateway.example/api",
       );
       yield* harness.runtime.startTurn(turn(1, { routerDelegate: true, routerWorker: true }));
-      yield* finish("00000000-0000-4000-8000-000000000a21");
+      yield* harness.offerAndWait(wakeTaskStarted);
+      yield* harness.offerAndWait(cacheWrite("00000000-0000-4000-8000-000000000a21"));
+      yield* harness.offerAndWait(turnOneResult);
+      yield* Queue.take(harness.terminalReceipts);
+      assert.isTrue(yield* harness.hasPendingBackgroundWork);
 
-      // Marked while its task is open and warm: the process keeps sending Delegate for now.
+      // A reopen would end the background command, so the process keeps its marks and the turn
+      // is never refused for a marks-only change.
       yield* harness.runtime.startTurn(
         turn(2, {
           routerCoordinator: true,
@@ -2859,44 +2856,31 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         }),
       );
       assert.lengthOf(harness.processQueues, 1);
+      assert.include(headers(), "X-T3-Router-Delegate: 1");
       assert.isTrue(yield* pending(true));
       yield* finish("00000000-0000-4000-8000-000000000a22");
 
-      // Once the task settles, Delegate is a real drop and reopens at once while still warm; the
-      // agent-started thread is still worker work under the Coordinator mark.
-      yield* harness.runtime.startTurn(
-        turn(3, { routerCoordinator: true, routerWorkerUnderCoordinator: true }),
-      );
+      // The task settles while the command still runs: the Delegate drop is a real change, so the
+      // turn is refused rather than carrying Delegate on the kept process.
+      const settled = { routerCoordinator: true, routerWorkerUnderCoordinator: true };
+      const refused = yield* harness.runtime.startTurn(turn(3, settled)).pipe(Effect.result);
+      assert.equal(refused._tag, "Failure");
+      if (refused._tag === "Failure") {
+        assert.instanceOf(
+          refused.failure.cause,
+          ClaudeAdapterV2.ClaudeBackgroundWorkBlocksQueryReplacementError,
+        );
+      }
+      assert.lengthOf(harness.processQueues, 1);
+
+      // Once the work ends, the next turn reopens with the Coordinator mark alone.
+      yield* harness.offerAndWait(wakeNotification);
+      assert.isFalse(yield* harness.hasPendingBackgroundWork);
+      yield* harness.runtime.startTurn(turn(4, settled));
       assert.lengthOf(harness.processQueues, 2);
       assert.equal(headers(), "X-Team: blue\nX-T3-Router-Coordinator: 1");
       assert.isFalse(yield* pending(true));
     }).pipe(Effect.scoped, Effect.provide(routerHubLayer)),
-  );
-
-  it.effect(
-    "keeps a cold process with background work when only its Coordinator mark changes",
-    () =>
-      Effect.gen(function* () {
-        const { harness, turn, pending, headers } = yield* routerMarksHarness(
-          "https://gateway.example/api",
-        );
-        yield* harness.runtime.startTurn(turn(1, { routerWorker: true }));
-        yield* harness.offerAndWait(wakeTaskStarted);
-        yield* harness.offerAndWait(cacheWrite("00000000-0000-4000-8000-000000000a11"));
-        yield* harness.offerAndWait(turnOneResult);
-        yield* Queue.take(harness.terminalReceipts);
-        assert.isTrue(yield* harness.hasPendingBackgroundWork);
-
-        yield* TestClock.adjust("6 minutes");
-        // Never refused for a marks-only change: the mark waits for the next reopen.
-        yield* harness.runtime.startTurn(
-          turn(2, { routerCoordinator: true, routerWorkerUnderCoordinator: true }),
-        );
-        assert.lengthOf(harness.processQueues, 1);
-        assert.include(headers(), "X-T3-Router-Worker: 1");
-        assert.isTrue(yield* pending(true));
-        assert.isTrue(yield* harness.hasPendingBackgroundWork);
-      }).pipe(Effect.scoped, Effect.provide(routerHubLayer)),
   );
 
   describe("compaction", () => {
