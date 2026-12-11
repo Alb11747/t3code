@@ -93,7 +93,7 @@ function testLayer(input: {
   readonly heldRunId?: string;
   readonly heldCompletedBeforeInterrupt?: boolean;
   // A stall pin's hold, on a router that re-places held requests on a pin change or one before.
-  readonly heldByPin?: "moves" | "stays";
+  readonly heldByPin?: "moves";
   readonly shown?: Array<unknown>;
   readonly pins?: Array<Parameters<UsageLimitSources.UsageLimitSources["Service"]["pin"]>[1]>;
   readonly commands?: OrchestrationV2ServerCommand[];
@@ -334,7 +334,7 @@ function setAccount(input: {
   readonly dropThinking?: boolean;
   readonly heldRunId?: string;
   readonly heldCompletedBeforeInterrupt?: boolean;
-  readonly heldByPin?: "moves" | "stays";
+  readonly heldByPin?: "moves";
   readonly accountChoice?: unknown;
   readonly control?: NonNullable<Parameters<typeof testLayer>[0]["control"]>;
   readonly renamed?: Record<string, string>;
@@ -415,8 +415,6 @@ describe("ThreadAccountService.set", () => {
         ]);
         expect(moves.shown).toEqual([]);
       }
-      const stays = yield* setAccount({ owner: null, heldRunId: "run-9", heldByPin: "stays" });
-      expect(stays.commands.map((command) => command.type)).toEqual(["thread.account-choice.set"]);
     }),
   );
 

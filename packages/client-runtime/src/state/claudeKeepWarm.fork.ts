@@ -111,7 +111,7 @@ export function threadWait(
 ): ClaudeWaitState | null {
   return (
     classifyWait(thread.keepWarmHold) ??
-    (thread.keepWarmStalled === true && thread.keepWarmHold === undefined
+    (thread.keepWarmStalled === true && thread.keepWarmHold == null
       ? { kind: "stalled", reason: null, accountBlocked: false }
       : null)
   );
@@ -238,7 +238,8 @@ export function keepWarmHoldActions(input: {
         ? "router"
         : null;
   const allowFallback = waitsForPin && !accounts?.owner && hasAlternative;
-  const pause = !pinLike || hold.resetUnknown !== true;
+  // A pause resumes at the reset, so it needs a known one; the server refuses it otherwise.
+  const pause = hold.resetUnknown !== true;
   return {
     runNow,
     switchAccount,
@@ -328,6 +329,14 @@ export function keepWarmHoldCopy(
   const account = hold.account
     ? resolve(msg`Claude account ${{ account: hold.account }}`)
     : "Claude";
+  if (hold.resetUnknown) {
+    return {
+      title,
+      description: resolve(
+        msg`The prompt cache on ${{ account }} is kept warm while it waits. The router knows no reset and checks again ${{ releaseAt }}.`,
+      ),
+    };
+  }
   if (hold.routerReason) {
     return {
       title,

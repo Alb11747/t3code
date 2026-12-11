@@ -379,6 +379,43 @@ it.effect("shows the router's root row for a session, never preferring a kind", 
   }).pipe(Effect.provide(layer), Effect.scoped);
 });
 
+// Review of the hold-stall rework: a root pin row with an "unknown" window lost to a subagent's
+// newer stall row that started in the same turn, so the held turn showed as stalled.
+it.effect("keeps a root pin row of this turn ahead of a subagent's newer stall row", () => {
+  const { layer } = fixture({
+    status: 200,
+    body: {
+      held: [
+        {
+          session: "root",
+          kind: "pin",
+          reason: "no_room",
+          since: "2026-11-03T13:00:00Z",
+          release_at: "2026-11-03T13:30:00Z",
+          reset_at: "2026-11-03T15:00:00Z",
+          window: "unknown",
+          root_request: true,
+        },
+        {
+          session: "root",
+          kind: "keep_warm",
+          since: "2026-11-03T13:10:00Z",
+          release_at: "2026-11-03T13:40:00Z",
+          reset_at: "2026-11-03T15:00:00Z",
+        },
+      ],
+    },
+  });
+  return Effect.gen(function* () {
+    const keepWarm = yield* ClaudeKeepWarm.ClaudeKeepWarm;
+    const root = fakeSession("root", 1, Date.parse("2026-11-03T12:55:00Z"));
+    yield* keepWarm.register(root.session);
+    yield* TestClock.adjust("30 seconds");
+    assert.equal(root.shown[0]?.kind, "pin");
+    assert.equal(root.shown[0]?.routerReason, "no_room");
+  }).pipe(Effect.provide(layer), Effect.scoped);
+});
+
 it.effect.each([
   { reason: "short_cap", explanation: "short-session cap" },
   { reason: "protected_reserve", explanation: "usage reserve" },

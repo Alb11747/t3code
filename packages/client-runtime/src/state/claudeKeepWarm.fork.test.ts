@@ -154,6 +154,12 @@ describe("keepWarmHoldActions", () => {
       stopTurn: true,
     });
     expect(actionsFor(pinHold).stopTurn).toBe(false);
+    // A stall with no known reset cannot pause either; the server would refuse it.
+    const { kind: _kind, ...stall } = pinHold;
+    expect(actionsFor({ ...stall, resetUnknown: true }).pause).toBe(false);
+    expect(
+      keepWarmHoldCopy({ ...stall, resetUnknown: true }, (iso) => `<${iso}>`).description,
+    ).toContain(`The router knows no reset and checks again <${pinHold.releaseAt}>`);
     // Still loading: the hub may yet list another account.
     const loading = { hold: { ...pinHold, resetUnknown: true }, model: null, now: NOW };
     expect(keepWarmHoldActions({ ...loading, accounts: undefined }).stopTurn).toBe(false);
@@ -224,7 +230,8 @@ describe("threadWait", () => {
       threadWait({ keepWarmStalled: true, keepWarmHold: { ...hold, kind: "pin" } })?.kind,
     ).toBe("held");
     expect(threadWait({ keepWarmStalled: false, keepWarmHold: null })).toBeNull();
-    // A server that predates `keepWarmHold` sends only the flag.
+    // A server that predates `keepWarmHold` sends only the flag; clients store its absence as null.
+    expect(threadWait({ keepWarmStalled: true, keepWarmHold: null })?.kind).toBe("stalled");
     expect(threadWait({ keepWarmStalled: true })).toEqual({
       kind: "stalled",
       reason: null,
