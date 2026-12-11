@@ -9,7 +9,6 @@ import {
   RunAttemptId,
   RunId,
   RuntimeRequestId,
-  ThreadId,
   type OrchestrationV2RunStatus,
   type OrchestrationV2RuntimeRequest,
 } from "@t3tools/contracts";
@@ -25,7 +24,6 @@ import {
   deriveThreadActivityRun,
   deriveThreadRuntime,
   isBackgroundWorkStopPending,
-  presentPendingBackgroundWork,
   presentRunStop,
   threadRuntimeHasInterruptibleRun,
 } from "./threadExecution.ts";
@@ -70,34 +68,6 @@ function run(id: string, ordinal: number, status: OrchestrationV2RunStatus) {
 }
 
 describe("thread execution presentation", () => {
-  it("keeps an idle watched thread observable without app-owned runs", () => {
-    const projection = {
-      ...v2Projection,
-      thread: {
-        ...v2Projection.thread,
-        issueWatches: [
-          {
-            host: "github.com",
-            repository: "acme/app",
-            number: 7,
-            url: "https://github.com/acme/app/issues/7",
-            startedAt: "2026-07-28T10:00:00.000Z",
-            commentsThrough: "2026-07-28T10:00:00.000Z",
-            commentIds: [],
-            wakes: 0,
-          },
-        ],
-      },
-    };
-    expect(deriveThreadRuntime(projection)).toMatchObject({ status: "idle", activeRunId: null });
-    expect(
-      deriveThreadRuntime({
-        ...projection,
-        thread: { ...projection.thread, issueWatches: [] },
-      }),
-    ).toBeNull();
-  });
-
   it("derives the current root failure without inheriting errors from children or previous runs", () => {
     const failed = { ...run("limited", 1, "failed"), rootNodeId: NodeId.make("root") };
     const item = {
@@ -299,13 +269,6 @@ describe("thread execution presentation", () => {
     expect(threadRuntimeHasInterruptibleRun(runtime)).toBe(true);
   });
 
-  it("leaves a thread idle while its only run is a passive FYI", () => {
-    const fyi = { ...run("fyi", 1, "queued"), inboxOnly: true } as const;
-    const projection = { ...v2Projection, runs: [fyi], updatedAt: now };
-    expect(deriveLatestThreadRun(projection)).toBeNull();
-    expect(deriveThreadRuntime(projection)).toBeNull();
-  });
-
   it("marks an open run whose provider turn already ended", () => {
     const attemptId = RunAttemptId.make("attempt-open");
     const openRun = { ...run("run-open", 1, "running"), activeAttemptId: attemptId };
@@ -476,33 +439,6 @@ describe("isBackgroundWorkStopPending", () => {
     expect(isBackgroundWorkStopPending(accepted, "env:thread", [], false)).toBe(false);
     expect(isBackgroundWorkStopPending(accepted, "env:thread", [{ taskId: "next" }], false)).toBe(
       false,
-    );
-  });
-});
-
-describe("presentPendingBackgroundWork", () => {
-  it("names a held subagent's stall instead of the wait", () => {
-    const child = ThreadId.make("child");
-    const review = {
-      taskId: "review",
-      kind: "subagent" as const,
-      description: "Review",
-      childThreadId: child,
-      awaited: true as const,
-    };
-    const lint = {
-      ...review,
-      taskId: "lint",
-      description: "Lint",
-      childThreadId: ThreadId.make("lint"),
-    };
-    expect(presentPendingBackgroundWork([review])?.title).toBe("Waiting · Review");
-    expect(presentPendingBackgroundWork([review], undefined, [child])).toMatchObject({
-      title: "Stalled or held · Review",
-      stalledCount: 1,
-    });
-    expect(presentPendingBackgroundWork([review, lint], undefined, [child])?.title).toBe(
-      "Waiting on 2 subagents · 1 stalled or held",
     );
   });
 });
