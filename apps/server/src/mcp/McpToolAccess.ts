@@ -37,12 +37,11 @@ import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { readThreadAddressLink, resolveThreadAddresses } from "./mcpAddresses.fork.ts";
 import {
   resolveEnvironmentAddress,
+  isHintableFailure,
   resolveIdAddresses,
   withNearMissHints,
 } from "./mcpIdAddresses.fork.ts";
 
-const isOrchestratorMcpFailure = (error: unknown): error is OrchestratorMcpFailure =>
-  Predicate.isTagged(error, "OrchestratorMcpFailure");
 import { stableCommandId, threadSendOperation } from "./OrchestratorMcpService.ts";
 import { isThreadAlias, resolveThreadAlias } from "../orchestration-v2/ThreadAlias.fork.ts";
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
@@ -523,7 +522,7 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
           Effect.flatMap((threadsResolved) => resolveIdAddresses(name, threadsResolved)),
           Effect.flatMap((resolved) =>
             handle(resolved).pipe(
-              Effect.catchIf(isOrchestratorMcpFailure, (error) =>
+              Effect.catchIf(isHintableFailure, (error) =>
                 withNearMissHints(name, resolved, error),
               ),
             ),

@@ -20,6 +20,7 @@ import {
   resolveIdAddresses,
   withNearMissHints,
 } from "./mcpIdAddresses.fork.ts";
+import { IssueProjectNotFoundError } from "./toolkits/issues/tools.ts";
 
 const callerThread = ThreadId.make("thread:caller");
 const scope: McpInvocationContext.McpInvocationScope = {
@@ -114,6 +115,46 @@ it.effect("resolves short project IDs, lists ambiguous ones and hints after a fa
       expect(
         yield* Effect.flip(withNearMissHints("t3_thread_search", { projectId: typo }, notFound)),
       ).toBe(notFound);
+    }),
+  ),
+);
+
+it.effect("hints an issue tool's unknown project, but not one without a tracker", () =>
+  run(
+    Effect.gen(function* () {
+      const typo = shells[0]!.id.replace("7b3d", "7b3e");
+      const hinted = yield* Effect.flip(
+        withNearMissHints("list_issues", {}, new IssueProjectNotFoundError({ projectId: typo })),
+      );
+      expect(hinted.message).toBe(
+        `Project ${typo} was not found. Did you mean \`${shells[0]!.id}\` ("T3 Code")?`,
+      );
+      const unknown = yield* Effect.flip(
+        withNearMissHints("list_issues", {}, new IssueProjectNotFoundError({ projectId: "nope" })),
+      );
+      expect(unknown.message).toContain("Project nope was not found. t3_project_list lists");
+      const untracked = new IssueProjectNotFoundError({ projectId: shells[1]!.id });
+      expect(yield* Effect.flip(withNearMissHints("list_issues", {}, untracked))).toBe(untracked);
+    }),
+  ),
+);
+
+it.effect("refuses a create_threads target in another environment, by any spelling", () =>
+  run(
+    Effect.gen(function* () {
+      const local = {
+        threads: [
+          { prompt: "a", target: { environmentId: "2b4c6d8e", projectId: "abcdef12" } },
+          { prompt: "b" },
+        ],
+      };
+      expect(yield* resolveIdAddresses("create_threads", local)).toEqual(local);
+      for (const environmentId of ["box", "9f8e7d6c-11", "elsewhere"]) {
+        const remote = yield* Effect.flip(
+          resolveIdAddresses("create_threads", { threads: [{ target: { environmentId } }] }),
+        );
+        expect(remote.message).toContain("use t3_thread_launch");
+      }
     }),
   ),
 );

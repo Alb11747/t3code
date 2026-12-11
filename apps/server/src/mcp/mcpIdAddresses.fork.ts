@@ -10,6 +10,8 @@ import * as PeerLinks from "../peer/PeerLinks.ts";
 import { ProjectService } from "../project/ProjectService.ts";
 import { readThreadAddressLink, THREAD_ID_PARAMETERS } from "./mcpAddresses.fork.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
+// Type only: the issues toolkit imports services this module must not load.
+import type { IssueProjectNotFoundError } from "./toolkits/issues/tools.ts";
 import {
   ambiguousMessage,
   findNearMiss,
@@ -165,6 +167,17 @@ const withField = (
   value: unknown,
 ): Record<string, unknown> => (record[key] === value ? record : { ...record, [key]: value });
 
+/** A target's `environmentId` resolved like any other; a typo with one close match fails. */
+const resolveTargetEnvironment = Effect.fn("mcp.resolveTargetEnvironment")(function* (
+  target: Record<string, unknown>,
+) {
+  if (typeof target.environmentId !== "string") return target;
+  const environmentId = yield* resolveEnvironmentAddress(EnvironmentId.make(target.environmentId), {
+    hint: true,
+  });
+  return withField(target, "environmentId", environmentId);
+});
+
 /**
  * Resolve project, environment and run short IDs in a tool's parameters before its handler runs.
  * Thread parameters must already be resolved, since run ordinals are read against them.
@@ -190,13 +203,25 @@ export const resolveIdAddresses = Effect.fn("mcp.resolveIdAddresses")(function* 
   }
   const scope = yield* McpInvocationContext.McpInvocationContext;
   let remoteTarget = false;
-  if (Predicate.isObject(next.target) && typeof next.target.environmentId === "string") {
-    const environmentId = yield* resolveEnvironmentAddress(
-      EnvironmentId.make(next.target.environmentId),
-      { hint: true },
-    );
-    remoteTarget = environmentId !== scope.environmentId;
-    next = withField(next, "target", withField(next.target, "environmentId", environmentId));
+  if (Predicate.isObject(next.target)) {
+    const target = yield* resolveTargetEnvironment(next.target);
+    remoteTarget =
+      typeof target.environmentId === "string" && target.environmentId !== scope.environmentId;
+    next = withField(next, "target", target);
+  }
+  // create_threads creates every thread here, so a target naming another environment would
+  // silently start locally. Its `target.projectId` stays as given: the threads inherit the
+  // caller's project and ignore it by design, so resolving it could only fail.
+  if (tool === "create_threads" && Array.isArray(next.threads)) {
+    for (const request of next.threads) {
+      if (!Predicate.isObject(request) || !Predicate.isObject(request.target)) continue;
+      const { environmentId } = yield* resolveTargetEnvironment(request.target);
+      if (typeof environmentId === "string" && environmentId !== scope.environmentId) {
+        return yield* invalid(
+          "create_threads creates threads in this environment. For a linked one, use t3_thread_launch with its environmentId; t3_environment_links lists them.",
+        );
+      }
+    }
   }
 
   if (typeof next.projectId === "string") {
@@ -278,6 +303,36 @@ const projectNearMiss = Effect.fn("mcp.projectNearMiss")(
   bestEffort("project", undefined as IdCandidate | undefined),
 );
 
+const isIssueProjectNotFound = (error: unknown): error is IssueProjectNotFoundError =>
+  Predicate.isTagged(error, "IssueProjectNotFoundError");
+
+/** Failures `withNearMissHints` may add to. */
+export const isHintableFailure = (
+  error: unknown,
+): error is OrchestratorMcpFailure | IssueProjectNotFoundError =>
+  Predicate.isTagged(error, "OrchestratorMcpFailure") || isIssueProjectNotFound(error);
+
+const PROJECT_FORMS_HINT =
+  " t3_project_list lists projects; pass a full project ID or 8+ hex digits from its end.";
+
+/**
+ * The issue tools name a project that does not exist the same way as one without a tracker. When
+ * no project has that ID, the failure says so and offers the one close project, or where to look.
+ * It becomes an OrchestratorMcpFailure, which every issue tool's failure schema accepts.
+ */
+const issueProjectHint = Effect.fn("mcp.issueProjectHint")(function* (
+  error: IssueProjectNotFoundError,
+) {
+  if (yield* projectExists(ProjectId.make(error.projectId))) return yield* error;
+  const nearMiss = findNearMiss(error.projectId, yield* projectCandidates());
+  return yield* new OrchestratorMcpFailure({
+    code: "invalid_request",
+    message: `Project ${error.projectId} was not found.${
+      nearMiss === undefined ? PROJECT_FORMS_HINT : nearMissHint(nearMiss)
+    }`,
+  });
+});
+
 /**
  * A failed lookup gains a "did you mean" naming the one ID close to an address the call passed:
  * a live or archived thread for `thread_not_found`, a project for a failure saying the project
@@ -286,8 +341,9 @@ const projectNearMiss = Effect.fn("mcp.projectNearMiss")(
 export const withNearMissHints = Effect.fn("mcp.withNearMissHints")(function* (
   tool: string,
   params: unknown,
-  error: OrchestratorMcpFailure,
+  error: OrchestratorMcpFailure | IssueProjectNotFoundError,
 ) {
+  if (isIssueProjectNotFound(error)) return yield* issueProjectHint(error);
   if (!Predicate.isObject(params)) return yield* error;
   const nearMiss =
     error.code === "thread_not_found"
