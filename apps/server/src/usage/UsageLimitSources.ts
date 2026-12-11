@@ -130,7 +130,7 @@ export class UsageLimitSources extends Context.Service<
     ) => Effect.Effect<string>;
   } & Pick<
     CliproxyApi,
-    "nextPick" | "pin" | "unpin" | "margin" | "subscriptionEnd" | "accountSwitches"
+    "nextPick" | "pin" | "unpin" | "margin" | "subscriptionEnd" | "accountSwitches" | "sessionCache"
   >
 >()("t3/usage/UsageLimitSources") {}
 
@@ -811,6 +811,7 @@ export const make = Effect.gen(function* () {
     margin: api.margin,
     subscriptionEnd: api.subscriptionEnd,
     accountSwitches: api.accountSwitches,
+    sessionCache: api.sessionCache,
     refresh,
     refreshCodexCreditPolicies: refreshCodexCreditPolicies(),
     updateCodexCreditPolicy,

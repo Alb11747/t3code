@@ -109,6 +109,17 @@ export function keepWarmHoldNotice(hold: ClaudeKeepWarmHold): {
 } {
   const account = hold.account === undefined ? "its account" : `account ${hold.account}`;
   const window = hold.window === "7d" ? "weekly" : "5-hour";
+  // Router rule 3.3: only a native subagent waits. Nothing refreshes this thread's own cache, so
+  // it counts as held, whatever the subagent's wait.
+  if (hold.subagentWait !== undefined) {
+    const wait = hold.subagentWait;
+    const where = wait.account ?? hold.account;
+    const on = where === undefined ? "" : ` on account ${where}`;
+    return {
+      state: "held",
+      body: `It waits on one of its own subagents, which the usage router ${wait.kind === "stall" ? "stalled" : "holds"}${on} until ${hold.resetUnknown ? hold.releaseAt : hold.resetAt}. This thread's own prompt cache is not kept warm; before it expires, T3 moves the subagent to the background so the thread can go on. You need not act.`,
+    };
+  }
   if (hold.kind !== "pin") {
     const why = hold.protectedReserve
       ? `the usage router is protecting ${account}'s usage reserve until ${hold.resetAt}`

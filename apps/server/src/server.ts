@@ -12,6 +12,7 @@ import * as PullRequestSyncReactor from "./orchestration-v2/PullRequestSyncReact
 import * as PullRequestWatchReactor from "./orchestration-v2/PullRequestWatchReactor.ts";
 import * as IssueWatchService from "./issueWatch/IssueWatchService.fork.ts";
 import * as DelegatedTaskHoldReactor from "./orchestration-v2/DelegatedTaskHoldReactor.fork.ts";
+import * as HeldSubagentReactor from "./orchestration-v2/HeldSubagentReactor.fork.ts";
 import * as EffectOutbox from "./orchestration-v2/EffectOutbox.ts";
 import * as RemoteReportToDelivery from "./peer/RemoteReportToDelivery.fork.ts";
 import * as ReportToNotices from "./orchestration-v2/ReportToNotices.fork.ts";
@@ -736,6 +737,7 @@ const layerThreadAccounts = ThreadAccountService.layer.pipe(Layer.provide(Projec
 
 const layerIdleCompactionService = IdleCompactionService.layer.pipe(
   Layer.provide(ProjectionStoreV2.layer),
+  Layer.provide(RuntimeLayer.layerRouterSessionCacheReaderProvided),
 );
 
 const layerIdleCompactionWorker = Layer.effectDiscard(
@@ -839,6 +841,11 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       yield* service.start();
     }),
   ).pipe(Layer.provide(DelegatedTaskHoldReactor.layer), Layer.provide(ProjectionStoreV2.layer)),
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      yield* (yield* HeldSubagentReactor.HeldSubagentReactor).start();
+    }),
+  ).pipe(Layer.provide(HeldSubagentReactor.layer), Layer.provide(ProjectionStoreV2.layer)),
   Layer.effectDiscard(
     Effect.gen(function* () {
       yield* (yield* OrchestrationMilestones.OrchestrationMilestones).start();

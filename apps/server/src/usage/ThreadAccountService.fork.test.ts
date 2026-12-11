@@ -4,6 +4,7 @@ import {
   ProviderThreadId,
   type ServerProvider,
   UsageLimitSourceError,
+  type RouterSessionCache,
   type UsageLimitSourceSnapshot,
   UsageLimitSourceId,
 } from "@t3tools/contracts";
@@ -100,6 +101,8 @@ function testLayer(input: {
   readonly control?: Effect.Success<
     ReturnType<UsageLimitSources.UsageLimitSources["Service"]["control"]>
   >;
+  // The router's current warm entry for the session (router 0.72); unsupported by default.
+  readonly sessionCache?: RouterSessionCache;
   readonly storedThreads?: ReadonlyArray<unknown>;
   readonly nativeIds?: Record<string, string>;
   readonly settings?: unknown;
@@ -212,6 +215,7 @@ function testLayer(input: {
           Effect.andThen(input.unpinError ? Effect.fail(input.unpinError) : Effect.void),
         ),
       control: () => Effect.succeed(input.control ?? {}),
+      sessionCache: () => Effect.succeed(input.sessionCache ?? { kind: "unsupported" }),
       margin: (_hub, margin) => Effect.sync(() => void input.controls?.push({ margin })),
       consumeResetCredit: (credit) =>
         Effect.sync(() => {
@@ -880,6 +884,36 @@ describe("ThreadAccountService.move (unowned cache)", () => {
       usage: warmUsage(190_000, -60_000),
       result: "applied",
     },
+    // Dec 9, 2026, router session 0525dc01 (T3 delegate 84426b0f): a stall stopped mid-wait left
+    // only its pre-stall usage, which looked cold although the router kept the cache warm. The
+    // router's entry decides: the move must compact first, not rewrite the cache cold.
+    {
+      name: "compacts first when the router keeps a stopped stall's cache warm",
+      usage: warmUsage(190_000, -30 * 60_000),
+      sessionCache: {
+        kind: "entry",
+        expiresAt: DateTime.formatIso(DateTime.makeUnsafe(NOW + 20 * 60_000)),
+        ttlMs: 3_600_000,
+      },
+      result: "pending",
+    },
+    // The router's answer outranks a later usage reading, in both directions.
+    {
+      name: "moves at once when the router says the cache is cold",
+      usage: warm,
+      sessionCache: { kind: "cold" },
+      result: "applied",
+    },
+    {
+      name: "moves at once when the router's entry expired before the usage reading's",
+      usage: warm,
+      sessionCache: {
+        kind: "entry",
+        expiresAt: DateTime.formatIso(DateTime.makeUnsafe(NOW - 60_000)),
+        ttlMs: 3_600_000,
+      },
+      result: "applied",
+    },
     {
       name: "moves a small conversation at once",
       usage: warmUsage(10_000, 30 * 60_000),
@@ -961,6 +995,7 @@ describe("ThreadAccountService.move (unowned cache)", () => {
           pins,
           commands,
           providerTurns: row.usage,
+          ...("sessionCache" in row ? { sessionCache: row.sessionCache } : {}),
           ...("held" in row ? { heldRunId: "run-7" } : {}),
           ...("heldByPin" in row ? { heldByPin: row.heldByPin } : {}),
           ...("routerPin" in row

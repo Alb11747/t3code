@@ -1105,8 +1105,12 @@ const make = Effect.gen(function* () {
         ? (steerableRun ?? latestActiveRun(target))
         : undefined;
     const held = autoTarget === undefined ? null : yield* keepWarm.find(input.threadId);
+    // Fork: a subagent-only wait holds no root request; a steer moves the subagent aside.
     const queuesForRouterHold =
-      held !== null && held.turn.runId === autoTarget?.id && held.turn.hold.released !== true;
+      held !== null &&
+      held.turn.runId === autoTarget?.id &&
+      held.turn.hold.released !== true &&
+      held.turn.hold.subagentWait === undefined;
     // After Stop, an explicit restart can start ahead of the held queue.
     const restartsAfterStop =
       input.mode === "restart" &&

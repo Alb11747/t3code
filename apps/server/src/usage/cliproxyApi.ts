@@ -3,7 +3,9 @@ import {
   IsoDateTime,
   ProviderDriverKind,
   UsageLimitSourceError,
+  type ClaudeKeepWarmHold,
   type ProviderConsumeResetCreditResult,
+  type RouterSessionCache,
   type ServerProviderUsageWindow,
   type UsageLimitSourceAccount,
   type UsageLimitSourceConfig,
@@ -148,6 +150,7 @@ interface RouterHold {
   readonly resetAt: string;
   readonly quotaWaitSince?: string;
   readonly resetUnknown?: boolean;
+  readonly subagentWait?: ClaudeKeepWarmHold["subagentWait"];
   readonly staysOnPinChange?: boolean;
   readonly window?: "7d";
 }
@@ -202,6 +205,19 @@ const Control = Schema.Struct({
           // 0.27.0: "steer" marks a hold bound by the provider's stall steer instead of a pin.
           control: Schema.optional(Schema.String),
           reason: Schema.optional(Schema.String),
+          // 0.72: a native subagent's wait folded into its parent's row; `native_subagent` marks
+          // a row where only the subagent waits.
+          native_subagent: Schema.optional(Schema.Boolean),
+          subagent_wait: Schema.optional(
+            Schema.NullOr(
+              Schema.Struct({
+                kind: Schema.optional(Schema.String),
+                account: Schema.optional(Schema.String),
+                reason: Schema.optional(Schema.String),
+                since: Schema.optional(Schema.String),
+              }),
+            ),
+          ),
         }),
       ),
     ),
@@ -307,6 +323,27 @@ const SubscriptionOutcomes = Schema.Struct({
   ),
 });
 const decodeSubscriptionOutcomes = Schema.decodeUnknownEffect(SubscriptionOutcomes);
+
+/**
+ * Reads quota router 0.72's `control/cache?session=` answer. JSON null or an empty object is the
+ * router saying nothing is warm; an answer this cannot read counts as no lookup. Older routers
+ * answer 400 (they require a message hash), which the caller maps to `unsupported`.
+ */
+export function decodeSessionCache(body: unknown): RouterSessionCache {
+  if (body === null || (typeof body === "object" && Object.keys(body).length === 0))
+    return { kind: "cold" };
+  const expiresAt =
+    typeof body === "object" ? (body as { readonly expires_at?: unknown }).expires_at : undefined;
+  const ttlMs =
+    typeof body === "object" ? (body as { readonly ttl_ms?: unknown }).ttl_ms : undefined;
+  const at =
+    typeof expiresAt === "string"
+      ? Option.getOrNull(Option.map(DateTime.make(expiresAt), DateTime.formatIso))
+      : null;
+  return at === null || typeof ttlMs !== "number" || !(ttlMs > 0)
+    ? { kind: "unsupported" }
+    : { kind: "entry", expiresAt: at, ttlMs };
+}
 
 const decodeCacheExpiry = Schema.decodeUnknownEffect(
   Schema.NullOr(
@@ -1083,7 +1120,31 @@ export const makeCliproxyApi = Effect.gen(function* () {
         .filter((pin) => pin.stall === true)
         .map((pin) => [bare(pin.session), pin.account]),
     );
-    const holds = (control.held ?? []).flatMap((held): ReadonlyArray<RouterHold> => {
+    const holds = (control.held ?? []).flatMap((held): ReadonlyArray<RouterHold> =>
+      withSubagentWait(held, rowHolds(held)),
+    );
+    return { holds, listing: control.accounts };
+
+    // 0.72: a `native_subagent` row is a wait of the subagent alone, never the root's.
+    function withSubagentWait(
+      held: NonNullable<(typeof control)["held"]>[number],
+      rows: ReadonlyArray<RouterHold>,
+    ): ReadonlyArray<RouterHold> {
+      const wait = held.subagent_wait;
+      if (held.native_subagent !== true || wait == null) return rows;
+      const since = iso(wait.since);
+      const subagentWait = {
+        kind: wait.kind === "stall" ? ("stall" as const) : ("hold" as const),
+        ...(wait.account === undefined ? {} : { account: wait.account }),
+        ...(wait.reason === undefined ? {} : { reason: wait.reason }),
+        ...(since === null ? {} : { since }),
+      };
+      return rows.map((row) => ({ ...row, subagentWait }));
+    }
+
+    function rowHolds(
+      held: NonNullable<(typeof control)["held"]>[number],
+    ): ReadonlyArray<RouterHold> {
       const releaseAt = iso(held.release_at);
       const resetAt = iso(held.reset_at);
       const policy =
@@ -1138,8 +1199,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
           ...(held.window === "7d" ? { window: "7d" as const } : {}),
         },
       ];
-    });
-    return { holds, listing: control.accounts };
+    }
   });
 
   /**
@@ -1351,6 +1411,17 @@ export const makeCliproxyApi = Effect.gen(function* () {
         };
   });
 
+  // Quota router 0.72: the conversation's current warm entry, whatever response made it.
+  const sessionCache = Effect.fn("CliproxyApi.sessionCache")(function* (
+    config: CliproxyHub,
+    session: string,
+  ) {
+    return yield* management(config, `control/cache?${new URLSearchParams({ session })}`).pipe(
+      Effect.map(decodeSessionCache),
+      Effect.orElseSucceed((): RouterSessionCache => ({ kind: "unsupported" })),
+    );
+  });
+
   const codexCreditPolicy = Effect.fn("CliproxyApi.codexCreditPolicy")(function* (
     config: CliproxyHub,
     change?: {
@@ -1537,6 +1608,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
     codexCreditPolicy,
     accountSwitches,
     cacheExpiry,
+    sessionCache,
     control,
     pin,
     unpin,

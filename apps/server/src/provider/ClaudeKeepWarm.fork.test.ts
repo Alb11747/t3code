@@ -934,3 +934,97 @@ it("counts a hold the router stamped slightly before the turn as the turn's own"
     ),
   );
 });
+
+// Router 0.72 folds a native subagent's wait into its parent's row (router rules 1.7 and 3.3).
+it.effect("marks a row where only a native subagent waits, and nothing else", () => {
+  const { layer } = fixture({
+    status: 200,
+    body: {
+      pins: [],
+      held: [
+        {
+          session: "child-only",
+          account: "account-d35f1b129b54c235",
+          kind: "keep_warm",
+          release_at: hold.releaseAt,
+          reset_at: hold.resetAt,
+          native_subagent: true,
+          subagent_wait: {
+            kind: "stall",
+            account: "account-d35f1b129b54c235",
+            reason: "five_hour",
+            since: "2026-11-03T13:00:00Z",
+          },
+        },
+        {
+          session: "root-wait",
+          kind: "keep_warm",
+          release_at: hold.releaseAt,
+          reset_at: hold.resetAt,
+          subagent_wait: { kind: "hold", account: "account-d35f1b129b54c235" },
+        },
+      ],
+    },
+  });
+  return Effect.gen(function* () {
+    const keepWarm = yield* ClaudeKeepWarm.ClaudeKeepWarm;
+    const child = fakeSession("child-only", 1);
+    const root = fakeSession("root-wait", 2);
+    yield* keepWarm.register(child.session);
+    yield* keepWarm.register(root.session);
+    yield* TestClock.adjust("30 seconds");
+    assert.deepEqual(child.shown, [
+      {
+        ...hold,
+        account: WARM,
+        subagentWait: {
+          kind: "stall",
+          account: WARM,
+          reason: "five_hour",
+          since: "2026-11-03T13:00:00.000Z",
+        },
+      },
+    ]);
+    assert.include(
+      ClaudeKeepWarm.describeKeepWarmHold(child.shown[0]!),
+      `A subagent of this thread is stalled with its prompt cache kept warm on ${WARM}`,
+    );
+    assert.deepEqual(root.shown, [hold]);
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});
+
+it.effect.each([
+  {
+    name: "an entry",
+    status: 200,
+    body: { expires_at: "2026-11-03T14:00:00Z", ttl_ms: 3_600_000 },
+    expected: { kind: "entry", expiresAt: "2026-11-03T14:00:00.000Z", ttlMs: 3_600_000 },
+  },
+  { name: "a cold session", status: 200, body: null, expected: { kind: "cold" } },
+  // Routers before 0.72 require a response hash.
+  {
+    name: "an older router",
+    status: 400,
+    body: { error: "session and message_hash are required" },
+    expected: { kind: "unsupported" },
+  },
+  {
+    name: "another endpoint",
+    status: 200,
+    body: null,
+    baseUrl: "https://elsewhere.test/api",
+    expected: { kind: "unsupported" },
+  },
+] as const)("reads the router's session cache entry: $name", (row) => {
+  const { requests, layer } = fixture({ status: row.status, body: row.body });
+  return Effect.gen(function* () {
+    const keepWarm = yield* ClaudeKeepWarm.ClaudeKeepWarm;
+    const result = yield* keepWarm.readSessionCache!(
+      "baseUrl" in row ? row.baseUrl : "https://hub.test/api",
+      "native-session",
+    );
+    assert.deepEqual(result, row.expected);
+    if (!("baseUrl" in row))
+      assert.deepInclude(requests.at(-1), { method: "GET", path: "/v0/management/control/cache" });
+  }).pipe(Effect.scoped, Effect.provide(layer));
+});

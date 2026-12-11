@@ -1,4 +1,4 @@
-import type { OrchestrationV2HistoricalMessage } from "@t3tools/contracts";
+import type { OrchestrationV2HistoricalMessage, RouterSessionCache } from "@t3tools/contracts";
 import {
   type AgentFeedbackMode,
   ChatAttachment,
@@ -1115,6 +1115,11 @@ export class ProviderAdapterV2 extends Context.Service<
     readonly checkEndpointReachable?: (input: {
       readonly cwd: string | null;
     }) => Effect.Effect<boolean | null, ProviderAdapterV2Error>;
+    /** Fork: the quota router's current warm entry for a native session, from the launch's hub. */
+    readonly readRouterSessionCache?: (input: {
+      readonly cwd: string | null;
+      readonly session: string;
+    }) => Effect.Effect<RouterSessionCache>;
     readonly planSelectionTransition: (
       input: ProviderSelectionTransitionInput,
     ) => Effect.Effect<ProviderSelectionTransitionPlan, ProviderAdapterV2Error>;

@@ -113,6 +113,8 @@ export interface IdleCompactionPolicy {
   readonly compactSnoozed: boolean;
   /** When scheduled tasks will next send to this thread. */
   readonly scheduledWakesMs: ReadonlyArray<number>;
+  /** Fork: the router's cache expiry in place of the usage reading; null when it says cold. */
+  readonly cacheExpiresAt?: string | null | undefined;
 }
 
 const DEFAULT_POLICY: IdleCompactionPolicy = {
@@ -209,7 +211,10 @@ export function idleCompactionWindow(
   const usedTokens = usages[0]?.usedTokens ?? 0;
   // A full cache hit inherits the previous TTL for that session when known.
   // Without an expiry, there is no deadline to use for arming the timer.
-  const expiresAt = usages[0]?.promptCacheExpiresAt;
+  const expiresAt =
+    policy.cacheExpiresAt === undefined
+      ? usages[0]?.promptCacheExpiresAt
+      : (policy.cacheExpiresAt ?? undefined);
   const endMs = expiresAt === undefined ? Number.NaN : Date.parse(expiresAt);
   if (!Number.isFinite(endMs) || nowMs >= endMs) return null;
   // Fork: a snooze's end starts no turn, so a thread unsnoozed before its cache expires is an

@@ -97,7 +97,11 @@ import {
 import { isProviderCommand, outputInstructions } from "./runOutput.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { idleCompactionUsageFilter } from "./IdleCompaction.ts";
+import { idleCompactionUsageFilter, lastStartedOrPendingRun } from "./IdleCompaction.ts";
+import {
+  RouterSessionCacheReader,
+  warmOnlyCompactionExpiry,
+} from "./IdleCompactionRouterCache.fork.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { TurnNotices } from "./turnNotices.fork.ts";
 import { coalesceInboxReports } from "./ReportInboxBatch.fork.ts";
@@ -510,6 +514,7 @@ export const layer: Layer.Layer<
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const threadAccountRouting = yield* ThreadAccountRouting.ThreadAccountRouting;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
+    const routerCache = yield* RouterSessionCacheReader;
     const threadUsage = yield* ThreadUsage.ThreadUsageCheck;
     const turnNotices = yield* TurnNotices;
     const settings = yield* ServerSettings.ServerSettingsService;
@@ -3272,9 +3277,17 @@ export const layer: Layer.Layer<
                   }).pipe(Effect.as(undefined)),
                 ),
               );
-        if (usage?.promptCacheExpiresAt !== undefined) {
-          promptCacheExpiresAt = Option.getOrUndefined(DateTime.make(usage.promptCacheExpiresAt));
-        }
+        // Fork: the router's entry outranks the usage reading after a stopped stall or for a move.
+        promptCacheExpiresAt = yield* warmOnlyCompactionExpiry(routerCache, {
+          usageExpiresAt: usage?.promptCacheExpiresAt,
+          accountMove: accountMoveCompaction,
+          previousRunStatus: lastStartedOrPendingRun(
+            projection.runs.filter((candidate) => candidate.ordinal < run.ordinal),
+          )?.status,
+          thread: projection.thread,
+          providerThread,
+          now,
+        });
       }
       const runningWrite = yield* eventSink.writeIfRunCurrent({
         threadId: projection.thread.id,

@@ -168,6 +168,7 @@ import {
   idleCompactionWarning,
   IDLE_COMPACTION_SEND_MARGIN_MS,
 } from "./IdleCompaction.ts";
+import { stoppedTurnRouterOverride, withCacheOverride } from "./IdleCompactionRouterCache.fork.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import {
   isCheckpointRestoreIsolated,
@@ -9705,7 +9706,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ),
             ),
           );
-        const deadline = expiry === undefined ? Number.NaN : Date.parse(expiry);
+        // Fork: after a stopped stall the router's entry outranks the stale usage reading.
+        const override = yield* stoppedTurnRouterOverride(projection, adapter, policy.cwd);
+        if (override === null) return idleCompactionRefusal.expired;
+        const deadline = Date.parse(withCacheOverride(expiry, override) ?? "");
         if (!Number.isFinite(deadline))
           return route === "warmOnlyRouterWithoutDeadline"
             ? true

@@ -5,6 +5,7 @@ import {
   type ClaudeKeepWarmHold,
   type OrchestratorMcpRunStartOutcome,
   type ProviderTurnId,
+  type RouterSessionCache,
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -153,6 +154,11 @@ export class ClaudeKeepWarm extends Context.Reference<{
     readonly promptCacheTtlMs: number;
     readonly promptCacheExpiresAt: string;
   } | null>;
+  /** Reads the router's current warm entry for the conversation, from the launch's own hub. */
+  readonly readSessionCache?: (
+    baseUrl: string,
+    session: string,
+  ) => Effect.Effect<RouterSessionCache>;
   /**
    * Stops holding the session until `until`, or with `switchAccount` moves it to another account
    * instead, failing when none can take it; a null `until` lets the proxy hold it again.
@@ -241,8 +247,10 @@ export const make = Effect.gen(function* () {
     readonly managementKey: string;
   }) {
     const { holds, listing } = yield* api.keepWarmHolds(config);
-    const unnamed = holds.flatMap(({ account }) =>
-      account === undefined || accountNames.has(nameKey(config, account)) ? [] : [account],
+    const unnamed = holds.flatMap(({ account, subagentWait }) =>
+      [account, subagentWait?.account].flatMap((name) =>
+        name === undefined || accountNames.has(nameKey(config, name)) ? [] : [name],
+      ),
     );
     if (unnamed.length > 0) {
       yield* nameAccounts(config, unnamed, listing).pipe(
@@ -251,12 +259,19 @@ export const make = Effect.gen(function* () {
         ),
       );
     }
-    return holds.map(({ account, ...hold }) => ({
+    const named = (name: string) => accountNames.get(nameKey(config, name)) ?? name;
+    return holds.map(({ account, subagentWait, ...hold }) => ({
       ...hold,
       hub: { sourceId: config.sourceId, url: config.url },
-      ...(account === undefined
+      ...(account === undefined ? {} : { account: named(account) }),
+      ...(subagentWait === undefined
         ? {}
-        : { account: accountNames.get(nameKey(config, account)) ?? account }),
+        : {
+            subagentWait:
+              subagentWait.account === undefined
+                ? subagentWait
+                : { ...subagentWait, account: named(subagentWait.account) },
+          }),
     }));
   });
 
@@ -495,6 +510,17 @@ export const make = Effect.gen(function* () {
     );
   };
 
+  // Only the hub this launch's endpoint names can speak for the conversation's cache.
+  const readSessionCache = Effect.fn("ClaudeKeepWarm.readSessionCache")(function* (
+    baseUrl: string,
+    session: string,
+  ) {
+    const config = yield* hubForEndpoint(baseUrl);
+    return config === null
+      ? ({ kind: "unsupported" } as const)
+      : yield* api.sessionCache(config, session);
+  });
+
   const readCacheExpiry = Effect.fn("ClaudeKeepWarm.readCacheExpiry")(function* (
     baseUrl: string,
     session: string,
@@ -514,6 +540,7 @@ export const make = Effect.gen(function* () {
     idleCompactionSupport,
     endpointReachable,
     readCacheExpiry,
+    readSessionCache,
   } satisfies (typeof ClaudeKeepWarm)["Service"];
 });
 
@@ -530,6 +557,8 @@ function formatWait(ms: number): string {
 }
 
 export function describeKeepWarmHold(hold: ClaudeKeepWarmHold): string {
+  // Router rule 3.3: when only the subagent waits, the parent's report says so.
+  if (hold.subagentWait !== undefined) return describeSubagentWait(hold, hold.subagentWait);
   const account = hold.account ?? "the chosen account";
   const timing = hold.resetUnknown
     ? `The router checks again at ${hold.releaseAt}.`
@@ -551,6 +580,18 @@ export function describeKeepWarmHold(hold: ClaudeKeepWarmHold): string {
   return hold.window === "7d"
     ? "Claude is nearly out of its weekly limit. Holding requests about once an hour to keep the prompt cache warm until the limit resets."
     : "Claude is nearly out of its 5-hour limit. Holding requests about once an hour to keep the prompt cache warm until the limit resets.";
+}
+
+function describeSubagentWait(
+  hold: ClaudeKeepWarmHold,
+  wait: NonNullable<ClaudeKeepWarmHold["subagentWait"]>,
+): string {
+  const account = wait.account ?? hold.account ?? "its account";
+  const state = wait.kind === "stall" ? "stalled with its prompt cache kept warm" : "held";
+  const timing = hold.resetUnknown
+    ? `The router checks again at ${hold.releaseAt}.`
+    : `The usage window resets at ${hold.resetAt}.`;
+  return `A subagent of this thread is ${state} on ${account}, and this thread waits on it. Its own prompt cache is not kept warm. ${timing}`;
 }
 
 export function routerHoldOutcome(

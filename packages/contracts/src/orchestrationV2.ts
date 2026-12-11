@@ -51,7 +51,7 @@ import {
 import { AuthMcpClientAccess } from "./auth.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
 import { CodexAdmissionContext } from "./providerUsageLimits.ts";
-import { ClaudeKeepWarmHold } from "./claudeKeepWarm.fork.ts";
+import { ClaudeHeldSubagentMove, ClaudeKeepWarmHold } from "./claudeKeepWarm.fork.ts";
 import { ThreadAccountChoice } from "./threadAccount.fork.ts";
 import { ThreadReportTo } from "./threadReportTo.fork.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
@@ -2408,6 +2408,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     type: Schema.Literal("system_notice"),
     message: Schema.String,
     keepWarm: Schema.optionalKey(ClaudeKeepWarmHold),
+    heldSubagent: Schema.optionalKey(ClaudeHeldSubagentMove),
     level: Schema.optional(OrchestrationV2SystemNoticeLevel),
     mcpSignIn: Schema.optional(OrchestrationV2McpSignIn),
     accountSwitch: Schema.optionalKey(OrchestrationV2AccountSwitch),
@@ -3513,6 +3514,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     type: Schema.Literal("system_notice"),
     message: Schema.String,
     keepWarm: Schema.optionalKey(ClaudeKeepWarmHold),
+    heldSubagent: Schema.optionalKey(ClaudeHeldSubagentMove),
     level: Schema.optional(OrchestrationV2SystemNoticeLevel),
     mcpSignIn: Schema.optional(OrchestrationV2McpSignIn),
     accountSwitch: Schema.optionalKey(OrchestrationV2AccountSwitch),

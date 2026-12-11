@@ -1125,6 +1125,16 @@ it.each([
       "then move it",
     ],
   },
+  // Router rule 3.3: only a native subagent waits, so the report must not call the root warm.
+  {
+    name: "a subagent-only stall",
+    hold: {
+      resetAt: "2026-12-08T05:00:00.000Z",
+      subagentWait: { kind: "stall", account: "max@example.com" },
+    },
+    state: "held",
+    says: ["one of its own subagents", "stalled on account max@example.com", "not kept warm"],
+  },
 ] as const)("describes $name as $state", ({ hold, state, says }) => {
   const notice = ReportToNotices.keepWarmHoldNotice({
     releaseAt: "2026-12-08T03:00:00.000Z",

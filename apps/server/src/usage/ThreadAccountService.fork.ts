@@ -55,6 +55,10 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import {
+  routerCacheOverride,
+  withCacheOverride,
+} from "../orchestration-v2/IdleCompactionRouterCache.fork.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import {
   isAutomaticCompletionRun,
@@ -72,7 +76,7 @@ import {
   controlExpiry,
 } from "../provider/ThreadAccountRouting.fork.ts";
 import * as Settings from "../serverSettings.ts";
-import { routerProviderOf } from "./cliproxyApi.ts";
+import { routerProviderOf, type CliproxyHub } from "./cliproxyApi.ts";
 import { makeAntigravityUsageFreshener } from "./antigravityUsageFreshness.fork.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
 import * as UsageResetSnoozeService from "./UsageResetSnoozeService.fork.ts";
@@ -806,6 +810,7 @@ export const make = Effect.gen(function* () {
   const compactsBeforeMove = Effect.fn("ThreadAccounts.compactsBeforeMove")(function* (
     threadId: ThreadId,
     providerThreadId: string,
+    router: { readonly hub: CliproxyHub; readonly session: string },
   ) {
     const { providerTurns, turnItems } = yield* orchestrator
       .getThreadRecords(threadId, ["providerTurns", "turnItems"], {
@@ -828,9 +833,15 @@ export const make = Effect.gen(function* () {
       )
     )
       return false;
-    // The compaction runs warm-only, which needs the expiry Claude reported: without one it skips.
-    if (usage.promptCacheExpiresAt === undefined) return false;
-    return DateTime.toEpochMillis(yield* DateTime.now) < Date.parse(usage.promptCacheExpiresAt);
+    // Fork: a stall's refreshes reach only the router, so its current entry outranks the usage
+    // reading, which a stopped or still-live stall leaves stale (Dec 9, 2026, session 0525dc01).
+    const expiresAt = withCacheOverride(
+      usage.promptCacheExpiresAt,
+      routerCacheOverride(yield* api.sessionCache(router.hub, router.session)),
+    );
+    // The compaction runs warm-only, which needs a known expiry: without one it skips.
+    if (expiresAt === undefined) return false;
+    return DateTime.toEpochMillis(yield* DateTime.now) < Date.parse(expiresAt);
   });
 
   // Where a move's own compaction stands: only a completed compaction item of its run counts.
@@ -1080,7 +1091,9 @@ export const make = Effect.gen(function* () {
     const cacheHolder = owner ?? pick?.current ?? null;
     const leavesCache = cacheHolder !== null && rename(cacheHolder) !== account;
     // The move wakes the router hold. Capture its run before the pin round-trip.
-    const held = leavesCache ? yield* keepWarm.find(input.threadId) : null;
+    const found = leavesCache ? yield* keepWarm.find(input.threadId) : null;
+    // Fork: a subagent-only wait (router 0.72) holds no request of the root's to stop.
+    const held = found?.turn.hold.subagentWait === undefined ? found : null;
     // A warm stall's request stops and continues after the compaction, which the proxy sends
     // unheld to the warm account. Other holds need their account now: a compaction would wait too.
     const warmHeld =
@@ -1105,7 +1118,7 @@ export const make = Effect.gen(function* () {
       (yield* matchingPins(target, [session], { noneListed: "empty" }))?.every(
         (pin) => rename(pin.account) === rename(cacheHolder),
       ) === true &&
-      (yield* compactsBeforeMove(input.threadId, providerThread.id))
+      (yield* compactsBeforeMove(input.threadId, providerThread.id, { hub: target.hub, session }))
     ) {
       // A compaction an earlier move queued, still to run, serves this move too.
       const reuse =

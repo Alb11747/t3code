@@ -1911,6 +1911,234 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
     },
   );
 
+  // Router rule 1.7 (user rule, Dec 10, 2026): a parent blocked in a foreground Agent call whose
+  // native subagent the router holds keeps no warm cache of its own. Before it expires, T3 moves
+  // the subagent to the background. No T3 cache miss preceded this; the rule is preventive.
+  describe("held subagent guard", () => {
+    const TOOL_USE_ID = "toolu-guard-foreground";
+    const TASK_ID = "task-guard-foreground";
+    const rootCacheWrite = (uuid: string, ttl: "5m" | "1h") =>
+      claudeSdkFrame({
+        type: "stream_event",
+        event: {
+          type: "message_start",
+          message: {
+            id: `message-${uuid}`,
+            usage: {
+              input_tokens: 10,
+              cache_creation_input_tokens: 1_000,
+              cache_creation: {
+                ephemeral_5m_input_tokens: ttl === "5m" ? 1_000 : 0,
+                ephemeral_1h_input_tokens: ttl === "1h" ? 1_000 : 0,
+              },
+            },
+          },
+        },
+        parent_tool_use_id: null,
+        uuid,
+        session_id: WAKE_NATIVE_SESSION,
+      });
+    const heldNotices = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
+      events.flatMap((event) =>
+        event.type === "turn_item.updated" &&
+        event.turnItem.type === "system_notice" &&
+        event.turnItem.heldSubagent !== undefined
+          ? [event.turnItem]
+          : [],
+      );
+
+    it.effect.each([
+      {
+        name: "moves the subagent 5 minutes before a 1-hour cache expires",
+        ttl: "1h",
+        actMs: 55 * 60_000,
+      },
+      {
+        name: "moves the subagent 2 minutes before a 5-minute cache expires",
+        ttl: "5m",
+        actMs: 3 * 60_000,
+      },
+      { name: "moves at once when the cache expiry is unknown", ttl: undefined, actMs: 0 },
+      { name: "reports a move Claude refused", ttl: "1h", actMs: 55 * 60_000, refuse: true },
+      {
+        name: "does nothing for the root's own wait",
+        ttl: "1h",
+        actMs: 55 * 60_000,
+        rootWait: true,
+      },
+      { name: "does nothing once the wait ended", ttl: "1h", actMs: 55 * 60_000, ended: true },
+    ] as const)("$name", (row) => {
+      const sessions: Array<ClaudeKeepWarm.ClaudeKeepWarmSession> = [];
+      return Effect.gen(function* () {
+        const calls: Array<string> = [];
+        const harness = yield* makeWakeHarnessWithOptions({
+          close: Queue.shutdown,
+          backgroundTasks: (toolUseId) =>
+            Effect.sync(() => {
+              calls.push(toolUseId);
+              return !("refuse" in row);
+            }),
+        });
+        const now = yield* DateTime.now;
+        const input = makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-held-subagent-guard"),
+          providerTurnOrdinal: 1,
+          text: "Audit the repo with a subagent.",
+          attachments: [],
+        });
+        yield* harness.runtime.startTurn(input);
+        if (row.ttl !== undefined)
+          yield* harness.offerAndWait(
+            rootCacheWrite("00000000-0000-4000-8000-000000003b01", row.ttl),
+          );
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "system",
+            subtype: "task_started",
+            task_id: TASK_ID,
+            tool_use_id: TOOL_USE_ID,
+            description: "Audit /deploy",
+            subagent_type: "general-purpose",
+            is_backgrounded: false,
+            task_type: "local_agent",
+            prompt: "Audit.",
+            uuid: "00000000-0000-4000-8000-000000003b02",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        const session = sessions[0]!;
+        const turn = (yield* session.turn)!;
+        const hold = {
+          resetAt: DateTime.formatIso(DateTime.add(now, { hours: 3 })),
+          releaseAt: DateTime.formatIso(DateTime.add(now, { minutes: 50 })),
+          account: "max@example.com",
+          ...("rootWait" in row
+            ? {}
+            : { subagentWait: { kind: "hold" as const, account: "max@example.com" } }),
+        };
+        yield* session.show(turn, hold);
+        // A repeated poll of the same wait arms nothing more.
+        yield* session.show(turn, hold);
+        if ("ended" in row) yield* session.show(turn, null);
+        if (row.actMs > 60_000) {
+          yield* TestClock.adjust(row.actMs - 60_000);
+          assert.deepEqual(calls, []);
+          yield* TestClock.adjust(60_000);
+        } else {
+          yield* TestClock.adjust(1);
+        }
+        if ("rootWait" in row || "ended" in row) {
+          yield* TestClock.adjust("2 hours");
+          assert.deepEqual(calls, []);
+          assert.deepEqual(heldNotices(harness.events), []);
+          return;
+        }
+        yield* harness.until(() => heldNotices(harness.events).length === 1);
+        assert.deepEqual(calls, [TOOL_USE_ID]);
+        const notice = heldNotices(harness.events)[0]!;
+        assert.deepInclude(notice, {
+          runId: input.runId,
+          status: "completed",
+          heldSubagent: {
+            outcome: "refuse" in row ? "failed" : "moved",
+            toolUseId: TOOL_USE_ID,
+            description: "Audit /deploy",
+            kind: "hold",
+            account: "max@example.com",
+            resetAt: hold.resetAt,
+          },
+        });
+        // Later polls of the same wait neither move nor report the subagent again.
+        yield* session.show(turn, hold);
+        yield* TestClock.adjust("1 minute");
+        assert.deepEqual(calls, [TOOL_USE_ID]);
+        assert.lengthOf(heldNotices(harness.events), 1);
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(ClaudeKeepWarm.ClaudeKeepWarm, {
+          register: (session) => Effect.sync(() => void sessions.push(session)),
+          find: () => Effect.succeed(null),
+          release: () => Effect.void,
+          forget: Effect.void,
+        }),
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      );
+    });
+
+    it.effect(
+      "keeps one notice across unchanged polls and opens a new one when the account changes",
+      () => {
+        const sessions: Array<ClaudeKeepWarm.ClaudeKeepWarmSession> = [];
+        return Effect.gen(function* () {
+          const harness = yield* makeWakeHarnessWithOptions({ close: Queue.shutdown });
+          const now = yield* DateTime.now;
+          yield* harness.runtime.startTurn(
+            makeClaudeTestTurnInput({
+              threadId: harness.threadId,
+              providerThread: harness.providerThread,
+              now,
+              attemptId: RunAttemptId.make("attempt-held-subagent-notice"),
+              providerTurnOrdinal: 1,
+              text: "Continue.",
+              attachments: [],
+            }),
+          );
+          const session = sessions[0]!;
+          const turn = (yield* session.turn)!;
+          const hold = {
+            resetAt: DateTime.formatIso(DateTime.add(now, { hours: 3 })),
+            releaseAt: DateTime.formatIso(DateTime.add(now, { minutes: 50 })),
+            subagentWait: { kind: "stall" as const, account: "max@example.com" },
+          };
+          yield* session.show(turn, hold);
+          const first = (yield* Queue.take(harness.systemNoticeReceipts)).turnItem;
+          assert.include(
+            first.type === "system_notice" ? first.message : "",
+            "A subagent of this thread is stalled",
+          );
+          yield* session.show(turn, hold);
+          yield* session.show(turn, {
+            ...hold,
+            subagentWait: { ...hold.subagentWait, account: "pro@example.com" },
+          });
+          assert.deepInclude((yield* Queue.take(harness.systemNoticeReceipts)).turnItem, {
+            id: first.id,
+            status: "completed",
+          });
+          const second = (yield* Queue.take(harness.systemNoticeReceipts)).turnItem;
+          assert.notEqual(second.id, first.id);
+          assert.deepInclude(second, { status: "running" });
+        }).pipe(
+          Effect.scoped,
+          Effect.provideService(ClaudeKeepWarm.ClaudeKeepWarm, {
+            register: (session) => Effect.sync(() => void sessions.push(session)),
+            find: () => Effect.succeed(null),
+            release: () => Effect.void,
+            forget: Effect.void,
+          }),
+          Effect.provide(
+            Layer.mergeAll(
+              IdAllocator.layer,
+              McpProviderSessions.layer,
+              NodeServices.layer,
+              NodeCrypto.layer,
+            ),
+          ),
+        );
+      },
+    );
+  });
+
   it.effect("pauses a compaction held by the weekly reserve", () => {
     const sessions: Array<ClaudeKeepWarm.ClaudeKeepWarmSession> = [];
     return Effect.gen(function* () {

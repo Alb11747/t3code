@@ -54,6 +54,7 @@ import { makeClaudeBoundaryReceiptRecovery } from "./ClaudeBoundaryReceipts.fork
 import * as ProviderSwitchService from "./ProviderSwitchService.ts";
 import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
 import * as ProviderTurnStartService from "./ProviderTurnStartService.ts";
+import * as RouterSessionCache from "./IdleCompactionRouterCache.fork.ts";
 import { layerThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
@@ -192,9 +193,20 @@ const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
   ),
 );
 
+// Fork: the quota router's warm entry, for warm-only compactions after a stopped stall.
+export const layerRouterSessionCacheReaderProvided = RouterSessionCache.layer.pipe(
+  Layer.provide(
+    Layer.merge(
+      ProviderAdapterRegistry.layerFromProviderInstanceRegistry,
+      layerRuntimePolicyProvided,
+    ),
+  ),
+);
+
 const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      layerRouterSessionCacheReaderProvided,
       layerContextHandoffServiceProvided,
       layerEventSink,
       IdAllocator.layer,

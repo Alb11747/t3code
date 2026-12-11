@@ -181,6 +181,8 @@ import {
   type ProviderUserInputAnswers,
   type ProviderThreadId,
   type RunId,
+  type RouterSessionCache,
+  type ClaudeHeldSubagentMove,
   type ResolvedMcpServer,
   type ThreadId,
   resolveIdleCompaction,
@@ -250,6 +252,7 @@ import * as ServerSettings from "../../serverSettings.ts";
 import { resolveAutoCompactLimit } from "../../provider/autoCompactLimit.fork.ts";
 import { prepareCompactionNotice } from "./compactionReminder.fork.ts";
 import * as ClaudeKeepWarm from "../../provider/ClaudeKeepWarm.fork.ts";
+import * as HeldSubagentGuard from "./ClaudeHeldSubagentGuard.fork.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
@@ -7566,6 +7569,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }),
       ),
     ),
+    readRouterSessionCache: Effect.fn("ClaudeAdapterV2.readRouterSessionCache")(
+      function* ({ cwd, session }) {
+        const baseUrl = yield* configuredBaseUrl(cwd);
+        return baseUrl === undefined || keepWarm.readSessionCache === undefined
+          ? ({ kind: "unsupported" } satisfies RouterSessionCache)
+          : yield* keepWarm.readSessionCache(baseUrl, session);
+      },
+      Effect.orElseSucceed((): RouterSessionCache => ({ kind: "unsupported" })),
+    ),
     getCapabilities: Effect.fn("ClaudeAdapterV2.getCapabilities")(function () {
       return Effect.succeed(ClaudeProviderCapabilitiesV2);
     }),
@@ -7590,6 +7602,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
       function* (input: ProviderAdapter.ProviderAdapterV2OpenSessionInput) {
         const promptSuggestionsEnabled = input.promptSuggestions ?? Effect.succeed(false);
         const sessionScope = yield* Effect.scope;
+        const heldSubagentGuard = HeldSubagentGuard.makeHeldSubagentGuard(sessionScope);
         const now = yield* DateTime.now;
         const session = providerSession({
           providerSessionId: input.providerSessionId,
@@ -11798,6 +11811,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           });
           const notice = state.notice;
           if (state.ended) return;
+          yield* heldSubagentGuard.observe(heldSubagentTurn(context), hold);
           const nowMs = yield* Clock.currentTimeMillis;
           const released = state.released?.hold;
           const expiresAt = released?.overrideUntil ?? released?.resetAt;
@@ -11836,7 +11850,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             shown.usageHoldOverride === hold.usageHoldOverride &&
             shown.window === hold.window &&
             shown.account === hold.account &&
-            shown.quotaWaitSince === hold.quotaWaitSince
+            shown.quotaWaitSince === hold.quotaWaitSince &&
+            HeldSubagentGuard.sameSubagentWait(shown, hold)
           ) {
             return;
           }
@@ -11844,8 +11859,11 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             hold,
             DateTime.toEpochMillis(context.startedAt),
           );
-          context.routerHoldRetryUntil = deadline === null ? undefined : deadline + retryGraceMs;
-          context.routerHoldIsPin = hold.kind === "pin";
+          // Fork: a subagent-only wait holds no root request (router rule 1.7).
+          const rootWait = hold.subagentWait === undefined;
+          context.routerHoldRetryUntil =
+            deadline === null || !rootWait ? undefined : deadline + retryGraceMs;
+          context.routerHoldIsPin = rootWait && hold.kind === "pin";
           // Clients read the newest notice, so the older one's mark needs no rewrite.
           state.released = null;
           releasedKeepWarmByConversation.delete(context.nativeThreadId);
@@ -11855,7 +11873,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             notice.hold.reason === hold.reason &&
             notice.hold.protectedReserve === hold.protectedReserve &&
             notice.hold.waitingForAccount === hold.waitingForAccount &&
-            notice.hold.usageHoldOverride === hold.usageHoldOverride;
+            notice.hold.usageHoldOverride === hold.usageHoldOverride &&
+            HeldSubagentGuard.sameSubagentWait(notice.hold, hold);
           // Completing the old item makes its queued owner notice stale.
           if (notice !== null && !sameHold) yield* emitKeepWarmNotice(context, notice, "completed");
           state.notice = {
@@ -19030,6 +19049,106 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           }
           const remaining = deadline - (yield* Clock.currentTimeMillis);
           yield* Fiber.joinAll(moves).pipe(Effect.timeoutOption(Math.max(0, remaining)));
+        });
+
+        // Fork: router rule 1.7, moving a held subagent before its blocked root's cache expires.
+        const heldSubagentTurn = (
+          context: ActiveClaudeTurnContext,
+        ): HeldSubagentGuard.HeldSubagentGuardTurn => ({
+          providerTurnId: context.providerTurnId,
+          currentHold: Ref.get(activeTurn).pipe(
+            Effect.map((active) =>
+              active === context && context.keepWarm?.ended !== true
+                ? (context.keepWarm?.notice?.hold ?? null)
+                : null,
+            ),
+          ),
+          foreground: Effect.gen(function* () {
+            const live = yield* Ref.get(queryContext);
+            if (live === null) return [];
+            const foreground: Array<HeldSubagentGuard.HeldSubagentForeground> = [];
+            for (const [taskId, subagent] of yield* Ref.get(sessionSubagentsByTaskId)) {
+              const toolUseId = subagent.runToolUseId;
+              if (
+                toolUseId === null ||
+                subagent.task.status !== "running" ||
+                subagent.task.parentNodeId !== subagent.rootNodeId ||
+                live.subagentsFromEarlierProcesses.has(subagent) ||
+                (yield* Ref.get(backgroundedSubagentTaskIds)).has(taskId) ||
+                (yield* isNestedSubagentTask(taskId))
+              )
+                continue;
+              foreground.push({ taskId, toolUseId, title: subagent.task.title ?? undefined });
+            }
+            return foreground;
+          }),
+          expiry: Effect.gen(function* () {
+            const live = yield* Ref.get(queryContext);
+            const usageMs =
+              live?.promptCacheExpiresAt === undefined
+                ? undefined
+                : Date.parse(live.promptCacheExpiresAt);
+            const baseUrl =
+              keepWarm.readSessionCache === undefined
+                ? undefined
+                : yield* configuredBaseUrl(context.input.runtimePolicy.cwd).pipe(
+                    Effect.orElseSucceed(() => undefined),
+                  );
+            const router =
+              baseUrl === undefined || keepWarm.readSessionCache === undefined
+                ? undefined
+                : yield* keepWarm.readSessionCache(baseUrl, context.nativeThreadId);
+            return {
+              expiresAtMs: HeldSubagentGuard.earlierExpiry(
+                Number.isFinite(usageMs) ? usageMs : undefined,
+                router?.kind === "entry" ? Date.parse(router.expiresAt) : undefined,
+              ),
+              ttlMs:
+                (router?.kind === "entry" ? router.ttlMs : undefined) ??
+                lastPromptCacheTtlMs.get(context.nativeThreadId),
+            };
+          }),
+          move: Effect.fnUntraced(function* (deadlineMs: number) {
+            const live = yield* Ref.get(queryContext);
+            if (live !== null) yield* backgroundForegroundSubagents(live, deadlineMs);
+            return yield* Ref.get(backgroundedSubagentTaskIds);
+          }),
+          report: Effect.fnUntraced(function* (move: ClaudeHeldSubagentMove) {
+            const nativeItemId = `held-subagent:${context.providerTurnId}:${move.toolUseId}`;
+            const now = yield* DateTime.now;
+            const message = HeldSubagentGuard.describeHeldSubagentMove(move);
+            yield* emitProviderEvent({
+              type: "turn_item.updated",
+              driver: CLAUDE_PROVIDER,
+              turnItem: {
+                id: idAllocator.derive.turnItemFromProviderItem({
+                  driver: CLAUDE_PROVIDER,
+                  nativeItemId,
+                }),
+                threadId: context.input.threadId,
+                runId: context.input.runId,
+                nodeId: context.input.rootNodeId,
+                providerThreadId: context.input.providerThread.id,
+                providerTurnId: context.providerTurnId,
+                nativeItemRef: {
+                  driver: CLAUDE_PROVIDER,
+                  nativeId: nativeItemId,
+                  strength: "weak",
+                },
+                parentItemId: null,
+                ordinal: yield* resolveItemOrdinal(context, nativeItemId),
+                type: "system_notice",
+                status: "completed",
+                title: message,
+                message,
+                heldSubagent: move,
+                ...(move.outcome === "failed" ? { level: "warning" as const } : {}),
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+              },
+            });
+          }),
         });
 
         // Fork: lets input waiting for a tool boundary reach a root blocked in foreground subagents.

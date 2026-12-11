@@ -45,8 +45,44 @@ export const ClaudeKeepWarmHold = Schema.Struct({
   released: Schema.optionalKey(Schema.Boolean),
   /** Explicit expiration of a usage-policy override. Legacy warm releases expire at resetAt. */
   overrideUntil: Schema.optionalKey(IsoDateTime),
+  /**
+   * Quota router 0.72: only a native subagent of the turn waits, while the root sits in its Agent
+   * call. The root's own cache is not refreshed, so this is not a root wait (rule 1.7).
+   */
+  subagentWait: Schema.optionalKey(
+    Schema.Struct({
+      kind: Schema.Literals(["stall", "hold"]),
+      account: Schema.optionalKey(Schema.String),
+      reason: Schema.optionalKey(Schema.String),
+      since: Schema.optionalKey(IsoDateTime),
+    }),
+  ),
 });
 export type ClaudeKeepWarmHold = typeof ClaudeKeepWarmHold.Type;
+
+/**
+ * T3 moved (or could not move) a held native subagent off its blocked root turn before the root's
+ * prompt cache expired (router rule 1.7). The server tells the parent through a message.
+ */
+export const ClaudeHeldSubagentMove = Schema.Struct({
+  outcome: Schema.Literals(["moved", "failed"]),
+  toolUseId: Schema.String,
+  description: Schema.optionalKey(Schema.String),
+  kind: Schema.Literals(["stall", "hold"]),
+  account: Schema.optionalKey(Schema.String),
+  reason: Schema.optionalKey(Schema.String),
+  resetAt: Schema.optionalKey(IsoDateTime),
+});
+export type ClaudeHeldSubagentMove = typeof ClaudeHeldSubagentMove.Type;
+
+/**
+ * The router's current warm entry for a conversation (quota router 0.72 `control/cache?session=`):
+ * `cold` is the router's answer that nothing is warm; `unsupported` is a router without the lookup.
+ */
+export type RouterSessionCache =
+  | { readonly kind: "entry"; readonly expiresAt: string; readonly ttlMs: number }
+  | { readonly kind: "cold" }
+  | { readonly kind: "unsupported" };
 
 /** A manual switch can pick an account even when its usage reading is unavailable. */
 export function hasHoldAccountChoice(
