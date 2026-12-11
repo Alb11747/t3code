@@ -178,7 +178,7 @@ function RoutingSection(props: {
           </h3>
           {routing.overrides.map((override) => (
             <RoutingRow
-              key={`override:${override.thread?.id ?? override.session}`}
+              key={`override:${override.thread?.id ?? override.session}:${override.version}`}
               title={sessionTitle(override.thread, override.session)}
               detail={[
                 override.account ? nameOf(override.account) : gt`Automatic`,

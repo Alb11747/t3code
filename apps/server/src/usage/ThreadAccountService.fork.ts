@@ -90,8 +90,9 @@ const unsupportedWait = (instanceId: ProviderInstanceId) =>
   );
 const MARGIN_ACTOR = "T3 Code";
 // The router's pick bases that keep a conversation on its account against a deliberate switch: a
-// warm-cache stay, a bound owner or a hold. Fallbacks (the chosen account is out) never count.
-const SWITCH_HOLDING_BASIS = /warm|owner|bound|hold|held|stay/i;
+// warm-cache stay, a bound conversation (`conversation`, control_next.go) or a hold. Fallbacks
+// (the chosen account is out) never count. Recheck against the router rewrite's names at cutover.
+const SWITCH_HOLDING_BASES = new Set(["warm", "conversation", "owner", "held", "keep_warm"]);
 const MAX_CONTROL_MS = 7 * 24 * 60 * 60 * 1000;
 // Composers poll the preview while visible and check it before each send; one read per hub,
 // session, model and kind serves every client and the picker for this long.
@@ -602,7 +603,7 @@ export const make = Effect.gen(function* () {
       current !== null &&
       current !== to &&
       alias(pick?.account) !== to &&
-      SWITCH_HOLDING_BASIS.test(pick?.basis ?? "")
+      SWITCH_HOLDING_BASES.has(pick?.basis ?? "")
         ? { to, current }
         : null;
     return {
@@ -946,7 +947,8 @@ export const make = Effect.gen(function* () {
   // Assigned below: `set` defers moves that later call it again.
   let applyMove: (
     input: ThreadAccountSetInput,
-  ) => Effect.Effect<boolean, ThreadAccountError> = () => Effect.succeed(false);
+  ) => Effect.Effect<boolean, ThreadAccountError | AccountRouting.AccountMoveRetryable> = () =>
+    Effect.succeed(false);
   const set = Effect.fn("ThreadAccounts.set")(function* (
     input: ThreadAccountSetInput,
     options?: { readonly compactFirst?: boolean },
@@ -979,10 +981,11 @@ export const make = Effect.gen(function* () {
         : sources.routerChoices(sourceId).pipe(Effect.map((state) => !!state?.capability));
     const overrides = yield* overridesOn(target?.source.id);
     // An explicit set wins over a newer override another client wrote: it stamps above it.
-    const restampAbove =
+    const superseded =
       overrides && providerThread !== undefined
         ? yield* accountRouting.supersededVersion(thread, providerThread)
         : undefined;
+    const restampAbove = superseded === undefined ? undefined : Math.trunc(superseded);
     const saveChoice = Effect.fn("ThreadAccounts.saveChoice")(function* (
       accountChoice: ThreadAccountChoice | null,
       move: boolean,
@@ -1013,11 +1016,12 @@ export const make = Effect.gen(function* () {
           commandId: CommandId.make(`${commandId}:restamp`),
           threadId: input.threadId,
           accountChoice,
-          restampAbove: outcome.version,
+          restampAbove: Math.trunc(outcome.version),
         });
         outcome = yield* send;
       }
-      return outcome.kind === "owed"
+      // A router that still answers older after the restamp keeps the other client's override.
+      return outcome.kind === "owed" || outcome.kind === "superseded"
         ? ("pin-may-linger" as const)
         : outcome.kind === "sent" && !outcome.moved
           ? ("switch-pending" as const)
@@ -1306,9 +1310,10 @@ export const make = Effect.gen(function* () {
         threadId: input.threadId,
       });
     }
-    // A deliberate switch: another account than the stored one or the one the router has the
-    // conversation on. The router moves it whatever its cache, since the user or agent asked.
-    const deliberate = !sameAccount || leavesCache;
+    // A deliberate switch to another account: the router moves it whatever its cache, since the
+    // user or agent asked. A same-account change reaching here only changes the wait (an
+    // unchanged choice returned above), which is never a switch.
+    const deliberate = !sameAccount;
     const sent = yield* saveChoice(
       {
         sourceId: target.source.id,
@@ -1343,8 +1348,15 @@ export const make = Effect.gen(function* () {
         result === "pending" ? Effect.void : dropPendingMove(input.threadId),
       ),
     );
+  // Refusals stay ThreadAccountError (the move no longer applies); anything else is a hub or
+  // router failure the next turn start retries.
   applyMove = (input) =>
-    asThreadAccountError(change(input)).pipe(
+    change(input).pipe(
+      Effect.mapError((error) =>
+        isThreadAccountError(error)
+          ? error
+          : new AccountRouting.AccountMoveRetryable({ cause: error }),
+      ),
       Effect.map((result) => result.startsWith("moved")),
       Effect.ensuring(forgetPicks),
     );
@@ -1444,7 +1456,9 @@ export const make = Effect.gen(function* () {
       const thread = yield* threadOf(override.thread_id as ThreadId).pipe(
         Effect.orElseSucceed(() => undefined),
       );
-      const version = isoOf(DateTime.formatIso(DateTime.makeUnsafe(override.version)));
+      const version = Option.getOrUndefined(
+        Option.map(DateTime.make(override.version), DateTime.formatIso),
+      );
       if (thread === undefined || version === undefined) continue;
       const expiresAt = isoOf(override.expires_at);
       const waitAfter = isoOf(override.wait_after);

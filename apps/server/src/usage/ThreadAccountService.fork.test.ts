@@ -861,12 +861,11 @@ describe("ThreadAccountService.move", () => {
       const current = yield* routing.pendingMove(threadId);
       yield* routing.deferMove({ ...current!, dispatched: false });
       expect((yield* routing.pendingMove(threadId))?.dispatched).toBe(true);
-      // A turn in another conversation cannot use its compaction, so it moves with full context.
+      // Its confirmation named one conversation, so a turn in another drops the move.
       compacted(second);
-      expect(yield* turnStartOn("other-session")).toBe(true);
+      expect(yield* turnStartOn("other-session")).toBe(false);
       expect(yield* service.pendingMove(threadId)).toBeNull();
-      expect(pins).toMatchObject([{ account: OTHER, move: true }]);
-      pins.length = 0;
+      expect(pins).toEqual([]);
 
       yield* TestClock.adjust("1 second");
       compacted(yield* move);

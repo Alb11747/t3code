@@ -10,13 +10,14 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2TurnItem,
   type ProviderThreadId,
-  type ThreadAccountError,
+  ThreadAccountError,
   ThreadId,
   type UsageLimitSourceId,
   threadAccountChoiceStalls,
 } from "@t3tools/contracts";
 import { instanceAccountHub } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -126,8 +127,17 @@ export interface DeferredAccountMove {
    * Pins and records the new account; whether the conversation then carries thinking the old
    * account signed, read when it applies since the turn's model may differ from the deferring one.
    */
-  readonly apply: Effect.Effect<boolean, ThreadAccountError>;
+  readonly apply: Effect.Effect<boolean, ThreadAccountError | AccountMoveRetryable>;
 }
+
+/**
+ * A deferred move's apply that can succeed later: a hub or router call failed. A
+ * `ThreadAccountError` instead means the move itself is invalid now, so it is dropped.
+ */
+export class AccountMoveRetryable extends Schema.TaggedError<
+  AccountMoveRetryable,
+  { readonly brand: unique symbol }
+>()("AccountMoveRetryable", { cause: Schema.optional(Schema.Defect()) }) {}
 
 export const accountMoveCommandId = (threadId: ThreadId, movedAt: number) =>
   CommandId.make(`thread-account:${threadId}:${movedAt}`);
@@ -200,6 +210,7 @@ export class RouterStallPinError extends Schema.TaggedError<
 }
 
 export const isRouterStallPinError = Schema.is(RouterStallPinError);
+const isThreadAccountError = Schema.is(ThreadAccountError);
 
 interface PrepareTurnInput<E> {
   readonly appThread: OrchestrationV2AppThread;
@@ -317,7 +328,7 @@ export const make = Effect.gen(function* () {
   // Account-choice overrides a write could not deliver, by thread; each turn start retries with the
   // thread's choice then. `move` keeps a deliberate switch's intent for the retry. In memory: after
   // a restart every provider process starts with headers that carry the choice.
-  const owedOverrides = new Map<ThreadId, { readonly move: boolean }>();
+  const owedOverrides = new Map<ThreadId, { readonly move: boolean; readonly version: number }>();
   // Versions the router answered `ignored: "older"` with, by thread: another client set them.
   const ignoredVersions = new Map<ThreadId, number>();
 
@@ -368,7 +379,8 @@ export const make = Effect.gen(function* () {
       routerProvider === "claude" &&
       threadAccountChoiceStalls(choice, yield* Clock.currentTimeMillis);
     const resumesAt = threadAccountChoiceResumesAt(choice);
-    // Without the router's support a stopped wait stays a fallback until the next choice.
+    // Without the router's support a stopped wait stays a fallback in a running process; the next
+    // process start (or choice) reads the stored choice again and waits once its time passed.
     const waitAfter =
       !wait &&
       routerProvider === "claude" &&
@@ -390,13 +402,14 @@ export const make = Effect.gen(function* () {
     input: OverrideInput,
   ) {
     const session = input.providerThread.nativeThreadRef?.nativeId;
+    const own = accountChoiceVersionMs(input.appThread.accountChoiceAt);
     if (!session || !routerProviderOf(input.providerThread.driver)) {
-      return { kind: "none" } as const;
+      return { outcome: { kind: "none" } as const, sent: own };
     }
     const hub = yield* routedHub(input.providerThread.providerInstanceId);
-    if (hub === null) return { kind: "none" } as const;
+    if (hub === null) return { outcome: { kind: "none" } as const, sent: own };
     const capability = hub.state?.capability;
-    if (!capability) return { kind: "legacy" } as const;
+    if (!capability) return { outcome: { kind: "legacy" } as const, sent: own };
     const config = yield* sources.hub(hub.sourceId);
     if (config === null) return yield* Effect.fail("Router control is unavailable.");
     const routed = yield* routerAccountFor(input.appThread, input.providerThread);
@@ -412,9 +425,10 @@ export const make = Effect.gen(function* () {
       version: routed?.version ?? 0,
       move,
     });
+    const sent = routed?.version ?? 0;
     if (isIgnoredOverride(reply)) {
       ignoredVersions.set(input.appThread.id, reply.version);
-      return { kind: "superseded", version: reply.version } as const;
+      return { outcome: { kind: "superseded", version: reply.version } as const, sent };
     }
     ignoredVersions.delete(input.appThread.id);
     const rename = yield* sources.routerAlias(hub.sourceId);
@@ -423,14 +437,19 @@ export const make = Effect.gen(function* () {
     const moved =
       !move ||
       (capability.move === true && (reply.current == null || rename(reply.current) === account));
-    return { kind: "sent", moved } as const;
+    return { outcome: { kind: "sent", moved } as const, sent };
   });
 
   const sendOverride = (input: OverrideInput): Effect.Effect<OverrideOutcome> => {
     const threadId = input.appThread.id;
     return writeOverride(input).pipe(
       Effect.timeout(TURN_PIN_TIMEOUT),
-      Effect.tap(() => Effect.sync(() => void owedOverrides.delete(threadId))),
+      // A slow write of an older version must not settle a newer change's debt.
+      Effect.map(({ outcome, sent }) => {
+        const owed = owedOverrides.get(threadId);
+        if (owed !== undefined && owed.version <= sent) owedOverrides.delete(threadId);
+        return outcome;
+      }),
       Effect.catchCause((cause) =>
         Effect.logWarning("Could not send the thread's account choice to the quota router.", {
           threadId,
@@ -439,7 +458,13 @@ export const make = Effect.gen(function* () {
           Effect.andThen(
             Effect.sync(() => {
               const owed = owedOverrides.get(threadId);
-              owedOverrides.set(threadId, { move: input.move || owed?.move === true });
+              owedOverrides.set(threadId, {
+                move: input.move || owed?.move === true,
+                version: Math.max(
+                  owed?.version ?? 0,
+                  accountChoiceVersionMs(input.appThread.accountChoiceAt),
+                ),
+              });
             }),
           ),
           Effect.as({ kind: "owed" } as const),
@@ -480,6 +505,8 @@ export const make = Effect.gen(function* () {
         entry.sourceId === chosenSource
           ? Effect.succeed([])
           : Effect.gen(function* () {
+              // A router that cut over to account choices holds no pins to remove.
+              if ((yield* sources.routerChoices(entry.sourceId))?.capability) return [];
               const hub = yield* sources.hub(entry.sourceId);
               if (hub === null) return yield* Effect.fail("Router control is unavailable.");
               yield* sources.unpin(hub, entry.sessions, threadId);
@@ -515,11 +542,17 @@ export const make = Effect.gen(function* () {
     const pending = pendingMoves.get(threadId);
     if (pending === undefined || !pending.dispatched) return null;
     const conversation = providerThread.nativeThreadRef?.nativeId;
-    const state =
-      providerThread.id !== pending.providerThreadId || conversation !== pending.session
-        ? // Its compaction cannot vouch for another conversation.
-          "ended"
-        : yield* pending.compaction;
+    if (providerThread.id !== pending.providerThreadId || conversation !== pending.session) {
+      // Its confirmation named one conversation; a turn in another drops it rather than
+      // dropping that conversation's thinking unasked.
+      pendingMoves.delete(threadId);
+      yield* Effect.logWarning("Dropped an account move made for another conversation.", {
+        threadId,
+        account: pending.account,
+      });
+      return null;
+    }
+    const state = yield* pending.compaction;
     // A move replaced meanwhile is the newer move's to settle.
     if (state === "live" || pendingMoves.get(threadId) !== pending) return null;
     // A confirmed switch always goes through: without its compaction it moves the whole context,
@@ -530,21 +563,30 @@ export const make = Effect.gen(function* () {
         { threadId, account: pending.account },
       );
     }
-    // A failed apply stays pending, so each turn start retries it until the router confirms.
+    // A hub or router failure keeps the move pending, so each turn start retries it until the
+    // router confirms; a move that is no longer valid (`ThreadAccountError`) is dropped.
     const applied = yield* pending.apply.pipe(
       Effect.timeout(MOVE_TIMEOUT),
-      Effect.tapCause((cause) =>
-        Effect.logWarning("Could not apply the account move; the next turn retries it.", {
-          threadId,
-          account: pending.account,
-          cause,
+      Effect.map((drops) => ({ drops }) as const),
+      Effect.catchCause((cause) =>
+        Effect.gen(function* () {
+          const invalid = Cause.findErrorOption(cause).pipe(
+            Option.exists((error) => isThreadAccountError(error)),
+          );
+          yield* Effect.logWarning(
+            invalid
+              ? "Dropped an account move that no longer applies."
+              : "Could not apply the account move; the next turn retries it.",
+            { threadId, account: pending.account, cause },
+          );
+          if (invalid && pendingMoves.get(threadId) === pending) pendingMoves.delete(threadId);
+          return null;
         }),
       ),
-      Effect.option,
     );
-    if (Option.isNone(applied)) return null;
+    if (applied === null) return null;
     if (pendingMoves.get(threadId) === pending) pendingMoves.delete(threadId);
-    return applied.value;
+    return applied.drops;
   });
 
   const prepareTurn = Effect.fn("ThreadAccountRouting.prepareTurn")(function* <E>(

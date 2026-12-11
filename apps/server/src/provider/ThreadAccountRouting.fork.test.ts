@@ -950,6 +950,48 @@ describe("account-choice overrides", () => {
     }).pipe(Effect.provide(hub.layer));
   });
 
+  it.effect("keeps a newer change's debt when an older write succeeds late", () => {
+    let down = true;
+    const hub = overrideHub({
+      answer: (input) =>
+        down
+          ? Effect.fail(new UsageLimitSourceError({ detail: "unreachable" }))
+          : Effect.succeed({
+              thread_id: input.threadId,
+              session_id: input.session,
+              account: input.account,
+              wait: input.wait,
+              version: input.version,
+            }),
+    });
+    return Effect.gen(function* () {
+      const routing = yield* ThreadAccountRouting.make;
+      const newer = {
+        id: THREAD,
+        accountChoice: CHOSEN,
+        accountChoiceAt: "2026-11-14T11:31:00.000Z",
+      };
+      yield* routing.sendOverride({ appThread: newer, providerThread: claudeThread(), move: true });
+      down = false;
+      yield* routing.sendOverride({
+        appThread: { id: THREAD, accountChoice: CHOSEN, accountChoiceAt: VERSION },
+        providerThread: claudeThread(),
+        move: false,
+      });
+      yield* routing.prepareTurn({
+        appThread: newer as never,
+        providerThread: claudeThread(),
+        loadCompactions: Effect.succeed([]),
+      });
+      // The turn start still sent the newer version, with the deliberate switch's move.
+      expect(hub.sent.at(-1)).toMatchObject({
+        version: Date.parse("2026-11-14T11:31:00.000Z"),
+        move: true,
+      });
+      expect(hub.sent).toHaveLength(3);
+    }).pipe(Effect.provide(hub.layer));
+  });
+
   it.effect("does not owe an override the router ignored as older, and reports it", () => {
     const hub = overrideHub({
       answer: () => Effect.succeed({ ignored: "older", version: Date.parse(VERSION) + 60_000 }),
@@ -1013,7 +1055,10 @@ describe("account-choice overrides", () => {
 });
 
 describe("deferred account moves", () => {
-  it.effect("retries a confirmed move whose apply failed until it goes through", () => {
+  it.effect.each([
+    { name: "retries a move whose hub failed until it goes through", retryable: true },
+    { name: "drops a move that no longer applies", retryable: false },
+  ])("$name", ({ retryable }) => {
     let attempts = 0;
     return Effect.gen(function* () {
       const routing = yield* ThreadAccountRouting.make;
@@ -1029,7 +1074,11 @@ describe("deferred account moves", () => {
         compaction: Effect.succeed("compacted"),
         apply: Effect.suspend(() =>
           ++attempts === 1
-            ? Effect.fail(new ThreadAccountError({ detail: "hub unreachable" }))
+            ? Effect.fail(
+                retryable
+                  ? new ThreadAccountRouting.AccountMoveRetryable({})
+                  : new ThreadAccountError({ detail: "That account is not on this hub." }),
+              )
             : Effect.succeed(true),
         ),
       });
@@ -1044,10 +1093,14 @@ describe("deferred account moves", () => {
         loadCompactions: Effect.succeed([]),
       });
       expect(yield* turn).toBe(false);
-      expect(yield* routing.pendingMove(threadId)).toBeDefined();
-      expect(yield* turn).toBe(true);
+      if (retryable) {
+        expect(yield* routing.pendingMove(threadId)).toBeDefined();
+        expect(yield* turn).toBe(true);
+        expect(attempts).toBe(2);
+      } else {
+        expect(attempts).toBe(1);
+      }
       expect(yield* routing.pendingMove(threadId)).toBeUndefined();
-      expect(attempts).toBe(2);
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
