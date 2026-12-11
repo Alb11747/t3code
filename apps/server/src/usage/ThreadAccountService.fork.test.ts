@@ -145,6 +145,8 @@ function testLayer(input: {
   readonly accountChoiceAt?: string;
   // Saves each choice command, as the orchestrator's projection does in the same transaction.
   readonly persistChoices?: boolean;
+  // The router's pick read failed or timed out, which nextPick answers with null.
+  readonly pickUnavailable?: boolean;
   // While set, the hub's account listing failed, as a refresh records it.
   readonly brokenListing?: { current: boolean };
 }) {
@@ -236,6 +238,7 @@ function testLayer(input: {
       nextPick: (_hub, request) =>
         Effect.sync(() => {
           input.picks?.push(request);
+          if (input.pickUnavailable) return null;
           return {
             account: request.kind === "compaction" ? OTHER : OWNER,
             owner: input.ownerRef ? input.ownerRef.current : (input.owner ?? null),
@@ -927,6 +930,7 @@ describe("ThreadAccountService.set on a router with account choices", () => {
     readonly routerChoices?: Parameters<typeof testLayer>[0]["routerChoices"];
     readonly overrideAnswer?: unknown;
     readonly accountChoiceAt?: string;
+    readonly pickUnavailable?: boolean;
   }) => {
     const pins: Array<Parameters<UsageLimitSources.UsageLimitSources["Service"]["pin"]>[1]> = [];
     const commands: OrchestrationV2ServerCommand[] = [];
@@ -1027,6 +1031,21 @@ describe("ThreadAccountService.set on a router with account choices", () => {
       });
       expect(pins).toEqual([]);
       expect(overrides).toEqual([expect.objectContaining({ account: OWNER, move: false })]);
+    }),
+  );
+
+  // With no pin to refuse it, an unanswered owner check would save a move that keeps the old
+  // account's thinking; it fails instead, and a deferred apply retries it.
+  it.effect("refuses to switch while the router does not answer the owner check", () =>
+    Effect.gen(function* () {
+      const { result, commands, overrides } = yield* setOn({
+        owner: OWNER,
+        dropThinking: true,
+        pickUnavailable: true,
+      });
+      expect(Result.isFailure(result)).toBe(true);
+      expect(commands).toEqual([]);
+      expect(overrides).toEqual([]);
     }),
   );
 

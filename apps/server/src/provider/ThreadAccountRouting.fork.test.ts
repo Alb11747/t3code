@@ -1055,6 +1055,52 @@ describe("account-choice overrides", () => {
 });
 
 describe("deferred account moves", () => {
+  it.effect("drops thinking after a retried move that an earlier attempt already recorded", () =>
+    Effect.gen(function* () {
+      const routing = yield* ThreadAccountRouting.make;
+      const threadId = ThreadId.make("thread-1");
+      yield* routing.deferMove({
+        threadId,
+        providerThreadId: PROVIDER_THREAD,
+        session: "native",
+        compactionMessageId: ThreadAccountRouting.accountMoveCompactionMessageId(threadId, 1),
+        dispatched: true,
+        account: "spare@example.com",
+        waitWhenOut: false,
+        compaction: Effect.succeed("compacted"),
+        // The choice was already saved with its move, so the retry finds nothing to change.
+        apply: Effect.succeed(false),
+      });
+      expect(
+        yield* routing.prepareTurn({
+          appThread: {
+            id: threadId,
+            accountChoice: null,
+            accountMovedAtByProviderThread: { [PROVIDER_THREAD]: { native: MOVED_AT } },
+          } as never,
+          providerThread: {
+            id: PROVIDER_THREAD,
+            driver: "claudeAgent",
+            providerInstanceId: "claude",
+            nativeThreadRef: { nativeId: "native" },
+          } as never,
+          loadCompactions: Effect.succeed([]),
+        }),
+      ).toBe(true);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          ServerSettings.ServerSettingsService.layerTest({}),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+          Layer.mock(UsageLimitSources.UsageLimitSources)({
+            routerChoices: () => Effect.undefined,
+            current: Effect.succeed([]),
+          }),
+        ),
+      ),
+    ),
+  );
+
   it.effect.each([
     { name: "retries a move whose hub failed until it goes through", retryable: true },
     { name: "drops a move that no longer applies", retryable: false },

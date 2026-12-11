@@ -1162,6 +1162,14 @@ export const make = Effect.gen(function* () {
           model: thread.modelSelection.model,
         })
       : null;
+    // Without a pin the router never refuses, so an unanswered pick must not pass for "no owner":
+    // the switch would then go through without dropping the old account's thinking.
+    if (overrides && session && pick === null) {
+      return yield* new UsageLimitSourceError({
+        detail:
+          "The quota router did not answer, so T3 cannot tell whether this conversation is bound to its account. Try again.",
+      });
+    }
     const owner = pick?.owner ?? null;
     const moved = owner !== null && rename(owner) !== account;
     // The router names an owner only for models whose thinking is bound to an account; any
@@ -1350,20 +1358,16 @@ export const make = Effect.gen(function* () {
     );
   // Refusals stay ThreadAccountError (the move no longer applies); anything else is a hub or
   // router failure the next turn start retries.
-  // A refusal while the thread's hub cannot be read (its account listing failed, or it has no
-  // key) says nothing about the move, so it is retried too.
+  // A refusal while the thread's enabled, keyed hub failed to list its accounts says nothing about
+  // the move, so it is retried. A hub that is disabled, keyless or gone drops the move.
   const hubReadable = Effect.fn("ThreadAccounts.hubReadable")(function* (threadId: ThreadId) {
     const thread = yield* threadOf(threadId);
     const provider = (yield* providers.getProviders).find(
       (candidate) => candidate.instanceId === thread.modelSelection.instanceId,
     );
     const source = provider ? hubSourceOf(provider, yield* sources.current) : null;
-    return (
-      !!source &&
-      source.error === undefined &&
-      source.accounts.length > 0 &&
-      (yield* sources.hub(source.id)) !== null
-    );
+    if (!source || (yield* sources.hub(source.id)) === null) return true;
+    return source.error === undefined && source.accounts.length > 0;
   });
   applyMove = (input) =>
     change(input).pipe(

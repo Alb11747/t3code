@@ -604,11 +604,6 @@ export const make = Effect.gen(function* () {
     const moved = input.stallOnly
       ? null
       : yield* applyPendingMove(input.appThread.id, input.providerThread);
-    if (moved !== null) {
-      failedWaitingPins.delete(input.appThread.id);
-      confirmedPins.delete(input.appThread.id);
-      return moved;
-    }
     const choice = threadAccountChoiceFor(
       input.appThread.accountChoice,
       input.providerThread.providerInstanceId,
@@ -630,6 +625,12 @@ export const make = Effect.gen(function* () {
         yield* input.loadCompactions.pipe(Effect.orElseSucceed(() => [])),
         input.providerThread.id,
       );
+    if (moved !== null) {
+      failedWaitingPins.delete(input.appThread.id);
+      confirmedPins.delete(input.appThread.id);
+      // A retry after a partial apply finds the move already recorded in this turn's record.
+      return moved || drops;
+    }
     const routerProvider = routerProviderOf(input.providerThread.driver);
     // A hub whose router takes account-choice overrides needs no pins: the process's headers carry
     // the choice, and only an override a change could not deliver is retried here.
