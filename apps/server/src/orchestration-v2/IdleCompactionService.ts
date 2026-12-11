@@ -8,6 +8,7 @@ import {
   pendingGuestMessageCount,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
+  resolveProjectAutoCompactLimit,
   scheduledTaskThreadMode,
   storedIdleCompactionTiersOf,
   type OrchestrationV2DomainEvent,
@@ -239,13 +240,14 @@ export const make = Effect.gen(function* () {
       });
       if (window === null || window.runId !== runId) return skip("not_eligible");
 
-      // Where this thread compacts on its own: measured, else its limit, else Claude's window. The
-      // limit gets no 100K floor like a measured point: it is set on purpose, not a one-off early
-      // `/compact`. A limit at or under the compacted size drops the continuation term, and one past
-      // the model's window only makes idle compaction rarer, so neither end churns.
+      // Where this thread compacts on its own: measured, else its limit or its project's (only
+      // Claude threads get here), else Claude's window; the instance's per-model map is not read.
+      // A set limit gets no 100K floor: one at or under the compacted size drops the continuation
+      // term, and one past the model's window only makes idle compaction rarer, so neither churns.
       const compactsAtTokens =
         (yield* projections.getLastCompactionTokens(threadId)) ??
         records.thread.autoCompactLimit ??
+        resolveProjectAutoCompactLimit(current, records.thread.projectId, "claudeAgent") ??
         IDLE_COMPACTION_DEFAULT_COMPACTS_AT_TOKENS;
       const tiers = idleCompactionTiersOf(
         current,

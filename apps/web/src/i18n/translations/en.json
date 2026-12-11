@@ -23428,5 +23428,12 @@
       }
     ]
   ],
-  "a7df371e63f79acc": "When to compact an idle Claude thread. Before the cache expires, the minimum context size depends on whether the thread is waiting, open, or settled. Shown minimums are for threads that compact at 1M tokens; a thread that compacts earlier on its own uses a lower one. Threads and providers can override this."
+  "a7df371e63f79acc": "When to compact an idle Claude thread. Before the cache expires, the minimum context size depends on whether the thread is waiting, open, or settled. Shown minimums are for threads that compact at 1M tokens; a thread that compacts earlier on its own uses a lower one. Threads and providers can override this.",
+  "977162de96dabe4c": "Claude",
+  "ef7038eacbf0bbee": "Codex",
+  "621e320e11ed0382": "Compaction limit not saved",
+  "9a66d80403e922fb": ["Use a whole number of tokens, at least ", ["_gt_1"], "."],
+  "a818f29362a27f2b": "Compaction limit",
+  "92c11d0472d625a6": "Tokens at which this project's threads compact when they set no limit of their own. Empty uses the provider's setting.",
+  "17c08e95622fa8b5": [["_gt_1"], " compaction limit"]
 }

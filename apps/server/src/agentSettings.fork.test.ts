@@ -1,9 +1,13 @@
 import { describe, expect, it } from "@effect/vitest";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { ProjectId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import * as AgentSettings from "./agentSettings.fork.ts";
 import { checkAgentSettingsPatch } from "./agentSettingsPolicy.fork.ts";
+import {
+  readProjectAutoCompactLimits,
+  saveProjectAutoCompactLimits,
+} from "./mcp/toolkits/project/autoCompactLimits.fork.ts";
 import * as Settings from "./serverSettings.ts";
 
 // Encoded settings as settings.json holds them; only the keys the rows touch.
@@ -154,6 +158,19 @@ describe("agent settings policy", () => {
     ).toEqual(["providerModelPreferences"]);
   });
 
+  it("rejects a project compaction default below the 200k floor", () => {
+    expect(
+      outcome({
+        projectSettingsOverrides: { plain: { defaultAutoCompactLimits: { codex: 150000 } } },
+      }).invalid,
+    ).toEqual(["projectSettingsOverrides.plain.defaultAutoCompactLimits.codex"]);
+    expect(
+      outcome({
+        projectSettingsOverrides: { plain: { defaultAutoCompactLimits: { codex: 200000 } } },
+      }),
+    ).toEqual({ denied: [], invalid: [] });
+  });
+
   it("rejects a token limit that is not a positive whole number", () => {
     expect(
       outcome({ providerInstances: { codex: { config: { autoCompactLimits: { luna: "200k" } } } } })
@@ -177,6 +194,32 @@ describe("agent settings service", () => {
         config: { autoCompactLimits: { "gpt-luna": 200000 } },
       });
     }).pipe(Effect.provide(Settings.layerTest())),
+  );
+
+  it.effect(
+    "merges a project's compaction defaults per provider and keeps its other overrides",
+    () =>
+      Effect.gen(function* () {
+        const project = ProjectId.make("project:compact");
+        const settings = yield* Settings.ServerSettingsService;
+        yield* settings.updateSettings({
+          projectSettingsOverrides: { [project]: { defaultAutoPull: true } },
+        });
+        yield* saveProjectAutoCompactLimits(project, { claudeAgent: 400000, codex: 300000 });
+        yield* saveProjectAutoCompactLimits(project, { codex: null });
+        expect(yield* readProjectAutoCompactLimits(project)).toEqual({ claudeAgent: 400000 });
+        expect((yield* settings.getSettings).projectSettingsOverrides[project]).toMatchObject({
+          defaultAutoPull: true,
+        });
+        yield* saveProjectAutoCompactLimits(project, null);
+        expect(yield* readProjectAutoCompactLimits(project)).toBeUndefined();
+        const entry = (yield* settings.getSettings).projectSettingsOverrides[project];
+        expect(entry).toEqual({ defaultAutoPull: true });
+        const error = yield* saveProjectAutoCompactLimits(project, { codex: 100000 }).pipe(
+          Effect.flip,
+        );
+        expect(error.code).toBe("invalid_request");
+      }).pipe(Effect.provide(Settings.layerTest())),
   );
 
   it.effect("changes nothing and tells the agent to ask the user when a key is the user's", () =>

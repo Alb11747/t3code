@@ -13,6 +13,7 @@ import {
   type ServerSettings,
   type UsageLimitSourceConfig,
   containsSecretReference,
+  MIN_PROJECT_AUTO_COMPACT_LIMIT,
 } from "@t3tools/contracts";
 
 /** `internal`: maintained by T3 itself. `theme`: written by `t3_theme_set`, which validates it. */
@@ -35,6 +36,17 @@ const tokenLimit: Node = {
       : "must be a positive whole number of tokens, or null to remove it",
 };
 const autoCompactLimits: Node = { each: () => tokenLimit };
+const projectAutoCompactLimits: Node = {
+  each: () => ({
+    agent: (value) =>
+      value === null ||
+      (typeof value === "number" &&
+        Number.isSafeInteger(value) &&
+        value >= MIN_PROJECT_AUTO_COMPACT_LIMIT)
+        ? undefined
+        : `must be a whole number of tokens of at least ${MIN_PROJECT_AUTO_COMPACT_LIMIT}, or null to remove it`,
+  }),
+};
 
 const CODEX: Exhaustive<CodexSettings> = {
   setupMode: "user",
@@ -253,6 +265,8 @@ const TOP_LEVEL: Exhaustive<ServerSettings> = {
   disabledSkills: "user",
   // When timed FYIs (failure, hold and usage notices) wake an owner; questions stay immediate.
   fyiFlushDelays: "agent",
+  // Only a project's override is used (projectAutoCompactLimits.fork.ts).
+  defaultAutoCompactLimits: projectAutoCompactLimits,
 };
 
 // A project's override of a key belongs to whoever owns the key itself.
