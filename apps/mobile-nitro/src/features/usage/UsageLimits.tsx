@@ -405,7 +405,7 @@ export function UsageLimitsSection(props: {
     </View>
   );
   const poolCard = (pool: (typeof pools)[number]) => (
-    <View key={pool.driver} layout={{ gap: 12 }}>
+    <View key={`pool:${pool.driver}`} layout={{ gap: 12 }}>
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 4 }}>
         <ProviderDot driver={pool.driver} size={10} />
         <Text fontSize={16} fontWeight="medium" color={theme.foreground}>
