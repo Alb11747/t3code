@@ -18,6 +18,7 @@ import {
   collectLimitNotices,
   cursorUsageWindowDetails,
 } from "@t3tools/shared/usageLimitsCopy";
+import { arrangeUsageLimits, orderByUsageDriver } from "@t3tools/shared/usageProviderOrder";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useRef, useState, useSyncExternalStore } from "react";
@@ -347,14 +348,87 @@ export function UsageLimitsSection(props: {
   const selected = selectPresentations(presentations, selectedEnvironmentIds);
   const pools = collectLimitPools(collectLimitAccounts(selected), now);
   const quotaSources = collectHttpQuotaSources(selected);
+  // Fork: Codex, Claude, Antigravity lead, with one Antigravity card (web uses the same rule).
+  const arranged = arrangeUsageLimits(pools, quotaSources, selected);
+  const cards = orderByUsageDriver(
+    [
+      ...arranged.pools.map((pool) => ({ driver: pool.driver, pool })),
+      ...arranged.providerQuotaSources.map(({ source, driver }) => ({
+        driver,
+        pool: null,
+        source,
+      })),
+    ],
+    ({ driver }) => driver,
+  );
   const notices = collectLimitNotices(selected, m);
   const externalLinks = collectExternalUsageLinks(selected, m);
   const empty =
-    pools.length === 0 &&
+    cards.length === 0 &&
     notices.length === 0 &&
     failedLabels.length === 0 &&
     externalLinks.length === 0 &&
-    quotaSources.length === 0;
+    arranged.otherQuotaSources.length === 0;
+
+  const quotaSourceCard = (source: (typeof quotaSources)[number]) => (
+    <View
+      key={source.key}
+      layout={{ gap: 12, padding: 16 }}
+      style={{ background: theme.groupedCard, cornerRadius: 24 }}
+    >
+      <Text fontSize={16} fontWeight="medium" color={theme.foreground}>
+        {source.label}
+      </Text>
+      {source.quotaAccounts?.map((account) => (
+        <View key={account.id} layout={{ gap: 4 }}>
+          <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
+            {account.label}
+          </Text>
+          {account.windows.map((window) => {
+            const reset = resetLabels(window, now, m);
+            return (
+              <View
+                key={window.id}
+                layout={{ flexDirection: "row", justifyContent: "space-between", gap: 12 }}
+              >
+                <Text fontSize={14} color={theme.secondary} layout={{ flexShrink: 1 }}>
+                  {window.label}
+                </Text>
+                <Text fontSize={14} color={theme.secondary}>
+                  {`${m(msg`${{ remaining: remainingPercent(window) }}% left`)}${reset ? ` · ${reset.compact}` : ""}`}
+                </Text>
+              </View>
+            );
+          })}
+        </View>
+      ))}
+    </View>
+  );
+  const poolCard = (pool: (typeof pools)[number]) => (
+    <View key={pool.driver} layout={{ gap: 12 }}>
+      <View layout={{ flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 4 }}>
+        <ProviderDot driver={pool.driver} size={10} />
+        <Text fontSize={16} fontWeight="medium" color={theme.foreground}>
+          {providerClients.get(pool.driver)?.label ?? pool.driver}
+        </Text>
+      </View>
+      {displayLimitWindows(pool).map((window) => {
+        const details =
+          pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined;
+        return (
+          <PoolWindowCard
+            key={`${window.kind}:${window.id}`}
+            pool={window}
+            color={colors[usageProviderKind(pool.driver) ?? "codex"]}
+            now={now}
+            environmentIds={selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds]}
+            label={details?.label}
+            description={details?.description}
+          />
+        );
+      })}
+    </View>
+  );
 
   return (
     <View layout={{ gap: 24 }}>
@@ -371,67 +445,8 @@ export function UsageLimitsSection(props: {
             : m(msg("No provider on the selected environments reports subscription limits."))}
         </Text>
       ) : null}
-      {quotaSources.map((source) => (
-        <View
-          key={source.key}
-          layout={{ gap: 12, padding: 16 }}
-          style={{ background: theme.groupedCard, cornerRadius: 24 }}
-        >
-          <Text fontSize={16} fontWeight="medium" color={theme.foreground}>
-            {source.label}
-          </Text>
-          {source.quotaAccounts?.map((account) => (
-            <View key={account.id} layout={{ gap: 4 }}>
-              <Text fontSize={14} fontWeight="medium" color={theme.foreground}>
-                {account.label}
-              </Text>
-              {account.windows.map((window) => {
-                const reset = resetLabels(window, now, m);
-                return (
-                  <View
-                    key={window.id}
-                    layout={{ flexDirection: "row", justifyContent: "space-between", gap: 12 }}
-                  >
-                    <Text fontSize={14} color={theme.secondary} layout={{ flexShrink: 1 }}>
-                      {window.label}
-                    </Text>
-                    <Text fontSize={14} color={theme.secondary}>
-                      {`${m(msg`${{ remaining: remainingPercent(window) }}% left`)}${reset ? ` · ${reset.compact}` : ""}`}
-                    </Text>
-                  </View>
-                );
-              })}
-            </View>
-          ))}
-        </View>
-      ))}
-      {pools.map((pool) => (
-        <View key={pool.driver} layout={{ gap: 12 }}>
-          <View layout={{ flexDirection: "row", alignItems: "center", gap: 8, paddingLeft: 4 }}>
-            <ProviderDot driver={pool.driver} size={10} />
-            <Text fontSize={16} fontWeight="medium" color={theme.foreground}>
-              {providerClients.get(pool.driver)?.label ?? pool.driver}
-            </Text>
-          </View>
-          {displayLimitWindows(pool).map((window) => {
-            const details =
-              pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined;
-            return (
-              <PoolWindowCard
-                key={`${window.kind}:${window.id}`}
-                pool={window}
-                color={colors[usageProviderKind(pool.driver) ?? "codex"]}
-                now={now}
-                environmentIds={
-                  selectedEnvironmentIds === null ? null : [...selectedEnvironmentIds]
-                }
-                label={details?.label}
-                description={details?.description}
-              />
-            );
-          })}
-        </View>
-      ))}
+      {cards.map((card) => (card.pool ? poolCard(card.pool) : quotaSourceCard(card.source)))}
+      {arranged.otherQuotaSources.map(quotaSourceCard)}
       {externalLinks.map((link) => (
         <View
           key={link.url}
