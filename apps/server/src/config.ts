@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 import type { OtlpEndpointSource } from "@t3tools/contracts";
 import { sweepStalePendingAttachments } from "./attachmentStore.ts";
 import { markNoCopyOnWrite } from "./noCopyOnWrite.ts";
+import * as RoutineTracing from "./observability/RoutineTracing.fork.ts";
 import {
   DEFAULT_SIGNAL_EXPORT,
   nodeProcessRuntimeAttributes,
@@ -121,8 +122,9 @@ export class ServerConfig extends Context.Service<
   ) => layerTest(cwd, baseDirOrPrefix);
 }
 
+// Fork: routine sampling also covers `Debug`; see RoutineTracing.fork.ts.
 export const sampleRoutineSpans = (config: ServerConfig["Service"]) =>
-  config.traceTimingEnabled && LogLevel.isGreaterThanOrEqualTo(config.traceMinLevel, "Info");
+  RoutineTracing.sampleRoutineSpans(config);
 
 export const make = (config: ServerConfig["Service"]) => ServerConfig.of(config);
 
