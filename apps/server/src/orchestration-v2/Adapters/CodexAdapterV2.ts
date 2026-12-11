@@ -12,6 +12,7 @@ import {
   revertCodexThreadFromKnownTurns,
 } from "../../provider/CodexThreadRevert.ts";
 import { resolveAutoCompactLimit } from "../../provider/autoCompactLimit.fork.ts";
+import { liveInstanceSettings } from "../../provider/liveInstanceSettings.fork.ts";
 import {
   DEFAULT_ADVISORY_COMPACTION_THRESHOLD,
   prepareCompactionNotice,
@@ -2390,6 +2391,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
     settings,
     adapterOptions.instanceId,
     adapterOptions.settings.promptSuggestions,
+  );
+  // Fork: keys the registry leaves out of its rebuild comparison (`withoutLiveProviderConfig`).
+  const liveSettings = liveInstanceSettings(
+    settings,
+    CodexSettings,
+    adapterOptions.instanceId,
+    adapterOptions.settings,
   );
   const hubModelAliases = yield* HubModelAliases.HubModelAliases;
   // The elicitation handler shows T3 Code's own requests and passes on the person's answer to each.
@@ -9654,7 +9662,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                         threshold:
                           resolveAutoCompactLimit(
                             turnInput.runtimePolicy.autoCompactLimit,
-                            adapterOptions.settings.autoCompactLimits,
+                            (yield* liveSettings).autoCompactLimits,
                             [turnInput.modelSelection.model],
                           ) ?? DEFAULT_ADVISORY_COMPACTION_THRESHOLD,
                       });

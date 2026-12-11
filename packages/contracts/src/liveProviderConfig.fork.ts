@@ -1,10 +1,16 @@
 // Fork: config keys the server reads from current settings, so changing one must not rebuild the
 // instance and interrupt its turns. List only keys no code reads from the build-time config, or the
-// change is silently ignored. Codex `promptSuggestions`: CodexComposerPredictions; Claude
-// `steerDelivery`: Orchestrator steer delivery; Claude `idleCompaction`: `resolveIdleCompaction`.
+// change is silently ignored. Readers: CodexComposerPredictions, Orchestrator steer delivery,
+// `resolveIdleCompaction` and the adapters' `liveInstanceSettings`.
 const LIVE_PROVIDER_CONFIG_KEYS: Readonly<Record<string, ReadonlyArray<string>>> = {
-  codex: ["promptSuggestions"],
-  claudeAgent: ["steerDelivery", "idleCompaction"],
+  codex: ["promptSuggestions", "autoCompactLimits"],
+  claudeAgent: [
+    "steerDelivery",
+    "idleCompaction",
+    "autoCompactLimits",
+    "questionMinWaitMinutes",
+    "questionMaxWaitMinutes",
+  ],
 };
 
 interface ProviderInstanceLike {

@@ -248,6 +248,7 @@ import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { resolveAutoCompactLimit } from "../../provider/autoCompactLimit.fork.ts";
+import { liveInstanceSettings } from "../../provider/liveInstanceSettings.fork.ts";
 import { prepareCompactionNotice } from "./compactionReminder.fork.ts";
 import * as ClaudeKeepWarm from "../../provider/ClaudeKeepWarm.fork.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
@@ -7170,22 +7171,30 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
       compileClaudeModelSelection(modelSelection, modelCatalog).apiModelId,
     ) ??
     null;
-  const threadAutoCompactLimit = (turnInput: {
-    readonly modelSelection: ModelSelection;
-    readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
-  }) =>
-    resolveAutoCompactLimit(
-      turnInput.runtimePolicy.autoCompactLimit,
-      adapterOptions.settings.autoCompactLimits,
-      [
+  // Fork: keys the registry leaves out of its rebuild comparison (`withoutLiveProviderConfig`).
+  const liveSettings = liveInstanceSettings(
+    Option.getOrUndefined(serverSettings),
+    ClaudeSettings,
+    adapterOptions.instanceId,
+    adapterOptions.settings,
+  );
+  const threadAutoCompactLimit = Effect.fn("ClaudeAdapterV2.threadAutoCompactLimit")(
+    function* (turnInput: {
+      readonly modelSelection: ModelSelection;
+      readonly runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+    }) {
+      const { autoCompactLimits } = yield* liveSettings;
+      return resolveAutoCompactLimit(turnInput.runtimePolicy.autoCompactLimit, autoCompactLimits, [
         resolveClaudeModelSlug(modelCatalog, turnInput.modelSelection.model),
         turnInput.modelSelection.model,
-      ],
-    );
+      ]);
+    },
+  );
   const threadAutoCompactWindow = (turnInput: Parameters<typeof threadAutoCompactLimit>[0]) =>
-    claudeAutoCompactWindow(
-      threadAutoCompactLimit(turnInput),
-      claudeContextWindow(turnInput.modelSelection),
+    threadAutoCompactLimit(turnInput).pipe(
+      Effect.map((limit) =>
+        claudeAutoCompactWindow(limit, claudeContextWindow(turnInput.modelSelection)),
+      ),
     );
   const continuationRequests = adapterOptions.continuationRequests ?? {
     offer: () => Effect.void,
@@ -15987,20 +15996,24 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const wait =
               options?.untimed === true
                 ? undefined
-                : yield* makeClaudeQuestionWait({
-                    askedAtMs,
-                    ...claudeQuestionWaitWindow({
+                : yield* Effect.flatMap(liveSettings, (settings) =>
+                    makeClaudeQuestionWait({
                       askedAtMs,
-                      requestedAtMs:
-                        requestedAt === undefined ? undefined : DateTime.toEpochMillis(requestedAt),
-                      promptCacheTtlMs:
-                        lastPromptCacheTtlMs.get(context.nativeThreadId) ??
-                        context.input.previousPromptCacheTtlMs,
-                      minWaitMinutes: adapterOptions.settings.questionMinWaitMinutes,
-                      maxWaitMinutes: adapterOptions.settings.questionMaxWaitMinutes,
-                      agentRun,
+                      ...claudeQuestionWaitWindow({
+                        askedAtMs,
+                        requestedAtMs:
+                          requestedAt === undefined
+                            ? undefined
+                            : DateTime.toEpochMillis(requestedAt),
+                        promptCacheTtlMs:
+                          lastPromptCacheTtlMs.get(context.nativeThreadId) ??
+                          context.input.previousPromptCacheTtlMs,
+                        minWaitMinutes: settings.questionMinWaitMinutes,
+                        maxWaitMinutes: settings.questionMaxWaitMinutes,
+                        agentRun,
+                      }),
                     }),
-                  });
+                  );
             yield* Ref.update(pendingRuntimeRequests, (current) => {
               const updated = new Map(current);
               updated.set(String(artifacts.request.id), {
@@ -16889,7 +16902,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           let compiledSelection = compileClaudeModelSelection(
             turnInput.modelSelection,
             catalog,
-            threadAutoCompactWindow(turnInput),
+            yield* threadAutoCompactWindow(turnInput),
           );
           // Fork: a new auto-compact window alone never replaces a process running background
           // work; it keeps the live window until a later turn can reopen the query.
@@ -16994,7 +17007,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             compiledSelection = compileClaudeModelSelection(
               turnInput.modelSelection,
               catalog,
-              threadAutoCompactWindow(turnInput),
+              yield* threadAutoCompactWindow(turnInput),
             );
           }
 
@@ -17079,7 +17092,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 const noticeInput = {
                   usedTokens: context.input.providerThread.contextUsage?.usedTokens,
                   threshold:
-                    threadAutoCompactLimit(context.input) ??
+                    (yield* threadAutoCompactLimit(context.input)) ??
                     CLAUDE_DEFAULT_ADVISORY_COMPACTION_THRESHOLD,
                   idleBeforeMessageMs,
                 };

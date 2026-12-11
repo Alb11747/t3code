@@ -2118,6 +2118,73 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       ),
   );
 
+  // Incident: 2026-12-09 main coordinator settings update. An agent's t3_settings_update to the
+  // Claude instance rebuilt it and interrupted every live Claude turn. Keys the registry now
+  // leaves out of that comparison must reach the running adapter from the saved settings.
+  it.effect("reads the saved per-model auto-compact limit without a rebuild", () =>
+    Effect.gen(function* () {
+      const model = CLAUDE_TEST_MODEL_SELECTION.model;
+      const harness = yield* makeWakeHarnessWithOptions({
+        settings: { ...DEFAULT_CLAUDE_SETTINGS, autoCompactLimits: { [model]: 150_000 } },
+      });
+      const now = yield* DateTime.now;
+      let threshold: number | undefined;
+      yield* harness.runtime.startTurn({
+        ...makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-claude-live-auto-compact-limit"),
+          text: "Work",
+          attachments: [],
+          providerTurnOrdinal: 1,
+          modelSelection: { ...CLAUDE_TEST_MODEL_SELECTION, options: [] },
+        }),
+        threadIdleBeforeMessageMs: null,
+        prepareTurnNotices: (notice) =>
+          Effect.sync(() => {
+            threshold = notice.threshold;
+            return undefined;
+          }),
+      });
+      const hook = harness.getOpenedOptions()?.hooks?.UserPromptSubmit?.[0]?.hooks[0];
+      assert.isDefined(hook);
+      yield* Effect.promise(() =>
+        hook!(
+          {
+            hook_event_name: "UserPromptSubmit",
+            session_id: WAKE_NATIVE_SESSION,
+            transcript_path: "",
+            cwd: "",
+            prompt: "Work",
+            source: "sdk",
+          },
+          undefined,
+          { signal: new AbortController().signal },
+        ),
+      );
+      assert.equal(threshold, 120_000);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          ServerSettingsService.layerTest({
+            providerInstances: {
+              [ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID]: {
+                driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+                config: { autoCompactLimits: { [CLAUDE_TEST_MODEL_SELECTION.model]: 120_000 } },
+              },
+            },
+          }),
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect(
     "strips the legacy wait header from the inherited environment and launch settings",
     () =>
