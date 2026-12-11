@@ -6052,10 +6052,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           }
         }
 
+        // A local user turn makes the page take whole turns, up to the turn row limit. Read the
+        // source that far too, or a source tail inside one long turn arrives with the item row
+        // limit and the page holds all of it, reporting no older history.
         const sourceProjection = yield* readProjection(
           forkedFrom.threadId,
           new Set([...seenThreadIds, threadId]),
-          sourceWindow,
+          sourceWindow !== undefined &&
+            sourceWindow.userTurnLimit !== undefined &&
+            sourceWindow.rowLimit > 0 &&
+            activeLocalTurnItems(projection).some((row) => isThreadHistoryUserTurn(row.item))
+            ? {
+                ...sourceWindow,
+                rowLimit: Math.max(sourceWindow.rowLimit, THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT),
+              }
+            : sourceWindow,
         );
         return {
           ...projection,
