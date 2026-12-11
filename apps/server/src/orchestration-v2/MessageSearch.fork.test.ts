@@ -389,7 +389,10 @@ it.effect("seeks to a project time range and pages messages across selected thre
     const projectPlan = yield* explain(statements[0]!);
     const dateSeek =
       /SEARCH messages USING INDEX orchestration_v2_projection_messages_thread_created_idx \(thread_id=\? AND created_at>\? AND created_at<\?\)/;
-    assert.match(projectPlan, dateSeek);
+    const userTimeSeek =
+      /SEARCH messages USING INDEX fork_messages_user_created_idx \(created_at>\?/;
+    assert.match(projectPlan, userTimeSeek);
+    assert.notInclude(projectPlan, "TEMP B-TREE");
 
     const newest = {
       ...input,
@@ -428,7 +431,7 @@ it.effect("seeks to a project time range and pages messages across selected thre
       .search({ ...input, limit: 2, cursor: oldest.nextCursor })
       .pipe(Effect.provideService(Statement.CurrentTransformer, observe));
     assert.equal(indexedBound(statements[2]!, ">="), DateTime.formatIso(at(3)));
-    assert.match(yield* explain(statements[2]!), dateSeek);
+    assert.match(yield* explain(statements[2]!), userTimeSeek);
     const quotedDecision = yield* messages.search({
       ...input,
       query: "exact switch",
@@ -465,21 +468,30 @@ it.effect("seeks to a project time range and pages messages across selected thre
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("continues a newest-first keyword search after an empty scan window", () =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const messages = yield* MessageSearch.MessageSearch;
-    const third = ThreadId.make("thread:third");
-    yield* createProject();
-    yield* Effect.forEach([thread(coordinator), thread(worker), thread(third)], projections.apply, {
-      discard: true,
-    });
+it.effect.each([
+  { authors: undefined, index: "orchestration_v2_projection_messages_thread_created_idx" },
+  { authors: ["user"] as const, index: "fork_messages_user_created_idx" },
+])(
+  "continues a newest-first keyword search after an empty scan window ($index)",
+  ({ authors, index }) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const messages = yield* MessageSearch.MessageSearch;
+      const third = ThreadId.make("thread:third");
+      yield* createProject();
+      yield* Effect.forEach(
+        [thread(coordinator), thread(worker), thread(third)],
+        projections.apply,
+        {
+          discard: true,
+        },
+      );
 
-    const timestamp = DateTime.formatIso(at(1));
-    const keyword = "launch decision";
-    // Every row ties on the timestamp, so advancing by date alone would skip the match.
-    yield* sql`
+      const timestamp = DateTime.formatIso(at(1));
+      const keyword = "launch decision";
+      // Every row ties on the timestamp, so advancing by date alone would skip the match.
+      yield* sql`
       WITH RECURSIVE fixture(n) AS (VALUES (1) UNION ALL SELECT n + 1 FROM fixture WHERE n < 30000)
       INSERT INTO orchestration_v2_projection_messages
         (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
@@ -490,42 +502,140 @@ it.effect("continues a newest-first keyword search after an empty scan window", 
       FROM fixture
     `;
 
+      const statements: Array<ReturnType<Statement.Statement<unknown>["compile"]>> = [];
+      const observe: Statement.Transformer = (statement) => {
+        const compiled = statement.compile();
+        if (compiled[0].includes("ORDER BY messages.created_at")) statements.push(compiled);
+        return Effect.succeed(statement);
+      };
+      const input = {
+        projectId: project,
+        ...(authors === undefined ? {} : { authors }),
+        query: keyword,
+        order: "newest" as const,
+        limit: 1,
+        maxChars: 100,
+      };
+      const first = yield* messages
+        .search(input)
+        .pipe(Effect.provideService(Statement.CurrentTransformer, observe));
+      assert.deepEqual(ids(first), []);
+      assert.isTrue(first.more);
+      assert.lengthOf(statements, 2);
+      const [keyQuery, keyParams] = statements[0]!;
+      const plan = yield* sql.unsafe<{ detail: string }>(
+        `EXPLAIN QUERY PLAN ${keyQuery}`,
+        keyParams,
+      );
+      assert.include(plan.map(({ detail }) => detail).join("\n"), `COVERING INDEX ${index}`);
+
+      // Make the keyword accept every candidate and lift the output limit to count the payload
+      // window itself. A LIMIT on matched rows alone would let all 30,000 through.
+      const [payloadQuery, payloadParams] = statements[1]!;
+      const count = yield* sql.unsafe<{ checked: number }>(
+        `SELECT count(*) AS checked FROM (${payloadQuery})`,
+        [...payloadParams.slice(0, -1).map((value) => (value === keyword ? "" : value)), 30000],
+      );
+      assert.equal(count[0]?.checked, 20000);
+      const next = yield* messages.search({ ...input, cursor: first.nextCursor });
+      assert.deepEqual(ids(next), [MessageId.make("message:00001")]);
+      assert.isFalse(next.more);
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("finds a user message in any thread from its timestamp through the time index", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const messages = yield* MessageSearch.MessageSearch;
+    const sql = yield* SqlClient.SqlClient;
+    const outsideProject = ProjectId.make("project:outside");
+    const outsideThread = ThreadId.make("thread:outside");
+    yield* createProject();
+    yield* createProject(outsideProject);
+    yield* Effect.forEach(
+      [
+        thread(coordinator),
+        thread(deleted, at(0)),
+        thread(outsideThread, null, outsideProject),
+        message(coordinator, "earlier", "Earlier instruction", { minute: 2 }),
+        message(outsideThread, "instruction", "Use the staging database", { minute: 3 }),
+        message(outsideThread, "reply", "Done", { minute: 3, role: "assistant" }),
+        message(coordinator, "relayed", "Relayed by an agent", { minute: 3, createdBy: "agent" }),
+        message(deleted, "deleted", "Deleted thread", { minute: 3 }),
+      ],
+      projections.apply,
+      { discard: true },
+    );
+
     const statements: Array<ReturnType<Statement.Statement<unknown>["compile"]>> = [];
     const observe: Statement.Transformer = (statement) => {
       const compiled = statement.compile();
       if (compiled[0].includes("ORDER BY messages.created_at")) statements.push(compiled);
       return Effect.succeed(statement);
     };
+    const window = { since: at(3), until: at(4), limit: 10, maxChars: 100 };
+    const found = yield* messages
+      .search({ ...window, authors: ["user"] })
+      .pipe(Effect.provideService(Statement.CurrentTransformer, observe));
+    assert.deepEqual(ids(found), [MessageId.make("instruction")]);
+    assert.isFalse(found.more);
+    assert.lengthOf(statements, 2);
+    for (const [query, params] of statements) {
+      const plan = (yield* sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${query}`, params))
+        .map(({ detail }) => detail)
+        .join("\n");
+      assert.match(
+        plan,
+        /USING (COVERING )?INDEX fork_messages_user_created_idx \(created_at>\? AND created_at<\?\)/,
+      );
+      assert.notInclude(plan, "SCAN threads");
+      assert.notInclude(plan, "TEMP B-TREE");
+    }
+    const relayed = yield* messages.search({ ...window, authors: ["agent"], order: "newest" });
+    assert.deepEqual(ids(relayed), [MessageId.make("relayed")]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("pages past a time window filled with user messages outside the project", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const messages = yield* MessageSearch.MessageSearch;
+    const sql = yield* SqlClient.SqlClient;
+    const outsideProject = ProjectId.make("project:outside");
+    const outsideThread = ThreadId.make("thread:outside");
+    yield* createProject();
+    yield* createProject(outsideProject);
+    yield* Effect.forEach(
+      [
+        thread(coordinator),
+        thread(outsideThread, null, outsideProject),
+        message(coordinator, "target", "Keep the old schema", { minute: 2 }),
+      ],
+      projections.apply,
+      { discard: true },
+    );
+    const timestamp = DateTime.formatIso(at(1));
+    // One more than a scan window, so the first window holds no message from the project.
+    yield* sql`
+      WITH RECURSIVE fixture(n) AS (VALUES (1) UNION ALL SELECT n + 1 FROM fixture WHERE n < 20001)
+      INSERT INTO orchestration_v2_projection_messages
+        (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
+      SELECT printf('outside:%05d', n), ${outsideThread}, 'user', 0, ${timestamp}, ${timestamp},
+        json_object('text', 'outside message')
+      FROM fixture
+    `;
     const input = {
       projectId: project,
-      query: keyword,
-      order: "newest" as const,
-      limit: 1,
+      authors: ["user"] as const,
+      since: at(0),
+      limit: 5,
       maxChars: 100,
     };
-    const first = yield* messages
-      .search(input)
-      .pipe(Effect.provideService(Statement.CurrentTransformer, observe));
+    const first = yield* messages.search(input);
     assert.deepEqual(ids(first), []);
     assert.isTrue(first.more);
-    assert.lengthOf(statements, 2);
-    const [keyQuery, keyParams] = statements[0]!;
-    const plan = yield* sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${keyQuery}`, keyParams);
-    assert.include(
-      plan.map(({ detail }) => detail).join("\n"),
-      "COVERING INDEX orchestration_v2_projection_messages_thread_created_idx",
-    );
-
-    // Make the keyword accept every candidate and lift the output limit to count the payload
-    // window itself. A LIMIT on matched rows alone would let all 30,000 through.
-    const [payloadQuery, payloadParams] = statements[1]!;
-    const count = yield* sql.unsafe<{ checked: number }>(
-      `SELECT count(*) AS checked FROM (${payloadQuery})`,
-      [...payloadParams.slice(0, -1).map((value) => (value === keyword ? "" : value)), 30000],
-    );
-    assert.equal(count[0]?.checked, 20000);
     const next = yield* messages.search({ ...input, cursor: first.nextCursor });
-    assert.deepEqual(ids(next), [MessageId.make("message:00001")]);
+    assert.deepEqual(ids(next), [MessageId.make("target")]);
     assert.isFalse(next.more);
   }).pipe(Effect.provide(layerTest)),
 );

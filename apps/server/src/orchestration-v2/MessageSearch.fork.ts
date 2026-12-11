@@ -76,6 +76,8 @@ const encodeTimeCursor = (position: typeof TimeCursor.Type) =>
 
 // Payload rows searched per page across threads. One thread reads through its own index.
 const SCAN_WINDOW_ROWS = 20_000;
+/** Created in ProjectionIndexes.fork.ts; partial on `role = 'user'`. */
+const USER_TIME_INDEX = "fork_messages_user_created_idx";
 
 const authorSql = `CASE
   WHEN messages.role = 'assistant' THEN 'assistant'
@@ -111,12 +113,14 @@ const TimeRange = Schema.Struct({
 const TimeWindowRequest = Schema.Struct({
   ...TimeRange.fields,
   ...SearchScope.fields,
+  userTime: Schema.Boolean,
 });
 const TimeCandidatesRequest = Schema.Struct({
   ...CandidateFilters.fields,
   ...TimeRange.fields,
   threadId: Schema.NullOr(ThreadId),
   through: Schema.NullOr(TimeKey),
+  userTime: Schema.Boolean,
 });
 const CandidateRow = Schema.Struct({
   rowid: Schema.Number,
@@ -245,6 +249,15 @@ export const make = Effect.gen(function* () {
       ON messages.thread_id = threads.thread_id
     INNER JOIN projection_projects AS projects
       ON projects.project_id = threads.project_id`;
+  // Without a thread list, walk user-role messages in time order instead of seeking every thread
+  // and sorting each one's range. Queries using it must say `messages.role = 'user'`.
+  const userTimeMessages = sql`orchestration_v2_projection_messages AS messages
+    INDEXED BY ${sql.literal(USER_TIME_INDEX)}`;
+  const userTimeSource = sql`FROM ${userTimeMessages}
+    CROSS JOIN orchestration_v2_projection_threads AS threads
+      ON threads.thread_id = messages.thread_id
+    INNER JOIN projection_projects AS projects
+      ON projects.project_id = threads.project_id`;
   const scopedThreads = ({ threadIds, projectId }: typeof SearchScope.Encoded) =>
     sql`threads.deleted_at IS NULL
       AND projects.deleted_at IS NULL
@@ -257,6 +270,7 @@ export const make = Effect.gen(function* () {
     orderBy: ReturnType<typeof sql.literal>,
     includeUnfinished: boolean,
     payloadGuard?: ReturnType<typeof sql.literal>,
+    source = timeSource,
   ) => {
     const matches = sql`
       messages.role IN (SELECT value FROM json_each(${request.roles}))
@@ -294,7 +308,7 @@ export const make = Effect.gen(function* () {
               ON threads.thread_id = messages.thread_id
             INNER JOIN projection_projects AS projects
               ON projects.project_id = threads.project_id`
-          : timeSource
+          : source
       }
       WHERE ${range} AND ${scopedThreads(request)}
         AND ${payloadGuard === undefined ? matches : sql`CASE WHEN ${payloadGuard} THEN ${matches} ELSE 0 END`}
@@ -360,13 +374,20 @@ export const make = Effect.gen(function* () {
 
   // The thread-created index covers this prepass. Only the cutoff and its lookahead cross the
   // database boundary, and neither row requires reading message payloads.
+  // The user-time window counts index entries before any scope check, so a project or deleted
+  // threads cannot stretch it into a walk over the whole index.
   const timeWindowEnd = SqlSchema.findAll({
     Request: TimeWindowRequest,
     Result: TimeKey,
     execute: (request) => sql`
       SELECT messages.created_at AS "createdAt", messages.message_id AS "messageId"
-      ${timeSource}
-      WHERE ${timeRange(request, null)} AND ${scopedThreads(request)}
+      ${
+        request.userTime
+          ? sql`FROM ${userTimeMessages}
+            WHERE messages.role = 'user' AND ${timeRange(request, null)}`
+          : sql`${timeSource}
+            WHERE ${timeRange(request, null)} AND ${scopedThreads(request)}`
+      }
       ORDER BY ${timeOrder(request.order)}
       LIMIT 2 OFFSET ${SCAN_WINDOW_ROWS - 1}
     `,
@@ -375,16 +396,25 @@ export const make = Effect.gen(function* () {
   const timeCandidates = SqlSchema.findAll({
     Request: TimeCandidatesRequest,
     Result: CandidateRow,
-    execute: ({ since, until, order, after, threadId, through, ...filters }) => {
-      const range = timeRange({ since, until, order, after }, through);
+    execute: ({ since, until, order, after, threadId, through, userTime, ...filters }) => {
+      const range = sql`${userTime ? sql`messages.role = 'user' AND ` : sql``}${timeRange(
+        { since, until, order, after },
+        through,
+      )}`;
       return selectCandidates(
         filters,
         sql`${range} ${threadId === null ? sql`` : sql`AND threads.thread_id = ${threadId}`}`,
         timeOrder(order),
         false,
         // Keep the seek predicates visible to the planner and short-circuit payload checks even
-        // if SQLite visits keys outside the tuple bounds at a shared timestamp.
-        through === null ? undefined : range,
+        // if SQLite visits keys outside the tuple bounds at a shared timestamp. Naming the scope
+        // too defers payload checks past the thread join, so out-of-scope rows skip the JSON.
+        userTime
+          ? sql`${range} AND ${scopedThreads(filters)}`
+          : through === null
+            ? undefined
+            : range,
+        userTime ? userTimeSource : timeSource,
       );
     },
   });
@@ -438,12 +468,17 @@ export const make = Effect.gen(function* () {
     if (position.order !== order) {
       return yield* new MessageSearchError({ reason: "invalid_cursor" });
     }
+    const filters = candidateFilters(input);
     const request = {
-      ...candidateFilters(input),
+      ...filters,
       ...position,
       threadId: input.threadId ?? null,
       since: input.since === undefined ? null : DateTime.formatIso(input.since),
       until: input.until === undefined ? null : DateTime.formatIso(input.until),
+      userTime:
+        input.threadId === undefined &&
+        input.threadIds === undefined &&
+        !filters.roles.includes("assistant"),
     };
     const { rows, through } = yield* read(
       Effect.gen(function* () {

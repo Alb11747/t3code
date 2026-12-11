@@ -1,3 +1,4 @@
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -27,6 +28,23 @@ export const ensureForkProjectionIndexes = Effect.fn("persistence.ensureForkProj
           json_extract(payload_json, '$.failure.class') = 'transport_error'
           ELSE 0 END
     `;
+    // Time-first cross-thread user-message search (MessageSearch.fork.ts names it in INDEXED BY),
+    // so a recorded timestamp finds the message without seeking every thread. Assistant rows stay
+    // out to keep it small. Older builds tolerate it: SQLite maintains it on their inserts.
+    const [userTimeIndex] = yield* sql<{ readonly count: number }>`
+      SELECT COUNT(*) AS count FROM sqlite_schema
+      WHERE type = 'index' AND name = 'fork_messages_user_created_idx'
+    `;
+    if (userTimeIndex?.count === 0) {
+      const [duration] = yield* Effect.timed(sql`
+        CREATE INDEX IF NOT EXISTS fork_messages_user_created_idx
+        ON orchestration_v2_projection_messages(created_at, message_id)
+        WHERE role = 'user'
+      `);
+      yield* Effect.logInfo("Built fork_messages_user_created_idx", {
+        durationMs: Duration.toMillis(duration),
+      });
+    }
     // Fork reportTo: owners look up the threads reporting to them. Keep this expression identical
     // to ProjectionStore.getReportingThreads. An index, not a column, so no migration id is taken.
     yield* sql`
