@@ -1911,6 +1911,140 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
     },
   );
 
+  // Router rule 1.7 (Dec 10, 2026 held-subagent design): a root blocked in a foreground Agent call
+  // sends no request, so its prompt cache expired while a subagent ran or waited at the router.
+  // T3 now moves the subagent to the background 5 min before a 1-hour cache expires (2 min for 5).
+  describe("foreground subagent guard", () => {
+    const TOOL_USE_ID = "toolu-guard-foreground";
+    const rootCacheWrite = (uuid: string, ttl: "5m" | "1h") =>
+      claudeSdkFrame({
+        type: "stream_event",
+        event: {
+          type: "message_start",
+          message: {
+            id: `message-${uuid}`,
+            usage: {
+              input_tokens: 10,
+              cache_creation_input_tokens: 1_000,
+              cache_creation: {
+                ephemeral_5m_input_tokens: ttl === "5m" ? 1_000 : 0,
+                ephemeral_1h_input_tokens: ttl === "1h" ? 1_000 : 0,
+              },
+            },
+          },
+        },
+        parent_tool_use_id: null,
+        uuid,
+        session_id: WAKE_NATIVE_SESSION,
+      });
+
+    it.effect.each([
+      {
+        name: "moves it 5 minutes before a 1-hour cache expires",
+        ttl: "1h",
+        moveAtMs: 55 * 60_000,
+      },
+      {
+        name: "moves it 2 minutes before a 5-minute cache expires",
+        ttl: "5m",
+        moveAtMs: 3 * 60_000,
+      },
+      // A later root request refreshed the cache, so the move waits for the new expiry.
+      {
+        name: "waits for the expiry of a later root request",
+        ttl: "1h",
+        moveAtMs: 65 * 60_000,
+        laterRequestAtMs: 10 * 60_000,
+      },
+      { name: "leaves it alone without a known cache expiry", ttl: undefined, moveAtMs: undefined },
+      { name: "leaves a finished subagent alone", ttl: "1h", moveAtMs: undefined, finished: true },
+    ] as const)("$name", (row) =>
+      Effect.gen(function* () {
+        const calls: Array<string> = [];
+        const harness = yield* makeWakeHarnessWithOptions({
+          close: Queue.shutdown,
+          backgroundTasks: (toolUseId) =>
+            Effect.sync(() => calls.push(toolUseId)).pipe(Effect.as(true)),
+        });
+        yield* harness.runtime.startTurn(
+          makeClaudeTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: yield* DateTime.now,
+            attemptId: RunAttemptId.make("attempt-foreground-subagent-guard"),
+            providerTurnOrdinal: 1,
+            text: "Audit the repo with a subagent.",
+            attachments: [],
+          }),
+        );
+        if (row.ttl !== undefined)
+          yield* harness.offerAndWait(
+            rootCacheWrite("00000000-0000-4000-8000-000000003c01", row.ttl),
+          );
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "system",
+            subtype: "task_started",
+            task_id: "task-guard-foreground",
+            tool_use_id: TOOL_USE_ID,
+            description: "Audit",
+            subagent_type: "general-purpose",
+            is_backgrounded: false,
+            task_type: "local_agent",
+            prompt: "Audit.",
+            uuid: "00000000-0000-4000-8000-000000003c02",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        if ("finished" in row)
+          yield* harness.offerAndWait(
+            claudeSdkFrame({
+              type: "system",
+              subtype: "task_notification",
+              task_id: "task-guard-foreground",
+              tool_use_id: TOOL_USE_ID,
+              status: "completed",
+              output_file: "/tmp/task-guard-foreground.output",
+              summary: "Done.",
+              uuid: "00000000-0000-4000-8000-000000003c03",
+              session_id: WAKE_NATIVE_SESSION,
+            }),
+          );
+        if ("laterRequestAtMs" in row) {
+          yield* TestClock.adjust(row.laterRequestAtMs);
+          yield* harness.offerAndWait(rootCacheWrite("00000000-0000-4000-8000-000000003c04", "1h"));
+          yield* TestClock.adjust(55 * 60_000 - row.laterRequestAtMs);
+          assert.deepEqual(calls, []);
+          yield* TestClock.adjust((row.moveAtMs ?? 0) - 55 * 60_000 - 60_000);
+        } else if (row.moveAtMs !== undefined) {
+          yield* TestClock.adjust(row.moveAtMs - 60_000);
+        }
+        if (row.moveAtMs === undefined) {
+          yield* TestClock.adjust("2 hours");
+          assert.deepEqual(calls, []);
+          return;
+        }
+        assert.deepEqual(calls, []);
+        yield* TestClock.adjust(60_000);
+        yield* harness.until(() => calls.length > 0);
+        assert.deepEqual(calls, [TOOL_USE_ID]);
+        // A moved subagent is not moved again.
+        yield* TestClock.adjust("2 hours");
+        assert.deepEqual(calls, [TOOL_USE_ID]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    );
+  });
+
   it.effect("pauses a compaction held by the weekly reserve", () => {
     const sessions: Array<ClaudeKeepWarm.ClaudeKeepWarmSession> = [];
     return Effect.gen(function* () {
