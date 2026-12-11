@@ -1,4 +1,5 @@
 import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -30,9 +31,12 @@ export const watchDomainEvents = Effect.fn("DomainEventWatch.watch")(function* <
     }).pipe(
       Effect.as(true),
       Effect.catchCause((cause) =>
-        Effect.logWarning(`${options.name} event stream failed; resubscribing`, { cause }).pipe(
-          Effect.as(false),
-        ),
+        // Shutdown interrupts the watch; only a real failure resubscribes.
+        Cause.hasInterruptsOnly(cause)
+          ? Effect.failCause(cause)
+          : Effect.logWarning(`${options.name} event stream failed; resubscribing`, {
+              cause,
+            }).pipe(Effect.as(false)),
       ),
     );
     if (ended) return;

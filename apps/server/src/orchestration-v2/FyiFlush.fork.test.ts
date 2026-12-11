@@ -46,7 +46,6 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as FyiFlush from "./FyiFlush.fork.ts";
-import { DOMAIN_EVENT_RESUBSCRIBE_DELAY } from "./DomainEventWatch.fork.ts";
 import { claudeHoldNoticeIds } from "./HoldNotice.fork.ts";
 import { sentClaudeWaitNoticesQuery } from "./HoldNoticeStale.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -436,19 +435,14 @@ it.effect("resubscribes after the event stream fails and catches up on the gap",
     Effect.gen(function* () {
       yield* setup;
       yield* (yield* FyiFlush.FyiFlush).start();
-      // Sent while the watch is down: only the catch-up can find it.
-      yield* sendTo(ownerId, "gap-fyi", { inbox: true, flushInMs: 15 * MINUTE_MS });
-      yield* TestClock.adjust(DOMAIN_EVENT_RESUBSCRIBE_DELAY);
-      // Sent after resubscribing: the live stream sees it and its earlier deadline leads.
-      yield* sendTo(ownerId, "live-fyi", { inbox: true, flushInMs: 2 * MINUTE_MS });
+      // Sent while the watch is down: only the catch-up can arm its timer.
+      yield* sendTo(ownerId, "gap-fyi", { inbox: true, flushInMs: 5 * MINUTE_MS });
+      yield* TestClock.adjust(5 * MINUTE_MS);
+      expect(runFor((yield* runsOf(ownerId)).runs, "gap-fyi")?.status).toBe("starting");
+      // Sent after resubscribing, to a thread nothing armed yet: only the live stream sees it.
+      yield* sendTo(childId, "live-fyi", { inbox: true, flushInMs: 2 * MINUTE_MS });
       yield* TestClock.adjust(2 * MINUTE_MS);
-      const owner = yield* runsOf(ownerId);
-      expect(runFor(owner.runs, "live-fyi")?.status).toBe("starting");
-      const lead = runFor(owner.runs, "live-fyi")!;
-      const message = owner.messages.find((candidate) => candidate.id === lead.userMessageId)!;
-      expect(
-        queuedAgentReportBatch(owner, lead, message).map(({ message }) => message.id),
-      ).toContain(MessageId.make("gap-fyi"));
+      expect(runFor((yield* runsOf(childId)).runs, "live-fyi")?.status).toBe("starting");
     }),
   ).pipe(Effect.provide(layerFor(undefined, codexAdapter, { failFirstStream: true }))),
 );

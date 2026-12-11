@@ -508,6 +508,7 @@ const PersistedServerSettings = Schema.Struct({
   responseStreamingMode: PersistedResponseStreamingMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("paragraph" as const)),
   ),
+  fyiFlushDelays: StoredFyiFlushDelays.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
   projectSettingsOverrides: Schema.Record(
     ProjectId,
     keepUnknownOverrideKeys(

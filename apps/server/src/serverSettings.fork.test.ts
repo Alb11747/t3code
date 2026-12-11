@@ -10,6 +10,7 @@ import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ServerConfig from "./config.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
+import * as AgentSettings from "./agentSettings.fork.ts";
 import * as ServerSettings from "./serverSettings.ts";
 
 const layerServerSettings = ServerSettings.layer.pipe(
@@ -75,5 +76,16 @@ it.effect("still rejects an out-of-range FYI delay in a settings update", () =>
       .pipe(Effect.result);
     assert.equal(result._tag, "Failure");
     assert.equal((yield* service.getSettings).fyiFlushDelays.holdMinutes, 15);
+  }).pipe(Effect.provide(layerServerSettings)),
+);
+
+it.effect("still rejects an out-of-range FYI delay from the agent settings tool", () =>
+  Effect.gen(function* () {
+    const result = yield* AgentSettings.update({
+      fyiFlushDelays: { failureMinutes: 1, holdMinutes: 100_000 },
+    }).pipe(Effect.result);
+    assert.equal(result._tag, "Failure");
+    const settings = yield* (yield* ServerSettings.ServerSettingsService).getSettings;
+    assert.equal(settings.fyiFlushDelays.holdMinutes, 15);
   }).pipe(Effect.provide(layerServerSettings)),
 );
