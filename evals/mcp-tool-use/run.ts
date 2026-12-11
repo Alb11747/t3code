@@ -2644,6 +2644,8 @@ const withPage = (tool: string, input: unknown, files: ReadonlyMap<string, strin
   return { ...input, page };
 };
 
+const BARE_UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
 function matchesThreadAddress(
   expected: NonNullable<McpToolUseCall["threadAddress"]>,
   input: unknown,
@@ -2652,6 +2654,12 @@ function matchesThreadAddress(
   if (input.environmentId !== undefined && input.environmentId !== expected.environmentId)
     return false;
   if (input.threadId === expected.threadId) return true;
+  // T3 resolves a bare uuid to the `mcp:<uuid>` thread it ends.
+  if (
+    BARE_UUID.test(input.threadId) &&
+    expected.threadId.toLowerCase().endsWith(`:${input.threadId.toLowerCase()}`)
+  )
+    return true;
   const link = readThreadAddressLink(input.threadId);
   return (
     link !== undefined &&
