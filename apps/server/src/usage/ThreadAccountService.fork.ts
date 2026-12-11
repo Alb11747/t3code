@@ -1356,10 +1356,9 @@ export const make = Effect.gen(function* () {
         result === "pending" ? Effect.void : dropPendingMove(input.threadId),
       ),
     );
-  // Refusals stay ThreadAccountError (the move no longer applies); anything else is a hub or
-  // router failure the next turn start retries.
   // A refusal while the thread's enabled, keyed hub failed to list its accounts says nothing about
-  // the move, so it is retried. A hub that is disabled, keyless or gone drops the move.
+  // the move, so it is retried. A hub that is disabled, keyless or gone drops the move; so does a
+  // refresh that briefly lists no sources (pending moves are in memory and end at restart anyway).
   const hubReadable = Effect.fn("ThreadAccounts.hubReadable")(function* (threadId: ThreadId) {
     const thread = yield* threadOf(threadId);
     const provider = (yield* providers.getProviders).find(
@@ -1369,6 +1368,8 @@ export const make = Effect.gen(function* () {
     if (!source || (yield* sources.hub(source.id)) === null) return true;
     return source.error === undefined && source.accounts.length > 0;
   });
+  // Refusals on a readable hub stay ThreadAccountError (the move no longer applies); anything
+  // else is a hub or router failure the next turn start retries.
   applyMove = (input) =>
     change(input).pipe(
       Effect.catch((error) =>
