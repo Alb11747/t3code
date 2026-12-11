@@ -13844,8 +13844,6 @@
       }
     ]
   ],
-  "d06d4b6219e1816f": "Stalling",
-  "d0a0c278a6b09e48": [["count"], " stalling"],
   "7118b93d17eb6359": "When done",
   "c996738d3783c0ef": "Compact before cache expires",
   "f5a870a9cadf1380": "This time only",
@@ -13864,7 +13862,6 @@
   ],
   "503c2a2d89e03232": "Collapses the reporting threads.",
   "3a8fe060c6f5b5d1": "Expands the reporting threads.",
-  "459e29aed31cb7bb": "Stalling",
   "f730fb0960cde8e7": "Remove message",
   "93e277261df1faed": "Could not snooze until usage resets",
   "9df4af61936e4e29": "The reset time is unknown.",

@@ -8,6 +8,7 @@ import {
   resolveSubagentMetadata,
   subagentCardDetail,
 } from "@t3tools/client-runtime/state/subagent-display";
+import { subagentWaitStatusLabel } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
 import { formatSubagentEffort } from "@t3tools/client-runtime/state/thread-execution";
 import type { EnvironmentId, OrchestrationV2Subagent } from "@t3tools/contracts";
@@ -20,6 +21,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
 import { cn } from "../../lib/cn";
 import { useEnvironmentServerConfig, useProject, useThreadShell } from "../../state/entities";
+import { useRelatedThreadWait } from "../../state/subagentWaits.fork";
 import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
 import {
   resolveSubagentRowPresentation,
@@ -59,11 +61,16 @@ export function SubagentRow(props: {
     childShell != null &&
     isActiveSubagentStatus(props.subagent.status) &&
     childShell.keepWarmStalled === true;
+  const wait = useRelatedThreadWait(
+    props.environmentId,
+    held ? props.subagent.childThreadId : null,
+    childShell,
+  );
   const presentation = resolveSubagentRowPresentation(
     props.subagent,
     props.canOpenRemote,
     messages,
-    held,
+    held ? subagentWaitStatusLabel(wait, messages) : null,
   );
   return (
     <SubagentRowContent

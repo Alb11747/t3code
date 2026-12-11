@@ -28,7 +28,12 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
-import { threadShowsKeepWarmStall } from "@t3tools/client-runtime/state/claudeKeepWarm";
+import {
+  threadShowsKeepWarmStall,
+  threadWait,
+  waitKindLabel,
+} from "@t3tools/client-runtime/state/claudeKeepWarm";
+import { useStalledRollupLabel } from "../../state/subagentWaits.fork";
 import {
   formatWorkingDurationLabel,
   resolveThreadWorkingStartedAt,
@@ -1236,6 +1241,13 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ? (thread.stalledSubagentThreadIds?.length ?? 0)
       : 0;
   const codexHold = status === "waiting" ? thread.source.codexUsageHold : null;
+  // Fork: name the router's kind (Stalled keeps a warm cache, Held waits cold), never both as one.
+  const ownWait = stalling ? threadWait(thread) : null;
+  const stalledRollup = useStalledRollupLabel(
+    thread.environmentId,
+    stalledSubagentCount > 0 ? thread.stalledSubagentThreadIds : undefined,
+    m,
+  );
   const statusEntry =
     codexHold != null || stalling || stalledSubagentCount > 0
       ? {
@@ -1244,9 +1256,11 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               ? codexHold.reason === "paused"
                 ? msg("Codex is paused")
                 : msg("Waiting for Codex quota")
-              : stalledSubagentCount > 0
-                ? msg`${{ count: stalledSubagentCount }} stalling`
-                : msg({ context: "thread status" })`Stalling`,
+              : ownWait !== null
+                ? waitKindLabel(ownWait.kind, m)
+                : stalledSubagentCount > 0
+                  ? stalledRollup
+                  : msg("Subagent waiting"),
           icon: "pause" as const,
           className: "text-warning-foreground",
           iconTintClassName: "accent-warning-foreground",
