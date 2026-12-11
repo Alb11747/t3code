@@ -16806,8 +16806,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? undefined
               : yield* getNativeConversationHeadId(turnInput.providerThread);
           const existing = yield* Ref.get(queryContext);
-          // Fork: a Coordinator change alone waits only for background work a reopen would end; a
-          // warm reopen still reads the cache, since resume replays the stored per-launch context.
+          // Fork: a Coordinator change alone waits only for background work (or an owed wake) a
+          // reopen would end; a warm reopen still reads the cache, as resume replays launch context.
           // A Worker or Delegate drop reopens at once, even behind a pending Coordinator change,
           // so a settled delegate's turn never carries Delegate.
           const policy = turnInput.runtimePolicy;
@@ -16828,7 +16828,8 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             !existing.stopping &&
             existing.routerMarks.routerCoordinator !== requestedRouterMarks.routerCoordinator &&
             existing.queryPolicyKey === queryPolicyKeyWith(existing.routerMarks) &&
-            (yield* liveProcessRunsBackgroundWork(existing))
+            ((yield* liveProcessRunsBackgroundWork(existing)) ||
+              (yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0)
           ) {
             routerWorkMarks = existing.routerMarks;
           }
