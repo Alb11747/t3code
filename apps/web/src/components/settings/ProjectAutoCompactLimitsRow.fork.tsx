@@ -51,22 +51,25 @@ export function ProjectAutoCompactLimitsRow() {
       title={gt`Compaction limit`}
       description={gt`Tokens at which this project's threads compact when they set no limit of their own. Empty uses the provider's setting.`}
       control={
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-3">
           {DRIVERS.map((driver) => (
-            <Input
-              // Remounts with the saved value when it changes elsewhere.
-              key={`${driver}:${limits[driver] ?? ""}`}
-              className="w-32"
-              // Text, not number: a number input reports invalid text as "", which would clear it.
-              inputMode="numeric"
-              defaultValue={limits[driver] ?? ""}
-              aria-label={gt`${labels[driver]} compaction limit`}
-              placeholder={labels[driver]}
-              onBlur={(event) => commit(driver, event.currentTarget)}
-              onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
-                if (event.key === "Enter") event.currentTarget.blur();
-              }}
-            />
+            <label key={driver} className="flex items-center gap-1.5 text-sm text-muted-foreground">
+              {labels[driver]}
+              <Input
+                // Remounts with the saved value when it changes elsewhere.
+                key={`${driver}:${limits[driver] ?? ""}`}
+                className="w-28"
+                // Text, not number: a number input reports invalid text as "", which would clear it.
+                inputMode="numeric"
+                defaultValue={limits[driver] ?? ""}
+                aria-label={gt`${labels[driver]} compaction limit`}
+                placeholder={gt({ context: "uses the provider's setting" })`Default`}
+                onBlur={(event) => commit(driver, event.currentTarget)}
+                onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
+                  if (event.key === "Enter") event.currentTarget.blur();
+                }}
+              />
+            </label>
           ))}
         </div>
       }
