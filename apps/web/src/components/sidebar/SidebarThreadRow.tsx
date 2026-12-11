@@ -25,7 +25,6 @@ import {
 } from "@t3tools/client-runtime/state/thread-sort";
 import { type EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
 import {
-  stalledRollupLabel,
   threadShowsKeepWarmStall,
   threadWait,
   waitKindLabel,
@@ -98,7 +97,7 @@ import { vcsEnvironment, vcsBranchRevalidation } from "../../state/vcs";
 import { useSidebarLinkedIssueState } from "../../state/issues";
 import { useEnvironmentQuery } from "../../state/query";
 import { threadEnvironment } from "../../state/threads";
-import { useSubagentWaits } from "../../state/subagentWaits.fork";
+import { useStalledRollupLabel } from "../../state/subagentWaits.fork";
 import {
   readEnvironmentScope,
   useEnvironmentScope,
@@ -362,7 +361,11 @@ function SidebarThreadTooltip({
   const gt = useGT();
   const m = useMessages();
   const ownWait = threadWait(thread);
-  const subagentWaits = useSubagentWaits(thread.environmentId);
+  const subagentRollup = useStalledRollupLabel(
+    thread.environmentId,
+    thread.stalledSubagentThreadIds,
+    m,
+  );
   return (
     <>
       <ThreadHoverCard
@@ -386,12 +389,7 @@ function SidebarThreadTooltip({
               : waitLabel(ownWait, m)}
           </div>
         ) : (thread.stalledSubagentThreadIds?.length ?? 0) > 0 ? (
-          <div className="text-warning-foreground">
-            {stalledRollupLabel(
-              (thread.stalledSubagentThreadIds ?? []).map((id) => subagentWaits.get(id)),
-              m,
-            )}
-          </div>
+          <div className="text-warning-foreground">{subagentRollup}</div>
         ) : null}
         {projectDisplayName ? (
           <div className="flex min-w-0 items-center gap-2">
@@ -1010,6 +1008,11 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     className: "text-warning-foreground",
   };
   const stalledSubagentCount = thread.stalledSubagentThreadIds?.length ?? 0;
+  const stalledSubagentLabel = useStalledRollupLabel(
+    thread.environmentId,
+    thread.stalledSubagentThreadIds,
+    messages,
+  );
   const codexHold = thread.source.codexUsageHold;
   const runStatus =
     status === "preparing" || status === "working"
@@ -1100,7 +1103,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
           (runStatus?.icon === "working" ||
             runStatus === null ||
             (status === "waiting" && codexHold == null && runStatus === stallingStatus))
-        ? { ...stallingStatus, label: gt`${{ count: stalledSubagentCount }} stalled or held` }
+        ? { ...stallingStatus, label: stalledSubagentLabel }
         : runStatus;
   const isWokeStatus = topStatus?.icon === "woke";
 
