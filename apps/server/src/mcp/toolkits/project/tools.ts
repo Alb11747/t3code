@@ -53,6 +53,10 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import * as SourceControlRepositoryService from "../../../sourceControl/SourceControlRepositoryService.ts";
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import {
+  ProjectAutoCompactLimitsParameter,
+  ProjectAutoCompactLimitsResult,
+} from "./autoCompactLimits.fork.ts";
 
 const shared = {
   success: Project,
@@ -110,7 +114,9 @@ const ProjectUpdateTool = Tool.make("t3_project_update", {
     environmentId: OrchestratorMcpEnvironmentTarget,
     projectId: ProjectId,
     ...ProjectUpdatePayload.fields,
+    autoCompactLimits: ProjectAutoCompactLimitsParameter,
   }),
+  success: Schema.Struct({ ...Project.fields, autoCompactLimits: ProjectAutoCompactLimitsResult }),
   dependencies: [...shared.dependencies, ProviderRegistry.ProviderRegistry],
 }).annotate(Tool.Destructive, true);
 const ProjectDeleteTool = Tool.make("t3_project_delete", {

@@ -55,6 +55,10 @@ import {
 } from "../../delegatedTaskModes.ts";
 import { resolveReportTo } from "../../reportTo.fork.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import {
+  readProjectAutoCompactLimits,
+  saveProjectAutoCompactLimits,
+} from "./autoCompactLimits.fork.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
@@ -851,7 +855,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
     // registered workspace is still refused.
     { linkedCallers: "allowed" },
   ),
-  t3_project_update: McpToolAccess.writesEnvironment((input) =>
+  t3_project_update: McpToolAccess.writesEnvironment(({ autoCompactLimits, ...input }) =>
     Effect.gen(function* () {
       const projects = yield* Project.ProjectService;
       const requested = input.defaultModelSelection;
@@ -866,7 +870,15 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
           commandId: yield* newCommandId(),
         })
         .pipe(Effect.mapError(projectFailure));
-      return (yield* withSavedProjectSettings)(updated);
+      if (autoCompactLimits !== undefined)
+        yield* saveProjectAutoCompactLimits(input.projectId, autoCompactLimits);
+      const saved = yield* readProjectAutoCompactLimits(input.projectId).pipe(
+        Effect.mapError(unavailable),
+      );
+      return {
+        ...(yield* withSavedProjectSettings)(updated),
+        ...(saved === undefined ? {} : { autoCompactLimits: saved }),
+      };
     }),
   ),
   t3_project_delete: McpToolAccess.writesEnvironment((input) =>

@@ -3,6 +3,10 @@ import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } 
 import { CodexPromptPredictionSetting } from "./codexPromptPrediction.fork.ts";
 import { FyiFlushDelays } from "./fyiFlush.fork.ts";
 import {
+  DefaultAutoCompactLimits,
+  DefaultAutoCompactLimitsSetting,
+} from "./projectAutoCompactLimits.fork.ts";
+import {
   AuthOrchestrationOperateScope,
   AuthAccessWriteScope,
   AuthSettingsWriteScope,
@@ -1473,6 +1477,7 @@ export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "mcpServers",
   "disabledSkills",
   "fyiFlushDelays",
+  "defaultAutoCompactLimits",
 ] as const;
 export type ProjectScopedServerSettingKey = (typeof PROJECT_SCOPED_SERVER_SETTING_KEYS)[number];
 
@@ -1518,6 +1523,7 @@ export const ProjectSettingsOverrides = Schema.Struct({
   mcpServers: ForwardCompatibleOptional(McpServerProjectOverrides),
   disabledSkills: ForwardCompatibleOptional(DisabledSkillsProjectOverride),
   fyiFlushDelays: Schema.optionalKey(FyiFlushDelays),
+  defaultAutoCompactLimits: Schema.optionalKey(DefaultAutoCompactLimits),
 } satisfies Record<ProjectScopedServerSettingKey | "providerInstances", unknown>);
 export type ProjectSettingsOverrides = typeof ProjectSettingsOverrides.Type;
 
@@ -1686,6 +1692,7 @@ export const ServerSettings = Schema.Struct({
   /** Holds an OS sleep inhibitor while any run is active; closing a laptop lid still sleeps it. */
   keepAwakeWhileAgentsWork: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   fyiFlushDelays: FyiFlushDelays.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  defaultAutoCompactLimits: DefaultAutoCompactLimitsSetting,
   /** New T3 Connect device keys wait for approval from someone already trusted here. */
   requireConnectDeviceApproval: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
@@ -2514,6 +2521,7 @@ export const ServerSettingsPatch = Schema.Struct({
   continueThreadsAfterServerUpdate: Schema.optionalKey(Schema.Boolean),
   keepAwakeWhileAgentsWork: Schema.optionalKey(Schema.Boolean),
   fyiFlushDelays: Schema.optionalKey(FyiFlushDelays),
+  defaultAutoCompactLimits: Schema.optionalKey(DefaultAutoCompactLimits),
   requireConnectDeviceApproval: Schema.optionalKey(Schema.Boolean),
   enableAgentBrowserAccess: Schema.optionalKey(Schema.Boolean),
   enablePreviewTunnel: Schema.optionalKey(Schema.Boolean),

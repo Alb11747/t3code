@@ -5,6 +5,7 @@ import {
   OrchestrationV2AppThread,
   ProjectId,
   ProviderInstanceId,
+  resolveProjectAutoCompactLimit,
   RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
@@ -80,8 +81,14 @@ export class RuntimePolicyV2 extends Context.Service<RuntimePolicyV2, RuntimePol
 ) {}
 
 // Fork: every provider start, resume and fork resolves this policy, so the limit reaches them all.
-const threadAutoCompactLimit = (thread: OrchestrationV2AppThread) =>
-  thread.autoCompactLimit == null ? {} : { autoCompactLimit: thread.autoCompactLimit };
+// A thread without its own limit takes its project's default for the provider's driver.
+const threadAutoCompactLimit = (
+  thread: OrchestrationV2AppThread,
+  projectLimit: number | undefined,
+) => {
+  const limit = thread.autoCompactLimit ?? projectLimit;
+  return limit === undefined ? {} : { autoCompactLimit: limit };
+};
 
 export function providerRuntimeMode(
   runtimeMode: RuntimeMode,
@@ -146,7 +153,7 @@ export const layerFromProjectStore: Layer.Layer<
     const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     // The same ceiling the orchestrator enforces, fixed for the server's life.
-    const { managedPolicy } = yield* ServerSettings.ServerSettingsService;
+    const { managedPolicy, getSettings } = yield* ServerSettings.ServerSettingsService;
     const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
     return RuntimePolicyV2.of({
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
@@ -191,6 +198,23 @@ export const layerFromProjectStore: Layer.Layer<
               ),
             ),
           );
+        const projectAutoCompactLimit =
+          instance === undefined || input.thread.autoCompactLimit != null
+            ? undefined
+            : yield* getSettings.pipe(
+                Effect.map((settings) =>
+                  resolveProjectAutoCompactLimit(
+                    settings,
+                    input.thread.projectId,
+                    instance.driverKind,
+                  ),
+                ),
+                Effect.catch((cause) =>
+                  Effect.logWarning("Could not read the project's compaction limit.", cause).pipe(
+                    Effect.as(undefined),
+                  ),
+                ),
+              );
         return ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
           runtimeMode: providerRuntimeMode(
             input.thread.runtimeMode,
@@ -200,7 +224,7 @@ export const layerFromProjectStore: Layer.Layer<
           cwd,
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
-          ...threadAutoCompactLimit(input.thread),
+          ...threadAutoCompactLimit(input.thread, projectAutoCompactLimit),
           ...(input.thread.planUsageOnly ? { planUsageOnly: true } : {}),
         });
       }),
