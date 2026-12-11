@@ -8408,6 +8408,44 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           });
         });
 
+        // Fork: router rule 1.7, keeping a root blocked on foreground subagents from going cold.
+        const foregroundSubagentGuard = ForegroundSubagentGuard.makeForegroundSubagentGuard(
+          sessionScope,
+          {
+            rootCache: Effect.gen(function* () {
+              const live = yield* Ref.get(queryContext);
+              if (live?.promptCacheExpiresAt === undefined || (yield* Ref.get(activeTurn)) === null)
+                return undefined;
+              const ttlMs = lastPromptCacheTtlMs.get(live.nativeThreadId);
+              return {
+                expiresAt: live.promptCacheExpiresAt,
+                ...(ttlMs === undefined ? {} : { ttlMs }),
+              };
+            }),
+            hasForeground: Effect.gen(function* () {
+              const live = yield* Ref.get(queryContext);
+              if (live === null) return false;
+              const backgrounded = yield* Ref.get(backgroundedSubagentTaskIds);
+              for (const [taskId, subagent] of yield* Ref.get(sessionSubagentsByTaskId)) {
+                if (
+                  subagent.runToolUseId !== null &&
+                  subagent.task.status === "running" &&
+                  subagent.task.parentNodeId === subagent.rootNodeId &&
+                  !live.subagentsFromEarlierProcesses.has(subagent) &&
+                  !backgrounded.has(taskId) &&
+                  !(yield* isNestedSubagentTask(taskId))
+                )
+                  return true;
+              }
+              return false;
+            }),
+            move: Effect.fnUntraced(function* (deadlineMs: number) {
+              const live = yield* Ref.get(queryContext);
+              if (live !== null) yield* backgroundForegroundSubagents(live, deadlineMs);
+            }),
+          },
+        );
+
         // Fork: kept on the live process, so a router-marks change reopens it only once cold.
         const notePromptCacheExpiry = Effect.fnUntraced(function* (
           nativeThreadId: string,
@@ -19042,44 +19080,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const remaining = deadline - (yield* Clock.currentTimeMillis);
           yield* Fiber.joinAll(moves).pipe(Effect.timeoutOption(Math.max(0, remaining)));
         });
-
-        // Fork: router rule 1.7, keeping a root blocked on foreground subagents from going cold.
-        const foregroundSubagentGuard = ForegroundSubagentGuard.makeForegroundSubagentGuard(
-          sessionScope,
-          {
-            rootCache: Effect.gen(function* () {
-              const live = yield* Ref.get(queryContext);
-              if (live?.promptCacheExpiresAt === undefined || (yield* Ref.get(activeTurn)) === null)
-                return undefined;
-              const ttlMs = lastPromptCacheTtlMs.get(live.nativeThreadId);
-              return {
-                expiresAt: live.promptCacheExpiresAt,
-                ...(ttlMs === undefined ? {} : { ttlMs }),
-              };
-            }),
-            hasForeground: Effect.gen(function* () {
-              const live = yield* Ref.get(queryContext);
-              if (live === null) return false;
-              const backgrounded = yield* Ref.get(backgroundedSubagentTaskIds);
-              for (const [taskId, subagent] of yield* Ref.get(sessionSubagentsByTaskId)) {
-                if (
-                  subagent.runToolUseId !== null &&
-                  subagent.task.status === "running" &&
-                  subagent.task.parentNodeId === subagent.rootNodeId &&
-                  !live.subagentsFromEarlierProcesses.has(subagent) &&
-                  !backgrounded.has(taskId) &&
-                  !(yield* isNestedSubagentTask(taskId))
-                )
-                  return true;
-              }
-              return false;
-            }),
-            move: Effect.fnUntraced(function* (deadlineMs: number) {
-              const live = yield* Ref.get(queryContext);
-              if (live !== null) yield* backgroundForegroundSubagents(live, deadlineMs);
-            }),
-          },
-        );
 
         // Fork: lets input waiting for a tool boundary reach a root blocked in foreground subagents.
         const backgroundSubagents = Effect.fn("ClaudeAdapterV2.backgroundSubagents")(function* (
