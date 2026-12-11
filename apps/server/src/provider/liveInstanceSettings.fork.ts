@@ -3,11 +3,13 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
+// Warn once per saved config object, not on every turn that reads it.
+const warnedConfigs = new WeakSet<object>();
+
 /**
- * Fork: an instance's config as currently saved, for the keys `withoutLiveProviderConfig` leaves
- * out of the rebuild comparison, so changing one applies without ending the instance's turns.
- * Saved settings drop default values, so a missing instance or config decodes to the defaults.
- * Falls back to the config the instance was built with when settings are unreadable or invalid.
+ * Fork: an instance's saved config, for keys `withoutLiveProviderConfig` exempts from rebuilds.
+ * A missing instance or config decodes to defaults (saved settings drop them). Unreadable or
+ * invalid settings keep the built config, so a bad hand edit applies only after a restart.
  */
 export const liveInstanceSettings = <A, I, E>(
   settings:
@@ -25,11 +27,21 @@ export const liveInstanceSettings = <A, I, E>(
   if (settings === undefined) return Effect.succeed(built);
   const decode = Schema.decodeUnknownOption(schema);
   return settings.getSettings.pipe(
-    Effect.map(({ providerInstances }) => {
+    Effect.flatMap(({ providerInstances }) => {
       const instance = Object.hasOwn(providerInstances, instanceId)
         ? providerInstances[instanceId]
         : undefined;
-      return Option.getOrElse(decode(instance?.config ?? {}), () => built);
+      const config = instance?.config ?? {};
+      const decoded = decode(config);
+      if (Option.isSome(decoded)) return Effect.succeed(decoded.value);
+      if (typeof config !== "object" || config === null || warnedConfigs.has(config)) {
+        return Effect.succeed(built);
+      }
+      warnedConfigs.add(config);
+      return Effect.logWarning(
+        "Saved provider config is invalid; keeping the values the instance was built with",
+        { instanceId },
+      ).pipe(Effect.as(built));
     }),
     Effect.orElseSucceed(() => built),
   );
