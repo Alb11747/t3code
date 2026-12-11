@@ -35,10 +35,10 @@ describe("resolveSubagentRowPresentation", () => {
       { ...base, status: "pending" },
       false,
       undefined,
-      true,
+      "Held",
     );
     expect(row.tone).toBe("stalled");
-    expect(row.statusLabel).toBe("Stalling");
+    expect(row.statusLabel).toBe("Held");
     expect(row.live).toBe(true);
   });
 });

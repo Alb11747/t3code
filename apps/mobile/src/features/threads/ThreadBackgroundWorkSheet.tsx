@@ -21,6 +21,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useLinkedThreadReach } from "../../state/linkedThread";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
+import { useSubagentWaits } from "../../state/subagentWaits.fork";
 import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 
 const KIND_LABELS = {
@@ -44,10 +45,12 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
   const detail = useAtomValue(environmentThreadDetails.threadAtom(threadRef));
   const pendingTasks = thread?.pendingBackgroundTasks ?? [];
   const turnItems = detail?.projection.turnItems ?? [];
+  const subagentWaits = useSubagentWaits(target.environmentId);
   const presentation = presentPendingBackgroundWork(
     pendingTasks,
     m,
     thread?.stalledSubagentThreadIds,
+    subagentWaits,
   );
   const rows = (presentation?.items ?? []).map((item) => {
     const pending = pendingTasks.find((candidate) => candidate.taskId === item.taskId);

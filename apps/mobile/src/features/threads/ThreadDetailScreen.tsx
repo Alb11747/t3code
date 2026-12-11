@@ -169,6 +169,7 @@ import {
 import { editPendingThreadMessage } from "../../state/edit-pending-thread-message";
 import { environmentCatalog } from "../../connection/catalog";
 import { useThreadDevicePreviewCount } from "../../state/device";
+import { useSubagentWaits } from "../../state/subagentWaits.fork";
 import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat";
 import { previewEnvironment, useThreadServerBrowserTabCount } from "../../state/preview";
 import { useHtmlRenderTheme } from "./HtmlRenderWebView";
@@ -826,10 +827,12 @@ function ThreadDetailBody(
     }
     setGoalCommandPending(false);
   };
+  const subagentWaits = useSubagentWaits(props.selectedThread.environmentId);
   const pendingBackgroundWork = presentPendingBackgroundWork(
     props.selectedThread.pendingBackgroundTasks,
     messages,
     props.selectedThread.stalledSubagentThreadIds,
+    subagentWaits,
   );
   const extensionStatus = props.extensionStatuses?.length
     ? {
