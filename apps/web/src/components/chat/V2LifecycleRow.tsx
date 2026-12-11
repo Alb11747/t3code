@@ -70,7 +70,12 @@ import { ProviderInstanceIcon, providerTextColor } from "./ProviderInstanceIcon"
 import { cn } from "~/lib/utils";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { subagentResumedSince } from "./V2LifecycleRow.logic";
-import { waitLabel } from "@t3tools/client-runtime/state/claudeKeepWarm";
+import {
+  subagentWaitDetail,
+  subagentWaitStatusLabel,
+  waitLabel,
+} from "@t3tools/client-runtime/state/claudeKeepWarm";
+import { useSubagentWait } from "../../state/subagentWaits.fork";
 import { Button, InlineButton } from "../ui/button";
 import { T3Wordmark } from "../T3Wordmark";
 
@@ -519,11 +524,12 @@ function SubagentTimelineLink(props: {
       threadId !== null &&
       shell?.stalledSubagentThreadIds?.includes(threadId) === true,
   );
+  const wait = useSubagentWait(props.parentRef.environmentId, stalled ? threadId : null);
   const liveStatus = agent?.status ?? props.status;
   const status = props.event ? props.event.status : liveStatus;
   const statusLabel =
     props.event?.label ??
-    (stalled ? m(msg("Stalled or held")) : m(subagentStatusVisual(liveStatus).label));
+    (stalled ? subagentWaitStatusLabel(wait, m) : m(subagentStatusVisual(liveStatus).label));
   const result = (agent?.result ?? props.result)?.trim();
   const progress = (agent?.progress ?? props.progress)?.trim();
   const settled = SETTLED_SUBAGENT_STATUSES.has(status ?? liveStatus);
@@ -629,6 +635,7 @@ function SubagentTimelineLink(props: {
           modelSelection={agent?.modelSelection}
           status={status ?? "idle"}
           stalled={stalled}
+          stalledLabel={stalled ? subagentWaitDetail(wait, m) : undefined}
           result={agent?.result ?? props.result}
           progress={agent?.progress ?? props.progress}
         />
@@ -643,6 +650,7 @@ function SubagentTimelineTooltip(
     modelSelection: OrchestrationV2Subagent["modelSelection"];
     elapsed: ReactNode;
     stalled: boolean;
+    stalledLabel: string | undefined;
   },
 ) {
   const environmentId = props.parentRef.environmentId;
@@ -678,6 +686,7 @@ function SubagentTimelineTooltip(
       status={props.status}
       statusLabel={props.event?.label}
       stalled={props.stalled}
+      stalledLabel={props.stalledLabel}
       result={props.result}
       progress={props.progress}
       parentThread={parent}

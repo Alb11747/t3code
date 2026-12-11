@@ -89,6 +89,128 @@ export function stalledSubagentsByThread(
 }
 
 /**
+ * Fork: a held subagent's wait as its row shows it. `viaSubagent` means the subagent itself is
+ * not waiting; `wait` is then the first held subagent below it, for rollup counts.
+ */
+export interface SubagentWait {
+  readonly wait: ClaudeWaitState;
+  readonly viaSubagent: boolean;
+}
+
+const NO_SUBAGENT_WAITS: ReadonlyMap<ThreadId, SubagentWait> = new Map();
+const UNEXPLAINED_STALL: ClaudeWaitState = { kind: "stalled", reason: null, accountBlocked: false };
+// A Codex usage hold keeps no cache warm, so it waits as held; the router gives it no reason.
+const CODEX_HOLD: ClaudeWaitState = { kind: "held", reason: null, accountBlocked: false };
+
+/**
+ * Fork: the wait behind every subagent `stalledSubagentsByThread` lists, keyed by the subagent.
+ * Same single walk up each held subagent's parent chain, so rows read one entry, never the list.
+ */
+export function subagentWaitsByThread(
+  threads: ReadonlyArray<
+    Pick<
+      OrchestrationV2ThreadShell,
+      "id" | "lineage" | "keepWarmStalled" | "keepWarmHold" | "codexUsageHold"
+    >
+  >,
+): ReadonlyMap<ThreadId, SubagentWait> {
+  const isSubagent = (thread: Pick<OrchestrationV2ThreadShell, "lineage">) =>
+    thread.lineage.relationshipToParent === "subagent" && thread.lineage.sideChat !== true;
+  const held = threads.filter(
+    (thread) =>
+      isSubagent(thread) && (thread.keepWarmStalled === true || thread.codexUsageHold != null),
+  );
+  if (held.length === 0) return NO_SUBAGENT_WAITS;
+  const waits = new Map<ThreadId, SubagentWait>();
+  for (const thread of held) {
+    const wait =
+      thread.keepWarmStalled === true
+        ? (classifyWait(thread.keepWarmHold) ?? UNEXPLAINED_STALL)
+        : CODEX_HOLD;
+    waits.set(thread.id, { wait, viaSubagent: false });
+  }
+  const byId = new Map(threads.map((thread) => [thread.id, thread] as const));
+  for (const thread of held) {
+    const { wait } = waits.get(thread.id)!;
+    const seen = new Set<ThreadId>([thread.id]);
+    let child = thread;
+    while (child.lineage.parentThreadId !== null && !seen.has(child.lineage.parentThreadId)) {
+      const parent = byId.get(child.lineage.parentThreadId);
+      if (parent === undefined || !isSubagent(parent)) break;
+      seen.add(parent.id);
+      if (!waits.has(parent.id)) waits.set(parent.id, { wait, viaSubagent: true });
+      child = parent;
+    }
+  }
+  return waits;
+}
+
+/**
+ * Fork: a related thread row's wait: the subagent rollup's entry, else the thread's own wait,
+ * for rows the rollup skips (side chats, reporting threads, the parent).
+ */
+export function relatedThreadWait(
+  threadId: ThreadId,
+  thread:
+    | {
+        readonly keepWarmHold?: ClaudeKeepWarmHold | null | undefined;
+        readonly keepWarmStalled?: boolean | undefined;
+      }
+    | null
+    | undefined,
+  waits: ReadonlyMap<ThreadId, SubagentWait>,
+): SubagentWait | undefined {
+  const entry = waits.get(threadId);
+  if (entry !== undefined || thread?.keepWarmStalled !== true) return entry;
+  return { wait: classifyWait(thread.keepWarmHold) ?? UNEXPLAINED_STALL, viaSubagent: false };
+}
+
+/** A held subagent row's status: its own kind, or Subagent waiting; unknown stays generic. */
+export function subagentWaitStatusLabel(
+  wait: SubagentWait | undefined,
+  resolve: M = mFallback,
+): string {
+  if (wait === undefined) return resolve(msg("Stalled or held"));
+  return wait.viaSubagent
+    ? resolve(msg("Subagent waiting"))
+    : waitKindLabel(wait.wait.kind, resolve);
+}
+
+/** A held subagent row's hover: the router's kind and reason, or which kind it waits on. */
+export function subagentWaitDetail(wait: SubagentWait | undefined, resolve: M = mFallback): string {
+  if (wait === undefined) return resolve(msg("Stalled or held"));
+  return wait.viaSubagent
+    ? resolve(msg`Waiting on a subagent · ${{ wait: waitLabel(wait.wait, resolve) }}`)
+    : waitLabel(wait.wait, resolve);
+}
+
+/**
+ * "2 stalled · 1 held" for a rollup of held rows. A subagent waiting on another counts by the
+ * kind below it; a row with no known wait, such as a linked environment's, stays generic.
+ */
+export function stalledRollupLabel(
+  waits: ReadonlyArray<SubagentWait | undefined>,
+  resolve: M = mFallback,
+): string {
+  let stalled = 0;
+  let held = 0;
+  let unknown = 0;
+  for (const entry of waits) {
+    const kind = entry?.wait.kind;
+    if (kind === "stalled") stalled += 1;
+    else if (kind === "held") held += 1;
+    else unknown += 1;
+  }
+  return [
+    stalled > 0 ? resolve(msg`${{ count: stalled }} stalled`) : null,
+    held > 0 ? resolve(msg`${{ count: held }} held`) : null,
+    unknown > 0 ? resolve(msg`${{ count: unknown }} stalled or held`) : null,
+  ]
+    .filter((part) => part !== null)
+    .join(" · ");
+}
+
+/**
  * Whether a thread listed as Working or Waiting shows Stalling instead: its own turn is held,
  * or it is waiting while a subagent below it is held.
  */

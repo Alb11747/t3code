@@ -14,8 +14,13 @@ import {
   keepWarmHoldActions,
   keepWarmHoldCopy,
   threadWait,
+  stalledRollupLabel,
   stalledSubagentsByThread,
+  subagentWaitDetail,
+  subagentWaitStatusLabel,
+  subagentWaitsByThread,
 } from "./claudeKeepWarm.fork.ts";
+import { presentPendingBackgroundWork } from "./threadExecution.ts";
 
 describe("stalledSubagentsByThread", () => {
   it("rolls held subagents up to their parent, leaving out idle children and side chats", () => {
@@ -56,6 +61,75 @@ describe("stalledSubagentsByThread", () => {
       ThreadId.make("stalled-child"),
       ThreadId.make("codex-child"),
     ]);
+  });
+});
+
+describe("subagentWaitsByThread", () => {
+  // Child rows used to show "Stalled or held" because they knew only the held subagent's id.
+  it("names each held subagent by its own router kind, and parents by the kind below", () => {
+    const rootId = ThreadId.make("root");
+    const times = { releaseAt: "2026-12-10T12:00:00.000Z", resetAt: "2026-12-10T15:00:00.000Z" };
+    const under = (parent: string) => ({
+      rootThreadId: rootId,
+      parentThreadId: ThreadId.make(parent),
+      relationshipToParent: "subagent" as const,
+    });
+    const threads = [
+      {
+        id: rootId,
+        lineage: { rootThreadId: rootId, parentThreadId: null, relationshipToParent: null },
+      },
+      {
+        id: ThreadId.make("warm"),
+        lineage: under("root"),
+        keepWarmStalled: true,
+        keepWarmHold: { ...times, routerReason: "protected_reserve" },
+      },
+      { id: ThreadId.make("middle"), lineage: under("root") },
+      {
+        id: ThreadId.make("pinned"),
+        lineage: under("middle"),
+        keepWarmStalled: true,
+        keepWarmHold: { ...times, kind: "pin" as const, routerReason: "short_cap" },
+      },
+    ];
+    const waits = subagentWaitsByThread(threads);
+    const warm = waits.get(ThreadId.make("warm"));
+    const middle = waits.get(ThreadId.make("middle"));
+    const pinned = waits.get(ThreadId.make("pinned"));
+
+    expect(subagentWaitStatusLabel(warm)).toBe("Stalled");
+    expect(subagentWaitDetail(warm)).toBe("Stalled · usage reserve");
+    expect(subagentWaitStatusLabel(pinned)).toBe("Held");
+    expect(subagentWaitDetail(pinned)).toBe("Held · short-session cap");
+    expect(subagentWaitStatusLabel(middle)).toBe("Subagent waiting");
+    expect(subagentWaitDetail(middle)).toBe("Waiting on a subagent · Held · short-session cap");
+    // Same set as the id rollup, so every listed row finds its entry.
+    const ids = stalledSubagentsByThread(threads).get(rootId) ?? [];
+    expect(ids.every((id) => waits.has(id))).toBe(true);
+    expect(stalledRollupLabel(ids.map((id) => waits.get(id)))).toBe("1 stalled · 1 held");
+    expect(stalledRollupLabel([undefined])).toBe("1 stalled or held");
+
+    const task = (childId: string, description: string) => ({
+      taskId: `task-${childId}`,
+      kind: "subagent" as const,
+      description,
+      childThreadId: ThreadId.make(childId),
+    });
+    expect(
+      presentPendingBackgroundWork([task("warm", "Review")], undefined, ids, waits)?.title,
+    ).toBe("Stalled · Review");
+    expect(
+      presentPendingBackgroundWork([task("middle", "Check")], undefined, ids, waits)?.title,
+    ).toBe("Subagent waiting · Check");
+    expect(
+      presentPendingBackgroundWork(
+        [task("warm", "Build"), task("middle", "Check")],
+        undefined,
+        ids,
+        waits,
+      )?.title,
+    ).toBe("Waiting on 2 subagents · 1 stalled · 1 held");
   });
 });
 

@@ -25,6 +25,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-sort";
 import { type EnvironmentThreadSearchMatch } from "@t3tools/client-runtime/state/thread-search";
 import {
+  stalledRollupLabel,
   threadShowsKeepWarmStall,
   threadWait,
   waitKindLabel,
@@ -97,6 +98,7 @@ import { vcsEnvironment, vcsBranchRevalidation } from "../../state/vcs";
 import { useSidebarLinkedIssueState } from "../../state/issues";
 import { useEnvironmentQuery } from "../../state/query";
 import { threadEnvironment } from "../../state/threads";
+import { useSubagentWaits } from "../../state/subagentWaits.fork";
 import {
   readEnvironmentScope,
   useEnvironmentScope,
@@ -360,6 +362,7 @@ function SidebarThreadTooltip({
   const gt = useGT();
   const m = useMessages();
   const ownWait = threadWait(thread);
+  const subagentWaits = useSubagentWaits(thread.environmentId);
   return (
     <>
       <ThreadHoverCard
@@ -384,7 +387,10 @@ function SidebarThreadTooltip({
           </div>
         ) : (thread.stalledSubagentThreadIds?.length ?? 0) > 0 ? (
           <div className="text-warning-foreground">
-            {gt`${{ count: thread.stalledSubagentThreadIds?.length ?? 0 }} stalled or held`}
+            {stalledRollupLabel(
+              (thread.stalledSubagentThreadIds ?? []).map((id) => subagentWaits.get(id)),
+              m,
+            )}
           </div>
         ) : null}
         {projectDisplayName ? (

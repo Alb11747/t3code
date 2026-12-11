@@ -19,7 +19,11 @@ import { sameData } from "./sameData.ts";
 
 import type { EnvironmentThreadShell, PendingSubagentRequest } from "./models.ts";
 import { delegatedChildIsWorking, presentThreadShell, threadRuntimeIsActive } from "./models.ts";
-import { stalledSubagentsByThread } from "./claudeKeepWarm.fork.ts";
+import {
+  stalledSubagentsByThread,
+  type SubagentWait,
+  subagentWaitsByThread,
+} from "./claudeKeepWarm.fork.ts";
 import { hiddenThreadKeys, NO_HIDDEN_THREADS } from "./threadTagFilter.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
@@ -244,6 +248,21 @@ const sameStalledSubagents = (
 ) =>
   left.size === right.size &&
   [...right].every(([threadId, ids]) => arrayElementsEqual(left.get(threadId) ?? [], ids));
+
+const sameSubagentWaits = (
+  left: ReadonlyMap<ThreadId, SubagentWait>,
+  right: ReadonlyMap<ThreadId, SubagentWait>,
+) =>
+  left.size === right.size &&
+  [...right].every(([threadId, entry]) => {
+    const other = left.get(threadId);
+    return (
+      other !== undefined &&
+      other.viaSubagent === entry.viaSubagent &&
+      other.wait.kind === entry.wait.kind &&
+      other.wait.reason === entry.wait.reason
+    );
+  });
 
 interface ChildRollups {
   readonly requests: ReadonlyMap<ThreadId, PendingSubagentRequest>;
@@ -580,6 +599,17 @@ export function createEnvironmentThreadShellAtoms(input: {
       previous = next;
       return next;
     }).pipe(Atom.withLabel(`environment-stalled-subagents:${environmentId}`));
+  });
+
+  // Fork: each held subagent's router kind and reason, so child rows name it without a scan.
+  const subagentWaitsAtom = Atom.family((environmentId: EnvironmentId) => {
+    let previous: ReadonlyMap<ThreadId, SubagentWait> = new Map();
+    return Atom.make((get) => {
+      const next = subagentWaitsByThread(get(environmentThreadsAtom(environmentId)));
+      if (sameSubagentWaits(previous, next)) return previous;
+      previous = next;
+      return next;
+    }).pipe(Atom.withLabel(`environment-subagent-waits:${environmentId}`));
   });
 
   const childRollupsAtom = Atom.family((environmentId: EnvironmentId) =>
@@ -1043,6 +1073,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     navigationThreadShellsAtom,
     delegatedUnderParentAtom,
     pendingSubagentRequestsAtom,
+    subagentWaitsAtom,
     threadShellsForProjectRefsAtom: (refs: ReadonlyArray<ScopedProjectRef>) =>
       threadShellsForProjectRefsAtomFamily(projectRefCollectionKey(refs)),
     threadShellAtom: (ref: ScopedThreadRef) => threadShellAtomFamily(threadKey(ref)),

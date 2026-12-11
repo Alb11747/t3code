@@ -59,6 +59,13 @@ import {
   UnplugIcon,
 } from "lucide-react";
 import { plural, part, msg, T, useGT, useMessages, Var } from "gt-react";
+import {
+  relatedThreadWait,
+  stalledRollupLabel,
+  type SubagentWait,
+  subagentWaitDetail,
+  subagentWaitStatusLabel,
+} from "@t3tools/client-runtime/state/claudeKeepWarm";
 import { Fragment, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { MessageResolver } from "~/i18n/messages";
 
@@ -77,6 +84,7 @@ import {
 } from "../../state/entities";
 import { useEnvironment, useEnvironmentProviders } from "../../state/environments";
 import { descendantRunStatus, useNestedSubagentTree } from "../../state/nestedSubagents.fork";
+import { useSubagentWaits } from "../../state/subagentWaits.fork";
 import { sortLineageSectionRows } from "./lineageRowOrder.fork";
 import { serverEnvironment } from "../../state/server";
 import {
@@ -171,7 +179,7 @@ type LineageRow = ThreadRelationshipWalkRow | { readonly remote: RemoteSubagent 
 function lineageHeading(
   title: string,
   gt: ReturnType<typeof useGT>,
-  { running, nested = 0, stalled }: { running: number; nested?: number; stalled: number },
+  { running, nested = 0, stalled }: { running: number; nested?: number; stalled: string | null },
 ): string {
   return [
     title,
@@ -181,7 +189,7 @@ function lineageHeading(
           context: "running agents started by this thread's subagents, or deeper",
         })`${plural({ count: nested }, { one: part`${{ count: nested }} nested`, other: part`${{ count: nested }} nested` })}`
       : null,
-    stalled > 0 ? gt`${{ count: stalled }} stalled or held` : null,
+    stalled,
   ]
     .filter((part) => part !== null)
     .join(" · ");
@@ -199,9 +207,12 @@ function ThreadLineageGroup<Row extends LineageRow>(props: {
   readonly expanded: boolean;
   readonly onExpandedChange?: ((expanded: boolean) => void) | undefined;
   readonly showActivityCounts?: boolean;
+  /** Fork: a stalled row's router wait, for counting stalled and held apart. */
+  readonly waitOf: (row: Row) => SubagentWait | undefined;
   readonly children: (rows: ReadonlyArray<Row>) => ReactNode;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const [uncontrolledExpanded, setUncontrolledExpanded] = useState(props.expanded);
   const expanded = props.onExpandedChange ? props.expanded : uncontrolledExpanded;
   const [visibleCount, setVisibleCount] = useState(THREAD_LINEAGE_INITIAL_COUNT);
@@ -213,9 +224,9 @@ function ThreadLineageGroup<Row extends LineageRow>(props: {
   const running = props.showActivityCounts
     ? props.rows.filter((row) => lineageRowStatus(row) === "running").length
     : 0;
-  const stalled = props.showActivityCounts
-    ? props.rows.filter((row) => lineageRowStatus(row) === "stalled").length
-    : 0;
+  const stalledRows = props.showActivityCounts
+    ? props.rows.filter((row) => lineageRowStatus(row) === "stalled")
+    : [];
   if (props.rows.length === 0) return null;
   return (
     <div>
@@ -240,8 +251,10 @@ function ThreadLineageGroup<Row extends LineageRow>(props: {
           {running > 0 ? (
             <SectionHeaderStatus tone="running">{gt`${{ count: running }} running`}</SectionHeaderStatus>
           ) : null}
-          {stalled > 0 ? (
-            <SectionHeaderStatus tone="stalled">{gt`${{ count: stalled }} stalled or held`}</SectionHeaderStatus>
+          {stalledRows.length > 0 ? (
+            <SectionHeaderStatus tone="stalled">
+              {stalledRollupLabel(stalledRows.map(props.waitOf), m)}
+            </SectionHeaderStatus>
           ) : null}
           {failedCount > 0 ? (
             <SectionHeaderStatus>
@@ -594,6 +607,7 @@ export function ThreadRelationshipsPanel(props: {
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
   const relationshipShells = useThreadRelationshipShells(ref);
   const nestedTree = useNestedSubagentTree(ref);
+  const subagentWaits = useSubagentWaits(props.environmentId);
   const hiddenKeys = useHiddenThreadKeys();
   const hidingAnywhere = useAnyEnvironmentHiding();
   const allProjects = useProjects();
@@ -678,6 +692,10 @@ export function ThreadRelationshipsPanel(props: {
     ...(archivedShells ?? []),
   ];
   const graph = deriveThreadRelationshipGraph({ threads: shells, projection });
+  const rowWait = (row: LineageRow): SubagentWait | undefined =>
+    "remote" in row
+      ? undefined
+      : relatedThreadWait(row.threadId, graph.nodes.get(row.threadId)?.thread, subagentWaits);
   const isHiddenRelation = (threadId: ThreadId) =>
     hiddenKeys.has(threadKey({ environmentId: props.environmentId, threadId }));
   // While hiding, an unloaded parent, fork or transfer may be hidden; unloaded subagent
@@ -870,9 +888,11 @@ export function ThreadRelationshipsPanel(props: {
     ).length ?? 0) +
     remoteActive.filter(({ remote }) => remote.status === "running").length +
     active.filter(({ edge }) => edge.status === "running").length;
-  const stalledCount =
-    remoteActive.filter(({ remote }) => remote.status === "idle").length +
-    active.filter(({ edge }) => edge.status === "stalled").length;
+  const stalledWaits = [
+    ...remoteActive.filter(({ remote }) => remote.status === "idle").map(() => undefined),
+    ...active.filter(({ edge }) => edge.status === "stalled").map(rowWait),
+  ];
+  const stalledLabel = stalledWaits.length > 0 ? stalledRollupLabel(stalledWaits, m) : null;
 
   // A linked environment's agent may have delegated this thread from there.
   const delegatedFrom = currentThread?.delegatedFrom;
@@ -892,7 +912,11 @@ export function ThreadRelationshipsPanel(props: {
       (canDetach && sideChats.length > 0));
   const sideChatsVisible = props.showSideChats && sideChats.length > 0;
   const runningSideChats = sideChats.filter(({ edge }) => edge.status === "running").length;
-  const stalledSideChats = sideChats.filter(({ edge }) => edge.status === "stalled").length;
+  const stalledSideChatWaits = sideChats
+    .filter(({ edge }) => edge.status === "stalled")
+    .map(rowWait);
+  const stalledSideChats =
+    stalledSideChatWaits.length > 0 ? stalledRollupLabel(stalledSideChatWaits, m) : null;
 
   if (!lineageVisible && !sideChatsVisible) {
     return null;
@@ -1031,7 +1055,9 @@ export function ThreadRelationshipsPanel(props: {
     const stalledChildren =
       nestedTree.rowsByChild
         .get(threadId)
-        ?.filter((row) => row.depth === 1 && row.status === "stalled").length ?? 0;
+        ?.filter((row) => row.depth === 1 && row.status === "stalled")
+        .map((row) => subagentWaits.get(row.threadId)) ?? [];
+    const wait = stalled ? relatedThreadWait(threadId, node?.thread, subagentWaits) : undefined;
     const RelationshipIcon = isParent
       ? CornerLeftUpIcon
       : isSubagent || isReportingRelationship
@@ -1111,6 +1137,7 @@ export function ThreadRelationshipsPanel(props: {
         elapsed={<AgentElapsed agent={agent} />}
         status={rowStatus === "running" || stalled ? "running" : agent.status}
         stalled={stalled}
+        stalledLabel={stalled ? subagentWaitDetail(wait, m) : undefined}
         result={agent.result}
         progress={agent.progress}
         parentThread={currentThread ?? undefined}
@@ -1135,9 +1162,9 @@ export function ThreadRelationshipsPanel(props: {
             {threadTitle}
           </span>
         </span>
-        {rowStatus === "running" && stalledChildren > 0 ? (
+        {rowStatus === "running" && stalledChildren.length > 0 ? (
           <span className="shrink-0 text-2xs text-warning-foreground">
-            {gt`${{ count: stalledChildren }} stalled or held`}
+            {stalledRollupLabel(stalledChildren, m)}
           </span>
         ) : null}
         {agent || isReportingRelationship ? null : (
@@ -1160,7 +1187,9 @@ export function ThreadRelationshipsPanel(props: {
                 : `shrink-0 text-2xs ${failed ? "text-destructive" : stalled ? "text-warning-foreground" : "text-muted-foreground"} ${trailingVisibilityClass}`
             }
           >
-            {threadRelationshipStatusLabel(rowStatus, m)}
+            {stalled
+              ? subagentWaitStatusLabel(wait, m)
+              : threadRelationshipStatusLabel(rowStatus, m)}
           </span>
         ) : null}
       </>
@@ -1303,7 +1332,7 @@ export function ThreadRelationshipsPanel(props: {
           title={lineageHeading(
             gt({ context: "thread details section: parent and child agents" })`Lineage`,
             gt,
-            { running: runningCount, nested: nestedTree.runningCount, stalled: stalledCount },
+            { running: runningCount, nested: nestedTree.runningCount, stalled: stalledLabel },
           )}
           // A lone "Previous agents" row names itself; the heading returns for status or actions.
           showHeading={
@@ -1356,6 +1385,7 @@ export function ThreadRelationshipsPanel(props: {
             <ThreadLineageGroup
               key={`${threadScopeKey}:${group.id}`}
               {...group}
+              waitOf={rowWait}
               onExpandedChange={
                 group.id === "previous"
                   ? (expanded) => setExpandedPreviousKey(expanded ? threadScopeKey : null)
@@ -1383,6 +1413,7 @@ export function ThreadRelationshipsPanel(props: {
                         providers={providers}
                         providerEntries={providerEntries}
                         onOpenThread={openThread}
+                        waits={subagentWaits}
                       />
                     </Fragment>
                   ) : (
@@ -1408,6 +1439,7 @@ export function ThreadRelationshipsPanel(props: {
             label={null}
             rows={sortRows(sideChats)}
             expanded
+            waitOf={rowWait}
           >
             {(visibleRows) => visibleRows.map(renderRelationshipRow)}
           </ThreadLineageGroup>

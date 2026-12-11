@@ -15,6 +15,10 @@ import {
   type RunStopPresentation,
 } from "@t3tools/client-runtime/state/thread-execution";
 import { childThreadInputsTitle } from "@t3tools/client-runtime/state/threads";
+import {
+  type SubagentWait,
+  subagentWaitStatusLabel,
+} from "@t3tools/client-runtime/state/claudeKeepWarm";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import * as DateTime from "effect/DateTime";
@@ -211,6 +215,8 @@ export function backgroundWorkNowItem(
     readonly threadId: ThreadId;
     readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
     readonly stalledSubagentThreadIds?: ReadonlyArray<ThreadId> | undefined;
+    /** Fork: held subagents' router waits, so rows name Stalled or Held. */
+    readonly subagentWaits?: ReadonlyMap<ThreadId, SubagentWait> | undefined;
     readonly turnItems: ThreadStructure["turnItems"];
     readonly stopDisabled: boolean;
     readonly stopping: boolean;
@@ -224,6 +230,7 @@ export function backgroundWorkNowItem(
     input.tasks,
     resolve,
     input.stalledSubagentThreadIds,
+    input.subagentWaits,
   );
   if (presentation === null) return null;
   const rows = presentation.items.map((task) => {
@@ -272,9 +279,15 @@ export function backgroundWorkNowItem(
       only && typeof only.label !== "string" && only.task.label !== only.task.kind ? (
         <>
           {presentation.stalledCount > 0 ? (
-            <T>
-              Stalled or held · <Var>{only.label}</Var>
-            </T>
+            <>
+              {subagentWaitStatusLabel(
+                only.task.childThreadId === undefined
+                  ? undefined
+                  : input.subagentWaits?.get(only.task.childThreadId),
+                resolve,
+              )}{" "}
+              · {only.label}
+            </>
           ) : presentation.waiting ? (
             <T>
               Waiting · <Var>{only.label}</Var>
@@ -318,6 +331,7 @@ export function backgroundWorkNowItem(
           threadId={input.threadId}
           tasks={input.tasks}
           stalledSubagentThreadIds={input.stalledSubagentThreadIds}
+          subagentWaits={input.subagentWaits}
           turnItems={input.turnItems}
           onOpenThread={onOpenThread}
           lineLabel={only?.task.label}

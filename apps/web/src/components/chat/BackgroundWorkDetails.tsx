@@ -8,8 +8,12 @@ import {
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
+import {
+  type SubagentWait,
+  subagentWaitStatusLabel,
+} from "@t3tools/client-runtime/state/claudeKeepWarm";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
 
@@ -60,12 +64,14 @@ export function BackgroundWorkDetails(props: {
   readonly threadId: ThreadId;
   readonly tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>;
   readonly stalledSubagentThreadIds?: ReadonlyArray<ThreadId> | undefined;
+  readonly subagentWaits?: ReadonlyMap<ThreadId, SubagentWait> | undefined;
   readonly turnItems: ThreadStructure["turnItems"];
   readonly onOpenThread: (threadId: ThreadId) => void;
   /** The single task's text as the line shows it; without it, Details is always offered. */
   readonly lineLabel: string | undefined;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const kindLabel = (kind: string) => {
     switch (kind) {
       case "subagent":
@@ -167,7 +173,7 @@ export function BackgroundWorkDetails(props: {
                     <h3 className="font-medium">{title}</h3>
                     <span className="shrink-0 text-xs text-muted-foreground">
                       {childThreadId && props.stalledSubagentThreadIds?.includes(childThreadId)
-                        ? gt({ context: "status of background work" })`Stalled or held`
+                        ? subagentWaitStatusLabel(props.subagentWaits?.get(childThreadId), m)
                         : backgroundWorkHoldsCompletion([task])
                           ? gt({ context: "status of background work" })`Waiting`
                           : gt({ context: "status of background work" })`Running`}
