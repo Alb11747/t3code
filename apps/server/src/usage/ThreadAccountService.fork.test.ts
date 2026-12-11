@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
+  nextAccountChoiceVersion,
   type OrchestrationV2ServerCommand,
   ProviderThreadId,
   type ServerProvider,
@@ -132,7 +133,20 @@ function testLayer(input: {
   readonly refuseConditionalStop?: boolean;
   // An HTTP quota source beside the hub, as the private Antigravity source serves.
   readonly quotaSource?: UsageLimitSourceSnapshot;
+  // Fork (account-choice): the hub router's cached capability and overrides, and the writes.
+  readonly routerChoices?: Effect.Success<
+    ReturnType<UsageLimitSources.UsageLimitSources["Service"]["routerChoices"]>
+  >;
+  readonly overrides?: Array<
+    Parameters<UsageLimitSources.UsageLimitSources["Service"]["accountChoice"]>[2]
+  >;
+  // The router's answer to an override write, such as a newer version it already holds.
+  readonly overrideAnswer?: unknown;
+  readonly accountChoiceAt?: string;
+  // Saves each choice command, as the orchestrator's projection does in the same transaction.
+  readonly persistChoices?: boolean;
 }) {
+  const saved = new Map<string, { accountChoice: unknown; accountChoiceAt: string | undefined }>();
   const runsCodex = input.codex || input.separateCodexHub;
   const current = input.separateCodexHub
     ? ([
@@ -182,6 +196,23 @@ function testLayer(input: {
       getProviders: Effect.succeed(runsCodex ? [claude, codex] : [claude]),
     }),
     Layer.mock(UsageLimitSources.UsageLimitSources)({
+      routerChoices: () => Effect.succeed(input.routerChoices),
+      accountChoice: (_sourceId, _hub, override) =>
+        Effect.suspend(() => {
+          input.overrides?.push(override);
+          if (input.overrideAnswer === "fail") {
+            return Effect.fail(new UsageLimitSourceError({ detail: "Hub unreachable." }));
+          }
+          return Effect.succeed(
+            (input.overrideAnswer ?? {
+              thread_id: override.threadId,
+              session_id: override.session,
+              account: override.account,
+              wait: override.wait,
+              version: override.version,
+            }) as never,
+          );
+        }),
       current: Effect.succeed(sources),
       streamChanges: Stream.make(sources),
       routerAlias: () => Effect.succeed((alias) => input.renamed?.[alias] ?? alias),
@@ -223,10 +254,15 @@ function testLayer(input: {
       getThreadRecords: (id, _fields, filter) =>
         Effect.succeed({
           thread: {
+            id,
             modelSelection: runsCodex
               ? { instanceId: "codex", model: "gpt-5" }
               : { ...modelSelection, ...(input.model ? { model: input.model } : {}) },
             accountChoice: input.choices?.[id] ?? input.accountChoice,
+            ...(input.accountChoiceAt === undefined
+              ? {}
+              : { accountChoiceAt: input.accountChoiceAt }),
+            ...saved.get(id),
           },
           runs: input.heldCompletedBeforeInterrupt
             ? [{ id: input.heldRunId, status: "failed" }]
@@ -259,11 +295,20 @@ function testLayer(input: {
       resolveMessageProviderThread: (id) =>
         Effect.succeed({
           id: ProviderThreadId.make("provider-thread:routed"),
+          driver: runsCodex ? "codex" : "claudeAgent",
+          providerInstanceId: runsCodex ? "codex" : "claude",
           nativeThreadRef: { nativeId: input.nativeIds?.[id] ?? "native-session" },
         } as never),
       dispatch: (command) =>
         Effect.gen(function* () {
           input.commands?.push(command);
+          if (input.persistChoices && command.type === "thread.account-choice.set") {
+            const previous = saved.get(command.threadId)?.accountChoiceAt ?? input.accountChoiceAt;
+            saved.set(command.threadId, {
+              accountChoice: command.accountChoice,
+              accountChoiceAt: nextAccountChoiceVersion(previous, NOW, command.restampAbove),
+            });
+          }
           if (input.onDispatch?.current) yield* input.onDispatch.current;
           if (
             (input.heldCompletedBeforeInterrupt && command.type === "run.interrupt") ||
@@ -792,11 +837,20 @@ describe("ThreadAccountService.move", () => {
         .set({ threadId, account: OTHER, stall: true })
         .pipe(Effect.result);
       expect(Result.isFailure(refused) && refused.failure.requiresDropThinking).toBe(true);
-      // Its run ending without its own compaction drops the move, whatever else compacted.
+      // A confirmed switch always goes through (plan rev 6): a run that ends without its own
+      // compaction, whatever else compacted, still moves at the next turn start, with the full
+      // context and dropping the old account's thinking.
       first.status = "completed";
+      expect(yield* service.pendingMove(threadId)).toEqual({
+        account: "spare@example.com (Pro)",
+        waitWhenOut: true,
+      });
+      expect(yield* turnStart).toBe(true);
+      expect(pins).toMatchObject([
+        { sessions: ["native-session"], account: OTHER, stall: true, move: true },
+      ]);
       expect(yield* service.pendingMove(threadId)).toBeNull();
-      expect(yield* turnStart).toBe(false);
-      expect(pins).toEqual([]);
+      pins.length = 0;
 
       // A turn starting while the next move's /compact is still being dispatched keeps the move.
       yield* TestClock.adjust("1 second");
@@ -807,11 +861,12 @@ describe("ThreadAccountService.move", () => {
       const current = yield* routing.pendingMove(threadId);
       yield* routing.deferMove({ ...current!, dispatched: false });
       expect((yield* routing.pendingMove(threadId))?.dispatched).toBe(true);
-      // Its compaction cannot move a turn in another conversation.
+      // A turn in another conversation cannot use its compaction, so it moves with full context.
       compacted(second);
-      expect(yield* turnStartOn("other-session")).toBe(false);
+      expect(yield* turnStartOn("other-session")).toBe(true);
       expect(yield* service.pendingMove(threadId)).toBeNull();
-      expect(pins).toEqual([]);
+      expect(pins).toMatchObject([{ account: OTHER, move: true }]);
+      pins.length = 0;
 
       yield* TestClock.adjust("1 second");
       compacted(yield* move);
@@ -850,6 +905,180 @@ describe("ThreadAccountService.move", () => {
       ),
     );
   });
+});
+
+describe("ThreadAccountService.set on a router with account choices", () => {
+  const CAPABLE = { capability: { move: true }, overrides: [] };
+  const setOn = (input: {
+    readonly owner: string | null;
+    readonly account?: string | null;
+    readonly stall?: boolean;
+    readonly dropThinking?: boolean;
+    readonly accountChoice?: unknown;
+    readonly routerChoices?: Parameters<typeof testLayer>[0]["routerChoices"];
+    readonly overrideAnswer?: unknown;
+    readonly accountChoiceAt?: string;
+  }) => {
+    const pins: Array<Parameters<UsageLimitSources.UsageLimitSources["Service"]["pin"]>[1]> = [];
+    const commands: OrchestrationV2ServerCommand[] = [];
+    const controls: Array<unknown> = [];
+    const overrides: NonNullable<Parameters<typeof testLayer>[0]["overrides"]> = [];
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(NOW);
+      const routing = yield* ThreadAccountRouting.make;
+      const service = yield* ThreadAccountService.make.pipe(
+        Effect.provideService(ThreadAccountRouting.ThreadAccountRouting, routing),
+      );
+      const result = yield* service
+        .set({
+          threadId,
+          account: (input.account === undefined ? OTHER : input.account) as never,
+          ...(input.stall === undefined ? {} : { stall: input.stall }),
+          ...(input.dropThinking === undefined ? {} : { dropThinking: input.dropThinking }),
+        })
+        .pipe(Effect.result);
+      return { result, pins, commands, controls, overrides };
+    }).pipe(
+      Effect.provide(
+        testLayer({
+          ...input,
+          routerChoices: input.routerChoices ?? CAPABLE,
+          persistChoices: true,
+          pins,
+          commands,
+          controls,
+          overrides,
+        }),
+      ),
+    );
+  };
+
+  it.effect("moves an owned conversation through an override, never a pin", () =>
+    Effect.gen(function* () {
+      const { result, pins, commands, overrides } = yield* setOn({
+        owner: OWNER,
+        stall: true,
+        dropThinking: true,
+      });
+      expect(result).toMatchObject({ _tag: "Success", success: undefined });
+      expect(pins).toEqual([]);
+      expect(commands).toMatchObject([
+        { type: "thread.account-choice.set", accountMove: { nativeThreadId: "native-session" } },
+      ]);
+      // The confirmed switch of a bound conversation goes through with `move`.
+      expect(overrides).toEqual([
+        expect.objectContaining({
+          threadId,
+          session: "native-session",
+          account: OTHER,
+          wait: true,
+          move: true,
+        }),
+      ]);
+    }),
+  );
+
+  it.effect("still asks before dropping a bound conversation's thinking", () =>
+    Effect.gen(function* () {
+      const { result, overrides, commands } = yield* setOn({ owner: OWNER });
+      expect(Result.isFailure(result) && result.failure.requiresDropThinking).toBe(true);
+      expect(overrides).toEqual([]);
+      expect(commands).toEqual([]);
+    }),
+  );
+
+  it.effect("moves a warm unbound conversation at once when the switch is deliberate", () =>
+    Effect.gen(function* () {
+      const { overrides } = yield* setOn({ owner: null });
+      expect(overrides).toEqual([expect.objectContaining({ account: OTHER, move: true })]);
+    }),
+  );
+
+  it.effect("returns to Automatic without unpinning and without a move", () =>
+    Effect.gen(function* () {
+      const { result, controls, overrides, commands } = yield* setOn({
+        owner: null,
+        account: null,
+        accountChoice: { sourceId: "hub", account: OWNER, stall: true, instanceId: "claude" },
+      });
+      expect(Result.isSuccess(result)).toBe(true);
+      expect(controls).toEqual([]);
+      expect(commands).toMatchObject([{ type: "thread.account-choice.set", accountChoice: null }]);
+      expect(overrides).toEqual([expect.objectContaining({ account: null, move: false })]);
+    }),
+  );
+
+  it.effect("stops a wait on the same account without moving the thread", () =>
+    Effect.gen(function* () {
+      const { pins, overrides } = yield* setOn({
+        owner: OWNER,
+        account: OWNER,
+        stall: false,
+        accountChoice: { sourceId: "hub", account: OWNER, stall: true, instanceId: "claude" },
+      });
+      expect(pins).toEqual([]);
+      expect(overrides).toEqual([expect.objectContaining({ account: OWNER, move: false })]);
+    }),
+  );
+
+  it.effect("reports a switch the router cannot move yet as pending", () =>
+    Effect.gen(function* () {
+      const { result } = yield* setOn({
+        owner: null,
+        routerChoices: { capability: { wait_after: true }, overrides: [] },
+      });
+      expect(result).toMatchObject({ _tag: "Success", success: "pending" });
+    }),
+  );
+
+  it.effect("saves the choice and owes the override when the router fails", () =>
+    Effect.gen(function* () {
+      const { result, commands } = yield* setOn({
+        owner: null,
+        overrideAnswer: "fail",
+      });
+      expect(commands).toHaveLength(1);
+      expect(result).toMatchObject({ _tag: "Success", success: "pin-may-linger" });
+    }),
+  );
+
+  it.effect("stamps above a newer override another client set", () =>
+    Effect.gen(function* () {
+      const newer = Date.parse("2026-11-14T13:00:00.000Z");
+      const { commands } = yield* setOn({
+        owner: null,
+        accountChoiceAt: "2026-11-14T11:00:00.000Z",
+        routerChoices: {
+          capability: { move: true },
+          overrides: [
+            {
+              thread_id: threadId,
+              session_id: "native-session",
+              account: null,
+              wait: false,
+              version: newer,
+            },
+          ],
+        },
+      });
+      expect(commands).toMatchObject([{ type: "thread.account-choice.set", restampAbove: newer }]);
+    }),
+  );
+
+  it.effect("re-stamps once when the router answers that it holds a newer version", () =>
+    Effect.gen(function* () {
+      const newer = Date.parse("2026-11-14T13:00:00.000Z");
+      const { commands, overrides } = yield* setOn({
+        owner: null,
+        overrideAnswer: { ignored: "older", version: newer },
+      });
+      expect(commands).toMatchObject([
+        { type: "thread.account-choice.set" },
+        { type: "thread.account-choice.set", restampAbove: newer },
+      ]);
+      expect(overrides).toHaveLength(2);
+    }),
+  );
 });
 
 describe("ThreadAccountService.move (unowned cache)", () => {
@@ -1528,6 +1757,7 @@ describe("ThreadAccountService stored aliases", () => {
           commandId: expect.stringMatching(/^thread-account-alias:thread-2:/),
           threadId: "thread-2",
           accountChoice: { sourceId: "hub", account: OWNER, stall: false, instanceId: "claude" },
+          keepVersion: true,
         },
       ]);
       expect(settingsPatches).toEqual([]);

@@ -638,6 +638,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   compactOnceRequestedAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   /** Fork: the quota-router account the thread's requests go to; null routes automatically. */
   accountChoice: Schema.optional(Schema.NullOr(ThreadAccountChoice)),
+  /** Fork: the choice's version for the quota router; the decider stamps it on every change. */
+  accountChoiceAt: Schema.optional(Schema.NullOr(IsoDateTime)),
   /** Fork: coordinates other agents; the quota router's top tier. Absent: false. */
   routerCoordinator: Schema.optional(Schema.Boolean),
   /** Fork: the thread this one reports to, like a delegated child to its parent, without lineage. */
@@ -4578,6 +4580,10 @@ const OrchestrationV2InternalCommand = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     accountChoice: Schema.NullOr(ThreadAccountChoice),
+    /** Fork: an alias rename, which keeps the choice's version. */
+    keepVersion: Schema.optional(Schema.Literal(true)),
+    /** Fork: stamp a version above this router version (epoch ms), set by another client. */
+    restampAbove: Schema.optional(NonNegativeInt),
     accountMovedAt: Schema.optional(IsoDateTime),
     accountMove: Schema.optional(
       Schema.Struct({

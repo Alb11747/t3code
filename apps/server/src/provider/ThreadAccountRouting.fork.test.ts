@@ -2,9 +2,12 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 import {
   type OrchestrationV2TurnItem,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
+  RouterAccountAlias,
   type ServerProvider,
+  ThreadAccountError,
   ThreadId,
   UsageLimitSourceError,
   UsageLimitSourceId,
@@ -144,6 +147,7 @@ function prepareTurn(input: {
           ]),
         }),
         Layer.mock(UsageLimitSources.UsageLimitSources)({
+          routerChoices: () => Effect.undefined,
           firstRefreshDone: input.unprimed ? Effect.never : Effect.void,
           current: Effect.succeed(
             input.unprimed
@@ -163,6 +167,8 @@ function prepareTurn(input: {
               input.missingHubConfig ? null : { url: HUB_ORIGIN, managementKey: "key" },
             ),
           routerAlias: () => Effect.succeed((alias) => alias),
+          // A router before account choices answers control without the capability.
+          control: () => Effect.succeed({}),
           pin: (_hub, pin) =>
             Effect.sync(() => void pins.push(pin)).pipe(
               Effect.andThen(input.pin ?? Effect.undefined),
@@ -451,6 +457,7 @@ describe("ThreadAccountRouting.prepareTurn", () => {
           ServerSettings.ServerSettingsService.layerTest({}),
           Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
           Layer.mock(UsageLimitSources.UsageLimitSources)({
+            routerChoices: () => Effect.undefined,
             hub: () => Effect.succeed({ url: HUB_ORIGIN, managementKey: "key" }),
             unpin: (_hub, sessions) =>
               Effect.sync(() => void unpins.push(sessions)).pipe(
@@ -689,5 +696,369 @@ describe("router account aliases", () => {
       yield* Fiber.join(refresh);
       expect(yield* aliasesOf(sources)).toEqual([CURRENT, undefined]);
     }).pipe(Effect.provide(hub.layer), Effect.scoped);
+  });
+});
+
+describe("account-choice overrides", () => {
+  type Override = Parameters<UsageLimitSources.UsageLimitSources["Service"]["accountChoice"]>[2];
+  const CHOSEN = {
+    sourceId: UsageLimitSourceId.make(CHOICE.sourceId),
+    account: RouterAccountAlias.make(CHOICE.account),
+    stall: true,
+  };
+  const THREAD = ThreadId.make("thread-1");
+  const VERSION = "2026-11-14T11:30:00.000Z";
+  const claudeThread = (nativeId: string | null = "native") =>
+    ({
+      id: PROVIDER_THREAD,
+      driver: "claudeAgent",
+      providerInstanceId: "claude",
+      nativeThreadRef: nativeId === null ? null : { nativeId },
+    }) as never;
+
+  function overrideHub(router: {
+    capability?: { move?: boolean; wait_after?: boolean } | null;
+    answer?: (input: Override) => Effect.Effect<unknown, UsageLimitSourceError>;
+    listed?: ReadonlyArray<{ thread_id: string; session_id: string; version: number }>;
+    /** What `GET control` lists after a pin fails, for a router that just cut over. */
+    controlCapability?: boolean;
+  }) {
+    const sent: Override[] = [];
+    const pins: Pin[] = [];
+    // Like UsageLimitSources, a control read refreshes the cached capability.
+    let capability = router.capability;
+    const layer = Layer.mergeAll(
+      ServerSettings.ServerSettingsService.layerTest({}),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({
+        getProviders: Effect.succeed([
+          {
+            instanceId: "claude",
+            driver: "claudeAgent",
+            auth: { type: "customEndpoint", endpoint: HUB_ORIGIN },
+          } as ServerProvider,
+        ]),
+      }),
+      Layer.mock(UsageLimitSources.UsageLimitSources)({
+        firstRefreshDone: Effect.void,
+        current: Effect.succeed([
+          {
+            id: UsageLimitSourceId.make(CHOICE.sourceId),
+            kind: "cliproxy",
+            origin: HUB_ORIGIN,
+            accounts: [{ driver: "claudeAgent" }],
+          } as never,
+        ]),
+        hub: () => Effect.succeed({ url: HUB_ORIGIN, managementKey: "key" }),
+        routerAlias: () => Effect.succeed((alias) => alias),
+        routerChoices: () =>
+          Effect.succeed(
+            capability === null
+              ? { capability: null, overrides: [] }
+              : {
+                  capability: capability ?? { move: true },
+                  overrides: (router.listed ?? []).map((entry) => ({
+                    ...entry,
+                    account: null,
+                    wait: false,
+                  })),
+                },
+          ),
+        accountChoice: (_sourceId, _hub, input) =>
+          Effect.sync(() => void sent.push(input)).pipe(
+            Effect.andThen(
+              router.answer?.(input) ??
+                Effect.succeed({
+                  thread_id: input.threadId,
+                  session_id: input.session,
+                  account: input.account,
+                  wait: input.wait,
+                  version: input.version,
+                }),
+            ),
+            Effect.map((reply) => reply as never),
+          ),
+        control: () =>
+          Effect.sync(() => {
+            if (!router.controlCapability) return {};
+            capability = { move: true };
+            return { account_choice: capability };
+          }),
+        pin: (_hub, pin) =>
+          Effect.sync(() => void pins.push(pin)).pipe(
+            Effect.andThen(Effect.fail(new UsageLimitSourceError({ detail: "pins are gone" }))),
+          ),
+      }),
+    );
+    return { sent, pins, layer };
+  }
+
+  it.effect("headers carry the choice, its wait and version, and Automatic's version", () => {
+    const hub = overrideHub({ capability: { move: true, wait_after: true } });
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-11-14T12:00:00.000Z"));
+      const routing = yield* ThreadAccountRouting.make;
+      const of = (thread: object) =>
+        routing.routerAccountFor({ id: THREAD, ...thread } as never, {
+          providerInstanceId: ProviderInstanceId.make("claude"),
+          driver: ProviderDriverKind.make("claudeAgent"),
+        });
+      expect(yield* of({ accountChoice: CHOSEN, accountChoiceAt: VERSION })).toEqual({
+        threadId: THREAD,
+        account: CHOICE.account,
+        wait: true,
+        version: Date.parse(VERSION),
+      });
+      // Stored before versions existed: version 0 with the account; Automatic sends none.
+      expect(yield* of({ accountChoice: CHOSEN })).toMatchObject({ version: 0 });
+      expect(yield* of({ accountChoice: null })).toEqual({ threadId: THREAD });
+      expect(yield* of({ accountChoice: null, accountChoiceAt: VERSION })).toEqual({
+        threadId: THREAD,
+        version: Date.parse(VERSION),
+      });
+      const resumesAt = "2026-11-14T13:00:00.000Z";
+      expect(
+        yield* of({ accountChoice: { ...CHOSEN, stall: false, stallResumesAt: resumesAt } }),
+      ).toMatchObject({ wait: false, waitAfter: Date.parse(resumesAt) });
+      // Another provider instance is behind no hub: no headers at all.
+      expect(
+        yield* routing.routerAccountFor({ id: THREAD, accountChoice: CHOSEN } as never, {
+          providerInstanceId: ProviderInstanceId.make("native"),
+          driver: ProviderDriverKind.make("claudeAgent"),
+        }),
+      ).toBeUndefined();
+    }).pipe(Effect.provide(hub.layer));
+  });
+
+  it.effect("sends a deliberate switch with move, an automatic choice without", () => {
+    const hub = overrideHub({});
+    return Effect.gen(function* () {
+      const routing = yield* ThreadAccountRouting.make;
+      const appThread = { id: THREAD, accountChoice: CHOSEN, accountChoiceAt: VERSION };
+      expect(
+        yield* routing.sendOverride({ appThread, providerThread: claudeThread(), move: true }),
+      ).toEqual({ kind: "sent", moved: true });
+      // A change to Automatic never moves, even when its caller says the switch was deliberate.
+      yield* routing.sendOverride({
+        appThread: { ...appThread, accountChoice: null },
+        providerThread: claudeThread(),
+        move: true,
+      });
+      yield* routing.sendOverride({ appThread, providerThread: claudeThread(), move: false });
+      expect(hub.sent).toEqual([
+        {
+          threadId: THREAD,
+          session: "native",
+          account: CHOICE.account,
+          wait: true,
+          waitAfter: undefined,
+          version: Date.parse(VERSION),
+          move: true,
+        },
+        expect.objectContaining({ account: null, wait: false, move: false }),
+        expect.objectContaining({ account: CHOICE.account, move: false }),
+      ]);
+      // Without a native session there is nothing to override; the process headers carry it.
+      expect(
+        yield* routing.sendOverride({ appThread, providerThread: claudeThread(null), move: true }),
+      ).toEqual({ kind: "none" });
+      expect(hub.sent).toHaveLength(3);
+    }).pipe(Effect.provide(hub.layer));
+  });
+
+  it.effect.each([
+    { name: "a router without move", capability: { wait_after: true }, current: undefined },
+    { name: "a router still reporting the old account", capability: { move: true }, current: "x" },
+  ])("keeps a switch pending with $name", ({ capability, current }) => {
+    const hub = overrideHub({
+      capability,
+      answer: (input) =>
+        Effect.succeed({
+          thread_id: input.threadId,
+          session_id: input.session,
+          account: input.account,
+          wait: input.wait,
+          version: input.version,
+          ...(current === undefined ? {} : { current: "account-fedcba9876543210" }),
+        }),
+    });
+    return Effect.gen(function* () {
+      const routing = yield* ThreadAccountRouting.make;
+      expect(
+        yield* routing.sendOverride({
+          appThread: { id: THREAD, accountChoice: CHOSEN, accountChoiceAt: VERSION },
+          providerThread: claudeThread(),
+          move: true,
+        }),
+      ).toEqual({ kind: "sent", moved: false });
+    }).pipe(Effect.provide(hub.layer));
+  });
+
+  it.effect("leaves a hub without the capability to pins", () => {
+    const hub = overrideHub({ capability: null });
+    return Effect.gen(function* () {
+      const routing = yield* ThreadAccountRouting.make;
+      expect(
+        yield* routing.sendOverride({
+          appThread: { id: THREAD, accountChoice: CHOSEN },
+          providerThread: claudeThread(),
+          move: true,
+        }),
+      ).toEqual({ kind: "legacy" });
+      expect(hub.sent).toEqual([]);
+    }).pipe(Effect.provide(hub.layer));
+  });
+
+  it.effect("owes a failed override, retries it at the next turn start and fails a wait", () => {
+    let down = true;
+    const hub = overrideHub({
+      answer: (input) =>
+        down
+          ? Effect.fail(new UsageLimitSourceError({ detail: "unreachable" }))
+          : Effect.succeed({
+              thread_id: input.threadId,
+              session_id: input.session,
+              account: input.account,
+              wait: input.wait,
+              version: input.version,
+            }),
+    });
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-11-14T12:00:00.000Z"));
+      const routing = yield* ThreadAccountRouting.make;
+      const appThread = { id: THREAD, accountChoice: CHOSEN, accountChoiceAt: VERSION };
+      expect(
+        yield* routing.sendOverride({ appThread, providerThread: claudeThread(), move: true }),
+      ).toEqual({ kind: "owed" });
+      const turn = routing.prepareTurn({
+        appThread: appThread as never,
+        providerThread: claudeThread(),
+        loadCompactions: Effect.succeed([]),
+      });
+      // A waiting choice the router has not confirmed cannot start its turn.
+      expect(yield* turn.pipe(Effect.result)).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "RouterStallPinError" },
+      });
+      expect(yield* routing.pinFailed(THREAD)).toBe(true);
+      down = false;
+      expect(yield* turn).toBe(false);
+      expect(yield* routing.pinFailed(THREAD)).toBe(false);
+      // Paid: later turns send nothing, and the retry kept the deliberate switch's move.
+      yield* turn;
+      expect(hub.sent.map((entry) => entry.move)).toEqual([true, true, true]);
+      expect(hub.pins).toEqual([]);
+    }).pipe(Effect.provide(hub.layer));
+  });
+
+  it.effect("does not owe an override the router ignored as older, and reports it", () => {
+    const hub = overrideHub({
+      answer: () => Effect.succeed({ ignored: "older", version: Date.parse(VERSION) + 60_000 }),
+    });
+    return Effect.gen(function* () {
+      const routing = yield* ThreadAccountRouting.make;
+      const appThread = { id: THREAD, accountChoice: CHOSEN, accountChoiceAt: VERSION };
+      expect(
+        yield* routing.sendOverride({ appThread, providerThread: claudeThread(), move: false }),
+      ).toEqual({ kind: "superseded", version: Date.parse(VERSION) + 60_000 });
+      expect(yield* routing.supersededVersion(appThread, claudeThread())).toBe(
+        Date.parse(VERSION) + 60_000,
+      );
+      yield* routing.prepareTurn({
+        appThread: appThread as never,
+        providerThread: claudeThread(),
+        loadCompactions: Effect.succeed([]),
+      });
+      expect(hub.sent).toHaveLength(1);
+    }).pipe(Effect.provide(hub.layer));
+  });
+
+  it.effect("reads another client's newer listed override as superseding", () => {
+    const hub = overrideHub({
+      listed: [{ thread_id: THREAD, session_id: "native", version: Date.parse(VERSION) + 1 }],
+    });
+    return Effect.gen(function* () {
+      const routing = yield* ThreadAccountRouting.make;
+      expect(
+        yield* routing.supersededVersion({ id: THREAD, accountChoiceAt: VERSION }, claudeThread()),
+      ).toBe(Date.parse(VERSION) + 1);
+      expect(
+        yield* routing.supersededVersion(
+          { id: THREAD, accountChoiceAt: "2026-11-14T12:00:00.000Z" },
+          claudeThread(),
+        ),
+      ).toBeUndefined();
+    }).pipe(Effect.provide(hub.layer));
+  });
+
+  it.effect("takes the override path in the turn whose pin a cut-over router refused", () => {
+    const hub = overrideHub({ capability: null, controlCapability: true });
+    return Effect.gen(function* () {
+      yield* TestClock.setTime(Date.parse("2026-11-14T12:00:00.000Z"));
+      const routing = yield* ThreadAccountRouting.make;
+      // The cached state still says pins; the refused pin reads control again.
+      const result = yield* routing
+        .prepareTurn({
+          appThread: { id: THREAD, accountChoice: CHOSEN, accountChoiceAt: VERSION } as never,
+          providerThread: claudeThread(),
+          loadCompactions: Effect.succeed([]),
+        })
+        .pipe(Effect.result);
+      expect(hub.pins).toHaveLength(1);
+      // A waiting choice starts its turn: the override carries it until the headers do.
+      expect(result).toMatchObject({ _tag: "Success", success: false });
+      expect(hub.sent).toEqual([expect.objectContaining({ account: CHOICE.account, move: false })]);
+      expect(yield* routing.pinFailed(THREAD)).toBe(false);
+    }).pipe(Effect.provide(hub.layer));
+  });
+});
+
+describe("deferred account moves", () => {
+  it.effect("retries a confirmed move whose apply failed until it goes through", () => {
+    let attempts = 0;
+    return Effect.gen(function* () {
+      const routing = yield* ThreadAccountRouting.make;
+      const threadId = ThreadId.make("thread-1");
+      yield* routing.deferMove({
+        threadId,
+        providerThreadId: PROVIDER_THREAD,
+        session: "native",
+        compactionMessageId: ThreadAccountRouting.accountMoveCompactionMessageId(threadId, 1),
+        dispatched: true,
+        account: "spare@example.com",
+        waitWhenOut: false,
+        compaction: Effect.succeed("compacted"),
+        apply: Effect.suspend(() =>
+          ++attempts === 1
+            ? Effect.fail(new ThreadAccountError({ detail: "hub unreachable" }))
+            : Effect.succeed(true),
+        ),
+      });
+      const turn = routing.prepareTurn({
+        appThread: { id: threadId, accountChoice: null } as never,
+        providerThread: {
+          id: PROVIDER_THREAD,
+          driver: "claudeAgent",
+          providerInstanceId: "claude",
+          nativeThreadRef: { nativeId: "native" },
+        } as never,
+        loadCompactions: Effect.succeed([]),
+      });
+      expect(yield* turn).toBe(false);
+      expect(yield* routing.pendingMove(threadId)).toBeDefined();
+      expect(yield* turn).toBe(true);
+      expect(yield* routing.pendingMove(threadId)).toBeUndefined();
+      expect(attempts).toBe(2);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          ServerSettings.ServerSettingsService.layerTest({}),
+          Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+          Layer.mock(UsageLimitSources.UsageLimitSources)({
+            routerChoices: () => Effect.undefined,
+            current: Effect.succeed([]),
+          }),
+        ),
+      ),
+    );
   });
 });

@@ -45,6 +45,12 @@ import {
   makeCliproxyApi,
   type RouterListing,
 } from "./cliproxyApi.ts";
+import {
+  isIgnoredOverride,
+  type RouterAccountChoiceCapability,
+  type RouterAccountOverride,
+  type RouterAccountOverrideInput,
+} from "./routerAccountChoice.fork.ts";
 
 const isUsageLimitSourceError = Schema.is(UsageLimitSourceError);
 const decodeHttpQuotaJson = Schema.decodeUnknownEffect(Schema.fromJsonString(HttpQuotaResponse));
@@ -73,6 +79,12 @@ const decodeHttpQuotaResponse = Effect.fn("UsageLimitSources.decodeHttpQuotaResp
   );
   return yield* decodeHttpQuotaJson(text);
 });
+
+/** Fork: a hub router's account-choice capability (null: none) and its overrides. */
+export interface RouterChoiceState {
+  readonly capability: RouterAccountChoiceCapability | null;
+  readonly overrides: ReadonlyArray<RouterAccountOverride>;
+}
 
 export class UsageLimitSources extends Context.Service<
   UsageLimitSources,
@@ -128,6 +140,19 @@ export class UsageLimitSources extends Context.Service<
       hub: CliproxyHub,
       alias: string,
     ) => Effect.Effect<string>;
+    /**
+     * Fork: the hub router's account-choice capability and overrides from its last control read
+     * or override write; undefined before any read. In memory: a restart reads again.
+     */
+    readonly routerChoices: (
+      sourceId: UsageLimitSourceId,
+    ) => Effect.Effect<RouterChoiceState | undefined>;
+    /** Fork: writes an account-choice override and records the router's reply in that state. */
+    readonly accountChoice: (
+      sourceId: UsageLimitSourceId,
+      hub: CliproxyHub,
+      input: RouterAccountOverrideInput,
+    ) => ReturnType<CliproxyApi["accountChoice"]>;
   } & Pick<
     CliproxyApi,
     "nextPick" | "pin" | "unpin" | "margin" | "subscriptionEnd" | "accountSwitches"
@@ -288,6 +313,16 @@ export const make = Effect.gen(function* () {
     UsageLimitSourceId,
     UsageLimitSourceSnapshot["codexCreditPolicy"]
   >();
+  // Fork: each hub router's account-choice state, from every control read and override write.
+  const routerChoiceStates = new Map<UsageLimitSourceId, RouterChoiceState>();
+  const observeChoices = (
+    sourceId: UsageLimitSourceId,
+    control: Effect.Success<ReturnType<CliproxyApi["control"]>>,
+  ) =>
+    routerChoiceStates.set(sourceId, {
+      capability: control.account_choice ?? null,
+      overrides: control.overrides ?? [],
+    });
   const listingOf = (sourceId: UsageLimitSourceId, hub: CliproxyHub) =>
     api.control(hub).pipe(
       Effect.timeout(LISTING_TIMEOUT),
@@ -295,6 +330,7 @@ export const make = Effect.gen(function* () {
       Effect.map((control) => {
         if (Option.isSome(control)) {
           observe(sourceId, control.value.accounts);
+          observeChoices(sourceId, control.value);
           codexCreditPolicies.set(sourceId, control.value.codex_credits);
         }
         return routerNames.get(sourceId)?.listing;
@@ -697,8 +733,32 @@ export const make = Effect.gen(function* () {
     config: CliproxyHub,
   ) {
     const value = yield* api.control(config);
+    observeChoices(sourceId, value);
     if (observe(sourceId, value.accounts)) yield* Effect.forkIn(refresh, scope);
     return value;
+  });
+
+  const accountChoice = Effect.fn("UsageLimitSources.accountChoice")(function* (
+    sourceId: UsageLimitSourceId,
+    config: CliproxyHub,
+    input: RouterAccountOverrideInput,
+  ) {
+    const reply = yield* api.accountChoice(config, input);
+    const state = routerChoiceStates.get(sourceId);
+    if (state !== undefined && !isIgnoredOverride(reply)) {
+      const { current: _current, ...stored } = reply;
+      routerChoiceStates.set(sourceId, {
+        ...state,
+        overrides: [
+          ...state.overrides.filter(
+            (entry) =>
+              entry.thread_id !== stored.thread_id || entry.session_id !== stored.session_id,
+          ),
+          stored,
+        ],
+      });
+    }
+    return reply;
   });
 
   const routerAlias = (sourceId: UsageLimitSourceId) =>
@@ -804,6 +864,9 @@ export const make = Effect.gen(function* () {
     // Fork: the quota router's controls.
     nextPick: api.nextPick,
     control,
+    routerChoices: (sourceId: UsageLimitSourceId) =>
+      Effect.sync(() => routerChoiceStates.get(sourceId)),
+    accountChoice,
     routerAlias,
     removedEndAlias,
     pin: api.pin,

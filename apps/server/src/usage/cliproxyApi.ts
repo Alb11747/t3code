@@ -33,6 +33,13 @@ import {
   makeUnavailableUsageLimits,
   makeUsageLimits,
 } from "@t3tools/provider-core/server/usageLimits";
+import {
+  RouterAccountChoiceCapability,
+  RouterAccountOverride,
+  RouterAccountOverrideReply,
+  type RouterAccountOverrideInput,
+  routerAccountOverrideBody,
+} from "./routerAccountChoice.fork.ts";
 
 /** A hub with its management key already read from wherever the setting keeps it. */
 export interface CliproxyHub {
@@ -174,6 +181,9 @@ const Control = Schema.Struct({
     ),
   ),
   pin_renewal: Schema.optional(Schema.Boolean),
+  // Fork: routers with T3-owned account choices (router rule `account-choice`).
+  account_choice: Schema.optional(Schema.NullOr(RouterAccountChoiceCapability)),
+  overrides: Schema.optional(Schema.NullOr(Schema.Array(RouterAccountOverride))),
   pins: Schema.optional(
     Schema.NullOr(
       Schema.Array(
@@ -347,6 +357,7 @@ export const modelAliasMap = (
   return out;
 };
 const decodeControl = Schema.decodeUnknownEffect(Control);
+const decodeAccountChoiceReply = Schema.decodeUnknownEffect(RouterAccountOverrideReply);
 const decodeNextPick = Schema.decodeUnknownEffect(NextPick);
 const decodeAuthFileModels = Schema.decodeUnknownEffect(AuthFileModels);
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -1452,6 +1463,27 @@ export const makeCliproxyApi = Effect.gen(function* () {
     });
   });
 
+  /** Fork: writes a thread's temporary account-choice override; see routerAccountChoice.fork.ts. */
+  const accountChoice = Effect.fn("CliproxyApi.accountChoice")(function* (
+    config: CliproxyHub,
+    input: RouterAccountOverrideInput,
+  ) {
+    const response = yield* management(
+      config,
+      "control/account-choice",
+      routerAccountOverrideBody(input),
+      { method: "PUT", threadId: input.threadId },
+    );
+    return yield* decodeAccountChoiceReply(response).pipe(
+      Effect.mapError(
+        () =>
+          new UsageLimitSourceError({
+            detail: "The hub returned an unexpected account-choice response.",
+          }),
+      ),
+    );
+  });
+
   const unpin = Effect.fn("CliproxyApi.unpin")(function* (
     config: CliproxyHub,
     sessions: ReadonlyArray<string>,
@@ -1540,6 +1572,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
     control,
     pin,
     unpin,
+    accountChoice,
     margin,
     subscriptionEnd,
   };

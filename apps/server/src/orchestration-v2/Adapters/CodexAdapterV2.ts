@@ -214,6 +214,7 @@ import {
   codexRouterHeadersConfig,
   type CodexRouterHeaderKey,
 } from "../../provider/CodexRouterHeaders.fork.ts";
+import { routerAccountHeaders } from "../../provider/RouterAccountHeaders.fork.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { buildWorkspaceInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 
@@ -2677,8 +2678,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               verifiedFunding(policy, config).pipe(
                 Effect.map((funding) => ({
                   stdioMcpServers: codexStdioMcpServerNames(config.mcp_servers),
-                  planOnlyConfig:
-                    funding === null ? undefined : codexRouterHeadersConfig(config, funding),
+                  planOnlyConfig: codexRouterHeadersConfig(
+                    config,
+                    funding,
+                    routerAccountHeaders(policy?.routerAccount),
+                  ),
                 })),
               ),
             ),
@@ -9443,9 +9447,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             config === undefined ? undefined : codexStdioMcpServerNames(config.mcp_servers);
           const pinned = pinnedStdioMcpServers.get(threadId);
           const planConfig =
-            funding !== null && config !== undefined
-              ? codexRouterHeadersConfig(config, funding)
-              : undefined;
+            config === undefined
+              ? undefined
+              : codexRouterHeadersConfig(
+                  config,
+                  funding,
+                  routerAccountHeaders(turnInput.runtimePolicy.routerAccount),
+                );
           const nextKey = planConfig === undefined ? null : funding;
           const planChanged =
             (funding === null || config !== undefined) &&
@@ -9903,7 +9911,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           const [mcpSession, { stdioMcpServers, planOnlyConfig }] = yield* Effect.all([
             readMcpSession(providerThread.appThreadId),
             readThreadConfig(
-              requestedFunding(runtimePolicy) === null ? undefined : runtimePolicy?.cwd,
+              requestedFunding(runtimePolicy) === null && runtimePolicy?.routerAccount === undefined
+                ? undefined
+                : runtimePolicy?.cwd,
               runtimePolicy,
             ),
           ]);

@@ -6,6 +6,7 @@ import {
   idleCompactionWarning,
 } from "../IdleCompaction.ts";
 import { isAccountMoveCompaction } from "../../provider/ThreadAccountRouting.fork.ts";
+import { routerAccountHeaders } from "../../provider/RouterAccountHeaders.fork.ts";
 import { CLAUDE_QUERY_ENDED_BEFORE_TURN_DETAIL } from "../ProviderPromptRefusal.fork.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import {
@@ -7115,8 +7116,9 @@ export interface ClaudeAdapterV2Options {
   readonly installationGate?: ProviderInstallationGate.ProviderInstallationGate["Service"];
 }
 
-// Fork: T3 owns the work marks and handles wait-when-out through control/pin.
-const T3_ROUTER_HEADER = /^\s*x-t3-(?:router-(?:delegate|worker|coordinator)|wait-when-out):/im;
+// Fork: T3 owns the work marks, the account-choice headers and wait-when-out (control/pin).
+const T3_ROUTER_HEADER =
+  /^\s*x-t3-(?:router-(?:delegate|worker|coordinator)|wait-when-out|thread-id|account(?:-[a-z-]+)?)\s*:/im;
 interface ClaudeRouterMarks {
   readonly routerDelegate: boolean;
   readonly routerWorker: boolean;
@@ -17408,13 +17410,19 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 },
               };
           }
+          // Fork: set only behind a router hub; hub membership is per provider instance, so a
+          // project-level base URL pointing elsewhere still gets these headers (harmless). Kept out
+          // of queryPolicyKey: a choice change never restarts a live process; T3's router override
+          // bridges until the next natural start (Dec 9: a settings rebuild ended live turns).
+          const routerAccount = turnInput.runtimePolicy.routerAccount;
           if (
             dropThinking ||
             idleCompaction !== undefined ||
             turnInput.runtimePolicy.planUsageOnly ||
             routerWorkMarks.routerDelegate ||
             routerWorkMarks.routerWorker ||
-            routerWorkMarks.routerCoordinator
+            routerWorkMarks.routerCoordinator ||
+            routerAccount !== undefined
           ) {
             const settingsEnv = yield* recoverySettingsEnvironment(
               turnInput.runtimePolicy.cwd,
@@ -17471,7 +17479,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             const routerWorker = router && routerWorkMarks.routerWorker;
             const routerCoordinator = router && routerWorkMarks.routerCoordinator;
             routerWorkMarked = routerDelegate || routerWorker;
-            if (router) {
+            if (router || routerAccount !== undefined) {
               const configuredHeaders = settingsEnv.ANTHROPIC_CUSTOM_HEADERS;
               const original =
                 typeof configuredHeaders === "string"
@@ -17493,9 +17501,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                 ...(routerDelegate ? ["X-T3-Router-Delegate: 1"] : []),
                 ...(routerWorker ? ["X-T3-Router-Worker: 1"] : []),
                 ...(routerCoordinator ? ["X-T3-Router-Coordinator: 1"] : []),
+                ...routerAccountHeaders(routerAccount).map(([name, value]) => `${name}: ${value}`),
               ].join("\n");
             }
-            if (dropThinking || router) {
+            if (dropThinking || router || routerAccount !== undefined) {
               // Flag settings outrank settings files; nothing is written to those files.
               const flags = typeof queryOptions.settings === "object" ? queryOptions.settings : {};
               queryOptions = {

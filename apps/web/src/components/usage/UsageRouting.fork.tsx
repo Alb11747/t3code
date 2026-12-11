@@ -51,7 +51,10 @@ export function UsageRouting(props: {
   const routing = query.data;
   if (
     !routing ||
-    (routing.pins.length === 0 && !routing.held?.length && !routing.margins?.length)
+    (routing.pins.length === 0 &&
+      !routing.overrides?.length &&
+      !routing.held?.length &&
+      !routing.margins?.length)
   ) {
     return null;
   }
@@ -168,6 +171,32 @@ function RoutingSection(props: {
           })}
         </div>
       ) : null}
+      {routing.overrides?.length ? (
+        <div className="flex flex-col gap-1">
+          <h3 className="text-xs text-muted-foreground">
+            <T>Account overrides</T>
+          </h3>
+          {routing.overrides.map((override) => (
+            <RoutingRow
+              key={`override:${override.thread?.id ?? override.session}`}
+              title={sessionTitle(override.thread, override.session)}
+              detail={[
+                override.account ? nameOf(override.account) : gt`Automatic`,
+                override.account === null
+                  ? undefined
+                  : override.wait
+                    ? gt`waits when it runs out`
+                    : gt`falls back when it runs out`,
+                override.actor ? gt`set by ${{ actor: override.actor }}` : undefined,
+                until(override.expiresAt),
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+              note={override.matchesT3 ? undefined : gt`superseded outside T3`}
+            />
+          ))}
+        </div>
+      ) : null}
       {routing.held?.length ? (
         <div className="flex flex-col gap-1">
           <h3 className="text-xs text-muted-foreground">
@@ -217,7 +246,7 @@ function RoutingRow(props: {
   readonly detail: string;
   /** Why a choice T3 stores is not active on the hub. */
   readonly inactive?: string | undefined;
-  readonly note?: string;
+  readonly note?: string | undefined;
   readonly action?: ReactNode;
 }) {
   return (

@@ -275,3 +275,70 @@ describe("quota-router account controls", () => {
     }),
   );
 });
+
+describe("quota-router account choices", () => {
+  const override = {
+    thread_id: "thread-1",
+    session_id: session,
+    account: "account-0123456789abcdef",
+    wait: true,
+    version: 1_765_400_000_000,
+    expires_at: "2026-12-18T00:00:00.000Z",
+  };
+
+  it.effect("reads the capability and overrides from control", () =>
+    Effect.gen(function* () {
+      const test = routerHub(() => ({
+        account_choice: { move: true },
+        overrides: [override],
+      }));
+      const control = yield* (yield* test.api).control(hub);
+      expect(control.account_choice).toEqual({ move: true });
+      expect(control.overrides).toEqual([override]);
+      // An older router lists neither.
+      const old = routerHub(() => ({ pins: [] }));
+      expect((yield* (yield* old.api).control(hub)).account_choice).toBeUndefined();
+    }),
+  );
+
+  it.effect("writes an override and reads a stored or ignored answer", () =>
+    Effect.gen(function* () {
+      let answer: unknown = { ...override, current: "account-fedcba9876543210" };
+      const test = routerHub(() => answer);
+      const api = yield* test.api;
+      const input = {
+        threadId: "thread-1",
+        session,
+        account: "account-0123456789abcdef",
+        wait: false,
+        waitAfter: Date.parse("2026-12-11T05:00:00.000Z"),
+        version: 1_765_400_000_000,
+        move: true,
+      };
+      expect(yield* api.accountChoice(hub, input)).toMatchObject({
+        thread_id: "thread-1",
+        current: "account-fedcba9876543210",
+      });
+      expect(test.requests[0]).toEqual({
+        method: "PUT",
+        path: "/v0/management/control/account-choice",
+        body: {
+          thread_id: "thread-1",
+          session_id: session,
+          account: "account-0123456789abcdef",
+          wait: false,
+          wait_after: "2026-12-11T05:00:00.000Z",
+          version: 1_765_400_000_000,
+          move: true,
+        },
+      });
+      answer = { ignored: "older", version: 1_765_500_000_000 };
+      expect(yield* api.accountChoice(hub, { ...input, account: null, move: false })).toEqual({
+        ignored: "older",
+        version: 1_765_500_000_000,
+      });
+      // Automatic carries no move.
+      expect(test.requests[1]?.body).not.toHaveProperty("move");
+    }),
+  );
+});

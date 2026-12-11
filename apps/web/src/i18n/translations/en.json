@@ -22949,11 +22949,6 @@
   ],
   "4537c2649417bff3": "Switching re-sends the thread's context as a cold cache write.",
   "a3aba6d212ec05cc": "Compacting first",
-  "cffe84a9d67fb1a3": [
-    "The thread switches to ",
-    ["account"],
-    " on its next turn after the compaction. If the compaction is skipped, it stays on its account."
-  ],
   "79b5e076bcc33e3e": ["Auto · ", ["account"]],
   "315e37a329b57760": [["provider"], " account"],
   "33ef5feab37c9d7e": ["Router picks · would use ", ["account"], " next"],
@@ -23403,7 +23398,6 @@
   "c66a06d133a94895": ["Reset primed until ", ["date"], ", 1 claim"],
   "a8c0188a2427b22f": ["Reset primed until ", ["date"], ", ", ["count"], " claims"],
   "000873b74cd6eb82": "Runs",
-  "fe7cca7715ae4ad7": "The thread’s choice was updated. The previous account pin may still be active on the router.",
   "b8e15ffa86e0063f": "Coordinator",
   "8690b1b034af8eb5": "No worker limits",
   "74fd54dade282225": "Router priority",
@@ -23428,5 +23422,14 @@
       }
     ]
   ],
-  "a7df371e63f79acc": "When to compact an idle Claude thread. Before the cache expires, the minimum context size depends on whether the thread is waiting, open, or settled. Shown minimums are for threads that compact at 1M tokens; a thread that compacts earlier on its own uses a lower one. Threads and providers can override this."
+  "a7df371e63f79acc": "When to compact an idle Claude thread. Before the cache expires, the minimum context size depends on whether the thread is waiting, open, or settled. Shown minimums are for threads that compact at 1M tokens; a thread that compacts earlier on its own uses a lower one. Threads and providers can override this.",
+  "04671e7a8c985b2b": "The thread’s choice was saved, but the router has not confirmed it yet. Requests already running may still use the previous account until the next turn.",
+  "eb54d6cb3dabba21": ["Switch pending: still on ", ["account"]],
+  "e19ef72376290b13": [
+    "The thread switches to ",
+    ["account"],
+    " on its next turn after the compaction. If the compaction is skipped, it still switches, with its full context."
+  ],
+  "0019aad9a3fb89af": "superseded outside T3",
+  "bf9fe2e4f02f7b25": "Account overrides"
 }

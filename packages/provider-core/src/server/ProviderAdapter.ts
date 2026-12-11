@@ -102,6 +102,22 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
    */
   routerDelegateUnderCoordinator: Schema.optional(Schema.Boolean),
   routerWorkerUnderCoordinator: Schema.optional(Schema.Boolean),
+  /**
+   * Fork: the thread's quota-router account choice for its request headers; set only when the
+   * provider instance is behind a router hub. See RouterAccountHeaders.fork.ts.
+   */
+  routerAccount: Schema.optional(
+    Schema.Struct({
+      threadId: Schema.String,
+      /** The router alias; absent routes automatically. */
+      account: Schema.optional(Schema.String),
+      wait: Schema.optional(Schema.Boolean),
+      /** Epoch ms after which a stopped wait waits again. */
+      waitAfter: Schema.optional(Schema.Number),
+      /** The choice's version, epoch ms. */
+      version: Schema.optional(Schema.Number),
+    }),
+  ),
 });
 export type ProviderAdapterV2RuntimePolicy = typeof ProviderAdapterV2RuntimePolicy.Type;
 

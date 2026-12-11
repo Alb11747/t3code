@@ -2161,6 +2161,73 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       ),
   );
 
+  // Dec 9, 2026: a settings change rebuilt the Claude instance and ended live turns. An account
+  // choice reaches a live process through the router override instead, never through a restart.
+  it.effect("sends a plain thread's account choice as headers without restarting on a change", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarnessWithOptions({
+        settings: {
+          ...DEFAULT_CLAUDE_SETTINGS,
+          launchArgs: `--settings '{"env":{"ANTHROPIC_BASE_URL":"https://gateway.example/api","ANTHROPIC_CUSTOM_HEADERS":"X-Team: blue\\nX-T3-Account: user-set\\nX-T3-Thread-Id: spoofed"}}'`,
+        },
+        environment: { ANTHROPIC_CUSTOM_HEADERS: "X-Env: keep\nx-t3-account-version: 9" },
+      });
+      const now = yield* DateTime.now;
+      const turn = (ordinal: number, account: string) =>
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make(`attempt-router-account-${ordinal}`),
+          text: "Continue",
+          attachments: [],
+          providerTurnOrdinal: ordinal,
+          nativeThreadHasTurns: ordinal > 1,
+          runtimePolicy: {
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: "/workspace",
+            routerAccount: {
+              threadId: harness.threadId,
+              account,
+              wait: true,
+              version: 1_765_400_000_000 + ordinal,
+            },
+          },
+        });
+      yield* harness.runtime.startTurn(turn(1, "account-1111111111111111"));
+      const options = harness.getOpenedOptions();
+      const expected = [
+        "X-Team: blue",
+        `X-T3-Thread-Id: ${harness.threadId}`,
+        "X-T3-Account-Version: 1765400000001",
+        "X-T3-Account: account-1111111111111111",
+        "X-T3-Account-Wait: 1",
+      ].join("\n");
+      assert.equal(options?.env?.ANTHROPIC_CUSTOM_HEADERS, expected);
+      const settings = options?.settings;
+      assert.equal(
+        typeof settings === "object" ? settings.env?.ANTHROPIC_CUSTOM_HEADERS : undefined,
+        expected,
+      );
+      yield* Queue.offer(harness.sdkMessages, turnOneResult);
+      yield* Queue.take(harness.terminalReceipts);
+
+      yield* harness.runtime.startTurn(turn(2, "account-2222222222222222"));
+      assert.lengthOf(harness.processQueues, 1);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          NodeServices.layer,
+          NodeCrypto.layer,
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect.each([
     { baseUrl: "https://gateway.example/api", router: true },
     { baseUrl: "https://other.example/api", router: false },

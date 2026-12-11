@@ -3530,9 +3530,12 @@ export const layerWsRpc = (
         [WS_METHODS.serverUpdateProvider]: (input) =>
           providerMaintenanceRunner.updateProvider(input),
         [WS_METHODS.claudeKeepWarmAction]: ({ reportPinWarning, ...input }) =>
-          keepWarmActions
-            .run(input)
-            .pipe(Effect.map((warning) => (reportPinWarning ? warning : undefined))),
+          keepWarmActions.run(input).pipe(
+            // A pending switch shows through the thread's account state instead.
+            Effect.map((warning) =>
+              reportPinWarning && warning === "pin-may-linger" ? warning : undefined,
+            ),
+          ),
         [WS_METHODS.providerResolveUsageResetSnooze]: (input) => usageResetSnooze.resolve(input),
         [WS_METHODS.threadAccountState]: (input) => threadAccounts.state(input),
         [WS_METHODS.threadAccountPreview]: (input) => threadAccounts.preview(input),
@@ -3541,9 +3544,12 @@ export const layerWsRpc = (
             ? threadAccounts
                 .move(input)
                 .pipe(Effect.map((result) => (result === "pending" ? result : undefined)))
-            : threadAccounts
-                .set(input)
-                .pipe(Effect.map((warning) => (input.reportPinWarning ? warning : undefined))),
+            : threadAccounts.set(input).pipe(
+                // "pending" answers only `compactFirst`; a pending switch shows in the state.
+                Effect.map((warning) =>
+                  input.reportPinWarning && warning === "pin-may-linger" ? warning : undefined,
+                ),
+              ),
         [WS_METHODS.threadAccountRouting]: (input) => threadAccounts.routing(input),
         [WS_METHODS.refreshHttpQuota]: usageLimitSources.refreshHttpQuota,
         [WS_METHODS.setCodexCreditProtection]: ({ sourceId, enabled }) =>

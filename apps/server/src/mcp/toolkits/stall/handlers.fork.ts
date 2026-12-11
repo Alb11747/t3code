@@ -1,4 +1,8 @@
-import { ClaudeKeepWarmActionError, ROUTER_PIN_MAY_LINGER } from "@t3tools/contracts";
+import {
+  ClaudeKeepWarmActionError,
+  ROUTER_PIN_MAY_LINGER,
+  ROUTER_SWITCH_PENDING,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
 import * as ClaudeKeepWarmActions from "../../../orchestration-v2/ClaudeKeepWarmActions.fork.ts";
@@ -48,7 +52,11 @@ const make = Effect.gen(function* () {
           return {
             threadId: input.threadId,
             action: input.action,
-            ...(warning === "pin-may-linger" ? { accountWarning: ROUTER_PIN_MAY_LINGER } : {}),
+            ...(warning === "pin-may-linger"
+              ? { accountWarning: ROUTER_PIN_MAY_LINGER }
+              : warning === "pending"
+                ? { accountWarning: ROUTER_SWITCH_PENDING }
+                : {}),
           };
         }),
     ),

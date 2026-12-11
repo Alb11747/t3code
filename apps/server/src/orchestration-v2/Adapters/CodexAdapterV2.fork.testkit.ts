@@ -2066,4 +2066,144 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
       ),
     );
   });
+
+  // Account-choice headers ride along with every load but never unload a loaded thread: only a
+  // funding or work-mark change does (a reload kills the thread's background terminals).
+  it.effect("carries account headers on a hub thread without reloading it for a new choice", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const nativeThreadId = "warm-account-choice-thread";
+        const runtimePolicy = {
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: "/workspace",
+        } as const;
+        const modelSelection = {
+          instanceId: CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID,
+          model: "gpt-5.4",
+        };
+        const result = {
+          thread: {
+            id: nativeThreadId,
+            sessionId: nativeThreadId,
+            forkedFromId: null,
+            preview: "",
+            ephemeral: false,
+            modelProvider: "openai",
+            createdAt: 1782622440,
+            updatedAt: 1782622440,
+            status: { type: "idle" },
+            path: `/tmp/${nativeThreadId}.jsonl`,
+            cwd: "/workspace",
+            cliVersion: "0.144.0",
+            source: "vscode",
+            threadSource: null,
+            agentNickname: null,
+            agentRole: null,
+            gitInfo: null,
+            name: null,
+            turns: [],
+          },
+          model: "gpt-5.4",
+          modelProvider: "openai",
+          serviceTier: null,
+          cwd: "/workspace",
+          instructionSources: [],
+          approvalPolicy: "on-request",
+          approvalsReviewer: "user",
+          sandbox: { type: "workspaceWrite", writableRoots: [], networkAccess: false },
+          reasoningEffort: "medium",
+        };
+        const entries = codexReplayPreamble({
+          nativeThreadId,
+          nativeTurnId: "unused-turn",
+          prompt: "unused-prompt",
+        }).slice(0, 5);
+        let id = 3;
+        const exchange = (method: string, params: unknown, answer: unknown) => {
+          entries.push(
+            { type: "expect_outbound", label: method, frame: { id, method, params } },
+            { type: "emit_inbound", label: method, frame: { id, result: answer } },
+          );
+          id += 1;
+        };
+        const proxyConfig = {
+          config: {
+            model_provider: "fixture",
+            model_providers: { fixture: { base_url: "http://127.0.0.1:8899/v1" } },
+          },
+          origins: {},
+        };
+        const header = (name: string) => `model_providers.fixture.http_headers.${name}`;
+        const loads = [
+          { account: "account-1111111111111111", version: 1, planUsageOnly: false },
+          { account: "account-2222222222222222", version: 2, planUsageOnly: false },
+          { account: "account-2222222222222222", version: 2, planUsageOnly: true },
+        ];
+        for (const [index, load] of loads.entries()) {
+          exchange("config/read", { cwd: "/workspace", includeLayers: false }, proxyConfig);
+          // Only the funding change unloads the thread first.
+          if (index === 2) {
+            exchange(
+              "thread/unsubscribe",
+              { threadId: nativeThreadId },
+              { status: "unsubscribed" },
+            );
+            entries.push({
+              type: "emit_inbound",
+              label: "thread closed",
+              frame: { method: "thread/closed", params: { threadId: nativeThreadId } },
+            });
+          }
+          exchange(
+            "thread/resume",
+            {
+              threadId: nativeThreadId,
+              excludeTurns: true,
+              cwd: "/workspace",
+              model: "gpt-5.4",
+              config: {
+                ...CodexAdapterV2.CODEX_THREAD_CONFIG,
+                ...(load.planUsageOnly ? { [header("X-T3-Plan-Only")]: "1" } : {}),
+                [header("X-T3-Thread-Id")]: "thread-routed",
+                [header("X-T3-Account-Version")]: String(load.version),
+                [header("X-T3-Account")]: load.account,
+                [header("X-T3-Account-Wait")]: "0",
+              },
+            },
+            result,
+          );
+        }
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({ scenario: "warm-account-choice", entries }),
+        );
+        for (const load of loads) {
+          const resumed = yield* harness.runtime.resumeThread({
+            providerThread: harness.providerThread,
+            modelSelection,
+            runtimePolicy: {
+              ...runtimePolicy,
+              planUsageOnly: load.planUsageOnly,
+              routerAccount: {
+                threadId: "thread-routed",
+                account: load.account,
+                wait: false,
+                version: load.version,
+              },
+            },
+          });
+          assert.equal(resumed.nativeThreadRef?.nativeId, nativeThreadId);
+        }
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    ),
+  );
 }

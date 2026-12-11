@@ -24,7 +24,9 @@ import {
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   DEFAULT_THREAD_REPORT_ON,
+  nextAccountChoiceVersion,
   resolveIdleCompaction,
+  threadAccountChoiceSame,
   threadIssueKeysEqual,
 } from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
@@ -5588,6 +5590,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       runtimeMode: command.runtimeMode,
       interactionMode: command.interactionMode,
       ...(command.accountChoice === undefined ? {} : { accountChoice: command.accountChoice }),
+      ...(command.accountChoice == null
+        ? {}
+        : { accountChoiceAt: nextAccountChoiceVersion(null, DateTime.toEpochMillis(now)) }),
       ...(command.routerCoordinator === true ? { routerCoordinator: true } : {}),
       ...(command.reportTo == null
         ? {}
@@ -13134,6 +13139,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         interactionMode: command.interactionMode,
         ...(command.workspaceStrategy === undefined ? {} : { branch: null, worktreePath: null }),
         accountChoice: command.accountChoice ?? null,
+        ...(command.accountChoice == null
+          ? {}
+          : { accountChoiceAt: nextAccountChoiceVersion(null, DateTime.toEpochMillis(now)) }),
         ...(command.compactAfterIdle === undefined
           ? {}
           : { compactAfterIdle: command.compactAfterIdle }),
@@ -21110,6 +21118,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           );
         const move = command.accountMove;
         const previousMoves = thread.accountMovedAtByProviderThread;
+        const occurredAt = yield* DateTime.now;
+        // Fork: the quota router keeps the newest version per thread, so every change stamps one.
+        const accountChoiceAt =
+          command.keepVersion === true ||
+          (command.restampAbove === undefined &&
+            threadAccountChoiceSame(thread.accountChoice, command.accountChoice))
+            ? thread.accountChoiceAt
+            : nextAccountChoiceVersion(
+                thread.accountChoiceAt,
+                DateTime.toEpochMillis(occurredAt),
+                command.restampAbove,
+              );
         yield* emit(
           events,
           command,
@@ -21117,10 +21137,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           type: "thread.metadata-updated",
           threadId: thread.id,
           providerInstanceId: thread.providerInstanceId,
-          occurredAt: yield* DateTime.now,
+          occurredAt,
           payload: {
             ...thread,
             accountChoice: command.accountChoice,
+            ...(accountChoiceAt == null ? {} : { accountChoiceAt }),
             ...(command.accountMovedAt === undefined
               ? {}
               : { accountMovedAt: command.accountMovedAt }),

@@ -1459,8 +1459,15 @@ export const layer: Layer.Layer<
         });
         return;
       }
+      // Fork: the thread's router account choice for the process's headers. Filled before any
+      // load, since Codex fixes headers when it opens or resumes the native thread.
+      const routerAccount = yield* threadAccountRouting.routerAccountFor(projection.thread, {
+        providerInstanceId: run.providerInstanceId,
+        driver: providerThread.driver,
+      });
       let resolvedRuntimePolicy = {
         ...resolvedPolicy.success,
+        ...(routerAccount === undefined ? {} : { routerAccount }),
         // Fork: the quota router's marks for this run; see RouterWorkClass.fork.ts.
         ...(providerThread.driver === "claudeAgent" && routerDelegate
           ? { routerDelegate: true }
@@ -3068,6 +3075,8 @@ export const layer: Layer.Layer<
             .getThreadRecords(appThread.id, ["turnItems"], { turnItemTypes: ["compaction"] })
             .pipe(Effect.map((records) => records.turnItems)),
         });
+      const movePending =
+        (yield* threadAccountRouting.pendingMove(projection.thread.id)) !== undefined;
       const dropMismatchedThinking = yield* prepareAccountPin(
         projection.thread,
         runningProviderThread,
@@ -3084,6 +3093,28 @@ export const layer: Layer.Layer<
         }),
       );
       if (dropMismatchedThinking === null) return;
+      // Fork: a deferred account move applied by this turn start saved a new choice; Claude opens
+      // its process from this turn's input, so its headers carry the new account (moves need
+      // `canWait`, which only Claude has).
+      if (
+        movePending &&
+        resolvedRuntimePolicy.routerAccount !== undefined &&
+        (yield* threadAccountRouting.pendingMove(projection.thread.id)) === undefined
+      ) {
+        const moved = yield* projectionStore
+          .getThreadRecords(projection.thread.id, [])
+          .pipe(Effect.option);
+        if (Option.isSome(moved)) {
+          const routerAccount = yield* threadAccountRouting.routerAccountFor(moved.value.thread, {
+            providerInstanceId: run.providerInstanceId,
+            driver: providerThread.driver,
+          });
+          resolvedRuntimePolicy = {
+            ...resolvedRuntimePolicy,
+            ...(routerAccount === undefined ? {} : { routerAccount }),
+          };
+        }
+      }
       const runningRun: OrchestrationV2Run = {
         ...run,
         ...(rewoundHandoff === undefined ? {} : { contextHandoffId: rewoundHandoff.id }),

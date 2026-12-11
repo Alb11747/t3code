@@ -1617,6 +1617,8 @@ function makeLocalCommandHarness(input: {
           : [
               Layer.mock(ThreadAccountRouting.ThreadAccountRouting)({
                 prepareTurn: input.prepareAccountPin,
+                routerAccountFor: () => Effect.undefined,
+                pendingMove: () => Effect.undefined,
               }),
             ]),
         layerNoTaskFolders,

@@ -1,4 +1,4 @@
-import { ROUTER_PIN_MAY_LINGER } from "@t3tools/contracts";
+import { ROUTER_PIN_MAY_LINGER, ROUTER_SWITCH_PENDING } from "@t3tools/contracts";
 import {
   type CommandId,
   type ModelSelection,
@@ -598,6 +598,8 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           });
           if (result === "pin-may-linger") {
             accountWarning = ROUTER_PIN_MAY_LINGER;
+          } else if (result === "pending") {
+            accountWarning = ROUTER_SWITCH_PENDING;
           }
           sequence ??= 0;
         }

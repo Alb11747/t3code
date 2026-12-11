@@ -168,7 +168,7 @@ function StallActions({
     } else if (result.value === "pin-may-linger") {
       toastManager.add({
         type: "warning",
-        title: gt`The thread’s choice was updated. The previous account pin may still be active on the router.`,
+        title: gt`The thread’s choice was saved, but the router has not confirmed it yet. Requests already running may still use the previous account until the next turn.`,
       });
     }
   }
@@ -216,7 +216,7 @@ function StallActions({
     toastManager.add({
       type: "info",
       title: gt`Compacting first`,
-      description: gt`The thread switches to ${{ account: accountLabel(account) }} on its next turn after the compaction. If the compaction is skipped, it stays on its account.`,
+      description: gt`The thread switches to ${{ account: accountLabel(account) }} on its next turn after the compaction. If the compaction is skipped, it still switches, with its full context.`,
     });
   }
 

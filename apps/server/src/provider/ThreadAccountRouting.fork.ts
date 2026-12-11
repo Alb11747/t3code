@@ -1,7 +1,10 @@
 import {
+  accountChoiceVersionMs,
   CommandId,
   MessageId,
+  providerBehindHub,
   threadAccountChoiceFor,
+  threadAccountChoiceResumesAt,
   type OrchestrationV2AppThread,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2RunAttempt,
@@ -25,8 +28,10 @@ import * as Stream from "effect/Stream";
 
 import type { EventSinkV2Shape } from "../orchestration-v2/EventSink.ts";
 import { routerProviderOf } from "../usage/cliproxyApi.ts";
+import { isIgnoredOverride } from "../usage/routerAccountChoice.fork.ts";
 import * as UsageLimitSources from "../usage/UsageLimitSources.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
+import type { RouterAccount } from "./RouterAccountHeaders.fork.ts";
 
 // The router rejects pins that expire more than seven days ahead.
 const CONTROL_LIFETIME_MS = 7 * 24 * 60 * 60 * 1000 - 60 * 60 * 1000;
@@ -204,6 +209,28 @@ interface PrepareTurnInput<E> {
   readonly loadCompactions: Effect.Effect<ReadonlyArray<OrchestrationV2TurnItem>, E>;
 }
 
+/** The provider thread fields that place a thread's requests on a router hub. */
+export type RoutedProviderThread = Pick<
+  OrchestrationV2ProviderThread,
+  "providerInstanceId" | "driver" | "nativeThreadRef"
+>;
+
+/** What writing a thread's account-choice override did. */
+export type OverrideOutcome =
+  /** `legacy`: the router lacks `account_choice`, so pins apply; `owed`: retried at turn start. */
+  | { readonly kind: "legacy" | "none" | "owed" }
+  /** `moved` is false while a deliberate switch is still pending on the router. */
+  | { readonly kind: "sent"; readonly moved: boolean }
+  /** The router holds a newer version another client set. */
+  | { readonly kind: "superseded"; readonly version: number };
+
+export interface OverrideInput {
+  readonly appThread: Pick<OrchestrationV2AppThread, "id" | "accountChoice" | "accountChoiceAt">;
+  readonly providerThread: RoutedProviderThread;
+  /** A deliberate switch to another account: the router moves the thread, warm cache or cold. */
+  readonly move: boolean;
+}
+
 /** Router pins that going back to Automatic could not remove. */
 export interface OwedUnpin {
   readonly sourceId: UsageLimitSourceId;
@@ -240,8 +267,30 @@ export class ThreadAccountRouting extends Context.Reference<{
   readonly oweUnpin: (threadId: ThreadId, owed: ReadonlyArray<OwedUnpin>) => Effect.Effect<void>;
   /** Makes the next turn send the thread's pin again; call when the pin changes elsewhere. */
   readonly forgetPin: (threadId: ThreadId) => Effect.Effect<void>;
+  /**
+   * The runtime-policy value a provider process sends as account headers; undefined when the
+   * provider instance is behind no router hub (no headers at all).
+   */
+  readonly routerAccountFor: (
+    appThread: Pick<OrchestrationV2AppThread, "id" | "accountChoice" | "accountChoiceAt">,
+    providerThread: Pick<OrchestrationV2ProviderThread, "providerInstanceId" | "driver">,
+  ) => Effect.Effect<RouterAccount | undefined>;
+  /**
+   * Writes the thread's stored choice to its hub router as a temporary override, so a running
+   * process whose headers predate the change follows it at once. A failure is owed: each turn
+   * start retries it. Call after the choice is saved, with the saved thread.
+   */
+  readonly sendOverride: (input: OverrideInput) => Effect.Effect<OverrideOutcome>;
+  /** The newest version the router reported for the thread from another client, if newer. */
+  readonly supersededVersion: (
+    appThread: Pick<OrchestrationV2AppThread, "id" | "accountChoiceAt">,
+    providerThread: RoutedProviderThread,
+  ) => Effect.Effect<number | undefined>;
 }>("t3/provider/ThreadAccountRouting", {
   defaultValue: () => ({
+    routerAccountFor: () => Effect.undefined,
+    sendOverride: () => Effect.succeed({ kind: "none" as const }),
+    supersededVersion: () => Effect.undefined,
     prepareTurn: () => Effect.succeed(false),
     pinFailed: () => Effect.succeed(false),
     deferMove: () => Effect.void,
@@ -265,6 +314,156 @@ export const make = Effect.gen(function* () {
   // pins again, and any change of account, stall, move or session sends a new pin. A pin removed
   // outside T3 (AgentBridge, proxy_control) is not detected until it nears expiry.
   const confirmedPins = new Map<ThreadId, { readonly key: string; readonly expiresAtMs: number }>();
+  // Account-choice overrides a write could not deliver, by thread; each turn start retries with the
+  // thread's choice then. `move` keeps a deliberate switch's intent for the retry. In memory: after
+  // a restart every provider process starts with headers that carry the choice.
+  const owedOverrides = new Map<ThreadId, { readonly move: boolean }>();
+  // Versions the router answered `ignored: "older"` with, by thread: another client set them.
+  const ignoredVersions = new Map<ThreadId, number>();
+
+  // The hub a provider instance's requests go through, with its router's account-choice state.
+  // A server that has not read its hubs yet waits briefly for that first read.
+  const routedHub = Effect.fn("ThreadAccountRouting.routedHub")(function* (
+    providerInstanceId: string,
+    awaitFirstRead = true,
+  ) {
+    const provider = (yield* providers.getProviders).find(
+      (candidate) => candidate.instanceId === providerInstanceId,
+    );
+    if (provider === undefined || !providerBehindHub(provider)) return null;
+    let snapshots = yield* sources.current;
+    if (snapshots.length === 0 && awaitFirstRead) {
+      yield* sources.firstRefreshDone.pipe(Effect.timeoutOption(TURN_PIN_TIMEOUT));
+      snapshots = yield* sources.current;
+    }
+    const source = instanceAccountHub(provider, snapshots);
+    if (!source) return null;
+    return { sourceId: source.id, state: yield* sources.routerChoices(source.id) };
+  });
+
+  const routerAccountFor = Effect.fn("ThreadAccountRouting.routerAccountFor")(function* (
+    appThread: Pick<OrchestrationV2AppThread, "id" | "accountChoice" | "accountChoiceAt">,
+    providerThread: Pick<OrchestrationV2ProviderThread, "providerInstanceId" | "driver">,
+  ): Effect.fn.Return<RouterAccount | undefined> {
+    const routerProvider = routerProviderOf(providerThread.driver);
+    if (!routerProvider) return undefined;
+    const hub = yield* routedHub(providerThread.providerInstanceId);
+    if (hub === null) return undefined;
+    const version =
+      appThread.accountChoiceAt == null
+        ? undefined
+        : accountChoiceVersionMs(appThread.accountChoiceAt);
+    const choice = threadAccountChoiceFor(
+      appThread.accountChoice,
+      providerThread.providerInstanceId,
+    );
+    // A choice for another hub routes this one automatically.
+    if (!choice || choice.sourceId !== hub.sourceId) {
+      return {
+        threadId: appThread.id,
+        ...(version === undefined ? {} : { version }),
+      } satisfies RouterAccount;
+    }
+    const wait =
+      routerProvider === "claude" &&
+      threadAccountChoiceStalls(choice, yield* Clock.currentTimeMillis);
+    const resumesAt = threadAccountChoiceResumesAt(choice);
+    // Without the router's support a stopped wait stays a fallback until the next choice.
+    const waitAfter =
+      !wait &&
+      routerProvider === "claude" &&
+      resumesAt !== null &&
+      hub.state?.capability?.wait_after === true
+        ? resumesAt
+        : undefined;
+    return {
+      threadId: appThread.id,
+      account: (yield* sources.routerAlias(hub.sourceId))(choice.account),
+      wait,
+      ...(waitAfter === undefined ? {} : { waitAfter }),
+      // Choices stored before versions existed count as version 0.
+      version: version ?? 0,
+    } satisfies RouterAccount;
+  });
+
+  const writeOverride = Effect.fn("ThreadAccountRouting.writeOverride")(function* (
+    input: OverrideInput,
+  ) {
+    const session = input.providerThread.nativeThreadRef?.nativeId;
+    if (!session || !routerProviderOf(input.providerThread.driver)) {
+      return { kind: "none" } as const;
+    }
+    const hub = yield* routedHub(input.providerThread.providerInstanceId);
+    if (hub === null) return { kind: "none" } as const;
+    const capability = hub.state?.capability;
+    if (!capability) return { kind: "legacy" } as const;
+    const config = yield* sources.hub(hub.sourceId);
+    if (config === null) return yield* Effect.fail("Router control is unavailable.");
+    const routed = yield* routerAccountFor(input.appThread, input.providerThread);
+    const account = routed?.account;
+    // Only a switch to an account moves; Automatic leaves placement to the router.
+    const move = input.move && account !== undefined;
+    const reply = yield* sources.accountChoice(hub.sourceId, config, {
+      threadId: input.appThread.id,
+      session,
+      account: account ?? null,
+      wait: routed?.wait === true,
+      waitAfter: routed?.waitAfter,
+      version: routed?.version ?? 0,
+      move,
+    });
+    if (isIgnoredOverride(reply)) {
+      ignoredVersions.set(input.appThread.id, reply.version);
+      return { kind: "superseded", version: reply.version } as const;
+    }
+    ignoredVersions.delete(input.appThread.id);
+    const rename = yield* sources.routerAlias(hub.sourceId);
+    // A router without `move` keeps a warm thread where it is, so the switch stays pending until
+    // the router reports the new account.
+    const moved =
+      !move ||
+      (capability.move === true && (reply.current == null || rename(reply.current) === account));
+    return { kind: "sent", moved } as const;
+  });
+
+  const sendOverride = (input: OverrideInput): Effect.Effect<OverrideOutcome> => {
+    const threadId = input.appThread.id;
+    return writeOverride(input).pipe(
+      Effect.timeout(TURN_PIN_TIMEOUT),
+      Effect.tap(() => Effect.sync(() => void owedOverrides.delete(threadId))),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Could not send the thread's account choice to the quota router.", {
+          threadId,
+          cause,
+        }).pipe(
+          Effect.andThen(
+            Effect.sync(() => {
+              const owed = owedOverrides.get(threadId);
+              owedOverrides.set(threadId, { move: input.move || owed?.move === true });
+            }),
+          ),
+          Effect.as({ kind: "owed" } as const),
+        ),
+      ),
+    );
+  };
+
+  const supersededVersion = Effect.fn("ThreadAccountRouting.supersededVersion")(function* (
+    appThread: Pick<OrchestrationV2AppThread, "id" | "accountChoiceAt">,
+    providerThread: RoutedProviderThread,
+  ) {
+    const own = accountChoiceVersionMs(appThread.accountChoiceAt);
+    const session = providerThread.nativeThreadRef?.nativeId;
+    const hub = yield* routedHub(providerThread.providerInstanceId);
+    const listed = (hub?.state?.overrides ?? [])
+      .filter(
+        (entry) =>
+          entry.thread_id === appThread.id && (session == null || entry.session_id === session),
+      )
+      .map((entry) => entry.version);
+    const newest = Math.max(ignoredVersions.get(appThread.id) ?? 0, ...listed);
+    return newest > own ? newest : undefined;
+  });
 
   // A pin left behind by going back to Automatic keeps the thread waiting on its old account, so
   // each turn retries it; a hub that still does not answer costs the turn at most the pin timeout.
@@ -323,26 +522,29 @@ export const make = Effect.gen(function* () {
         : yield* pending.compaction;
     // A move replaced meanwhile is the newer move's to settle.
     if (state === "live" || pendingMoves.get(threadId) !== pending) return null;
-    pendingMoves.delete(threadId);
+    // A confirmed switch always goes through: without its compaction it moves the whole context,
+    // dropping the old account's thinking (a cold rewrite), rather than staying put.
     if (state === "ended") {
-      // The thread stays on its account rather than moving with its whole context.
-      yield* Effect.logWarning("Dropped an account move whose compaction did not complete.", {
-        threadId,
-        account: pending.account,
-      });
-      return null;
+      yield* Effect.logWarning(
+        "An account move's compaction did not complete; moving with the full context.",
+        { threadId, account: pending.account },
+      );
     }
-    // One attempt: a failed move leaves the thread on its account rather than retrying each turn.
-    return yield* pending.apply.pipe(
+    // A failed apply stays pending, so each turn start retries it until the router confirms.
+    const applied = yield* pending.apply.pipe(
       Effect.timeout(MOVE_TIMEOUT),
-      Effect.catchCause((cause) =>
-        Effect.logWarning("Could not apply the account move after compaction.", {
+      Effect.tapCause((cause) =>
+        Effect.logWarning("Could not apply the account move; the next turn retries it.", {
           threadId,
           account: pending.account,
           cause,
-        }).pipe(Effect.as(null)),
+        }),
       ),
+      Effect.option,
     );
+    if (Option.isNone(applied)) return null;
+    if (pendingMoves.get(threadId) === pending) pendingMoves.delete(threadId);
+    return applied.value;
   });
 
   const prepareTurn = Effect.fn("ThreadAccountRouting.prepareTurn")(function* <E>(
@@ -385,6 +587,36 @@ export const make = Effect.gen(function* () {
         input.providerThread.id,
       );
     const routerProvider = routerProviderOf(input.providerThread.driver);
+    // A hub whose router takes account-choice overrides needs no pins: the process's headers carry
+    // the choice, and only an override a change could not deliver is retried here.
+    // Before the first hub read this falls through to the pin path, which handles that start.
+    const overrideHub = routerProvider
+      ? yield* routedHub(input.providerThread.providerInstanceId, false)
+      : null;
+    if (overrideHub?.state?.capability) {
+      confirmedPins.delete(input.appThread.id);
+      const owed = owedOverrides.get(input.appThread.id);
+      const waits =
+        routerProvider === "claude" &&
+        choice !== null &&
+        choice.sourceId === overrideHub.sourceId &&
+        threadAccountChoiceStalls(choice, yield* Clock.currentTimeMillis);
+      if (owed === undefined || (input.stallOnly && !waits)) {
+        failedWaitingPins.delete(input.appThread.id);
+        return drops;
+      }
+      const outcome = yield* sendOverride({
+        appThread: input.appThread,
+        providerThread: input.providerThread,
+        move: owed.move,
+      });
+      if (outcome.kind === "owed" && waits) {
+        failedWaitingPins.add(input.appThread.id);
+        return yield* new RouterStallPinError({ threadId: input.appThread.id });
+      }
+      failedWaitingPins.delete(input.appThread.id);
+      return drops;
+    }
     if (!choice || !routerProvider) {
       failedWaitingPins.delete(input.appThread.id);
       confirmedPins.delete(input.appThread.id);
@@ -450,7 +682,27 @@ export const make = Effect.gen(function* () {
       ),
       Effect.result,
     );
-    if (Result.isSuccess(pin) && pin.success) {
+    // A router that just cut over to account choices refuses pins; read its controls again rather
+    // than failing waiting turns until the next refresh (5-15 minutes).
+    const cutOver =
+      Result.isFailure(pin) &&
+      (yield* Effect.gen(function* () {
+        const hub = yield* sources.hub(choice.sourceId);
+        if (hub === null) return false;
+        const control = yield* sources.control(choice.sourceId, hub);
+        if (!control.account_choice) return false;
+        confirmedPins.delete(input.appThread.id);
+        const outcome = yield* sendOverride({
+          appThread: input.appThread,
+          providerThread: input.providerThread,
+          move: false,
+        });
+        return outcome.kind !== "owed" && outcome.kind !== "legacy";
+      }).pipe(
+        Effect.timeout(TURN_PIN_TIMEOUT),
+        Effect.orElseSucceed(() => false),
+      ));
+    if ((Result.isSuccess(pin) && pin.success) || cutOver) {
       failedWaitingPins.delete(input.appThread.id);
     } else if (stall) {
       failedWaitingPins.add(input.appThread.id);
@@ -500,6 +752,9 @@ export const make = Effect.gen(function* () {
     pendingMove,
     oweUnpin,
     forgetPin: (threadId: ThreadId) => Effect.sync(() => void confirmedPins.delete(threadId)),
+    routerAccountFor,
+    sendOverride,
+    supersededVersion,
   } satisfies (typeof ThreadAccountRouting)["Service"];
 });
 

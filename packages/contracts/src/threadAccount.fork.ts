@@ -1,3 +1,4 @@
+import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
 import { IsoDateTime, NonNegativeInt, ThreadId } from "./baseSchemas.ts";
@@ -47,6 +48,46 @@ export const threadAccountChoiceStalls = (choice: ThreadAccountChoice, now: numb
   return choice.stall || (resumesAt !== null && resumesAt <= now);
 };
 
+/**
+ * Fork: the version a changed choice stores (`accountChoiceAt`): now, but always above the previous
+ * version and above `above` (a router version another client set), so versions only increase even
+ * when the clock steps back or another client's clock runs ahead. Epoch milliseconds in, ISO out.
+ */
+export const nextAccountChoiceVersion = (
+  previous: string | null | undefined,
+  now: number,
+  above?: number,
+): string => {
+  const prior = previous == null ? Number.NaN : Date.parse(previous);
+  const floor = Math.max(
+    Number.isFinite(prior) ? prior + 1 : 0,
+    above === undefined ? 0 : above + 1,
+  );
+  return DateTime.formatIso(DateTime.makeUnsafe(Math.max(now, floor)));
+};
+
+/** Fork: a stored choice's version as the router reads it (epoch ms); 0 for a choice without one. */
+export const accountChoiceVersionMs = (accountChoiceAt: string | null | undefined): number => {
+  const parsed = accountChoiceAt == null ? Number.NaN : Date.parse(accountChoiceAt);
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+/**
+ * Fork: whether two stored choices route the same. Aliases compare as stored: an alias rename keeps
+ * its version through `keepVersion`, not through this check.
+ */
+export const threadAccountChoiceSame = (
+  a: ThreadAccountChoice | null | undefined,
+  b: ThreadAccountChoice | null | undefined,
+): boolean =>
+  a == null || b == null
+    ? (a ?? null) === (b ?? null)
+    : a.sourceId === b.sourceId &&
+      a.account === b.account &&
+      a.stall === b.stall &&
+      a.stallResumesAt === b.stallResumesAt &&
+      a.instanceId === b.instanceId;
+
 /** Fork: a usage window by its router name: the 5-hour or the weekly one. */
 export const UsageWindowKey = Schema.Literals(["5h", "7d"]);
 export type UsageWindowKey = typeof UsageWindowKey.Type;
@@ -94,6 +135,16 @@ export const THREAD_ACCOUNT_MOVE_WARNING =
   "This conversation is bound to its current account, so switching drops its earlier thinking (it is tied to that account; messages, tool results and files stay) and re-sends the context as a cold cache write.";
 
 /**
+ * Fork: a deliberate switch still pending: the thread chose `to`, but the router keeps the
+ * conversation on `current` (a warm stay or a hold, not a fallback because `to` is out).
+ */
+export const ThreadAccountSwitchPending = Schema.Struct({
+  to: Schema.String,
+  current: Schema.String,
+});
+export type ThreadAccountSwitchPending = typeof ThreadAccountSwitchPending.Type;
+
+/**
  * `modelSelection` is what the thread's next message would use: the composer's unsent choice, else
  * the thread's. A draft with no server thread yet omits `threadId`.
  */
@@ -120,6 +171,8 @@ export const ThreadAccountState = Schema.NullOr(
     compactFirst: Schema.optional(Schema.Boolean),
     /** `compactFirst` also stops a warm stall's held turn and compacts it before the move. */
     compactsHeld: Schema.optional(Schema.Boolean),
+    /** Fork: a deliberate switch the router has not carried out yet; older hosts omit it. */
+    switchPending: Schema.optional(Schema.NullOr(ThreadAccountSwitchPending)),
   }),
 );
 export type ThreadAccountState = typeof ThreadAccountState.Type;
@@ -157,7 +210,11 @@ export type ThreadAccountPreview = typeof ThreadAccountPreview.Type;
 
 /** Agent-facing; web and mobile show their own translated copy of this text. */
 export const ROUTER_PIN_MAY_LINGER =
-  "The thread’s choice was updated. The previous account pin may still be active on the router.";
+  "The thread’s choice was saved, but the router has not confirmed it yet. Requests already running may still use the previous account until the next turn.";
+
+/** Agent-facing, for a deliberate switch the router has not carried out yet. */
+export const ROUTER_SWITCH_PENDING =
+  "The thread’s account switch was saved, but the router still has the conversation on its previous account. The switch shows as pending until the router reports the new account; there is nothing to retry.";
 
 /** `account: null` returns the thread to automatic routing. */
 export const ThreadAccountSetInput = Schema.Struct({
@@ -218,6 +275,25 @@ const routingNaming = <Account extends Schema.Top>(account: Account) =>
           thread: RoutedThread,
           session: Schema.NullOr(Schema.String),
         }),
+      ),
+      /**
+       * Fork: the router's temporary account-choice overrides (routers with `account_choice`) for
+       * this environment's threads; `matchesT3` is false when another client set a newer one.
+       */
+      overrides: Schema.optional(
+        Schema.Array(
+          Schema.Struct({
+            account: Schema.NullOr(account),
+            wait: Schema.Boolean,
+            waitAfter: Schema.optional(IsoDateTime),
+            version: IsoDateTime,
+            expiresAt: Schema.optional(IsoDateTime),
+            actor: Schema.optional(Schema.String),
+            thread: RoutedThread,
+            session: Schema.NullOr(Schema.String),
+            matchesT3: Schema.Boolean,
+          }),
+        ),
       ),
       /** Requests the router is holding now: `pin` for a stall pin, `keep_warm` for a warm cache. */
       held: Schema.optional(
@@ -387,6 +463,10 @@ export const ThreadAccountUsage = Schema.Struct({
       owner: Schema.NullOr(AccountName),
       /** The account the thread is pinned to; null for automatic routing. */
       chosen: Schema.NullOr(Schema.Struct({ account: AccountName, waitWhenOut: Schema.Boolean })),
+      /** Fork: a deliberate switch the router has not carried out yet. */
+      switchPending: Schema.optional(
+        Schema.NullOr(Schema.Struct({ to: AccountName, current: AccountName })),
+      ),
     }),
   ),
 });

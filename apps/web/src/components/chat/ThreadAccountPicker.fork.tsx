@@ -209,11 +209,17 @@ function ThreadAccountPickerChip(
     chosen !== undefined &&
     next !== undefined &&
     next.routerAlias !== chosen.routerAlias;
+  // A deliberate switch the router has not carried out yet; it clears once the router moves it.
+  const pendingFrom = isDraft ? undefined : byAlias(state.switchPending?.current ?? null);
+  const switchPendingNote = pendingFrom
+    ? gt`Switch pending: still on ${{ account: accountLabel(pendingFrom) }}`
+    : undefined;
   const driver = state.accounts[0]?.driver;
   const provider = PROVIDER_NAMES[driver ?? ""] ?? gt`Provider`;
   const triggerLabel = [
     gt`${{ provider }} account: ${{ account: chosen ? accountLabel(chosen) : choice ? choice.account : gt`Automatic` }}`,
     next ? gt`Next request: ${{ account: accountLabel(next) }}` : undefined,
+    switchPendingNote,
     compactionNote,
   ]
     .filter(Boolean)
@@ -294,13 +300,13 @@ function ThreadAccountPickerChip(
       if (result.value === "pin-may-linger") {
         toastManager.add({
           type: "warning",
-          title: gt`The thread’s choice was updated. The previous account pin may still be active on the router.`,
+          title: gt`The thread’s choice was saved, but the router has not confirmed it yet. Requests already running may still use the previous account until the next turn.`,
         });
       } else if (result.value === "pending" && target) {
         toastManager.add({
           type: "info",
           title: gt`Compacting first`,
-          description: gt`The thread switches to ${{ account: accountLabel(target) }} on its next turn after the compaction. If the compaction is skipped, it stays on its account.`,
+          description: gt`The thread switches to ${{ account: accountLabel(target) }} on its next turn after the compaction. If the compaction is skipped, it still switches, with its full context.`,
         });
       }
     }
@@ -388,6 +394,9 @@ function ThreadAccountPickerChip(
                 <T>this thread</T>
               </span>
             </div>
+            {switchPendingNote ? (
+              <div className="px-1 text-xs text-warning-foreground">{switchPendingNote}</div>
+            ) : null}
             <AccountOption
               selected={choice === null}
               disabled={busy || (!isDraft && !permitted)}
