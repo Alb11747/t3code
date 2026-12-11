@@ -1090,12 +1090,9 @@ export const makeCliproxyApi = Effect.gen(function* () {
       const since = iso(held.since);
       const pin = held.kind === "pin";
       const waitingAccount = stallPinned.get(bare(held.session));
-      const quotaWaitSince = pin
-        ? held.root_request === true &&
-          (resetAt === null || held.window === "5h" || held.window === "7d")
-          ? since
-          : null
-        : since;
+      // A pin row dates this turn's wait only for the router's verified root request; any window
+      // counts, so a root row is never outranked by a subagent's newer stall row.
+      const quotaWaitSince = pin ? (held.root_request === true ? since : null) : since;
       return [
         {
           ...(pin ? { kind: "pin" as const } : {}),

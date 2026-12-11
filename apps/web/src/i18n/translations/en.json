@@ -23442,5 +23442,12 @@
   "680f3f69ff7574b1": [["count"], " stalled or held"],
   "35f3409aacfe584d": "Stalled or held",
   "8decc0585c4dc454": [["wait"], " on ", ["account"]],
-  "7208987bf5a8ffbe": "Subagent waiting"
+  "7208987bf5a8ffbe": "Subagent waiting",
+  "d81087ecbdeb069b": [
+    "The prompt cache on ",
+    ["account"],
+    " is kept warm while it waits. The router knows no reset and checks again ",
+    ["releaseAt"],
+    "."
+  ]
 }
