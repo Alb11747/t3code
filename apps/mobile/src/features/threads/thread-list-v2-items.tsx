@@ -1242,7 +1242,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       : 0;
   const codexHold = status === "waiting" ? thread.source.codexUsageHold : null;
   // Fork: name the router's kind (Stalled keeps a warm cache, Held waits cold), never both as one.
-  const ownWait = stalling ? threadWait(thread) : null;
+  // As on web, a waiting parent with held subagents shows their rollup over its own wait.
+  const ownWait =
+    stalling && !(status === "waiting" && stalledSubagentCount > 0) ? threadWait(thread) : null;
   const stalledRollup = useStalledRollupLabel(
     thread.environmentId,
     stalledSubagentCount > 0 ? thread.stalledSubagentThreadIds : undefined,
