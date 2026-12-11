@@ -7,6 +7,7 @@ import type * as Scope from "effect/Scope";
 /**
  * Router rule 1.7: a root blocked in a foreground Agent call sends no request, so its cache goes
  * cold. Just before it expires, T3 moves the foreground subagents to the background (Ctrl+B).
+ * Later blocking waits on a background task (TaskOutput, Monitor) are not covered.
  */
 
 // How long the move may take; a move still unanswered then is only logged.

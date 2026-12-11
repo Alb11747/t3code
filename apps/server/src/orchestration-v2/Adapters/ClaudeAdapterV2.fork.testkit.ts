@@ -1958,13 +1958,20 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       },
       { name: "leaves it alone without a known cache expiry", ttl: undefined, moveAtMs: undefined },
       { name: "leaves a finished subagent alone", ttl: "1h", moveAtMs: undefined, finished: true },
+      { name: "does nothing once the turn ended", ttl: "1h", moveAtMs: undefined, turnEnded: true },
+      {
+        name: "logs a refused move without retrying it",
+        ttl: "1h",
+        moveAtMs: 55 * 60_000,
+        refuse: true,
+      },
     ] as const)("$name", (row) =>
       Effect.gen(function* () {
         const calls: Array<string> = [];
         const harness = yield* makeWakeHarnessWithOptions({
           close: Queue.shutdown,
           backgroundTasks: (toolUseId) =>
-            Effect.sync(() => calls.push(toolUseId)).pipe(Effect.as(true)),
+            Effect.sync(() => calls.push(toolUseId)).pipe(Effect.as(!("refuse" in row))),
         });
         yield* harness.runtime.startTurn(
           makeClaudeTestTurnInput({
@@ -2010,6 +2017,12 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
               session_id: WAKE_NATIVE_SESSION,
             }),
           );
+        if ("turnEnded" in row) {
+          yield* harness.offerAndWait(
+            makeResultFrame({ uuid: "00000000-0000-4000-8000-000000003c05", result: "Done." }),
+          );
+          yield* harness.awaitTerminal(1);
+        }
         if ("laterRequestAtMs" in row) {
           yield* TestClock.adjust(row.laterRequestAtMs);
           yield* harness.offerAndWait(rootCacheWrite("00000000-0000-4000-8000-000000003c04", "1h"));
