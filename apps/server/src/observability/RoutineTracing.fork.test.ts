@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts";
 import { makeLocalFileTracer } from "@t3tools/shared/observability";
 import { assert, describe, it } from "@effect/vitest";
@@ -56,7 +57,7 @@ describe("RoutineTracing.fork", () => {
         "ThreadManagementService.getTurnItem",
         `ws.rpc.${ORCHESTRATION_V2_WS_METHODS.getTurnDiff}`,
       ]);
-    }),
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it("samples routine spans at Debug and above, keeping every span only at Trace", () => {

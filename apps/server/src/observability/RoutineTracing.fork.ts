@@ -1,20 +1,7 @@
 /**
- * Fork: keep routine spans from flooding the local server trace file.
- *
- * Upstream samples fast, successful routine spans (SQLite statements and spans marked
- * `t3.trace.routine`) to one in 256 in `server.trace.ndjson`, but only at the default
- * `Info` trace level. A desktop install running at `T3CODE_TRACE_MIN_LEVEL=Debug` wrote every
- * span instead: in a December 2026 sample about 15 MB a minute, so the plain rotation (that
- * install overrode it to ten 10 MB files) plus the archive held barely an hour and incident
- * evidence rotated away. Two changes fix that:
- *
- * - Routine sampling stays on at `Debug`. Only `Trace` (or `All`) keeps every routine span, as
- *   the explicit "record everything" level. Slow, failed and evented spans are always kept.
- * - RPCs the web client sends in bulk are routine. `orchestration.getTurnItem` (one call per
- *   collapsed or pending turn item, tens a second while a long thread is open) made about 55%
- *   of the sample's bytes through its five-span chain.
- *
- * On that sample the two together cut the file's growth from about 15 MB a minute to about 3.
+ * Fork: routine spans are sampled at Debug too (only Trace keeps them all), and bulk client RPCs
+ * such as getTurnItem count as routine, so a Debug install's trace file does not rotate away
+ * incident evidence within minutes. Measurements and reasons: fork/CHANGES.md.
  */
 import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts";
 import { routineSpan } from "@t3tools/shared/routineSpan";
@@ -27,10 +14,8 @@ export const ROUTINE_RPC_METHODS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Marks the RPC span and every span under it routine for a bulk method. The annotation reaches
- * the handler's child spans too, so the service and SQLite spans of one call are sampled alike.
- * It also reaches fibers the handler forks; wrap shared work started there (a cache fill other
- * callers reuse) in `withoutRoutineSpans` if its fast spans matter as evidence.
+ * Marks a bulk method's RPC span and every span under it routine, forked fibers included; wrap
+ * shared work started there (a cache fill others reuse) in `withoutRoutineSpans` if it matters.
  */
 export const withRoutineRpcSpans =
   (method: string) =>
