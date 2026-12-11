@@ -37,6 +37,7 @@ import {
 } from "@t3tools/client-runtime/t3ToolSummary";
 import { mFallback, msg, plural, part } from "gt-i18n";
 import { t3ToolSentence } from "./t3ToolSentences.ts";
+import { waitLabel } from "@t3tools/client-runtime/state/claudeKeepWarm";
 import type { M } from "gt-i18n";
 
 export type WorkLogToolLifecycleStatus = RuntimeItemStatus | "stopped" | "idle";
@@ -183,7 +184,14 @@ export function threadInboxFoldLabel(
 export function reportingThreadNoticePresentation(
   notice: Pick<
     OrchestrationV2Notification,
-    "source" | "summary" | "outcome" | "preview" | "completedTurns" | "fyiCount"
+    | "source"
+    | "summary"
+    | "outcome"
+    | "preview"
+    | "completedTurns"
+    | "fyiCount"
+    | "wait"
+    | "waitReason"
   >,
   threadTitle: string | undefined,
   resolve: M = mFallback,
@@ -209,11 +217,13 @@ export function reportingThreadNoticePresentation(
   const status =
     notice.outcome === "updated" || notice.outcome === "unknown" ? null : notice.outcome;
   const turnsLabel =
-    notice.completedTurns === undefined
-      ? resolve(REPORT_OUTCOME_LABELS[notice.outcome])
-      : notice.completedTurns === 1
-        ? resolve(msg`Finished 1 turn`)
-        : resolve(msg`Finished ${{ count: notice.completedTurns }} turns`);
+    notice.wait !== undefined
+      ? waitLabel({ kind: notice.wait, reason: notice.waitReason ?? null }, resolve)
+      : notice.completedTurns === undefined
+        ? resolve(REPORT_OUTCOME_LABELS[notice.outcome])
+        : notice.completedTurns === 1
+          ? resolve(msg`Finished 1 turn`)
+          : resolve(msg`Finished ${{ count: notice.completedTurns }} turns`);
   const fyiLabel =
     notice.fyiCount === undefined
       ? undefined

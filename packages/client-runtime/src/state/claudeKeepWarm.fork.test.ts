@@ -21,6 +21,7 @@ import {
   subagentWaitsByThread,
 } from "./claudeKeepWarm.fork.ts";
 import { presentPendingBackgroundWork } from "./threadExecution.ts";
+import { reportingThreadNoticePresentation } from "../work-log/presentation.ts";
 
 describe("stalledSubagentsByThread", () => {
   it("rolls held subagents up to their parent, leaving out idle children and side chats", () => {
@@ -345,5 +346,25 @@ describe("keepWarmHoldCopy", () => {
     expect(
       keepWarmHoldCopy({ ...warm, kind: "pin", routerReason: "new_rule" }, (iso) => iso).title,
     ).toBe("Held · new rule");
+  });
+});
+
+describe("reportingThreadNoticePresentation", () => {
+  it("names a reportTo wait notice by the router's kind and reason, not Updated", () => {
+    const notice = {
+      source: { kind: "reporting_thread" as const, childThreadId: ThreadId.make("child") },
+      outcome: "updated" as const,
+      summary: "Child is held",
+    };
+    expect(
+      reportingThreadNoticePresentation(
+        { ...notice, wait: "held", waitReason: "account_bound" },
+        "Child",
+      ),
+    ).toMatchObject({ status: null, statusLabel: "Held · bound to its account" });
+    expect(
+      reportingThreadNoticePresentation({ ...notice, wait: "stalled" }, "Child")?.statusLabel,
+    ).toBe("Stalled");
+    expect(reportingThreadNoticePresentation(notice, "Child")?.statusLabel).toBe("Updated");
   });
 });
