@@ -2185,6 +2185,71 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
     ),
   );
 
+  it.effect("times a question out by the saved question wait without a rebuild", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarness;
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-claude-live-question-wait"),
+          text: "Ask what to deploy.",
+          attachments: [],
+        }),
+      );
+      const question = {
+        questions: [
+          {
+            header: "Target",
+            question: "Where should this deploy?",
+            options: [
+              { label: "Production", description: "Deploy to production." },
+              { label: "Staging", description: "Deploy to staging." },
+            ],
+            multiSelect: false,
+          },
+        ],
+      };
+      const decision = yield* Effect.promise(() =>
+        harness.getOpenedOptions()!.canUseTool!("AskUserQuestion", question, {
+          signal: new AbortController().signal,
+          toolUseID: "tool-live-question-wait",
+          requestId: "request-live-question-wait",
+        }),
+      ).pipe(Effect.forkScoped);
+      yield* harness.until(() =>
+        harness.events.some((event) => event.type === "runtime_request.updated"),
+      );
+      // The built config waits 59 minutes; the saved one allows 2.
+      yield* TestClock.adjust(2 * 60_000 - 1_000);
+      assert.isUndefined(decision.pollUnsafe());
+      yield* TestClock.adjust("1 second");
+      const result = yield* Fiber.join(decision);
+      assert.equal(result?.behavior, "deny");
+      if (result?.behavior !== "deny") return;
+      assert.include(result.message, "No answer after 2m:");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          ServerSettingsService.layerTest({
+            providerInstances: {
+              [ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID]: {
+                driver: ClaudeAdapterV2.CLAUDE_PROVIDER,
+                config: { questionMinWaitMinutes: 1, questionMaxWaitMinutes: 2 },
+              },
+            },
+          }),
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect(
     "strips the legacy wait header from the inherited environment and launch settings",
     () =>

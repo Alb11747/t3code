@@ -81,13 +81,25 @@ describe("ProviderInstanceRegistry live-read config keys", () => {
   // Claude instance's steerDelivery to toolBoundary; the registry rebuilt the claudeAgent instance
   // and interrupted every live Claude turn, though steer delivery reads current settings.
   it.effect.each([
-    { driver: "claudeAgent", change: { steerDelivery: "toolBoundary" } },
-    { driver: "claudeAgent", change: { idleCompaction: "off" } },
-    { driver: "claudeAgent", change: { autoCompactLimits: { "claude-opus-5-5": 500_000 } } },
-    { driver: "claudeAgent", change: { questionMinWaitMinutes: 2, questionMaxWaitMinutes: 30 } },
-    { driver: "codex", change: { promptSuggestions: true } },
-    { driver: "codex", change: { autoCompactLimits: { "gpt-sol": 200_000 } } },
-  ])("keeps a $driver instance and its turns running when $change changes", ({ driver, change }) =>
+    { driver: "claudeAgent", name: "steerDelivery", change: { steerDelivery: "toolBoundary" } },
+    { driver: "claudeAgent", name: "idleCompaction", change: { idleCompaction: "off" } },
+    {
+      driver: "claudeAgent",
+      name: "autoCompactLimits",
+      change: { autoCompactLimits: { "claude-opus-5-5": 500_000 } },
+    },
+    {
+      driver: "claudeAgent",
+      name: "question waits",
+      change: { questionMinWaitMinutes: 2, questionMaxWaitMinutes: 30 },
+    },
+    { driver: "codex", name: "promptSuggestions", change: { promptSuggestions: true } },
+    {
+      driver: "codex",
+      name: "autoCompactLimits",
+      change: { autoCompactLimits: { "gpt-sol": 200_000 } },
+    },
+  ])("keeps a $driver instance and its turns running when $name changes", ({ driver, change }) =>
     Effect.gen(function* () {
       const driverKind = ProviderDriverKind.make(driver);
       const { driver: counting, counts } = countingDriver(driverKind);
@@ -112,7 +124,9 @@ describe("ProviderInstanceRegistry live-read config keys", () => {
       assert.deepEqual(counts, { creates: 2, closes: 1 });
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
+});
 
+describe("liveInstanceSettings", () => {
   it.effect("reads an instance's saved config, its defaults, or the built config", () =>
     Effect.gen(function* () {
       const built = decodeClaudeSettings({ questionMinWaitMinutes: 9 });
