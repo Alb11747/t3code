@@ -61,7 +61,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
-      LIMIT: ${{ vars.FORK_JOB_BUDGET || 200 }}
+      LIMIT: ${{ vars.FORK_JOB_BUDGET || 150 }}
     steps:
       - run: echo "Releasing $GITHUB_SHA"
 

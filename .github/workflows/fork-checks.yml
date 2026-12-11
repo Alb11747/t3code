@@ -62,7 +62,7 @@ jobs:
       statuses: read
     env:
       GH_TOKEN: ${{ github.token }}
-      LIMIT: ${{ vars.FORK_JOB_BUDGET || 200 }}
+      LIMIT: ${{ vars.FORK_JOB_BUDGET || 150 }}
       REF: ${{ inputs.ref }}
       SOURCE: ${{ inputs.repository }}
     outputs:

@@ -325,10 +325,10 @@ The steps below cover review, validation, push and release.
    Rerunning the failed run still uses its original commit and publisher.
 
    Fork release and Fork PR checks first check a job budget
-   (`fork/scripts/job-budget.sh`): once the fork's workflows have run 200 jobs
+   (`fork/scripts/job-budget.sh`): once the fork's workflows have run 150 jobs
    in the last 24 hours, they fail
    before the checks and builds start. The `FORK_JOB_BUDGET` repository
-   variable is the source of truth for the limit (200 since December 2026);
+   variable is the source of truth for the limit (150 since December 11, 2026);
    the workflows' fallback only applies if it is unset. Local validation saves the hosted check
    matrix; release builds still count against this budget. If
    one fails this way, rerun it once older runs age out rather than pushing
@@ -1053,7 +1053,7 @@ The existing public Clerk and relay variables also configure Android.
 | `FORK_DEPLOY_KEY`          | secret   | Private key of the write-enabled deploy key "fork-sync" (see below).   |
 | `FORK_SYNC_WEBHOOK_URL`    | secret   | Optional T3 public HTTPS webhook URL (contains a bearer token).        |
 | `FORK_SYNC_WEBHOOK_SECRET` | secret   | Optional HMAC-SHA256 signing key; both webhook secrets are required.   |
-| `FORK_JOB_BUDGET`          | variable | Daily job limit for releases and checks; the source of truth (200).    |
+| `FORK_JOB_BUDGET`          | variable | Daily job limit for releases and checks; the source of truth (150).    |
 | `CLERK_*`, `RELAY_URL`     | variable | T3 Connect public client settings (see Releases and updates).          |
 | Upstream workflows         | Actions  | Disabled except `release-desktop.yml`; Fork release disables new ones. |
 
