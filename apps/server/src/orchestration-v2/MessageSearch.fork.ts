@@ -372,10 +372,10 @@ export const make = Effect.gen(function* () {
       }`;
   };
 
-  // The thread-created index covers this prepass. Only the cutoff and its lookahead cross the
-  // database boundary, and neither row requires reading message payloads.
-  // The user-time window counts index entries before any scope check, so a project or deleted
-  // threads cannot stretch it into a walk over the whole index.
+  // A covering index serves this prepass (thread-created, or the user-time index). Only the cutoff
+  // and its lookahead cross the database boundary, and neither row requires reading payloads.
+  // The user-time window counts entries before any scope check, so a small project or deleted
+  // threads cannot stretch it into a walk over the whole index; such pages may come back empty.
   const timeWindowEnd = SqlSchema.findAll({
     Request: TimeWindowRequest,
     Result: TimeKey,
