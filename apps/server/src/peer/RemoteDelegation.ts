@@ -425,7 +425,12 @@ const make = Effect.gen(function* () {
           Effect.catch((failure) =>
             Effect.logWarning(
               "Linked task starts at the project's default mode there: its capabilities failed.",
-              { environmentId: target.environmentId, code: failure.code, message: failure.message },
+              {
+                parentThreadId: scope.thread.threadId,
+                environmentId: target.environmentId,
+                code: failure.code,
+                message: failure.message,
+              },
             ).pipe(Effect.as(Option.none<OrchestratorMcpCapabilitiesResult>())),
           ),
         );
