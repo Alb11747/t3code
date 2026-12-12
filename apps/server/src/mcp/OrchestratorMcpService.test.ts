@@ -4534,11 +4534,9 @@ describe("OrchestratorMcpService provider resolution", () => {
         const task = parent.subagents.find((subagent) => subagent.origin === "app_owned");
         assert.equal(task?.status, "running");
         assert.equal(task?.title, "Review change");
-        if (placement === "remote") {
-          assert.equal(task?.remoteChild?.title, "Review change");
-          // The linked task runs with the options it was launched with, so its status shows them.
-          assert.deepEqual((yield* service.taskStatus(scope, task!.id)).options, options);
-        }
+        if (placement === "remote") assert.equal(task?.remoteChild?.title, "Review change");
+        // Local and linked tasks both report the options they were launched with.
+        assert.deepEqual((yield* service.taskStatus(scope, task!.id)).options, options);
         assert.equal(
           task?.completionWake,
           "always",
