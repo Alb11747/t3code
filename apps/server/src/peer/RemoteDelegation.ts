@@ -19,6 +19,7 @@ import {
   type ProviderInstanceId,
   ProviderDriverKind,
   type RunId,
+  type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -414,27 +415,37 @@ const make = Effect.gen(function* () {
               ),
             ));
       // An inherited runtime mode is sent too, or the other side would start the
-      // project's default there. It is capped by this caller's limit there (link
-      // access and any admin ceiling) and steps down to what the provider offers.
-      const runtimeMode =
-        input.runtimeMode === undefined || input.runtimeMode === "inherit"
-          ? yield* remoteCapabilities.pipe(
-              Effect.flatMap((there) =>
-                resolveRuntimeMode(
-                  runtimeModeRank(there.runtimeMode) < runtimeModeRank(parent.thread.runtimeMode)
-                    ? there.runtimeMode
-                    : parent.thread.runtimeMode,
-                  undefined,
-                  {
-                    modelSelection: { instanceId, model },
-                    supportedRuntimeModes: there.providers.find(
-                      (provider) => provider.providerInstanceId === instanceId,
-                    )?.runtimeModes,
-                  },
-                ),
-              ),
-            )
-          : yield* resolveRuntimeMode(parent.thread.runtimeMode, input.runtimeMode);
+      // project's default there. It is capped by this caller's limit there and
+      // steps down to what the provider offers. Without that limit, it is left
+      // to the project's default there, which never exceeds it.
+      let runtimeMode: RuntimeMode | undefined;
+      if (input.runtimeMode === undefined || input.runtimeMode === "inherit") {
+        const there = yield* remoteCapabilities.pipe(
+          Effect.asSome,
+          Effect.catch((failure) =>
+            Effect.logWarning(
+              "Linked task starts at the project's default mode there: its capabilities failed.",
+              { environmentId: target.environmentId, code: failure.code, message: failure.message },
+            ).pipe(Effect.as(Option.none<OrchestratorMcpCapabilitiesResult>())),
+          ),
+        );
+        runtimeMode = Option.isNone(there)
+          ? undefined
+          : yield* resolveRuntimeMode(
+              runtimeModeRank(there.value.runtimeMode) < runtimeModeRank(parent.thread.runtimeMode)
+                ? there.value.runtimeMode
+                : parent.thread.runtimeMode,
+              undefined,
+              {
+                modelSelection: { instanceId, model },
+                supportedRuntimeModes: there.value.providers.find(
+                  (provider) => provider.providerInstanceId === instanceId,
+                )?.runtimeModes,
+              },
+            );
+      } else {
+        runtimeMode = yield* resolveRuntimeMode(parent.thread.runtimeMode, input.runtimeMode);
+      }
       const interactionMode =
         input.interactionMode === undefined || input.interactionMode === "inherit"
           ? undefined
@@ -468,7 +479,7 @@ const make = Effect.gen(function* () {
             ? {}
             : { autoCompactLimit: target.autoCompactLimit }),
           ...(target.planUsageOnly === undefined ? {} : { planUsageOnly: target.planUsageOnly }),
-          runtimeMode,
+          ...(runtimeMode === undefined ? {} : { runtimeMode }),
           ...(interactionMode === undefined ? {} : { interactionMode }),
           // Fork: the environment it runs in resolves the account on its own hub.
           ...(target.account ? { account: target.account } : {}),
