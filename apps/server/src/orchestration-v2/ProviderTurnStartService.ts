@@ -57,6 +57,7 @@ import * as ServerConfig from "../config.ts";
 import { refusedBeforePrompt } from "./ProviderPromptRefusal.fork.ts";
 import { isRouterDelegateRun } from "./DelegatedRunOwner.fork.ts";
 import { isRouterWorkerRun } from "./RouterWorkClass.fork.ts";
+import { requeueContinuedBatch } from "./ContinuedBatchDelivery.fork.ts";
 import { withTurnStartReservation, withWorkspaceLease } from "../workspace/workspaceLease.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -2447,6 +2448,10 @@ export const layer: Layer.Layer<
             },
           },
         ];
+        // Fork: the summary leaves out batched FYIs delivered with a continued lead's prompt.
+        events.push(
+          ...(yield* requeueContinuedBatch(projectionStore, run, projection.runs, createdAt)),
+        );
         return { handoff, turnItem: handoffTurnItem, events };
       });
       // A fresh session would orphan background work still running on the native thread.

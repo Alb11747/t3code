@@ -75,6 +75,11 @@ export function queuedRunCancellationEvents(
   return events;
 }
 
+/** Reports and delegated completions settle through their own notices, never a restore. */
+export const isRestorableBatchMember = (message: OrchestrationV2ConversationMessage) =>
+  message.delegatedCompletion === undefined &&
+  message.notification?.source.kind !== "reporting_thread";
+
 export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDelivery.prepare")(
   function* (input: {
     readonly store: ProjectionStoreV2Shape;
@@ -206,10 +211,9 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
       queuedBatchMembers: [
         ...(run.queuedBatchMembers ?? []),
         ...batch.flatMap(({ run, message }) =>
-          message.delegatedCompletion !== undefined ||
-          message.notification?.source.kind === "reporting_thread"
-            ? []
-            : [{ runId: run.id, queuePosition: run.queuePosition ?? null }],
+          isRestorableBatchMember(message)
+            ? [{ runId: run.id, queuePosition: run.queuePosition ?? null }]
+            : [],
         ),
       ],
     };
