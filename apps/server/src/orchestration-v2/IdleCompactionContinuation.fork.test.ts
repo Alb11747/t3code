@@ -231,3 +231,91 @@ it.effect.each([
     }),
   ),
 );
+
+// Incident: on Dec 11, 2026, a delegated Opus child ended its fourth run at about 505K tokens
+// still listing a background command it marked with t3_background_wait. The skip for delegated
+// tasks whose background work holds the report left no window, so the parent's next message
+// rewrote its expired cache cold. Such a child compacts in the waiting tier.
+it.effect("a resumed delegated child awaiting a background command compacts before expiry", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const base = projection();
+      const data: OrchestrationV2ThreadProjection = {
+        ...base,
+        thread: {
+          ...base.thread,
+          createdBy: "agent",
+          creationSource: "mcp",
+          lineage: {
+            rootThreadId: ThreadId.make("parent"),
+            parentThreadId: ThreadId.make("parent"),
+            relationshipToParent: "subagent",
+          },
+        },
+        runs: [{ ...completedRun, ordinal: 4 }],
+        providerThreads: [
+          {
+            ...base.providerThreads[0]!,
+            pendingBackgroundTasks: [{ taskId: "gate", kind: "command", awaited: true }],
+          },
+        ],
+        providerTurns: [
+          {
+            ...base.providerTurns[0]!,
+            tokenUsage: {
+              usedTokens: 505_000,
+              promptCacheExpiresAt: DateTime.formatIso(at(60 * MINUTE_MS)),
+              updatedAt: DateTime.formatIso(at()),
+            },
+          },
+        ],
+      };
+      const dispatched: Array<string> = [];
+      const dependencies = Layer.mergeAll(
+        Layer.mock(ScheduledTaskService)({
+          list: () => Effect.succeed({ tasks: [] }),
+          subscribeList: () => Stream.empty,
+        }),
+        Layer.mock(Orchestrator.OrchestratorV2)({
+          streamDomainEvents: Stream.empty,
+          dispatch: (command) =>
+            Effect.sync(() => {
+              dispatched.push(command.commandId);
+              return { sequence: 1, storedEvents: [] };
+            }),
+        }),
+        Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getRecoveryThreadIds: (kind) =>
+            Effect.succeed(kind === "idle-compactions" ? [threadId] : []),
+          getThread: () => Effect.succeed(data.thread),
+          getLastCompactionTokens: () => Effect.succeed(null),
+          hasIdleCompactionWait: () => Effect.succeed(false),
+          getThreadRecords: (_threadId, _keys, options) =>
+            Effect.succeed({
+              ...data,
+              messages: data.messages.filter(
+                (message) =>
+                  message.runId !== null && (options?.messageRunIds ?? []).includes(message.runId),
+              ),
+            }),
+        }),
+        Layer.mock(ServerSettings.ServerSettingsService)({
+          streamChanges: Stream.never,
+          getSettings: Effect.succeed({
+            ...DEFAULT_SERVER_SETTINGS,
+            idleCompaction: "beforeCacheExpires",
+            // Only the awaited command can make it compact: it must count as waiting.
+            idleCompactionOpen: { enabled: false },
+          }),
+        }),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* IdleCompactionService.make;
+        yield* service.start();
+        yield* TestClock.adjust(59 * MINUTE_MS);
+      }).pipe(Effect.provide(dependencies));
+      expect(dispatched).toEqual([`server:idle-compact:${threadId}:${runId}`]);
+    }),
+  ),
+);
