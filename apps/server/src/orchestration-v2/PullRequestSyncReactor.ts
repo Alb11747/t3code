@@ -984,7 +984,7 @@ export const make = Effect.gen(function* () {
       ),
     );
     yield* forkParked(
-      // No catch-up: the sweep below refreshes existing links, but shell-created links, checks
+      // No catch-up: the sweep below refreshes existing links, but shell-created links, check
       // reopens and settled refreshes missed in the gap are lost, like events during a restart.
       watchDomainEvents(engine, { name: "pull request sync" }, (event) => {
         switch (event.type) {
