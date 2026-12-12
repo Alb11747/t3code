@@ -48,6 +48,7 @@ import * as GitManager from "./git/GitManager.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import { scratchFolderRoot } from "./project/ManagedProjectFolders.ts";
+import { watchDomainEvents } from "./orchestration-v2/DomainEventWatch.fork.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
@@ -2485,7 +2486,6 @@ const make = Effect.gen(function* () {
 
   const start = Effect.fn("StorageCleanup.start")(function* () {
     const changes = yield* settingsService.subscribeChanges;
-    const events = engine.streamDomainEvents;
     let lastSettings = yield* settingsService.getSettings.pipe(Effect.orDie);
     yield* forkParked(
       requestSweep.pipe(
@@ -2507,7 +2507,8 @@ const make = Effect.gen(function* () {
       }),
     );
     yield* forkParked(
-      Stream.runForEach(events, (event) => {
+      // Catch-up sweeps now rather than leaving a deletion missed in the gap for the hourly sweep.
+      watchDomainEvents(engine, { name: "storage cleanup", catchUp: requestSweep }, (event) => {
         if (event.type === "thread.deleted") deletions++;
         else if (
           event.type !== "provider-session.updated" ||
@@ -2530,11 +2531,7 @@ const make = Effect.gen(function* () {
               .isLive(event.payload.id)
               .pipe(Effect.flatMap((live) => (live ? Effect.void : requestSweep)))
           : requestSweep;
-      }).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Storage cleanup event stream failed", { cause }),
-        ),
-      ),
+      }),
     );
   });
   yield* start();
