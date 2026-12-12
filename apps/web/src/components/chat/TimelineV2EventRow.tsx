@@ -4,7 +4,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
 import { subagentGroupSummary } from "@t3tools/client-runtime/state/subagent-display";
 import { summarizeSubagentGroupStatuses } from "@t3tools/client-runtime/state/claudeKeepWarm";
-import { useSubagentWaits } from "../../state/subagentWaits.fork";
 import { useGT, useMessages, plural, part } from "gt-react";
 import { memo, use, useState } from "react";
 import { ChevronDownIcon } from "lucide-react";
@@ -119,20 +118,31 @@ const V2SubagentGroup = memo(function V2SubagentGroup({
       other: part`${{ count: members.length }} subagents`,
     },
   )}`;
-  const stalledIds = useAtomValue(
+  const childIds = agents.map(({ item }) => item.childThreadId ?? null);
+  // Primitive selections, so unrelated shell or wait updates don't re-render the row.
+  const stalledMask = useAtomValue(
     environmentThreadShells.quietThreadShellAtom(
       scopeThreadRef(ctx.activeThreadEnvironmentId, row.projectedItem.item.threadId),
     ),
-    (shell) => shell?.stalledSubagentThreadIds,
+    (shell) =>
+      childIds
+        .map((id) => (id !== null && shell?.stalledSubagentThreadIds?.includes(id) ? "1" : "0"))
+        .join(""),
   );
-  const waits = useSubagentWaits(ctx.activeThreadEnvironmentId);
-  const statusSummary = summarizeSubagentGroupStatuses(
-    agents.map(({ item, status }) => ({
-      status,
-      stalled: item.childThreadId != null && stalledIds?.includes(item.childThreadId) === true,
-      wait: item.childThreadId == null ? undefined : waits.get(item.childThreadId),
-    })),
-    m,
+  const statusSummary = useAtomValue(
+    environmentThreadShells.subagentWaitsAtom(ctx.activeThreadEnvironmentId),
+    (waits) =>
+      summarizeSubagentGroupStatuses(
+        agents.map(({ status }, index) => {
+          const id = childIds[index] ?? null;
+          return {
+            status,
+            stalled: stalledMask[index] === "1",
+            wait: id === null ? undefined : waits.get(id),
+          };
+        }),
+        m,
+      ),
   );
   const toggleExpanded = (open: boolean) => {
     ctx.onToggleWorkEntry(row.id);
