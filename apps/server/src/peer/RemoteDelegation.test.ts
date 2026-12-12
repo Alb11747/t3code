@@ -1584,6 +1584,45 @@ it.effect("a task named only by environment inherits the parent's model, within 
 );
 
 it.effect.each([
+  { case: "the parent's", supported: undefined, expected: "full-access" },
+  {
+    case: "the broadest offered",
+    supported: ["approval-required", "auto-accept-edits"],
+    expected: "auto-accept-edits",
+  },
+] as const)(
+  "a task inheriting into an approval-required project there runs at $case mode",
+  ({ supported, expected }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const b = yield* serveBox(thread, [
+          supported === undefined ? boxCodex : { ...boxCodex, supportedRuntimeModes: supported },
+        ]);
+        yield* b.settings.updateSettings({ defaultRuntimeMode: "approval-required" });
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const a = yield* makeLaptop(database, offers);
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedParent(a);
+
+        for (const runtimeMode of [undefined, "inherit"] as const) {
+          const result = yield* a.call("delegate_task", {
+            task: "Run the suite on the box.",
+            target: { environmentId: box.environmentId },
+            ...(runtimeMode === undefined ? {} : { runtimeMode }),
+            clientRequestId: `inherit-${runtimeMode}`,
+          });
+          expect(result.isError, JSON.stringify(result.content)).toBe(false);
+          expect((yield* Ref.get(thread.launchedWith))?.runtimeMode).toBe(expected);
+        }
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect.each([
   { access: "auto-accept-edits", keepsMode: false },
   { access: "full-access", keepsMode: true },
 ] as const)(
