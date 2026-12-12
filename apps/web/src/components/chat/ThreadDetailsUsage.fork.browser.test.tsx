@@ -31,10 +31,24 @@ const usage: ContextWindowSnapshot = {
 
 it("shows a thread's custom auto-compact limit beside its context", async () => {
   await using _screen = await render(
-    <ThreadDetailsContext usage={usage} autoCompactLimit={200_000} />,
+    <ThreadDetailsContext usage={usage} autoCompactLimit={{ tokens: 200_000, source: "thread" }} />,
   );
   await expect.element(page.getByText("Auto-compact")).toBeVisible();
   await expect.element(page.getByText("at 200k")).toBeVisible();
+});
+
+it("shows a limit the thread inherits from its project", async () => {
+  await using _screen = await render(
+    <ThreadDetailsContext
+      usage={usage}
+      autoCompactLimit={{ tokens: 300_000, source: "project" }}
+    />,
+  );
+  await expect.element(page.getByText("Auto-compact")).toBeVisible();
+  await expect.element(page.getByText("at 300k")).toBeVisible();
+  await expect
+    .element(page.getByLabelText("Auto-compact: at 300k"))
+    .toHaveAccessibleDescription("This thread compacts at 300,000 tokens, its project's default.");
 });
 
 it("shows no limit row for a thread that follows its model", async () => {
