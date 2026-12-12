@@ -40,6 +40,7 @@ import { PullRequestProviderError } from "@t3tools/source-control-core/server/Pu
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
+import { watchDomainEvents } from "./DomainEventWatch.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isTerminalRunStatus } from "./ThreadManagementService.ts";
@@ -960,7 +961,6 @@ export const make = Effect.gen(function* () {
   const start: PullRequestSyncReactor["Service"]["start"] = Effect.fn(
     "PullRequestSyncReactor.start",
   )(function* () {
-    const events = engine.streamDomainEvents;
     // Linking and reopening dispatch under the thread's lock, so a busy thread delays only its
     // own reactions. Refreshes queue with them, so each thread's reactions keep event order.
     const threadReactions = yield* KeyedLock.makeRunner<ThreadId>();
@@ -984,7 +984,8 @@ export const make = Effect.gen(function* () {
       ),
     );
     yield* forkParked(
-      Stream.runForEach(events, (event) => {
+      // The one-minute sweep below rereads every thread's links, so the gap needs no catch-up.
+      watchDomainEvents(engine, { name: "pull request sync" }, (event) => {
         switch (event.type) {
           case "thread.pull-request-link-updated":
             return requestUnsyncedLinks(event.threadId, [event.payload]);
@@ -1026,7 +1027,7 @@ export const make = Effect.gen(function* () {
           default:
             return Effect.void;
         }
-      }).pipe(Effect.catchCause(logSkipped("pull request sync event stream failed", {}))),
+      }),
     );
     yield* forkParked(
       Effect.gen(function* () {

@@ -37,7 +37,6 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
-import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -53,6 +52,7 @@ import {
 } from "../cloud/config.ts";
 import { EnvironmentSigningKey } from "../cloud/environmentKeys.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import { watchDomainEvents } from "../orchestration-v2/DomainEventWatch.fork.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -1038,8 +1038,10 @@ export const make = Effect.gen(function* () {
           Effect.andThen(publishActiveThreadsWhenConfigured(startupState !== "enabled")),
         ),
       );
+      const requestAll = Queue.offer(catchUpRequests, undefined);
       yield* forkParked(
-        Stream.runForEach(threads.streamDomainEvents, (event) => {
+        // Catch-up republishes every active thread, covering any the gap missed.
+        watchDomainEvents(threads, { name: "agent activity", catchUp: requestAll }, (event) => {
           const threadId = eventThreadId(event);
           if (!shouldPublishAgentAwarenessEvent(event)) {
             return Effect.void;

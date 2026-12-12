@@ -11,12 +11,12 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
-import * as Stream from "effect/Stream";
 
 import { reportLabel } from "@t3tools/provider-core/server/notification";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 
 import { forkParked } from "../serverActivation.ts";
+import { watchDomainEvents } from "./DomainEventWatch.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -254,7 +254,7 @@ const make = Effect.gen(function* () {
   )(function* () {
     const parentReactions = yield* KeyedLock.makeRunner<ThreadId>();
     yield* forkParked(
-      Stream.runForEach(engine.streamDomainEvents, (event) =>
+      watchDomainEvents(engine, { name: "delegated task question" }, (event) =>
         parentOf(event).pipe(
           Effect.flatMap((parentThreadId) =>
             parentThreadId === null
@@ -267,10 +267,6 @@ const make = Effect.gen(function* () {
               cause,
             }),
           ),
-        ),
-      ).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("delegated task question event stream failed", { cause }),
         ),
       ),
     );

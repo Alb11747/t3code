@@ -11,12 +11,12 @@ export const DOMAIN_EVENT_RESUBSCRIBE_DELAY = Duration.seconds(10);
 
 /**
  * Fork: unlike a bare `runForEach`, survives a failed event stream or `onEvent`. Each
- * resubscription captures its start before `catchUp` runs, so the catch-up (a recovery scan)
- * covers events lost in the gap and later ones replay in order. A stream that ends stops it.
+ * resubscription subscribes before `catchUp` (a recovery scan; omit it when a sweep covers the
+ * gap), so events replay in order. A stream that ends without failing stops the watch.
  */
 export const watchDomainEvents = Effect.fn("DomainEventWatch.watch")(function* <E, R>(
   orchestrator: Pick<OrchestratorV2Shape, "streamDomainEvents" | "domainEventsFromNow">,
-  options: { readonly name: string; readonly catchUp: Effect.Effect<void, never, R> },
+  options: { readonly name: string; readonly catchUp?: Effect.Effect<void, never, R> },
   onEvent: (event: OrchestrationV2DomainEvent) => Effect.Effect<unknown, E, R>,
 ) {
   let resubscribed = false;
@@ -25,7 +25,7 @@ export const watchDomainEvents = Effect.fn("DomainEventWatch.watch")(function* <
       const events = resubscribed
         ? yield* orchestrator.domainEventsFromNow
         : orchestrator.streamDomainEvents;
-      if (resubscribed) yield* options.catchUp;
+      if (resubscribed && options.catchUp !== undefined) yield* options.catchUp;
       yield* Stream.runForEach(events, onEvent);
     }).pipe(
       Effect.as(true),
