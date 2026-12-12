@@ -5,6 +5,7 @@ import {
   EnvironmentId,
   ScheduledTaskId,
   ScheduledTask,
+  ScheduledTaskScriptCheck,
   OrchestrationSearchThreadsInput,
   OrchestrationThreadSearchMatch,
   OrchestrationV2ThreadForkSourcePoint,
@@ -398,6 +399,13 @@ const ScheduledTaskRunTool = Tool.make("run_scheduled_task_now", {
     taskId: ScheduledTaskId,
     threadId: ScheduledTask.fields.threadId,
     link: Schema.optional(Schema.String),
+    scriptCheck: Schema.optionalKey(
+      Schema.Struct({
+        at: IsoDateTime,
+        outcome: ScheduledTaskScriptCheck.fields.outcome,
+        message: ScheduledTaskScriptCheck.fields.message,
+      }),
+    ),
     lastRunStatus: ScheduledTask.fields.lastRunStatus,
     lastRunQueued: ScheduledTask.fields.lastRunQueued,
     lastRunError: ScheduledTask.fields.lastRunError,

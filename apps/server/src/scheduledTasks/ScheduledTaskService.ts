@@ -23,6 +23,7 @@ import {
   type ScheduledTaskMutationResult,
   type ScheduledTaskRunNowInput,
   type ScheduledTaskRunNowResult,
+  type ScheduledTaskScriptCheck,
   type ScheduledTaskSetEnabledInput,
   type ScheduledTaskThreadMode,
   type ScheduledTaskUpsertInput,
@@ -347,11 +348,12 @@ export class ScheduledTaskService extends Context.Service<
       readonly threadIds: ReadonlyArray<ThreadId>;
       readonly projectId: ProjectId;
     }) => Effect.Effect<void, ScheduledTaskError>;
-    /** The dispatched thread, or null if dispatch failed; leaves the task's binding unchanged. */
-    readonly runNow: (
-      input: ScheduledTaskRunNowInput,
-    ) => Effect.Effect<
-      ScheduledTaskRunNowResult & { readonly threadId: ThreadId | null },
+    /** The dispatched thread, or null if skipped or dispatch failed; leaves the task's binding unchanged. */
+    readonly runNow: (input: ScheduledTaskRunNowInput) => Effect.Effect<
+      ScheduledTaskRunNowResult & {
+        readonly threadId: ThreadId | null;
+        readonly scriptCheck?: Pick<ScheduledTaskScriptCheck, "at" | "outcome" | "message">;
+      },
       ScheduledTaskError
     >;
     readonly rotateWebhookToken: (
@@ -1777,13 +1779,17 @@ export const layerWithOutbox = Layer.effect(
           evaluation?.decision?.nextRunAtMs == null || active.schedule.type === "webhook"
             ? null
             : iso(DateTime.makeUnsafe(evaluation.decision.nextRunAtMs));
+        // A concurrent edit or failed write can leave the stored lastCheck unrelated to this run.
+        let scriptCheck;
         if (script !== undefined && scriptState !== null && evaluation !== null) {
           const checkedAt = iso(yield* localNow);
+          const check = TaskScripts.scriptCheck(evaluation, checkedAt);
+          scriptCheck = { at: check.at, outcome: check.outcome, message: check.message };
           yield* scriptStore
             .recordCheck({
               taskId: active.id,
               source: script.source,
-              check: TaskScripts.scriptCheck(evaluation, checkedAt),
+              check,
               stateVersion: scriptState.version,
               stateJson: TaskScripts.scriptStateToSave(evaluation),
             })
@@ -1827,6 +1833,7 @@ export const layerWithOutbox = Layer.effect(
             yield* notifyChanged;
             return {
               task: (yield* findTask(active.id)) ?? active,
+              scriptCheck,
               threadId: null,
               dispatchFailed: false,
             };
@@ -2266,7 +2273,12 @@ export const layerWithOutbox = Layer.effect(
           yield* watchRunOutcome(active.id, startedAtIso, threadId, messageId, awaitsOutcome);
         }
         // The stored row can belong to a replacement, so report this dispatch separately.
-        return { task: recorded, threadId, dispatchFailed: !runSucceeded };
+        return {
+          task: recorded,
+          threadId,
+          dispatchFailed: !runSucceeded,
+          ...(scriptCheck && { scriptCheck }),
+        };
       }).pipe(
         Effect.onError((cause) =>
           // Leave timed runs and persisted webhook windows running on shutdown so
