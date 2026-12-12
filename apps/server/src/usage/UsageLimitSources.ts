@@ -46,9 +46,9 @@ import {
   type RouterListing,
 } from "./cliproxyApi.ts";
 import {
-  hasFailedSourceRead,
+  nextFailedReads,
   USAGE_SOURCE_RETRY_MS,
-  usageSourceRefreshDelay,
+  usageSourcesRefreshDelay,
 } from "./usageSourceRetry.fork.ts";
 
 const isUsageLimitSourceError = Schema.is(UsageLimitSourceError);
@@ -469,8 +469,8 @@ export const make = Effect.gen(function* () {
   // When a refresh last published, including sources that reported a handled error; the startup
   // refresh starts the clock, so the idle loop waits for its deadline rather than reading twice.
   let refreshedAt = yield* Clock.currentTimeMillis;
-  // Fork: consecutive refreshes with a source that failed to read; shortens the idle wait.
-  let failedRefreshes = 0;
+  // Fork: consecutive failed reads per source; a failing source shortens the idle wait.
+  let failedReads: ReadonlyMap<string, number> = new Map();
   const refresh = Effect.gen(function* () {
     const settings = yield* settingsService.getSettings.pipe(
       Effect.orElseSucceed((): ServerSettings | null => null),
@@ -484,7 +484,7 @@ export const make = Effect.gen(function* () {
     );
     yield* publish(keepLastGoodReadings(yield* Ref.get(stateRef), snapshots));
     refreshedAt = yield* Clock.currentTimeMillis;
-    failedRefreshes = hasFailedSourceRead(snapshots) ? failedRefreshes + 1 : 0;
+    failedReads = nextFailedReads(failedReads, snapshots);
   }).pipe(
     Effect.timeout(REFRESH_TIMEOUT),
     refreshLock.withPermits(1),
@@ -787,7 +787,7 @@ export const make = Effect.gen(function* () {
   // Its own timer, so a long provider-health interval cannot delay it past the stale deadline.
   yield* Effect.forever(
     Effect.gen(function* () {
-      const delay = usageSourceRefreshDelay(failedRefreshes, IDLE_REFRESH_MS);
+      const delay = usageSourcesRefreshDelay(failedReads, IDLE_REFRESH_MS);
       const wait = refreshedAt + delay - (yield* Clock.currentTimeMillis);
       if (wait > 0)
         return yield* Effect.sleep(Duration.millis(Math.min(wait, USAGE_SOURCE_RETRY_MS)));

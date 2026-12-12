@@ -5,17 +5,39 @@ import type { UsageLimitSourceSnapshot } from "@t3tools/contracts";
 // refresh shortens a wait already in progress.
 export const USAGE_SOURCE_RETRY_MS = 30_000;
 const MAX_RETRY_MS = 4 * 60_000;
-// 30 s, 1, 2, 4, 4 and 4 minutes cover about 15 minutes of outage; after that, including a source
-// whose settings are wrong, reads fall back to the idle interval. The count spans all sources, so
-// one source that never reads keeps a later outage elsewhere on the idle interval.
+// 30 s, 1, 2, 4, 4 and 4 minutes cover about 15 minutes of outage, then the idle interval. Counts
+// are per source, so one that never reads cannot slow another hub's retries; they still advance on
+// every refresh, so overlapping outages spend each other's fast retries sooner (keying on when a
+// source started failing would fix that if it ever matters).
 const MAX_FAST_RETRIES = 6;
 
-/** How long after a refresh the idle loop reads again, given consecutive failed refreshes. */
-export function usageSourceRefreshDelay(failedRefreshes: number, idleMs: number): number {
-  if (failedRefreshes <= 0 || failedRefreshes > MAX_FAST_RETRIES) return idleMs;
-  return Math.min(idleMs, MAX_RETRY_MS, USAGE_SOURCE_RETRY_MS * 2 ** (failedRefreshes - 1));
+/** How long after a refresh one source asks to be read again, given its consecutive failed reads. */
+export function usageSourceRefreshDelay(failedReads: number, idleMs: number): number {
+  if (failedReads <= 0 || failedReads > MAX_FAST_RETRIES) return idleMs;
+  return Math.min(idleMs, MAX_RETRY_MS, USAGE_SOURCE_RETRY_MS * 2 ** (failedReads - 1));
 }
 
-/** Any enabled source whose read failed, a hub outage or a settings error alike. */
-export const hasFailedSourceRead = (snapshots: ReadonlyArray<UsageLimitSourceSnapshot>) =>
-  snapshots.some((source) => source.error !== undefined);
+/**
+ * Consecutive failed reads per enabled source after a refresh. A failure is a hub outage or a
+ * settings error alike; a good read, or a source no longer read, drops its count.
+ */
+export function nextFailedReads(
+  previous: ReadonlyMap<string, number>,
+  snapshots: ReadonlyArray<UsageLimitSourceSnapshot>,
+): Map<string, number> {
+  return new Map(
+    snapshots
+      .filter((source) => source.error !== undefined)
+      .map((source) => [source.id, (previous.get(source.id) ?? 0) + 1]),
+  );
+}
+
+/** The idle loop reads every source again when the soonest-due one asks. */
+export const usageSourcesRefreshDelay = (
+  failedReads: ReadonlyMap<string, number>,
+  idleMs: number,
+) =>
+  Math.min(
+    idleMs,
+    ...[...failedReads.values()].map((count) => usageSourceRefreshDelay(count, idleMs)),
+  );

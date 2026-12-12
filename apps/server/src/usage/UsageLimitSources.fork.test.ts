@@ -57,50 +57,93 @@ it.effect("re-reads a hub that failed sooner than the idle interval, then return
     yield* TestClock.adjust("1 minute");
     expect(accountReads).toBe(5);
   }).pipe(
-    Effect.provide([
-      ServerSettings.layerTest({
-        backgroundActivity: {
-          profile: "custom",
-          overrides: { providerHealthRefreshInterval: Duration.hours(6) },
-        },
-        usageLimitSources: {
-          [UsageLimitSourceId.make("hub")]: {
-            kind: "cliproxy",
-            url: "https://hub.test",
-            managementKey: "key",
-            enabled: true,
-          },
-        },
+    Effect.provide(
+      hubLayers(["hub"], () => {
+        accountReads += 1;
+        return hubUp;
       }),
-      Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-        shouldRunScopeWork: () => Effect.succeed(false),
-      }),
-      Layer.succeed(SecretResolver.SecretResolver, {
-        label: (provider) => Effect.succeed(provider),
-        read: (references) => Effect.succeed(references.map(() => undefined)),
-        invalidate: () => Effect.void,
-      }),
-      Layer.succeed(
-        HttpClient.HttpClient,
-        HttpClient.make((request) =>
-          Effect.sync(() => {
-            if (new URL(request.url).pathname.endsWith("/auth-files")) {
-              accountReads += 1;
-              if (hubUp) {
-                return HttpClientResponse.fromWeb(
-                  request,
-                  Response.json({
-                    files: [{ id: "a.json", auth_index: "a", provider: "codex" }],
-                  }),
-                );
-              }
-            }
-            return HttpClientResponse.fromWeb(request, new Response("down", { status: 503 }));
-          }),
-        ),
-      ),
-      NodeCrypto.layer,
-    ]),
+    ),
     Effect.scoped,
   );
 });
+
+it.effect("a hub that never reads does not slow the retries of another hub", () => {
+  const reads = { broken: 0, good: 0 };
+  let goodUp = true;
+  return Effect.gen(function* () {
+    const sources = yield* UsageLimitSources.make;
+    yield* sources.streamChanges.pipe(
+      Stream.filter((next) => next.length > 0),
+      Stream.runHead,
+    );
+    // The broken hub spends its fast retries (30 s, 1, 2, 4, 4 and 4 minutes), then waits the
+    // 15-minute idle interval.
+    // The clock moves in steps so each read schedules the next from its own time.
+    const advance = (seconds: number) =>
+      Effect.repeat(TestClock.adjust("30 seconds"), { times: seconds / 30 - 1 });
+    yield* advance(930);
+    expect(reads).toEqual({ broken: 7, good: 7 });
+    goodUp = false;
+    yield* advance(900);
+    expect(reads).toEqual({ broken: 8, good: 8 });
+    // The good hub's first failure retries 30 s later, though the broken hub still fails.
+    yield* TestClock.adjust("29 seconds");
+    expect(reads.good).toBe(8);
+    yield* TestClock.adjust("1 second");
+    expect(reads.good).toBe(9);
+  }).pipe(
+    Effect.provide(
+      hubLayers(["broken", "good"], (hub) => {
+        reads[hub as keyof typeof reads] += 1;
+        return hub === "good" && goodUp;
+      }),
+    ),
+    Effect.scoped,
+  );
+});
+
+/** Enabled CLIProxy hubs at https://<id>.test; `read` counts an account read and says if it works. */
+const hubLayers = (ids: ReadonlyArray<string>, read: (id: string) => boolean) =>
+  Layer.mergeAll(
+    ServerSettings.layerTest({
+      backgroundActivity: {
+        profile: "custom",
+        overrides: { providerHealthRefreshInterval: Duration.hours(6) },
+      },
+      usageLimitSources: Object.fromEntries(
+        ids.map((id) => [
+          UsageLimitSourceId.make(id),
+          {
+            kind: "cliproxy" as const,
+            url: `https://${id}.test`,
+            managementKey: "key",
+            enabled: true,
+          },
+        ]),
+      ),
+    }),
+    Layer.mock(BackgroundPolicy.BackgroundPolicy)({
+      shouldRunScopeWork: () => Effect.succeed(false),
+    }),
+    Layer.succeed(SecretResolver.SecretResolver, {
+      label: (provider) => Effect.succeed(provider),
+      read: (references) => Effect.succeed(references.map(() => undefined)),
+      invalidate: () => Effect.void,
+    }),
+    Layer.succeed(
+      HttpClient.HttpClient,
+      HttpClient.make((request) =>
+        Effect.sync(() => {
+          const url = new URL(request.url);
+          if (url.pathname.endsWith("/auth-files") && read(url.hostname.replace(/\.test$/, ""))) {
+            return HttpClientResponse.fromWeb(
+              request,
+              Response.json({ files: [{ id: "a.json", auth_index: "a", provider: "codex" }] }),
+            );
+          }
+          return HttpClientResponse.fromWeb(request, new Response("down", { status: 503 }));
+        }),
+      ),
+    ),
+    NodeCrypto.layer,
+  );
