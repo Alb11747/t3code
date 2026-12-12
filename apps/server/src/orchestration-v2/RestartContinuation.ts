@@ -3,6 +3,7 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import {
   CommandId,
   EventId,
+  isIdleCompactionMessageId,
   isOrchestrationV2WorkActive,
   latestProviderTurnForAttempt,
   MessageId,
@@ -346,7 +347,17 @@ export const continueRestartedRun = Effect.fn("RestartContinuation.continueResta
     const sourceMessage = (yield* threads.getThreadRecords(input.threadId, ["messages"], {
       messageIds: [source.userMessageId],
     })).messages.find((message) => message.id === source.userMessageId);
-    if (sourceMessage !== undefined && isNativeMaintenanceCommand(sourceMessage)) return;
+    // Fork: T3's idle compaction is never repeated, but work a restart stopped after it finished
+    // still gets its note (a delegated child compacts while it awaits a native subagent).
+    if (
+      sourceMessage !== undefined &&
+      isNativeMaintenanceCommand(sourceMessage) &&
+      !(
+        isIdleCompactionMessageId(source.userMessageId) &&
+        isRestartNoteSource(source, projection.providerTurns)
+      )
+    )
+      return;
     let limitReached = (input.processLossCount ?? 0) > MAX_CONTINUATION_CHAIN;
     // Provider exits lack a count. Old counts above the cap need timing evidence before we stop.
     if (
