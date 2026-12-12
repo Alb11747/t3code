@@ -7,8 +7,8 @@ import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Stream from "effect/Stream";
 
+import { watchDomainEvents } from "../orchestration-v2/DomainEventWatch.fork.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -76,7 +76,7 @@ const make = Effect.gen(function* () {
   );
 
   yield* forkParked(
-    Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
+    watchDomainEvents(orchestrator, { name: "delegated task analytics" }, (event) =>
       event.type === "subagent.updated" ? onSubagent(event) : Effect.void,
     ),
   );

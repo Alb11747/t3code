@@ -17,7 +17,6 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
-import * as Stream from "effect/Stream";
 
 import { reportLabel } from "@t3tools/provider-core/server/notification";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
@@ -33,6 +32,7 @@ import {
   describeCodexHold,
 } from "./CodexHoldNotice.fork.ts";
 import { delegatedOwner } from "./DelegatedRunOwner.fork.ts";
+import { watchDomainEvents } from "./DomainEventWatch.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -275,19 +275,19 @@ const make = Effect.gen(function* () {
     const ownerReactions = yield* KeyedLock.makeRunner<ThreadId>();
     const events = yield* engine.domainEventsFromNow.pipe(Effect.orDie);
     yield* forkParked(
-      Stream.runForEach(events, (event) =>
-        event.type === "subagent.updated"
-          ? ownerReactions.run(event.payload.threadId, handle(event))
-          : (event.type === "turn-item.updated" &&
-                event.payload.type === "error" &&
-                routerWorkQuotaReset(event.payload.failure) !== undefined) ||
-              (event.type === "run.updated" && event.payload.codexUsageHold !== undefined)
-            ? ownerReactions.run(event.threadId, handle(event))
-            : Effect.void,
-      ).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("delegated task hold event stream failed", { cause }),
-        ),
+      // The first subscription is the one taken above, so it still precedes `recover`.
+      watchDomainEvents(
+        { streamDomainEvents: events, domainEventsFromNow: engine.domainEventsFromNow },
+        { name: "delegated task hold", catchUp: recover() },
+        (event) =>
+          event.type === "subagent.updated"
+            ? ownerReactions.run(event.payload.threadId, handle(event))
+            : (event.type === "turn-item.updated" &&
+                  event.payload.type === "error" &&
+                  routerWorkQuotaReset(event.payload.failure) !== undefined) ||
+                (event.type === "run.updated" && event.payload.codexUsageHold !== undefined)
+              ? ownerReactions.run(event.threadId, handle(event))
+              : Effect.void,
       ),
     );
     yield* forkParked(recover());

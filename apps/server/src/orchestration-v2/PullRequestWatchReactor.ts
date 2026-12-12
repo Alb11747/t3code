@@ -43,6 +43,7 @@ import {
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { forkParked } from "../serverActivation.ts";
+import { watchDomainEvents } from "./DomainEventWatch.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { isTerminalRunStatus } from "./ThreadManagementService.ts";
@@ -923,7 +924,7 @@ export const make = Effect.gen(function* () {
     const agentReads = yield* FiberMap.make<string>();
     const finished = new Set<string>();
     yield* forkParked(
-      Stream.runForEach(engine.streamDomainEvents, (event) => {
+      watchDomainEvents(engine, { name: "pull request watch command" }, (event) => {
         if (event.type === "run.updated") {
           // A run can stop before its command reports that it ended.
           const commands = agentEnds.get(event.threadId);
@@ -962,7 +963,7 @@ export const make = Effect.gen(function* () {
             item.id,
           )(readThreadWatches(event.threadId).pipe(Effect.ensuring(done))),
         );
-      }).pipe(Effect.catchCause(logFailure("pull request watch command stream failed", {}))),
+      }),
     );
     // One feed per pull request: the host keeps one subscription per pull request and account.
     const feeds = yield* FiberMap.make<string>();
@@ -988,7 +989,8 @@ export const make = Effect.gen(function* () {
     // A watch's first read is its baseline, so it reads now: CI that finishes before the next
     // sweep would otherwise be taken as old news and never wake the thread.
     yield* forkParked(
-      Stream.runForEach(engine.streamDomainEvents, (event) => {
+      // The periodic sweep reads every watch, so a missed sync waits at most one sweep.
+      watchDomainEvents(engine, { name: "pull request watch" }, (event) => {
         if (event.type !== "thread.pull-request-synced") return Effect.void;
         const unread = visibleThreadPullRequests(event.payload.pullRequests ?? []).flatMap((link) =>
           link.watch === undefined || lives.has(lifeKeyOf(event.threadId, link, link.watch))
@@ -996,7 +998,7 @@ export const make = Effect.gen(function* () {
             : [threadPullRequestKeyOf(link)],
         );
         return Effect.forEach(new Set(unread), readOnChange, { discard: true });
-      }).pipe(Effect.catchCause(logFailure("pull request watch event stream failed", {}))),
+      }),
     );
     yield* forkParked(
       sweep.pipe(

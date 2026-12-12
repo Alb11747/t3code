@@ -63,6 +63,7 @@ import { canDeliverReportTo, findLocalHoldRecipient } from "./DispatchModeLimit.
 import { peerReportEffectPrefix } from "./EffectOutbox.ts";
 import { EventStoreV2 } from "./EventStore.ts";
 import { EventSinkV2 } from "./EventSink.ts";
+import { watchDomainEvents } from "./DomainEventWatch.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 import { QUOTA_PIN_HOLD_GRACE_MS } from "../provider/ClaudeKeepWarm.fork.ts";
@@ -968,25 +969,25 @@ const make = Effect.gen(function* () {
       const reactions = yield* KeyedLock.makeRunner<ThreadId>();
       const events = yield* engine.domainEventsFromNow.pipe(Effect.orDie);
       yield* forkParked(
-        Stream.runForEach(events, (event) =>
-          (event.type === "run.updated" &&
-            (event.payload.codexUsageHold !== undefined ||
-              event.payload.status === "completed" ||
-              event.payload.status === "failed" ||
-              event.payload.status === "interrupted" ||
-              (event.payload.status === "cancelled" && event.payload.startedAt === null))) ||
-          event.type === "thread.settled" ||
-          event.type === "runtime-request.updated" ||
-          (event.type === "turn-item.updated" &&
-            (event.payload.type === "system_notice" ||
-              (event.payload.type === "error" &&
-                event.payload.id.startsWith(DELEGATED_COMPLETION_HOLD_PREFIX))))
-            ? reactions.run(event.threadId, handle(event))
-            : Effect.void,
-        ).pipe(
-          Effect.catchCause((cause) =>
-            Effect.logWarning("reportTo notice event stream failed", { cause }),
-          ),
+        // The first subscription is the one taken above, so it still precedes `recover`.
+        watchDomainEvents(
+          { streamDomainEvents: events, domainEventsFromNow: engine.domainEventsFromNow },
+          { name: "reportTo notice", catchUp: recover() },
+          (event) =>
+            (event.type === "run.updated" &&
+              (event.payload.codexUsageHold !== undefined ||
+                event.payload.status === "completed" ||
+                event.payload.status === "failed" ||
+                event.payload.status === "interrupted" ||
+                (event.payload.status === "cancelled" && event.payload.startedAt === null))) ||
+            event.type === "thread.settled" ||
+            event.type === "runtime-request.updated" ||
+            (event.type === "turn-item.updated" &&
+              (event.payload.type === "system_notice" ||
+                (event.payload.type === "error" &&
+                  event.payload.id.startsWith(DELEGATED_COMPLETION_HOLD_PREFIX))))
+              ? reactions.run(event.threadId, handle(event))
+              : Effect.void,
         ),
       );
       yield* remote.start();

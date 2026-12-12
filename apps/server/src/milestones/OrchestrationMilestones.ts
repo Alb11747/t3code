@@ -15,8 +15,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
-import * as Stream from "effect/Stream";
 
+import { watchDomainEvents } from "../orchestration-v2/DomainEventWatch.fork.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import { forkParked } from "../serverActivation.ts";
@@ -230,13 +230,7 @@ const make = Effect.gen(function* () {
   const start: OrchestrationMilestones["Service"]["start"] = Effect.fn(
     "OrchestrationMilestones.start",
   )(function* () {
-    yield* forkParked(
-      Stream.runForEach(engine.streamDomainEvents, handle).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("orchestration milestone stream failed", { cause }),
-        ),
-      ),
-    );
+    yield* forkParked(watchDomainEvents(engine, { name: "orchestration milestone" }, handle));
   });
 
   return OrchestrationMilestones.of({ start, handle });
