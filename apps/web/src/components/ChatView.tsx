@@ -68,7 +68,10 @@ import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { resolveWorktreeRepositorySelection } from "@t3tools/client-runtime/state/thread-repositories";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
-import type { UsageLimitSourceSnapshots } from "@t3tools/contracts";
+import {
+  resolveEffectiveAutoCompactLimit,
+  type UsageLimitSourceSnapshots,
+} from "@t3tools/contracts";
 import { feedbackBannerItem } from "./chat/ComposerFeedback";
 import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
 import { heldComposerSendBannerItem } from "./chat/ComposerHeldSendBanner";
@@ -4666,9 +4669,19 @@ export default function ChatView(props: ChatViewProps) {
                     sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
                     contextWindow: activeContextWindow,
                     autoCompactLimit:
-                      (activeProviderStatus?.driver ?? activeProviderThread?.driver) === "codex"
+                      (activeProviderStatus?.driver ?? activeProviderThread?.driver) === "codex" ||
+                      activeThreadProjectId === undefined ||
+                      activeProviderInstanceId === null ||
+                      activeUsageModel === null
                         ? null
-                        : (serverProjection?.thread.autoCompactLimit ?? null),
+                        : resolveEffectiveAutoCompactLimit(settings, {
+                            autoCompactLimit: serverProjection?.thread.autoCompactLimit,
+                            projectId: activeThreadProjectId,
+                            modelSelection: {
+                              instanceId: activeProviderInstanceId,
+                              model: activeUsageModel,
+                            },
+                          }),
                   }}
                   taskList={detailsTaskList}
                 />

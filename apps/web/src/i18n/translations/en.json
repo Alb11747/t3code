@@ -23452,5 +23452,11 @@
   "8b276c8eecc61ac3": [["count"], " held"],
   "a6317d124074f0c0": [["status"], " · ", ["label"]],
   "aee7bdeaf9d03f52": ["Waiting on a subagent · ", ["status"]],
-  "25ff812e57026e67": [["title"], " · ", ["stalled"]]
+  "25ff812e57026e67": [["title"], " · ", ["stalled"]],
+  "75e7bbf27b9d77ba": ["This thread compacts at ", ["tokens"], " tokens, its project's default."],
+  "5a0793aa9c3f30c7": [
+    "This thread compacts at ",
+    ["tokens"],
+    " tokens, its provider's setting for this model."
+  ]
 }

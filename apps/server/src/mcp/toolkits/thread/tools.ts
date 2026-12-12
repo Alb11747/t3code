@@ -1,4 +1,5 @@
 import {
+  EffectiveAutoCompactLimit,
   OrchestratorMcpEnvironmentTarget,
   EnvironmentId,
   ScheduledTaskId,
@@ -216,6 +217,8 @@ const threadConfiguration = Schema.Struct({
   compactBeforeCacheExpires: CompactBeforeCacheExpiresValue,
   compactAfterIdle: OrchestratorMcpCompactAfterIdle,
   autoCompactLimit: Schema.optional(Schema.NullOr(PositiveInt)),
+  // Fork: the limit in use, including one inherited from the project or the provider's model map.
+  effectiveAutoCompactLimit: Schema.optional(EffectiveAutoCompactLimit),
   planUsageOnly: Schema.optional(Schema.Boolean),
   codexFunding: Schema.optional(CodexFunding),
   codexQuotaWait: Schema.optional(CodexQuotaWait),

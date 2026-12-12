@@ -1,4 +1,4 @@
-import { ROUTER_PIN_MAY_LINGER } from "@t3tools/contracts";
+import { ROUTER_PIN_MAY_LINGER, resolveEffectiveAutoCompactLimit } from "@t3tools/contracts";
 import {
   type CommandId,
   type ModelSelection,
@@ -352,6 +352,14 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         const chosenAccount = chosen ? (yield* threadAccounts.describeChoice(chosen)).name : null;
         const pendingAccount =
           accounts === null ? null : yield* threadAccounts.pendingMove(thread.id);
+        const effectiveAutoCompactLimit = yield* (yield* ServerSettingsService).getSettings.pipe(
+          Effect.map((settings) => resolveEffectiveAutoCompactLimit(settings, thread)),
+          Effect.catch((cause) =>
+            Effect.logWarning("Could not read the thread's compaction limit.", cause).pipe(
+              Effect.as(null),
+            ),
+          ),
+        );
         return {
           threadId: thread.id,
           modelSelection: thread.modelSelection,
@@ -362,6 +370,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             : (thread.compactBeforeCacheExpires ?? null),
           compactAfterIdle: thread.compactAfterIdle ?? null,
           autoCompactLimit: thread.autoCompactLimit ?? null,
+          ...(effectiveAutoCompactLimit === null ? {} : { effectiveAutoCompactLimit }),
           planUsageOnly: shell.planUsageOnly ?? false,
           ...(shell.codexFunding === undefined ? {} : { codexFunding: shell.codexFunding }),
           ...(shell.codexQuotaWait === undefined ? {} : { codexQuotaWait: shell.codexQuotaWait }),

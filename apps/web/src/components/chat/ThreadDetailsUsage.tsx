@@ -1,5 +1,6 @@
 import {
   AuthProvidersManageScope,
+  type EffectiveAutoCompactLimit,
   type EnvironmentId,
   type ProviderInstanceId,
   type ServerProvider,
@@ -52,8 +53,8 @@ export interface ThreadDetailsUsageInput {
   readonly providers: readonly ServerProvider[];
   readonly sources: UsageLimitSourceSnapshots;
   readonly contextWindow: ContextWindowSnapshot | null;
-  /** Fork: tokens this thread auto-compacts at, set by an agent; null follows the model. */
-  readonly autoCompactLimit?: number | null;
+  /** Fork: where this thread auto-compacts when T3 sets it; null follows the model. */
+  readonly autoCompactLimit?: EffectiveAutoCompactLimit | null;
 }
 
 export type UsageTone = "error" | "warning" | null;
@@ -197,14 +198,14 @@ export function ThreadDetailsContext({
   autoCompactLimit = null,
 }: {
   readonly usage: ContextWindowSnapshot;
-  readonly autoCompactLimit?: number | null;
+  readonly autoCompactLimit?: EffectiveAutoCompactLimit | null;
 }) {
   const maxTokens = usage.maxTokens != null && usage.maxTokens > 0 ? usage.maxTokens : null;
   const used =
     maxTokens !== null && usage.usedPercentage !== null
       ? Math.round(Math.max(0, Math.min(100, usage.usedPercentage)))
       : null;
-  const threshold = autoCompactLimit ?? usage.autoCompactThreshold ?? null;
+  const threshold = autoCompactLimit?.tokens ?? usage.autoCompactThreshold ?? null;
   const tick =
     maxTokens !== null && threshold !== null && threshold > 0 && threshold < maxTokens
       ? (threshold / maxTokens) * 100
@@ -254,21 +255,32 @@ export function ThreadDetailsContext({
             </>
           }
         />
-        {autoCompactLimit !== null ? (
-          <UsageRow
-            label={gt({ context: "context window row label" })`Auto-compact`}
-            fill={null}
-            tone={null}
-            value={gt`at ${{ tokens: formatContextWindowTokens(autoCompactLimit, formattingLocale) }}`}
-            tooltip={
-              <span className="text-foreground">
-                {gt`This thread compacts at ${{ tokens: autoCompactLimit.toLocaleString(locale) }} tokens, a limit set for it.`}
-              </span>
-            }
-          />
-        ) : null}
+        {autoCompactLimit !== null ? <AutoCompactLimitRow limit={autoCompactLimit} /> : null}
       </div>
     </ThreadDetailsSection>
+  );
+}
+
+function AutoCompactLimitRow({ limit }: { readonly limit: EffectiveAutoCompactLimit }) {
+  const gt = useGT();
+  const locale = useLocale();
+  const formattingLocale = useFormattingLocale();
+  const tokens = limit.tokens.toLocaleString(locale);
+  const detail =
+    limit.source === "thread"
+      ? gt`This thread compacts at ${{ tokens }} tokens, a limit set for it.`
+      : limit.source === "project"
+        ? gt`This thread compacts at ${{ tokens }} tokens, its project's default.`
+        : gt`This thread compacts at ${{ tokens }} tokens, its provider's setting for this model.`;
+  return (
+    <UsageRow
+      label={gt({ context: "context window row label" })`Auto-compact`}
+      fill={null}
+      tone={null}
+      value={gt`at ${{ tokens: formatContextWindowTokens(limit.tokens, formattingLocale) }}`}
+      description={[detail]}
+      tooltip={<span className="text-foreground">{detail}</span>}
+    />
   );
 }
 
