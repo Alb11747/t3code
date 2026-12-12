@@ -2653,7 +2653,8 @@ it.effect("a follow-up sent after the parent's own run ended is still a task", (
       const a = yield* makeLaptop(database, offers);
       yield* a.remote.start();
       yield* linkTo(a.links, b, "full-access");
-      yield* seedParent(a);
+      const effort = { id: "reasoningEffort", value: "high" };
+      yield* seedParent(a, { ...modelSelection, options: [effort] });
       const delegated = yield* delegateToBox(a);
       yield* Ref.set(thread.reply, "All green.");
       yield* Ref.set(thread.status, "completed");
@@ -2705,6 +2706,8 @@ it.effect("a follow-up sent after the parent's own run ended is still a task", (
       expect(tasks.find((task) => task.id === followUp.taskId)).toMatchObject({
         runId: parentRunId,
         status: "running",
+        // The follow-up runs in the same thread, so it keeps the options it was launched with.
+        modelSelection: { options: [effort] },
       });
 
       // Its run there ends with its own reply, and the parent wakes for it.

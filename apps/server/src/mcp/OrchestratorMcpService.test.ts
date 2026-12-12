@@ -4340,6 +4340,7 @@ describe("OrchestratorMcpService provider resolution", () => {
       const outcome = "outcome" in scenario ? scenario.outcome : undefined;
       const driver = ProviderDriverKind.make(outcome === "pending" ? "claudeAgent" : "codex");
       const model = outcome === "pending" ? "claude-sonnet-5-5" : "gpt-5.4";
+      const options = [{ id: "reasoningEffort", value: "medium" }];
       const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
         {
           instanceId: codexInstanceId,
@@ -4460,7 +4461,7 @@ describe("OrchestratorMcpService provider resolution", () => {
           threadId: parentThreadId,
           projectId,
           title: "MCP parent",
-          modelSelection: { instanceId: codexInstanceId, model },
+          modelSelection: { instanceId: codexInstanceId, model, options },
           runtimeMode: "full-access",
           interactionMode: "default",
           branch: null,
@@ -4533,7 +4534,11 @@ describe("OrchestratorMcpService provider resolution", () => {
         const task = parent.subagents.find((subagent) => subagent.origin === "app_owned");
         assert.equal(task?.status, "running");
         assert.equal(task?.title, "Review change");
-        if (placement === "remote") assert.equal(task?.remoteChild?.title, "Review change");
+        if (placement === "remote") {
+          assert.equal(task?.remoteChild?.title, "Review change");
+          // The linked task runs with the options it was launched with, so its status shows them.
+          assert.deepEqual((yield* service.taskStatus(scope, task!.id)).options, options);
+        }
         assert.equal(
           task?.completionWake,
           "always",
