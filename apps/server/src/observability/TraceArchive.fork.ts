@@ -15,19 +15,10 @@ import * as Schema from "effect/Schema";
 import * as ServerConfig from "../config.ts";
 
 /**
- * A flood of spans can turn the plain trace rotation (10 backups of 32 MiB plus the active file
- * by default, often less when `T3CODE_TRACE_MAX_BYTES` is lowered) over in well under an hour, so
- * each rotated segment is also kept gzipped (about 9x smaller on trace data) in a size-capped
- * archive beside it. Readers of the plain rotation (diagnostics, `t3 trace`) are unchanged;
- * older evidence is read with `zcat`/`zgrep`.
- *
- * Sizing target: at least two hours of history under the worst load seen with routine sampling
- * on. Replaying a December 2026 desktop PC's archive at trace level Debug with routine sampling
- * (RoutineTracing.fork.ts) gave about 0.8 MB a minute quiet, 1.5 busy and 3.7 during a
- * 200-calls-a-second getTurnItem flood; gzipped, about 0.1, 0.2 and 0.4. 256 MiB therefore holds
- * about a day of normal use and about ten hours of that flood. An unsampled flood (about 40 MB a
- * minute before the sampling fix, or at trace level Trace) still gets about an hour. Size-only
- * pruning keeps the disk bound fixed at this budget whatever the load.
+ * Floods can turn the plain trace rotation over in well under an hour, so each rotated segment is
+ * also kept gzipped (about 9x smaller) in a size-capped archive; read it with `zcat`/`zgrep`.
+ * 256 MiB holds about a day of sampled Debug traces and about an hour of an unsampled flood
+ * (December 2026 desktop PC replay; figures in fork/CHANGES.md).
  */
 export const DEFAULT_TRACE_ARCHIVE_MAX_BYTES = 256 * 1024 * 1024;
 const CHECK_INTERVAL = "1 minute";
