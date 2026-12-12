@@ -924,8 +924,10 @@ export const make = Effect.gen(function* () {
     input: ThreadAccountSetInput,
     options?: { readonly compactFirst?: boolean },
   ) {
-    // This changes the router pin outside turn starts, so the next turn must not trust its memory.
-    yield* accountRouting.forgetPin(input.threadId);
+    // Each path that changes the router pin outside turn starts first clears the turn start's memory
+    // of it. A request that changes nothing keeps it, so a repeated same-account set does not make
+    // the next turn re-pin, which labels the router's hold cold (Dec 9).
+    const forgetPin = accountRouting.forgetPin(input.threadId);
     const waiting = yield* accountRouting.pendingMove(input.threadId);
     const thread = yield* threadOf(input.threadId);
     const target = yield* resolveTarget(thread.modelSelection.instanceId);
@@ -953,6 +955,7 @@ export const make = Effect.gen(function* () {
         (sessions.length === 0 || (yield* matchingPins(target, sessions))?.length === 0)
       )
         return "applied";
+      yield* forgetPin;
       const affectedSources = new Set([storedSourceId, target?.source.id]);
       const unconfirmed = yield* Effect.forEach(affectedSources, (id) =>
         Effect.gen(function* () {
@@ -986,6 +989,7 @@ export const make = Effect.gen(function* () {
     ) {
       const rename = yield* sources.routerAlias(saved.sourceId);
       if (rename(input.account) === rename(saved.account)) {
+        yield* forgetPin;
         const warning = session
           ? yield* Effect.gen(function* () {
               if (target?.source.id !== saved.sourceId) {
@@ -1067,6 +1071,7 @@ export const make = Effect.gen(function* () {
       )
         return "applied";
     }
+    yield* forgetPin;
     const pick = session
       ? yield* api.nextPick(target.hub, {
           provider: target.routerProvider,

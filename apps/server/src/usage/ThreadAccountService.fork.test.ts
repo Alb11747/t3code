@@ -349,9 +349,16 @@ function setAccount(input: {
   const commands: OrchestrationV2ServerCommand[] = [];
   const controls: Array<unknown> = [];
   const shown: Array<unknown> = [];
+  const forgottenPins: Array<unknown> = [];
   return Effect.gen(function* () {
     yield* TestClock.setTime(NOW);
-    const service = yield* ThreadAccountService.make;
+    const routing = yield* ThreadAccountRouting.ThreadAccountRouting;
+    const service = yield* ThreadAccountService.make.pipe(
+      Effect.provideService(ThreadAccountRouting.ThreadAccountRouting, {
+        ...routing,
+        forgetPin: (id) => Effect.sync(() => void forgottenPins.push(id)),
+      }),
+    );
     const stall = "stall" in input ? input.stall : true;
     const result = yield* service
       .set({
@@ -361,7 +368,7 @@ function setAccount(input: {
         ...(input.dropThinking === undefined ? {} : { dropThinking: input.dropThinking }),
       })
       .pipe(Effect.result);
-    return { result, pins, commands, controls, shown };
+    return { result, pins, commands, controls, shown, forgottenPins };
   }).pipe(Effect.provide(testLayer({ ...input, pins, commands, controls, shown })));
 }
 
@@ -446,7 +453,7 @@ describe("ThreadAccountService.set", () => {
     { stall: false, writes: true },
   ])("only rewrites a saved choice when its live pin differs ($stall)", ({ stall, writes }) =>
     Effect.gen(function* () {
-      const { pins, commands } = yield* setAccount({
+      const { pins, commands, forgottenPins } = yield* setAccount({
         owner: null,
         heldRunId: "run-7",
         accountChoice: { sourceId: "hub", account: OTHER, stall: true, instanceId: "claude" },
@@ -456,6 +463,9 @@ describe("ThreadAccountService.set", () => {
       expect(commands.map((command) => command.type)).toEqual(
         writes ? ["thread.account-choice.set"] : [],
       );
+      // Dec 9: a coordinator re-set the same account repeatedly, and each set made the delegate's
+      // next turn re-pin, labelling its warm router hold cold. An unchanged pin keeps the memory.
+      expect(forgottenPins).toEqual(writes ? [threadId] : []);
     }),
   );
 
