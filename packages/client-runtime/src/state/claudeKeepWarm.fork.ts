@@ -223,8 +223,8 @@ export function stalledRollupLabel(
 
 /**
  * Fork: a subagent group's status line, "2 working · 1 waiting · 1 held · 3 done". A live child
- * on a router wait counts by its wait, and a waiting child apart from working ones; a stall mark
- * left on a finished child is ignored.
+ * on a router wait counts by its wait (stalled or held). "Waiting" is the child's own `waiting`
+ * status, such as on input, not a router wait. A stall mark left on a finished child is ignored.
  */
 export function summarizeSubagentGroupStatuses(
   members: ReadonlyArray<{
