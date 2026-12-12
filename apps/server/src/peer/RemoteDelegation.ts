@@ -339,10 +339,17 @@ const make = Effect.gen(function* () {
         target.projectId,
       );
       // Fetched at most once, and only when a driver or an inherited mode needs it.
-      const remoteProviders = yield* Effect.cached(
-        forwarding
-          .call(scope, RemoteCapabilitiesTool, target.environmentId, {})
-          .pipe(Effect.map((result) => result.providers)),
+      let capabilities: OrchestratorMcpCapabilitiesResult | undefined;
+      const remoteCapabilities = Effect.suspend(() =>
+        capabilities !== undefined
+          ? Effect.succeed(capabilities)
+          : forwarding.call(scope, RemoteCapabilitiesTool, target.environmentId, {}).pipe(
+              Effect.tap((result) =>
+                Effect.sync(() => {
+                  capabilities = result;
+                }),
+              ),
+            ),
       );
       const link = yield* links.get(target.environmentId).pipe(
         Effect.map(Option.getOrUndefined),
@@ -350,11 +357,14 @@ const make = Effect.gen(function* () {
       );
       let instanceId = target.providerInstanceId;
       if (target.driverKind !== undefined) {
-        instanceId = yield* resolveRemoteInstance(remoteProviders, {
-          driverKind: target.driverKind,
-          providerInstanceId: target.providerInstanceId,
-          inheritedInstanceId: inherited.instanceId,
-        });
+        instanceId = yield* resolveRemoteInstance(
+          remoteCapabilities.pipe(Effect.map((result) => result.providers)),
+          {
+            driverKind: target.driverKind,
+            providerInstanceId: target.providerInstanceId,
+            inheritedInstanceId: inherited.instanceId,
+          },
+        );
       } else if (
         instanceId === undefined &&
         target.model !== undefined &&
@@ -372,6 +382,7 @@ const make = Effect.gen(function* () {
             },
           },
         );
+        capabilities = resolved;
         instanceId = resolved.familyProviderInstanceId;
       }
       instanceId ??= inherited.instanceId;
@@ -403,23 +414,25 @@ const make = Effect.gen(function* () {
               ),
             ));
       // An inherited runtime mode is sent too, or the other side would start the
-      // project's default there. It is capped by the link's access, so a narrower
-      // link still takes the task, and steps down to what the provider offers.
+      // project's default there. It is capped by this caller's limit there (link
+      // access and any admin ceiling) and steps down to what the provider offers.
       const runtimeMode =
         input.runtimeMode === undefined || input.runtimeMode === "inherit"
-          ? yield* resolveRuntimeMode(
-              link !== undefined &&
-                link.access !== "read-only" &&
-                runtimeModeRank(link.access) < runtimeModeRank(parent.thread.runtimeMode)
-                ? link.access
-                : parent.thread.runtimeMode,
-              undefined,
-              {
-                modelSelection: { instanceId, model },
-                supportedRuntimeModes: (yield* remoteProviders).find(
-                  (provider) => provider.providerInstanceId === instanceId,
-                )?.runtimeModes,
-              },
+          ? yield* remoteCapabilities.pipe(
+              Effect.flatMap((there) =>
+                resolveRuntimeMode(
+                  runtimeModeRank(there.runtimeMode) < runtimeModeRank(parent.thread.runtimeMode)
+                    ? there.runtimeMode
+                    : parent.thread.runtimeMode,
+                  undefined,
+                  {
+                    modelSelection: { instanceId, model },
+                    supportedRuntimeModes: there.providers.find(
+                      (provider) => provider.providerInstanceId === instanceId,
+                    )?.runtimeModes,
+                  },
+                ),
+              ),
             )
           : yield* resolveRuntimeMode(parent.thread.runtimeMode, input.runtimeMode);
       const interactionMode =
