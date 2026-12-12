@@ -18,6 +18,7 @@ import {
   stalledSubagentsByThread,
   subagentWaitDetail,
   subagentWaitStatusLabel,
+  summarizeSubagentGroupStatuses,
   subagentWaitsByThread,
 } from "./claudeKeepWarm.fork.ts";
 import { presentPendingBackgroundWork } from "./threadExecution.ts";
@@ -381,5 +382,36 @@ describe("reportingThreadNoticePresentation", () => {
       reportingThreadNoticePresentation({ ...notice, wait: "stalled" }, "Child")?.statusLabel,
     ).toBe("Stalled");
     expect(reportingThreadNoticePresentation(notice, "Child")?.statusLabel).toBe("Updated");
+  });
+});
+
+describe("summarizeSubagentGroupStatuses", () => {
+  const wait = (kind: "stalled" | "held") => ({
+    wait: { kind, reason: null, accountBlocked: false },
+    viaSubagent: false,
+  });
+
+  it("counts waiting, stalled and held children apart from working ones", () => {
+    // Dec 11 hold-stall browser pass: a group with held children read "3 working".
+    expect(
+      summarizeSubagentGroupStatuses([
+        { status: "running", stalled: false, wait: undefined },
+        { status: "running", stalled: false, wait: undefined },
+        { status: "waiting", stalled: false, wait: undefined },
+        { status: "running", stalled: true, wait: wait("stalled") },
+        { status: "waiting", stalled: true, wait: wait("held") },
+        { status: "running", stalled: true, wait: undefined },
+        { status: "completed", stalled: false, wait: undefined },
+      ]),
+    ).toBe("2 working · 1 waiting · 1 stalled · 1 held · 1 stalled or held · 1 done");
+  });
+
+  it("ignores a stale stall mark on a finished child", () => {
+    expect(
+      summarizeSubagentGroupStatuses([
+        { status: "completed", stalled: true, wait: wait("held") },
+        { status: "pending", stalled: false, wait: undefined },
+      ]),
+    ).toBe("1 working · 1 done");
   });
 });
