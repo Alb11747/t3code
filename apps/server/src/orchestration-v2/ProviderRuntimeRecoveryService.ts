@@ -39,6 +39,11 @@ import {
 } from "./ReportToDeliveryFailure.fork.ts";
 import { queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import {
+  cutBatchLeadIds,
+  deliverBatchesWithContinuedLeads,
+  hasPreparedContinuation,
+} from "./ContinuedBatchDelivery.fork.ts";
+import {
   endOrphanedNativeSubagent,
   endRunlessRootTurns,
 } from "@t3tools/provider-core/server/subagentProjection";
@@ -1100,6 +1105,25 @@ export const make = Effect.gen(function* () {
               now,
             )
           : undefined;
+      const continuedLeadIds = new Set<RunId>();
+      for (const leadId of cutBatchLeadIds(events, projection.providerTurns)) {
+        if (leadId === continuationRun?.id) {
+          continuedLeadIds.add(leadId);
+          continue;
+        }
+        const prepared = yield* hasPreparedContinuation(outbox, leadId).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProviderRuntimeRecoveryError({
+                operation: "reconcile",
+                threadId: projection.thread.id,
+                cause,
+              }),
+          ),
+        );
+        if (prepared) continuedLeadIds.add(leadId);
+      }
+      deliverBatchesWithContinuedLeads(events, continuedLeadIds);
       let processLossCount = 1;
       // Normal upgrades must not exhaust an unfinished turn's crash allowance.
       if (
