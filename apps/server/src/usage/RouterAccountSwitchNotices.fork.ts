@@ -14,8 +14,8 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Scope from "effect/Scope";
-import * as Stream from "effect/Stream";
 
+import { watchDomainEvents } from "../orchestration-v2/DomainEventWatch.fork.ts";
 import { EventSinkV2 } from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -167,7 +167,8 @@ const make = Effect.gen(function* () {
     const read = (run: SwitchRun) =>
       reads.run(run.threadId, recordSwitches(run).pipe(Effect.asVoid));
     yield* forkParked(
-      Stream.runForEach(engine.streamDomainEvents, (event) =>
+      // A run that ends while the watch is down misses its switch notice; nothing scans for it.
+      watchDomainEvents(engine, { name: "Router account switch", catchUp: Effect.void }, (event) =>
         event.type === "run.updated" &&
         (event.payload.status === "completed" ||
           event.payload.status === "failed" ||
@@ -181,10 +182,6 @@ const make = Effect.gen(function* () {
               ),
             )
           : Effect.void,
-      ).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Router account switch event stream failed", { cause }),
-        ),
       ),
     );
   });

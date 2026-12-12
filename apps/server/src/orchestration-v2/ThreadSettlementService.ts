@@ -36,6 +36,7 @@ import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolv
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { forkParked } from "../serverActivation.ts";
+import { watchDomainEvents } from "./DomainEventWatch.fork.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProjectStore from "./ProjectStore.ts";
@@ -1005,7 +1006,6 @@ export const make = Effect.gen(function* () {
   )(function* () {
     const settingsChanges = yield* settingsService.subscribeChanges;
     const mergedPullRequests = yield* pullRequests.subscribeMerges;
-    const events = orchestrator.streamDomainEvents;
     const initialSettings = yield* settingsService.getSettings.pipe(Effect.orDie);
     let lastSettlementSettings = autoSettlementSettingsKey(initialSettings);
     // Settlements whose script had not started before the last stop.
@@ -1033,10 +1033,10 @@ export const make = Effect.gen(function* () {
     yield* forkParked(Stream.runForEach(mergedPullRequests, (event) => runSweep(event)));
     yield* forkParked(Stream.runForEach(pullRequests.subscribeRefreshes, pauseQuietReads));
     yield* forkParked(
-      Stream.runForEach(events, processEvent).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Thread settlement event stream failed", { cause }),
-        ),
+      watchDomainEvents(
+        orchestrator,
+        { name: "Thread settlement", catchUp: enqueueFullSweep() },
+        processEvent,
       ),
     );
   });

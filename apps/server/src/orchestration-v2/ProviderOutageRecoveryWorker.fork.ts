@@ -7,11 +7,11 @@ import { MessageId, type OrchestrationV2DomainEvent, type ThreadId } from "@t3to
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Stream from "effect/Stream";
 
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { forkParked } from "../serverActivation.ts";
+import { watchDomainEvents } from "./DomainEventWatch.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -47,7 +47,7 @@ const makeSweep = Effect.gen(function* () {
   const due = DueHint.make();
   const cycles = new Map<ThreadId, OutageCycle>();
   yield* forkParked(
-    Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
+    watchDomainEvents(orchestrator, { name: "outage recovery", catchUp: due.invalidate }, (event) =>
       affectsOutageRecovery(event) ? due.invalidate : Effect.void,
     ),
   );
