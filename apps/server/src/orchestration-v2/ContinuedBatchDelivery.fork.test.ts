@@ -24,11 +24,9 @@ import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 
-// Incident (Dec 11, 2026, the "rebase wake A" builder thread): three FYIs sent on Dec 7 were
-// batched into a steer's turn on Dec 9, whose prompt Claude persisted before the router held it.
-// The 18:33Z restart cut that turn and continued it on the same session, but restoreBatchInbox
-// had already put the three FYIs back as held + unconfirmed, where nothing started or reported
-// them until a person cancelled them a day later.
+// Incident (Dec 11, 2026, "rebase wake A" builder thread): Dec 7 FYIs batched into a Dec 9 steer
+// whose prompt Claude persisted were held as unconfirmed by the 18:33Z restart, although its
+// continuation resumed that same session; nothing started or reported them for a day.
 const threadId = ThreadId.make("thread:continued-batch");
 const instanceId = ProviderInstanceId.make("claudeAgent");
 const driver = ProviderDriverKind.make("claudeAgent");
@@ -160,7 +158,20 @@ const restart = Effect.fn("restart")(function* (
             Effect.succeed(
               Option.map(
                 Option.fromNullishOr(written.find((effect) => effect.id === id)),
-                (effect) => ({ ...effect, status: "pending" }) as EffectOutbox.OrchestrationEffectV2,
+                ({ id, commandId, threadId, request }): EffectOutbox.OrchestrationEffectV2 => ({
+                  id,
+                  commandId,
+                  threadId,
+                  request,
+                  status: "pending",
+                  attemptCount: 0,
+                  availableAt: "2026-12-11T18:33:43.000Z",
+                  leaseOwner: null,
+                  createdAt: "2026-12-11T18:33:43.000Z",
+                  updatedAt: "2026-12-11T18:33:43.000Z",
+                  completedAt: null,
+                  lastError: null,
+                }),
               ),
             ),
           listByCommandId: () => Effect.succeed([]),
@@ -171,17 +182,17 @@ const restart = Effect.fn("restart")(function* (
   );
   if (trigger === "shutdown") yield* recovery.prepareForShutdown;
   yield* recovery.reconcile(trigger);
-  const continued = [...written, ...commits.flatMap((commit) => commit.effects)].some(
+  const continuedSources = [...written, ...commits.flatMap((commit) => commit.effects)].flatMap(
     (effect) =>
-      effect.request.type === "provider-runtime.continue" && effect.request.sourceRunId === leadId,
+      effect.request.type === "provider-runtime.continue" ? [effect.request.sourceRunId] : [],
   );
-  const cut = commits
-    .flatMap((commit) => commit.events)
-    .find((event) => event.type === "run.updated" && event.payload.id === leadId);
+  const events = commits.flatMap((commit) => commit.events);
+  const cut = events.find((event) => event.type === "run.updated" && event.payload.id === leadId);
   return {
-    continued,
-    events: commits.flatMap((commit) => commit.events),
-    members: cut?.type === "run.updated" ? cut.payload.queuedBatchMembers : undefined,
+    continued: continuedSources.includes(leadId),
+    continuedSources,
+    events,
+    cutLead: cut?.type === "run.updated" ? cut.payload : undefined,
   };
 });
 
@@ -189,58 +200,68 @@ it.effect.each(["startup", "shutdown"] as const)(
   "delivers FYIs batched into a cut turn with its restart continuation (%s)",
   (trigger) =>
     Effect.gen(function* () {
-      const { continued, members } = yield* restart(batchedSteerTurn(), trigger);
+      const { continued, cutLead } = yield* restart(batchedSteerTurn(), trigger);
       assert.isTrue(continued);
+      assert.isDefined(cutLead);
       // EventSink restores, and holds as unconfirmed, only the members a cut lead still lists.
-      assert.isUndefined(members);
+      assert.isUndefined(cutLead?.queuedBatchMembers);
     }),
 );
 
-it.effect("keeps a cut batch's members for the held restore when nothing continues it", () =>
+it.effect.each([
+  ["nothing continues it", false, false],
+  ["the provider dropped its prompt", true, true],
+] as const)("keeps a cut batch held when %s", ([_case, continues, promptDropped]) =>
   Effect.gen(function* () {
-    const { continued, members } = yield* restart(batchedSteerTurn(), "startup", false);
-    assert.isFalse(continued);
+    const base = batchedSteerTurn();
+    const projection = {
+      ...base,
+      providerTurns: [{ ...base.providerTurns[0]!, promptDropped: promptDropped || undefined }],
+    } as unknown as OrchestrationV2ThreadProjection;
+    const { continued, cutLead } = yield* restart(projection, "startup", continues);
+    assert.equal(continued, continues);
     assert.deepEqual(
-      members?.map(({ runId }) => runId),
+      cutLead?.queuedBatchMembers?.map(({ runId }) => runId),
       fyiIds,
     );
   }),
 );
 
-it.effect("leaves the delivered FYIs settled when a second restart cuts the continuation", () =>
+it.effect("keeps the FYIs delivered when a second restart cuts the continuation first", () =>
   Effect.gen(function* () {
-    // After the first restart: the lead is cancelled with its members, and its continuation was
-    // admitted but never reached the provider. The FYIs are in the native session with the lead's
-    // prompt, so they stay delivered rather than vanishing or being held.
+    const first = yield* restart(batchedSteerTurn(), "startup");
+    // The continuation was admitted but a second restart came before the provider took it. It is
+    // continued again on the session that already holds the lead's prompt and the FYIs, which
+    // therefore stay delivered: nothing restores them, and nothing drops them.
     const base = batchedSteerTurn();
+    const continuationId = RunId.make("run:continuation-17");
     const projection = {
       ...base,
       runs: [
         ...base.runs.slice(0, 3),
+        first.cutLead,
         {
           ...base.runs[3]!,
-          queuedBatchMembers: undefined,
-          status: "cancelled",
-          completedAt: DateTime.makeUnsafe("2026-12-11T18:33:43.000Z"),
-        },
-        {
-          ...base.runs[3]!,
-          id: RunId.make("run:continuation-17"),
+          id: continuationId,
           ordinal: 17,
           activeAttemptId: RunAttemptId.make("attempt:continuation-17"),
           userMessageId: MessageId.make("message:restart-continuation"),
           restartContinuationOfRunId: leadId,
+          nowDelivery: undefined,
           queuedReportMessageIds: undefined,
           queuedBatchMembers: undefined,
           status: "starting",
           startedAt: null,
         },
       ],
+      providerThreads: [{ ...base.providerThreads[0]!, status: "idle" }],
+      providerSessions: [{ ...base.providerSessions[0]!, status: "stopped" }],
       providerTurns: [{ ...base.providerTurns[0]!, status: "cancelled" }],
     } as unknown as OrchestrationV2ThreadProjection;
-    const { events } = yield* restart(projection, "startup");
+    const second = yield* restart(projection, "startup");
+    assert.deepEqual(second.continuedSources, [continuationId]);
     assert.isFalse(
-      events.some(
+      second.events.some(
         (event) =>
           event.type === "run.updated" &&
           (fyiIds.includes(event.payload.id) || event.payload.queuedBatchMembers !== undefined),
