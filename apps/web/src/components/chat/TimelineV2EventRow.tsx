@@ -1,11 +1,10 @@
 import { WorkLogBlock } from "./WorkLog";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
-import { environmentThreadDetails } from "../../state/threads";
-import {
-  subagentGroupSummary,
-  summarizeSubagentStatuses,
-} from "@t3tools/client-runtime/state/subagent-display";
+import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
+import { subagentGroupSummary } from "@t3tools/client-runtime/state/subagent-display";
+import { summarizeSubagentGroupStatuses } from "@t3tools/client-runtime/state/claudeKeepWarm";
+import { useSubagentWaits } from "../../state/subagentWaits.fork";
 import { useGT, useMessages, plural, part } from "gt-react";
 import { memo, use, useState } from "react";
 import { ChevronDownIcon } from "lucide-react";
@@ -120,8 +119,19 @@ const V2SubagentGroup = memo(function V2SubagentGroup({
       other: part`${{ count: members.length }} subagents`,
     },
   )}`;
-  const statusSummary = summarizeSubagentStatuses(
-    agents.map(({ status }) => status),
+  const stalledIds = useAtomValue(
+    environmentThreadShells.quietThreadShellAtom(
+      scopeThreadRef(ctx.activeThreadEnvironmentId, row.projectedItem.item.threadId),
+    ),
+    (shell) => shell?.stalledSubagentThreadIds,
+  );
+  const waits = useSubagentWaits(ctx.activeThreadEnvironmentId);
+  const statusSummary = summarizeSubagentGroupStatuses(
+    agents.map(({ item, status }) => ({
+      status,
+      stalled: item.childThreadId != null && stalledIds?.includes(item.childThreadId) === true,
+      wait: item.childThreadId == null ? undefined : waits.get(item.childThreadId),
+    })),
     m,
   );
   const toggleExpanded = (open: boolean) => {

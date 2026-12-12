@@ -8,6 +8,7 @@ import {
   hasHoldAccountChoice,
   type ClaudeKeepWarmHold,
   type OrchestrationV2ThreadShell,
+  type OrchestrationV2TurnItemStatus,
   type RunId,
   type ThreadAccountState,
   type ThreadId,
@@ -18,6 +19,7 @@ import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import type { EnvironmentThreadShell, ThreadStructureTurnItem } from "./models.ts";
+import { summarizeSubagentStatuses } from "./subagentDisplay.ts";
 
 /**
  * The hold behind the active run's newest keep-warm stall notice: an open one, or one the user
@@ -216,6 +218,39 @@ export function stalledRollupLabel(
     unknown > 0 ? resolve(msg`${{ count: unknown }} stalled or held`) : null,
   ]
     .filter((part) => part !== null)
+    .join(" · ");
+}
+
+/**
+ * Fork: a subagent group's status line, "2 working · 1 waiting · 1 held · 3 done". A live child
+ * on a router wait counts by its wait, and a waiting child apart from working ones; a stall mark
+ * left on a finished child is ignored.
+ */
+export function summarizeSubagentGroupStatuses(
+  members: ReadonlyArray<{
+    readonly status: OrchestrationV2TurnItemStatus;
+    readonly stalled: boolean;
+    readonly wait: SubagentWait | undefined;
+  }>,
+  resolve: M = mFallback,
+): string {
+  const working: OrchestrationV2TurnItemStatus[] = [];
+  const settled: OrchestrationV2TurnItemStatus[] = [];
+  const waits: Array<SubagentWait | undefined> = [];
+  let waiting = 0;
+  for (const { status, stalled, wait } of members) {
+    const live = status === "pending" || status === "running" || status === "waiting";
+    if (live && stalled) waits.push(wait);
+    else if (status === "waiting") waiting += 1;
+    else (live ? working : settled).push(status);
+  }
+  return [
+    summarizeSubagentStatuses(working, resolve),
+    waiting > 0 ? resolve(msg`${{ count: waiting }} waiting`) : "",
+    stalledRollupLabel(waits, resolve),
+    summarizeSubagentStatuses(settled, resolve),
+  ]
+    .filter((part) => part !== "")
     .join(" · ");
 }
 
