@@ -638,6 +638,7 @@ export interface ThreadManagementServiceShape {
   readonly streamStoredEvents: Orchestrator.OrchestratorV2["Service"]["streamStoredEvents"];
   readonly streamStoredEventsFrom: Orchestrator.OrchestratorV2["Service"]["streamStoredEventsFrom"];
   readonly streamDomainEvents: Orchestrator.OrchestratorV2["Service"]["streamDomainEvents"];
+  readonly domainEventsFromNow: Orchestrator.OrchestratorV2["Service"]["domainEventsFromNow"];
   readonly streamDomainEventsFrom: Orchestrator.OrchestratorV2["Service"]["streamDomainEventsFrom"];
 }
 
@@ -2642,6 +2643,7 @@ const make = Effect.gen(function* () {
     streamStoredEvents: orchestrator.streamStoredEvents,
     streamStoredEventsFrom: orchestrator.streamStoredEventsFrom,
     streamDomainEvents: orchestrator.streamDomainEvents,
+    domainEventsFromNow: orchestrator.domainEventsFromNow,
     streamDomainEventsFrom: orchestrator.streamDomainEventsFrom,
   });
 });

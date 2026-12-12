@@ -547,8 +547,8 @@ export const make = Effect.gen(function* () {
 
   const logSkipped =
     (message: string, fields: Record<string, unknown>) =>
-    <E>(cause: Cause.Cause<E>): Effect.Effect<void, E> =>
-      Cause.hasInterruptsOnly(cause) ? Effect.failCause(cause) : Effect.logWarning(message, fields);
+    <E>(cause: Cause.Cause<E>): Effect.Effect<void> =>
+      Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.logWarning(message, fields);
 
   const sweep = Effect.fn("PullRequestSyncReactor.sweep")(function* (scope: "all" | "requested") {
     const threads = yield* projections.getThreadsWithPullRequests();
@@ -984,7 +984,8 @@ export const make = Effect.gen(function* () {
       ),
     );
     yield* forkParked(
-      // The one-minute sweep below rereads every thread's links, so the gap needs no catch-up.
+      // No catch-up: the sweep below refreshes existing links, but shell-created links, checks
+      // reopens and settled refreshes missed in the gap are lost, like events during a restart.
       watchDomainEvents(engine, { name: "pull request sync" }, (event) => {
         switch (event.type) {
           case "thread.pull-request-link-updated":

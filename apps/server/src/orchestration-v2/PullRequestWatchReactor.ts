@@ -989,8 +989,8 @@ export const make = Effect.gen(function* () {
     // A watch's first read is its baseline, so it reads now: CI that finishes before the next
     // sweep would otherwise be taken as old news and never wake the thread.
     yield* forkParked(
-      // The periodic sweep reads every watch, so a missed sync waits at most one sweep.
-      watchDomainEvents(engine, { name: "pull request watch" }, (event) => {
+      // Catch-up sweeps at once, so a watch whose sync the gap missed still gets its baseline.
+      watchDomainEvents(engine, { name: "pull request watch", catchUp: sweep }, (event) => {
         if (event.type !== "thread.pull-request-synced") return Effect.void;
         const unread = visibleThreadPullRequests(event.payload.pullRequests ?? []).flatMap((link) =>
           link.watch === undefined || lives.has(lifeKeyOf(event.threadId, link, link.watch))
