@@ -222,7 +222,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
             "The scheduled task was not found. Find its scheduledTaskId with list_scheduled_tasks." +
             scheduledTaskNearMiss(tasks, input.taskId),
         });
-      const { task, threadId } = yield* scheduler
+      const { task, threadId, scriptCheck } = yield* scheduler
         .runNow({ id: existing.id })
         .pipe(
           Effect.mapError(
@@ -239,6 +239,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           : {
               link: McpInvocationContext.threadLinkFor(scope, threadId),
             }),
+        ...(scriptCheck && { scriptCheck }),
         lastRunStatus: task.lastRunStatus,
         lastRunError: task.lastRunError,
         runCount: task.runCount,

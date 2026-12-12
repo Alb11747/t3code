@@ -467,6 +467,28 @@ it.effect("a failing script fails the run without dispatching it or saving state
   ),
 );
 
+it.effect("a skip reports this check separately from the previous failure", () =>
+  run((service, { launches, next }) =>
+    Effect.gen(function* () {
+      const { task } = yield* service.upsert(yield* decodeInput(input));
+      yield* Ref.set(next, evaluation({ error: "boom" }));
+      const failed = yield* service.runNow({ id: task.id });
+      yield* Ref.set(next, evaluation({ run: false, reason: "usage low" }));
+      const skipped = yield* service.runNow({ id: task.id });
+      expect(skipped).toMatchObject({
+        threadId: null,
+        scriptCheck: { outcome: "skip", message: "usage low" },
+        task: {
+          lastRunStatus: "failed",
+          lastRunError: "The task script failed: boom",
+          runCount: failed.task.runCount,
+        },
+      });
+      expect(yield* Ref.get(launches)).toEqual([]);
+    }),
+  ),
+);
+
 it.effect("saves keep, reset or remove a script, and deleting the task removes it", () =>
   run((service, { next }) =>
     Effect.gen(function* () {
