@@ -338,7 +338,7 @@ const make = Effect.gen(function* () {
         parent.thread.projectId,
         target.projectId,
       );
-      // Fetched at most once, and only when a driver or an inherited mode needs it.
+      // Fetched at most once, when a driver or an inherited mode needs it; an alias reply fills it.
       let capabilities: OrchestratorMcpCapabilitiesResult | undefined;
       const remoteCapabilities = Effect.suspend(() =>
         capabilities !== undefined
