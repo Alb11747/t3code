@@ -1,12 +1,18 @@
 import {
+  EventId,
   isDeliveredProviderTurn,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderTurn,
+  type OrchestrationV2Run,
   type RunId,
 } from "@t3tools/contracts";
+import { derive } from "@t3tools/provider-core/server/IdAllocator";
+import type * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type { EffectOutboxV2Shape } from "./EffectOutbox.ts";
+import type { ProjectionStoreV2Shape } from "./ProjectionStore.ts";
+import { isRestorableBatchMember, restoreBatchInbox } from "./QueuedAgentReportDelivery.fork.ts";
 
 /**
  * Recovery-cut batch leads whose prompt the provider took: the run has a delivered provider turn,
@@ -60,3 +66,88 @@ export function deliverBatchesWithContinuedLeads(
     events[index] = { ...event, payload };
   }
 }
+
+const requeueLeadBatch = Effect.fnUntraced(function* (
+  store: ProjectionStoreV2Shape,
+  run: OrchestrationV2Run,
+  lead: OrchestrationV2Run,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  occurredAt: DateTime.Utc,
+) {
+  if (lead.status !== "cancelled" || lead.queuedBatchMembers !== undefined) return [];
+  const { threadId } = lead;
+  const messageIds = new Set(lead.queuedReportMessageIds ?? []);
+  const candidates = runs.filter(
+    (candidate) =>
+      candidate.id !== lead.id &&
+      candidate.status === "cancelled" &&
+      messageIds.has(candidate.userMessageId),
+  );
+  if (candidates.length === 0) return [];
+  const messages = yield* store.getMessagesById(
+    threadId,
+    candidates.map((candidate) => candidate.userMessageId),
+  );
+  const members: Array<OrchestrationV2Run> = [];
+  for (const candidate of candidates) {
+    const message = messages.get(candidate.userMessageId);
+    if (message?.runId !== lead.id || !isRestorableBatchMember(message)) continue;
+    const item = yield* store.getTurnItem({
+      threadId,
+      itemId: derive.userTurnItem({ messageId: message.id }),
+    });
+    if (item === null || item.type === "notification") members.push(candidate);
+  }
+  if (members.length === 0) return [];
+  const terminal = {
+    id: EventId.make(`event:continued-batch-requeue:${run.id}:${lead.id}`),
+    type: "run.updated",
+    threadId,
+    runId: lead.id,
+    providerInstanceId: lead.providerInstanceId,
+    occurredAt,
+    // The fresh session certainly lacks them, so they restore as plain queued, not unconfirmed.
+    payload: { ...lead, queuedBatchPromptRejected: true },
+  } satisfies Extract<OrchestrationV2DomainEvent, { type: "run.updated" }>;
+  const restored = yield* restoreBatchInbox(store, terminal, {
+    ...lead,
+    queuedBatchMembers: members.map(({ id }) => ({ runId: id, queuePosition: null })),
+  });
+  const requeued = new Set(
+    restored.flatMap((event) => (event.type === "message.updated" ? [event.payload.id] : [])),
+  );
+  if (requeued.size === 0) return restored;
+  const remaining = lead.queuedReportMessageIds?.filter((id) => !requeued.has(id)) ?? [];
+  return [
+    ...restored,
+    {
+      ...terminal,
+      id: EventId.make(`${terminal.id}:lead`),
+      payload: { ...lead, queuedReportMessageIds: remaining.length === 0 ? undefined : remaining },
+    },
+  ];
+});
+
+/**
+ * A continuation that falls back to a fresh session gets a summary handoff that omits notification
+ * items, so the batched FYIs delivered with its lead never reach the new session. They go back to
+ * the queue as ordinary messages, which the next turn carries. Members kept as user_message
+ * items ride in the summary and stay delivered. Every earlier continuation can lead a batch too.
+ */
+export const requeueContinuedBatch = Effect.fnUntraced(function* (
+  store: ProjectionStoreV2Shape,
+  run: OrchestrationV2Run,
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  occurredAt: DateTime.Utc,
+) {
+  const byId = new Map(runs.map((candidate) => [candidate.id, candidate]));
+  const events: Array<OrchestrationV2DomainEvent> = [];
+  const sourceOf = ({ restartContinuationOfRunId: source }: OrchestrationV2Run) =>
+    source === undefined ? undefined : byId.get(source);
+  let lead = sourceOf(run);
+  for (let step = 0; lead !== undefined && step < 8; step += 1) {
+    events.push(...(yield* requeueLeadBatch(store, run, lead, runs, occurredAt)));
+    lead = sourceOf(lead);
+  }
+  return events;
+});
