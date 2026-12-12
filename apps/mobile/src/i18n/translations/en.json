@@ -14153,5 +14153,6 @@
   "680f3f69ff7574b1": [["count"], " stalled or held"],
   "a6317d124074f0c0": [["status"], " · ", ["label"]],
   "aee7bdeaf9d03f52": ["Waiting on a subagent · ", ["status"]],
-  "25ff812e57026e67": [["title"], " · ", ["stalled"]]
+  "25ff812e57026e67": [["title"], " · ", ["stalled"]],
+  "eea200a1bede92b3": [["count"], " waiting"]
 }
