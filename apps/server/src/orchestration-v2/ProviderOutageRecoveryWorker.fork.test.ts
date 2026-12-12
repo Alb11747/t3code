@@ -1,13 +1,15 @@
 import { assert, it } from "@effect/vitest";
-import { MessageId, RunId, ThreadId } from "@t3tools/contracts";
+import { MessageId, type OrchestrationV2DomainEvent, RunId, ThreadId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as Scheduler from "../scheduling/Scheduler.ts";
+import { DOMAIN_EVENT_RESUBSCRIBE_DELAY } from "./DomainEventWatch.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderOutageRecoveryWorker from "./ProviderOutageRecoveryWorker.fork.ts";
@@ -73,6 +75,41 @@ it.effect("waits for the endpoint, resumes, and stops after three failed continu
         ["run:outage:0", "run:outage:1", "run:outage:2"].map((id) => RunId.make(id)),
       );
       assert.isAbove(resumes[1]!.atMs - resumes[0]!.atMs, 4 * 60_000);
+    }).pipe(Effect.provide(layer));
+  }),
+);
+
+// Dec 12, 2026: a failed domain event stream left the idle sweep asleep, so a new outage waited
+// up to the due hint's 10-minute backstop.
+it.effect("resubscribes after the event stream fails", () =>
+  Effect.gen(function* () {
+    yield* TestClock.setTime(Date.parse("2026-12-12T09:00:00.000Z"));
+    let queries = 0;
+    const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
+    const layer = ProviderOutageRecoveryWorker.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Scheduler.layer,
+          Layer.mock(ProjectionStore.ProjectionStoreV2)({
+            getOutageRecoveryCandidates: () => Effect.sync(() => (queries++, [])),
+          }),
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            streamDomainEvents: Stream.die(new Error("event stream lost")),
+            domainEventsFromNow: Effect.succeed(Stream.fromQueue(events)),
+          }),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      yield* TestClock.adjust("1 second");
+      assert.strictEqual(queries, 1);
+      // The catch-up rechecks what the gap missed; later events wake the sweep again.
+      yield* TestClock.adjust(DOMAIN_EVENT_RESUBSCRIBE_DELAY);
+      yield* TestClock.adjust("5 seconds");
+      assert.strictEqual(queries, 2);
+      yield* Queue.offer(events, { type: "run.updated", payload: { status: "failed" } } as never);
+      yield* TestClock.adjust("5 seconds");
+      assert.strictEqual(queries, 3);
     }).pipe(Effect.provide(layer));
   }),
 );

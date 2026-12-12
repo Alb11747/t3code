@@ -11,6 +11,7 @@ import type { OrchestrationV2DomainEvent } from "@t3tools/contracts";
 import * as DueHint from "../scheduling/DueHint.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import { forkParked } from "../serverActivation.ts";
+import { watchDomainEvents } from "./DomainEventWatch.fork.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadUsage from "../usage/ThreadUsageCheck.fork.ts";
 import { codexUsageAdmission, usesCodexPlanQuota } from "../usage/codexUsageAdmission.fork.ts";
@@ -154,8 +155,10 @@ const makeSweep = Effect.gen(function* () {
     ),
   );
   yield* forkParked(
-    Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
-      affectsLimitRecovery(event) ? due.invalidate : Effect.void,
+    watchDomainEvents(
+      orchestrator,
+      { name: "usage limit recovery", catchUp: due.invalidate },
+      (event) => (affectsLimitRecovery(event) ? due.invalidate : Effect.void),
     ),
   );
   yield* forkParked(Stream.runForEach(settings.streamChanges, () => due.invalidate));
@@ -350,8 +353,10 @@ export const layerCodexHoldWake = Layer.effectDiscard(
       ),
     );
     yield* forkParked(
-      Stream.runForEach(orchestrator.streamDomainEvents, (event) =>
-        event.type === "thread.metadata-updated" ? wake(event.threadId) : Effect.void,
+      watchDomainEvents(
+        orchestrator,
+        { name: "Codex hold wake", catchUp: Effect.suspend(sourceWake) },
+        (event) => (event.type === "thread.metadata-updated" ? wake(event.threadId) : Effect.void),
       ),
     );
     yield* forkParked(

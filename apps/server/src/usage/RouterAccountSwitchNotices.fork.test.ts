@@ -12,6 +12,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import { DOMAIN_EVENT_RESUBSCRIBE_DELAY } from "../orchestration-v2/DomainEventWatch.fork.ts";
 import { EventSinkV2 } from "../orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
@@ -66,6 +67,8 @@ function testLayer(input: {
   readonly writes: Queue.Queue<void>;
   readonly accountChoice?: unknown;
   readonly events?: ReadonlyArray<unknown>;
+  /** Fails the first event stream and replays these after the watch resubscribes. */
+  readonly eventsAfterFailure?: ReadonlyArray<unknown>;
 }) {
   const recorded = () =>
     new Set(
@@ -95,7 +98,13 @@ function testLayer(input: {
                 providerThread(RAN, "session-ran"),
               ],
             } as never),
-          streamDomainEvents: Stream.fromIterable((input.events ?? []) as never),
+          streamDomainEvents:
+            input.eventsAfterFailure === undefined
+              ? Stream.fromIterable((input.events ?? []) as never)
+              : Stream.die(new Error("event stream lost")),
+          domainEventsFromNow: Effect.succeed(
+            Stream.fromIterable((input.eventsAfterFailure ?? []) as never),
+          ),
         }),
         Layer.mock(EventSinkV2)({
           write: ({ events }) =>
@@ -273,4 +282,22 @@ describe("RouterAccountSwitchNotices", () => {
         }).pipe(Effect.scoped),
     );
   });
+
+  // Dec 12, 2026: a failed domain event stream stopped switch notices until a restart.
+  it.effect("keeps reading run ends after the event stream fails", () =>
+    withService(
+      {
+        switches: Effect.succeed([]),
+        eventsAfterFailure: [
+          { type: "run.updated", threadId, payload: { ...run, status: "completed" } },
+        ],
+      },
+      ({ service, reads }) =>
+        Effect.gen(function* () {
+          yield* service.start();
+          yield* TestClock.adjust(DOMAIN_EVENT_RESUBSCRIBE_DELAY);
+          expect(yield* Queue.take(reads)).toEqual({ provider: "claude", session: "session-ran" });
+        }).pipe(Effect.scoped),
+    ),
+  );
 });
