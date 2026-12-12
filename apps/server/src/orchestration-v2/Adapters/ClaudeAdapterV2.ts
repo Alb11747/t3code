@@ -252,6 +252,7 @@ import { liveInstanceSettings } from "../../provider/liveInstanceSettings.fork.t
 import { prepareCompactionNotice } from "./compactionReminder.fork.ts";
 import * as ClaudeKeepWarm from "../../provider/ClaudeKeepWarm.fork.ts";
 import * as ForegroundSubagentGuard from "./ClaudeForegroundSubagentGuard.fork.ts";
+import * as SessionWriterGuard from "./ClaudeSessionWriterGuard.fork.ts";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
@@ -2189,6 +2190,7 @@ export const layerQueryRunner: Layer.Layer<
               providerProcesses.register,
               launchChild,
             );
+            SessionWriterGuard.trackOwnClaudeProcess(child);
             if (unit === undefined) {
               const track = (pid: number) => {
                 const tracker = trackDescendants(pid, `${CLAUDE_CLI_MARKER_ENV}=${cliId}`);
@@ -5853,6 +5855,16 @@ function isOverloadedResult(result: SDKResultMessage): boolean {
 
 function providerFailureFromQueryError(cause: unknown, receivedInit = false) {
   const sdkError = isClaudeAgentSdkQueryRunnerError(cause);
+  const inUse = SessionWriterGuard.findClaudeSessionInUse(cause);
+  if (inUse !== undefined) {
+    return makeProviderFailure({
+      cause,
+      message: inUse.message,
+      class: "provider_error",
+      code: "session_in_use",
+      retryable: false,
+    });
+  }
   if (!sdkError || !isClaudeCodeStartupExitError(cause.cause)) {
     return claudeQueryErrorFailure(cause, sdkError, receivedInit);
   }
@@ -17596,6 +17608,24 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             method: "open",
             cause: new Error("The Claude session closed before its query was installed."),
           });
+          // Outside the installation gate, so its grace wait holds up no other thread's open.
+          const refuseOtherWriter = shouldResume
+            ? Effect.gen(function* () {
+                yield* SessionWriterGuard.refuseOtherClaudeWriter({
+                  claudeHome: path.dirname(yield* claudeProjectsDir),
+                  sessionId: nativeThreadId,
+                  probe: yield* SessionWriterGuard.makeClaudeProcessProbe(
+                    yield* HostProcess.Platform,
+                    SessionWriterGuard.ownClaudePids,
+                  ),
+                  threadId: turnInput.threadId,
+                });
+              }).pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+                Effect.mapError((cause) => queryRunnerError(cause, "open")),
+              )
+            : Effect.void;
           // After MCP setup, restore the launch or resume label until Claude's first message.
           const openPhase = shouldResume ? "resume" : "launch";
           // Read right before opening so an update during startup counts too.
@@ -17622,11 +17652,15 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             ),
           );
           // The SDK spawns the CLI when a query opens, so only the open waits for a provider update.
-          const acquireQuery = (
-            adapterOptions.installationGate === undefined
-              ? openQueryRuntime
-              : adapterOptions.installationGate.execute(adapterOptions.instanceId, openQueryRuntime)
-          ).pipe(
+          const acquireQuery = refuseOtherWriter.pipe(
+            Effect.andThen(
+              adapterOptions.installationGate === undefined
+                ? openQueryRuntime
+                : adapterOptions.installationGate.execute(
+                    adapterOptions.instanceId,
+                    openQueryRuntime,
+                  ),
+            ),
             Effect.onError(() =>
               closedExistingNativeThreadId === nativeThreadId
                 ? Effect.gen(function* () {
@@ -18843,16 +18877,23 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                   ),
                 ),
               ),
-              Effect.mapError(
-                (cause) =>
-                  new ProviderAdapter.ProviderAdapterTurnStartError({
-                    driver: CLAUDE_PROVIDER,
-                    threadId: turnInput.threadId,
-                    providerThreadId: turnInput.providerThread.id,
-                    runId: turnInput.runId,
-                    cause,
-                  }),
-              ),
+              Effect.mapError((cause) => {
+                const inUse = SessionWriterGuard.findClaudeSessionInUse(cause);
+                return inUse !== undefined
+                  ? new ProviderAdapter.ProviderAdapterThreadInUseError({
+                      driver: CLAUDE_PROVIDER,
+                      providerThreadId: turnInput.providerThread.id,
+                      detail: inUse.message,
+                      cause,
+                    })
+                  : new ProviderAdapter.ProviderAdapterTurnStartError({
+                      driver: CLAUDE_PROVIDER,
+                      threadId: turnInput.threadId,
+                      providerThreadId: turnInput.providerThread.id,
+                      runId: turnInput.runId,
+                      cause,
+                    });
+              }),
             ),
         );
 
