@@ -2,13 +2,19 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { AuthSessionId, ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts";
 import { makeLocalFileTracer, type TraceRecord } from "@t3tools/shared/observability";
 import { assert, describe, it } from "@effect/vitest";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { Headers } from "effect/http";
 import { Rpc, RpcMessage } from "effect/rpc";
 import type * as RpcMiddleware from "effect/rpc/RpcMiddleware";
+import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
 
-import { CONNECTION_OPEN_SPAN_NAME, recordConnectionIdentity } from "./ConnectionIdentity.fork.ts";
+import {
+  CONNECTION_IDENTITY_REPEAT,
+  CONNECTION_OPEN_SPAN_NAME,
+  recordConnectionIdentity,
+} from "./ConnectionIdentity.fork.ts";
 import { RpcInstrumentation, rpcInstrumentationLayer } from "./RpcInstrumentation.ts";
 
 const CONNECTION_SPAN_ID = "c".repeat(16);
@@ -17,7 +23,10 @@ const CONNECTION_SPAN_ID = "c".repeat(16);
 // routine sampling kept 1 in 256 of those calls; neither its RPC spans nor anything else written
 // named the client. The open span must land at once and survive sampling, and every kept call
 // must join to it.
-const traceConnection = (keptRpcSpans: number) =>
+const traceConnection = (
+  keptRpcSpans: number,
+  options: { readonly parentSampled?: boolean; readonly openFor?: Duration.Duration } = {},
+) =>
   Effect.gen(function* () {
     const written: Array<TraceRecord> = [];
     let rpcSpans = 0;
@@ -68,7 +77,12 @@ const traceConnection = (keptRpcSpans: number) =>
       );
       yield* Effect.scoped(call);
       yield* Effect.scoped(call);
-    }).pipe(Effect.withSpan("http.server GET"), Effect.provideService(Tracer.Tracer, tracer));
+      if (options.openFor !== undefined) yield* TestClock.adjust(options.openFor);
+    }).pipe(
+      Effect.scoped,
+      Effect.withSpan("http.server GET", { sampled: options.parentSampled ?? true }),
+      Effect.provideService(Tracer.Tracer, tracer),
+    );
     return written;
   }).pipe(Effect.provide([rpcInstrumentationLayer, NodeServices.layer]));
 
@@ -107,6 +121,28 @@ describe("ConnectionIdentity.fork", () => {
         // The identity lives once on the open span, not on every call.
         assert.isFalse(Object.keys(call.attributes).some((key) => key.startsWith("t3.auth.")));
       }
+    }),
+  );
+
+  it.effect("writes the open span again while the socket stays open", () =>
+    Effect.gen(function* () {
+      const opens = (written: ReadonlyArray<TraceRecord>) =>
+        written.filter((record) => record.name === CONNECTION_OPEN_SPAN_NAME).length;
+      assert.strictEqual(opens(yield* traceConnection(0)), 1);
+      const longLived = yield* traceConnection(0, {
+        openFor: Duration.times(CONNECTION_IDENTITY_REPEAT, 2),
+      });
+      assert.strictEqual(opens(longLived), 3);
+    }),
+  );
+
+  it.effect("keeps the open span when the client sends an unsampled trace parent", () =>
+    Effect.gen(function* () {
+      const written = yield* traceConnection(0, { parentSampled: false });
+      assert.deepEqual(
+        written.map((record) => record.name),
+        [CONNECTION_OPEN_SPAN_NAME],
+      );
     }),
   );
 });
