@@ -4669,18 +4669,15 @@ export default function ChatView(props: ChatViewProps) {
                     sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
                     contextWindow: activeContextWindow,
                     autoCompactLimit:
-                      (activeProviderStatus?.driver ?? activeProviderThread?.driver) === "codex" ||
-                      activeThreadProjectId === undefined ||
-                      activeProviderInstanceId === null ||
-                      activeUsageModel === null
+                      (activeProviderStatus?.driver ?? activeProviderThread?.driver) === "codex"
                         ? null
                         : resolveEffectiveAutoCompactLimit(settings, {
                             autoCompactLimit: serverProjection?.thread.autoCompactLimit,
                             projectId: activeThreadProjectId,
-                            modelSelection: {
-                              instanceId: activeProviderInstanceId,
-                              model: activeUsageModel,
-                            },
+                            modelSelection:
+                              activeProviderInstanceId === null || activeUsageModel === null
+                                ? null
+                                : { instanceId: activeProviderInstanceId, model: activeUsageModel },
                           }),
                   }}
                   taskList={detailsTaskList}

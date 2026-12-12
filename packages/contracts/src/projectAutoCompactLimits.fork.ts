@@ -44,12 +44,12 @@ export function resolveProjectAutoCompactLimit(
  * so one bad value is ignored instead of failing the whole instance config.
  */
 export function modelAutoCompactLimit(
-  modelDefaults: Readonly<Record<string, unknown>>,
+  modelDefaults: object,
   modelKeys: ReadonlyArray<string>,
 ): number | undefined {
   for (const key of modelKeys) {
     if (!Object.hasOwn(modelDefaults, key)) continue;
-    const limit = modelDefaults[key];
+    const limit: unknown = Reflect.get(modelDefaults, key);
     // Codex reads the value as a TOML integer, so it must stay a safe one.
     if (typeof limit === "number" && Number.isSafeInteger(limit) && limit > 0) return limit;
   }
@@ -79,13 +79,15 @@ export function resolveEffectiveAutoCompactLimit(
   },
   thread: {
     readonly autoCompactLimit?: number | null | undefined;
-    readonly projectId: string;
-    readonly modelSelection: { readonly instanceId: string; readonly model: string };
+    readonly projectId: string | undefined;
+    /** Null while the client has not resolved the thread's provider; only its own limit shows. */
+    readonly modelSelection: { readonly instanceId: string; readonly model: string } | null;
   },
 ): EffectiveAutoCompactLimit | null {
   if (thread.autoCompactLimit != null) {
     return { tokens: thread.autoCompactLimit, source: "thread" };
   }
+  if (thread.projectId === undefined || thread.modelSelection === null) return null;
   const { instanceId, model } = thread.modelSelection;
   const instance = Object.hasOwn(settings.providerInstances, instanceId)
     ? settings.providerInstances[instanceId]
@@ -103,6 +105,6 @@ export function resolveEffectiveAutoCompactLimit(
       ? config.autoCompactLimits
       : undefined;
   if (typeof modelDefaults !== "object" || modelDefaults === null) return null;
-  const limit = modelAutoCompactLimit(modelDefaults as Record<string, unknown>, [model]);
+  const limit = modelAutoCompactLimit(modelDefaults, [model]);
   return limit === undefined ? null : { tokens: limit, source: "provider" };
 }

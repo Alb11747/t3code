@@ -35,6 +35,14 @@ describe("resolveEffectiveAutoCompactLimit", () => {
     ).toEqual({ tokens: 250_000, source: "thread" });
   });
 
+  it("shows only the thread's own limit before its provider is known", () => {
+    const unresolved = { ...thread({}), modelSelection: null };
+    expect(resolveEffectiveAutoCompactLimit(settings, unresolved)).toBeNull();
+    expect(
+      resolveEffectiveAutoCompactLimit(settings, { ...unresolved, autoCompactLimit: 250_000 }),
+    ).toEqual({ tokens: 250_000, source: "thread" });
+  });
+
   it("falls back to the project default for the instance's driver", () => {
     expect(resolveEffectiveAutoCompactLimit(settings, thread({}))).toEqual({
       tokens: 300_000,
