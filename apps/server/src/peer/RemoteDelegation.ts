@@ -42,6 +42,7 @@ import {
   providerOptionDescriptors,
   resolveInteractionMode,
   resolveRuntimeMode,
+  runtimeModeRank,
   taskPrompt,
   withoutAgentModePicks,
 } from "../mcp/delegatedTaskModes.ts";
@@ -254,15 +255,17 @@ const make = Effect.gen(function* () {
 
   /** The instance there of the driver the caller named, preferring the one this thread runs on, as a task here does. */
   const resolveRemoteInstance = Effect.fn("RemoteDelegation.resolveRemoteInstance")(function* (
-    scope: ThreadScope,
-    environmentId: EnvironmentId,
+    remoteProviders: Effect.Effect<
+      OrchestratorMcpCapabilitiesResult["providers"],
+      OrchestratorMcpFailure
+    >,
     requested: {
       readonly driverKind: ProviderDriverKind;
       readonly providerInstanceId: ProviderInstanceId | undefined;
       readonly inheritedInstanceId: ProviderInstanceId;
     },
   ) {
-    const { providers } = yield* forwarding.call(scope, RemoteCapabilitiesTool, environmentId, {});
+    const providers = yield* remoteProviders;
     if (requested.providerInstanceId !== undefined) {
       const named = providers.find(
         (provider) => provider.providerInstanceId === requested.providerInstanceId,
@@ -335,9 +338,19 @@ const make = Effect.gen(function* () {
         parent.thread.projectId,
         target.projectId,
       );
+      // Fetched at most once, and only when a driver or an inherited mode needs it.
+      const remoteProviders = yield* Effect.cached(
+        forwarding
+          .call(scope, RemoteCapabilitiesTool, target.environmentId, {})
+          .pipe(Effect.map((result) => result.providers)),
+      );
+      const link = yield* links.get(target.environmentId).pipe(
+        Effect.map(Option.getOrUndefined),
+        Effect.orElseSucceed(() => undefined),
+      );
       let instanceId = target.providerInstanceId;
       if (target.driverKind !== undefined) {
-        instanceId = yield* resolveRemoteInstance(scope, target.environmentId, {
+        instanceId = yield* resolveRemoteInstance(remoteProviders, {
           driverKind: target.driverKind,
           providerInstanceId: target.providerInstanceId,
           inheritedInstanceId: inherited.instanceId,
@@ -379,11 +392,7 @@ const make = Effect.gen(function* () {
       const options =
         target.options ??
         (inheritedOptions === undefined ||
-        (parent.thread.runtimeMode === "full-access" &&
-          (yield* links.get(target.environmentId).pipe(
-            Effect.map((link) => Option.getOrUndefined(link)?.access === "full-access"),
-            Effect.orElseSucceed(() => false),
-          )))
+        (parent.thread.runtimeMode === "full-access" && link?.access === "full-access")
           ? inheritedOptions
           : withoutAgentModePicks(
               inheritedOptions,
@@ -393,12 +402,25 @@ const make = Effect.gen(function* () {
                 ),
               ),
             ));
-      // Modes asked for are checked against this thread. Omitted ones are left
-      // to the other side, which inherits this thread's modes capped by the
-      // link's access, so a narrower link still takes the task.
+      // An inherited runtime mode is sent too, or the other side would start the
+      // project's default there. It is capped by the link's access, so a narrower
+      // link still takes the task, and steps down to what the provider offers.
       const runtimeMode =
         input.runtimeMode === undefined || input.runtimeMode === "inherit"
-          ? undefined
+          ? yield* resolveRuntimeMode(
+              link !== undefined &&
+                link.access !== "read-only" &&
+                runtimeModeRank(link.access) < runtimeModeRank(parent.thread.runtimeMode)
+                ? link.access
+                : parent.thread.runtimeMode,
+              undefined,
+              {
+                modelSelection: { instanceId, model },
+                supportedRuntimeModes: (yield* remoteProviders).find(
+                  (provider) => provider.providerInstanceId === instanceId,
+                )?.runtimeModes,
+              },
+            )
           : yield* resolveRuntimeMode(parent.thread.runtimeMode, input.runtimeMode);
       const interactionMode =
         input.interactionMode === undefined || input.interactionMode === "inherit"
@@ -433,7 +455,7 @@ const make = Effect.gen(function* () {
             ? {}
             : { autoCompactLimit: target.autoCompactLimit }),
           ...(target.planUsageOnly === undefined ? {} : { planUsageOnly: target.planUsageOnly }),
-          ...(runtimeMode === undefined ? {} : { runtimeMode }),
+          runtimeMode,
           ...(interactionMode === undefined ? {} : { interactionMode }),
           // Fork: the environment it runs in resolves the account on its own hub.
           ...(target.account ? { account: target.account } : {}),
@@ -449,10 +471,6 @@ const make = Effect.gen(function* () {
             title: parent.thread.title,
           },
         },
-      );
-      const link = yield* links.get(target.environmentId).pipe(
-        Effect.map(Option.getOrUndefined),
-        Effect.orElseSucceed(() => undefined),
       );
       const commandId = CommandId.make(
         `command:mcp:${encodeURIComponent(scope.requestNamespace)}:remote-delegate:${encodeURIComponent(key)}`,
