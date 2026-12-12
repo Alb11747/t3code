@@ -289,6 +289,7 @@ import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
+import { recordConnectionIdentity } from "./observability/ConnectionIdentity.fork.ts";
 import * as DefectReporter from "./observability/DefectReporter.ts";
 import * as EventLoopMonitor from "./observability/EventLoopMonitor.ts";
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
@@ -4782,6 +4783,7 @@ export const layer = Layer.unwrap(
         }
         const clientAnalyticsProps = readClientAnalyticsProps(request);
         yield* analytics.recordOwners(readClientOwners(request), "client");
+        yield* recordConnectionIdentity(session, clientAnalyticsProps);
         const reportProfiles = yield* serverBrowser.profileReporter;
         const ackWindow = parseSocketAckWindow(
           url.value.searchParams.get(SOCKET_ACK_WINDOW_QUERY_PARAM),

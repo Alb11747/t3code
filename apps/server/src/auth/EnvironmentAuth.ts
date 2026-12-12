@@ -119,6 +119,8 @@ export interface AuthenticatedSession {
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
   readonly proofKeyThumbprint?: string;
   readonly expiresAt?: DateTime.DateTime;
+  /** Fork: the Connections label, so traces can name a socket's client. */
+  readonly clientLabel?: string;
 }
 
 const serverAuthInternalErrorContext = {
@@ -855,6 +857,7 @@ export const make = Effect.gen(function* () {
         subject: session.subject,
         method: session.method,
         scopes: session.scopes,
+        clientLabel: clientSessionLabel(session.client),
         ...(session.proofKeyThumbprint ? { proofKeyThumbprint: session.proofKeyThumbprint } : {}),
         ...(session.expiresAt ? { expiresAt: session.expiresAt } : {}),
       })),
@@ -1630,6 +1633,7 @@ export const make = Effect.gen(function* () {
             subject: session.subject,
             method: session.method,
             scopes: session.scopes,
+            clientLabel: clientSessionLabel(session.client),
             ...(session.proofKeyThumbprint
               ? { proofKeyThumbprint: session.proofKeyThumbprint }
               : {}),
