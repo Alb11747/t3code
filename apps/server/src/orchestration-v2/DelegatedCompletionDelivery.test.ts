@@ -79,7 +79,9 @@ import {
 } from "./DelegatedTaskHold.fork.testkit.ts";
 import {
   verifyCancelDuringIdleCompactionKeepsReport,
+  verifyFollowUpCancelDuringIdleCompaction,
   verifyIdleCompactionJoinsFollowUp,
+  verifyRestartContinuationFromIdleCompaction,
 } from "./DelegatedIdleCompaction.fork.testkit.ts";
 
 const layerPlatformTest = Layer.merge(
@@ -2590,6 +2592,12 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
     );
     it.effect("a follow-up's idle compaction belongs to the follow-up", () =>
       verifyIdleCompactionJoinsFollowUp(seedFinishedChild),
+    );
+    it.effect("a follow-up cancelled during its idle compaction keeps its report", () =>
+      verifyFollowUpCancelDuringIdleCompaction(seedFinishedChild),
+    );
+    it.effect("a restart continuation from a follow-up's idle compaction stays its own", () =>
+      verifyRestartContinuationFromIdleCompaction(seedFinishedChild),
     );
 
     it.effect("checkpoint retry releases a pending sibling after its wake offer failed", () =>
