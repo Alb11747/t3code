@@ -2415,6 +2415,8 @@ const make = Effect.gen(function* () {
       providerInstanceId: task.providerInstanceId,
       model: task.model,
       executedModel: task.executedModel ?? null,
+      // The selection the other environment accepted, so callers see the options it runs with.
+      ...(task.modelSelection === undefined ? {} : { options: task.modelSelection.options ?? [] }),
       summary: task.result,
       resultContextTransferId: null,
       latestTerminalRunId: null,
