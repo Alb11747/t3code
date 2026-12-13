@@ -1,5 +1,11 @@
 import { ROUTER_WORK_QUOTA_PAUSE } from "../RouterQuotaPause.fork.ts";
-import { isConfiguredRouterHub } from "../../usage/ConfiguredRouterHub.fork.ts";
+import {
+  claudeRouterMarksKey,
+  makeClaudeRouterWorkMarks,
+  T3_ROUTER_HEADER,
+  withoutInheritedRouterHeaders,
+  type ClaudeRouterMarks,
+} from "./ClaudeRouterMarks.fork.ts";
 import {
   IDLE_COMPACTION_SEND_MARGIN_MS,
   idleCompactionRefusal,
@@ -7119,23 +7125,6 @@ export interface ClaudeAdapterV2Options {
   readonly installationGate?: ProviderInstallationGate.ProviderInstallationGate["Service"];
 }
 
-// Fork: T3 owns the work marks and handles wait-when-out through control/pin.
-const T3_ROUTER_HEADER = /^\s*x-t3-(?:router-(?:delegate|worker|coordinator)|wait-when-out):/im;
-interface ClaudeRouterMarks {
-  readonly routerDelegate: boolean;
-  readonly routerWorker: boolean;
-  readonly routerCoordinator: boolean;
-}
-const claudeRouterMarksKey = (marks: ClaudeRouterMarks) =>
-  (marks.routerDelegate ? ":router-delegate" : "") +
-  (marks.routerWorker ? ":router-worker" : "") +
-  (marks.routerCoordinator ? ":router-coordinator" : "");
-const withoutT3RouterHeaders = (headers: string) =>
-  headers
-    .split(/\r?\n/)
-    .filter((line) => !T3_ROUTER_HEADER.test(line))
-    .join("\n");
-
 export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   adapterOptions: ClaudeAdapterV2Options,
 ) {
@@ -7259,6 +7248,30 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
       return { ...homeSettings?.env, ...resolved.effective.env, ...launchArgSettings?.env };
     },
   );
+  // The endpoint a Claude process launched in `cwd` would call, when settings name one.
+  const configuredBaseUrl = Effect.fnUntraced(function* (cwd: string | null) {
+    const { flags } = parseCliArgs(adapterOptions.settings.launchArgs, claudeLaunchArgParseOptions);
+    const launchArgSettings = yield* readClaudeLaunchArgSettings({
+      settings: adapterOptions.settings,
+      cwd,
+      fileSystem,
+      path,
+    });
+    const settingsEnv = yield* recoverySettingsEnvironment(
+      cwd,
+      flags["setting-sources"],
+      launchArgSettings,
+    );
+    const configuredUrl = settingsEnv.ANTHROPIC_BASE_URL;
+    return typeof configuredUrl === "string"
+      ? configuredUrl
+      : adapterOptions.environment.ANTHROPIC_BASE_URL;
+  });
+
+  const { effectiveRouterWorkMarks, routerCoordinatorPending } = makeClaudeRouterWorkMarks({
+    configuredBaseUrl,
+    serverSettings,
+  });
   // The dispatch probe belongs to one maintenance message, on one endpoint.
   // Its scheduler begins this close to the deadline, so discard unused proof after this window.
   const idleCompactionProofs = new Map<
@@ -7477,64 +7490,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
   const announcedMcpSignIns = new Set<string>();
   const mcpSignInKey = (nativeThreadId: string, server: string) =>
     `${nativeThreadId}\u0000${server}`;
-
-  // The endpoint a Claude process launched in `cwd` would call, when settings name one.
-  const configuredBaseUrl = Effect.fnUntraced(function* (cwd: string | null) {
-    const { flags } = parseCliArgs(adapterOptions.settings.launchArgs, claudeLaunchArgParseOptions);
-    const launchArgSettings = yield* readClaudeLaunchArgSettings({
-      settings: adapterOptions.settings,
-      cwd,
-      fileSystem,
-      path,
-    });
-    const settingsEnv = yield* recoverySettingsEnvironment(
-      cwd,
-      flags["setting-sources"],
-      launchArgSettings,
-    );
-    const configuredUrl = settingsEnv.ANTHROPIC_BASE_URL;
-    return typeof configuredUrl === "string"
-      ? configuredUrl
-      : adapterOptions.environment.ANTHROPIC_BASE_URL;
-  });
-
-  // Fork: the router work marks this turn's process would send. Only a configured hub gets them,
-  // so a mark without one must not change the query key and replace a live process for nothing.
-  const effectiveRouterWorkMarks = Effect.fnUntraced(function* (
-    policy: Pick<
-      ProviderAdapter.ProviderAdapterV2RuntimePolicy,
-      "cwd" | "routerDelegate" | "routerWorker" | "routerCoordinator"
-    >,
-  ) {
-    const none: ClaudeRouterMarks = {
-      routerDelegate: false,
-      routerWorker: false,
-      routerCoordinator: false,
-    };
-    if (!policy.routerDelegate && !policy.routerWorker && !policy.routerCoordinator) return none;
-    if (Option.isNone(serverSettings)) return none;
-    // An unreadable settings file must not fail a turn that could reuse its live process.
-    const baseUrl = yield* configuredBaseUrl(policy.cwd).pipe(
-      Effect.catch((cause) =>
-        Effect.logWarning("Could not read Claude settings for router work marks.", {
-          cwd: policy.cwd,
-          cause,
-        }).pipe(Effect.as(undefined)),
-      ),
-    );
-    if (baseUrl === undefined || customClaudeApiEndpointHost(baseUrl) === undefined) return none;
-    const hub = yield* serverSettings.value.getSettings.pipe(
-      Effect.map(({ usageLimitSources }) => isConfiguredRouterHub(baseUrl, usageLimitSources)),
-      Effect.orElseSucceed(() => false),
-    );
-    return hub
-      ? {
-          routerDelegate: policy.routerDelegate === true,
-          routerWorker: policy.routerWorker === true,
-          routerCoordinator: policy.routerCoordinator === true,
-        }
-      : none;
-  });
 
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
@@ -17430,30 +17385,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const dropThinking =
             turnInput.recovery === "drop_thinking" || turnInput.dropMismatchedThinking;
           let routerWorkMarked = false;
-          const inheritedHeaders = queryOptions.env?.ANTHROPIC_CUSTOM_HEADERS;
-          if (inheritedHeaders !== undefined && T3_ROUTER_HEADER.test(inheritedHeaders))
-            queryOptions = {
-              ...queryOptions,
-              env: {
-                ...queryOptions.env,
-                ANTHROPIC_CUSTOM_HEADERS: withoutT3RouterHeaders(inheritedHeaders),
-              },
-            };
-          const inlineSettings = queryOptions.settings;
-          if (typeof inlineSettings === "object") {
-            const headers = inlineSettings.env?.ANTHROPIC_CUSTOM_HEADERS;
-            if (typeof headers === "string" && T3_ROUTER_HEADER.test(headers))
-              queryOptions = {
-                ...queryOptions,
-                settings: {
-                  ...inlineSettings,
-                  env: {
-                    ...inlineSettings.env,
-                    ANTHROPIC_CUSTOM_HEADERS: withoutT3RouterHeaders(headers),
-                  },
-                },
-              };
-          }
+          queryOptions = withoutInheritedRouterHeaders(queryOptions);
           if (
             dropThinking ||
             idleCompaction !== undefined ||
@@ -19374,6 +19306,10 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           getModelContextWindow: (selection) => claudeContextWindow(selection) ?? undefined,
           events: Stream.fromEffectRepeat(Queue.take(events)),
           backgroundTasksEndWithProcess: true,
+          routerCoordinatorPendingForThread: (providerThread, coordinator) =>
+            Ref.get(queryContext).pipe(
+              Effect.flatMap((live) => routerCoordinatorPending(live, providerThread, coordinator)),
+            ),
           hasPendingBackgroundWork: Effect.gen(function* () {
             // A wakeup can be up to an hour out, past the idle timeout, and dies with the process.
             if (
@@ -19408,24 +19344,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             return false;
           }),
-          routerCoordinatorPendingForThread: Effect.fnUntraced(
-            function* (providerThread, coordinator) {
-              const live = yield* Ref.get(queryContext);
-              if (
-                live === null ||
-                live.stopping ||
-                live.nativeThreadId !== providerThread.nativeThreadRef?.nativeId
-              )
-                return false;
-              // Off a hub the mark is never sent, so nothing waits for a restart.
-              const wanted = yield* effectiveRouterWorkMarks({
-                cwd: live.settingsCwd,
-                routerCoordinator: coordinator,
-              });
-              return wanted.routerCoordinator !== live.routerMarks.routerCoordinator;
-            },
-            Effect.orElseSucceed(() => false),
-          ),
           // Untraced: the run's event stream calls this once per provider event.
           hasPendingBackgroundWorkForThread: Effect.fnUntraced(function* (providerThread, options) {
             const requestedNativeThreadId = providerThread.nativeThreadRef?.nativeId;

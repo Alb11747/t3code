@@ -1,10 +1,13 @@
-import { isConfiguredRouterHub } from "../../usage/ConfiguredRouterHub.fork.ts";
 import { codexDispatchRejectionId } from "../../usage/codexAdmission.fork.ts";
 import { codexRouteKey } from "../../usage/CodexRouteAdmission.fork.ts";
 import { pipe } from "effect/Function";
 import { claudeGatewayQuotaFailure as gatewayQuotaFailure } from "./claudeGatewayQuota.fork.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as HubModelAliases from "../../provider/HubModelAliases.fork.ts";
+import {
+  CodexAdmissionConfigUnavailableError,
+  makeCodexWorkspaceFunding,
+} from "./CodexWorkspaceFunding.fork.ts";
 import { brokenRuntimeError } from "../../provider/providerCompatibility.ts";
 import {
   revertCodexThread,
@@ -52,7 +55,6 @@ import {
   buildCodexInitializeParams,
   codexAppServerEnvironment,
   codexAccountEmail,
-  codexRouteBaseUrl,
   codexDefaultReasoningEffortOverride,
   resolveCodexAppServerArgs,
 } from "../../provider/CodexProvider.ts";
@@ -694,16 +696,6 @@ class CodexAppServerUnresponsiveError extends Schema.TaggedError<CodexAppServerU
   }
 }
 
-// Admission's own launch read failed; the start fails here only where a failed read did before.
-class CodexAdmissionConfigUnavailableError extends Schema.TaggedError<CodexAdmissionConfigUnavailableError>()(
-  "CodexAdmissionConfigUnavailableError",
-  {},
-) {
-  override get message() {
-    return "Could not read the Codex workspace config.";
-  }
-}
-
 class CodexAppServerRetiredError extends Schema.TaggedError<CodexAppServerRetiredError>()(
   "CodexAppServerRetiredError",
   {},
@@ -972,7 +964,6 @@ function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
   }
 }
 
-const decodeAdmittedConfig = Schema.decodeUnknownEffect(CodexSchema.V2ConfigReadResponse__Config);
 const isCodexReasoningSummary = Schema.is(CodexSchema.V2TurnStartParams__ReasoningSummary);
 const isCodexCyberAccessProgram = Schema.is(CodexSchema.V2TurnStartParams__CyberAccessProgram);
 
@@ -2639,39 +2630,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             );
         // Fork: funding and T3's router work marks share one header key per loaded thread.
         const requestedFunding = codexRouterHeaderKey;
-        const verifiedFunding = Effect.fnUntraced(function* (
-          policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy | undefined,
-          config: unknown,
-        ) {
-          const marked = policy?.routerDelegate || policy?.routerWorker;
-          const hub =
-            marked && settings !== undefined
-              ? yield* settings.getSettings.pipe(
-                  Effect.map(({ usageLimitSources }) =>
-                    isConfiguredRouterHub(codexRouteBaseUrl(config), usageLimitSources),
-                  ),
-                  Effect.orElseSucceed(() => false),
-                )
-              : false;
-          return requestedFunding(policy, hub);
-        });
-        // Fork: an admitted turn launches from the config admission read, never its own read.
-        const workspaceConfig = Effect.fn("CodexAdapterV2.workspaceConfig")(function* (
-          cwd: string | null | undefined,
-          admitted: ProviderAdapter.ProviderAdapterV2RuntimePolicy["codexAdmission"],
-        ) {
-          if (admitted === undefined) {
-            const response = yield* client.request("config/read", {
-              ...(cwd == null ? {} : { cwd }),
-              includeLayers: false,
-            });
-            return response.config;
-          }
-          if (admitted.config === undefined)
-            return yield* new CodexAdmissionConfigUnavailableError();
-          return yield* decodeAdmittedConfig(admitted.config).pipe(
-            Effect.mapError(() => new CodexAdmissionConfigUnavailableError()),
-          );
+        const { verifiedFunding, workspaceConfig } = makeCodexWorkspaceFunding({
+          client,
+          settings,
         });
         // The effective workspace config sets both thread-local MCP servers and proxy funding.
         const readThreadConfig = Effect.fn("CodexAdapterV2.readThreadConfig")(function* (
