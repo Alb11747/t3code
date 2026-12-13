@@ -27,8 +27,18 @@ if [[ $# == 1 ]]; then
   git config core.hooksPath /dev/null
   git fetch --no-tags "$fork_url" +refs/heads/main:refs/remotes/origin/main
   sync_docs_only "$main_sha" "$(git rev-parse refs/remotes/origin/main)" || die "Fork main changed; request is stale."
-  if sync_in_progress; then git rebase --abort 2>/dev/null || git reset -q --merge; fi
+  if sync_in_progress; then
+    # Keep the stopped attempt's edits, including unstaged resolutions, before clearing it.
+    snapshot=$(mktemp "$resolver_home/logs/$(git branch --show-current | tr / -)-stopped-XXXXXXXX.patch")
+    git diff --binary HEAD >"$snapshot"
+    echo "Saved the stopped attempt's changes to $snapshot."
+    git rebase --abort 2>/dev/null || git reset -q --merge
+  fi
   [[ -z $(git status --porcelain) ]] || die "Resolver checkout has unrelated changes; inspect before retrying."
+  if [[ -f $resolver_home/logs/$1-reused.tsv ]]; then
+    archive=$(mktemp "$resolver_home/logs/$1-previous-XXXXXXXX.tsv")
+    mv "$resolver_home/logs/$1-reused.tsv" "$archive"
+  fi
   git checkout -B "resolve/$1" "$main_sha"
   git show "$main_sha:fork/scripts/sync-upstream.sh" >"$script"
   : >"$resolver_home/logs/$1-prepare.log"

@@ -22,6 +22,13 @@ if [[ $stopped_sha != "$upstream_sha" ]]; then
     die "Add --allow-empty only if that comparison shows no changes are needed."
   fi
 fi
+reused_log="$resolver_home/logs/$1-reused.tsv"
+if [[ -s $reused_log ]]; then
+  unreviewed=$(cut -f1 "$reused_log" | while IFS= read -r path; do
+    grep -qxF "Reviewed reused resolution: $path" "$summary_file" || printf '%s\n' "$path"
+  done)
+  [[ -z $unreviewed ]] || die "The summary must acknowledge each reused resolution with 'Reviewed reused resolution: <path>'. Missing: $unreviewed"
+fi
 published_main=$(remote_main)
 git merge-base --is-ancestor "$published_main" HEAD ||
   die "Main moved. Run prepare-sync.sh $1 --continue, then repeat validation and review."

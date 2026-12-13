@@ -1,6 +1,15 @@
 const assert = require("node:assert/strict");
 const { execFileSync, spawnSync } = require("node:child_process");
-const { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
+const {
+  existsSync,
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} = require("node:fs");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
@@ -196,6 +205,9 @@ function fixture(t, result, staleResult) {
     setLedger: (ledger) => writeFileSync(ledgerPath, JSON.stringify(ledger)),
     state: () => JSON.parse(readFileSync(statePath, "utf8")),
     summary: summary.replaceAll("\\", "/"),
+    root,
+    repo,
+    remote,
   };
 }
 
@@ -313,4 +325,167 @@ test("the guard allows only regular docs before checks or publication", (t) => {
   f.git("update-index", "--chmod=+x", "README.md");
   f.git("commit", "-qm", "make executable");
   assert.equal(f.check(f.git("rev-parse", "HEAD^"), f.git("rev-parse", "HEAD")), 3);
+});
+
+// Request 1 stops merging upstream2 into main; resolve/5 resolved the same
+// main against upstream1, where only c.txt's upstream side differs.
+function reuseFixture(t) {
+  const f = fixture(t, "success", "failure");
+  const write = (files) => {
+    for (const [name, content] of Object.entries(files)) {
+      mkdirSync(path.dirname(path.join(f.repo, name)), { recursive: true });
+      writeFileSync(path.join(f.repo, name), content);
+    }
+    f.git("add", "-A");
+  };
+  const files = ["a.txt", "b.txt", "c.txt", "markers.txt", "fork/CHANGES.md"];
+  const all = (content) => Object.fromEntries(files.map((name) => [name, `${content}\n`]));
+  const rev = () => f.git("rev-parse", "HEAD");
+  write(all("base"));
+  f.git("commit", "-qm", "base");
+  f.git("checkout", "-qb", "upstream");
+  write(all("upstream"));
+  f.git("commit", "-qm", "upstream 1");
+  const upstream1 = rev();
+  write({ "c.txt": "upstream again\n" });
+  f.git("commit", "-qm", "upstream 2");
+  const upstream2 = rev();
+  write({ "d.txt": "later\n" });
+  f.git("commit", "-qm", "upstream 3");
+  const upstream3 = rev();
+  f.git("checkout", "-q", "main");
+  write(all("fork"));
+  f.git("commit", "-qm", "fork");
+  const main = rev();
+  const resolve = (branch, upstream, setup = () => {}) => {
+    f.git("checkout", "-qB", branch, main);
+    setup();
+    try {
+      f.git("merge", "-q", "--no-edit", upstream);
+    } catch {
+      // Conflicts are the point; the resolution below commits the merge.
+    }
+    write(Object.fromEntries(files.map((name) => [name, `resolved ${name}\n`])));
+    write({ "markers.txt": "<<<<<<< unresolved\n" + "x".repeat(256_000) });
+    f.git("commit", "-q", "--no-edit");
+    return rev();
+  };
+  const earlier = resolve("resolve/5", upstream1);
+  f.git("checkout", "-qb", "resolve/10");
+  write({ "b.txt": "review fix\n" });
+  f.git("commit", "-qm", "review fix");
+  resolve("resolve/6", upstream3);
+  resolve("resolve/7", upstream1, () =>
+    f.git(
+      "commit",
+      "-q",
+      "--allow-empty",
+      "-m",
+      "retire",
+      "-m",
+      `This reverts commit ${"a".repeat(40)}.`,
+    ),
+  );
+  resolve("resolve/8", upstream1, () => f.git("commit", "-q", "--allow-empty", "-m", "newer main"));
+  f.git("checkout", "-qB", "resolve/9", main);
+  f.git("commit", "-q", "--allow-empty", "-m", "not a merge");
+  f.git("checkout", "-qB", "resolve/1", main);
+  assert.throws(() => f.git("merge", "-q", "--no-edit", upstream2));
+  f.git("push", "-q", f.remote, "main");
+  f.setLedger({
+    ...f.ledger(),
+    status: "claimed",
+    main_sha: main,
+    upstream_sha: upstream2,
+    stopped_commit: upstream2,
+  });
+  f.setState({ ...f.state(), main });
+  const read = (name) => readFileSync(path.join(f.repo, name), "utf8");
+  const reusedLog = path.join(f.root, "logs", "1-reused.tsv");
+  return { ...f, write, read, earlier, files, reusedLog };
+}
+
+test("reuse copies only untouched conflicts with identical inputs and stages nothing", (t) => {
+  const f = reuseFixture(t);
+  writeFileSync(path.join(f.repo, "b.txt"), "agent edit\n");
+  const result = f.run("reuse-resolution.sh", "resolve/5");
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(f.read("a.txt"), "resolved a.txt\n");
+  assert.equal(f.read("b.txt"), "agent edit\n");
+  assert.match(f.read("c.txt"), /^<<<<<<< /m);
+  assert.match(f.read("fork/CHANGES.md"), /^<<<<<<< /m);
+  assert.match(result.stdout, /b\.txt\tworktree already edited/);
+  assert.match(result.stdout, /markers\.txt\tearlier resolution has conflict markers/);
+  assert.match(result.stdout, /c\.txt\tdifferent conflict inputs/);
+  assert.match(result.stdout, /fork\/CHANGES\.md\texcluded path/);
+  assert.notEqual(f.git("ls-files", "-u", "--", "a.txt"), "");
+  assert.equal(readFileSync(f.reusedLog, "utf8"), `a.txt\t${f.earlier}\n`);
+  assert.equal(existsSync(path.join(f.repo, ".git", "rr-cache")), false);
+  assert.deepEqual(
+    readdirSync(f.root).filter((name) => name.startsWith("reuse.")),
+    [],
+  );
+});
+
+test("reuse skips changed modes and files edited in later review commits", (t) => {
+  const f = reuseFixture(t);
+  chmodSync(path.join(f.repo, "a.txt"), 0o755);
+  const result = f.run("reuse-resolution.sh", "resolve/10");
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /a\.txt\t.*mode/);
+  assert.match(result.stdout, /b\.txt\tchanged after/);
+  assert.equal(existsSync(f.reusedLog), false);
+});
+
+test("reuse rejects stale, newer-main, differently retired, non-merge and own sources", (t) => {
+  const f = reuseFixture(t);
+  for (const [branch, reason] of [
+    ["resolve/6", /outside this request's pin/],
+    ["resolve/7", /retired different fork patches/],
+    ["resolve/8", /does not contain/],
+    ["resolve/9", /must end at its upstream merge/],
+    ["resolve/1", /not this one/],
+    ["resolve/2", /No local resolve\/2/],
+    ["main", /Usage/],
+  ]) {
+    const result = f.run("reuse-resolution.sh", branch);
+    assert.equal(result.status, 1, branch);
+    assert.match(result.stderr, reason, branch);
+  }
+  assert.match(f.read("a.txt"), /^<<<<<<< /m);
+  assert.equal(existsSync(f.reusedLog), false);
+});
+
+test("publication requires acknowledging each reused resolution", (t) => {
+  const f = reuseFixture(t);
+  assert.equal(f.run("reuse-resolution.sh", "resolve/5").status, 0);
+  f.write(
+    Object.fromEntries(f.files.filter((name) => name !== "a.txt").map((name) => [name, "done\n"])),
+  );
+  f.git("add", "a.txt");
+  f.git("commit", "-q", "--no-edit");
+  const missing = f.run("publish-candidate.sh", f.summary);
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /Missing: a\.txt\nb\.txt/);
+  assert.deepEqual(f.state().dispatches, []);
+  writeFileSync(f.summary, "Validated fixture.\nReviewed reused resolution: a.txt\n");
+  assert.match(f.run("publish-candidate.sh", f.summary).stderr, /Missing: b\.txt$/m);
+  writeFileSync(
+    f.summary,
+    "Validated fixture.\nReviewed reused resolution: a.txt\nReviewed reused resolution: b.txt\n",
+  );
+  const published = f.run("publish-candidate.sh", f.summary);
+  assert.equal(published.status, 0, published.stderr);
+  assert.deepEqual(f.state().dispatches, ["mode=resume"]);
+});
+
+test("restarting a request saves the stopped attempt's unstaged resolutions first", (t) => {
+  const f = reuseFixture(t);
+  writeFileSync(path.join(f.repo, "b.txt"), "unstaged resolution\n");
+  f.run("prepare-sync.sh");
+  const [snapshot] = readdirSync(path.join(f.root, "logs")).filter((name) =>
+    /^resolve-1-stopped-\w+\.patch$/.test(name),
+  );
+  assert.ok(snapshot);
+  assert.match(readFileSync(path.join(f.root, "logs", snapshot), "utf8"), /\+unstaged resolution/);
 });

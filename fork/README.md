@@ -921,6 +921,8 @@ fork/scripts/sync-upstream.sh --onto <full upstream SHA> # exit 2 = conflict
 # validate as _Adding a change_, step 5, then push: git push origin HEAD:main
 ```
 
+To carry over an earlier request's committed resolution, claim the new request on Lazarus and use `reuse-resolution.sh` as in `T3-RESOLVER.md` step 4. It copies only whole files whose conflict inputs and retirements match exactly, stages nothing, and publication requires a `Reviewed reused resolution: <path>` line in the summary for each copied file. Restarting a request saves any stopped attempt's changes to `logs/<branch>-stopped-<time>.patch` before clearing it.
+
 After a local push to main, close the tracking issue with the resolution and
 checks. Alternatively publish a candidate with the resolver
 helpers and use resume/review/promotion.
