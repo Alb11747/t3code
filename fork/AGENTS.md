@@ -52,7 +52,7 @@ These rules apply throughout the fork, including diagnosis, reviews, upstream wo
 
 ## Syncs and releases
 
-- Let the nightly watchdog batch ordinary upstream syncs. Check for open sync requests before pushing. Only a workflow fix needed by that sync may land while it is open. Watch and resume an owned sync blocker automatically, or claim and resolve a stuck one. See [waiting](README.md#waiting-for-a-sync) and [recovery](README.md#a-stuck-sync).
+- Let the nightly watchdog batch ordinary upstream syncs. Check for open sync requests before pushing. Only a workflow fix needed by that sync may land while it is open. Close a sync request older than 48 hours if no significant work has been done, so abandoned requests stop blocking main. Otherwise resume owned work or claim a stuck sync. See [waiting](README.md#waiting-for-a-sync) and [recovery](README.md#a-stuck-sync).
 - Never merge a sync review PR to promote a candidate. Review and prove the exact candidate SHA, then dispatch promotion. Keep one owner, preserve the pinned upstream SHA and stop if the refs move. See [sync procedure](README.md#syncing-with-upstream).
 - Retire superseded fork patches when fetched upstream fixes the bug, even if our PR closed unmerged. Confirm with the repro and keep upstream's fix intact when removing the fork diff. See [patch retirement](README.md#adding-a-change).
 - Let upstream PR review settle before carrying a fix to fork `main`. After release, batch polish until a human requests a follow-up and fix user-facing regressions promptly. See [release lineage](README.md#release-lineage).
