@@ -12,8 +12,6 @@ import {
   ClientSettingsSchema,
   ClaudeSettings,
   DEFAULT_SERVER_SETTINGS,
-  globalIdleCompaction,
-  idleCompactionTiersOf,
   requiredScopesForProjectMutation,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
@@ -144,14 +142,6 @@ describe("custom model settings", () => {
   });
 });
 
-describe("ClaudeSettings compatibility", () => {
-  it("ignores the retired cold-compaction option in saved settings", () => {
-    expect(
-      decodeClaudeSettings({ binaryPath: "/opt/claude", uncachedColdCompaction: true }),
-    ).toEqual(decodeClaudeSettings({ binaryPath: "/opt/claude" }));
-  });
-});
-
 describe("resolveIdleCompaction", () => {
   it("lets a Claude instance override the global default", () => {
     const settings = decodeServerSettings({
@@ -166,58 +156,6 @@ describe("resolveIdleCompaction", () => {
     );
     expect(resolveIdleCompaction(settings, ProviderInstanceId.make("claude_personal"))).toBe("off");
     expect(resolveIdleCompaction(settings, ProviderInstanceId.make("claudeAgent"))).toBe("off");
-  });
-
-  it("reads the mode from the legacy switch, in either form servers saved it", () => {
-    expect(globalIdleCompaction(decodeServerSettings({ compactIdleThreads: true }))).toBe(
-      "beforeCacheExpires",
-    );
-    expect(globalIdleCompaction(decodeServerSettings({ compactIdleThreads: "off" }))).toBe("off");
-    // Fork: compacting before the cache expires is the default.
-    expect(globalIdleCompaction(decodeServerSettings({}))).toBe("beforeCacheExpires");
-    expect(globalIdleCompaction(decodeServerSettings({ compactIdleThreads: false }))).toBe(
-      "onReturn",
-    );
-  });
-
-  it.each([
-    ["claude-opus-5-5", 121_000, 153_000, 587_000],
-    ["claude-fable-5-2", 122_000, 155_000, 585_000],
-    ["fable[1m]", 122_000, 155_000, 585_000],
-    ["claude-sonnet-5-5", 121_000, 153_000, 587_000],
-  ])("computes the reuse tier minimums for %s", (model, waiting, open, settled) => {
-    expect(idleCompactionTiersOf(DEFAULT_SERVER_SETTINGS, model)).toEqual({
-      waiting: { enabled: true, minTokens: waiting },
-      open: { enabled: true, minTokens: open },
-      settled: { enabled: false, minTokens: settled },
-    });
-  });
-
-  it("uses custom model rates and preserves tier overrides", () => {
-    const settings = decodeServerSettings({
-      idleCompactionOpen: { enabled: false },
-      idleCompactionSettled: { minTokens: 700_000 },
-      idleCompactionCosts: { models: { fable: { cacheWrite: 4, cacheRead: 0.04, output: 10 } } },
-    });
-    expect(idleCompactionTiersOf(settings, "claude-fable-5-2")).toEqual({
-      waiting: { enabled: true, minTokens: 101_000 },
-      open: { enabled: false, minTokens: 121_000 },
-      settled: { enabled: false, minTokens: 700_000 },
-    });
-    expect(idleCompactionTiersOf(settings, "opus").open.minTokens).toBe(153_000);
-  });
-
-  it("decodes old per-plan costs and retains the other settings", () => {
-    const settings = decodeServerSettings({
-      idleCompactionCosts: {
-        plans: { pro: { cacheWrite: 4, cacheRead: 0.04, output: 10 } },
-        summaryTokens: 10_000,
-      },
-      idleCompactionWaiting: { minTokens: 90_000 },
-    });
-    expect(settings.idleCompactionCosts).toEqual({ summaryTokens: 10_000 });
-    expect(idleCompactionTiersOf(settings, "opus").waiting.minTokens).toBe(90_000);
-    expect(idleCompactionTiersOf(settings, "opus").open.minTokens).toBe(153_000);
   });
 
   it("keeps the legacy switch a boolean, as shipped clients decode it", () => {

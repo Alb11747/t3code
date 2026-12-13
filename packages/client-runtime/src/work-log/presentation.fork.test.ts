@@ -1,0 +1,75 @@
+import { expect, it } from "vite-plus/test";
+import { mFallback } from "gt-i18n";
+import { ThreadId } from "@t3tools/contracts";
+import {
+  contextCompactionLabel,
+  reportingThreadNoticePresentation,
+  systemNoticeLabel,
+} from "./presentation.js";
+
+it("explains a skipped idle compaction distinctly from a stopped compaction", () => {
+  expect(contextCompactionLabel({ status: "cancelled" })).toBe("Context compaction stopped");
+  expect(
+    contextCompactionLabel({
+      status: "cancelled",
+      skipped: true,
+      summary: "The warm account was unavailable.",
+    }),
+  ).toBe("Idle compaction skipped · The warm account was unavailable.");
+});
+
+it("words a router account switch from its accounts, not the server's text", () => {
+  expect(
+    systemNoticeLabel({
+      message: "server-authored English",
+      accountSwitch: { from: "work", to: "spare (Pro)" },
+    }),
+  ).toBe("Switched from work to spare (Pro): work ran out of usage.");
+  expect(systemNoticeLabel({ message: "Other notice" })).toBe("Other notice");
+});
+
+it("localizes the compaction warning and retains the router's reason", () => {
+  const labels: Parameters<typeof mFallback>[0][] = [];
+  expect(
+    systemNoticeLabel(
+      { message: "Automatic compaction was skipped. The warm cache expired." },
+      (label) => {
+        labels.push(label);
+        return mFallback(label);
+      },
+    ),
+  ).toBe("Automatic compaction was skipped. The warm cache expired.");
+  expect(labels).toEqual(["Automatic compaction was skipped."]);
+});
+
+it("recovers the reporter title and summary from an older notification without exposing its ID", () => {
+  const childThreadId = ThreadId.make("reporter:from:another:project");
+  const notice = {
+    source: { kind: "reporting_thread" as const, childThreadId },
+    outcome: "updated" as const,
+    summary: `Thread "Quota watch" (${childThreadId}) needs input`,
+  };
+  expect(reportingThreadNoticePresentation(notice, undefined)).toEqual({
+    title: "Quota watch",
+    detail: "needs input",
+    status: null,
+    statusLabel: "Updated",
+  });
+  expect(reportingThreadNoticePresentation(notice, "Current title")?.title).toBe("Current title");
+  expect(
+    reportingThreadNoticePresentation(
+      {
+        ...notice,
+        outcome: "completed",
+        summary: `Thread "Quota watch" (${childThreadId}) finished`,
+      },
+      undefined,
+    ),
+  ).toMatchObject({ title: "Quota watch", detail: null, statusLabel: "Finished" });
+  expect(
+    reportingThreadNoticePresentation(
+      { ...notice, summary: `Thread ${childThreadId} is held` },
+      undefined,
+    ),
+  ).toMatchObject({ title: "Reporting thread", detail: "is held" });
+});
