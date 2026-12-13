@@ -152,6 +152,7 @@ import {
   delegatedTaskRuns,
   runOutcome,
 } from "../orchestration-v2/RestartBackgroundNote.ts";
+import { followUpOwnedRuns } from "../orchestration-v2/FollowUpRunOwnership.fork.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { canonicalAbsolutePath } from "../orchestration-v2/threadPathUse.fork.ts";
 import { placeholderThreadTitle } from "../orchestration-v2/placeholderThreadTitle.ts";
@@ -953,6 +954,19 @@ function directAppOwnedChildTasks(
       task.origin === "app_owned" &&
       task.childThreadId === target.thread.id,
   );
+}
+
+// Attribute older, untagged wakes consistently for status and read acknowledgments.
+function attributedRuns({
+  runs,
+  messages,
+}: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">) {
+  if (!runs.some((run) => run.delegatedTaskId !== undefined)) return runs;
+  const { owned } = followUpOwnedRuns(runs, messages);
+  return runs.map((run) => {
+    const delegatedTaskId = owned.get(run.id);
+    return delegatedTaskId === undefined ? run : { ...run, delegatedTaskId };
+  });
 }
 
 // The child's transfers include the results it sent, so the parent's transfers are never read.
@@ -2701,7 +2715,7 @@ const make = Effect.gen(function* () {
     if (task.childThreadId === null) {
       return yield* readRemoteTask(scope, task, waitTimedOut, acknowledgeTerminal);
     }
-    const childControls = yield* threadManagement
+    const records = yield* threadManagement
       .getThreadRecords(
         task.childThreadId,
         [
@@ -2718,6 +2732,7 @@ const make = Effect.gen(function* () {
         { messageRoles: ["user"], omitSettledLeafNodes: true, omitSettledSubagents: true },
       )
       .pipe(Effect.mapError(threadManagementFailure));
+    const childControls = { ...records, runs: attributedRuns(records) };
     const childRun = delegatedTaskRun(childControls, task);
     const progress = delegatedTaskProgress(childControls, {
       unsettled: task.result === null && task.cancelledRunId === undefined,
@@ -2725,7 +2740,12 @@ const make = Effect.gen(function* () {
     const followupRuns =
       childRun?.delegatedTaskId === task.id ? delegatedTaskRuns(childControls, task.id) : undefined;
     const taskResultRun =
-      followupRuns === undefined ? progress.resultRun : delegatedTaskResultRun(followupRuns);
+      followupRuns === undefined
+        ? delegatedTaskProgress({
+            ...childControls,
+            runs: childControls.runs.filter((run) => run.delegatedTaskId === undefined),
+          }).resultRun
+        : delegatedTaskResultRun(followupRuns);
     const taskWorkState =
       followupRuns === undefined
         ? progress.state
@@ -5342,6 +5362,20 @@ const make = Effect.gen(function* () {
           if (acknowledged.size > 0) yield* dropReadReportToNotices(parent.thread.id, acknowledged);
         }
       }
+      let taskTarget = target;
+      if (
+        parent !== undefined &&
+        target.thread.lineage.parentThreadId === parent.thread.id &&
+        target.runs.some((run) => run.delegatedTaskId !== undefined)
+      ) {
+        const { messages } = yield* threadManagement
+          .getThreadRecords(target.thread.id, ["messages"], {
+            messageRoles: ["user"],
+            delegatedTaskMessagesOnly: true,
+          })
+          .pipe(Effect.mapError(threadManagementFailure));
+        taskTarget = { ...target, runs: attributedRuns({ runs: target.runs, messages }) };
+      }
       const tasks =
         parent === undefined
           ? []
@@ -5350,18 +5384,18 @@ const make = Effect.gen(function* () {
                 thread: parent.thread,
                 subagents: yield* loadTasks(
                   parent.thread.id,
-                  directChildTaskIds(target, returnedRunIds),
+                  directChildTaskIds(taskTarget, returnedRunIds),
                 ),
               },
-              target,
+              taskTarget,
               returnedRunIds,
             );
       // A read past the end of an item's text shows the agent nothing to acknowledge.
       const readPastEnd = (input.textOffset ?? 0) > 0 && items.every((item) => !item.text);
       if (parent !== undefined && scope.thread !== undefined && tasks.length > 0 && !readPastEnd) {
         for (const task of tasks) {
-          const transfer = taskResultTransfer(parent.thread.id, target, task);
-          const resultRunId = transfer?.sourcePoint.runId ?? delegatedTaskRun(target, task)?.id;
+          const transfer = taskResultTransfer(parent.thread.id, taskTarget, task);
+          const resultRunId = transfer?.sourcePoint.runId ?? delegatedTaskRun(taskTarget, task)?.id;
           const resultRunIds = resultRunId === undefined ? [] : [resultRunId];
           const resultRecords = yield* threadManagement
             .getThreadRecords(target.thread.id, ["messages", "turnItems"], {
@@ -5376,7 +5410,7 @@ const make = Effect.gen(function* () {
               parentThreadId: parent.thread.id,
               items,
               task,
-              target: { ...target, ...resultRecords },
+              target: { ...taskTarget, ...resultRecords },
             })
           ) {
             yield* readTask(

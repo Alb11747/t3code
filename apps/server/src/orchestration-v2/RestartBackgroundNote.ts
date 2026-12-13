@@ -17,6 +17,8 @@ import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2Pe
 import * as DateTime from "effect/DateTime";
 import { latestRootProviderFailure, runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 
+import { followUpOwnedRuns } from "./FollowUpRunOwnership.fork.ts";
+
 type Work = OrchestrationV2RestartCancelledBackgroundWork;
 type Attempt = Pick<OrchestrationV2RunAttempt, "id" | "runId">;
 
@@ -324,33 +326,13 @@ export function delegatedTaskRuns(
   projection: {
     readonly runs: ReadonlyArray<OrchestrationV2Run>;
     readonly messages: ReadonlyArray<
-      Pick<OrchestrationV2ConversationMessage, "runId" | "delegatedCompletion">
+      Pick<OrchestrationV2ConversationMessage, "id" | "runId" | "delegatedCompletion">
     >;
   },
   taskId: NodeId,
 ): ReadonlyArray<OrchestrationV2Run> {
-  const owned = new Set(
-    projection.runs.filter((run) => run.delegatedTaskId === taskId).map((run) => run.id),
-  );
-  const untagged = new Set(
-    projection.runs.filter((run) => run.delegatedTaskId === undefined).map((run) => run.id),
-  );
-  for (let grew = owned.size > 0; grew;) {
-    grew = false;
-    for (const { runId, delegatedCompletion } of projection.messages) {
-      if (
-        runId === null ||
-        !untagged.has(runId) ||
-        owned.has(runId) ||
-        delegatedCompletion === undefined ||
-        !owned.has(delegatedCompletion.parentRunId)
-      )
-        continue;
-      owned.add(runId);
-      grew = true;
-    }
-  }
-  return projection.runs.filter((run) => owned.has(run.id));
+  const { owned } = followUpOwnedRuns(projection.runs, projection.messages);
+  return projection.runs.filter((run) => (run.delegatedTaskId ?? owned.get(run.id)) === taskId);
 }
 
 /**

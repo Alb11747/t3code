@@ -216,6 +216,7 @@ import {
   latestRestartContinuation,
   runOutcome,
 } from "./RestartBackgroundNote.ts";
+import { followUpOwnedRuns } from "./FollowUpRunOwnership.fork.ts";
 import {
   isBufferedProviderNotification,
   isUndeliveredMailboxSteer,
@@ -9895,6 +9896,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // A run the thread queues for itself continues the task of the run that sent it.
     const continuedTaskId =
       routerQuotaContinuationTaskId ??
+      // A completion starts work on behalf of the run that spawned the delegate.
+      projection.runs.find((run) => run.id === command.delegatedCompletion?.parentRunId)
+        ?.delegatedTaskId ??
       // Fork: T3's idle compaction belongs to the task whose run it follows, so a restart, cancel
       // or wake after it still finds that task.
       (command.idleCompaction === "beforeCacheExpires" &&
@@ -20038,6 +20042,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     },
   );
 
+  // Fork: reads wake parents older than the control window until every chain ends.
+  const readFollowUpOwnedRuns = Effect.fn("Orchestrator.readFollowUpOwnedRuns")(function* (
+    childThreadId: ThreadId,
+    controls: Pick<DelegatedChildControls, "runs" | "messages">,
+  ) {
+    const runs: Array<OrchestrationV2Run> = [...controls.runs];
+    for (;;) {
+      const { owned, missing } = followUpOwnedRuns(runs, controls.messages);
+      if (missing.length === 0) return owned;
+      const read = yield* projectionStore.getThreadRecords(childThreadId, ["runs"], {
+        runIds: missing,
+      });
+      // A deleted wake parent ends its chain.
+      if (read.runs.length === 0) return owned;
+      runs.push(...read.runs);
+    }
+  });
+
   /**
    * Callers must hold the parent thread's dispatch lock: wake-policy updates the same
    * subagent row with full-row payloads, so unserialized writers clobber policy or terminal status.
@@ -20060,16 +20082,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         return;
       }
-      const taskRuns = delegatedTaskRuns(childControls, options.task.id);
-      const childRun =
-        taskRuns.length === 0
-          ? options.task.id === forkedFrom.nodeId
-            ? delegatedTaskProgress({
-                ...childControls,
-                runs: childControls.runs.filter((run) => run.delegatedTaskId === undefined),
-              }).resultRun
-            : undefined
-          : delegatedTaskResultRun(taskRuns);
+      const original = options.task.id === forkedFrom.nodeId;
+      const taskRuns = original ? [] : delegatedTaskRuns(childControls, options.task.id);
+      const originalResult = Effect.fnUntraced(function* (controls: DelegatedChildControls) {
+        const owned = yield* readFollowUpOwnedRuns(childThreadId, controls);
+        return delegatedTaskProgress({
+          ...controls,
+          runs: controls.runs.filter(
+            (run) => run.delegatedTaskId === undefined && !owned.has(run.id),
+          ),
+        }).resultRun;
+      });
+      let childRun = original
+        ? yield* originalResult(childControls)
+        : delegatedTaskResultRun(taskRuns);
+      // The window may end in twenty follow-up runs even when global progress has a result.
+      if (
+        original &&
+        childControls.runsFloor !== undefined &&
+        (childRun === undefined || !ranSince(childRun, childControls.runsFloor))
+      ) {
+        childRun = yield* originalResult(yield* readAllDelegatedChildControls(childThreadId));
+      }
       if (childRun === undefined) return;
       let outcome = runOutcome(childRun);
       let terminalStatus = delegatedTaskTerminalStatus(outcome);
@@ -20263,12 +20297,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           (transfer.sourcePoint.runId === childRun.id ||
             (options.task.id === forkedFrom.nodeId && transfer.sourcePoint.runId === undefined)),
       );
-      if (existingResultTransfer !== undefined) {
-        return;
-      }
-
       const now = yield* DateTime.now;
       const result = subagentResultForRun(childProjection, { ...childRun, status: outcome });
+      // Fork: before follow-up ownership was enforced, another task of this child (the original)
+      // could report a follow-up's run. When that task delivered the same result, the follow-up
+      // settles with it as delivered, without a second transfer or wake. Anything less certain
+      // keeps the follow-up open.
+      let deliveredElsewhere = false;
+      if (existingResultTransfer !== undefined) {
+        if (task.id === forkedFrom.nodeId || task.result !== null) return;
+        const { subagents: siblings } = yield* projectionStore.getThreadRecords(
+          parentThreadId,
+          ["subagents"],
+          { subagentIds: [forkedFrom.nodeId] },
+        );
+        const claimant = siblings.find(
+          (other) =>
+            other.id === forkedFrom.nodeId &&
+            other.origin === "app_owned" &&
+            other.childThreadId === childThreadId &&
+            other.runId === existingResultTransfer.targetRunId &&
+            other.result === result.text,
+        );
+        const claimed = claimant?.completionDelivery?.state;
+        if (claimed !== "delivered" && claimed !== "acknowledged") {
+          yield* Effect.logWarning("A follow-up's result run was reported by another task", {
+            childThreadId,
+            taskId: task.id,
+            runId: childRun.id,
+            claimantTaskId: claimant?.id,
+            claimantDelivery: claimed,
+          });
+          return;
+        }
+        deliveredElsewhere = true;
+      }
+
       const { parentRun, ...parentProjection } = yield* readDelegatedCompletionPlanRecords(
         parentThreadId,
         task,
@@ -20297,6 +20361,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...unreadFyiCountField(childControls.runs),
         completedAt: now,
         updatedAt: now,
+        ...(deliveredElsewhere
+          ? { completionDelivery: { state: "delivered" as const, observedByRunId: null } }
+          : {}),
         // The cancelling parent gets no wake, and the task records the run it settled from.
         ...(cancelled
           ? {
@@ -20393,14 +20460,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 },
               },
             ]),
-        {
-          type: "context-transfer.created",
-          threadId: parentThreadId,
-          ...(parentRun === undefined ? {} : { runId: parentRun.id }),
-          providerInstanceId: childRun.providerInstanceId,
-          occurredAt: now,
-          payload: resultTransfer,
-        },
+        ...(deliveredElsewhere
+          ? []
+          : [
+              {
+                type: "context-transfer.created" as const,
+                threadId: parentThreadId,
+                ...(parentRun === undefined ? {} : { runId: parentRun.id }),
+                providerInstanceId: childRun.providerInstanceId,
+                occurredAt: now,
+                payload: resultTransfer,
+              },
+            ]),
       ];
       yield* writeSystemEvents(completionEvents, [], { updateDelegatedCompletionOnly: true });
       yield* releaseFinishedDelegateSessions(childThreadId, childRun.id, task.id);
