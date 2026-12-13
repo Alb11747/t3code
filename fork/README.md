@@ -16,7 +16,7 @@ the procedures and background for those rules.
 
 ## Prompt-cache hit rate
 
-Use this checklist when a change affects [live or warm prompt-cache reuse](AGENTS.md#implementation-and-landing).
+Use this checklist when a change affects [live or warm prompt-cache reuse](rules.md#prompt-cache-reuse).
 New tools and instructions picked up by new or restarted sessions and
 one-time cold starts after a planned restart are fine.
 
@@ -28,7 +28,7 @@ one-time cold starts after a planned restart are fine.
 
 ## Hold and stall notices
 
-An owner (a delegated task's parent or a thread's `reportTo` owner) hears of a router hold or stall only when it starts, changes account or kind, ends early or fails; an unchanged router re-check sends nothing (router rule `wait-reports`, CLIProxyQuotaRouter docs/rules.md). Delegated usage-hold notices compare only account, kind and reset (`sameDelegatedUsageHold`), so new release times, reset jitter under a minute and reason or flag changes stay silent. Why: on Dec 9, re-check notices for seven held delegates woke the dailies coordinator about 20 times in an hour, each a full-context turn.
+Follow [wait reports](rules.md#wait-reports) for the delay, cancellation and deduplication rules. See `sameDelegatedUsageHold` for local delegate comparisons.
 
 ## User-requested issues and pull requests
 
@@ -204,7 +204,7 @@ step 6), or use the upstream-blocker procedure above if the fork needs it now.
 
 ## No silent agent drops
 
-See the [interrupted-agent rule](AGENTS.md#implementation-and-landing).
+See the [interrupted-agent rule](rules.md#restart-delivery).
 
 ## Adding a change
 
