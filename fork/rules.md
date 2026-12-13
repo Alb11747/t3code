@@ -1,6 +1,6 @@
 # T3 Code fork product rules
 
-These requirements apply across supported clients, MCP, schedules and linked environments. They take precedence over current behavior. The [fork backlog](https://github.com/Alb11747/t3code/labels/fork-backlog) tracks gaps and undecided proposals. Each rule heading is its stable ID.
+These requirements apply across supported clients, MCP, schedules and linked environments. They take precedence over current behavior. Each rule heading is its stable ID.
 
 ## Messaging and delivery
 
@@ -12,13 +12,13 @@ Due FYIs take priority over idle compaction before a warm Claude cache expires. 
 
 ### fyi-completion
 
-Unread FYIs alone never keep a child working, a parent waiting or a settlement report pending. The parent receives one completion with the unread count when nonzero. The messages remain unread in the child's inbox without a separate reporting wake. [#119](https://github.com/Alb11747/t3code/issues/119)
+Unread FYIs alone never keep a child working, a parent waiting or a settlement report pending. The parent receives one completion with the unread count when nonzero. The messages remain unread in the child's inbox without a separate reporting wake.
 
 ### steer-delivery
 
 A steer never becomes an ordinary queued turn. Pending steers remain distinct in receipts and clients through startup, holds, reconnects and compaction. Delivery occurs exactly once at the first safe opportunity ahead of Queue and background completion notices, without bypassing holds or requiring manual promotion. Impossible steers receive an explicit rejection with a reason.
 
-If the target turn ends first, the steer joins a new active turn or starts the next one. MCP Auto and Steer can start an eligible idle thread. Auto uses native steering where supported and otherwise stays pending ahead of Queue. With Claude tool-boundary delivery, steers wait for the next safe boundary. Only a person's explicit Send now interrupts immediately. [#120](https://github.com/Alb11747/t3code/issues/120)
+If the target turn ends first, the steer joins a new active turn or starts the next one. MCP Auto and Steer can start an eligible idle thread. Auto uses native steering where supported and otherwise stays pending ahead of Queue. With Claude tool-boundary delivery, steers wait for the next safe boundary. Only a person's explicit Send now interrupts immediately.
 
 ### queue-order
 
@@ -28,7 +28,7 @@ Explicit Queue stays separate from the active turn, including during steering. O
 
 Delivery, wakes and routing require a verified, authorized destination. A child or reporter result reaches its authorized owner once. A switch requires proof of succession within the same thread. Thread identity alone is insufficient, especially across a clear, fresh context or ownership change. Compaction alone never completes a delegated task.
 
-Inconsistent bindings are logged. Unresolved deliveries remain visible with a reason and an owner alert. Binding changes trigger reassessment without releasing unrelated holds or replaying acknowledged results. [#121](https://github.com/Alb11747/t3code/issues/121)
+Inconsistent bindings are logged. Unresolved deliveries remain visible with a reason and an owner alert. Binding changes trigger reassessment without releasing unrelated holds or replaying acknowledged results.
 
 ### thread-addressing
 
@@ -74,13 +74,13 @@ Thread views expose the reporting owner, reachable reporters, inactive bindings,
 
 ### work-status
 
-Individual and grouped views distinguish running, queued, held, stalled and finished work. A reporting relationship alone never counts as work. A wait lasts through the continuation, required descendants and tracked background work, then clears. Held server compactions remain visible with controls. Pending deliveries show their reason. [#122](https://github.com/Alb11747/t3code/issues/122)
+Individual and grouped views distinguish running, queued, held, stalled and finished work. A reporting relationship alone never counts as work. A wait lasts through the continuation, required descendants and tracked background work, then clears. Held server compactions remain visible with controls. Pending deliveries show their reason.
 
 ### restart-delivery
 
 Interrupted agents remain visible after a crash or restart. Safe work resumes automatically. Otherwise the owner receives an alert or the thread shows an error. Ordinary undelivered queued messages resume in order. Stop, usage, provider failure, failed compaction, delegated follow-up and uncertain provider acceptance holds remain in force.
 
-Batched FYIs stay with a verified continuation of the same prompt. Declined recovery or uncertain delivery leaves unconfirmed messages available for inspection without loss or automatic replay. Outstanding deadlines survive restart. Only startup losses within five minutes count together. Exhausted recovery warns the thread and parent. [#124](https://github.com/Alb11747/t3code/issues/124)
+Batched FYIs stay with a verified continuation of the same prompt. Declined recovery or uncertain delivery leaves unconfirmed messages available for inspection without loss or automatic replay. Outstanding deadlines survive restart. Only startup losses within five minutes count together. Exhausted recovery warns the thread and parent.
 
 ### settlement
 
@@ -108,7 +108,7 @@ Opted-in schedules and webhooks follow newer releases in the same family on the 
 
 Scheduled, manual and webhook runs honor the same preflight check. It sees provider, quota, thread and trigger context, retains state across checks and may skip, adjust the prompt or next run, or override the model for one dispatch. Missing hub data remains visibly unavailable. A bound check may override session freshness for one run. Fresh sessions skip scheduled compaction. New threads ignore both overrides. Script changes require full access in default mode.
 
-The current check and reason are separate from the last dispatched turn. A skip starts no model turn, changes no historical result or run count and inherits no failure. Recurring checks continue recording state and next run time while earlier work is queued. Script errors, timeouts and invalid model or option choices prevent dispatch. [#123](https://github.com/Alb11747/t3code/issues/123)
+The current check and reason are separate from the last dispatched turn. A skip starts no model turn, changes no historical result or run count and inherits no failure. Recurring checks continue recording state and next run time while earlier work is queued. Script errors, timeouts and invalid model or option choices prevent dispatch.
 
 ### question-waits
 
