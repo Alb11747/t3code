@@ -1797,8 +1797,9 @@ export const layer: Layer.Layer<
           reported = yield* readRoute(session);
         if (!matches(reported)) {
           const stale = session;
+          // Refreshing the idle timer replaces the entry and makes releaseUnlessBusy retry its own check.
           const liveRuntime = providerSessions
-            .get(providerSessionId)
+            .get(providerSessionId, { touchActivity: false })
             .pipe(Effect.orElseSucceed(() => Option.none()));
           yield* providerSessions
             .releaseUnlessBusy({
