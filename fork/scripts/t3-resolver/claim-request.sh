@@ -47,7 +47,14 @@ if [[ -f $ledger ]]; then
   status=$(jq -r .status "$ledger")
   [[ $status != published && $status != superseded ]] || exit 3
 fi
-if [[ $(remote_main) != "$(jq -r .main_sha "$temporary/request.json")" ]]; then
+pinned=$(jq -r .main_sha "$temporary/request.json")
+current=$(remote_main)
+[[ $current =~ ^[0-9a-f]{40}$ ]] || die "Cannot verify fork main."
+# The trusted procedure fetches main in the resolver clone before claiming.
+if [[ $current != "$pinned" ]]; then
+  git -C "$resolver_home/repo" fetch --no-tags "$fork_url" refs/heads/main
+fi
+if [[ $current != "$pinned" ]] && ! (cd "$resolver_home/repo" && sync_docs_only "$pinned" "$current"); then
   jq --argjson issue "$issue_number" --argjson now "$now" '. + {status:"superseded", updated_at:$now, issue_number:$issue}' "$temporary/request.json" | write_ledger
   exit 3
 fi

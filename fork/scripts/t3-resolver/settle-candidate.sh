@@ -17,7 +17,7 @@ ledger="$resolver_home/requests/$1.json"
 jq -e '.status == "published" and (.candidate_sha | test("^[0-9a-f]{40}$"))' "$ledger" >/dev/null ||
   die "Request has not been published."
 candidate_sha=$(jq -r .candidate_sha "$ledger")
-main_sha=$(jq -r .main_sha "$ledger")
+main_sha=$(jq -r '.published_main_sha // .main_sha' "$ledger")
 issue_number=$(jq -r .issue_number "$ledger")
 published_at=$(jq -r .published_at "$ledger")
 checks_run_id=$(jq -r '.checks_run_id // empty' "$ledger")
@@ -27,6 +27,8 @@ checks_run_url="https://github.com/$fork_repo/actions/runs/$checks_run_id"
 flock -u 9
 
 leave_for_review() {
+  # Literal Markdown backticks.
+  # shellcheck disable=SC2016
   printf 'Candidate `%s` was not promoted automatically: %s. It needs human review.\n' "$candidate_sha" "$1" |
     fork_gh issue comment "$issue_number" --repo "$fork_repo" --body-file -
   echo "Left candidate for review: $1" >&2
@@ -44,7 +46,7 @@ send_back() {
   exit 5
 }
 
-[[ $(remote_main) == "$main_sha" ]] || leave_for_review "fork main changed since the request"
+[[ $(remote_main) == "$main_sha" ]] || leave_for_review "fork main changed since publication"
 codex='chatgpt-codex-connector[bot]'
 deadline=$((SECONDS + ${FORK_SETTLE_TIMEOUT:-3600}))
 requested_review=false
@@ -91,7 +93,7 @@ done
 [[ $settled == true ]] || leave_for_review "checks did not finish in time"
 
 flock 9
-[[ $(remote_main) == "$main_sha" ]] || leave_for_review "fork main changed since the request"
+[[ $(remote_main) == "$main_sha" ]] || leave_for_review "fork main changed since publication"
 fork_gh workflow run fork-sync.yml --repo "$fork_repo" --ref main -f mode=promote -f "candidate_sha=$candidate_sha"
 jq --argjson now "$(date +%s)" '. + {promote_dispatched_at:$now}' "$ledger" | write_ledger
 echo "Checks passed with no Codex findings; dispatched promotion of $candidate_sha."

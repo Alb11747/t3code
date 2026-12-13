@@ -30,7 +30,7 @@ minimal.
    ```bash
    export FORK_RESOLVER_HOME=/root/Local/Agents/Work/t3code-fork-resolver
    mkdir -p "$FORK_RESOLVER_HOME/tools"
-   for script in common.sh lazarus-gh.sh credential-helper.sh claim-request.sh prepare-sync.sh publish-candidate.sh settle-candidate.sh fail-request.sh; do
+   for script in docs-only.sh common.sh lazarus-gh.sh credential-helper.sh claim-request.sh prepare-sync.sh publish-candidate.sh settle-candidate.sh fail-request.sh; do
      git show "origin/main:fork/scripts/t3-resolver/$script" > "$FORK_RESOLVER_HOME/tools/$script"
    done
    ```
@@ -86,7 +86,8 @@ minimal.
    `bash "$FORK_RESOLVER_HOME/tools/prepare-sync.sh" "$run_id" --continue`.
    Repeat until it exits 0.
 
-5. If the merge needed more than conflict edits (code that no longer compiles
+5. Preparation merges documentation advances from fork main before validation. Resolve any documentation conflict on the same branch, preserving both changes, commit it and rerun preparation with `--continue`. If main advances again before publication, repeat preparation, validation and review on the refreshed SHA. Never restart from scratch just for documentation.
+   If the merge needed more than conflict edits (code that no longer compiles
    against upstream, say), make those changes as ordinary commits on top, each
    explaining what upstream change it adapts to.
 6. Run focused package typechecks and tests for the files touched. If dependencies

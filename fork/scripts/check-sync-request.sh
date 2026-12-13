@@ -1,17 +1,30 @@
 #!/usr/bin/env bash
-# Run before pushing to fork main. Pushes no longer sync with upstream first:
-# syncs run only from the Lazarus watchdog, about every three days, because
-# each conflicting sync starts a model-driven resolver (fork/README.md,
-# Syncing with upstream). An open sync request still blocks pushes, since
-# promotion rejects its candidate once main moves.
-#
-# Exit codes: 0 = no sync request is open; 3 = one is open, so wait for it to
-# settle before pushing; others are errors. Requires `gh`.
+# Check the proposed main update. Exit 3 means wait, other failures are errors.
 set -euo pipefail
-
-request=$(gh issue list -R Alb11747/t3code --label fork-sync --state open --json url --jq '.[0].url // empty')
+repo=Alb11747/t3code
+base=${1:-$(git rev-parse refs/remotes/origin/main)}
+tip=${2:-$(git rev-parse HEAD)}
+busy=$(gh run list -R "$repo" -w fork-sync.yml -L 20 --json status --jq '.[] | select(.status != "completed") | .status')
+review=$(gh pr list -R "$repo" --head sync/candidate --base upstream-main --state open --json url --jq '.[0].url // empty')
+if [[ -n $busy || -n $review ]]; then
+  echo "Wait for the running sync or candidate review $review before moving main." >&2
+  exit 3
+fi
+request=$(gh issue list -R "$repo" --label fork-sync --state open --json url --jq '.[0].url // empty')
 if [[ -n $request ]]; then
-  echo "Sync request $request is open. Wait for it to be promoted (or resolve it, see fork/README.md) before pushing." >&2
+  # shellcheck source=t3-resolver/docs-only.sh
+  source "$(dirname "${BASH_SOURCE[0]}")/t3-resolver/docs-only.sh"
+  if [[ $base != "$tip" ]] && sync_docs_only "$base" "$tip"; then
+    # A candidate can be published before its check run or review PR appears.
+    relation=$(gh api "repos/$repo/compare/sync%2Fcandidate...$base" --jq .status)
+    if [[ $relation != ahead && $relation != identical ]]; then
+      echo "Wait for the published sync candidate before moving main." >&2
+      exit 3
+    fi
+    echo "Documentation only. The resolver must include this update before publication."
+    exit 0
+  fi
+  echo "Sync request $request is open. Wait for it or resolve it before pushing." >&2
   exit 3
 fi
 echo "No sync request is open."

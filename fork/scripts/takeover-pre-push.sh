@@ -3,8 +3,13 @@ set -eu
 
 if [ "${1-}" = --install ]; then
   common_dir=$(git rev-parse --path-format=absolute --git-common-dir)
-  mkdir -p "$common_dir/hooks"
+  guard_dir="$common_dir/hooks/t3-sync"
+  mkdir -p "$guard_dir/t3-resolver"
+  cp "$(dirname "$0")/check-sync-request.sh" "$guard_dir/"
+  cp "$(dirname "$0")/t3-resolver/docs-only.sh" "$guard_dir/t3-resolver/"
   cp "$0" "$common_dir/hooks/t3-takeover-guard"
+  # Expand the Git directory at hook runtime, including in linked worktrees.
+  # shellcheck disable=SC2016
   git config --local hook.t3-takeover-guard.command 'sh "$(git rev-parse --path-format=absolute --git-common-dir)/hooks/t3-takeover-guard"'
   git config --local hook.t3-takeover-guard.event pre-push
   exit 0
@@ -22,7 +27,7 @@ refuse() {
 }
 
 remote_url=$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')
-while read -r local_ref local_oid remote_ref remote_oid; do
+while read -r _local_ref local_oid remote_ref remote_oid; do
   case "$remote_ref" in
     refs/heads/*) branch=${remote_ref#refs/heads/} ;;
     *) continue ;;
@@ -32,13 +37,11 @@ while read -r local_ref local_oid remote_ref remote_oid; do
     https://github.com/alb11747/t3code:main|https://github.com/alb11747/t3code.git:main|\
     git@github.com:alb11747/t3code:main|git@github.com:alb11747/t3code.git:main|\
     ssh://git@github.com/alb11747/t3code:main|ssh://git@github.com/alb11747/t3code.git:main)
-      # An open sync request pins fork main; moving main makes its resolver throw away
-      # its work (issue #115). Only its own local resolution or a workflow fix it needs may land.
       if [ "${T3_ALLOW_SYNC_PUSH-}" != 1 ]; then
-        request=$(gh issue list -R Alb11747/t3code --label fork-sync --state open --json url --jq '.[0].url // empty') ||
-          refuse "could not check for an open sync request. Check GitHub CLI access with gh auth status."
-        [ -z "$request" ] ||
-          refuse "push to fork main refused while sync request $request is open (fork/README.md, A stuck sync). For that sync's own local resolution or a workflow fix it needs, set T3_ALLOW_SYNC_PUSH=1."
+        guard_dir=$(dirname "$0")
+        if [ -d "$guard_dir/t3-sync" ]; then guard_dir="$guard_dir/t3-sync"; fi
+        bash "$guard_dir/check-sync-request.sh" "$remote_oid" "$local_oid" ||
+          refuse "fork main sync check failed. See fork/README.md, A stuck sync."
       fi
       continue ;;
   esac

@@ -26,7 +26,7 @@ if [[ $# == 1 ]]; then
   git config user.email albertli_042@hotmail.com
   git config core.hooksPath /dev/null
   git fetch --no-tags "$fork_url" +refs/heads/main:refs/remotes/origin/main
-  [[ $(git rev-parse refs/remotes/origin/main) == "$main_sha" ]] || die "Fork main changed; request is stale."
+  sync_docs_only "$main_sha" "$(git rev-parse refs/remotes/origin/main)" || die "Fork main changed; request is stale."
   if sync_in_progress; then git rebase --abort 2>/dev/null || git reset -q --merge; fi
   [[ -z $(git status --porcelain) ]] || die "Resolver checkout has unrelated changes; inspect before retrying."
   git checkout -B "resolve/$1" "$main_sha"
@@ -55,6 +55,13 @@ if [[ $code == 2 ]]; then
   echo "Sync stopped on a conflict. Resolve the files, git add them, and git commit --no-edit. Add --allow-empty for a resolved revert with no diff. Then run:"
   echo "bash $0 $1 --continue"
 else
+  # Incorporate late documentation before validation, never after review.
+  git fetch --no-tags "$fork_url" +refs/heads/main:refs/remotes/origin/main
+  current=$(git rev-parse refs/remotes/origin/main)
+  sync_docs_only "$main_sha" "$current" || die "Fork main changed outside documentation."
+  if ! git merge-base --is-ancestor "$current" HEAD; then
+    git merge --no-edit "$current" || die "Resolve the documentation merge, commit and rerun --continue."
+  fi
   echo "Upstream is merged. Validate and publish with publish-candidate.sh $1 <summary-file>."
 fi
 exit "$code"

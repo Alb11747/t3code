@@ -8,6 +8,8 @@ resolver_home=${FORK_RESOLVER_HOME:-/root/Local/Agents/Work/t3code-fork-resolver
 fork_repo=Alb11747/t3code
 fork_url=${FORK_PUSH_URL:-https://github.com/Alb11747/t3code.git}
 helpers_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=docs-only.sh
+source "$helpers_dir/docs-only.sh"
 # Exported so the credential helper and prepare's gh wrapper use it too.
 export FORK_GH=${FORK_GH:-bash $helpers_dir/lazarus-gh.sh}
 read -r -a gh_command <<<"$FORK_GH"

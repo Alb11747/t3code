@@ -44,14 +44,14 @@ Use [open fork backlog issues](https://github.com/Alb11747/t3code/issues?q=is%3A
 - Use `bug` for confirmed fork defects with a personally verified, synthetic failing repro. Use `investigation` for an open question with a verification plan. Add the repro before relabeling it as a bug.
 - Use `enhancement` for features and `maintenance` for tests, tooling or technical debt. Describe the goal and acceptance checks. Mark low-priority work `deferred` and existing candidates `pending integration`.
 - Write public summaries from scratch. Keep private evidence and operational details in private notes keyed by issue number. Link public fixes and close with verification or an explicit disposition. Keep upstream reports in the upstream tracker.
-For upstream work, pass `-R pingdotgg/t3code`. Recheck issue state with
-`gh issue view <n> -R pingdotgg/t3code --json state` and PR state and labels with
-`gh pr view <n> -R pingdotgg/t3code --json state,labels`.
+  For upstream work, pass `-R pingdotgg/t3code`. Recheck issue state with
+  `gh issue view <n> -R pingdotgg/t3code --json state` and PR state and labels with
+  `gh pr view <n> -R pingdotgg/t3code --json state,labels`.
 
 A push during `takeover:in-progress` stops the maintainer pipeline for good.
 If that happens, close the PR and open a new one on the pipeline's commits.
 
-Install the takeover guard once per clone with `sh fork/scripts/takeover-pre-push.sh --install` from the fork checkout. It also refuses pushes to fork `main` while a sync request is open, since moving `main` makes that sync's resolver discard its work; set `T3_ALLOW_SYNC_PUSH=1` for the sync's own local resolution or a workflow fix it needs. Reinstall it after the script changes, because the install copies it. It uses Git 2.54 or later and shares its configuration with linked worktrees, including checkouts based on upstream. Git runs it alongside Vite+ hooks. Keep `gh` signed in on each machine. If GitHub is unavailable, a human can set `T3_ALLOW_TAKEOVER_PUSH=1` for one push after verifying that the takeover is idle.
+Install the takeover guard once per clone with `sh fork/scripts/takeover-pre-push.sh --install` from the fork checkout. The installed hook shares the sync check in step 6 of _Adding a change_; set `T3_ALLOW_SYNC_PUSH=1` for the sync's own local resolution or a workflow fix it needs. Reinstall it after the script changes, because the install copies it. It uses Git 2.54 or later and shares its configuration with linked worktrees, including checkouts based on upstream. Git runs it alongside Vite+ hooks. Keep `gh` signed in on each machine. If GitHub is unavailable, a human can set `T3_ALLOW_TAKEOVER_PUSH=1` for one push after verifying that the takeover is idle.
 
 After filing a fork-only bug, fix it in the current
 thread or hand the repro and fork-only evidence to a subagent or top-level
@@ -98,7 +98,7 @@ the user. Include a recommendation when you ask.
 | `fork/CHANGES.md`                      | One line per feature: what, why, upstream issues and PRs.    |
 | `fork/scripts/sync-upstream.sh`        | Merges upstream; first reverts patches whose PR merged.      |
 | `fork/scripts/i18n-catalog-merge.cjs`  | Per-key merge driver sync uses for `en.json` catalogs.       |
-| `fork/scripts/check-sync-request.sh`   | Blocks a fork push while a sync request is open.             |
+| `fork/scripts/check-sync-request.sh`   | Checks fork main updates against active sync work.           |
 | `fork/scripts/t3-resolver/`            | Claims, prepares, publishes, or reports failed T3 requests.  |
 | `fork/T3-RESOLVER.md`                  | Trusted procedure for the webhook-started T3 Codex agent.    |
 | `.github/workflows/fork-sync.yml`      | When dispatched: sync, check, promote or review PR.          |
@@ -224,10 +224,7 @@ The steps below cover review, validation, push and release.
    than leaving the task waiting for another user message. If nobody is
    working on it, take it over (_A stuck sync_).
    Main may lag upstream by up to about three days; pushes do not sync it
-   (step 6). No push to `main` may land while a sync request is open:
-   promotion rejects the candidate as stale once main moves, so wait for it to
-   settle. The one exception is a workflow fix that unblocks that sync (_A
-   stuck sync_). Start from fork `main` in a new worktree
+   (step 6). During a conflict, step 6 permits documentation advances before publication. Workflow repairs use _A stuck sync_. Start from fork `main` in a new worktree
    (`git fetch origin && git worktree add -b <branch> <path> origin/main`).
 2. Prefer one focused commit per change. Keep the diff small and inside existing
    files' structure: every line touched in an upstream file is a potential
@@ -319,7 +316,7 @@ The steps below cover review, validation, push and release.
 
 6. Push to `main` once the change is finished (_Release lineage_), without asking for separate confirmation unless told to stop at commit:
 
-   - **Check sync status:** Run `fork/scripts/check-sync-request.sh`. Pushes do not sync with upstream first: the release builds on whatever nightly main already has, and the watchdog syncs about every three days (_Syncing with upstream_). Do not dispatch **Fork sync** to get a newer upstream for your change; each conflicting sync starts a model-driven resolver. Exit 3 means a sync request is open: when someone is working on it, watch that issue and resume automatically (_Waiting for a sync_); when it is stuck, resolve it yourself (_A stuck sync_). Then run the script again.
+   - **Check sync status:** Fetch fork main and run `fork/scripts/check-sync-request.sh` in the committed worktree. Active runs and review PRs block pushes. During an open conflict, before candidate publication, a fast-forward adding or editing only regular non-executable root or fork `AGENTS.md` and `README.md`, or fork `features.md`, `rules.md` and `INSTALL.md`, may land. The installed hook checks the actual push range. Pushes do not sync with upstream first: the release builds on whatever nightly main already has, and the watchdog syncs about every three days (_Syncing with upstream_). Do not dispatch **Fork sync** to get a newer upstream for your change; each conflicting sync starts a model-driven resolver. Exit 3 means wait: when someone is working on it, watch that issue and resume automatically (_Waiting for a sync_); when it is stuck, resolve it yourself (_A stuck sync_). Then run the script again.
    - **Rebase and record validation:** Fetch `origin` and rebase the task branch's own commits onto current `origin/main` (they are not on `main` yet, so this rewrites nothing published); rerun focused checks if the rebase touched the change's files. If the rebased tree equals the validated one (`git diff <validated-sha> <new-sha>` is empty), reuse that validation instead of rerunning the full gate; if only other files changed, rerun just the checks whose inputs changed (for example the direct-importer tests of files the new base touched). Record the local validation receipt (step 5) after any rebase and before pushing to `main`; otherwise the release falls back to the hosted matrix.
    - **Push:** From the task worktree, run `git push origin HEAD:main` (a plain push: it must fast-forward). If the push is rejected because another thread pushed first, `git fetch origin`, rebase onto `origin/main`, re-record the receipt if needed, and push again.
    - **Releasing:** a push doesn't release. When every change planned for the release is on `main` (_Release lineage_), the coordinator, or the user, starts it: `gh workflow run fork-release.yml -R Alb11747/t3code --ref main` (add `gh workflow run fork-android.yml -R Alb11747/t3code --ref main` only when the release contains fork mobile changes; see the mobile rule in [AGENTS.md](AGENTS.md)). Fork release runs the validation gate, skipping hosted checks when a local receipt or matching hosted pass exists on the exact release commit (both the normal release and Labs fallback use this gate), then builds and publishes. It first compares files with the newest published release and stops when only workflows, actions or `fork/` differ. A newer release run cancels an older one.
@@ -828,7 +825,7 @@ the Actions tab, which syncs immediately.
    model tokens. Batching three days of upstream into one sync costs one
    resolver run instead of several small ones. It also skips while a sync is running, for 12
    hours after a failed run (a failure without a conflict issue needs a fix,
-   not a retry), and while a conflict issue was updated in the last 24 hours.
+   not a retry), and while any conflict issue or candidate review PR remains open. Closing a request as not planned defers automatic dispatch for 72 hours from closure.
 3. `sync-upstream.sh --onto <nightly SHA>` reverts fork commits whose
    `Upstream-PR` merged into that nightly (deleting their `CHANGES.md`
    entries in the revert), then merges the nightly.
@@ -853,8 +850,8 @@ Workflow modes are `sync` (default, including the watchdog's), `resume` (the res
 dispatches with a full `candidate_sha` and numeric `request_run_id`), and
 `promote` (a person, or an agent finishing _A stuck sync_, supplies the
 reviewed SHA). Resume loads the original
-artifact and verifies its source run, unchanged fork main, current candidate
-ref, and that the candidate contains both the request's main and upstream
+artifact and verifies its source run, allowed documentation advances on fork main, current candidate
+ref, and that the candidate contains both current main and the pinned upstream
 commit, so promotion is a fast-forward. It always opens/updates a
 review PR, even with green checks. The PR links the issue containing T3's
 summary. Promotion closes the PR and tracking issue with a comment.
@@ -889,7 +886,7 @@ equally take upstream's `en.json` and regenerate.
 
 ### A stuck sync
 
-An open sync request blocks every push to `main`. A sync is stuck when its tracking issue says **Needs local resolution** or leaves a candidate for a person, when it has had no update for three hours, or when a clean merge failed its checks. That last case has no tracking issue, so use the open review PR from `sync/candidate` into `upstream-main` as "the issue". Check for an abandoned request before takeover. If a stuck sync blocks you or was handed to you, take it over without asking and fix what stopped it (_When something blocks your work_). A watcher does the same when the sync it watches becomes stuck.
+The resolver merges allowed documentation advances into the pinned resolution before validation. If documentation conflicts, resolve both changes and repeat validation and review. Publication and promotion still require the exact checked candidate to contain current main. A sync is stuck when its tracking issue says **Needs local resolution** or leaves a candidate for a person, when it has had no update for three hours, or when a clean merge failed its checks. That last case has no tracking issue, so use the open review PR from `sync/candidate` into `upstream-main` as "the issue". Check for an abandoned request before takeover. If a stuck sync blocks you or was handed to you, take it over without asking and fix what stopped it (_When something blocks your work_). A watcher does the same when the sync it watches becomes stuck.
 
 One agent owns it: if another agent claimed it on the issue within the last three hours, wait; otherwise comment that you have it. On Lazarus, the standing maintainer thread **Maintain Fork Upstream Sync Resolver** takes resolver failures itself through `claim-request.sh`, so also check the request ledger (`requests/<run_id>.json` under the resolver home) for a `claimed` status before you claim. It reports to the T3 fork lead, who owns sync recovery.
 
@@ -900,10 +897,10 @@ The standing resolver maintainer (the `maintainer-thread` in _T3 webhook setup_)
 Where the fix goes:
 
 - **No candidate was published:** resolve locally with the steps at the end of this section.
-- **The resolver failed and `main` hasn't moved:** on Lazarus, reclaim with `claim-request.sh <request run id>`, commit on top of the candidate, publish with the helpers and let `settle-candidate.sh` promote it.
+- **The resolver failed and `main` is unchanged or has only allowed documentation advances:** on Lazarus, reclaim with `claim-request.sh <request run id>`, commit on top of the candidate, publish with the helpers and let `settle-candidate.sh` promote it.
 - **Anything else:** commit on top of the candidate in a worktree, fast-forward `sync/candidate` to it, and continue at step 3.
 
-A fix to the fork's workflows has to land on `main`, because a sync's checks run `main`'s workflows. It is the one kind of push allowed while a sync is open:
+A fix to the fork's workflows has to land on `main`, because a sync's checks run `main`'s workflows. This exception requires manual candidate reconciliation outside the documentation path:
 
 1. Commit only under `.github/workflows/**`, `.github/actions/**` and `fork/**`. Validate it as tooling (_Adding a change_, step 5) and push to `main`; `check-sync-request.sh` exiting 3 is expected.
 2. Merge the new `origin/main` into the candidate with a plain merge commit. Don't rebase it or start a fresh sync, which can pick a newer nightly and bring every conflict back. Confirm the merge adds only your commit's changes and still contains the request's upstream commit, then fast-forward `sync/candidate`.

@@ -278,7 +278,9 @@ jobs:
           git fetch --no-tags --quiet "https://github.com/$GITHUB_REPOSITORY.git" \
             +refs/heads/sync/candidate:refs/remotes/fork/candidate +refs/heads/main:refs/remotes/fork/main
           [[ $(git rev-parse refs/remotes/fork/candidate) == "$CANDIDATE_SHA" ]] || { echo "::error::Candidate changed."; exit 1; }
-          [[ $(git rev-parse refs/remotes/fork/main) == "$main" ]] || { echo "::error::Stale request: fork main changed."; exit 1; }
+          current=$(git rev-parse refs/remotes/fork/main)
+          sync_docs_only "$main" "$current" || { echo "::error::Stale request: fork main changed outside documentation."; exit 1; }
+          main=$current
           # Promotion fast-forwards main, so the candidate must contain both.
           git merge-base --is-ancestor "$upstream" "$CANDIDATE_SHA"
           git merge-base --is-ancestor "$main" "$CANDIDATE_SHA"

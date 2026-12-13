@@ -15,14 +15,17 @@ git merge-base --is-ancestor "$upstream_sha" HEAD || die "Candidate does not con
 git merge-base --is-ancestor "$main_sha" HEAD || die "Candidate does not contain the request's fork main."
 stopped_sha=$(jq -r .stopped_commit "$ledger")
 if [[ $stopped_sha != "$upstream_sha" ]]; then
-  retirement=$(git log -1 --format=%H --grep="^This reverts commit $stopped_sha[.]" "$main_sha..HEAD" --not "$upstream_sha")
+  retirement=$(git log -1 --format=%H --grep="^This reverts commit ${stopped_sha}[.]" "$main_sha..HEAD" --not "$upstream_sha")
   if [[ -z $retirement ]]; then
     echo "Compare carry $stopped_sha with the pinned upstream version, reconcile any remaining carry changes and its fork/CHANGES.md entry, and stage the result." >&2
     echo "Record the retirement: git commit -m 'revert(fork): retire upstream carry' -m 'This reverts commit $stopped_sha.'" >&2
     die "Add --allow-empty only if that comparison shows no changes are needed."
   fi
 fi
-[[ $(remote_main) == "$main_sha" ]] || die "Fork main changed; request is stale."
+published_main=$(remote_main)
+git merge-base --is-ancestor "$published_main" HEAD ||
+  die "Main moved. Run prepare-sync.sh $1 --continue, then repeat validation and review."
+sync_docs_only "$main_sha" "$published_main" || die "Fork main changed outside documentation."
 candidate_sha=$(git rev-parse HEAD)
 current=$(git ls-remote "$fork_url" refs/heads/sync/candidate | cut -f1)
 [[ -z $current || $current =~ ^[0-9a-f]{40}$ ]] || die "Invalid remote candidate SHA."
@@ -35,9 +38,10 @@ fork_gh issue comment "$issue_number" --repo "$fork_repo" --body-file - <"$summa
 checks_run_url=$(fork_gh workflow run fork-sync.yml --repo "$fork_repo" --ref main \
   -f mode=resume -f "candidate_sha=$candidate_sha" -f "request_run_id=$1")
 checks_run_id=${checks_run_url##*/}
-valid_run_id "$checks_run_id" && [[ $checks_run_url == "https://github.com/$fork_repo/actions/runs/$checks_run_id" ]] ||
+if ! valid_run_id "$checks_run_id" || [[ $checks_run_url != "https://github.com/$fork_repo/actions/runs/$checks_run_id" ]]; then
   die "Workflow dispatch did not return its validation run URL."
+fi
 printf '%s\n' "$checks_run_url"
-jq --arg sha "$candidate_sha" --arg run "$checks_run_id" --argjson now "$(date +%s)" \
-  '. + {status:"published", candidate_sha:$sha, checks_run_id:$run, published_at:$now}' "$ledger" | write_ledger
+jq --arg base "$published_main" --arg sha "$candidate_sha" --arg run "$checks_run_id" --argjson now "$(date +%s)" \
+  '. + {status:"published", published_main_sha:$base, candidate_sha:$sha, checks_run_id:$run, published_at:$now}' "$ledger" | write_ledger
 echo "Published candidate $candidate_sha and dispatched resume for request $1."

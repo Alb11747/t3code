@@ -17,23 +17,35 @@ function fakeGh() {
   const fs = require("node:fs");
   const state = JSON.parse(fs.readFileSync(process.env.RESOLVER_TEST_STATE, "utf8"));
   const args = process.argv.slice(2);
-  if (args[0] === "api" && args[1].endsWith("/git/ref/heads/main")) {
-    console.log(state.sha);
+  if (args[0] === "run" && args[1] === "list") {
+    console.log(process.env.SYNC_RUNNING ?? "");
+  } else if (args[0] === "issue" && args[1] === "list") {
+    console.log("open");
+  } else if (args[0] === "pr" && args.includes("url")) {
+    console.log(process.env.SYNC_REVIEW ?? "");
+  } else if (args[0] === "api" && args[1].includes("/compare/")) {
+    console.log(process.env.SYNC_RELATION ?? "ahead");
+  } else if (args[0] === "api" && args[1].endsWith("/git/ref/heads/main")) {
+    console.log(state.main ?? state.sha);
   } else if (args[0] === "pr" && args[1] === "list") {
     const run = state.advanced ? state.run : "100";
     const result = state.advanced ? state.result : state.staleResult;
     console.log(
       JSON.stringify({
         number: 7,
-        headRefOid: state.sha,
+        headRefOid: state.candidate ?? state.sha,
         createdAt: "2026-01-01T00:00:00Z",
-        body: `Merged as candidate \`${state.sha}\`.\nChecks: **${result}** (https://github.com/Alb11747/t3code/actions/runs/${run})`,
+        body: `Merged as candidate \`${state.candidate ?? state.sha}\`.\nChecks: **${result}** (https://github.com/Alb11747/t3code/actions/runs/${run})`,
       }),
     );
   } else if (args[0] === "api" && args.includes("--paginate")) {
     console.log(
       `<!-- codex-review-state:v1 ${JSON.stringify({
-        code_review: { commit_sha: state.sha, status: "completed", has_any_findings: false },
+        code_review: {
+          commit_sha: state.candidate ?? state.sha,
+          status: "completed",
+          has_any_findings: false,
+        },
       })} -->`,
     );
   } else if (args[0] === "workflow" && args[1] === "run") {
@@ -67,6 +79,7 @@ function fixture(t, result, staleResult) {
   for (const directory of [bin, repo, path.dirname(ledgerPath)]) mkdirSync(directory);
   for (const [name, handler] of [
     ["resolver-gh", fakeGh],
+    ["gh", fakeGh],
     ["sleep", advanceChecks],
   ]) {
     writeFileSync(path.join(bin, name), `#!/usr/bin/env node\n(${handler.toString()})();\n`, {
@@ -123,6 +136,46 @@ function fixture(t, result, staleResult) {
     JSON.stringify({ sha, run: "200", result, staleResult, advanced: false, dispatches: [] }),
   );
   return {
+    advanceMain: (file) => {
+      git(repo, "checkout", "-qb", "resolve/1");
+      writeFileSync(path.join(repo, "resolved"), "preserved resolution");
+      git(repo, "add", "resolved");
+      git(repo, "commit", "-qm", "resolve");
+      git(repo, "checkout", "-q", "main");
+      writeFileSync(path.join(repo, file), "change");
+      git(repo, "add", file);
+      git(repo, "commit", "-qm", "new main");
+      git(repo, "push", remote, "main");
+      const main = git(repo, "rev-parse", "HEAD");
+      const state = JSON.parse(readFileSync(statePath, "utf8"));
+      writeFileSync(statePath, JSON.stringify({ ...state, main }));
+      git(repo, "checkout", "-q", "resolve/1");
+      git(
+        repo,
+        "config",
+        `url.${env.FORK_PUSH_URL}.insteadOf`,
+        "https://github.com/test/upstream.git",
+      );
+      env.UPSTREAM_REPO = "test/upstream";
+      env.UPSTREAM_BRANCH = "main";
+      writeFileSync(
+        path.join(root, "sync-upstream-1.sh"),
+        readFileSync(path.join(__dirname, "sync-upstream.sh")),
+      );
+      return main;
+    },
+    check: (base, tip, overrides = {}) =>
+      spawnSync(
+        bash,
+        [path.join(__dirname, "check-sync-request.sh").replaceAll("\\", "/"), base, tip],
+        {
+          cwd: repo,
+          env: { ...env, ...overrides },
+          encoding: "utf8",
+        },
+      ).status,
+    setState: (state) => writeFileSync(statePath, JSON.stringify(state)),
+    git: (...args) => git(repo, ...args),
     commitRetirement: (sha) =>
       git(
         repo,
@@ -203,4 +256,61 @@ test("a publication without validation-run metadata cannot promote or reopen the
   assert.deepEqual(f.state().dispatches, []);
   assert.equal(f.ledger().status, "published");
   assert.equal(f.ledger().fix_attempts, 0);
+});
+
+test("a late docs push is folded into the resolution before validation and publication", (t) => {
+  const f = fixture(t, "success", "failure");
+  const pinned = f.ledger().main_sha;
+  f.setLedger({ ...f.ledger(), status: "claimed" });
+  const main = f.advanceMain("README.md");
+  const early = f.run("publish-candidate.sh", f.summary);
+  assert.notEqual(early.status, 0);
+  assert.deepEqual(f.state().dispatches, []);
+  const prepared = f.run("prepare-sync.sh", "--continue");
+  assert.equal(prepared.status, 0, prepared.stderr);
+  assert.equal(f.git("show", "HEAD:README.md"), "change");
+  assert.equal(f.git("show", "HEAD:resolved"), "preserved resolution");
+  const merged = f.git("rev-parse", "HEAD");
+  const repeated = f.run("prepare-sync.sh", "--continue");
+  assert.equal(repeated.status, 0, repeated.stderr);
+  assert.equal(f.git("rev-parse", "HEAD"), merged);
+  const published = f.run("publish-candidate.sh", f.summary);
+  assert.equal(published.status, 0, published.stderr);
+  assert.equal(f.ledger().main_sha, pinned);
+  assert.equal(f.ledger().published_main_sha, main);
+  assert.equal(f.ledger().candidate_sha, f.git("rev-parse", "HEAD"));
+  f.setState({ ...f.state(), candidate: f.ledger().candidate_sha });
+  const settled = f.run("settle-candidate.sh");
+  assert.equal(settled.status, 0, settled.stderr);
+  assert.deepEqual(f.state().dispatches, ["mode=resume", "mode=promote"]);
+});
+
+test("a code advance keeps the stale request out of publication even if merged", (t) => {
+  const f = fixture(t, "success", "failure");
+  f.setLedger({ ...f.ledger(), status: "claimed" });
+  const main = f.advanceMain("code.ts");
+  assert.notEqual(f.run("prepare-sync.sh", "--continue").status, 0);
+  f.git("merge", "--no-edit", main);
+  const result = f.run("publish-candidate.sh", f.summary);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /outside documentation/);
+  assert.deepEqual(f.state().dispatches, []);
+});
+
+test("the guard allows only regular docs before checks or publication", (t) => {
+  const f = fixture(t, "success", "failure");
+  const base = f.ledger().main_sha;
+  const docs = f.advanceMain("README.md");
+  assert.equal(f.check(base, docs), 0);
+  assert.equal(f.check(docs, base), 3);
+  assert.equal(f.check(base, docs, { SYNC_RUNNING: "queued" }), 3);
+  assert.equal(f.check(base, docs, { SYNC_REVIEW: "open" }), 3);
+  assert.equal(f.check(base, docs, { SYNC_RELATION: "diverged" }), 3);
+  const code = f.git("rev-parse", "HEAD");
+  f.git("mv", "resolved", "AGENTS.md");
+  f.git("commit", "-qm", "rename code to documentation");
+  assert.equal(f.check(code, f.git("rev-parse", "HEAD")), 3);
+  f.git("update-index", "--chmod=+x", "README.md");
+  f.git("commit", "-qm", "make executable");
+  assert.equal(f.check(f.git("rev-parse", "HEAD^"), f.git("rev-parse", "HEAD")), 3);
 });
