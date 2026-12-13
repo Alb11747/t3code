@@ -400,26 +400,17 @@ describe("ClaudeAdapterV2 runtime query policy", () => {
   });
 
   it("sends the auto-compact window as the env var Claude Code prefers", () => {
-    // A thread's window comes ahead of the instance's Auto-compact after.
-    for (const [autoCompactLimit, expected] of [
-      [undefined, "400000"],
-      [250_000, "250000"],
-    ] as const) {
-      const options = ClaudeAdapterV2.makeClaudeQueryOptions({
-        modelSelection: CLAUDE_TEST_MODEL_SELECTION,
-        ...(autoCompactLimit === undefined ? {} : { autoCompactLimit }),
-        nativeThreadId: "native-auto-compact",
-        resume: false,
-        cwd: "/workspace",
-        settings: { ...DEFAULT_CLAUDE_SETTINGS, autoCompactWindow: "400000" },
-      });
-      const settings = options.settings as {
-        env?: Record<string, string>;
-        autoCompactWindow?: number;
-      };
-      assert.equal(settings.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW, expected);
-      assert.equal(settings.autoCompactWindow, Number(expected));
-    }
+    const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      nativeThreadId: "native-auto-compact",
+      resume: false,
+      cwd: "/workspace",
+      settings: { ...DEFAULT_CLAUDE_SETTINGS, autoCompactWindow: "400000" },
+    });
+    assert.equal(
+      (options.settings as { env?: Record<string, string> }).env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW,
+      "400000",
+    );
   });
 
   it("maps canonical read-only never policy to Claude dontAsk with read-only tools", () => {

@@ -131,16 +131,6 @@ const client = McpSchema.McpServerClient.of({
   },
   getClient: Effect.die("unused"),
 });
-const coreFixtures = {
-  serverService: McpServer.McpServer,
-  threadId,
-  scope,
-  client,
-  declaredFailure,
-  threadToolkitWithProviders,
-};
-export type CoreFixtures = typeof coreFixtures;
-runCoreForkSuite(coreFixtures);
 
 it.effect("checks capability through the production registration", () =>
   Effect.gen(function* () {
@@ -443,6 +433,18 @@ const historyReads = (
   });
 };
 
+const coreFixtures = {
+  historyReads,
+  serverService: McpServer.McpServer,
+  threadId,
+  scope,
+  client,
+  declaredFailure,
+  threadToolkitWithProviders,
+};
+export type CoreFixtures = typeof coreFixtures;
+runCoreForkSuite(coreFixtures);
+
 it.effect("t3_queue list and read load only the queued runs and their messages", () => {
   const reads: Array<string> = [];
   return Effect.gen(function* () {
@@ -454,17 +456,15 @@ it.effect("t3_queue list and read load only the queued runs and their messages",
           Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
           Effect.provideService(McpSchema.McpServerClient, client),
         );
-    const listed = yield* call({ action: "list" });
-    const read = yield* call({ action: "read", queuedRunId: "run:queued" });
-    expect(listed.structuredContent).toEqual({ items: [], nextCursor: null });
-    expect(read.isError).toBe(true);
+    yield* call({ action: "list" });
+    yield* call({ action: "read", queuedRunId: "run:queued" });
     expect(reads).toEqual([]);
   }).pipe(
     Effect.provide(
       layerThreadToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(NodeCrypto.layer),
-        Layer.provide(historyReads(reads, { attachments: [], dispatched: [], inboxOnly: true })),
+        Layer.provide(historyReads(reads)),
       ),
     ),
   );

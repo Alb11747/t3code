@@ -19,12 +19,44 @@ import * as McpToolAccessTestkit from "../McpToolAccess.testkit.ts";
 
 export function runCoreForkSuite({
   serverService,
+  historyReads,
   threadId,
   scope,
   client,
   declaredFailure,
   threadToolkitWithProviders,
 }: CoreFixtures) {
+  it.effect(
+    "t3_queue hides inbox-only messages from list and read without scanning history",
+    () => {
+      const reads: Array<string> = [];
+      return Effect.gen(function* () {
+        const server = yield* serverService;
+        const call = (args: Record<string, unknown>) =>
+          server
+            .callTool({ name: "t3_queue", arguments: args })
+            .pipe(
+              Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+              Effect.provideService(McpSchema.McpServerClient, client),
+            );
+        const listed = yield* call({ action: "list" });
+        const read = yield* call({ action: "read", queuedRunId: "run:queued" });
+        expect(listed.structuredContent).toEqual({ items: [], nextCursor: null });
+        expect(read.isError).toBe(true);
+        expect(reads).toEqual([]);
+      }).pipe(
+        Effect.provide(
+          threadToolkitWithProviders([]).pipe(
+            Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+            Layer.provide(NodeCrypto.layer),
+            Layer.provide(
+              historyReads(reads, { attachments: [], dispatched: [], inboxOnly: true }),
+            ),
+          ),
+        ),
+      );
+    },
+  );
   it.effect.each([undefined, true, false])(
     "enforces the owner's agent credit setting (%s)",
     (optIn) => {

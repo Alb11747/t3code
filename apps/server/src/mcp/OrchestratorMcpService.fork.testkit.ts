@@ -9,6 +9,8 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  ScheduledTaskId,
+  type OrchestratorMcpListScheduledTasksInput,
   MessageId,
   NodeId,
   type ScheduledTaskUpsertInput,
@@ -74,6 +76,35 @@ export function runForkScheduleList<E>({
     upserted: Ref.Ref<number>,
   ) => Layer.Layer<OrchestratorMcpService.OrchestratorMcpService, E>;
 }) {
+  it.effect("resolves a task ID prefix only when unique within the requested project", () =>
+    Effect.gen(function* () {
+      const upserted = yield* Ref.make(0);
+
+      const second = task({ id: ScheduledTaskId.make("scheduled-task:abcdef12a") });
+      const elsewhere = task({
+        id: ScheduledTaskId.make("scheduled-task:abcdef12b"),
+        projectId: ProjectId.make("project:elsewhere"),
+      });
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
+        Effect.provide(service([second, elsewhere], null, upserted)),
+      );
+      const ids = (input: OrchestratorMcpListScheduledTasksInput) =>
+        mcp
+          .listScheduledTasks(supervisedClient, input)
+          .pipe(Effect.map(({ tasks }) => tasks.map((summary) => summary.scheduledTaskId)));
+
+      assert.deepEqual(yield* ids({ scheduledTaskId: ScheduledTaskId.make("abcdef12a") }), [
+        second.id,
+      ]);
+
+      const sharedPrefix = ScheduledTaskId.make("abcdef12");
+      assert.equal(
+        (yield* ids({ scheduledTaskId: sharedPrefix }).pipe(Effect.flip)).code,
+        "invalid_request",
+      );
+      assert.deepEqual(yield* ids({ projectId, scheduledTaskId: sharedPrefix }), [second.id]);
+    }),
+  );
   it.effect("returns the fixed-time zone to agents listing scheduled tasks", () =>
     Effect.gen(function* () {
       const upserted = yield* Ref.make(0);

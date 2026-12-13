@@ -230,6 +230,28 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
     wakeTurnInit,
     turnOneResult,
   } = input;
+  it("applies thread overrides to both Claude compaction settings", () => {
+    // A thread's window comes ahead of the instance's Auto-compact after.
+    for (const [autoCompactLimit, expected] of [
+      [undefined, "400000"],
+      [250_000, "250000"],
+    ] as const) {
+      const options = ClaudeAdapterV2.makeClaudeQueryOptions({
+        modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+        ...(autoCompactLimit === undefined ? {} : { autoCompactLimit }),
+        nativeThreadId: "native-auto-compact",
+        resume: false,
+        cwd: "/workspace",
+        settings: { ...DEFAULT_CLAUDE_SETTINGS, autoCompactWindow: "400000" },
+      });
+      const settings = options.settings as {
+        env?: Record<string, string>;
+        autoCompactWindow?: number;
+      };
+      assert.equal(settings.env?.CLAUDE_CODE_AUTO_COMPACT_WINDOW, expected);
+      assert.equal(settings.autoCompactWindow, Number(expected));
+    }
+  });
   const makeWakeHarness = makeWakeHarnessWithOptions();
   const idleCompactionSkipError =
     "Error during compaction: API Error: 400 idle_compaction_skipped: Idle compaction skipped: the warm account cannot serve before cache expiry.";

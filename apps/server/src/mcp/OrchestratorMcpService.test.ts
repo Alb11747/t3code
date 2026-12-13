@@ -4504,9 +4504,9 @@ describe("OrchestratorMcpService provider resolution", () => {
       Effect.gen(function* () {
         const upserted = yield* Ref.make(0);
         const first = task({});
-        const second = task({ id: ScheduledTaskId.make("scheduled-task:abcdef12a") });
+        const second = task({ id: ScheduledTaskId.make("scheduled-task:second") });
         const elsewhere = task({
-          id: ScheduledTaskId.make("scheduled-task:abcdef12b"),
+          id: ScheduledTaskId.make("scheduled-task:elsewhere"),
           projectId: ProjectId.make("project:elsewhere"),
         });
         const mcp = yield* OrchestratorMcpService.OrchestratorMcpService.pipe(
@@ -4517,16 +4517,7 @@ describe("OrchestratorMcpService provider resolution", () => {
             .listScheduledTasks(supervisedClient, input)
             .pipe(Effect.map(({ tasks }) => tasks.map((summary) => summary.scheduledTaskId)));
         assert.deepEqual(yield* ids({ scheduledTaskId: second.id }), [second.id]);
-        assert.deepEqual(yield* ids({ scheduledTaskId: ScheduledTaskId.make("abcdef12a") }), [
-          second.id,
-        ]);
         assert.deepEqual(yield* ids({ projectId, scheduledTaskId: elsewhere.id }), []);
-        const sharedPrefix = ScheduledTaskId.make("abcdef12");
-        assert.equal(
-          (yield* ids({ scheduledTaskId: sharedPrefix }).pipe(Effect.flip)).code,
-          "invalid_request",
-        );
-        assert.deepEqual(yield* ids({ projectId, scheduledTaskId: sharedPrefix }), [second.id]);
       }),
     );
 
