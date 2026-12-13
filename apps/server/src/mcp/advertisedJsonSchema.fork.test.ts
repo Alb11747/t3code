@@ -1,0 +1,48 @@
+import { expect, it } from "@effect/vitest";
+import * as Schema from "effect/Schema";
+import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
+import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
+import { ProjectToolkit } from "./toolkits/project/tools.ts";
+import { ThreadToolkit } from "./toolkits/thread/tools.ts";
+const advertisedOptions = (
+  tool: Parameters<typeof advertisedJsonSchema>[0],
+  path: ReadonlyArray<string>,
+) => {
+  let node: unknown = advertisedJsonSchema(tool);
+  for (const key of path) {
+    node =
+      typeof node === "object" && node !== null
+        ? key === "items"
+          ? (node as { items?: unknown }).items
+          : (node as { properties?: Record<string, unknown> }).properties?.[key]
+        : undefined;
+  }
+  return node;
+};
+
+it("advertises JSON null for account selections that support automatic routing", () => {
+  for (const [tool, path] of [
+    [ThreadToolkit.tools.t3_thread_configure, ["account"]],
+    [ProjectToolkit.tools.t3_thread_launch, ["account"]],
+    [OrchestratorToolkit.tools.delegate_task, ["target", "account"]],
+    [OrchestratorToolkit.tools.create_threads, ["threads", "items", "target", "account"]],
+    // Fork: null stops a thread reporting to its owner.
+    [ThreadToolkit.tools.t3_thread_configure, ["reportTo"]],
+  ] as const) {
+    expect(advertisedOptions(tool, path), tool.name).toMatchObject({
+      anyOf: expect.arrayContaining([
+        expect.objectContaining({ type: "null" }),
+        expect.objectContaining({ type: "string" }),
+      ]),
+    });
+  }
+});
+
+it("decodes an explicit automatic account without conflating it with omission", () => {
+  const decode = Schema.decodeUnknownSync(
+    Schema.toCodecJson(ThreadToolkit.tools.t3_thread_configure.parametersSchema),
+  );
+  expect(decode({ account: null })).toEqual({ account: null });
+  expect(decode({})).toEqual({});
+  expect(decode({ account: "null" })).toEqual({ account: "null" });
+});

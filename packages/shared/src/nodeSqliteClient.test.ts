@@ -1,3 +1,4 @@
+import { runNodeSqliteClientForkSuite } from "./nodeSqliteClient.fork.testkit.ts";
 import * as NodeSqlite from "node:sqlite";
 import type * as NodeWorkerThreads from "node:worker_threads";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -595,24 +596,12 @@ it.effect.each([
       ),
     ),
 );
-
-it.effect("backs off a reader that never starts without logging each retry", () =>
+runNodeSqliteClientForkSuite((run) =>
   withLogLines((lines) =>
     withReaderClient((sql) =>
       withWorkers(
         { silent: true },
-        Effect.gen(function* () {
-          const read = yield* Effect.forkChild(readConnection(sql), { startImmediately: true });
-          yield* TestClock.adjust("10 seconds");
-          assert.deepEqual(yield* Fiber.join(read), { count: 1, connection: ["writer"] });
-
-          const startedBefore = startedWorkers.length;
-          // Each retry waits 10 s for startup; the gaps between them double from 1 s up to a minute.
-          yield* TestClock.adjust("10 minutes");
-          assert.equal(startedWorkers.length - startedBefore, 12);
-          // The unavailable warning and the first read's slow-statement warning.
-          assert.equal(Queue.sizeUnsafe(lines), 2);
-        }),
+        run(readConnection(sql), () => startedWorkers.length, lines),
       ),
     ),
   ),

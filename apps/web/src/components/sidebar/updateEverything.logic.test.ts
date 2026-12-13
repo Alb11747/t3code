@@ -73,32 +73,6 @@ describe("resolveFleetTargetVersion", () => {
 });
 
 describe("collectServerUpdateTargets", () => {
-  it.each([".fork", ".fork.1"])(
-    "uses upstream server releases for a desktop update ending in %s",
-    (suffix) => {
-      const upstream = "0.0.46-nightly.20261015.3176";
-      const fork = `${upstream}${suffix}`;
-      const { targets, skipped } = collectServerUpdateTargets(
-        [
-          machine("older-service", "0.0.46-nightly.20261014.3100", "boot-service"),
-          machine("fork-service", "0.0.46-nightly.20261014.3132.fork.1", "boot-service"),
-          machine("current-fork-service", fork, "boot-service"),
-          machine("current-service", upstream, "boot-service"),
-          machine("newer-service", "0.0.46-nightly.20261015.3177", "boot-service"),
-          machine("other-desktop", "0.0.46-nightly.20261014.3100.fork", "desktop-managed"),
-        ],
-        fork,
-      );
-
-      expect(targets.map((target) => [target.serverLabel, target.targetVersion])).toEqual([
-        ["older-service", upstream],
-        ["fork-service", fork],
-        ["other-desktop", fork],
-      ]);
-      expect(skipped).toEqual([]);
-    },
-  );
-
   it("updates remote servers that can move to the target and names every skipped one", () => {
     const { targets, skipped } = collectServerUpdateTargets(
       [
@@ -349,65 +323,5 @@ describe("resolveRestoredRetry", () => {
     expect(describeUpdateCapsule(run, [{ ...view, restoredRetry: null }], null, 0).action).toBe(
       "dismiss",
     );
-  });
-});
-
-describe("countRestartingThreads", () => {
-  it("separates stalling threads from running threads", async () => {
-    const { countRestartingThreads } = await import("./updateEverything.logic");
-    const { RunId, ThreadId } = await import("@t3tools/contracts");
-    const rootLineage = (id: string) => ({
-      rootThreadId: ThreadId.make(id),
-      parentThreadId: null,
-      relationshipToParent: null,
-    });
-    const parentId = ThreadId.make("parent-waiting-on-stalled");
-    const threads = [
-      // Actively running thread -> counted in running.
-      {
-        id: ThreadId.make("active"),
-        lineage: rootLineage("active"),
-        status: "running",
-        activeRunId: RunId.make("run-1"),
-      },
-      // Keep-warm stalled thread -> counted in stalled, not running.
-      {
-        id: ThreadId.make("stalled"),
-        lineage: rootLineage("stalled"),
-        status: "running",
-        activeRunId: RunId.make("run-2"),
-        keepWarmStalled: true,
-      },
-      // Keep-warm stalled subagent -> counted in stalled, not running.
-      {
-        id: ThreadId.make("stalled-subagent"),
-        lineage: {
-          rootThreadId: parentId,
-          parentThreadId: parentId,
-          relationshipToParent: "subagent",
-        },
-        status: "running",
-        activeRunId: RunId.make("run-4"),
-        keepWarmStalled: true,
-      },
-      // Parent blocked waiting on the stalled subagent -> counted in stalled, not running.
-      {
-        id: parentId,
-        lineage: rootLineage(parentId),
-        status: "running",
-        activeRunId: RunId.make("run-3"),
-        blockedOnThreadWait: true,
-      },
-      // Idle thread -> counted in neither.
-      {
-        id: ThreadId.make("idle"),
-        lineage: rootLineage("idle"),
-        status: "completed",
-        activeRunId: null,
-      },
-    ] as const;
-    expect(countRestartingThreads(threads, true)).toEqual({ running: 1, stalled: 3 });
-    // Without continuing, a stalled turn is cut short too.
-    expect(countRestartingThreads(threads, false)).toEqual({ running: 4, stalled: 0 });
   });
 });

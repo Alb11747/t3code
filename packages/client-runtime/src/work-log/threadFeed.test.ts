@@ -1,3 +1,4 @@
+import { runThreadFeedForkSuite } from "./threadFeed.fork.testkit.ts";
 import {
   CheckpointId,
   CheckpointScopeId,
@@ -56,23 +57,7 @@ it.each(["info", "warning", "error", undefined] as const)(
     expect(activity?.summary).toBe(item.message);
   },
 );
-
-it("words a router account switch notice from its accounts", () => {
-  const item = {
-    ...base("switch", "2026-08-29T00:00:00.000Z", 1),
-    type: "system_notice" as const,
-    message: "server-authored English",
-    level: "info" as const,
-    accountSwitch: { from: "work@example.com", to: "spare@example.com (Pro)" },
-  };
-  const activity = buildThreadFeed([projected(item, 0)]).flatMap((entry) =>
-    entry.type === "activity-group" ? entry.activities : [],
-  )[0];
-  expect(activity?.icon).toBe("zap");
-  expect(activity?.summary).toBe(
-    "Switched from work@example.com to spare@example.com (Pro): work@example.com ran out of usage.",
-  );
-});
+runThreadFeedForkSuite({ base, projected, userMessage, command, assistantMessage, runId });
 
 it("shows a captured MCP app for a failed deferred write", () => {
   const mcpApp = {
@@ -1069,72 +1054,6 @@ describe("buildThreadFeed", () => {
       "message-assistant",
     ]);
   });
-
-  it.each(["commentary", undefined] as const)(
-    "keeps confirmed final answers visible across continuations ending with %s",
-    (trailingPhase) => {
-      const reply = (id: string, phase?: "final_answer" | "commentary") => ({
-        ...assistantMessage(),
-        id: TurnItemId.make(id),
-        messageId: MessageId.make(id),
-        ...(phase === undefined ? {} : { phase }),
-      });
-      const items: OrchestrationV2TurnItem[] = [
-        userMessage(),
-        command(),
-        reply("first-answer", "final_answer"),
-        {
-          ...base("wake", "2026-06-20T00:00:04.000Z", 4),
-          type: "notification",
-          source: { kind: "system" },
-          outcome: "completed",
-          summary: "Delegated task finished",
-        },
-        reply("progress", "commentary"),
-        {
-          ...userMessage(),
-          id: TurnItemId.make("steer"),
-          messageId: MessageId.make("steer"),
-          inputIntent: "steer",
-        },
-        reply("second-answer", "final_answer"),
-        reply("trailing", trailingPhase),
-      ];
-      const present = (turnItems: typeof items, expanded = false) =>
-        deriveThreadFeedPresentation(
-          buildThreadFeed(turnItems.map((item, position) => projected(item, position))),
-          null,
-          expanded ? new Set([runId, RunId.make(`${runId}:steer:steer`)]) : new Set(),
-        );
-      const assistantIds = (entries: ThreadFeedEntry[]) =>
-        entries.flatMap((entry) =>
-          entry.type === "message" && entry.message.role === "assistant" ? [entry.id] : [],
-        );
-      expect(assistantIds(present(items.slice(0, 3)))).toEqual(["first-answer"]);
-      expect(assistantIds(present(items))).toEqual([
-        "first-answer",
-        "second-answer",
-        ...(trailingPhase === undefined ? ["trailing"] : []),
-      ]);
-      expect(
-        assistantIds(
-          present(
-            items.map((item) =>
-              item.id === "first-answer"
-                ? { ...item, status: "interrupted", completedAt: null }
-                : item,
-            ),
-          ),
-        ),
-      ).not.toContain("first-answer");
-      expect(assistantIds(present(items, true))).toEqual([
-        "first-answer",
-        "progress",
-        "second-answer",
-        "trailing",
-      ]);
-    },
-  );
 
   // regression: #21393 show plans and fold settled progress notes
   it("folds progress even when a response has no tool calls", () => {

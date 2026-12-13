@@ -1,3 +1,4 @@
+import { runModelSelectionForkSuite } from "./modelSelection.fork.testkit.ts";
 import {
   ProjectId,
   ProviderDriverKind,
@@ -11,13 +12,8 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { deriveEffectiveComposerModelState } from "./composerDraftStore";
 import { getComposerProviderState } from "./components/chat/composerProviderState";
 import { resolveComposerProviderSelection } from "./components/ChatView.logic";
+import { NO_PROVIDER_MODEL_SELECTION, providerInstanceEntriesFor } from "./providerInstances";
 import {
-  deriveProviderInstanceEntries,
-  NO_PROVIDER_MODEL_SELECTION,
-  providerInstanceEntriesFor,
-} from "./providerInstances";
-import {
-  getAppModelOptionsForInstance,
   resolveAppModelSelectionForInstance,
   resolveAppModelSelectionState,
   resolveEffectiveDefaultModelSelection,
@@ -74,60 +70,7 @@ function settingsWithProviderInstances(): UnifiedSettings {
 }
 
 describe("instance-scoped model selection", () => {
-  it("offers a model the hub answers with another only while it is the selection", () => {
-    const claude = provider({
-      instanceId: "claudeAgent",
-      models: ["claude-opus-5-5", "claude-opus-4-7"],
-    });
-    const providers = [
-      {
-        ...claude,
-        models: claude.models.map((model) =>
-          model.slug === "claude-opus-4-7" ? { ...model, servedBy: "claude-opus-5-5" } : model,
-        ),
-      },
-    ];
-    const [entry] = deriveProviderInstanceEntries(providers);
-    const settings = settingsWithProviderInstances();
-    const slugs = (selected?: string) =>
-      getAppModelOptionsForInstance(settings, entry!, selected).map((option) => option.slug);
-
-    expect(slugs()).toEqual(["claude-opus-5-5"]);
-    expect(slugs("claude-opus-4-7")).toEqual(["claude-opus-5-5", "claude-opus-4-7"]);
-    // A thread already on the retired ID keeps it rather than silently switching models, also
-    // when the user hid that ID from the picker before the hub answered it with another model.
-    const hidden: UnifiedSettings = {
-      ...settings,
-      providerModelPreferences: {
-        [ProviderInstanceId.make("claudeAgent")]: {
-          hiddenModels: ["claude-opus-4-7"],
-          modelOrder: [],
-        },
-      },
-    };
-    for (const current of [settings, hidden]) {
-      for (const preserveUnavailableSelection of [false, true]) {
-        expect(
-          resolveAppModelSelectionForInstance(
-            ProviderInstanceId.make("claudeAgent"),
-            current,
-            providers,
-            "claude-opus-4-7",
-            { preserveUnavailableSelection },
-          ),
-        ).toBe("claude-opus-4-7");
-      }
-    }
-    expect(
-      getAppModelOptionsForInstance(hidden, entry!, "claude-opus-4-7").map((option) => [
-        option.slug,
-        option.servedBy,
-      ]),
-    ).toEqual([
-      ["claude-opus-5-5", undefined],
-      ["claude-opus-4-7", "claude-opus-5-5"],
-    ]);
-  });
+  runModelSelectionForkSuite({ provider, settingsWithProviderInstances });
 
   it("falls back when the selected model is hidden", () => {
     const providers = [

@@ -1,0 +1,20 @@
+import { assert, describe, it } from "@effect/vitest";
+import * as CodexAdapterV2 from "./CodexAdapterV2.ts";
+describe("CodexAdapterV2 thread config", () => {
+  it("uses the native context limit without speculative compaction", () => {
+    const { config } = CodexAdapterV2.codexThreadRuntimeParams({
+      threadId: null,
+      mcpSession: undefined,
+      modelSelection: { model: "gpt-6-astra" },
+      runtimePolicy: {
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: null,
+        autoCompactLimit: 250_000,
+      },
+    });
+    assert.isUndefined(config.model_auto_compact_token_limit);
+    assert.isFalse(config["features.async_compaction"]);
+    assert.equal(config.model_post_turn_compact_threshold_percent, 0);
+  });
+});

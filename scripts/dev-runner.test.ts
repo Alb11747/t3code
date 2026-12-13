@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off - builds real worktree layouts on disk.
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { runDevRunnerForkSuite } from "./dev-runner.fork.testkit.ts";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -436,36 +437,7 @@ it.layer(NodeServices.layer)("dev-runner", (it) => {
           }
         }).pipe(Effect.scoped),
       );
-
-      it.effect("refuses the live ~/.t3 unless a worktree, --home-dir or opt-out avoids it", () =>
-        Effect.gen(function* () {
-          const path = yield* Path.Path;
-          const root = yield* makeWorktree;
-          const userHome = yield* makeWorktree;
-          const liveHome = path.join(userHome, ".t3");
-          NodeFS.mkdirSync(liveHome);
-          NodeFS.symlinkSync(liveHome, path.join(userHome, "link"));
-          const live = { t3Home: undefined, cwd: NodeOS.tmpdir(), userHome, ambientHome: liveHome };
-
-          for (const t3Home of [undefined, liveHome, path.join(userHome, "link")]) {
-            const selected = t3Home === undefined ? {} : { t3Home, ambientHome: undefined };
-            const error = yield* Effect.flip(spawnedHome({ ...live, ...selected }));
-            assert.equal(error._tag, "DevRunnerLiveHomeError");
-            assert.include(error.message, t3Home ?? liveHome);
-          }
-          // No home: the server keeps dev state in ~/.t3/dev.
-          assert.equal(yield* spawnedHome({ ...live, ambientHome: undefined }), undefined);
-          assert.equal(
-            yield* spawnedHome({ ...live, cwd: root }),
-            path.join(path.resolve(root), ".t3"),
-          );
-          assert.equal(
-            yield* spawnedHome({ ...live, t3Home: "/tmp/explicit-home" }),
-            path.resolve("/tmp/explicit-home"),
-          );
-          assert.equal(yield* spawnedHome({ ...live, allowLiveHome: true }), liveHome);
-        }).pipe(Effect.scoped),
-      );
+      runDevRunnerForkSuite({ makeWorktree, spawnedHome });
     });
   });
 });

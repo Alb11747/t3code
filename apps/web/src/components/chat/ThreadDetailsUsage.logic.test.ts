@@ -1,3 +1,4 @@
+import { runThreadDetailsUsageLogicForkSuite } from "./ThreadDetailsUsage.logic.fork.testkit.ts";
 import {
   ProviderDriverKind,
   ProviderInstanceId,
@@ -8,11 +9,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  poolSources,
-  resolveThreadDetailsLimits,
-  resolveThreadHttpQuotas,
-} from "./ThreadDetailsUsage.logic";
+import { poolSources, resolveThreadDetailsLimits } from "./ThreadDetailsUsage.logic";
 
 const now = Date.parse("2026-10-30T12:00:00.000Z");
 const checkedAt = "2026-10-30T11:59:00.000Z";
@@ -118,30 +115,14 @@ function shown(
 }
 
 describe("resolveThreadDetailsLimits", () => {
-  it("shows a partial Ultra hub reading and falls back when the cap is absent", () => {
-    const source = (limits: ServerProviderUsageLimits) =>
-      hub("Hub", [{ id: "ultra.json", plan: "Claude Ultra", limits }]);
-    expect(
-      resolveThreadDetailsLimits(
-        instanceId,
-        null,
-        [claudeInstance(unsupported)],
-        [source(limitsAt(70))],
-        now,
-      ),
-    ).toMatchObject({
-      kind: "pool",
-      windows: [{ scopedAccount: { plan: "Claude Ultra" }, remainingPercent: 30 }],
-    });
-    expect(
-      resolveThreadDetailsLimits(
-        instanceId,
-        null,
-        [claudeInstance(unsupported)],
-        [source({ checkedAt, windows: [] })],
-        now,
-      ),
-    ).toEqual({ kind: "instance", limits: unsupported });
+  runThreadDetailsUsageLogicForkSuite({
+    hub,
+    instanceId,
+    claudeInstance,
+    unsupported,
+    limitsAt,
+    now,
+    checkedAt,
   });
 
   it("pools only the accounts the hub routes the model to, even of another driver", () => {
@@ -155,44 +136,5 @@ describe("resolveThreadDetailsLimits", () => {
       kind: "pool",
       rows: [{ label: "Session", left: 70, accounts: 1, from: { hubs: ["Hub"], signedIn: false } }],
     });
-  });
-});
-
-describe("resolveThreadHttpQuotas", () => {
-  it("shows the shorter window first and retains full quota labels and reading metadata", () => {
-    const antigravity = ProviderInstanceId.make("antigravity");
-    const weekly = {
-      id: "gemini-7d",
-      kind: "weekly",
-      label: "Gemini · Weekly",
-      usedPercent: 17,
-    } as const;
-    const session = {
-      id: "gemini-5h",
-      kind: "session",
-      label: "Gemini · Five hour",
-      usedPercent: 0,
-    } as const;
-    const readAt = "2026-11-26T15:25:45.000Z";
-    const source: UsageLimitSourceSnapshot = {
-      id: UsageLimitSourceId.make("quota"),
-      kind: "http",
-      label: "Quota server",
-      checkedAt,
-      accounts: [],
-      quotaAccounts: [
-        {
-          id: "agy",
-          label: "Antigravity",
-          providerInstanceId: antigravity,
-          readAt,
-          windows: [weekly, session],
-        },
-      ],
-    };
-    expect(resolveThreadHttpQuotas(antigravity, [source])).toEqual([
-      { key: '["quota","agy","gemini-5h"]', accountLabel: "Antigravity", readAt, window: session },
-      { key: '["quota","agy","gemini-7d"]', accountLabel: "Antigravity", readAt, window: weekly },
-    ]);
   });
 });

@@ -1,3 +1,4 @@
+import { runUseComposerDraftsForkSuite } from "./use-composer-drafts.fork.testkit.ts";
 import { PrimaryConnectionTarget } from "@t3tools/client-runtime/connection";
 import { createEnvironmentThreadShellAtoms } from "@t3tools/client-runtime/state/threads";
 import {
@@ -22,7 +23,6 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
-  UsageLimitSourceId,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2ShellSnapshot,
   type ModelSelection,
@@ -1528,39 +1528,7 @@ describe("mobile composer drafts", () => {
       expect(composerAttachmentCleanupMocks.remove).not.toHaveBeenCalled();
     },
   );
-
-  it("clears sent content and the account choice without clearing the selected model or workspace", () => {
-    const draftKey = "environment-1:thread-1";
-    const draft: ComposerDraft = {
-      text: "send this",
-      attachments: [],
-      importedShareIds: ["share-1"],
-      accountChoice: {
-        sourceId: UsageLimitSourceId.make("hub"),
-        account: "account-0123456789abcdef",
-        stall: false,
-      },
-      modelSelection: {
-        instanceId: ProviderInstanceId.make("codex"),
-        model: "gpt-5.4",
-        options: [{ id: "reasoningEffort", value: "xhigh" }],
-      },
-      workspaceSelection: {
-        mode: "worktree",
-        branch: "main",
-        worktreePath: null,
-      },
-    };
-
-    expect(clearComposerDraftContentState({ [draftKey]: draft }, draftKey)).toEqual({
-      [draftKey]: {
-        modelSelection: draft.modelSelection,
-        workspaceSelection: draft.workspaceSelection,
-        text: "",
-        attachments: [],
-      },
-    });
-  });
+  runUseComposerDraftsForkSuite({ clearComposerDraftContentState });
 
   it("drops another environment's upload stamp when a draft moves across machines", () => {
     const uploadedElsewhere: DraftComposerAttachment = {

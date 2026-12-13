@@ -1,3 +1,4 @@
+import { runQueuedRunsControlBrowserForkSuite } from "./QueuedRunsControl.fork.testkit.ts";
 import { RegistryContext } from "@effect/atom-react";
 import type { QueuedThreadRun } from "@t3tools/client-runtime/state/thread-workflows";
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
@@ -114,29 +115,7 @@ const queuedDelivery = {
   QueuedThreadRun,
   "delivery" | "deliveryLabel" | "editBlockedReason" | "stopBlocksPromotion"
 >;
-
-it("lists pending and delivering messages before messages queued for a later turn", async () => {
-  setup();
-  state.workflow = {
-    activeRun: null,
-    queuedRuns: [
-      { text: "Later", delivery: "queued", deliveryLabel: "Queued" },
-      { text: "Correction", delivery: "pending", deliveryLabel: "Pending" },
-      { text: "One more thing", delivery: "delivering", deliveryLabel: "Delivering" },
-    ].map((entry, index) => ({
-      ...queuedDelivery,
-      ...entry,
-      run: { id: `run:${index}`, userMessageId: `message:${index}` },
-      attachments: [],
-    })),
-  };
-
-  await using screen = await renderQueue();
-  const rows = screen.getByRole("listitem");
-  await expect.element(rows.nth(0).getByText("Correction", { exact: true })).toBeVisible();
-  await expect.element(rows.nth(1).getByText("One more thing", { exact: true })).toBeVisible();
-  await expect.element(rows.nth(2).getByText("Later", { exact: true })).toBeVisible();
-});
+runQueuedRunsControlBrowserForkSuite({ setup, state, queuedDelivery, renderQueue });
 
 it("does not re-render while assistant text streams into the thread", async () => {
   setup();

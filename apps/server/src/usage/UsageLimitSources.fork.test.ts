@@ -1,7 +1,11 @@
+import type { UsageLimitSourceSnapshot } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
-import { UsageLimitSourceId } from "@t3tools/contracts";
+import { ServerConfigStreamEvent, UsageLimitSourceId } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
+import * as Schema from "effect/Schema";
+import * as Logger from "effect/Logger";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -103,6 +107,11 @@ it.effect("a hub that never reads does not slow the retries of another hub", () 
 });
 
 /** Enabled CLIProxy hubs at https://<id>.test; `read` counts an account read and says if it works. */
+const encodeJSON = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const idlePolicy = BackgroundPolicy.layer.pipe(
+  Layer.provide(ServerSettings.layerTest()),
+  Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
+);
 const hubLayers = (ids: ReadonlyArray<string>, read: (id: string) => boolean) =>
   Layer.mergeAll(
     ServerSettings.layerTest({
@@ -122,9 +131,7 @@ const hubLayers = (ids: ReadonlyArray<string>, read: (id: string) => boolean) =>
         ]),
       ),
     }),
-    Layer.mock(BackgroundPolicy.BackgroundPolicy)({
-      shouldRunScopeWork: () => Effect.succeed(false),
-    }),
+    idlePolicy,
     Layer.succeed(SecretResolver.SecretResolver, {
       label: (provider) => Effect.succeed(provider),
       read: (references) => Effect.succeed(references.map(() => undefined)),
@@ -147,3 +154,410 @@ const hubLayers = (ids: ReadonlyArray<string>, read: (id: string) => boolean) =>
     ),
     NodeCrypto.layer,
   );
+const encodeConfigEvent = Schema.encodeSync(ServerConfigStreamEvent);
+const decodeConfigEvent = Schema.decodeEffect(ServerConfigStreamEvent);
+
+it.effect("publishes a Codex credit policy through the server config subscription codec", () => {
+  const alias = "account-0123456789abcdef";
+  const sourceId = UsageLimitSourceId.make("offline-router");
+  const malformedSourceId = UsageLimitSourceId.make("malformed-router");
+  const warnings: string[] = [];
+  const logger = Logger.make(({ logLevel, message }) => {
+    if (logLevel === "Warn") warnings.push(String(message));
+  });
+  const policy = {
+    enabled: true,
+    revision: "0",
+    primed_resets: [
+      {
+        account: alias,
+        claims_remaining: 2,
+        expires_at: "2026-12-09T07:59:59Z",
+        source: "fixture",
+      },
+    ],
+    expected_resets: [
+      {
+        account: alias,
+        window: "7d" as const,
+        expected_at: "2026-12-09T07:59:59Z",
+        date: "2026-12-08",
+        timezone: "America/Los_Angeles",
+        source: "Offline fixture",
+      },
+    ],
+  };
+  const legacyPolicy = { ...policy, mode: "full", effective_modes: { [alias]: "drain" } };
+  const replies: Record<string, unknown> = {
+    "auth-files": {
+      files: [
+        {
+          id: "forecast.json",
+          auth_index: "forecast-slot",
+          provider: "codex",
+          email: "forecast@example.test",
+        },
+      ],
+    },
+    "auth-files/models": { models: [{ id: "gpt-5.4" }] },
+    control: {
+      accounts: [{ provider: "codex", auth_index: "forecast-slot", account: alias }],
+      codex_credits: legacyPolicy,
+    },
+    "api-call": {
+      status_code: 200,
+      body: encodeJSON({
+        plan_type: "pro",
+        rate_limit: { primary_window: { used_percent: 1, limit_window_seconds: 18000 } },
+      }),
+    },
+    "oauth-model-alias": { "oauth-model-alias": {} },
+    "control/quota/t3": { version: 1, accounts: [] },
+  };
+  return Effect.gen(function* () {
+    const sources = yield* UsageLimitSources.make;
+    const snapshots = yield* sources.streamChanges.pipe(
+      Stream.filter((sources) => sources.length > 0),
+      Stream.runHead,
+      Effect.flatMap(Effect.fromOption),
+    );
+    expect(snapshots[0]?.accounts[0]?.routerAlias).toBe(alias);
+    expect(snapshots[0]?.codexCreditPolicy).toEqual(policy);
+    expect(snapshots[1]?.accounts[0]?.routerAlias).toBe("forecast@example.test");
+
+    const encoded = encodeConfigEvent({
+      version: 1,
+      type: "usageLimitSourcesUpdated",
+      payload: { sources: snapshots },
+    });
+    const decoded = yield* decodeConfigEvent(encoded);
+    expect(decoded).toMatchObject({
+      type: "usageLimitSourcesUpdated",
+      payload: {
+        sources: [{ id: sourceId, accounts: [{ routerAlias: alias }], codexCreditPolicy: policy }],
+      },
+    });
+    expect(warnings).toEqual([
+      expect.stringContaining(`Usage limit source failed snapshot validation,${malformedSourceId}`),
+    ]);
+  }).pipe(
+    Effect.provide([
+      ServerSettings.layerTest({
+        usageLimitSources: {
+          [sourceId]: {
+            kind: "cliproxy",
+            url: "http://127.0.0.1:18377",
+            managementKey: "fixture",
+            enabled: true,
+          },
+          [malformedSourceId]: {
+            kind: "cliproxy",
+            url: "http://127.0.0.1:18378",
+            managementKey: "fixture",
+            enabled: true,
+          },
+        },
+      }),
+      idlePolicy,
+      Layer.succeed(SecretResolver.SecretResolver, {
+        label: (provider) => Effect.succeed(provider),
+        read: (references) => Effect.succeed(references.map(() => undefined)),
+        invalidate: () => Effect.void,
+      }),
+      Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.sync(() => {
+            const url = new URL(request.url);
+            const path = url.pathname.replace(/^\/v0\/management\//, "");
+            const response =
+              url.port === "18378" && path === "control"
+                ? {
+                    accounts: [
+                      {
+                        provider: "codex",
+                        auth_index: "forecast-slot",
+                        account: "forecast@example.test",
+                      },
+                    ],
+                    codex_credits: legacyPolicy,
+                  }
+                : replies[path];
+            return HttpClientResponse.fromWeb(
+              request,
+              response === undefined
+                ? new Response(null, { status: 404 })
+                : Response.json(response),
+            );
+          }),
+        ),
+      ),
+      NodeCrypto.layer,
+      Logger.layer([logger]),
+    ]),
+  );
+});
+
+it.effect("publishes validated HTTP quotas and refreshes only accounts that opt in", () => {
+  const window = { id: "monthly", kind: "monthly", label: "Monthly", usedPercent: 35 };
+  const accounts = [
+    { id: "account", label: "External plan", providerInstanceId: "work-codex", windows: [window] },
+  ];
+  const sourceId = UsageLimitSourceId.make("quota");
+  const requests = new Set<string>();
+  let usedPercent = 35;
+  let oversized = false;
+  let refreshable = false;
+  let status = 200;
+  const retryAt = "2026-11-27T07:35:00Z";
+  const client = HttpClient.make((request, url) =>
+    Effect.sync(() => {
+      requests.add(`${request.method} ${url.href}`);
+      expect(url.href).toBe("https://quota.test/v1");
+      expect(request.headers.authorization).toBe("Bearer test-token");
+      if (request.method === "POST") {
+        expect(request.body._tag).toBe("Uint8Array");
+        if (request.body._tag === "Uint8Array") {
+          expect(JSON.parse(new TextDecoder().decode(request.body.body))).toEqual({
+            accountId: "account",
+          });
+        }
+        if (status !== 200)
+          return HttpClientResponse.fromWeb(request, new Response(null, { status }));
+        usedPercent = 60;
+      }
+      return HttpClientResponse.fromWeb(
+        request,
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(
+                new TextEncoder().encode(
+                  encodeJSON({
+                    version: 1,
+                    accounts: [
+                      {
+                        ...accounts[0],
+                        ...(refreshable
+                          ? { refreshable: true, refreshAfter: retryAt, readAt: retryAt }
+                          : {}),
+                        windows: [{ ...window, usedPercent }],
+                      },
+                    ],
+                  }),
+                ),
+              );
+              if (oversized) controller.enqueue(new Uint8Array(1024 * 1024).fill(32));
+              controller.close();
+            },
+          }),
+        ),
+      );
+    }),
+  );
+  return Effect.gen(function* () {
+    const sources = yield* UsageLimitSources.make;
+    yield* sources.refresh;
+    const [snapshot] = yield* sources.current;
+    expect(snapshot).toMatchObject({ kind: "http", accounts: [], quotaAccounts: accounts });
+    expect(snapshot?.origin).toBeUndefined();
+    yield* sources.refreshModelAliases;
+    expect([...requests]).toEqual(["GET https://quota.test/v1"]);
+    expect(yield* sources.hub(sourceId)).toBeNull();
+    const input = { sourceId, accountId: "account" };
+    expect((yield* sources.refreshHttpQuota(input).pipe(Effect.result))._tag).toBe("Failure");
+    expect([...requests]).toEqual(["GET https://quota.test/v1"]);
+    refreshable = true;
+    yield* sources.refresh;
+    expect(yield* sources.refreshHttpQuota(input)).toEqual({ outcome: "refreshed" });
+    expect([...requests]).toEqual(["GET https://quota.test/v1", "POST https://quota.test/v1"]);
+    expect((yield* sources.current)[0]?.quotaAccounts?.[0]?.windows[0]?.usedPercent).toBe(60);
+    status = 429;
+    expect(yield* sources.refreshHttpQuota(input)).toEqual({ outcome: "rate-limited", retryAt });
+
+    // The token may scope the dataset, so this source is never shared across environments.
+    expect(snapshot?.endpoint).toBeUndefined();
+    usedPercent = 101;
+    yield* sources.refresh;
+    const [failed] = yield* sources.current;
+    expect(failed).toMatchObject({ accounts: [], error: "Could not read the HTTP quota source." });
+    expect(failed?.quotaAccounts).toBeUndefined();
+    usedPercent = 35;
+    oversized = true;
+    yield* sources.refresh;
+    expect((yield* sources.current)[0]).toMatchObject({
+      accounts: [],
+      error: "Could not read the HTTP quota source.",
+    });
+  }).pipe(
+    Effect.provide([
+      Layer.succeed(SecretResolver.SecretResolver, {
+        label: (provider) => Effect.succeed(provider),
+        read: (references) => Effect.succeed(references.map(() => undefined)),
+        invalidate: () => Effect.void,
+      }),
+      ServerSettings.layerTest({
+        usageLimitSources: {
+          [sourceId]: {
+            kind: "http",
+            url: "https://quota.test/v1",
+            managementKey: "test-token",
+            enabled: true,
+          },
+        },
+      }),
+      idlePolicy,
+      Layer.succeed(HttpClient.HttpClient, client),
+      NodeCrypto.layer,
+    ]),
+  );
+});
+
+it.effect("keeps a hub's model aliases when its account read fails", () =>
+  Effect.gen(function* () {
+    const sources = yield* UsageLimitSources.make;
+    const [snapshot] = yield* sources.streamChanges.pipe(
+      Stream.filter((next) => next.length > 0),
+      Stream.runHead,
+      Effect.flatMap(Effect.fromOption),
+    );
+    expect(snapshot?.error).toBeDefined();
+    expect(snapshot?.modelAliases).toEqual({ codex: { "gpt-6-sol": "gpt-6.1-sol" } });
+  }).pipe(
+    Effect.provide([
+      ServerSettings.layerTest({
+        usageLimitSources: {
+          [UsageLimitSourceId.make("hub")]: {
+            kind: "cliproxy",
+            url: "https://hub.test",
+            managementKey: "key",
+            enabled: true,
+          },
+        },
+      }),
+      idlePolicy,
+      Layer.succeed(SecretResolver.SecretResolver, {
+        label: (provider) => Effect.succeed(provider),
+        read: (references) => Effect.succeed(references.map(() => undefined)),
+        invalidate: () => Effect.void,
+      }),
+      Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request) =>
+          Effect.sync(() =>
+            new URL(request.url).pathname.endsWith("oauth-model-alias")
+              ? HttpClientResponse.fromWeb(
+                  request,
+                  Response.json({
+                    "oauth-model-alias": { codex: [{ name: "gpt-6.1-sol", alias: "gpt-6-sol" }] },
+                  }),
+                )
+              : HttpClientResponse.fromWeb(request, new Response("down", { status: 503 })),
+          ),
+        ),
+      ),
+      NodeCrypto.layer,
+    ]),
+    Effect.scoped,
+  ),
+);
+
+it.effect(
+  "publishes a router's late aliases with no client watching, but not for pace numbers",
+  () => {
+    let accountReads = 0;
+    let pace = 10;
+    // The router has not listed its accounts when the server starts (2026-11-27: account-named
+    // launches were refused for hours).
+    let routerReady = false;
+    const aliasesOf = (snapshots: ReadonlyArray<UsageLimitSourceSnapshot>) =>
+      snapshots.flatMap((source) => source.accounts.map((account) => account.routerAlias ?? null));
+    return Effect.gen(function* () {
+      const sources = yield* UsageLimitSources.make;
+      yield* sources.streamChanges.pipe(
+        Stream.filter((next) => next.length > 0),
+        Stream.runHead,
+      );
+      expect(accountReads).toBe(1);
+      expect(aliasesOf(yield* sources.current)).toEqual([null, null]);
+      routerReady = true;
+      // No foreground client keeps the background refresh off, and its 6-hour interval does not
+      // hold back the refresh of a snapshot 15 minutes old.
+      yield* TestClock.adjust("10 minutes");
+      expect(accountReads).toBe(1);
+      yield* TestClock.adjust("5 minutes");
+      expect(accountReads).toBe(2);
+      expect(aliasesOf(yield* sources.current)).toEqual(["account-a", "account-b"]);
+      // Pace changes on every control read; only a change of account names re-reads them.
+      const hub = { url: "https://hub.test", managementKey: "key" };
+      for (const next of [20, 30]) {
+        pace = next;
+        yield* sources.control(UsageLimitSourceId.make("hub"), hub);
+        yield* TestClock.adjust("1 second");
+      }
+      expect(accountReads).toBe(2);
+    }).pipe(
+      Effect.provide([
+        ServerSettings.layerTest({
+          backgroundActivity: {
+            profile: "custom",
+            overrides: { providerHealthRefreshInterval: Duration.hours(6) },
+          },
+          usageLimitSources: {
+            [UsageLimitSourceId.make("hub")]: {
+              kind: "cliproxy",
+              url: "https://hub.test",
+              managementKey: "key",
+              enabled: true,
+            },
+          },
+        }),
+        idlePolicy,
+        Layer.succeed(SecretResolver.SecretResolver, {
+          label: (provider) => Effect.succeed(provider),
+          read: (references) => Effect.succeed(references.map(() => undefined)),
+          invalidate: () => Effect.void,
+        }),
+        Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.sync(() => {
+              const path = new URL(request.url).pathname;
+              if (path.endsWith("/control")) {
+                return HttpClientResponse.fromWeb(
+                  request,
+                  Response.json({
+                    accounts: routerReady
+                      ? ["a", "b"].map((index) => ({
+                          account: `account-${index}`,
+                          provider: "codex",
+                          auth_index: index,
+                          pace: { "5h": { used: pace } },
+                        }))
+                      : null,
+                  }),
+                );
+              }
+              if (path.endsWith("/auth-files")) {
+                accountReads += 1;
+                return HttpClientResponse.fromWeb(
+                  request,
+                  Response.json({
+                    files: ["a", "b"].map((index) => ({
+                      id: `${index}.json`,
+                      auth_index: index,
+                      provider: "codex",
+                    })),
+                  }),
+                );
+              }
+              return HttpClientResponse.fromWeb(request, new Response("down", { status: 503 }));
+            }),
+          ),
+        ),
+        NodeCrypto.layer,
+      ]),
+      Effect.scoped,
+    );
+  },
+);

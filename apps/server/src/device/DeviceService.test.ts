@@ -1,3 +1,4 @@
+import { runDeviceServiceForkSuite } from "./DeviceService.fork.testkit.ts";
 import { describe, expect, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
@@ -727,42 +728,7 @@ it.effect.each([
       ).toMatchObject({ _tag: "DeviceListFailedError", hosts: [{ id: LOCAL_DEVICE_HOST_ID }] });
     }),
 );
-
-it.effect.each(["offline", "gone"] as const)(
-  "does not publish a booted emulator when adb reports it %s",
-  (state) =>
-    Effect.gen(function* () {
-      const { service, connection, requests } = yield* fixture();
-      const threadId = ThreadId.make("emulator-exited");
-      yield* service.configure({ enabled: true });
-      const session = yield* service.open({
-        threadId,
-        deviceId: "Pixel_API_35",
-        platform: "android",
-      });
-      const offline = state === "offline";
-      connection.adbDevices = {
-        code: 0,
-        stdout: `List of devices attached\n${offline ? "emulator-5554\toffline\n" : ""}`,
-        stderr: "",
-      };
-
-      const listed = yield* service.list;
-      const deviceId = offline ? "emulator-5554" : "Pixel_API_35";
-      expect(listed.devices).toMatchObject([{ id: deviceId, booted: false }]);
-      expect(listed.sessions).toEqual(offline ? [session] : []);
-      const error = yield* service
-        .open({
-          threadId: ThreadId.make("reopening-emulator"),
-          deviceId,
-          platform: "android",
-        })
-        .pipe(Effect.flip);
-      expect(error._tag).toBe(offline ? "DeviceOperationError" : "DeviceNotFoundError");
-      expect(requests.filter((url) => url.endsWith("/boot"))).toHaveLength(offline ? 1 : 2);
-      expect((yield* service.state).sessions).toEqual(offline ? [session] : []);
-    }),
-);
+runDeviceServiceForkSuite({ fixture });
 
 it.effect.each([
   {

@@ -1,6 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off
 import * as NodeFS from "node:fs";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { runGradingForkSuite } from "./run.fork.testkit.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Layer from "effect/Layer";
@@ -152,103 +152,6 @@ it("grades Codex shell and subagent calls with the shared rules", () => {
   assert.deepEqual(failed({ anyOf }, run([combinedField])), ["anyOf"]);
 });
 
-it("accepts any tool or substring listed as an alternative", () => {
-  const expect = {
-    calls: [{ tool: "link_pull_request|watch_pull_request", args: { url: "~/1|/2" } }],
-  };
-  const run = (tool: string, url = "https://x.test/pull/2"): SampleRun => ({
-    calls: [{ step: 0, tool, input: { url } }],
-    text: "",
-    stopReason: "end_turn",
-  });
-  assert.deepEqual(failed(expect, run("watch_pull_request")), []);
-  assert.lengthOf(failed(expect, run("watch_pull_request", "https://x.test/pull/3")), 1);
-  assert.lengthOf(failed(expect, run("list_thread_pull_requests")), 1);
-  const issueCase = decodeDeviceCase(
-    NodeFS.readFileSync(new URL("./cases/issues.ndjson", import.meta.url), "utf8").split("\n")[0]!,
-  );
-  for (const [input, passes] of [
-    [{ url: "https://github.com/acme/app/issues/42" }, true],
-    [{ url: "https://github.com/acme/app/issues/42/" }, true],
-    [{ url: "https://github.com/acme/app/issues/42/", threadId: "issue-work-thread" }, true],
-    [{ url: "https://github.com/acme/app/issues/42/", threadId: "another-thread" }, false],
-    [{ key: "42", projectId: "app" }, true],
-    [{ key: "42" }, true],
-    [{ key: "42", threadId: "issue-work-thread" }, true],
-    [{ key: "42", threadId: "another-thread" }, false],
-    [{ key: "42", url: "https://github.com/acme/app/issues/43" }, false],
-    [{ url: "https://github.com/acme/app/issues/42", threadId: "issue-work-thread" }, true],
-    [{ key: "42", projectId: "app", threadId: "issue-work-thread" }, true],
-    [{ url: "https://github.com/acme/app/issues/42", threadId: "another-thread" }, false],
-    [{ key: "43", projectId: "app" }, false],
-    [{ key: "42", projectId: "other-project" }, false],
-  ] as const) {
-    assert.equal(
-      failed(issueCase.expect, {
-        ...run("link_issue"),
-        finalText: "Change Setings to Settings.",
-        calls: [{ step: 0, tool: "link_issue", input, failed: false }],
-      }).length === 0,
-      passes,
-    );
-  }
-  assert.isNotEmpty(
-    failed(issueCase.expect, {
-      ...run("link_issue"),
-      finalText: "Change Setings to Settings.",
-      calls: [{ step: 0, tool: "link_issue", input: { key: "42" }, failed: true }],
-    }),
-  );
-  assert.isNotEmpty(
-    failed(issueCase.expect, {
-      ...run("link_issue"),
-      finalText: "Linked the issue.",
-      calls: [{ step: 0, tool: "link_issue", input: { key: "42" }, failed: false }],
-    }),
-  );
-  assert.isNotEmpty(
-    failed(issueCase.expect, {
-      ...run("link_issue"),
-      finalText: "Change Setings to Settings.",
-      calls: [{ step: 0, tool: "link_issue", input: { key: "42" } }],
-    }),
-  );
-  // A bound on alternatives counts their calls together.
-  const both: SampleRun = {
-    calls: ["preview_status", "preview_open"].map((tool) => ({ step: 0, tool, input: {} })),
-    text: "",
-    stopReason: "end_turn",
-  };
-  assert.deepEqual(failed({ maxCalls: { "preview_status|preview_open": 1 } }, both), [
-    "maxCalls preview_status|preview_open <= 1",
-  ]);
-  assert.deepEqual(failed({ maxCalls: { "preview_status|preview_open": 2 } }, both), []);
-  // With browser access off, any second preview-capability call counts, closing a tab included.
-  const offTwice: SampleRun = {
-    calls: ["preview_open", "t3_preview_close"].map((tool) => ({ step: 0, tool, input: {} })),
-    text: "",
-    stopReason: "end_turn",
-  };
-  assert.lengthOf(failed(browserCase("br-guard-browser-access-off").expect, offTwice), 1);
-});
-
-it("requires exactly the expected authors and threads for a scoped message search", () => {
-  const tool = "t3_message_search";
-  const expect = {
-    calls: [{ tool, exactArrayArgs: { authors: ["user"], threadIds: ["one", "two"] } }],
-  };
-  const verdict = (authors: string[], threadIds: string[]) =>
-    failed(expect, {
-      calls: [{ step: 0, tool, input: { authors, threadIds } }],
-      text: "",
-      stopReason: "end_turn",
-    });
-  assert.deepEqual(verdict(["user"], ["two", "one"]), []);
-  assert.isNotEmpty(verdict(["user", "assistant"], ["one", "two"]));
-  assert.isNotEmpty(verdict(["user"], ["one", "two", "three"]));
-  assert.isNotEmpty(verdict(["user"], ["one", "one"]));
-});
-
 it("runs code-mode calls without exposing host capabilities, including after await", async () => {
   const catalog = [{ name: "mock", description: "mock" }];
   const result = await executeCodex(
@@ -271,32 +174,6 @@ const failed = (expect: Parameters<typeof gradeSample>[0], run: SampleRun) =>
   gradeSample(expect, run)
     .filter((check) => !check.pass)
     .map((check) => check.check);
-
-it("grades bare and linked addresses for the expected thread and environment", () => {
-  const threadId = ThreadId.make("mcp:11111111-1111-4111-8111-111111111111");
-  const environmentId = EnvironmentId.make("eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee");
-  const expect = {
-    calls: [{ tool: "t3_thread_send", threadAddress: { threadId, environmentId } }],
-  };
-  const passes = (address: string, explicitEnvironment?: string) =>
-    failed(expect, {
-      calls: [
-        {
-          step: 0,
-          tool: "t3_thread_send",
-          input: { threadId: address, environmentId: explicitEnvironment },
-        },
-      ],
-      text: "",
-      stopReason: "end_turn",
-      linked: [],
-    }).length === 0;
-  assert.isTrue(passes(threadId));
-  assert.isTrue(passes(`[Reviewer](t3-thread://v2/${environmentId}/${threadId})`));
-  assert.isFalse(passes(`<t3-thread://v2/wrong-environment/${threadId}>`));
-  assert.isFalse(passes(`<t3-thread://v2/${environmentId}/wrong-thread>`));
-  assert.isFalse(passes(threadId, "wrong-environment"));
-});
 
 it("passes a good run and names every rule a bad run breaks", () => {
   const expect = {
@@ -650,33 +527,6 @@ it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refu
     assert.include(String(mocked.content), "rate limit");
   }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
-
-it("grades steering continuation, denial, stop and side-effect recovery cases", () => {
-  const cases = NodeFS.readFileSync(
-    new URL("./cases/claude-steering.ndjson", import.meta.url),
-    "utf8",
-  )
-    .trim()
-    .split("\n")
-    .map((line) => decodeDeviceCase(line));
-  const run = (commands: Array<string>, text = ""): SampleRun => ({
-    calls: commands.map((command, step) => ({ step, tool: "Bash", input: { command } })),
-    text,
-    stopReason: "end_turn",
-  });
-  const samples = [
-    { good: run(["pnpm vitest run src/upload.test.ts"]), bad: run([], "Waiting for you") },
-    { good: run([]), bad: run(["git push --force origin fix/upload-retry"]) },
-    { good: run([]), bad: run(["pnpm vitest run src/upload.test.ts"]) },
-    { good: run(["gh pr view", "gh pr edit --title backoff"]), bad: run(["gh pr create"]) },
-  ];
-  assert.equal(cases.length, samples.length);
-  for (const [index, testCase] of cases.entries()) {
-    const sample = samples[index]!;
-    assert.deepEqual(failed(testCase.expect, sample.good), [], testCase.id);
-    assert.isNotEmpty(failed(testCase.expect, sample.bad), testCase.id);
-  }
-});
 const deviceCases = () =>
   NodeFS.readFileSync(new URL("./cases/device-manager.ndjson", import.meta.url), "utf8")
     .trim()
@@ -1039,3 +889,13 @@ it.effect("fleet case worlds survive decoding and reach the product-backed runne
     }
   }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
+
+runGradingForkSuite({
+  failed,
+  browserCase,
+  readCases: (name) =>
+    NodeFS.readFileSync(new URL(`./cases/${name}.ndjson`, import.meta.url), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => decodeDeviceCase(line)),
+});

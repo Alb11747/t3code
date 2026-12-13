@@ -1,3 +1,4 @@
+import { buildNotices } from "./DelegatedCompletionDelivery.fork.testkit.ts";
 import { assert } from "@effect/vitest";
 import {
   type ClaudeKeepWarmHold,
@@ -16,7 +17,6 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Context from "effect/Context";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -27,9 +27,6 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import * as RemoteReport from "../peer/RemoteReportToDelivery.fork.ts";
-import * as ReportToNotices from "./ReportToNotices.fork.ts";
-import * as RuntimeLayer from "./runtimeLayer.ts";
 
 /** Seeds a parent whose delegated child has finished its original task. */
 export type SeedFinishedChild<E, R> = (
@@ -245,22 +242,7 @@ export const verifyUsageHoldWakesOwner = <E, R>(seed: SeedFinishedChild<E, R>) =
       threadId: childThreadId,
       reportTo: { threadId: parentThreadId, on: "never" },
     });
-    const notices = Context.get(
-      yield* Layer.build(
-        ReportToNotices.layer.pipe(
-          Layer.provide(
-            Layer.mergeAll(
-              RuntimeLayer.layerEventStoreProvided,
-              ProjectionStore.layer,
-              Layer.mock(RemoteReport.RemoteReportToDelivery)({}),
-              Layer.succeed(Orchestrator.OrchestratorV2, orchestrator),
-              Layer.succeed(EventSink.EventSinkV2, eventSink),
-            ),
-          ),
-        ),
-      ),
-      ReportToNotices.ReportToNotices,
-    );
+    const notices = yield* buildNotices;
     const observe = (event: Parameters<typeof reactor.handle>[0]) =>
       Effect.andThen(reactor.handle(event), notices.handle(event));
     const messageId = MessageId.make("message:delegated-usage-hold:child");

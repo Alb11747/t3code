@@ -1,3 +1,4 @@
+import { runUseThreadActionMenuForkSuite } from "./useThreadActionMenu.fork.testkit.ts";
 import {
   AuthOrchestrationOperateScope,
   EnvironmentId,
@@ -223,31 +224,13 @@ describe("thread menu permissions", () => {
     expect(state.effects).toEqual(["find"]);
     expect(onFind).toHaveBeenCalledExactlyOnceWith(target);
   });
-
-  it("drops a menu whose options arrive after it was closed", async () => {
-    const answer = deferred<ReadonlyArray<ReadonlyArray<unknown>>>();
-    state.usageResetOptions.mockReturnValue(answer.promise);
-    const menu = createMenu();
-    menu.openMenu(position);
-    menu.closeMenu();
-    answer.resolve([]);
-    await answer.promise;
-    await Promise.resolve();
-    expect(state.show).not.toHaveBeenCalled();
-  });
-
-  it("drops an older open whose options arrive after a newer one", async () => {
-    const older = deferred<ReadonlyArray<ReadonlyArray<unknown>>>();
-    const newer = deferred<ReadonlyArray<ReadonlyArray<unknown>>>();
-    state.usageResetOptions.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
-    createMenu().openMenu(position);
-    createMenu().openMenu({ x: 30, y: 40 }, "keyboard");
-    newer.resolve([]);
-    await vi.waitFor(() => expect(state.show).toHaveBeenCalledOnce());
-    older.resolve([]);
-    await older.promise;
-    await Promise.resolve();
-    expect(state.show.mock.calls).toEqual([[expect.anything(), { x: 30, y: 40 }, "keyboard"]]);
+  runUseThreadActionMenuForkSuite({
+    createMenu,
+    position,
+    answerWith: (...pending) => {
+      for (const answer of pending) state.usageResetOptions.mockReturnValueOnce(answer);
+    },
+    shown: () => state.show.mock.calls,
   });
 });
 

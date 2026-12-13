@@ -312,6 +312,7 @@ export function layerWithRegistry<Error>(
   | Orchestrator.OrchestratorV2
   | EffectOutbox.EffectOutboxV2
   | EffectWorker.OrchestrationEffectWorkerV2
+  | ProviderTurnStartService.ProviderTurnStartServiceV2
   | EventSink.EventSinkV2
   | ProviderSessionManager.ProviderSessionManagerV2
   | CommandOutputRecorder.CommandOutputRecorder
@@ -635,6 +636,7 @@ export function layerWithRegistry<Error>(
     layerOrchestratorProvided,
     layerProviderSessionManagerProvided,
     layerEffectWorkerProvided,
+    layerProviderTurnStartServiceProvided,
     layerEventSinkProvided,
     layerContinuationWorkerProvided,
     layerContinuationRequests,

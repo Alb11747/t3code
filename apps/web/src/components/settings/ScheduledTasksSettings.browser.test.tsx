@@ -1,3 +1,4 @@
+import { runScheduledTasksSettingsBrowserForkSuite } from "./ScheduledTasksSettings.fork.testkit.tsx";
 import { RegistryContext } from "@effect/atom-react";
 import * as Effect from "effect/Effect";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
@@ -337,47 +338,13 @@ describe("ScheduledTasksSettings", () => {
       );
     },
   );
-
-  it.each([
-    { editing: false, scratchUnavailable: false },
-    { editing: true, scratchUnavailable: false },
-    { editing: true, scratchUnavailable: true },
-  ])(
-    "resolves Scratch before testing a No project script (editing: $editing, unavailable: $scratchUnavailable)",
-    async ({ editing, scratchUnavailable }) => {
-      setupEffortTask();
-      state.scratchWorkspaceRoot = "/work/scratch";
-      if (scratchUnavailable)
-        state.openScratch.mockReturnValue(Effect.fail("Scratch is unavailable"));
-      await using screen = await render(
-        <ScheduledTasksSettings {...(editing ? { taskId: task.id } : {})} />,
-      );
-      if (!editing) await screen.getByRole("button", { name: "New task" }).click();
-      await page.getByRole("combobox", { name: "Project", exact: true }).click();
-      await page.getByRole("option", { name: "No project", exact: true }).click();
-      await page.getByRole("button", { name: "Advanced" }).click();
-      await userEvent.fill(page.getByLabelText("Check script"), "return true;");
-      const testButton = page.getByRole("button", { name: "Test script" });
-      await testButton.click();
-
-      if (scratchUnavailable) {
-        await expect.element(page.getByText(/Scratch is unavailable/)).toBeVisible();
-        await expect.element(testButton).toBeEnabled();
-        expect(state.testScript).not.toHaveBeenCalled();
-        return;
-      }
-
-      await expect.element(page.getByText("Runs", { exact: true })).toBeVisible();
-      expect(state.testScript).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
-        environmentId,
-        input: expect.objectContaining({
-          ...(editing ? { id: task.id } : {}),
-          projectId: scratchProjectId,
-          source: "return true;",
-        }),
-      });
-    },
-  );
+  runScheduledTasksSettingsBrowserForkSuite({
+    setupEffortTask,
+    state,
+    task,
+    environmentId,
+    scratchProjectId,
+  });
 
   it("saves a changed effort and drops options when switching models", async () => {
     const selection = setupEffortTask();
@@ -435,3 +402,11 @@ describe("ScheduledTasksSettings", () => {
     await expect.element(page.getByLabelText("Runs on")).toHaveTextContent("Secondary");
   });
 });
+
+export type ScratchScheduleFixtures = {
+  setupEffortTask: typeof setupEffortTask;
+  state: typeof state;
+  task: typeof task;
+  environmentId: typeof environmentId;
+  scratchProjectId: typeof scratchProjectId;
+};

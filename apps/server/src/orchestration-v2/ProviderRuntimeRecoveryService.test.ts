@@ -26,94 +26,6 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 
-it.effect("expires orphaned approvals from ended runs before command readiness", () => {
-  const threadId = ThreadId.make("thread_recovery_requests");
-  const requestId = RuntimeRequestId.make("request_orphaned");
-  const nodeId = NodeId.make("node_orphaned");
-  const runId = RunId.make("run_ended");
-  let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
-    null;
-  const committed = vi.fn(
-    (input: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0]) => {
-      committedInput = input;
-      return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
-    },
-  );
-  const projection = {
-    thread: { id: threadId },
-    runtimeRequests: [
-      {
-        id: requestId,
-        nodeId,
-        kind: "command",
-        status: "pending",
-        responseCapability: { type: "live" },
-      },
-      {
-        id: RuntimeRequestId.make("request_orphaned_question"),
-        nodeId: NodeId.make("node_old_question"),
-        kind: "user_input",
-        status: "pending",
-        responseCapability: { type: "message" },
-      },
-    ],
-    providerSessions: [],
-    providerThreads: [],
-    runs: [],
-    nodes: [{ id: nodeId, runId, status: "waiting" }],
-    turnItems: [{ type: "approval_request", requestId, nodeId, runId, status: "waiting" }],
-  } as unknown as OrchestrationV2ThreadProjection;
-  const layer = ProviderRuntimeRecovery.layer.pipe(
-    Layer.provide(ServerSettings.layerTest()),
-    Layer.provide(
-      Layer.mergeAll(
-        Layer.mock(ProjectionStore.ProjectionStoreV2)({
-          getRecoveryThreadIds: () => Effect.succeed([threadId]),
-          getRuntimeRecoveryProjection: () => Effect.succeed(projection),
-        }),
-        Layer.mock(EventSink.EventSinkV2)({
-          retireReportSteersAfterProcessLoss: Effect.succeed(0),
-          commitCommand: committed,
-        }),
-        IdAllocator.layer,
-        Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({
-          runRecoveryOnce: Effect.succeed(false),
-        }),
-        Layer.mock(EffectOutbox.EffectOutboxV2)({
-          reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
-        }),
-      ),
-    ),
-  );
-  return Effect.gen(function* () {
-    yield* (yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService).recover;
-    const command = committedInput;
-    assert.isNotNull(command);
-    if (command === null) return;
-    assert.deepEqual(
-      command.events.flatMap((event) =>
-        event.type === "runtime-request.updated"
-          ? [[event.payload.id, event.payload.status, event.payload.responseCapability.type]]
-          : [],
-      ),
-      [
-        ["request_orphaned", "expired", "not_resumable"],
-        ["request_orphaned_question", "expired", "not_resumable"],
-      ],
-    );
-    assert.isTrue(
-      command.events.some(
-        (event) => event.type === "node.updated" && event.payload.status === "cancelled",
-      ),
-    );
-    assert.isTrue(
-      command.events.some(
-        (event) => event.type === "turn-item.updated" && event.payload.status === "cancelled",
-      ),
-    );
-  }).pipe(Effect.provide(layer));
-});
-
 it.effect("preserves async questions across startup and shutdown", () => {
   const threadId = ThreadId.make("async-recovery-thread");
   const nodeId = NodeId.make("async-recovery-node");
@@ -283,118 +195,6 @@ it.effect(
             event.payload.id === providerThreadId &&
             event.payload.pendingBackgroundTasks?.length === 0,
         ),
-      );
-    }).pipe(Effect.provide(layer));
-  },
-);
-
-it.effect(
-  "records cancelled work on the provider thread that lost it after a provider switch",
-  () => {
-    const threadId = ThreadId.make("thread_switch_note");
-    const claudeRunId = RunId.make("run_switch_note_claude");
-    const codexRunId = RunId.make("run_switch_note_codex");
-    const claudeThreadId = ProviderThreadId.make("provider_thread_switch_note_claude");
-    const codexThreadId = ProviderThreadId.make("provider_thread_switch_note_codex");
-    const claude = ProviderInstanceId.make("claude");
-    const codex = ProviderInstanceId.make("codex");
-    let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
-      null;
-
-    const projection = {
-      thread: { id: threadId },
-      runtimeRequests: [],
-      providerSessions: [],
-      providerThreads: [
-        {
-          id: claudeThreadId,
-          ownerNodeId: null,
-          driver: ProviderDriverKind.make("claudeAgent"),
-          providerInstanceId: claude,
-          status: "idle",
-          pendingBackgroundTasks: [{ taskId: "task-claude", description: "Watch the build" }],
-        },
-        {
-          id: codexThreadId,
-          ownerNodeId: null,
-          driver: ProviderDriverKind.make("codex"),
-          providerInstanceId: codex,
-          status: "idle",
-        },
-      ],
-      providerTurns: [],
-      runs: [
-        {
-          id: claudeRunId,
-          ordinal: 1,
-          status: "completed",
-          providerInstanceId: claude,
-          providerThreadId: claudeThreadId,
-        },
-        {
-          id: codexRunId,
-          ordinal: 2,
-          status: "completed",
-          providerInstanceId: codex,
-          providerThreadId: codexThreadId,
-        },
-      ],
-      attempts: [],
-      nodes: [],
-      subagents: [],
-      messages: [],
-      turnItems: [
-        {
-          id: TurnItemId.make("turn_item_switch_note_subagent"),
-          runId: claudeRunId,
-          nodeId: null,
-          providerThreadId: claudeThreadId,
-          nativeItemRef: null,
-          type: "subagent",
-          title: "Background subagent",
-          status: "running",
-        },
-      ],
-    } as unknown as OrchestrationV2ThreadProjection;
-    const layer = ProviderRuntimeRecovery.layer.pipe(
-      Layer.provide(ServerSettings.layerTest()),
-      Layer.provide(
-        Layer.mergeAll(
-          Layer.mock(ProjectionStore.ProjectionStoreV2)({
-            getRecoveryThreadIds: () => Effect.succeed([threadId]),
-            getRuntimeRecoveryProjection: () => Effect.succeed(projection),
-          }),
-          Layer.mock(EventSink.EventSinkV2)({
-            retireReportSteersAfterProcessLoss: Effect.succeed(0),
-
-            commitCommand: (input) => {
-              committedInput = input;
-              return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
-            },
-          }),
-          IdAllocator.layer,
-          Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({
-            runRecoveryOnce: Effect.succeed(false),
-          }),
-          Layer.mock(EffectOutbox.EffectOutboxV2)({
-            reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
-          }),
-        ),
-      ),
-    );
-
-    return Effect.gen(function* () {
-      yield* (yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService).reconcile("startup");
-      const recorded = (committedInput?.events ?? []).flatMap((event) =>
-        event.type === "run.background-work-cancelled" ? [event.payload] : [],
-      );
-
-      assert.deepEqual(
-        recorded.map((entry) => ({
-          runId: entry.runId,
-          kinds: entry.restartCancelledBackgroundWork.map((work) => work.kind),
-        })),
-        [{ runId: claudeRunId, kinds: ["subagent", "task"] }],
       );
     }).pipe(Effect.provide(layer));
   },
@@ -596,7 +396,6 @@ it.effect.each([
   "running",
   "running-delegated",
   "running-delegated-capped",
-  "running-delegated-spaced",
   "running-delegated-snoozed",
   "running-delegated-stopped",
   "running-resume",
@@ -606,10 +405,7 @@ it.effect.each([
     : scenario.startsWith("running")
       ? "running"
       : scenario;
-  const resent =
-    scenario === "starting-scheduled" ||
-    scenario === "running-delegated" ||
-    scenario === "running-delegated-spaced";
+  const resent = scenario === "starting-scheduled" || scenario === "running-delegated";
   const terminalized =
     status === "preparing" ||
     scenario === "starting-own-request" ||
@@ -618,11 +414,6 @@ it.effect.each([
     scenario === "running-delegated-snoozed" ||
     scenario === "running-delegated-stopped" ||
     scenario === "running-resume";
-  const boundaryOffer = {
-    id: "offer-before-restart",
-    targetRunId: RunId.make("run_before_restart"),
-    providerTurnId: ProviderTurnId.make("turn_before_restart"),
-  };
   const startedAt =
     status === "running" || scenario === "starting-steered"
       ? DateTime.makeUnsafe("2026-11-01T19:34:40.403Z")
@@ -693,7 +484,6 @@ it.effect.each([
         userMessageId: MessageId.make("message_queued_restart"),
         queuePosition: 1,
         providerInstanceId: ProviderInstanceId.make("codex"),
-        ...(status === "queued" ? { boundaryOffer } : {}),
         ...(scenario === "running-resume"
           ? { usageLimitContinuationOfRunId: RunId.make("run_queued_restart_limited") }
           : {}),
@@ -823,14 +613,10 @@ it.effect.each([
           listByCommandId: () =>
             DateTime.now.pipe(
               Effect.map((now) =>
-                scenario === "running-delegated-capped" || scenario === "running-delegated-spaced"
+                scenario === "running-delegated-capped"
                   ? ([3, 2, 1].map((gap) => ({
                       attemptCount: 1,
-                      updatedAt: DateTime.formatIso(
-                        scenario === "running-delegated-capped"
-                          ? DateTime.subtract(now, { seconds: gap })
-                          : DateTime.subtract(now, { hours: gap }),
-                      ),
+                      updatedAt: DateTime.formatIso(DateTime.subtract(now, { seconds: gap })),
                     })) as never)
                   : [],
               ),
@@ -888,9 +674,8 @@ it.effect.each([
         );
       }
     } else {
-      assert.deepEqual(
+      assert.isUndefined(
         runEvent?.type === "run.updated" ? runEvent.payload.boundaryOffer : undefined,
-        status === "queued" ? boundaryOffer : undefined,
       );
       if (!resent) {
         assert.equal(runEvent?.type === "run.updated" ? runEvent.payload.queuePosition : null, 1);
@@ -1388,132 +1173,6 @@ it.effect(
           ? activeThreadEvent.payload.status
           : null,
         "idle",
-      );
-    }).pipe(Effect.provide(layer));
-  },
-);
-
-it.effect(
-  "terminalizes a leftover nonpersistent dynamic_tool on a settled run after process loss",
-  () => {
-    const threadId = ThreadId.make("thread_recovery_orphan_wait");
-    const settledRunId = RunId.make("run_recovery_orphan_wait_settled");
-    const providerThreadId = ProviderThreadId.make("provider_thread_recovery_orphan_wait");
-    const orphanWaitItemId = TurnItemId.make(
-      "turn-item:provider:codex:native-item:exec-4669f3bb-78c9-4af1-b44e-daa340d2c538",
-    );
-    const persistentMonitorItemId = TurnItemId.make(
-      "turn-item:provider:codex:native-item:exec-persistent-monitor",
-    );
-    const orphanWaitNodeId = NodeId.make("node_recovery_orphan_wait");
-    const persistentMonitorNodeId = NodeId.make("node_recovery_persistent_monitor");
-    const codexInstanceId = ProviderInstanceId.make("codex");
-    let committedInput: Parameters<EventSink.EventSinkV2["Service"]["commitCommand"]>[0] | null =
-      null;
-    const projection = {
-      thread: { id: threadId, providerInstanceId: codexInstanceId },
-      runtimeRequests: [],
-      providerSessions: [],
-      providerThreads: [
-        {
-          id: providerThreadId,
-          driver: ProviderDriverKind.make("codex"),
-          providerInstanceId: codexInstanceId,
-          status: "idle",
-          pendingBackgroundTasks: [],
-        },
-      ],
-      providerTurns: [],
-      runs: [{ id: settledRunId, status: "completed", providerInstanceId: codexInstanceId }],
-      attempts: [],
-      nodes: [
-        { id: orphanWaitNodeId, runId: settledRunId, status: "running", kind: "tool_call" },
-        {
-          id: persistentMonitorNodeId,
-          runId: settledRunId,
-          status: "running",
-          kind: "tool_call",
-        },
-      ],
-      subagents: [],
-      messages: [],
-      turnItems: [
-        {
-          id: orphanWaitItemId,
-          runId: settledRunId,
-          nodeId: orphanWaitNodeId,
-          providerThreadId,
-          type: "dynamic_tool",
-          status: "running",
-          toolName: "t3-code.t3_thread_wait",
-          input: {
-            threadId:
-              "thread:delegated-task:command%3Amcp%3Aaafffab1-e811-458a-ae83-558e542c61ff%3Adelegate-task%3Areview-mobile-reconnect-opus-20260815",
-            timeoutMs: 30000,
-          },
-        },
-        {
-          id: persistentMonitorItemId,
-          runId: settledRunId,
-          nodeId: persistentMonitorNodeId,
-          providerThreadId,
-          type: "dynamic_tool",
-          status: "running",
-          toolName: "grok.monitor",
-          input: { persistent: true, command: "tail -f" },
-        },
-      ],
-    } as unknown as OrchestrationV2ThreadProjection;
-    const layer = ProviderRuntimeRecovery.layer.pipe(
-      Layer.provide(ServerSettings.layerTest()),
-      Layer.provide(
-        Layer.mergeAll(
-          Layer.mock(ProjectionStore.ProjectionStoreV2)({
-            getRecoveryThreadIds: () => Effect.succeed([threadId]),
-            getRuntimeRecoveryProjection: () => Effect.succeed(projection),
-          }),
-          Layer.mock(EventSink.EventSinkV2)({
-            retireReportSteersAfterProcessLoss: Effect.succeed(0),
-
-            commitCommand: (input) => {
-              committedInput = input;
-              return Effect.succeed({ committed: true, cancelledEffectCount: 0 } as never);
-            },
-          }),
-          IdAllocator.layer,
-          Layer.mock(EffectWorker.OrchestrationEffectWorkerV2)({
-            runRecoveryOnce: Effect.succeed(false),
-          }),
-          Layer.mock(EffectOutbox.EffectOutboxV2)({
-            listByCommandId: () => Effect.succeed([]),
-            reconcileAfterProcessLoss: Effect.succeed({ requeued: 0, cancelled: 0 }),
-          }),
-        ),
-      ),
-    );
-
-    return Effect.gen(function* () {
-      const summary =
-        yield* (yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService).reconcile("startup");
-      assert.equal(summary.terminalizedRuns, 0);
-      const turnItemCancels = (committedInput?.events ?? []).filter(
-        (event) => event.type === "turn-item.updated" && event.payload.status === "cancelled",
-      );
-
-      assert.equal(turnItemCancels.length, 2);
-      assert.deepEqual(
-        turnItemCancels
-          .map((event) => event.type === "turn-item.updated" && event.payload.id)
-          .sort(),
-        [orphanWaitItemId, persistentMonitorItemId].sort(),
-      );
-      const nodeCancels = (committedInput?.events ?? []).filter(
-        (event) => event.type === "node.updated" && event.payload.status === "cancelled",
-      );
-      assert.equal(nodeCancels.length, 2);
-      assert.deepEqual(
-        nodeCancels.map((event) => event.type === "node.updated" && event.payload.id).sort(),
-        [orphanWaitNodeId, persistentMonitorNodeId].sort(),
       );
     }).pipe(Effect.provide(layer));
   },

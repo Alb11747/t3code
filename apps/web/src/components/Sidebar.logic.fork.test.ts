@@ -1,0 +1,112 @@
+import { presentThreadShell } from "@t3tools/client-runtime/state/models";
+import { groupThreadsByReportTo } from "@t3tools/client-runtime/state/report-folders";
+import { isThreadWorking as isSidebarThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
+import { describe, expect, it } from "vite-plus/test";
+import {
+  resolveThreadListRowStatus,
+  resolveThreadListStatus,
+} from "@t3tools/client-runtime/state/thread-status";
+import { resolveThreadStatusPill, sidebarProjectThreadWindow } from "./Sidebar.logic";
+import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, EventId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
+import { makeThreadFixture } from "../test-fixtures";
+const localEnvironmentId = EnvironmentId.make("environment-local");
+
+describe("resolveThreadStatusPill", () => {
+  const baseThread = {
+    hasActionableProposedPlan: false,
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    interactionMode: "plan" as const,
+    latestRun: null,
+    lastVisitedAt: undefined,
+    runtime: {
+      status: "running" as const,
+      providerName: "Codex",
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      activeRunId: "turn-1" as never,
+      lastError: null,
+      updatedAt: "2026-03-09T10:00:00.000Z",
+    },
+  };
+
+  it("shows an active thread wait without a pulse and resumes Working when it ends", () => {
+    const blocked = { ...baseThread, blockedOnThreadWait: true };
+    expect(resolveThreadListStatus(blocked)).toBe("waiting");
+    expect(resolveThreadStatusPill({ thread: blocked })).toMatchObject({
+      label: "Waiting",
+      pulse: false,
+    });
+    const stalledChild = { stalledSubagentThreadIds: [ThreadId.make("child")] };
+    // The parent is not itself stalled or held; only its subagent's wait is.
+    expect(resolveThreadStatusPill({ thread: { ...blocked, ...stalledChild } })).toMatchObject({
+      label: "Subagent waiting",
+      pulse: false,
+    });
+
+    const resumed = { ...blocked, blockedOnThreadWait: false };
+    expect(resolveThreadListStatus(resumed)).toBe("working");
+    expect(resolveThreadStatusPill({ thread: resumed })).toMatchObject({
+      label: "Working",
+      pulse: true,
+    });
+    // Its own work comes first once it stops waiting on the held child.
+    expect(resolveThreadStatusPill({ thread: { ...resumed, ...stalledChild } })).toMatchObject({
+      label: "Working",
+    });
+  });
+
+  it("keeps a quota-held Codex run in the inbox with a waiting status", () => {
+    const base = makeThreadFixture();
+    const source = {
+      ...base.source,
+      activeRunId: RunId.make("held-codex-run"),
+      latestRunId: RunId.make("held-codex-run"),
+      status: "waiting" as const,
+      activityRunStatus: "waiting" as const,
+    };
+    const unheld = presentThreadShell(base.environmentId, source);
+    const held = presentThreadShell(base.environmentId, {
+      ...source,
+      codexUsageHold: { token: EventId.make("quota-hold"), reason: "usage-limit", resetAt: null },
+    });
+    expect(resolveThreadListRowStatus(unheld)).toBe("working");
+    expect(resolveThreadListRowStatus(held)).toBe("waiting");
+    expect(isSidebarThreadWorking(held)).toBe(false);
+    expect(resolveThreadStatusPill({ thread: held })).toMatchObject({
+      label: "Waiting for Codex quota",
+      pulse: false,
+    });
+  });
+});
+
+it.each([
+  { name: "in a collapsed project", collapsed: true },
+  { name: "beyond the project preview", collapsed: false },
+])("keeps a reporter top-level when its owner is $name", ({ collapsed }) => {
+  const filler = { id: ThreadId.make("other"), environmentId: localEnvironmentId };
+  const owner = { id: ThreadId.make("coordinator"), environmentId: localEnvironmentId };
+  const reporter = {
+    id: ThreadId.make("reporter"),
+    environmentId: localEnvironmentId,
+    reportTo: { threadId: owner.id },
+  };
+  const window = (showAll: boolean, collapsed: boolean) =>
+    sidebarProjectThreadWindow({
+      threads: [filler, owner],
+      previewCount: 1,
+      routeThreadKey: null,
+      showAll,
+      collapsed,
+    });
+  const groupWithVisibleOwners = (visible: readonly (typeof owner)[]) =>
+    groupThreadsByReportTo({
+      threads: [filler, owner, reporter],
+      isOwnerShown: (thread) => visible.includes(thread),
+      staysTopLevel: () => false,
+      expandedOwnerKeys: new Set(),
+    });
+  const key = scopedThreadKey(scopeThreadRef(reporter.environmentId, reporter.id));
+  expect(groupWithVisibleOwners(window(false, collapsed).threads).nestedKeys.has(key)).toBe(false);
+  expect(groupWithVisibleOwners(window(true, false).threads).nestedKeys.has(key)).toBe(true);
+});

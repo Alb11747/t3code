@@ -1,3 +1,4 @@
+import { runCoreForkSuite } from "./core.fork.testkit.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -19,7 +20,6 @@ import {
   ThreadId,
   TurnItemId,
   type OrchestrationV2ProjectedTurnItem,
-  type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadShell,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -65,6 +65,8 @@ import * as AttachmentHandlers from "./attachment/handlers.ts";
 import * as PeerForwarding from "../../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../../peer/PeerLinks.ts";
+import { ThreadToolkit } from "./thread/tools.ts";
+import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 
 const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
   Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
@@ -75,8 +77,6 @@ const declaredFailure = (result: McpSchema.CallToolResult) => {
   const text = result.content[0];
   return result.isError === true && text?.type === "text" ? JSON.parse(text.text) : undefined;
 };
-import { ThreadToolkit } from "./thread/tools.ts";
-import { htmlRenderFromToolItem } from "@t3tools/shared/toolOutput";
 
 const decodeMcpAttachmentInput = Schema.decodeUnknownEffect(McpAttachmentInput);
 const decodeThreadReadResult = Schema.decodeUnknownEffect(OrchestratorMcpThreadReadResult);
@@ -131,129 +131,16 @@ const client = McpSchema.McpServerClient.of({
   },
   getClient: Effect.die("unused"),
 });
-
-it.effect.each([undefined, true, false])(
-  "enforces the owner's agent credit setting (%s)",
-  (optIn) => {
-    const shell = McpToolAccessTestkit.liveThreadShell(threadId);
-    const projection = McpToolAccessTestkit.idleThreadProjection(shell);
-    const commands: Array<OrchestrationV2ServerCommand> = [];
-    return Effect.gen(function* () {
-      const server = yield* McpServer.McpServer;
-      for (const codexFunding of ["allow-credits", "plan-only", "inherit"] as const) {
-        const result = yield* server
-          .callTool({ name: "t3_thread_configure", arguments: { codexFunding } })
-          .pipe(
-            Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
-            Effect.provideService(McpSchema.McpServerClient, client),
-          );
-        if (optIn === false && codexFunding === "allow-credits") {
-          expect(declaredFailure(result)).toMatchObject({ code: "capability_denied" });
-          expect(commands).toEqual([]);
-        } else {
-          expect(result.isError, JSON.stringify(result.content)).toBe(false);
-          expect(commands.at(-1)).toMatchObject({ codexFunding });
-        }
-      }
-    }).pipe(
-      Effect.provide(
-        threadToolkitWithProviders([], optIn).pipe(
-          Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-          Layer.provide(NodeCrypto.layer),
-          Layer.provide(
-            Layer.mock(ThreadManagement.ThreadManagementService)({
-              getThreadShell: () => Effect.succeed(shell),
-              getProjectThreadRecords: () => Effect.succeed(projection),
-              dispatch: (command) =>
-                Effect.sync(() => {
-                  commands.push(command);
-                  return { sequence: commands.length } as never;
-                }),
-            }),
-          ),
-        ),
-      ),
-    );
-  },
-);
-
-it.effect("configuring a Codex family dispatches reasoningEffort for the effort alias", () => {
-  const shell = McpToolAccessTestkit.liveThreadShell(threadId, {
-    runtimeMode: "approval-required",
-  });
-  const projection = McpToolAccessTestkit.idleThreadProjection(shell);
-  const commands: Array<OrchestrationV2ServerCommand> = [];
-  const provider: ServerProvider = {
-    instanceId: shell.providerInstanceId,
-    driver: ProviderDriverKind.make("codex"),
-    enabled: true,
-    installed: true,
-    status: "ready",
-    version: "test",
-    auth: { status: "authenticated" },
-    checkedAt: "2026-01-01T00:00:00Z",
-    skills: [],
-    slashCommands: [],
-    models: [
-      {
-        slug: "gpt-6.2-sol",
-        name: "GPT Sol",
-        isCustom: false,
-        capabilities: {
-          optionDescriptors: [
-            {
-              id: "reasoningEffort",
-              label: "Reasoning",
-              type: "select",
-              options: [{ id: "high", label: "High" }],
-            },
-          ],
-        },
-      },
-    ],
-  };
-  return Effect.gen(function* () {
-    const server = yield* McpServer.McpServer;
-    const result = yield* server
-      .callTool({
-        name: "t3_thread_configure",
-        arguments: { modelSelection: { model: "gpt-sol", options: { effort: "high" } } },
-      })
-      .pipe(
-        Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
-        Effect.provideService(McpSchema.McpServerClient, client),
-      );
-    expect(result.isError, JSON.stringify(result.content)).toBe(false);
-    expect(commands).toMatchObject([
-      {
-        modelSelection: {
-          instanceId: shell.providerInstanceId,
-          model: "gpt-6.2-sol",
-          options: [{ id: "reasoningEffort", value: "high" }],
-        },
-      },
-    ]);
-  }).pipe(
-    Effect.provide(
-      threadToolkitWithProviders([provider]).pipe(
-        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-        Layer.provide(NodeCrypto.layer),
-        Layer.provide(
-          Layer.mock(ThreadManagement.ThreadManagementService)({
-            getThreadShell: () => Effect.succeed(shell),
-            getProjectThreadRecords: () => Effect.succeed(projection),
-            isProviderInstanceEnabledForProject: () => Effect.succeed(true),
-            dispatch: (command) =>
-              Effect.sync(() => {
-                commands.push(command);
-                return { sequence: 1 } as never;
-              }),
-          }),
-        ),
-      ),
-    ),
-  );
-});
+const coreFixtures = {
+  serverService: McpServer.McpServer,
+  threadId,
+  scope,
+  client,
+  declaredFailure,
+  threadToolkitWithProviders,
+};
+export type CoreFixtures = typeof coreFixtures;
+runCoreForkSuite(coreFixtures);
 
 it.effect("checks capability through the production registration", () =>
   Effect.gen(function* () {

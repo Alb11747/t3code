@@ -1,3 +1,4 @@
+import { runComposerProviderStateForkSuite } from "./composerProviderState.fork.testkit.ts";
 import { describe, expect, it } from "vite-plus/test";
 import {
   ProviderDriverKind,
@@ -6,11 +7,7 @@ import {
   type ProviderOptionSelection,
   type ServerProviderModel,
 } from "@t3tools/contracts";
-import {
-  getComposerFastModeToggle,
-  getComposerProviderState,
-  getComposerReasoningStep,
-} from "./composerProviderState";
+import { getComposerProviderState, getComposerReasoningStep } from "./composerProviderState";
 
 const PROVIDER: ProviderDriverKind = ProviderDriverKind.make("codex");
 const MODEL = "test-model";
@@ -145,57 +142,12 @@ describe("getComposerProviderState", () => {
 });
 
 describe("getComposerFastModeToggle", () => {
-  function toggle(
-    provider: string,
-    descriptors: ReadonlyArray<ProviderOptionDescriptor>,
-    modelOptions?: ReadonlyArray<ProviderOptionSelection>,
-  ) {
-    return getComposerFastModeToggle({
-      provider: ProviderDriverKind.make(provider),
-      instanceId: ProviderInstanceId.make(provider),
-      model: MODEL,
-      models: modelWith(descriptors),
-      modelOptions,
-      includePlanAgent: true,
-    });
-  }
-
-  it("flips fastMode, treating a provider-default true as off", () => {
-    const descriptors = [
-      selectDescriptor("effort", [{ id: "high", label: "High", isDefault: true }]),
-      booleanDescriptor("fastMode", true),
-    ];
-    expect(toggle("claudeAgent", descriptors)).toStrictEqual(
-      selections(["effort", "high"], ["fastMode", true]),
-    );
-    expect(toggle("claudeAgent", descriptors, selections(["fastMode", true]))).toStrictEqual(
-      selections(["effort", "high"], ["fastMode", false]),
-    );
-  });
-
-  const standardTier = { id: "default", label: "Standard", isDefault: true };
-  const fastTier = { id: "priority", label: "Fast" };
-  const ultrafastTier = { id: "ultrafast", label: "Ultrafast" };
-
-  it.each([
-    ["Standard, Fast, and Ultrafast", [standardTier, fastTier, ultrafastTier]],
-    ["Standard and Fast", [standardTier, fastTier]],
-    ["Standard and Ultrafast", [standardTier, ultrafastTier]],
-  ] as const)("cycles through %s when those tiers are available", (_label, options) => {
-    const tiers = [selectDescriptor("serviceTier", options)];
-    const [first] = options;
-    let modelOptions = selections(["serviceTier", first.id]);
-    for (const next of [...options.slice(1), first]) {
-      const expected = selections(["serviceTier", next.id]);
-      expect(toggle("codex", tiers, modelOptions)).toStrictEqual(expected);
-      modelOptions = expected;
-    }
-  });
-
-  it("does nothing for a model without a speed option", () => {
-    expect(
-      toggle("codex", [selectDescriptor("reasoningEffort", [{ id: "high", label: "High" }])]),
-    ).toBeNull();
+  runComposerProviderStateForkSuite({
+    selectDescriptor,
+    booleanDescriptor,
+    modelWith,
+    selections,
+    MODEL,
   });
 });
 

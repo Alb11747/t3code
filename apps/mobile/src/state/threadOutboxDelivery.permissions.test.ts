@@ -1,3 +1,4 @@
+import { runThreadOutboxDeliveryPermissionsForkSuite } from "./threadOutboxDelivery.permissions.fork.testkit.ts";
 import {
   AuthOrchestrationOperateScope,
   CommandId,
@@ -13,13 +14,7 @@ import { AsyncResult, type Atom } from "effect/reactivity";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import {
-  composerOutboxDelivery,
-  decodeQueuedThreadMessage,
-  encodeQueuedThreadMessage,
-  threadOutboxRetryDelayMs,
-  type QueuedThreadMessage,
-} from "./thread-outbox-model";
+import { threadOutboxRetryDelayMs, type QueuedThreadMessage } from "./thread-outbox-model";
 
 const state = vi.hoisted(() => ({
   draftText: "Keep this draft separate",
@@ -192,10 +187,10 @@ import { buildPendingNewTasks } from "./pending-new-tasks-model";
 import { pendingThreadCreationOutcomesAtom } from "./pending-thread-creation";
 import { environmentSession } from "./session";
 import { dispatchingQueuedMessageIdsAtom, editingQueuedMessageIdsAtom } from "./use-thread-outbox";
-
-const sendingMessageIds = () => Object.keys(appAtomRegistry.get(dispatchingQueuedMessageIdsAtom));
 import { createThreadOutboxDelivery } from "./threadOutboxDelivery";
 import { workspaceConnections } from "./workspace";
+
+const sendingMessageIds = () => Object.keys(appAtomRegistry.get(dispatchingQueuedMessageIdsAtom));
 
 const message = (overrides: Partial<QueuedThreadMessage> = {}): QueuedThreadMessage => ({
   environmentId: EnvironmentId.make("secondary"),
@@ -553,26 +548,14 @@ describe("queued task launches", () => {
 });
 
 describe("compaction before a queued send", () => {
-  it.each([
-    { action: "auto", deferSteerForCompaction: true, expected: "auto" },
-    { action: "auto", deferSteerForCompaction: false, expected: "start" },
-    { action: "queue", deferSteerForCompaction: true, expected: "queue" },
-  ] as const)(
-    "delivers $expected for a composer $action (compaction deferral: $deferSteerForCompaction)",
-    async ({ action, deferSteerForCompaction, expected }) => {
-      setOperateGrant("secondary", true);
-      const queued = message(composerOutboxDelivery(action, deferSteerForCompaction));
-      await state.manager.enqueue(decodeQueuedThreadMessage(encodeQueuedThreadMessage(queued)));
-      await runDrain();
-
-      expect(state.start).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({
-          input: expect.objectContaining({ creationSource: "mobile", dispatchMode: expected }),
-        }),
-      );
-      expect(remaining()).toEqual([]);
-    },
-  );
+  runThreadOutboxDeliveryPermissionsForkSuite({
+    setOperateGrant,
+    message,
+    enqueue: (queued) => state.manager.enqueue(queued),
+    runDrain,
+    remaining,
+    startInputs: () => state.start.mock.calls.map(([call]) => call.input),
+  });
 
   it("sends the message with its compaction in one command and resends it on a retry", async () => {
     setOperateGrant("secondary", true);

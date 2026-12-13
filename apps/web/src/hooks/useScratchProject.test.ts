@@ -1,3 +1,4 @@
+import { runUseScratchProjectForkSuite } from "./useScratchProject.fork.testkit.ts";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
@@ -44,18 +45,5 @@ describe("scratchEnvironmentId", () => {
     expect(actions(local, "/local/scratch").scratchEnvironmentId(remote)).toBe(local);
     expect(actions(local, "/local/scratch").scratchEnvironmentId(null)).toBe(local);
   });
-
-  it("prefers a remembered machine over the primary and the one on screen", () => {
-    expect(actions(local, "/local/scratch").scratchEnvironmentId(other, remote)).toBe(remote);
-  });
-
-  it("falls back if the remembered machine is offline or has no scratch root", () => {
-    expect(
-      actions(local, "/local/scratch", "/remote/scratch", "offline").scratchEnvironmentId(
-        other,
-        remote,
-      ),
-    ).toBe(local);
-    expect(actions(local, null, null).scratchEnvironmentId(other, remote)).toBe(other);
-  });
+  runUseScratchProjectForkSuite({ actions, local, remote, other });
 });

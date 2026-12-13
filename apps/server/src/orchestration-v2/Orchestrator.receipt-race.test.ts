@@ -1,11 +1,9 @@
+import { runOrchestratorReceiptRaceForkSuite } from "./Orchestrator.receipt-race.fork.testkit.ts";
 import { vi } from "vite-plus/test";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
-  EnvironmentId,
-  EventId,
   IsoDateTime,
-  MessageId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -22,24 +20,18 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
-import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as ThreadUsage from "../usage/ThreadUsageCheck.fork.ts";
-import * as EffectWorker from "./EffectWorker.ts";
-import { codexHoldStartEffect, EffectOutboxV2 } from "./EffectOutbox.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as EventSink from "./EventSink.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { presentThreadShell } from "../../../../packages/client-runtime/src/state/models.ts";
 
 const encodeShellSnapshot = Schema.encodeEffect(OrchestrationV2ShellSnapshotJson);
 const oldRecovery = Schema.Struct({
@@ -65,7 +57,8 @@ const instanceId = ProviderInstanceId.make("codex");
 const modelSelection = { instanceId, model: "gpt-5.1-codex" };
 // Holds model-selection planning until both racing commands have read no receipt.
 let capabilityGate: Effect.Effect<void> | undefined;
-const providerStart = vi.fn(() => Effect.void);
+let starts = 0;
+const providerStarts = () => starts;
 const adapter = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
@@ -120,7 +113,11 @@ const adapter = {
         }) => Effect.succeed(request.providerThread),
         startTurn: (turn: ProviderAdapter.ProviderAdapterV2TurnInput) =>
           Effect.suspend(() => turn.beforeCodexSubmission?.() ?? Effect.void).pipe(
-            Effect.andThen(() => providerStart()),
+            Effect.tap(() =>
+              Effect.sync(() => {
+                starts++;
+              }),
+            ),
           ),
         steerTurn: () => Effect.die("Unexpected steer in receipt race"),
         interruptTurn: () => Effect.die("Unexpected interrupt in receipt race"),
@@ -272,183 +269,12 @@ it.effect("a command id reused concurrently for two threads succeeds for only on
     }
   }).pipe(Effect.provide(layerTest)),
 );
-
-it.effect.each([true, false])(
-  "claims a held Codex start once when the grant wins the race: %s",
-  (grantWins) =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const sink = yield* EventSink.EventSinkV2;
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const threadId = ThreadId.make("thread:credit-race");
-      const worktreePath = yield* FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped());
-
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        commandId: CommandId.make("create:credit-race"),
-        threadId,
-        projectId: ProjectId.make("project:receipt-race"),
-        title: "Credit grant",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath,
-        createdBy: "user",
-        creationSource: "web",
-      });
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make("send:credit-race"),
-        threadId,
-        messageId: MessageId.make("message:credit-race"),
-        text: "Review the patch.",
-        attachments: [],
-        dispatchMode: { type: "start_immediately" },
-        createdBy: "user",
-        creationSource: "web",
-      });
-      const run = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
-      const now = yield* DateTime.now;
-      const token = EventId.make("event:credit-race:held");
-      const held = {
-        ...run,
-        codexUsageHold: { token, reason: "usage-limit", resetAt: null },
-      } as const;
-      const runEvent = (id: EventId, payload: typeof run) =>
-        ({
-          id,
-          type: "run.updated",
-          threadId,
-          runId: run.id,
-          occurredAt: now,
-          payload,
-        }) as const;
-      providerStart.mockClear();
-      yield* sink.write({ events: [runEvent(token, held)] });
-      const environment = EnvironmentId.make("environment:credit-race");
-      const snapshot = yield* projections.getShellSnapshot();
-      const storedShell = snapshot.threads.find((shell) => shell.id === threadId);
-      const projectedShell = ProjectionStore.threadShellFromProjection(
-        yield* orchestrator.getThreadProjection(threadId),
-      );
-      assert.isDefined(storedShell);
-      assert.equal(presentThreadShell(environment, storedShell).runtime?.status, "waiting");
-      assert.equal(presentThreadShell(environment, projectedShell).runtime?.status, "waiting");
-      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-      const outbox = yield* EffectOutboxV2;
-      yield* outbox.enqueue([
-        codexHoldStartEffect({
-          threadId,
-          runId: run.id,
-          attemptId: run.activeAttemptId!,
-          token,
-          nextCheckAt: DateTime.formatIso(DateTime.add(now, { hours: 1 })),
-        }),
-      ]);
-      while (yield* worker.runOnce()) {
-        // Drain the original start and any title effects while the admission is still parked.
-      }
-      yield* outbox.wakeCodexHolds(threadId);
-      const grant = orchestrator.dispatch({
-        type: "thread.metadata.update",
-        commandId: CommandId.make("grant:credit-race"),
-        threadId,
-        allowCodexCreditsForRunId: run.id,
-      });
-      if (grantWins) {
-        const write = sink.writeIfRunCurrent;
-        let granted = false;
-        using _write = vi.spyOn(sink, "writeIfRunCurrent").mockImplementation((input) => {
-          if (
-            granted ||
-            !input.events.some(
-              (event) => event.type === "run.updated" && event.payload.status === "running",
-            )
-          )
-            return write(input);
-          granted = true;
-          return grant.pipe(Effect.orDie, Effect.andThen(write(input)));
-        });
-        yield* worker.runOnce();
-        assert.isTrue(
-          granted,
-          JSON.stringify(yield* outbox.get(`effect:codex-usage-hold:${token}`)),
-        );
-        assert.equal(providerStart.mock.calls.length, 0);
-        yield* worker.runOnce();
-      } else {
-        const beforeClaim = yield* projections.getRun(threadId, run.id);
-        assert.equal(beforeClaim?.codexUsageHold?.token, token);
-        assert.isTrue(yield* worker.runOnce());
-        assert.equal((yield* projections.getRun(threadId, run.id))?.status, "running");
-
-        // Replay the grant's pre-claim read without holding the thread lock during submission.
-        using read = vi
-          .spyOn(projections, "getRun")
-          .mockImplementationOnce(() => Effect.succeed(beforeClaim));
-        assert.isTrue(Exit.isFailure(yield* Effect.exit(grant)));
-        assert.isAtLeast(read.mock.calls.length, 2);
-      }
-      assert.equal(providerStart.mock.calls.length, 1);
-      assert.equal(
-        (yield* projections.getRun(threadId, run.id))?.allowCodexCredits,
-        grantWins ? true : undefined,
-      );
-    }).pipe(Effect.provide(Layer.merge(layerTest, NodeServices.layer))),
-);
-
-it.effect("decodes a snapshot with an unknown Codex reset using the old recovery schema", () =>
-  Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const sink = yield* EventSink.EventSinkV2;
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const threadId = ThreadId.make("thread:unknown-codex-reset");
-    yield* orchestrator.dispatch({
-      type: "thread.create",
-      threadId,
-      commandId: CommandId.make("command:unknown-codex-reset"),
-      projectId: ProjectId.make("project:receipt-race"),
-      title: "Unknown reset",
-      modelSelection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: null,
-      createdBy: "user",
-      creationSource: "web",
-    });
-    const thread = yield* projections.getThread(threadId);
-    const now = yield* DateTime.now;
-    const resetAt = DateTime.formatIso(DateTime.add(now, { minutes: 15 }));
-    yield* sink.write({
-      events: [
-        {
-          type: "thread.metadata-updated",
-          id: EventId.make("unknown-codex-reset"),
-          threadId,
-          occurredAt: now,
-          payload: {
-            ...thread,
-            limitRecovery: {
-              runId: RunId.make("run:unknown-codex-reset"),
-              resetUnknown: true,
-              resetAt,
-              autoResume: true,
-            },
-          },
-        },
-      ],
-    });
-    const snapshot = yield* projections.getShellSnapshot();
-    const candidate = yield* encodeShellSnapshot({
-      ...snapshot,
-      projects: [],
-    });
-    const decoded = yield* decodeLegacyShellSnapshot(candidate);
-    assert.equal(
-      decoded.threads.find((row) => row.id === threadId)?.limitRecovery?.resetAt,
-      resetAt,
-    );
-  }).pipe(Effect.provide(layerTest)),
-);
+const receiptFixtures = {
+  modelSelection,
+  encodeShellSnapshot,
+  decodeLegacyShellSnapshot,
+  layerTest,
+  providerStarts,
+};
+export type OrchestratorReceiptRaceFixtures = typeof receiptFixtures;
+runOrchestratorReceiptRaceForkSuite(receiptFixtures);

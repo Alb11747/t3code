@@ -1,3 +1,4 @@
+import { runThreadTaskPermissionsForkSuite } from "./thread-task-permissions.fork.testkit.ts";
 import {
   AuthOrchestrationOperateScope,
   DEFAULT_SERVER_SETTINGS,
@@ -329,18 +330,16 @@ describe("mobile task permissions", () => {
     expect(state.enqueue).not.toHaveBeenCalled();
     expect(state.clearDraft).toHaveBeenCalledOnce();
   });
-
-  it("keeps a draft edited during the account check instead of sending the old text", async () => {
-    state.grantedEnvironments.add("secondary");
-    const composer = useThreadComposerState(NO_SIDE_CHATS);
-    state.confirmAccount.mockImplementationOnce(async () => {
-      state.draft = { ...state.draft, text: "Keep my draft, and more" };
-      return true;
-    });
-    expect(await composer.onSendMessage()).toBeNull();
-    expect(state.enqueue).not.toHaveBeenCalled();
-    expect(state.clearDraft).not.toHaveBeenCalled();
-    expect(await composer.onSendMessage()).toBe("message");
+  runThreadTaskPermissionsForkSuite({
+    grant: () => state.grantedEnvironments.add("secondary"),
+    editOnConfirmation: (text) =>
+      state.confirmAccount.mockImplementationOnce(async () => {
+        state.draft = { ...state.draft, text };
+        return true;
+      }),
+    composer: () => useThreadComposerState(NO_SIDE_CHATS),
+    enqueueCount: () => state.enqueue.mock.calls.length,
+    clearCount: () => state.clearDraft.mock.calls.length,
   });
 
   it("keeps a connected read-only task's draft instead of queueing it with another environment's grant", async () => {

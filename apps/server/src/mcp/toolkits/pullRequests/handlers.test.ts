@@ -1,3 +1,4 @@
+import { runPullRequestLinks } from "./handlers.fork.testkit.ts";
 import {
   EnvironmentId,
   ProjectId,
@@ -289,23 +290,7 @@ describe("pull request toolkit handlers", () => {
       expect(yield* Ref.get(harness.commands)).toEqual([]);
     }),
   );
-
-  it.effect("links through a bare trailing UUID and through a short ID", () =>
-    Effect.gen(function* () {
-      const bareId = ThreadId.make("5d0b4a3e-8c1f-4a52-9d37-2f6c7e1b9a04");
-      const threadId = ThreadId.make(`mcp:${bareId}`);
-      const url = "https://github.com/t3tools/t3code/pull/123";
-
-      for (const address of [bareId, ThreadId.make(bareId.slice(0, 8))]) {
-        const harness = yield* makeHarness({ thread: { ...makeThread([]), id: threadId } });
-        const result = yield* harness.call("link_pull_request", { threadId: address, url });
-        expect(result).toMatchObject({ number: 123, alreadyLinked: false });
-        expect(yield* Ref.get(harness.commands)).toMatchObject([
-          { type: "thread.pull-request.link", threadId, number: 123 },
-        ]);
-      }
-    }),
-  );
+  runPullRequestLinks({ makeHarness, makeThread });
 
   it.effect("links by URL with source agent on the token's thread", () =>
     Effect.gen(function* () {
@@ -2016,3 +2001,8 @@ describe("source control tools", () => {
     }),
   );
 });
+
+export type PullRequestLinksFixtures = {
+  makeHarness: typeof makeHarness;
+  makeThread: typeof makeThread;
+};

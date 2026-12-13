@@ -1,3 +1,4 @@
+import { runServerUpdateActionBrowserForkSuite } from "./ServerUpdateAction.fork.testkit.ts";
 import { RegistryContext } from "@effect/atom-react";
 
 import { OutdatedServerUpdateAction, ServerUpdatesAction } from "./ServerUpdateAction";
@@ -148,54 +149,25 @@ function renderAction(props: Partial<Parameters<typeof ServerUpdateAction>[0]> =
 }
 
 describe("ServerUpdateAction", () => {
-  it("preserves the full fork version when updating a standalone fork server", async () => {
-    using _setup = setup();
-    const fork = "0.0.46-nightly.20261015.3176.fork.3";
-    testState.configAtom = Atom.make({
-      environment: { serverVersion: "0.0.46-nightly.20261014.3132.fork.1" },
-    });
-    testState.updateServer.mockResolvedValue(success("boot-service", fork));
-    await using screen = await renderAction({ targetVersion: fork });
-    await click(screen, "Update");
-    expect(testState.updateServer).toHaveBeenCalledWith({
-      environmentId: "env-test",
-      input: { targetVersion: fork },
-    });
-  });
-
-  it("requests the upstream version when updating a standalone server from a fork client", async () => {
-    using _setup = setup();
-    const upstream = "0.0.46-nightly.20261015.3176";
-    testState.updateServer.mockResolvedValue(success("boot-service", upstream));
-    await using screen = await renderAction({ targetVersion: `${upstream}.fork.1` });
-    await click(screen, "Update");
-    expect(testState.updateServer).toHaveBeenCalledWith({
-      environmentId: "env-test",
-      input: { targetVersion: upstream },
-    });
-  });
-
-  it.each([
-    ["0.0.46-nightly.20261014.3132", "0.0.46-nightly.20261015.3176"],
-    ["0.0.46-nightly.20261014.3132.fork.1", "0.0.46-nightly.20261015.3176.fork.3"],
-  ])("updates an outdated host on its release channel (%s)", async (fromVersion, targetVersion) => {
-    using _setup = setup();
-    testState.updateServer.mockResolvedValue(success("boot-service", targetVersion));
-    await using screen = await renderUpdate(
-      <OutdatedServerUpdateAction
-        environmentId={"env-test" as EnvironmentId}
-        serverLabel="Test server"
-        fromVersion={fromVersion}
-        targetVersion="0.0.46-nightly.20261015.3176.fork.3"
-        switchedOn={false}
-      />,
-    );
-    await click(screen);
-    expect(testState.updateServer).toHaveBeenCalledWith({
-      environmentId: "env-test",
-      fromVersion,
-      input: { targetVersion },
-    });
+  runServerUpdateActionBrowserForkSuite({
+    setup,
+    configure: (target, current) => {
+      if (current) testState.configAtom = Atom.make({ environment: { serverVersion: current } });
+      testState.updateServer.mockResolvedValue(success("boot-service", target));
+    },
+    renderAction,
+    renderOutdated: (fromVersion, targetVersion) =>
+      renderUpdate(
+        <OutdatedServerUpdateAction
+          environmentId={"env-test" as EnvironmentId}
+          serverLabel="Test server"
+          fromVersion={fromVersion}
+          targetVersion={targetVersion}
+          switchedOn={false}
+        />,
+      ),
+    click,
+    updates: () => testState.updateServer.mock.calls.map(([update]) => update),
   });
 
   it.each([

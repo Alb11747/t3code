@@ -1,3 +1,4 @@
+import { runWindowForkSuite } from "./window.fork.testkit.ts";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { ManagedPolicyLimits } from "@t3tools/contracts";
@@ -34,7 +35,6 @@ import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
 import {
-  downloadFile,
   getLocalEnvironmentBootstraps,
   installRelayTelemetryEnabled,
   pickFolder,
@@ -45,50 +45,7 @@ import {
 } from "./window.ts";
 
 describe("downloadFile", () => {
-  it.effect("downloads local and remote assets through the desktop command", () =>
-    Effect.gen(function* () {
-      const downloadURL = vi.fn();
-      const window = { webContents: { downloadURL } } as unknown as Electron.BrowserWindow;
-      const urls = [
-        "http://127.0.0.1:3773/api/assets/signed-token/archive.zip",
-        "https://remote.example.com/api/assets/signed-token/archive.zip",
-      ];
-      for (const url of urls) {
-        const result = yield* downloadFile.handler(url).pipe(
-          Effect.provide(
-            Layer.mock(ElectronWindow.ElectronWindow)({
-              currentMainOrFirst: Effect.succeedSome(window),
-            }),
-          ),
-        );
-        assert.strictEqual(result, true);
-      }
-      assert.deepEqual(
-        downloadURL.mock.calls,
-        urls.map((url) => [url]),
-      );
-    }),
-  );
-
-  it.effect("rejects non-asset and non-HTTP download URLs", () =>
-    Effect.gen(function* () {
-      for (const url of [
-        "file:///tmp/file.zip",
-        "javascript:alert(1)",
-        "https://example.com/archive.zip",
-        "not a URL",
-      ]) {
-        const result = yield* downloadFile.handler(url).pipe(
-          Effect.provide(
-            Layer.mock(ElectronWindow.ElectronWindow)({
-              currentMainOrFirst: Effect.die("Unexpected download window lookup"),
-            }),
-          ),
-        );
-        assert.strictEqual(result, false);
-      }
-    }),
-  );
+  runWindowForkSuite();
 });
 
 const readyWslConfig: DesktopBackendManager.DesktopBackendStartConfig = {

@@ -1,3 +1,4 @@
+import { runProviderSettingsPanelEnvironmentBrowserForkSuite } from "./ProviderSettingsPanel.environment.fork.testkit.ts";
 import { RegistryContext } from "@effect/atom-react";
 import {
   DEFAULT_UNIFIED_SETTINGS,
@@ -244,13 +245,12 @@ async function setup() {
 }
 
 describe("EnvironmentProviderSettings routing", () => {
-  it("opens Codex settings with the retired exhaustion selector removed", async () => {
-    await setup();
-    await setProviders([provider()]);
-    await using _screen = await render(panel({ targetInstanceId: codexId }));
-    await expect
-      .element(page.getByRole("combobox", { name: "Exhaustion mode" }))
-      .not.toBeInTheDocument();
+  runProviderSettingsPanelEnvironmentBrowserForkSuite({
+    setup,
+    setProviders,
+    provider,
+    panel,
+    codexId,
   });
 
   it("does not substitute another account when the requested instance was removed", async () => {

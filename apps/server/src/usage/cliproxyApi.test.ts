@@ -1,3 +1,4 @@
+import { runCliproxyApiForkSuite } from "./cliproxyApi.fork.testkit.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -5,7 +6,7 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 
-import { makeCliproxyApi, modelAliasMap } from "./cliproxyApi.ts";
+import { makeCliproxyApi } from "./cliproxyApi.ts";
 
 const config = {
   kind: "cliproxy",
@@ -153,41 +154,7 @@ describe("CLIProxyAPI hub failures", () => {
 });
 
 describe("CLIProxyAPI built-in management API", () => {
-  it.effect.each([
-    { type: "rate_limit_reached", expected: true },
-    { type: "workspace_owner_credits_depleted", expected: undefined },
-  ])("preserves Codex quota readings with a $type wire object", ({ type, expected }) =>
-    Effect.gen(function* () {
-      const test = fixture({
-        accounts: [accounts[0]!],
-        upstream: (request) => ({
-          status: 200,
-          body: request.url?.endsWith("/rate-limit-reset-credits")
-            ? { credits: [] }
-            : {
-                plan_type: "plus",
-                rate_limit_reached_type: { type },
-                rate_limit: {
-                  secondary_window: {
-                    used_percent: 100,
-                    reset_at: 4_070_908_800,
-                    limit_window_seconds: 604_800,
-                  },
-                },
-                credits: { has_credits: true, unlimited: false, balance: "20" },
-              },
-        }),
-      });
-      const api = yield* test.api;
-      const { accounts: result } = yield* api.readAccounts(config);
-      expect(result[0]?.usageLimits).toMatchObject({
-        planType: "plus",
-        windows: [{ kind: "weekly", usedPercent: 100 }],
-        usageCredits: { balance: 20 },
-      });
-      expect(result[0]?.usageLimits.rateLimitReached).toBe(expected);
-    }),
-  );
+  runCliproxyApiForkSuite({ accounts, config, fixture });
 
   it.effect(
     "reads both accounts and their earliest unexpired credits without plugin endpoints",
@@ -385,42 +352,6 @@ describe("CLIProxyAPI built-in management API", () => {
       }),
   );
 
-  it.effect("keeps the plan observation time across a failed profile and quota poll", () =>
-    Effect.gen(function* () {
-      const observed = "2026-12-02T00:00:00.000Z";
-      yield* TestClock.setTime(Date.parse(observed));
-      let unavailable = false;
-      const test = fixture({
-        accounts: [{ ...accounts[0]!, provider: "claude" }],
-        upstream: (request) =>
-          unavailable
-            ? { status: 503, body: {} }
-            : {
-                status: 200,
-                body: request.url?.endsWith("/oauth/profile")
-                  ? { organization: { organization_type: "claude_pro" } }
-                  : { five_hour: { utilization: 10 } },
-              },
-      });
-      const api = yield* test.api;
-      yield* api.readAccounts(config);
-      yield* api.planReadsSettled;
-
-      unavailable = true;
-      const quotaTime = "2026-12-02T07:00:00.000Z";
-      yield* TestClock.setTime(Date.parse(quotaTime));
-      yield* api.readAccounts(config);
-      yield* api.planReadsSettled;
-
-      const { accounts: result } = yield* api.readAccounts(config);
-      expect(result[0]).toMatchObject({
-        plan: "Claude Pro",
-        planObservedAt: observed,
-        usageLimits: { checkedAt: quotaTime, unavailable: { reason: "probeFailed" } },
-      });
-    }),
-  );
-
   it.effect("reads an xAI account as Grok with Grok CLI headers", () =>
     Effect.gen(function* () {
       const test = fixture({
@@ -508,163 +439,4 @@ describe("CLIProxyAPI built-in management API", () => {
       expect(test.requests.every((request) => request.path.endsWith("/auth-files"))).toBe(true);
     }),
   );
-});
-
-describe("quota-router next-pick preview", () => {
-  const hubAnswering = (answer: (url: URL) => Response) =>
-    makeCliproxyApi.pipe(
-      Effect.provideService(
-        HttpClient.HttpClient,
-        HttpClient.make((request) =>
-          Effect.succeed(HttpClientResponse.fromWeb(request, answer(new URL(request.url)))),
-        ),
-      ),
-      Effect.provide(NodeCrypto.layer),
-    );
-
-  it.effect("asks for the session's pick and returns that account's reset", () =>
-    Effect.gen(function* () {
-      const seen: URL[] = [];
-      const api = yield* hubAnswering((url) => {
-        seen.push(url);
-        return Response.json({
-          account: "account-0123456789abcdef",
-          basis: "pinned",
-          reset_at: "2026-11-12T17:30:00.123456789+01:00",
-        });
-      });
-      const pick = yield* api.nextPickReset(config, {
-        provider: "claude",
-        session: "abc def",
-        model: "claude-opus-5-5",
-      });
-      expect(pick).toEqual({
-        resetsAt: "2026-11-12T16:30:00.123Z",
-        lastAccount: "account-0123456789abcdef",
-      });
-      expect(seen[0]?.pathname).toMatch(/\/v0\/management\/control\/next$/);
-      expect(Object.fromEntries(seen[0]!.searchParams)).toEqual({
-        provider: "claude",
-        session: "abc def",
-        model: "claude-opus-5-5",
-      });
-    }),
-  );
-
-  it.effect.each([true, false])(
-    "sends a versioned Codex funding preview (plan-only %s)",
-    (planOnly) =>
-      Effect.gen(function* () {
-        const seen: URL[] = [];
-        const api = yield* hubAnswering((url) => {
-          seen.push(url);
-          return Response.json({
-            codex_admission: {
-              version: 1,
-              state: "limited",
-              generation: "opaque",
-              revision: "west-1",
-              expires_at: "2099-01-01T00:00:00Z",
-            },
-          });
-        });
-        const pick = yield* api.nextPick(config, {
-          provider: "codex",
-          account: "pinned",
-          model: "gpt-5",
-          session: "bound",
-          codexAdmission: {
-            planOnly,
-            allowCredits: !planOnly,
-            defaultProtection: true,
-            retry: true,
-          },
-        });
-        expect(pick?.codexAdmission).toEqual({
-          version: 1,
-          state: "limited",
-          generation: "opaque",
-          revision: "west-1",
-          expires_at: "2099-01-01T00:00:00Z",
-        });
-        expect(Object.fromEntries(seen[0]!.searchParams)).toEqual({
-          provider: "codex",
-          account: "pinned",
-          model: "gpt-5",
-          session: "bound",
-          admission_version: "1",
-          plan_only: planOnly ? "1" : "0",
-          allow_credits: planOnly ? "0" : "1",
-          default_protection: "1",
-          retry: "1",
-        });
-      }),
-  );
-
-  it.effect.each([
-    { version: 2, state: "limited", generation: "opaque" },
-    { version: 1, state: "new-state", generation: "opaque" },
-  ])("ignores unsupported admission answers: %j", (codex_admission) =>
-    Effect.gen(function* () {
-      const api = yield* hubAnswering(() => Response.json({ account: "picked", codex_admission }));
-      const result = yield* api.nextPick(config, { provider: "codex" });
-      expect(result?.account).toBe("picked");
-      expect(result?.codexAdmission).toBeUndefined();
-    }),
-  );
-
-  it.effect("keeps the account preview when a router sends an unfamiliar Codex quota shape", () =>
-    Effect.gen(function* () {
-      const api = yield* hubAnswering(() =>
-        Response.json({
-          account: "fixture-account",
-          basis: "pinned",
-          codex_quota: { state: "new-state", version: 2 },
-        }),
-      );
-      expect(yield* api.nextPick(config, { provider: "codex" })).toMatchObject({
-        account: "fixture-account",
-        basis: "pinned",
-      });
-    }),
-  );
-
-  it.effect("falls back when the router cannot determine an account", () =>
-    Effect.gen(function* () {
-      const api = yield* hubAnswering(() =>
-        Response.json({ provider: "codex", account: null, basis: "earliest", reset_at: null }),
-      );
-      expect(yield* api.nextPickReset(config, { provider: "codex" })).toBeNull();
-    }),
-  );
-
-  it.effect("reports that a stock hub without the route cannot preview picks", () =>
-    Effect.gen(function* () {
-      const api = yield* hubAnswering(() => new Response("404 page not found", { status: 404 }));
-      expect(yield* api.nextPickReset(config, { provider: "codex" })).toBeNull();
-    }),
-  );
-});
-
-describe("hub model aliases", () => {
-  it("maps each channel's retired IDs to the model that answers them", () => {
-    expect(
-      modelAliasMap({
-        "oauth-model-alias": {
-          Claude: [
-            { name: "claude-opus-5-5", alias: "claude-opus-4-7" },
-            // The proxy keeps the first target for an ID and skips self-aliases.
-            { name: "claude-sonnet-5-5", alias: "claude-opus-4-7" },
-            { name: "claude-fable-5-2", alias: "claude-fable-5-2" },
-          ],
-          codex: [{ name: "gpt-6.1-sol", alias: "gpt-6-sol" }],
-          gemini: null,
-        },
-      }),
-    ).toEqual({
-      claude: { "claude-opus-4-7": "claude-opus-5-5" },
-      codex: { "gpt-6-sol": "gpt-6.1-sol" },
-    });
-    expect(modelAliasMap({ "oauth-model-alias": null })).toEqual({});
-  });
 });

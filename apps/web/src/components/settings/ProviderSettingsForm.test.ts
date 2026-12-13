@@ -16,19 +16,6 @@ import {
 } from "./ProviderSettingsForm";
 
 describe("ProviderSettingsForm helpers", () => {
-  it("derives visible provider config fields from the client definition schema", () => {
-    const codex = providerClients.get(ProviderDriverKind.make("codex"));
-
-    expect(codex).toBeDefined();
-    expect(deriveProviderSettingsFields(codex!).map((field) => field.key)).toEqual([
-      "binaryPath",
-      "homePath",
-      "shadowHomePath",
-      "launchArgs",
-      "promptSuggestions",
-    ]);
-  });
-
   it("keeps every masked field as a stored secret and offers a reference only where typed so", () => {
     const settingsSchema = makeProviderSettingsSchema({
       token: TrimmedString.pipe(
@@ -44,20 +31,6 @@ describe("ProviderSettingsForm helpers", () => {
     ).toEqual([
       { key: "token", secret: true, acceptsSecretReference: undefined },
       { key: "apiKey", secret: true, acceptsSecretReference: true },
-    ]);
-  });
-
-  it("shows the auto-compaction threshold for Claude providers", () => {
-    const claude = providerClients.get(ProviderDriverKind.make("claudeAgent"));
-    expect(claude).toBeDefined();
-
-    expect(deriveProviderSettingsFields(claude!).map((field) => field.key)).toEqual([
-      "binaryPath",
-      "homePath",
-      "autoCompactWindow",
-      "idleCompaction",
-      "steerDelivery",
-      "launchArgs",
     ]);
   });
 

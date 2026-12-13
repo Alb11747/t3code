@@ -7,7 +7,11 @@ import {
 import { describe, expect, it } from "vite-plus/test";
 
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
-import { planScopedSettingsPatch } from "./scopedSettings";
+import {
+  planScopedSettingsPatch,
+  scopedIdleCompaction,
+  scopedIdleCompactionTier,
+} from "./scopedSettings";
 import { resolveSettingsScope } from "./settingsScope";
 
 const environmentId = EnvironmentId.make("Server");
@@ -59,5 +63,58 @@ describe("project compaction defaults", () => {
     expect(plan.serverWrites.map((write) => write.patch.projectSettingsOverrides)).toEqual([
       { [projectId]: { defaultAutoCompactLimits: { claudeAgent: 400_000 } } },
     ]);
+  });
+});
+
+describe("scoped settings writes", () => {
+  it("shows reuse tiers only where every server reports them, and each field's Mixed", () => {
+    const target = (settled?: { readonly enabled: boolean; readonly minTokens: number }) => ({
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        idleCompaction: "beforeCacheExpires" as const,
+        ...(settled === undefined ? {} : { idleCompactionSettled: settled }),
+      },
+    });
+    const { idleCompactionWaiting: _waiting, ...older } = DEFAULT_SERVER_SETTINGS;
+    expect(scopedIdleCompaction([target(), { settings: older }]).tiersAvailable).toBe(false);
+    expect(scopedIdleCompaction([target()])).toMatchObject({
+      choice: "beforeCacheExpires",
+      tiersAvailable: true,
+      beforeCacheExpires: true,
+    });
+    const on = target({ enabled: true, minTokens: 500_000 });
+    const off = target({ enabled: false, minTokens: 500_000 });
+    // Unset, the minimum is computed per model for a thread that compacts at 1M.
+    expect(scopedIdleCompactionTier([target()], "settled")).toEqual({
+      enabled: false,
+      minTokens: undefined,
+      computed: { opus: 509_000, fable: 510_000 },
+    });
+    const refitted = {
+      settings: { ...target().settings, idleCompactionCosts: { returnRates: { settled: 0.2 } } },
+    };
+    expect(scopedIdleCompactionTier([target(), refitted], "settled").computed).toBe("mixed");
+    expect(scopedIdleCompactionTier([on, off], "settled")).toMatchObject({
+      enabled: null,
+      minTokens: 500_000,
+    });
+    expect(scopedIdleCompactionTier([target(), off], "settled")).toMatchObject({
+      enabled: false,
+      minTokens: null,
+    });
+    // A Claude provider override keeps the tiers and snoozed threads relevant under "When you return".
+    const overridden = {
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        idleCompaction: "onReturn" as const,
+        providerInstances: {
+          claude: { driver: "claudeAgent", config: { idleCompaction: "beforeCacheExpires" } },
+        },
+      } as unknown as ServerSettings,
+    };
+    expect(scopedIdleCompaction([overridden])).toMatchObject({
+      choice: "onReturn",
+      beforeCacheExpires: true,
+    });
   });
 });

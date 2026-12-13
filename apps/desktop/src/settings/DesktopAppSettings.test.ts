@@ -1,3 +1,4 @@
+import { runDesktopAppSettingsForkSuite } from "./DesktopAppSettings.fork.testkit.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
@@ -189,44 +190,7 @@ describe("DesktopSettings", () => {
       }),
     ),
   );
-
-  it.effect("loads lenient persisted desktop settings JSON", () =>
-    withSettings(
-      Effect.gen(function* () {
-        const environment = yield* DesktopEnvironment.DesktopEnvironment;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const settings = yield* DesktopAppSettings.DesktopAppSettings;
-        yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
-        yield* fileSystem.writeFileString(
-          environment.desktopSettingsPath,
-          `{
-            // JSONC-style comments and trailing commas match server settings parsing.
-            "serverExposureMode": "network-accessible",
-            "tailscaleServeEnabled": true,
-            "tailscaleServePort": 8443,
-            "mainWindowBounds": { "x": 120, "y": 80, "width": 1280, "height": 900 },
-          }\n`,
-        );
-
-        assert.deepEqual(yield* settings.load, {
-          customFrontend: null,
-          linuxPasswordStore: "auto",
-          localEnvironmentEnabled: true,
-          mainWindowBounds: { x: 120, y: 80, width: 1280, height: 900 },
-          mainWindowMaximized: false,
-          mainWindowHiddenToTray: false,
-          serverExposureMode: "network-accessible",
-          tailscaleServeEnabled: true,
-          tailscaleServePort: 8443,
-          updateChannel: "latest",
-          updateChannelConfiguredByUser: false,
-          wslBackendEnabled: false,
-          wslOnly: false,
-          wslDistro: null,
-        } satisfies DesktopAppSettings.DesktopSettings);
-      }),
-    ),
-  );
+  runDesktopAppSettingsForkSuite({ withSettings });
 
   it.effect("keeps Local environment off when another value in the file is unreadable", () =>
     withSettings(

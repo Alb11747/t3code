@@ -1,3 +1,4 @@
+import { runDesktopAppForkSuite } from "./DesktopApp.fork.testkit.ts";
 import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -348,29 +349,9 @@ it.effect.each([false])(
       assert.isTrue(yield* Deferred.isDone(registrationStopped));
     }).pipe(Effect.provide(DesktopShutdown.layer)),
 );
-
-it.effect("restores the tray before the WSL splash checks window visibility", () =>
-  Effect.gen(function* () {
-    const windowStarted = yield* Deferred.make<void>();
-    const events: string[] = [];
-    const app = yield* runStubbedDesktop({
-      localEnvironmentEnabled: true,
-      wslOnly: true,
-      environment: { platform: "win32" },
-      fileSystem: FileSystem.layerNoop({}),
-      record: (event) => Effect.sync(() => void events.push(event)),
-      windowStarted,
-      registerLinuxUrlHandler: Effect.void,
-    });
-    yield* Deferred.await(windowStarted);
-    assert.deepEqual(
-      events.filter((event) => ["tray", "connecting splash", "backend"].includes(event)),
-      ["tray", "connecting splash", "backend"],
-    );
-    yield* (yield* DesktopShutdown.DesktopShutdown).request;
-    yield* Fiber.join(app);
-  }).pipe(Effect.provide(DesktopShutdown.layer)),
-);
+const desktopAppFixtures = { runStubbedDesktop };
+export type DesktopAppFixtures = typeof desktopAppFixtures;
+runDesktopAppForkSuite(desktopAppFixtures);
 
 it.effect(
   "points a stale t3 launcher at the updated AppImage and accepts t3 <dir> with Local environment off",

@@ -1,3 +1,4 @@
+import { runChatMarkdownPermissionsBrowserForkSuite } from "./ChatMarkdown.permissions.fork.testkit.ts";
 import { type AuthEnvironmentScope } from "@t3tools/contracts";
 
 import {
@@ -253,59 +254,7 @@ it("removes host actions after revocation while keeping file preview and copying
   expect(state.openFile).toHaveBeenCalledWith(threadRef, "docs/readme.md", undefined);
   expect(state.openEditor).not.toHaveBeenCalled();
 });
-
-it("offers file downloads only while the connection can read host files", async () => {
-  using _setup = setup();
-  state.canReadFiles = false;
-  await using screen = await renderMarkdown("[Readme](docs/readme.md)");
-  await screen.openContextMenu();
-  expect(offeredActions()).not.toContain("download");
-});
-
-it("downloads the workspace file a bare filename link resolves to", async () => {
-  using _setup = setup();
-  using _anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-  // The mocked query runner serves both the workspace lookup and the asset URL.
-  state.search
-    .mockResolvedValueOnce(
-      AsyncResult.success({ entries: [{ path: "docs/nested/report.pdf", kind: "file" }] }),
-    )
-    .mockResolvedValueOnce(AsyncResult.success({ relativeUrl: "/api/assets/report" }));
-  state.choose.mockResolvedValue("download");
-  await using screen = await renderMarkdown("[Report](report.pdf)");
-  await screen.openContextMenu();
-  await vi.waitFor(() =>
-    expect(state.search).toHaveBeenLastCalledWith(
-      expect.objectContaining({
-        input: {
-          resource: expect.objectContaining({
-            path: "/work/docs/nested/report.pdf",
-            disposition: "attachment",
-          }),
-        },
-      }),
-    ),
-  );
-});
-
-it("sends a minted file URL to the desktop download command without navigating", async () => {
-  using _setup = setup();
-  const downloadFile = vi.fn().mockResolvedValue(true);
-  using _bridge = stubGlobal("desktopBridge", { downloadFile });
-  state.search
-    .mockResolvedValueOnce(
-      AsyncResult.success({ entries: [{ path: "docs/nested/report.pdf", kind: "file" }] }),
-    )
-    .mockResolvedValueOnce(AsyncResult.success({ relativeUrl: "/api/assets/report" }));
-  state.choose.mockResolvedValue("download");
-  await using screen = await renderMarkdown("[Report](report.pdf)");
-  using anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-  await screen.openContextMenu();
-  await vi.waitFor(() =>
-    expect(downloadFile).toHaveBeenCalledWith("http://host/api/assets/report"),
-  );
-  expect(anchorClick).not.toHaveBeenCalled();
-});
+runChatMarkdownPermissionsBrowserForkSuite({ setup, state, renderMarkdown, offeredActions });
 
 it("rechecks link-to-thread after a native context menu returns", async () => {
   using _setup = setup();
@@ -360,3 +309,10 @@ it("opens a remote environment's localhost link in the system browser through a 
   );
   expect(state.openExternal).not.toHaveBeenCalledWith("http://localhost:3000/docs?x=1#top");
 });
+
+export type DownloadFixtures = {
+  setup: typeof setup;
+  state: typeof state;
+  renderMarkdown: typeof renderMarkdown;
+  offeredActions: typeof offeredActions;
+};

@@ -40,7 +40,6 @@ import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
-import { accountMoveCompactionMessageId } from "../../provider/ThreadAccountRouting.fork.ts";
 import {
   ClaudeAgentSdkQueryRunnerError,
   ClaudeAppendSystemPromptFileError,
@@ -89,8 +88,6 @@ interface CapturedTurn {
   readonly nativeThreadId?: string | null;
   readonly providerTurnOrdinal?: number;
   readonly nativeThreadHasTurns?: boolean;
-  readonly idleCompaction?: true;
-  readonly promptCacheExpiresAt?: DateTime.Utc;
 }
 
 function unimplemented(driver: ProviderDriverKind, detail: string) {
@@ -366,12 +363,6 @@ function makeTestAdapter(input: {
                   ...(turnInput.nativeThreadHasTurns === undefined
                     ? {}
                     : { nativeThreadHasTurns: turnInput.nativeThreadHasTurns }),
-                  ...(turnInput.idleCompaction === undefined
-                    ? {}
-                    : { idleCompaction: turnInput.idleCompaction }),
-                  ...(turnInput.promptCacheExpiresAt === undefined
-                    ? {}
-                    : { promptCacheExpiresAt: turnInput.promptCacheExpiresAt }),
                 },
               ]);
               const providerTurnId = ProviderTurnId.make(
@@ -1603,7 +1594,6 @@ describe("orchestration v2 provider switching", () => {
     "injection",
     "large-missed-request",
     "exhausted-target-retry",
-    "large-native-retry",
   ] as const)(
     "recovers %s failure without duplicating history in the same native thread",
     (failure) =>
@@ -1611,9 +1601,7 @@ describe("orchestration v2 provider switching", () => {
         const cwd = yield* checkpointWorkspace(`handoff-retry-${failure}`);
         const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
         const injectedHistory = yield* Ref.make<ReadonlyArray<unknown>>([]);
-        const largeNativeRetry = failure === "large-native-retry";
-        const initialSelection = largeNativeRetry ? CLAUDE_MODEL_SELECTION : CODEX_MODEL_SELECTION;
-        const failOnce = yield* Ref.make(!largeNativeRetry);
+        const failOnce = yield* Ref.make(true);
         const generation = yield* Ref.make(0);
         const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
           makeTestAdapter({
@@ -1631,9 +1619,9 @@ describe("orchestration v2 provider switching", () => {
             modelSelection: CLAUDE_MODEL_SELECTION,
             responseByRunOrdinal: {},
             capturedTurns,
-            ...(largeNativeRetry ? {} : { injectedHistory }),
+            injectedHistory,
             nativeThreadGeneration: generation,
-            getModelContextWindow: () => (largeNativeRetry ? 1_000_000 : 32_000),
+            getModelContextWindow: () => 32_000,
             ...(failure !== "injection"
               ? { failStartOnce: failOnce }
               : { failInjectionOnce: failOnce }),
@@ -1682,15 +1670,14 @@ describe("orchestration v2 provider switching", () => {
             createdBy: "user",
             creationSource: "web",
             title: "Handoff retry",
-            modelSelection: initialSelection,
+            modelSelection: CODEX_MODEL_SELECTION,
             runtimeMode: "full-access",
             interactionMode: "default",
             branch: null,
             worktreePath: null,
           });
-          yield* dispatch(1, "Original request with constraints", initialSelection);
+          yield* dispatch(1, "Original request with constraints", CODEX_MODEL_SELECTION);
           yield* wait(1, "completed");
-          if (largeNativeRetry) yield* Ref.set(failOnce, true);
           yield* dispatch(
             2,
             failure === "large-missed-request" ? "x".repeat(7_000) : "First target request",
@@ -1700,11 +1687,11 @@ describe("orchestration v2 provider switching", () => {
           const failed = yield* orchestrator.getThreadProjection(threadId);
           const failedHandoff = failed.contextHandoffs.at(-1)!;
           assert.equal(
-            failedHandoff?.delivery?.status,
-            largeNativeRetry ? undefined : failure !== "injection" ? "injected" : "pending",
+            failedHandoff.delivery?.status,
+            failure !== "injection" ? "injected" : "pending",
           );
           const historyBeforeRetry = (yield* Ref.get(injectedHistory)).length;
-          if (failure === "exhausted-target-retry" || largeNativeRetry) {
+          if (failure === "exhausted-target-retry") {
             const target = failed.providerThreads.find(
               (thread) => thread.providerInstanceId === CLAUDE_MODEL_SELECTION.instanceId,
             )!;
@@ -1715,12 +1702,7 @@ describe("orchestration v2 provider switching", () => {
                   type: "provider-thread.updated",
                   threadId,
                   occurredAt: yield* DateTime.now,
-                  payload: {
-                    ...target,
-                    contextUsage: largeNativeRetry
-                      ? { usedTokens: 789_161, maxTokens: 1_000_000 }
-                      : { usedTokens: 30_000, maxTokens: 32_000 },
-                  },
+                  payload: { ...target, contextUsage: { usedTokens: 30_000, maxTokens: 32_000 } },
                 },
               ],
             });
@@ -1731,19 +1713,6 @@ describe("orchestration v2 provider switching", () => {
           yield* wait(3, "completed");
           const retried = yield* orchestrator.getThreadProjection(threadId);
           const lastTurn = (yield* Ref.get(capturedTurns)).at(-1)!;
-          if (largeNativeRetry) {
-            assert.equal(
-              lastTurn.nativeThreadId,
-              (yield* Ref.get(capturedTurns))[0]?.nativeThreadId,
-            );
-            assert.include(lastTurn.text, "First target request");
-            assert.include(lastTurn.text, `User message:\n${retryText}`);
-            assert.notInclude(lastTurn.text, "Original request with constraints");
-            assert.isFalse(
-              retried.contextHandoffs.some((handoff) => handoff.strategy === "full_thread_summary"),
-            );
-            return;
-          }
           assert.equal(lastTurn.text, retryText);
           if (failure !== "injection" && failure !== "exhausted-target-retry") {
             const delta = yield* encodeJson(
@@ -2240,116 +2209,6 @@ describe("orchestration v2 provider switching", () => {
         );
       }),
     ),
-  );
-
-  it.live.each(["idle", "account move", "manual"] as const)(
-    "forwards the cache expiry only for warm compaction (%s)",
-    (trigger) =>
-      Effect.gen(function* () {
-        const cwd = yield* checkpointWorkspace("compaction-cache-expiry");
-        const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-        const expiresAt = DateTime.add(yield* DateTime.now, { minutes: 5 });
-        const routingChecks: Array<{ cwd: string | null; messageId: MessageId }> = [];
-        const registry = ProviderAdapterRegistry.layerFromAdapters([
-          {
-            ...makeTestAdapter({
-              instanceId: CLAUDE_MODEL_SELECTION.instanceId,
-              driver: CLAUDE_DRIVER,
-              capabilities: ClaudeProviderCapabilitiesV2,
-              modelSelection: CLAUDE_MODEL_SELECTION,
-              responseByRunOrdinal: {},
-              capturedTurns,
-              tokenUsageByRunOrdinal: {
-                1: { usedTokens: 1_000, promptCacheExpiresAt: DateTime.formatIso(expiresAt) },
-              },
-            }),
-            idleCompactionRouting: (input) =>
-              Effect.sync(() => {
-                routingChecks.push(input);
-                return "direct" as const;
-              }),
-          },
-        ]);
-        yield* Effect.gen(function* () {
-          const orchestrator = yield* Orchestrator.OrchestratorV2;
-          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-          yield* orchestrator.dispatch({
-            type: "thread.create",
-            commandId: CommandId.make("cache-expiry:create"),
-            threadId,
-            projectId,
-            createdBy: "user",
-            creationSource: "web",
-            title: "Compaction cache expiry",
-            modelSelection: CLAUDE_MODEL_SELECTION,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            branch: null,
-            worktreePath: null,
-          });
-          yield* orchestrator.dispatch({
-            type: "message.dispatch",
-            commandId: CommandId.make("cache-expiry:seed"),
-            messageId: MessageId.make("cache-expiry:seed"),
-            threadId,
-            text: "Start the thread",
-            attachments: [],
-            createdBy: "user",
-            creationSource: "web",
-            dispatchMode: { type: "start_immediately" },
-          });
-          assert.equal((yield* waitForIdle(threadId)).runs.at(-1)?.status, "completed");
-          yield* worker.drain();
-
-          const messageId =
-            trigger === "account move"
-              ? accountMoveCompactionMessageId(
-                  threadId,
-                  DateTime.toEpochMillis(yield* DateTime.now),
-                )
-              : MessageId.make("cache-expiry:compact");
-          yield* orchestrator.dispatch({
-            type: "message.dispatch",
-            commandId: CommandId.make(messageId),
-            messageId,
-            threadId,
-            text: "/compact",
-            attachments: [],
-            ...(trigger === "idle" ? { idleCompaction: "beforeCacheExpires" as const } : {}),
-            ...(trigger === "manual"
-              ? { createdBy: "user" as const, creationSource: "web" as const }
-              : { createdBy: "agent" as const, creationSource: "server" as const }),
-            dispatchMode: {
-              type: trigger === "account move" ? "queue_after_active" : "start_immediately",
-            },
-          });
-          assert.equal((yield* waitForIdle(threadId)).runs.at(-1)?.status, "completed");
-
-          assert.deepEqual(routingChecks, trigger === "idle" ? [{ cwd, messageId }] : []);
-          const turns = yield* Ref.get(capturedTurns);
-          assert.lengthOf(turns, 2);
-          assert.equal(turns[1]?.text, "/compact");
-          assert.equal(turns[1]?.idleCompaction, trigger === "manual" ? undefined : true);
-          assert.deepEqual(
-            turns[1]?.promptCacheExpiresAt,
-            trigger === "manual" ? undefined : expiresAt,
-          );
-        }).pipe(
-          Effect.provide(
-            ProviderReplayHarness.layerWithRegistry(
-              {
-                name: "compaction-cache-expiry",
-                runtimePolicyOverride: {
-                  cwd,
-                  approvalPolicy: "never",
-                  sandboxPolicy: { type: "readOnly" },
-                },
-              },
-              registry,
-            ),
-          ),
-        );
-      }),
   );
 
   it.live.each(["native", "legacy"] as const)(
@@ -5640,268 +5499,6 @@ describe("orchestration v2 provider switching", () => {
           ),
         );
       }),
-  );
-
-  it.live("fails an unsupported queued handoff and advances to the next queued provider", () =>
-    Effect.gen(function* () {
-      const cwd = yield* checkpointWorkspace("queued-handoff-rejection");
-      const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-      const started = yield* Deferred.make<void>();
-      const rejectedThreadId = ThreadId.make("thread:queued-handoff-rejection");
-      const rejectedMessageId = MessageId.make("message:queued-handoff-rejection:claude");
-      const unsupportedClaudeCapabilities = {
-        ...ClaudeProviderCapabilitiesV2,
-        context: {
-          ...ClaudeProviderCapabilitiesV2.context,
-          canConsumeHandoffSummaries: false,
-        },
-      };
-      const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
-        makeTestAdapter({
-          instanceId: CODEX_MODEL_SELECTION.instanceId,
-          driver: CODEX_DRIVER,
-          capabilities: CodexProviderCapabilitiesV2,
-          modelSelection: CODEX_MODEL_SELECTION,
-          responseByRunOrdinal: { 3: "Later Codex queued turn complete" },
-          capturedTurns,
-          holdFirstTurn: started,
-        }),
-        makeTestAdapter({
-          instanceId: CLAUDE_MODEL_SELECTION.instanceId,
-          driver: CLAUDE_DRIVER,
-          capabilities: unsupportedClaudeCapabilities,
-          modelSelection: CLAUDE_MODEL_SELECTION,
-          responseByRunOrdinal: {},
-          capturedTurns,
-        }),
-      ]);
-      const projection = yield* Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const eventSink = yield* EventSink.EventSinkV2;
-        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-        yield* orchestrator.dispatch({
-          type: "thread.create",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make("command:queued-handoff-rejection:create"),
-          threadId: rejectedThreadId,
-          projectId: ProjectId.make("project:queued-handoff-rejection"),
-          title: "Queued handoff rejection",
-          modelSelection: CODEX_MODEL_SELECTION,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          branch: null,
-          worktreePath: cwd,
-        });
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make("command:queued-handoff-rejection:first"),
-          threadId: rejectedThreadId,
-          messageId: MessageId.make("message:queued-handoff-rejection:first"),
-          text: "First Codex turn",
-          attachments: [],
-          modelSelection: CODEX_MODEL_SELECTION,
-          dispatchMode: { type: "start_immediately" },
-        });
-        yield* Deferred.await(started);
-        const active = yield* orchestrator.getThreadProjection(rejectedThreadId);
-        const now = yield* DateTime.now;
-        yield* eventSink.write({
-          events: [
-            {
-              id: EventId.make("event:queued-handoff-rejection:existing-item"),
-              type: "turn-item.updated",
-              threadId: rejectedThreadId,
-              runId: active.runs[0]!.id,
-              nodeId: active.runs[0]!.rootNodeId!,
-              providerInstanceId: CODEX_MODEL_SELECTION.instanceId,
-              occurredAt: now,
-              payload: {
-                id: TurnItemId.make("turn-item:queued-handoff-rejection:existing-item"),
-                threadId: rejectedThreadId,
-                runId: active.runs[0]!.id,
-                nodeId: active.runs[0]!.rootNodeId!,
-                providerThreadId: active.runs[0]!.providerThreadId,
-                providerTurnId: null,
-                nativeItemRef: null,
-                parentItemId: null,
-                ordinal: 150,
-                status: "completed",
-                title: null,
-                inputIntent: "turn_start",
-                startedAt: now,
-                completedAt: now,
-                updatedAt: now,
-                type: "user_message",
-                messageId: rejectedMessageId,
-                text: "Unsupported Claude turn",
-                attachments: [],
-                createdBy: "user",
-                creationSource: "web",
-              },
-            },
-          ],
-        });
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make("command:queued-handoff-rejection:claude"),
-          threadId: rejectedThreadId,
-          messageId: rejectedMessageId,
-          text: "Unsupported Claude turn",
-          attachments: [],
-          modelSelection: CLAUDE_MODEL_SELECTION,
-          dispatchMode: { type: "queue_after_active" },
-        });
-        yield* orchestrator.dispatch({
-          type: "message.dispatch",
-          createdBy: "user",
-          creationSource: "web",
-          commandId: CommandId.make("command:queued-handoff-rejection:later"),
-          threadId: rejectedThreadId,
-          messageId: MessageId.make("message:queued-handoff-rejection:later"),
-          text: "Later Codex turn",
-          attachments: [],
-          modelSelection: CODEX_MODEL_SELECTION,
-          dispatchMode: { type: "queue_after_active" },
-        });
-        const queued = yield* orchestrator.getThreadProjection(rejectedThreadId);
-        assert.deepEqual(
-          queued.runs.map((run) => run.status),
-          ["running", "queued", "queued"],
-        );
-        const queuedItem = queued.turnItems.find(
-          (item) => item.type === "user_message" && item.messageId === rejectedMessageId,
-        );
-        assert.equal(queuedItem?.runId, queued.runs[1]?.id);
-        assert.equal(queuedItem?.providerThreadId, queued.runs[1]?.providerThreadId);
-        assert.equal(queuedItem?.status, "pending");
-        assert.isNull(queuedItem?.startedAt);
-        assert.isNull(queuedItem?.completedAt);
-        assert.isFalse(queued.visibleTurnItems.some((row) => row.item.id === queuedItem?.id));
-        const queuedSequence = yield* eventSink.latestSequence({ threadId: rejectedThreadId });
-        yield* eventSink.write({
-          events: [
-            {
-              id: EventId.make("event:queued-handoff-rejection:first-complete"),
-              type: "run.updated",
-              threadId: rejectedThreadId,
-              runId: queued.runs[0]!.id,
-              providerInstanceId: CODEX_MODEL_SELECTION.instanceId,
-              occurredAt: now,
-              payload: { ...queued.runs[0]!, status: "completed", completedAt: now },
-            },
-          ],
-        });
-        yield* orchestrator.resumeQueuedRuns;
-        yield* orchestrator.streamStoredEvents.pipe(
-          Stream.filter(
-            (event) =>
-              event.event.type === "run.updated" &&
-              event.event.runId === queued.runs[2]?.id &&
-              event.event.payload.status === "completed",
-          ),
-          Stream.runHead,
-        );
-        yield* worker.drain();
-        // Clients whose bounded snapshot omitted the hidden queued item must
-        // receive it while the run is still queued, before it fails.
-        const throughSequence = yield* eventSink.latestSequence({ threadId: rejectedThreadId });
-        const failureEvents = yield* eventSink
-          .stream({ threadId: rejectedThreadId, afterSequence: queuedSequence })
-          .pipe(
-            Stream.takeUntil((stored) => stored.sequence === throughSequence),
-            Stream.map(({ event }) => event),
-            Stream.filter((event) => event.runId === queued.runs[1]!.id),
-            Stream.runCollect,
-          );
-        const republished = failureEvents.findIndex(
-          (event) =>
-            event.type === "turn-item.updated" &&
-            event.payload.type === "user_message" &&
-            event.payload.messageId === rejectedMessageId,
-        );
-        assert.isAtLeast(republished, 0);
-        const restored = failureEvents[republished];
-        assert.equal(restored?.type, "turn-item.updated");
-        if (restored?.type === "turn-item.updated") {
-          assert.deepEqual(restored.payload, {
-            ...queuedItem,
-            // Fork: a reused message moves into its owning run when it leaves Pending.
-            ordinal: queued.runs[1]!.ordinal * 1_000_000 + 1,
-            status: "failed",
-            completedAt: restored.occurredAt,
-            updatedAt: restored.occurredAt,
-          });
-        }
-        assert.isBelow(
-          republished,
-          failureEvents.findIndex(
-            (event) => event.type === "run.updated" && event.payload.status === "failed",
-          ),
-        );
-        return yield* orchestrator.getThreadProjection(rejectedThreadId);
-      }).pipe(
-        Effect.provide(
-          ProviderReplayHarness.layerWithRegistry(
-            {
-              name: "queued-handoff-rejection",
-              runtimePolicyOverride: {
-                cwd,
-                approvalPolicy: "never",
-                sandboxPolicy: {
-                  type: "readOnly",
-                  access: { type: "fullAccess" },
-                  networkAccess: false,
-                },
-              },
-            },
-            layerRegistry,
-          ),
-        ),
-      );
-      assert.deepEqual(
-        projection.runs.map((run) => run.status),
-        ["completed", "failed", "completed"],
-      );
-      assert.equal(projection.runs[1]?.queuePosition, null);
-      assert.equal(
-        projection.attempts.find((attempt) => attempt.runId === projection.runs[1]?.id)?.status,
-        "failed",
-      );
-      assert.equal(
-        projection.nodes.find((node) => node.runId === projection.runs[1]?.id)?.status,
-        "failed",
-      );
-      assert.equal(projection.thread.providerInstanceId, CODEX_MODEL_SELECTION.instanceId);
-      assert.lengthOf(projection.contextHandoffs, 1);
-      assert.include((yield* Ref.get(capturedTurns)).at(-1)!.text, "Unsupported Claude turn");
-      const failureItem = projection.turnItems.find(
-        (item) => item.type === "error" && item.runId === projection.runs[1]?.id,
-      );
-      assert.equal(
-        failureItem?.type === "error" ? failureItem.failure.code : null,
-        "context_handoff_unsupported",
-      );
-      assert.isBelow(
-        projection.turnItems.find(
-          (item) => item.type === "user_message" && item.messageId === rejectedMessageId,
-        )!.ordinal,
-        failureItem!.ordinal,
-      );
-      assert.isTrue(
-        projection.visibleTurnItems.some(
-          ({ item }) => item.type === "user_message" && item.messageId === rejectedMessageId,
-        ),
-      );
-      assert.deepEqual(
-        (yield* Ref.get(capturedTurns)).map((turn) => turn.driver),
-        [CODEX_DRIVER, CODEX_DRIVER],
-      );
-    }),
   );
 
   it.live.each([

@@ -4,7 +4,6 @@ import {
   ChatAttachmentId,
   ChatFileAttachment,
   CommandId,
-  EnvironmentId,
   MessageId,
   NodeId,
   type OrchestrationV2AppThread,
@@ -48,7 +47,6 @@ import * as TestClock from "effect/testing/TestClock";
 import { CodexAppServerRequestError } from "effect-codex-app-server/errors";
 import { SqlError, classifySqliteError } from "effect/sql/SqlError";
 
-import { RouterStallPinError } from "../provider/ThreadAccountRouting.fork.ts";
 import { toPersistenceSqlError } from "../persistence/Errors.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as CheckpointService from "./CheckpointService.ts";
@@ -56,7 +54,6 @@ import type { PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
@@ -202,26 +199,6 @@ it.effect("routes shared-runtime events only to their owning root run", () =>
     assert.isFalse(
       RunExecutionService.routeProviderEvent(terminalEvent, second, secondAfterTurn)[0],
     );
-    for (const step of ["reserve", "receipt"] as const) {
-      const boundary: ProviderAdapter.ProviderAdapterV2Event = {
-        type: "boundary_messages.updated",
-        driver,
-        threadId: first.threadId,
-        runId: first.runId,
-        providerTurnId: firstTurnId,
-        step,
-        offers: [],
-      };
-      assert.isTrue(RunExecutionService.routeProviderEvent(boundary, first, firstAfterTurn)[0]);
-      assert.isFalse(RunExecutionService.routeProviderEvent(boundary, second, secondAfterTurn)[0]);
-      assert.isFalse(
-        RunExecutionService.routeProviderEvent(
-          { ...boundary, providerTurnId: ProviderTurnId.make("provider-turn:replacement") },
-          first,
-          firstAfterTurn,
-        )[0],
-      );
-    }
   }),
 );
 
@@ -821,7 +798,7 @@ it("selects only live background items from non-completed settled prior runs", (
   ]);
 });
 
-it.effect.each(["bound", "cleared", "fork"] as const)("passes reporting context for %s", (state) =>
+it.effect("passes the thread's MCP app context to the provider under a safe key", () =>
   Effect.gen(function* () {
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const started = yield* Deferred.make<ProviderAdapter.ProviderAdapterV2TurnInput>();
@@ -836,18 +813,7 @@ it.effect.each(["bound", "cleared", "fork"] as const)("passes reporting context 
 
     yield* runExecution.startRootRun({
       commandId: CommandId.make("command:run-execution-app-context"),
-      appThread: {
-        ...rootAppThread(threadId),
-        reportTo:
-          state === "bound"
-            ? {
-                threadId: ThreadId.make("report-owner"),
-                environmentId: EnvironmentId.make("linked-env"),
-                boundAt: "2026-11-23T14:02:17.000Z",
-              }
-            : null,
-        ...(state === "cleared" ? { reportToClearedAt: "2026-11-23T14:02:17.000Z" } : {}),
-      },
+      appThread: rootAppThread(threadId),
       providerSessionId: ProviderSessionId.make("session:run-execution-app-context"),
       session,
       run: {
@@ -887,18 +853,6 @@ it.effect.each(["bound", "cleared", "fork"] as const)("passes reporting context 
         text: "2 overdue",
         updatedAt: "2026-11-23T14:02:17.000Z",
       },
-      ...(state === "fork"
-        ? []
-        : [
-            {
-              key: "t3_report_to",
-              text:
-                state === "bound"
-                  ? "This thread reports to <t3-thread://v2/linked-env/report-owner>."
-                  : "This thread no longer has a reporting thread.",
-              updatedAt: "2026-11-23T14:02:17.000Z",
-            },
-          ]),
     ]);
   }).pipe(
     Effect.provide(
@@ -938,11 +892,9 @@ it.effect.each(["bound", "cleared", "fork"] as const)("passes reporting context 
 
 it.effect(
   "dispatches only attachment-free compact commands through the native compaction path",
-  () => {
-    const writes: OrchestrationV2DomainEvent[] = [];
-    return Effect.gen(function* () {
+  () =>
+    Effect.gen(function* () {
       const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
-      const now = yield* DateTime.now;
       const calls: Array<string> = [];
       const attachment = ChatFileAttachment.make({
         type: "file",
@@ -955,68 +907,15 @@ it.effect(
         { text: " /compact ", attachments: [], expected: "compact" },
         { text: "/compact", attachments: [attachment], expected: "prompt" },
         { text: "Continue the work", attachments: [], expected: "prompt" },
-        // A warm-only compaction reaches no provider but Claude.
-        {
-          text: "/compact",
-          attachments: [],
-          idleCompaction: true,
-          expected: undefined,
-          terminal: "failed",
-        },
-        {
-          text: "/compact",
-          attachments: [],
-          idleCompaction: true,
-          refusal: "expired",
-          expected: "compact",
-          terminal: "cancelled",
-        },
-        {
-          text: "/compact",
-          attachments: [],
-          idleCompaction: true,
-          refusal: "router",
-          expected: "compact",
-          terminal: "cancelled",
-        },
-        {
-          text: "/compact",
-          attachments: [],
-          idleCompaction: true,
-          refusal: "expired",
-          accountMove: true,
-          expected: "compact",
-          terminal: "failed",
-        },
-        {
-          text: "/compact",
-          attachments: [],
-          idleCompaction: true,
-          refusal: "unrelated",
-          expected: "compact",
-          terminal: "failed",
-        },
       ];
       for (const [index, testCase] of cases.entries()) {
         const threadId = ThreadId.make(`thread:compact-routing:${index}`);
         const attemptId = RunAttemptId.make(`attempt:compact-routing:${index}`);
-        const driver = ProviderDriverKind.make(
-          testCase.refusal === undefined ? "codex" : "claudeAgent",
-        );
-        const providerThreadId = ProviderThreadId.make(`provider-thread:compact-routing:${index}`);
-        const runId = RunId.make(`run:compact-routing:${index}`);
-        const refusal = new ProviderAdapter.ProviderAdapterProtocolError({
-          driver,
-          detail: "test startup refusal",
-          ...(testCase.refusal === "unrelated" ? {} : { reason: "idle_compaction_skipped" }),
-        });
-        const eventsBefore = writes.length;
         yield* runExecution.startRootRun({
           commandId: CommandId.make(`command:compact-routing:${index}`),
           appThread: rootAppThread(threadId),
           providerSessionId: ProviderSessionId.make(`session:compact-routing:${index}`),
           session: {
-            driver,
             events: Stream.never,
             startTurn: () =>
               Effect.sync(() => {
@@ -1025,29 +924,12 @@ it.effect(
             compactThread: () =>
               Effect.sync(() => {
                 calls.push("compact");
-              }).pipe(
-                Effect.andThen(
-                  testCase.refusal === undefined
-                    ? Effect.void
-                    : Effect.fail(
-                        testCase.refusal === "router"
-                          ? new ProviderAdapter.ProviderAdapterTurnStartError({
-                              driver,
-                              runId,
-                              providerThreadId,
-                              threadId,
-                              cause: refusal,
-                            })
-                          : refusal,
-                      ),
-                ),
-              ),
+              }),
           } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime,
           run: {
-            id: runId,
+            id: RunId.make(`run:compact-routing:${index}`),
             threadId,
             ordinal: 1,
-            startedAt: now,
             providerInstanceId: ProviderInstanceId.make("codex"),
           } as OrchestrationV2Run,
           rootNode: {
@@ -1057,25 +939,20 @@ it.effect(
             id: CheckpointScopeId.make(`checkpoint:compact-routing:${index}`),
           } as OrchestrationV2CheckpointScope,
           providerThread: {
-            id: providerThreadId,
+            id: ProviderThreadId.make(`provider-thread:compact-routing:${index}`),
             driver,
           } as OrchestrationV2ProviderThread,
           attempt: { id: attemptId, providerTurnId: null } as OrchestrationV2RunAttempt,
           attemptId,
           providerTurnOrdinal: 1,
           message: {
-            messageId: MessageId.make(
-              testCase.accountMove
-                ? `account-move-compact:${threadId}:1`
-                : `message:compact-routing:${index}`,
-            ),
+            messageId: MessageId.make(`message:compact-routing:${index}`),
             text: testCase.text,
             attachments: testCase.attachments,
             createdBy: "user",
             creationSource: "web",
           },
           modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
-          ...(testCase.idleCompaction ? { idleCompaction: true } : {}),
           runtimePolicy: {
             runtimeMode: "full-access",
             interactionMode: "default",
@@ -1088,41 +965,12 @@ it.effect(
             },
           },
         });
-        const finalEvents = writes.slice(eventsBefore);
-        const settled = finalEvents.find((event) => event.type === "run.updated")?.payload;
-        assert.equal(settled?.status, testCase.terminal);
-        const warning = finalEvents.find(
-          (event) => event.type === "turn-item.updated" && event.payload.type === "system_notice",
-        );
-        if (testCase.terminal === "cancelled") {
-          assert.equal(settled?.startedAt, now);
-          assert.include(warning?.payload, {
-            level: "warning",
-            message: "Automatic compaction was skipped. test startup refusal",
-          });
-        } else assert.isUndefined(warning);
-        assert.equal(
-          finalEvents.some(
-            (event) => event.type === "turn-item.updated" && event.payload.type === "error",
-          ),
-          testCase.terminal === "failed",
-        );
       }
       assert.deepEqual(
         calls,
-        cases.flatMap((testCase) => (testCase.expected === undefined ? [] : [testCase.expected])),
+        cases.map((testCase) => testCase.expected),
       );
-    }).pipe(
-      Effect.provide(
-        makeRunExecutionTestLayer(({ events }) =>
-          Effect.sync(() => {
-            writes.push(...events);
-            return { committed: true, storedEvents: [] };
-          }),
-        ),
-      ),
-    );
-  },
+    }).pipe(Effect.provide(makeRunExecutionTestLayer())),
 );
 
 it.effect("starts the provider when checkpoint baseline capture fails", () =>
@@ -2860,32 +2708,6 @@ it.effect("records a provider's input rejection at turn start in the terminal er
   }),
 );
 
-it.effect("records a wrapped stall pin failure in the terminal error", () =>
-  Effect.gen(function* () {
-    const { written, observed } = yield* captureRootRunTermination({
-      key: "start-failure:replacement-pin",
-      shouldFinalizeRun: () => Effect.succeed(true),
-      events: () => Stream.never,
-      afterStart: (closed) => Deferred.succeed(closed, undefined),
-      startTurn: (turnInput) =>
-        Effect.fail(
-          new ProviderAdapter.ProviderAdapterTurnStartError({
-            driver,
-            threadId: turnInput.threadId,
-            providerThreadId: turnInput.providerThread.id,
-            runId: turnInput.runId,
-            cause: new RouterStallPinError({ threadId: turnInput.threadId }),
-            refusedBeforePrompt: true,
-          }),
-        ),
-    });
-    assert.deepEqual(observed, ["run:failed", "pull-requests-refreshed"]);
-    const error = written.find((item) => item.type === "error");
-    assert.equal(error?.failure.code, "RouterStallPinError");
-    assert.include(error?.failure.message ?? "", "could not confirm the waiting account pin");
-  }),
-);
-
 it.effect.each(["failure", "defect", "interrupt-failure", "ownership-lost"] as const)(
   "stops the live provider and background work before settling an ingestion %s",
   (failureMode) =>
@@ -3366,153 +3188,6 @@ it.effect("does not start a turn whose run settled during the app context read",
   }),
 );
 
-it.effect(
-  "reserves boundary message slots after committed tools and before a delayed receipt",
-  () =>
-    Effect.gen(function* () {
-      const commitStarted = yield* Deferred.make<void>();
-      const releaseCommit = yield* Deferred.make<void>();
-      const positions = new Map<TurnItemId, number>();
-      const sequence: string[] = [];
-      const messageIds = [MessageId.make("boundary:first"), MessageId.make("boundary:second")];
-      const messageItemIds = messageIds.map((messageId) =>
-        IdAllocator.derive.userTurnItem({ messageId }),
-      );
-      let firstCommit = true;
-      let toolsCommitted = false;
-      const coordinator = yield* ProviderCommitBatch.make(
-        (work) =>
-          Effect.gen(function* () {
-            if (firstCommit) {
-              firstCommit = false;
-              yield* Deferred.succeed(commitStarted, undefined);
-              yield* Deferred.await(releaseCommit);
-            }
-            yield* work;
-            toolsCommitted = true;
-          }),
-        true,
-      );
-      const allocate = (
-        input: Parameters<TurnItemPositionStore.TurnItemPositionStoreV2["Service"]["allocate"]>[0],
-      ) =>
-        Effect.sync(() => {
-          if (messageItemIds.includes(input.turnItemId)) {
-            assert.isTrue(toolsCommitted);
-          }
-          const prior = positions.get(input.turnItemId);
-          if (prior !== undefined) return prior;
-          const ordinal = positions.size + 1;
-          positions.set(input.turnItemId, ordinal);
-          sequence.push(input.turnItemId);
-          return ordinal;
-        });
-      yield* captureRootRunTermination({
-        key: "boundary-placement",
-        shouldFinalizeRun: () => Effect.succeed(true),
-        consumeProviderEvents: coordinator.consume,
-        turnItemPositions: {
-          allocate,
-          reserveBoundary: (input) =>
-            Effect.gen(function* () {
-              assert.equal(
-                input.providerTurnId,
-                ProviderTurnId.make("provider-turn:boundary-placement"),
-              );
-              yield* allocate(input);
-            }),
-          normalize: (item) =>
-            allocate({ threadId: item.threadId, turnItemId: item.id, runId: item.runId }).pipe(
-              Effect.map((ordinal) => ({ ...item, ordinal })),
-            ),
-        },
-        ingestNormalized: ({ event }) =>
-          event.type === "turn_item.updated"
-            ? allocate({
-                threadId: event.turnItem.threadId,
-                turnItemId: event.turnItem.id,
-                runId: event.turnItem.runId,
-              }).pipe(Effect.as([]))
-            : Effect.succeed([]),
-        events: (ids) => {
-          const offers = messageIds.map((messageId, index) => ({
-            id: `offer:${index}`,
-            queuedRunId: RunId.make(`queued:${index}`),
-            messageId,
-          }));
-          const boundary = {
-            type: "boundary_messages.updated",
-            driver,
-            threadId: ids.threadId,
-            runId: ids.runId,
-            providerTurnId: ids.rootProviderTurnId,
-            offers,
-          } as const;
-          return Stream.make(
-            backgroundTurnItemEvent(ids, "command_execution", "completed", 1),
-            { ...boundary, step: "reserve" },
-            {
-              type: "turn_item.updated",
-              driver,
-              turnItem: {
-                id: TurnItemId.make("assistant-after-boundary"),
-                threadId: ids.threadId,
-                runId: ids.runId,
-                nodeId: ids.rootNodeId,
-                providerThreadId: ids.providerThreadId,
-                providerTurnId: ids.rootProviderTurnId,
-                nativeItemRef: null,
-                parentItemId: null,
-                ordinal: 2,
-                status: "completed",
-                title: "Reply",
-                startedAt: DateTime.makeUnsafe("2026-11-08T15:00:00Z"),
-                completedAt: DateTime.makeUnsafe("2026-11-08T15:00:00Z"),
-                updatedAt: DateTime.makeUnsafe("2026-11-08T15:00:00Z"),
-                type: "assistant_message",
-                messageId: MessageId.make("assistant-after-boundary"),
-                text: "After both updates",
-                streaming: false,
-              },
-            },
-            { ...boundary, step: "receipt" },
-            rootTerminalEvent(ids, "completed"),
-          );
-        },
-        afterStart: () =>
-          Effect.gen(function* () {
-            yield* Deferred.await(commitStarted);
-            assert.equal(positions.size, 0);
-            yield* Deferred.succeed(releaseCommit, undefined);
-          }),
-      }).pipe(
-        Effect.provideService(ProviderContinuationRequests.ProviderContinuationRequests, {
-          offer: () => Effect.void,
-          take: Effect.never,
-          acknowledgeAgentMessages: ({ offers }) =>
-            Effect.sync(() => {
-              assert.deepEqual(
-                offers.map((offer) => offer.id),
-                ["offer:0", "offer:1"],
-              );
-              assert.deepEqual(
-                messageItemIds.map((itemId) => positions.get(itemId)),
-                [2, 3],
-              );
-              assert.equal(positions.get(TurnItemId.make("assistant-after-boundary")), 4);
-              sequence.push("receipt");
-            }),
-        }),
-      );
-      assert.deepEqual(sequence, [
-        "turn-item:boundary-placement",
-        ...messageItemIds,
-        "assistant-after-boundary",
-        "receipt",
-      ]);
-    }).pipe(Effect.scoped),
-);
-
 it.effect.each(["completed", "failed"] as const)(
   "persists a background-task roster clear that arrives after a %s turn",
   (status) =>
@@ -3592,8 +3267,6 @@ function captureRootRunTermination(input: {
   readonly shouldStartProviderTurn?: RunExecutionService.RunExecutionServiceV2StartRootRunInput["shouldStartProviderTurn"];
   readonly appContext?: ReturnType<McpAppModelContext.McpAppModelContext["Service"]["forThread"]>;
   readonly ingestNormalized?: ProviderEventIngestor.ProviderEventIngestorV2["Service"]["ingestNormalized"];
-  readonly turnItemPositions?: TurnItemPositionStore.TurnItemPositionStoreV2["Service"];
-  readonly consumeProviderEvents?: EventSink.EventSinkV2["Service"]["consumeProviderEvents"];
   readonly beforeTerminalWrite?: (
     request: Parameters<EventSink.EventSinkV2["Service"]["writeIfRunCurrent"]>[0],
   ) => Effect.Effect<boolean, EventSink.EventSinkV2Error>;
@@ -3665,13 +3338,8 @@ function captureRootRunTermination(input: {
             forThread: () => input.appContext ?? Effect.succeed([]),
           }),
           Layer.mock(CheckpointService.CheckpointServiceV2)({ captureBaseline: () => Effect.void }),
-          input.turnItemPositions === undefined
-            ? layerTurnItemPositionsTest
-            : Layer.succeed(TurnItemPositionStore.TurnItemPositionStoreV2, input.turnItemPositions),
+          layerTurnItemPositionsTest,
           mockEventSink({
-            ...(input.consumeProviderEvents === undefined
-              ? {}
-              : { consumeProviderEvents: input.consumeProviderEvents }),
             write: (payload) =>
               Effect.gen(function* () {
                 for (const event of payload.events) {

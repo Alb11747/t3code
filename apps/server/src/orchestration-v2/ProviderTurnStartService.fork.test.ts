@@ -1,0 +1,1237 @@
+import { AcpTransportError } from "effect-acp/errors";
+import { CODEX_USAGE_RECHECK_MS } from "@t3tools/shared/usageLimits";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { describe, expect, it } from "vite-plus/test";
+import { it as effectIt } from "@effect/vitest";
+import {
+  CommandId,
+  EnvironmentId,
+  EventId,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+  MessageId,
+  ProviderTurnId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  UsageLimitSourceId,
+  type OrchestrationV2ThreadProjection,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
+
+import {
+  expandAssistantCitationsForProvider,
+  serializeAssistantCitation,
+} from "@t3tools/shared/assistantCitations";
+import * as ServerSettings from "../serverSettings.ts";
+import * as ThreadAccountRouting from "../provider/ThreadAccountRouting.fork.ts";
+import * as ThreadUsage from "../usage/ThreadUsageCheck.fork.ts";
+import { codexRouteKey } from "../usage/CodexRouteAdmission.fork.ts";
+import * as EventSink from "./EventSink.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as Orchestrator from "./Orchestrator.ts";
+import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import * as ProviderTurnStart from "./ProviderTurnStartService.ts";
+import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
+
+import {
+  nextTurnSelectionHarness,
+  runSelection,
+} from "./SteeringCompletion.integration.fork.testkit.ts";
+
+type ReplayOptions = NonNullable<Parameters<typeof nextTurnSelectionHarness>[1]>;
+
+const prepareStart = Effect.fn("prepareStart")(function* ({
+  messageId = MessageId.make("message"),
+  prepareTurn,
+  check,
+  quotaWait = "until-reset",
+  text = "Resume when quota returns.",
+  ...options
+}: ReplayOptions & {
+  messageId?: MessageId;
+  prepareTurn?: (typeof ThreadAccountRouting.ThreadAccountRouting.Service)["prepareTurn"];
+  check?: (typeof ThreadUsage.ThreadUsageCheck.Service)["check"];
+  quotaWait?: "default" | "until-reset";
+  text?: string;
+} = {}) {
+  const routing = yield* ThreadAccountRouting.ThreadAccountRouting;
+  const usage = yield* ThreadUsage.ThreadUsageCheck;
+  const { layer, createThread, started, databaseLayer } = yield* nextTurnSelectionHarness(
+    "provider-start",
+    { beforePrompt: (turn) => turn.beforeCodexSubmission?.() ?? Effect.void, ...options },
+  );
+  const runtime = yield* Layer.build(
+    ProviderRuntimeRecovery.layer.pipe(
+      Layer.provide(IdAllocator.layer),
+      Layer.provide(
+        ProjectionStore.layer.pipe(Layer.provide(Layer.merge(databaseLayer, NodeCrypto.layer))),
+      ),
+      Layer.provideMerge(layer),
+      Layer.provide(
+        Layer.succeed(ThreadAccountRouting.ThreadAccountRouting, {
+          ...routing,
+          prepareTurn: prepareTurn ?? routing.prepareTurn,
+        }),
+      ),
+      Layer.provide(
+        Layer.succeed(ThreadUsage.ThreadUsageCheck, { ...usage, check: check ?? usage.check }),
+      ),
+    ),
+  );
+  return yield* Effect.gen(function* () {
+    const threadId = yield* createThread;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    yield* orchestrator.dispatch({
+      type: "thread.metadata.update",
+      threadId,
+      commandId: CommandId.make("plan"),
+      planUsageOnly: true,
+      codexQuotaWait: quotaWait,
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      threadId,
+      commandId: CommandId.make("dispatch"),
+      messageId,
+      text,
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const service = yield* ProviderTurnStart.ProviderTurnStartServiceV2;
+    const projection = orchestrator.getThreadProjection(threadId);
+    const read = projection.pipe(Effect.map((p) => p.runs[0]!));
+    const runId = (yield* read).id;
+    const start = service.start({ threadId, runId });
+    const replay = (
+      held: OrchestrationV2ThreadProjection["runs"][number],
+      revision?: number,
+      willRetry = false,
+    ) =>
+      service.start({
+        threadId,
+        runId,
+        willRetry,
+        codexHoldToken: held.codexUsageHold!.token,
+        ...(revision === undefined ? {} : { codexWakeRevision: revision }),
+      });
+    const save = Effect.fn("save")(function* (
+      runs: OrchestrationV2ThreadProjection["runs"],
+      messages: OrchestrationV2ThreadProjection["messages"] = [],
+    ) {
+      const occurredAt = yield* DateTime.now;
+      yield* sink.write({
+        events: [
+          ...runs.map((payload) => ({
+            type: "run.updated" as const,
+            runId: payload.id,
+            id: EventId.make("run:" + payload.id),
+            threadId,
+            occurredAt,
+            payload,
+          })),
+          ...messages.map((payload) => ({
+            type: "message.updated" as const,
+            id: EventId.make("message:" + payload.id),
+            threadId,
+            occurredAt,
+            payload,
+          })),
+        ],
+      });
+    });
+    return {
+      read,
+      projection,
+      start,
+      replay,
+      started,
+      sink,
+      settings,
+      save,
+      orchestrator,
+      threadId,
+      runtime,
+      sessions: yield* ProviderSessionManager.ProviderSessionManagerV2,
+    };
+  }).pipe(Effect.provide(runtime));
+});
+const withHold = Effect.fn("withHold")(function* (
+  check: (typeof ThreadUsage.ThreadUsageCheck.Service)["check"],
+  quotaWait: "default" | "until-reset" = "until-reset",
+) {
+  const { start, read, replay, started, sink } = yield* prepareStart({ check, quotaWait });
+  const runId = (yield* read).id;
+  yield* start;
+  const held = yield* read;
+  expect(held.id).toBe(runId);
+  expect(started).toHaveLength(0);
+  return {
+    held,
+    read,
+    replay: (revision?: number, willRetry = false) => replay(held, revision, willRetry),
+    started,
+    sink,
+    start,
+  };
+});
+
+effectIt.effect("keeps a held default run held on a new reset-less limit at its deadline", () =>
+  Effect.gen(function* () {
+    const now = Date.parse("2026-12-02T12:00:00Z");
+    const first = DateTime.formatIso(DateTime.makeUnsafe(now + 30 * 60_000));
+    yield* TestClock.setTime(now);
+    const context = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: runSelection.model,
+      route: "native" as const,
+      funding: "plan-only" as const,
+      generation: "first",
+    };
+    let wake = false;
+    const { held, read, replay, started } = yield* withHold(
+      () =>
+        Effect.sync(() =>
+          wake
+            ? {
+                status: "limited",
+                resetAt: null,
+                evidenceExpiresAt: DateTime.formatIso(DateTime.makeUnsafe(now + 45 * 60_000)),
+                context,
+              }
+            : { status: "limited", resetAt: first, evidenceExpiresAt: first, context },
+        ),
+      "default",
+    );
+    expect(held.codexUsageHold).toMatchObject({ reason: "usage-limit", resetAt: first });
+    wake = true;
+    yield* TestClock.setTime(Date.parse(first));
+    yield* replay();
+    expect((yield* read)?.status).toBe("starting");
+    expect((yield* read)?.codexUsageHold).toMatchObject({ resetAt: null });
+    expect(started).toHaveLength(0);
+  }),
+);
+
+effectIt.effect("releases a plan-only hold when its windowless backend flag expires", () =>
+  Effect.gen(function* () {
+    const now = Date.parse("2026-12-02T12:00:00Z");
+    const expiry = DateTime.makeUnsafe(now + CODEX_USAGE_RECHECK_MS);
+    const evidenceExpiresAt = DateTime.formatIso(expiry);
+    yield* TestClock.setTime(now);
+    let unavailable = false;
+    const { held, read, replay, started } = yield* withHold(() =>
+      Effect.sync(() =>
+        unavailable
+          ? { status: "unknown" }
+          : {
+              status: "limited",
+              resetAt: null,
+              evidenceExpiresAt,
+              context: {
+                instanceId: ProviderInstanceId.make("codex"),
+                model: runSelection.model,
+                route: "native" as const,
+                funding: "plan-only" as const,
+                generation: "first",
+              },
+            },
+      ),
+    );
+    const hold = held.codexUsageHold!;
+    expect(hold).toMatchObject({ reason: "usage-limit", resetAt: null, evidenceExpiresAt });
+
+    const startHeld = replay();
+    unavailable = true;
+    yield* TestClock.setTime(DateTime.toEpochMillis(expiry) - 1);
+    expect(yield* startHeld).toMatchObject({ availableAt: expiry });
+    expect((yield* read)?.codexUsageHold).toEqual(hold);
+    expect(started).toHaveLength(0);
+
+    yield* TestClock.setTime(DateTime.toEpochMillis(expiry));
+    yield* startHeld;
+    expect(started).toHaveLength(1);
+    expect((yield* read)?.codexUsageHold).toBeNull();
+  }),
+);
+
+effectIt.effect.each([false, true])(
+  "restores the persisted Codex deadline across an outage (credential replaced: %s)",
+  (replaced) =>
+    Effect.gen(function* () {
+      const now = Date.parse("2026-12-02T12:00:00Z");
+      const until = DateTime.makeUnsafe(now + CODEX_USAGE_RECHECK_MS);
+      const at = DateTime.formatIso(until);
+      yield* TestClock.setTime(now);
+      let unavailable = false;
+      const stable = {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: runSelection.model,
+        route: "native",
+        funding: "plan-only",
+        generation: "first",
+        credentialEpoch: "epoch",
+      } as const;
+      const { held, read, replay, started } = yield* withHold(() =>
+        Effect.sync(() =>
+          unavailable
+            ? {
+                status: "unknown",
+                context: replaced ? { ...stable, generation: "replacement" } : stable,
+                // A verified login is the broker's proof the credential was replaced.
+                identityVerified: replaced,
+              }
+            : { status: "limited", resetAt: at, evidenceExpiresAt: at, context: stable },
+        ),
+      );
+      const hold = held.codexUsageHold!;
+      expect(hold).toMatchObject({ admissionContext: stable, evidenceExpiresAt: at });
+      unavailable = true;
+      yield* TestClock.setTime(DateTime.toEpochMillis(until) - 1);
+      yield* replay();
+      expect(started).toHaveLength(replaced ? 1 : 0);
+      if (!replaced) expect((yield* read)?.codexUsageHold).toEqual(hold);
+      yield* TestClock.setTime(DateTime.toEpochMillis(until));
+      yield* replay();
+      expect(started).toHaveLength(1);
+    }),
+);
+
+effectIt.effect("parks a waking native hold and stores a new credential at the same deadline", () =>
+  Effect.gen(function* () {
+    const now = DateTime.makeUnsafe("2026-12-02T12:00:00Z");
+    yield* TestClock.setTime(DateTime.toEpochMillis(now));
+    const at = DateTime.formatIso(DateTime.add(now, { minutes: 15 }));
+    let generation = "first";
+    const refreshes: boolean[] = [];
+    const { read, replay } = yield* withHold(({ refresh }) =>
+      Effect.sync(() => {
+        refreshes.push(refresh === true);
+        return {
+          status: "limited",
+          resetAt: at,
+          evidenceExpiresAt: at,
+          context: {
+            instanceId: ProviderInstanceId.make("codex"),
+            model: runSelection.model,
+            route: "native",
+            funding: "plan-only",
+            generation,
+          },
+        };
+      }),
+    );
+    generation = "replacement";
+    const delayed = yield* replay(3);
+    expect({
+      refreshes,
+      delay: delayed,
+      generation: (yield* read)?.codexUsageHold?.admissionContext?.generation,
+    }).toMatchObject({
+      refreshes: [true, false],
+      delay: { availableAt: DateTime.makeUnsafe(at) },
+      generation: "replacement",
+    });
+  }),
+);
+
+effectIt.effect(
+  "does not inherit a cache TTL across native sessions that reuse the provider thread ID",
+  () =>
+    Effect.gen(function* () {
+      const { layer, startFirstTurn } = yield* nextTurnSelectionHarness("cache-ttl");
+      const projection = yield* Effect.gen(function* () {
+        const id = yield* startFirstTurn;
+        return yield* (yield* Orchestrator.OrchestratorV2).getThreadProjection(id);
+      }).pipe(Effect.provide(layer));
+      const providerThread = projection.providerThreads[0]!;
+      const attempt = { ...projection.attempts[0]!, nativeThreadId: "previous-native" };
+      const history = {
+        attempts: [attempt],
+        providerTurns: [
+          {
+            id: ProviderTurnId.make("previous-native-turn"),
+            providerThreadId: providerThread.id,
+            nodeId: attempt.rootNodeId,
+            runAttemptId: attempt.id,
+            nativeTurnRef: null,
+            ordinal: 1,
+            status: "completed" as const,
+            startedAt: projection.updatedAt,
+            completedAt: projection.updatedAt,
+            tokenUsage: {
+              usedTokens: 100,
+              updatedAt: DateTime.formatIso(projection.updatedAt),
+              promptCacheTtlMs: 300_000,
+            },
+          },
+        ],
+      };
+      const previous = {
+        ...providerThread,
+        nativeThreadRef: {
+          driver: providerThread.driver,
+          nativeId: "previous-native",
+          strength: "strong" as const,
+        },
+      };
+      const replacement = {
+        ...previous,
+        nativeThreadRef: { ...previous.nativeThreadRef, nativeId: "replacement-native" },
+      };
+
+      expect(ProviderTurnStart.previousNativePromptCacheTtl(history, previous)).toBe(300_000);
+      expect(ProviderTurnStart.previousNativePromptCacheTtl(history, replacement)).toBeUndefined();
+    }),
+);
+describe("restored Codex hub holds", () => {
+  const held = {
+    instanceId: ProviderInstanceId.make("codex"),
+    model: "gpt-5",
+    funding: "plan-only",
+    route: "hub",
+    generation: "router-1",
+    sourceId: UsageLimitSourceId.make("hub"),
+    sourceIdentity: "identity-a",
+  } as const;
+  const sources = {
+    [held.sourceId]: {
+      kind: "cliproxy",
+      url: "https://hub.test",
+      managementKey: "k",
+      enabled: true,
+    },
+  } as unknown as Parameters<typeof ProviderTurnStart.keepsCodexHold>[2];
+
+  it.each([
+    ["a failed launch read", { status: "unknown" }, sources, true],
+    [
+      "an unknown preview on the same source",
+      { status: "unknown", route: "hub", context: { ...held, generation: "unverified" } },
+      sources,
+      true,
+    ],
+    [
+      "an unreadable pool",
+      { status: "unknown", route: "hub", context: { ...held, sourceIdentity: undefined } },
+      sources,
+      true,
+    ],
+    ["a source missing from a snapshot", { status: "unknown", route: "other" }, sources, true],
+    [
+      "a repointed source",
+      { status: "unknown", route: "hub", context: { ...held, sourceIdentity: "identity-b" } },
+      sources,
+      false,
+    ],
+    ["a workspace now on native Codex", { status: "unknown", route: "native" }, sources, false],
+    ["settings without the source", { status: "unknown" }, {}, false],
+  ] as const)("only positive evidence releases one: %s", (_name, reading, configured, kept) => {
+    expect(
+      ProviderTurnStart.keepsCodexHold(
+        held,
+        reading as ThreadUsage.UsageVerdict,
+        configured as never,
+      ),
+    ).toBe(kept);
+  });
+});
+
+effectIt.effect("starts one provider turn with the queued reports in delivery order", () =>
+  Effect.gen(function* () {
+    const {
+      start,
+      projection: readProjection,
+      started,
+      save,
+    } = yield* prepareStart({ text: "First report." });
+    const projection = yield* readProjection;
+    const run = projection.runs[0]!;
+    const first = {
+      ...projection.messages[0]!,
+      createdBy: "agent" as const,
+      creationSource: "mcp" as const,
+      senderThreadId: ThreadId.make("sender:first"),
+    };
+    const second = {
+      ...first,
+      id: MessageId.make("message:second"),
+      senderThreadId: ThreadId.make("sender:second"),
+      text: "Second report.",
+    };
+    const restored = {
+      ...second,
+      id: MessageId.make("message:restored"),
+      runId: RunId.make("run:restored"),
+      text: "Restored to the queue.",
+    };
+    yield* save(
+      [
+        {
+          ...run,
+          queuedReportMessageIds: [second.id, restored.id],
+        },
+      ],
+      [restored, second, first],
+    );
+
+    yield* start;
+
+    expect(started).toHaveLength(1);
+    expect(started[0]!.message.text).toBe(
+      [
+        '[T3 Code: the agent in T3 thread "sender:first" sent this message, not the user.]',
+        "First report.",
+        '[T3 Code: the agent in T3 thread "sender:second" sent this message, not the user.]',
+        "Second report.",
+      ].join("\n\n"),
+    );
+  }),
+);
+
+effectIt.effect(
+  "rebuilds a combined report with its passive FYI when starting a recorded batch",
+  () =>
+    Effect.gen(function* () {
+      const {
+        start,
+        projection: readProjection,
+        started,
+        save,
+      } = yield* prepareStart({ text: "Read pending messages." });
+      const projection = yield* readProjection;
+      const run = projection.runs[0]!;
+      const lead = {
+        ...projection.messages[0]!,
+        createdBy: "agent" as const,
+        creationSource: "mcp" as const,
+        senderThreadId: ThreadId.make("sender:lead"),
+      };
+      const reporter = ThreadId.make("sender:reporter");
+      const fyi = {
+        ...lead,
+        id: MessageId.make("message:fyi"),
+        senderThreadId: reporter,
+        text: "Build finished.",
+        createdBy: "agent" as const,
+        creationSource: "mcp" as const,
+      };
+      const report = {
+        ...lead,
+        id: MessageId.make("message:report"),
+        notification: {
+          source: { kind: "reporting_thread" as const, childThreadId: reporter },
+          summary: "Reporter finished",
+          outcome: "completed" as const,
+        },
+        text: "[T3 Code: Reporter finished.]\n\nIts final message:\nLatest answer.",
+      };
+      yield* save(
+        [
+          { ...run, queuedReportMessageIds: [fyi.id, report.id] },
+          {
+            ...run,
+            id: RunId.make("run:fyi"),
+            ordinal: run.ordinal + 1,
+            userMessageId: fyi.id,
+            status: "cancelled",
+            inboxOnly: true,
+          },
+        ],
+        [lead, fyi, report],
+      );
+
+      yield* start;
+
+      const prompt = started[0]!.message.text;
+      expect(prompt).toContain("finished 1 turn and sent 1 FYI");
+      expect(prompt).toContain("FYI: Build finished.");
+      expect(prompt).toContain("Latest answer.");
+      expect(prompt?.endsWith("Read pending messages.")).toBe(true);
+      expect(prompt?.match(/Build finished\./gu)).toHaveLength(1);
+    }),
+);
+
+effectIt.effect("rejects citation expansion before opening a provider session", () =>
+  Effect.gen(function* () {
+    const marker = serializeAssistantCitation({
+      version: 1,
+      environmentId: EnvironmentId.make("env"),
+      threadId: ThreadId.make("thread"),
+      messageId: MessageId.make("assistant"),
+      text: "\u0001".repeat(8_000),
+      start: 0,
+      end: 8_000,
+      prefix: "",
+      suffix: "",
+    });
+    const text = "x".repeat(80_000) + marker;
+    expect(text.length).toBeLessThan(PROVIDER_SEND_TURN_MAX_INPUT_CHARS);
+    expect(expandAssistantCitationsForProvider(text).length).toBeGreaterThan(
+      PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+    );
+    const { start, projection: readProjection, started, save } = yield* prepareStart();
+    yield* save([], [{ ...(yield* readProjection).messages[0]!, text }]);
+    yield* start;
+    expect((yield* readProjection).providerSessions).toHaveLength(0);
+    expect(started).toHaveLength(0);
+    expect((yield* readProjection).runs.at(-1)?.status).toBe("failed");
+    expect((yield* readProjection).turnItems.filter((item) => item.type === "error")).toMatchObject(
+      [
+        {
+          type: "error",
+          failure: { class: "validation_error", message: expect.stringContaining("120,000") },
+        },
+      ],
+    );
+    expect((yield* readProjection).messages[0]?.text).toBe(text);
+  }),
+);
+
+for (const previousMessages of [[], ["/compact", " /COMPACT "]]) {
+  effectIt.effect(
+    `rejects compaction without conversation context after ${previousMessages.length} prior compactions`,
+    () =>
+      Effect.gen(function* () {
+        const { start, projection, started, save } = yield* prepareStart({ text: "/compact" });
+        const message = (yield* projection).messages[0]!;
+        if (previousMessages.length)
+          yield* save(
+            [],
+            previousMessages.map((text, index) => ({
+              ...message,
+              id: MessageId.make("prior:" + index),
+              runId: null,
+              text,
+            })),
+          );
+
+        yield* start;
+        const saved = yield* projection;
+        expect(started).toHaveLength(0);
+        expect(saved.providerSessions).toHaveLength(0);
+        expect(saved.runs.at(-1)?.status).toBe("failed");
+        expect(saved.turnItems.filter((item) => item.type === "error")).toMatchObject([
+          {
+            type: "error",
+            failure: {
+              class: "validation_error",
+              message: "Start a conversation before compacting this thread.",
+            },
+          },
+        ]);
+      }),
+  );
+}
+
+function intercept<S extends object, K extends keyof S>(service: S, key: K, run: S[K]) {
+  const original = service[key];
+  service[key] = run;
+  return {
+    [Symbol.dispose]() {
+      service[key] = original;
+    },
+  };
+}
+effectIt.effect(
+  "holds the original Codex start across failed reads and executes it once when quota returns",
+  () =>
+    Effect.gen(function* () {
+      const resetAt = "2026-12-03T12:00:00.000Z";
+      yield* TestClock.setTime(Date.parse(resetAt) - 86_400_000);
+      let usage: ThreadUsage.UsageVerdict = {
+        status: "limited",
+        resetAt,
+        context: {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: runSelection.model,
+          route: "native",
+          funding: "plan-only",
+          generation: "first",
+          credentialEpoch: "epoch",
+        },
+      };
+      const { start, replay, read, sink, held, started } = yield* withHold(() =>
+        Effect.sync(() => usage),
+      );
+      expect(held.codexUsageHold).toMatchObject({ reason: "usage-limit", resetAt });
+      usage = { status: "unknown" };
+      yield* TestClock.setTime(Date.parse(resetAt) - 1);
+      expect(yield* replay()).toMatchObject({ availableAt: expect.anything() });
+      expect((yield* read).codexUsageHold).toEqual(held.codexUsageHold);
+      yield* TestClock.setTime(Date.parse(resetAt));
+      usage = { status: "available" };
+      yield* start;
+      expect(started).toHaveLength(0);
+      {
+        const write = sink.writeIfRunCurrent;
+        using _failure = intercept(sink, "writeIfRunCurrent", (input) =>
+          input.events.some(
+            (event) => event.type === "run.updated" && event.payload.status === "running",
+          )
+            ? Effect.fail(
+                new EventSink.EventSinkWriteError({
+                  eventCount: input.events.length,
+                  cause: "transient write failure",
+                }),
+              )
+            : write(input),
+        );
+        yield* Effect.flip(replay(undefined, true));
+      }
+      expect((yield* read).codexUsageHold).toEqual(held.codexUsageHold);
+      expect(started).toHaveLength(0);
+      yield* replay();
+      yield* replay();
+      expect(started).toHaveLength(1);
+      expect(yield* read).toMatchObject({ id: held.id, codexUsageHold: null });
+    }),
+);
+
+effectIt.effect("holds a Codex run when paused during provider setup", () =>
+  Effect.gen(function* () {
+    let pause = Effect.void;
+    const { settings, start, read, replay, started } = yield* prepareStart({
+      beforePrompt: (turn) => pause.pipe(Effect.andThen(() => turn.beforeCodexSubmission!())),
+    });
+    pause = settings.updateSettings({ codexPaused: true }).pipe(Effect.orDie, Effect.asVoid);
+    yield* start;
+    const run = yield* read;
+    expect(run).toMatchObject({ status: "starting", codexUsageHold: { reason: "paused" } });
+    expect(started).toHaveLength(0);
+    pause = Effect.void;
+    yield* settings.updateSettings({ codexPaused: false });
+    yield* replay(run);
+    expect(started).toHaveLength(1);
+  }),
+);
+
+effectIt.effect(
+  "restores the same Codex hold when pause lands during the submission marker commit",
+  () =>
+    Effect.gen(function* () {
+      const { settings, start, read, replay, started, sink } = yield* prepareStart();
+      yield* settings.updateSettings({ codexPaused: true });
+      yield* start;
+      const held = yield* read;
+      expect(held.codexUsageHold?.reason).toBe("paused");
+      yield* settings.updateSettings({ codexPaused: false });
+      {
+        const write = sink.writeIfRunCurrent;
+        using _pause = intercept(sink, "writeIfRunCurrent", (input) =>
+          input.events.some(
+            (event) =>
+              event.type === "run.updated" && event.payload.codexSubmissionAttemptId !== undefined,
+          )
+            ? settings
+                .updateSettings({ codexPaused: true })
+                .pipe(Effect.orDie, Effect.andThen(write(input)))
+            : write(input),
+        );
+        expect(yield* replay(held)).toMatchObject({ availableAt: expect.anything() });
+      }
+      const parked = yield* read;
+      expect(parked).toMatchObject({ status: "starting", codexUsageHold: held.codexUsageHold });
+      expect(parked.codexSubmissionAttemptId).toBeUndefined();
+      yield* replay(held);
+      expect(started).toHaveLength(0);
+      yield* settings.updateSettings({ codexPaused: false });
+      yield* replay(held);
+      expect(started).toHaveLength(1);
+    }),
+);
+
+effectIt.effect(
+  "reclaims an admitted Codex start after process loss during prompt preparation",
+  () =>
+    Effect.gen(function* () {
+      const preparing = yield* Deferred.make<void>();
+      let block = true;
+      const { settings, start, read, replay, started, runtime } = yield* prepareStart({
+        beforePrompt: (turn) =>
+          block
+            ? Deferred.succeed(preparing, undefined).pipe(Effect.andThen(Effect.never))
+            : turn.beforeCodexSubmission!(),
+      });
+      yield* settings.updateSettings({ codexPaused: true });
+      yield* start;
+      const held = yield* read;
+      yield* settings.updateSettings({ codexPaused: false });
+      const process = yield* replay(held).pipe(Effect.forkChild);
+      yield* Deferred.await(preparing);
+      expect(yield* read).toMatchObject({ status: "running", codexUsageHold: held.codexUsageHold });
+      yield* Fiber.interrupt(process);
+      expect(started).toHaveLength(0);
+      block = false;
+      yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService.use((service) =>
+        service.reconcile("startup"),
+      ).pipe(Effect.provide(runtime));
+      expect(yield* read).toMatchObject({
+        status: "starting",
+        codexUsageHold: held.codexUsageHold,
+      });
+      yield* replay(held);
+      yield* replay(held);
+      expect(started).toHaveLength(1);
+    }),
+);
+
+const hubSettings = (sourceId: UsageLimitSourceId) =>
+  ServerSettings.layerTest({
+    usageLimitSources: {
+      [sourceId]: {
+        kind: "cliproxy",
+        enabled: true,
+        url: "https://fixture.test",
+        managementKey: "",
+      },
+    },
+  }).pipe(Layer.orDie);
+
+effectIt.effect(
+  "rechecks a parked gateway refusal at its evidence deadline and keeps the default retry held",
+  () =>
+    Effect.gen(function* () {
+      const now = Date.parse("2026-12-02T12:00:00Z");
+      const resetAt = "2026-12-03T12:00:00.000Z";
+      yield* TestClock.setTime(now);
+      const sourceId = UsageLimitSourceId.make("hub");
+      const context = {
+        instanceId: ProviderInstanceId.make("codex"),
+        model: runSelection.model,
+        route: "hub" as const,
+        funding: "plan-only" as const,
+        generation: "unverified",
+        sourceId,
+        sourceIdentity: "identity-a",
+      };
+
+      let attempts = 0;
+      const { started, start, read, orchestrator, threadId, replay } = yield* prepareStart({
+        settingsLayer: hubSettings(sourceId),
+        check: () => Effect.succeed({ status: "unknown", route: "hub", context }),
+        beforePrompt: (turn) =>
+          Effect.gen(function* () {
+            attempts++;
+            yield* turn.beforeCodexSubmission!();
+            yield* turn.parkCodexSubmission!({ resetAt });
+          }),
+      });
+      yield* start;
+      const held = yield* read;
+      const deadline = DateTime.makeUnsafe(now + CODEX_USAGE_RECHECK_MS);
+      expect(held.codexUsageHold).toMatchObject({
+        reason: "usage-limit",
+        admissionContext: context,
+        resetAt,
+        evidenceExpiresAt: DateTime.formatIso(deadline),
+      });
+
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        threadId,
+        commandId: CommandId.make("default"),
+        codexQuotaWait: "default",
+      });
+      yield* TestClock.adjust("5 minutes");
+      expect(yield* replay(held)).toMatchObject({ availableAt: deadline });
+      expect(attempts).toBe(1);
+      yield* TestClock.setTime(DateTime.toEpochMillis(deadline));
+      const nextDeadline = DateTime.makeUnsafe(now + 2 * CODEX_USAGE_RECHECK_MS);
+      expect(yield* replay(held)).toMatchObject({ availableAt: nextDeadline });
+      expect(attempts).toBe(2);
+      expect(started).toHaveLength(0);
+      expect((yield* read)?.codexUsageHold).toMatchObject({
+        token: held.codexUsageHold!.token,
+        resetAt,
+        evidenceExpiresAt: DateTime.formatIso(nextDeadline),
+      });
+    }),
+);
+
+effectIt.effect.each([
+  { name: "reported deadline", saved: "2026-12-03T12:00:00.000Z" },
+  { name: "malformed evidence deadline", saved: "invalid" },
+  { name: "no deadline", saved: null },
+])("rechecks a restored legacy hub refusal with $name", ({ saved }) =>
+  Effect.gen(function* () {
+    const now = Date.parse("2026-12-02T12:00:00Z");
+    const resetAt = "2026-12-03T12:00:00.000Z";
+    yield* TestClock.setTime(now);
+    const sourceId = UsageLimitSourceId.make("hub");
+    const context = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: runSelection.model,
+      route: "hub" as const,
+      sourceId,
+      funding: "plan-only" as const,
+      generation: "unverified",
+    };
+
+    const { started, save, read, replay } = yield* prepareStart({
+      settingsLayer: hubSettings(sourceId),
+      check: () => Effect.succeed({ status: "unknown", route: "hub", context }),
+    });
+    yield* save([
+      {
+        ...(yield* read),
+        codexUsageHold: {
+          token: EventId.make("legacy-hold"),
+          reason: "usage-limit",
+          resetAt: saved === null ? null : resetAt,
+          ...(saved === null ? {} : { evidenceExpiresAt: saved }),
+          admissionContext: context,
+        },
+      },
+    ]);
+    const held = yield* read;
+    const start = replay(held);
+    const expiry = DateTime.makeUnsafe(now + CODEX_USAGE_RECHECK_MS);
+
+    if (saved === null) {
+      yield* start;
+      expect(started).toHaveLength(1);
+      expect((yield* read)?.codexUsageHold).toBeNull();
+      return;
+    }
+    expect(yield* start).toMatchObject({ availableAt: expiry });
+    expect((yield* read)?.codexUsageHold).toMatchObject({
+      resetAt,
+      evidenceExpiresAt: DateTime.formatIso(expiry),
+    });
+    yield* TestClock.adjust("5 minutes");
+    expect(yield* start).toMatchObject({ availableAt: expiry });
+    expect(started).toHaveLength(0);
+    yield* TestClock.setTime(DateTime.toEpochMillis(expiry));
+    yield* start;
+    expect(started).toHaveLength(1);
+  }),
+);
+
+effectIt.effect.each([
+  { name: "reopens a cached session on another login", reports: ["a", "b"], opens: 2, started: 1 },
+  {
+    name: "fails visibly when the fresh runtime still differs",
+    reports: ["a", "a"],
+    opens: 2,
+    started: 0,
+  },
+  { name: "starts on a session that matches", reports: ["b"], opens: 1, started: 1 },
+  {
+    name: "fails without reopening while another thread still uses the runtime",
+    reports: ["a"],
+    opens: 1,
+    started: 0,
+    kept: true,
+  },
+  {
+    name: "rereads a busy runtime once after an unreadable route",
+    reports: [[null, "b"]],
+    opens: 1,
+    started: 1,
+    kept: true,
+  },
+] as ReadonlyArray<{
+  readonly name: string;
+  readonly reports: ReadonlyArray<string | ReadonlyArray<string | null>>;
+  readonly opens: number;
+  readonly started: number;
+  readonly kept?: boolean;
+}>)("checks the selected Codex session's login before starting: $name", (scenario) =>
+  Effect.gen(function* () {
+    // Admission checked login B; a cached runtime from before a re-login can still spend login A.
+    const route = codexRouteKey({});
+
+    let opens = 0;
+    let checks = 0;
+    const { start, read, started, sessions } = yield* prepareStart({
+      sessionOverrides: () => {
+        const reports = scenario.reports[opens++]!;
+        const reads = typeof reports === "string" ? [reports] : [...reports];
+        return {
+          codexRoute: () =>
+            Effect.sync(() => {
+              const login = reads.length > 1 ? reads.shift() : reads[0];
+              return login == null
+                ? undefined
+                : { route, credential: { key: "/home/codex", login: login + "@example.test" } };
+            }),
+        };
+      },
+      check: () =>
+        Effect.succeed({
+          status: "available",
+          config: {},
+          route: "native",
+          nativeRoute: true,
+          credential: { key: "/home/codex", login: "b@example.test" },
+        }),
+    });
+
+    const release = sessions.releaseUnlessBusy;
+    using _busy = intercept(sessions, "releaseUnlessBusy", (input) => {
+      return release({
+        ...input,
+        // Stop a self-invalidating read on its second pass so a regression fails without exhausting memory.
+        keepIf: Effect.suspend(() =>
+          ++checks > 1 || scenario.kept ? Effect.succeed(true) : input.keepIf!,
+        ),
+      });
+    });
+    yield* start;
+    const firstMatches = [scenario.reports[0]].flat().includes("b");
+    expect(checks).toBe(firstMatches ? 0 : 1);
+    expect(opens).toBe(scenario.opens);
+    expect(started).toHaveLength(scenario.started);
+    if (scenario.started === 0) {
+      expect((yield* read)?.status).toBe("failed");
+    }
+  }),
+);
+
+effectIt.effect("shows a refused stall pin on the thread without dispatching the turn", () =>
+  Effect.gen(function* () {
+    const { start, started, projection } = yield* prepareStart({
+      providerDriver: ProviderDriverKind.make("claudeAgent"),
+      prepareTurn: ({ appThread }) =>
+        Effect.fail(new ThreadAccountRouting.RouterStallPinError({ threadId: appThread.id })),
+    });
+    yield* start;
+    const saved = yield* projection;
+    expect(started).toHaveLength(0);
+    expect(saved.runs.at(-1)).toMatchObject({ status: "failed", startedAt: null });
+    expect(saved.turnItems).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: "error",
+          failure: expect.objectContaining({
+            code: "RouterStallPinError",
+            message: expect.stringContaining("could not confirm the waiting account pin"),
+          }),
+        }),
+      ]),
+    );
+  }),
+);
+
+effectIt.effect("does not publish or dispatch a replacement session when its stall pin fails", () =>
+  Effect.gen(function* () {
+    const driver = ProviderDriverKind.make("claudeAgent");
+    const replacementNativeThreadId = "replacement-waiting-account";
+    const pins: (string | null)[] = [];
+    const { start, started, projection } = yield* prepareStart({
+      providerDriver: driver,
+      replacementNativeThreadId,
+      prepareTurn: ({ appThread, stallOnly, providerThread }) => {
+        if (!stallOnly) return Effect.succeed(false);
+        pins.push(providerThread.nativeThreadRef!.nativeId);
+        return Effect.fail(
+          new ThreadAccountRouting.RouterStallPinError({ threadId: appThread.id }),
+        );
+      },
+      beforePrompt: (turn) =>
+        Effect.fail(
+          new ProviderAdapter.ProviderAdapterTurnStartError({
+            driver,
+            threadId: turn.threadId,
+            providerThreadId: turn.providerThread.id,
+            runId: turn.runId,
+            cause: new AcpTransportError({ cause: "lost session" }),
+          }),
+        ),
+    });
+    yield* start;
+    expect(pins).toEqual([replacementNativeThreadId]);
+    expect(started).toHaveLength(0);
+    const saved = yield* projection;
+    expect(saved.providerThreads.map((thread) => thread.nativeThreadRef?.nativeId)).not.toContain(
+      replacementNativeThreadId,
+    );
+    expect(saved.turnItems).toContainEqual(
+      expect.objectContaining({
+        type: "error",
+        failure: expect.objectContaining({ code: "RouterStallPinError" }),
+      }),
+    );
+  }),
+);
+effectIt.effect.each([false, true])(
+  "explicit thinking recovery preserves native history when resume fails: %s",
+  (resumeFails) =>
+    Effect.gen(function* () {
+      const { start, started, projection, sink, threadId } = yield* prepareStart({
+        sessionOverrides: () => ({
+          resumeThread: ({ providerThread }) =>
+            resumeFails
+              ? Effect.fail(
+                  new ProviderAdapter.ProviderAdapterEventStreamError({
+                    driver: providerThread.driver,
+                    providerSessionId: providerThread.providerSessionId!,
+                    cause: "native thread is gone",
+                  }),
+                )
+              : Effect.succeed(providerThread),
+        }),
+      });
+      const before = yield* projection;
+      const thread = before.providerThreads[0]!;
+      const attempt = before.attempts[0]!;
+      const occurredAt = yield* DateTime.now;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("attempt"),
+            threadId,
+            runId: attempt.runId,
+            occurredAt,
+            type: "run-attempt.updated",
+            payload: { ...attempt, recovery: "drop_thinking" },
+          },
+          {
+            id: EventId.make("thread"),
+            threadId,
+            occurredAt,
+            type: "provider-thread.updated",
+            payload: {
+              ...thread,
+              nativeThreadRef: {
+                driver: thread.driver,
+                nativeId: "existing-session",
+                strength: "strong",
+              },
+            },
+          },
+        ],
+      });
+      yield* start;
+      const saved = yield* projection;
+      expect(saved.messages).toEqual(before.messages);
+      expect(saved.providerThreads[0]?.nativeThreadRef?.nativeId).toBe("existing-session");
+      if (resumeFails) {
+        expect(started).toHaveLength(0);
+        expect(saved.runs[0]?.status).toBe("failed");
+      } else {
+        expect(started).toHaveLength(1);
+        expect(started[0]).toMatchObject({
+          message: { text: "Continue from where you stopped.", attachments: [] },
+          providerThread: { nativeThreadRef: { nativeId: "existing-session" } },
+        });
+      }
+    }),
+);
+
+effectIt.effect.each([
+  "success",
+  "codex",
+  "expired",
+  "router",
+  "accountMove",
+  "unrelated",
+] as const)("starts idle compaction with the scheduler's latest cache evidence (%s)", (scenario) =>
+  Effect.gen(function* () {
+    const driver = ProviderDriverKind.make(scenario === "codex" ? "codex" : "claudeAgent");
+    const calls: ProviderAdapter.ProviderAdapterV2TurnInput[] = [];
+    const { start, projection, sink, threadId, save } = yield* prepareStart({
+      text: "/compact",
+      ...(scenario === "accountMove"
+        ? { messageId: MessageId.make("account-move-compact:provider-start:1") }
+        : {}),
+      providerDriver: driver,
+      beforePrompt: (turn) => {
+        calls.push(turn);
+        if (scenario === "success") return Effect.void;
+        const refusal = new ProviderAdapter.ProviderAdapterProtocolError({
+          driver,
+          detail: "test startup refusal",
+          ...(scenario === "unrelated" ? {} : { reason: "idle_compaction_skipped" }),
+        });
+        return Effect.fail(
+          scenario === "router"
+            ? new ProviderAdapter.ProviderAdapterTurnStartError({
+                driver,
+                threadId: turn.threadId,
+                runId: turn.runId,
+                providerThreadId: turn.providerThread.id,
+                cause: refusal,
+              })
+            : refusal,
+        );
+      },
+    });
+    const before = yield* projection;
+    const lead = before.messages[0]!;
+    const now = yield* DateTime.now;
+    const expiry = DateTime.add(now, { hours: 1 });
+    yield* save(
+      [],
+      [
+        { ...lead, createdBy: "agent", idleCompaction: "beforeCacheExpires" },
+        {
+          ...lead,
+          id: MessageId.make("prior"),
+          text: "Continue the work",
+          runId: null,
+          createdAt: DateTime.subtract(now, { minutes: 1 }),
+        },
+      ],
+    );
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("usage"),
+          threadId,
+          occurredAt: now,
+          type: "provider-turn.updated",
+          payload: {
+            id: ProviderTurnId.make("cache"),
+            providerThreadId: before.providerThreads[0]!.id,
+            nodeId: before.nodes[0]!.id,
+            runAttemptId: null,
+            nativeTurnRef: null,
+            ordinal: 1,
+            status: "completed",
+            startedAt: now,
+            completedAt: now,
+            tokenUsage: {
+              usedTokens: 150_000,
+              updatedAt: DateTime.formatIso(now),
+              promptCacheExpiresAt: DateTime.formatIso(expiry),
+            },
+          },
+        },
+      ],
+    });
+    yield* start;
+    expect(calls).toHaveLength(scenario === "codex" ? 0 : 1);
+    if (scenario !== "codex") expect(calls[0]?.idleCompaction).toBe(true);
+    if (scenario === "success") {
+      expect(calls[0]?.promptCacheExpiresAt).toEqual(expiry);
+      return;
+    }
+    const saved = yield* projection;
+    const cancelled = scenario === "expired" || scenario === "router";
+    expect(saved.runs[0]?.status).toBe(cancelled ? "cancelled" : "failed");
+    const notices = saved.turnItems.filter((item) => item.type === "system_notice");
+    if (cancelled) {
+      expect(saved.runs[0]?.startedAt).toEqual(now);
+      expect(notices).toContainEqual(
+        expect.objectContaining({
+          level: "warning",
+          message: "Automatic compaction was skipped. test startup refusal",
+        }),
+      );
+    } else expect(notices).toHaveLength(0);
+    expect(saved.turnItems.some((item) => item.type === "error")).toBe(!cancelled);
+  }),
+);

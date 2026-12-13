@@ -1,0 +1,668 @@
+import { layerTest } from "./ThreadStop.fork.testkit.ts";
+import { describe, expect, it } from "@effect/vitest";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  EventId,
+  GuestMessageId,
+  GuestShareId,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ThreadProjection,
+  NodeId,
+  ProjectId,
+  ProviderInstanceId,
+  ProviderSessionId,
+  RunId,
+  RuntimeRequestId,
+  type ScheduledTask,
+  ScheduledTaskError,
+  ScheduledTaskId,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
+import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as IdleCompactionService from "./IdleCompactionService.ts";
+import * as Orchestrator from "./Orchestrator.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
+import {
+  compactOnceApplies,
+  idleCompactionScope,
+  idleCompactionWindow,
+  type IdleCompactionPolicy,
+  type IdleCompactionRecords,
+} from "./IdleCompaction.ts";
+
+export function runIdleCompactionForkSuite({
+  records,
+  at,
+  threadId,
+  runId,
+  NOW_MS,
+  MINUTE_MS,
+  modelSelection,
+}: {
+  records: (usage?: { usedTokens?: number; cacheExpiresInMs?: number }) => {
+    -readonly [Key in keyof IdleCompactionRecords]: IdleCompactionRecords[Key];
+  };
+  modelSelection: { instanceId: ProviderInstanceId; model: string };
+  at: (offset?: number) => DateTime.Utc;
+  threadId: ThreadId;
+  runId: RunId;
+  NOW_MS: number;
+  MINUTE_MS: number;
+}) {
+  const guestShare = {
+    id: GuestShareId.make("guest-share"),
+    host: "guest.example",
+    createdAt: DateTime.formatIso(at()),
+    expiresAt: DateTime.formatIso(at(24 * 60 * MINUTE_MS)),
+    guestName: "Sam",
+    messages: [
+      {
+        id: GuestMessageId.make("guest-message"),
+        text: "Can you explain this change?",
+        status: "pending" as const,
+        submittedAt: DateTime.formatIso(at()),
+      },
+    ],
+  };
+  describe("idleCompactionWindow", () => {
+    it("resolves the scope from the mode and the thread's own setting", () => {
+      expect(idleCompactionScope("beforeCacheExpires", null)).toBe("tiers");
+      expect(idleCompactionScope("beforeCacheExpires", undefined)).toBe("tiers");
+      expect(idleCompactionScope("onReturn", null)).toBeNull();
+      expect(idleCompactionScope("onReturn", true)).toBe("forced");
+      expect(idleCompactionScope("beforeCacheExpires", false)).toBeNull();
+      expect(idleCompactionScope("off", true)).toBeNull();
+      expect(idleCompactionScope("beforeCacheExpires", null, true)).toBe("forced");
+      expect(idleCompactionScope("onReturn", null, true)).toBe("forced");
+      expect(idleCompactionScope("beforeCacheExpires", false, true)).toBeNull();
+      expect(idleCompactionScope("off", null, true)).toBeNull();
+    });
+
+    it("keeps a one-shot mark until a run starts after it", () => {
+      const { runs } = records();
+      const iso = (offset: number) => DateTime.formatIso(at(offset));
+      expect(compactOnceApplies(null, runs)).toBe(false);
+      // Set during the run it follows.
+      expect(compactOnceApplies(iso(-MINUTE_MS / 2), runs)).toBe(true);
+      // A reply, a queued message, or the compaction started after it.
+      expect(compactOnceApplies(iso(-2 * MINUTE_MS), runs)).toBe(false);
+      // A removed queued message never started.
+      expect(compactOnceApplies(iso(-2 * MINUTE_MS), [{ ...runs[0]!, startedAt: null }])).toBe(
+        true,
+      );
+    });
+
+    it.each([
+      { name: "nothing will wake it", waits: {}, compacts: false },
+      { name: "an issue watch", waits: { issueWatch: true }, compacts: true },
+      {
+        name: "a PR watch after its checks finish",
+        waits: { pullRequestWatch: true },
+        compacts: true,
+      },
+      { name: "a pending guest message", waits: { guest: "pending" }, compacts: true },
+      { name: "a dismissed guest message", waits: { guest: "dismissed" }, compacts: false },
+      { name: "an awaited subagent", waits: { task: "subagent" }, compacts: true },
+      { name: "only an unawaited command", waits: { task: "command" }, compacts: false },
+      { name: "a scheduled wake after expiry", waits: { scheduledInMs: 90 }, compacts: true },
+      { name: "a scheduled wake before expiry", waits: { scheduledInMs: 30 }, compacts: false },
+      { name: "a snooze when snoozed threads are off", waits: { snoozeInMs: 90 }, compacts: false },
+      // A snooze's end starts no turn, so the thread compacts once it ends.
+      {
+        name: "a snooze ending before expiry when snoozed threads are off",
+        waits: { snoozeInMs: 30 },
+        compacts: true,
+      },
+      {
+        name: "a snooze ending after compaction would start",
+        waits: { snoozeInMs: 59 },
+        compacts: false,
+      },
+      {
+        name: "a snooze past expiry",
+        waits: { snoozeInMs: 90, compactSnoozed: true },
+        compacts: true,
+      },
+      {
+        name: "a snooze ending before expiry",
+        waits: { snoozeInMs: 30, compactSnoozed: true },
+        compacts: true,
+      },
+    ] as const)("a thread with $name is waiting: $compacts", ({ waits, compacts }) => {
+      const data = records({ cacheExpiresInMs: 60 * MINUTE_MS });
+      if ("pullRequestWatch" in waits) {
+        data.thread = {
+          ...data.thread,
+          pullRequests: [
+            {
+              host: "github.com",
+              repository: "owner/repo",
+              number: 1,
+              url: "https://github.com/owner/repo/pull/1",
+              linkedAt: DateTime.formatIso(at()),
+              source: "agent",
+              snapshot: null,
+              stack: null,
+              watch: {
+                startedAt: DateTime.formatIso(at()),
+                headSha: "sha",
+                failedChecks: [],
+                passed: true,
+                passedChecks: ["CI"],
+                remarksThrough: DateTime.formatIso(at()),
+                remarkIds: [],
+                conflicting: false,
+                wakes: 0,
+                checksPending: false,
+              },
+            },
+          ],
+        };
+      }
+      if ("guest" in waits) {
+        data.thread = {
+          ...data.thread,
+          guestShare: {
+            ...guestShare,
+            messages: [{ ...guestShare.messages[0]!, status: waits.guest }],
+          },
+        };
+      }
+      if ("issueWatch" in waits) {
+        data.thread = {
+          ...data.thread,
+          issueWatches: [
+            {
+              host: "github.com",
+              repository: "owner/repo",
+              number: 1,
+              url: "https://github.com/owner/repo/issues/1",
+              startedAt: DateTime.formatIso(at()),
+              commentsThrough: DateTime.formatIso(at()),
+              commentIds: [],
+              wakes: 0,
+            },
+          ],
+        };
+      }
+      if ("task" in waits) {
+        data.providerThreads = [
+          {
+            ...data.providerThreads[0]!,
+            pendingBackgroundTasks: [{ taskId: "task-1", kind: waits.task }],
+          },
+        ];
+      }
+      if ("snoozeInMs" in waits) {
+        data.thread = { ...data.thread, snoozedUntil: at(waits.snoozeInMs * MINUTE_MS) };
+      }
+      const policy: IdleCompactionPolicy = {
+        compactSnoozed: "compactSnoozed" in waits,
+        scheduledWakesMs:
+          "scheduledInMs" in waits ? [NOW_MS + waits.scheduledInMs * MINUTE_MS] : [],
+      };
+      expect(idleCompactionWindow(data, NOW_MS, policy)?.hasWakeSignal ?? false).toBe(compacts);
+    });
+
+    it.each([
+      { kind: "user_input", responseCapability: { type: "message" }, compacts: true },
+      {
+        kind: "user_input",
+        responseCapability: { type: "live", providerSessionId: ProviderSessionId.make("session") },
+        compacts: false,
+      },
+      {
+        kind: "command",
+        responseCapability: { type: "not_resumable", reason: "Provider disconnected" },
+        compacts: false,
+      },
+    ] as const)("holds only blocking requests: $kind/$responseCapability.type", (test) => {
+      const data = records({ cacheExpiresInMs: 10 * MINUTE_MS });
+      data.runtimeRequests = [
+        {
+          id: RuntimeRequestId.make("request"),
+          nodeId: NodeId.make("request-node"),
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: test.kind,
+          status: "pending",
+          responseCapability: test.responseCapability,
+          createdAt: at(),
+          resolvedAt: null,
+        },
+      ];
+      const window = idleCompactionWindow(data, NOW_MS);
+      expect(window !== null).toBe(test.compacts);
+      expect(window?.hasWakeSignal ?? false).toBe(test.compacts);
+      expect(
+        idleCompactionWindow(data, NOW_MS, {
+          compactSnoozed: false,
+          scheduledWakesMs: [NOW_MS + MINUTE_MS],
+        }),
+      ).toBeNull();
+    });
+  });
+  describe("IdleCompactionService", () => {
+    const readOnly = () => Effect.die("Idle compaction must only read schedules");
+    const taskLayer = (source: Pick<ScheduledTaskService["Service"], "list" | "subscribeList">) =>
+      Layer.succeed(
+        ScheduledTaskService,
+        ScheduledTaskService.of({
+          ...source,
+          findByCreateCommand: readOnly,
+          upsert: readOnly,
+          setEnabled: readOnly,
+          delete: readOnly,
+          deleteForThread: readOnly,
+          moveThreadTasks: readOnly,
+          runNow: readOnly,
+          rotateWebhookToken: readOnly,
+          listWebhookDeliveries: readOnly,
+          getWebhookDelivery: readOnly,
+          testScript: readOnly,
+          triggerWebhook: readOnly,
+        }),
+      );
+    const noScheduledTasks = taskLayer({
+      list: () => Effect.succeed({ tasks: [] }),
+      subscribeList: () => Stream.empty,
+    });
+    // Returns what the service dispatched once the compaction window opens.
+    const serviceDispatches = (
+      events: Stream.Stream<OrchestrationV2DomainEvent>,
+      scheduledTasks: Layer.Layer<ScheduledTaskService> = noScheduledTasks,
+      beforeRead: () => Effect.Effect<void> = () => Effect.void,
+      thread: IdleCompactionRecords["thread"] = {
+        ...records().thread,
+        snoozedUntil: at(90 * MINUTE_MS),
+      },
+      recentThreadIds: ReadonlyArray<ThreadId> = [],
+      settingsOverrides: Partial<ServerSettings.ServerSettingsService["Service"]> = {},
+    ) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const base = records({ cacheExpiresInMs: 10 * MINUTE_MS });
+        const data: OrchestrationV2ThreadProjection = {
+          ...base,
+          thread,
+          attempts: [],
+          nodes: [],
+          subagents: [],
+          providerSessions: [],
+          plans: [],
+          checkpointScopes: [],
+          checkpoints: [],
+          contextHandoffs: [],
+          visibleTurnItems: [],
+          updatedAt: at(),
+        };
+        const dispatched: Array<string> = [];
+        const engine = yield* Orchestrator.OrchestratorV2;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const dependencies = Layer.mergeAll(
+          scheduledTasks,
+          Layer.succeed(Orchestrator.OrchestratorV2, {
+            ...engine,
+            streamDomainEvents: events,
+            dispatch: (command) =>
+              Effect.sync(() => {
+                dispatched.push(command.commandId);
+                return { sequence: 1, storedEvents: [] };
+              }),
+          }),
+          Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+            ...store,
+            getRecoveryThreadIds: (kind) =>
+              Effect.succeed(kind === "idle-compactions" ? recentThreadIds : []),
+            getThread: () => Effect.succeed(data.thread),
+            getLastCompactionTokens: () => Effect.succeed(null),
+            hasIdleCompactionWait: () => Effect.succeed(false),
+            getThreadRecords: (_threadId, _keys, options) =>
+              beforeRead().pipe(
+                Effect.as({
+                  ...data,
+                  messages: data.messages.filter(
+                    (message) =>
+                      message.runId !== null &&
+                      (options?.messageRunIds ?? []).includes(message.runId),
+                  ),
+                }),
+              ),
+          }),
+          Layer.succeed(ServerSettings.ServerSettingsService, {
+            ...settings,
+            streamChanges: Stream.never,
+            // Only waiting threads compact, so each dispatch needs the wake under test.
+            getSettings: Effect.succeed({
+              ...DEFAULT_SERVER_SETTINGS,
+              idleCompaction: "beforeCacheExpires" as const,
+              idleCompactionOpen: { enabled: false, minTokens: 150_000 },
+              idleCompactionSettled: { enabled: false, minTokens: 300_000 },
+            }),
+            ...settingsOverrides,
+          }),
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* IdleCompactionService.make;
+          yield* service.start();
+          yield* TestClock.adjust(9 * MINUTE_MS);
+        }).pipe(Effect.provide(dependencies));
+        return dispatched;
+      }).pipe(Effect.provide(layerTest));
+    const intervalTask: ScheduledTask = {
+      id: ScheduledTaskId.make("task-1"),
+      title: "Check CI",
+      prompt: "Check CI",
+      enabled: true,
+      schedule: { type: "interval", everyMs: 5 * MINUTE_MS },
+      projectId: ProjectId.make("project"),
+      threadId,
+      workspaceStrategy: { type: "root" },
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      createdBy: "agent",
+      creationSource: "mcp",
+      createdAt: DateTime.formatIso(at()),
+      updatedAt: DateTime.formatIso(at()),
+      nextRunAt: DateTime.formatIso(at(5 * MINUTE_MS)),
+      lastRunAt: null,
+      lastRunStatus: "never",
+      lastRunError: null,
+      runCount: 0,
+    };
+    // Timers live in memory, so a restart must arm them again for caches that are still warm.
+    it.effect("arms waiting compaction at start for a thread that completed before it", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const dispatched = yield* serviceDispatches(
+            Stream.empty,
+            noScheduledTasks,
+            () => Effect.void,
+            undefined,
+            [threadId],
+          );
+          expect(dispatched).toEqual(["server:idle-compact:idle-thread:run-1"]);
+          expect(yield* serviceDispatches(Stream.empty)).toEqual([]);
+        }),
+      ),
+    );
+
+    it.effect.each(["thread.snoozed", "thread.unsettled"] as const)(
+      "arms waiting compaction on %s after its run completed",
+      (type) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const base = records();
+            const dispatched = yield* serviceDispatches(
+              Stream.make({
+                id: EventId.make(type),
+                type,
+                threadId,
+                occurredAt: at(),
+                payload: { ...base.thread, snoozedUntil: at(90 * MINUTE_MS) },
+              }),
+            );
+            expect(dispatched).toEqual(["server:idle-compact:idle-thread:run-1"]);
+          }),
+        ),
+    );
+
+    // A queued run or a blocking request held the check; nothing else rearms it once it goes.
+    it.effect.each(["queued run cancelled", "request resolved"] as const)(
+      "arms waiting compaction when a %s after the run completed",
+      (change) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            const base = records();
+            const event: OrchestrationV2DomainEvent =
+              change === "queued run cancelled"
+                ? {
+                    id: EventId.make("queued-cancelled"),
+                    type: "run.updated",
+                    threadId,
+                    runId: RunId.make("run-2"),
+                    occurredAt: at(),
+                    payload: {
+                      ...base.runs[0]!,
+                      id: RunId.make("run-2"),
+                      ordinal: 2,
+                      status: "cancelled",
+                    },
+                  }
+                : {
+                    id: EventId.make("request-resolved"),
+                    type: "runtime-request.updated",
+                    threadId,
+                    occurredAt: at(),
+                    payload: {
+                      id: RuntimeRequestId.make("request"),
+                      nodeId: NodeId.make("request-node"),
+                      providerTurnId: null,
+                      nativeRequestRef: null,
+                      kind: "command",
+                      status: "resolved",
+                      responseCapability: {
+                        type: "live",
+                        providerSessionId: ProviderSessionId.make("session"),
+                      },
+                      createdAt: at(),
+                      resolvedAt: at(),
+                    },
+                  };
+            expect(yield* serviceDispatches(Stream.make(event))).toEqual([
+              "server:idle-compact:idle-thread:run-1",
+            ]);
+          }),
+        ),
+    );
+
+    it.effect("arms waiting compaction when a guest submits after the run completed", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const thread = { ...records().thread, guestShare };
+          const dispatched = yield* serviceDispatches(
+            Stream.make({
+              id: EventId.make("guest-submission"),
+              type: "thread.guest-share-updated",
+              threadId,
+              occurredAt: at(),
+              payload: thread,
+            }),
+            noScheduledTasks,
+            () => Effect.void,
+            thread,
+          );
+          expect(dispatched).toEqual(["server:idle-compact:idle-thread:run-1"]);
+        }),
+      ),
+    );
+
+    it.effect("replaces an in-flight check when another wake arrives", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const firstRead = yield* Deferred.make<void>();
+          const base = records();
+          const event = {
+            id: EventId.make("snoozed"),
+            type: "thread.snoozed" as const,
+            threadId,
+            occurredAt: at(),
+            payload: { ...base.thread, snoozedUntil: at(90 * MINUTE_MS) },
+          };
+          let reads = 0;
+          const dispatched = yield* serviceDispatches(
+            Stream.concat(
+              Stream.make(event),
+              Stream.fromEffect(Deferred.await(firstRead).pipe(Effect.as(event))),
+            ),
+            noScheduledTasks,
+            () =>
+              ++reads === 1
+                ? Deferred.succeed(firstRead, undefined).pipe(Effect.andThen(Effect.never))
+                : Effect.void,
+          );
+          expect(dispatched).toEqual(["server:idle-compact:idle-thread:run-1"]);
+        }),
+      ),
+    );
+
+    it.effect.each([
+      "deleted",
+      "retargeted",
+      "switched to fresh sessions",
+      "alias retargeted",
+      "rapid alias retargets",
+      "subscription failed",
+    ] as const)("rechecks a task's former thread when %s", (change) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          // An earlier scheduled wake suppresses compaction until the task moves or disappears.
+          const deletedAtMs = NOW_MS + MINUTE_MS;
+          const rapid = change === "rapid alias retargets";
+          const useAlias = change === "alias retargeted" || rapid;
+          const alias = ThreadId.make("@wake");
+          const otherThread = ThreadId.make("other-thread");
+          const settingsNow = Clock.currentTimeMillis.pipe(
+            Effect.map((nowMs) => ({
+              ...DEFAULT_SERVER_SETTINGS,
+              idleCompaction: "beforeCacheExpires" as const,
+              idleCompactionOpen: { enabled: false, minTokens: 150_000 },
+              idleCompactionSettled: { enabled: false, minTokens: 300_000 },
+              threadAliases: { [alias]: nowMs < deletedAtMs ? threadId : otherThread },
+            })),
+          );
+          const tasksNow = Clock.currentTimeMillis.pipe(
+            Effect.map((nowMs) => ({
+              tasks: useAlias
+                ? [{ ...intervalTask, threadId: alias }]
+                : nowMs < deletedAtMs
+                  ? [intervalTask]
+                  : change === "retargeted"
+                    ? [{ ...intervalTask, threadId: ThreadId.make("other-thread") }]
+                    : change === "switched to fresh sessions"
+                      ? [{ ...intervalTask, threadMode: "fresh_session" as const }]
+                      : [],
+            })),
+          );
+          const dispatched = yield* serviceDispatches(
+            rapid
+              ? Stream.make({
+                  id: EventId.make("check-before-alias-stream-catches-up"),
+                  type: "thread.snoozed" as const,
+                  threadId,
+                  occurredAt: at(),
+                  payload: { ...records().thread, snoozedUntil: at(90 * MINUTE_MS) },
+                })
+              : Stream.empty,
+            taskLayer({
+              list: () => tasksNow,
+              subscribeList: () =>
+                rapid
+                  ? Stream.never
+                  : useAlias
+                    ? Stream.fromEffect(tasksNow).pipe(Stream.concat(Stream.never))
+                    : Stream.concat(
+                        Stream.fromEffect(tasksNow),
+                        Stream.fromEffect(
+                          Effect.sleep(Duration.minutes(1)).pipe(
+                            Effect.andThen(
+                              change === "subscription failed"
+                                ? Effect.fail(
+                                    new ScheduledTaskError({ message: "database locked" }),
+                                  )
+                                : tasksNow,
+                            ),
+                          ),
+                        ),
+                      ).pipe(Stream.concat(Stream.never)),
+            }),
+            undefined,
+            undefined,
+            undefined,
+            useAlias
+              ? {
+                  getSettings: settingsNow,
+                  streamChanges: Stream.fromEffect(
+                    Effect.sleep(Duration.minutes(1)).pipe(
+                      Effect.andThen(settingsNow),
+                      Effect.map((current) =>
+                        rapid ? { ...current, threadAliases: { [alias]: threadId } } : current,
+                      ),
+                    ),
+                  ),
+                }
+              : undefined,
+          );
+          expect(dispatched).toEqual(["server:idle-compact:idle-thread:run-1"]);
+        }),
+      ),
+    );
+
+    it.effect.each([
+      "enabled",
+      "disabled",
+      "blocked",
+      "other thread",
+      "fresh webhook",
+      "earlier task",
+      "earlier fresh task",
+      "later fresh task only",
+    ] as const)("uses only tasks that can resume the thread for idle compaction: %s", (status) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const webhook: ScheduledTask = {
+            ...intervalTask,
+            schedule: { type: "webhook", signature: null },
+            nextRunAt: null,
+            enabled: status !== "disabled",
+            ...(status === "fresh webhook" ? { threadMode: "fresh_session" } : {}),
+            ...(status === "blocked" ? { blockedByPolicy: "Disabled by policy" } : {}),
+            threadId: status === "other thread" ? ThreadId.make("other") : threadId,
+          };
+          const base = records();
+          const freshTask = { ...intervalTask, threadMode: "fresh_session" as const };
+          const tasks =
+            status === "earlier task"
+              ? [webhook, intervalTask]
+              : status === "earlier fresh task"
+                ? [webhook, freshTask]
+                : status === "later fresh task only"
+                  ? [{ ...freshTask, nextRunAt: DateTime.formatIso(at(15 * MINUTE_MS)) }]
+                  : [webhook];
+          const dispatched = yield* serviceDispatches(
+            Stream.make({
+              id: EventId.make("completed-for-webhook"),
+              type: "run.updated",
+              threadId,
+              runId,
+              occurredAt: at(),
+              payload: base.runs[0]!,
+            }),
+            taskLayer({
+              list: () => Effect.succeed({ tasks }),
+              subscribeList: () => Stream.empty,
+            }),
+            () => Effect.void,
+            base.thread,
+          );
+          expect(dispatched).toEqual(
+            status === "enabled" || status === "earlier fresh task"
+              ? ["server:idle-compact:idle-thread:run-1"]
+              : [],
+          );
+        }),
+      ),
+    );
+  });
+}

@@ -1,8 +1,8 @@
+import { runThreadRelationshipsControlBrowserForkSuite } from "./ThreadRelationshipsControl.fork.testkit.tsx";
 import "~/index.css";
 import {
   EnvironmentId,
   NodeId,
-  ProviderDriverKind,
   ThreadId,
   type OrchestrationV2ThreadFamily,
   type ServerProvider,
@@ -105,7 +105,7 @@ import { render } from "../../../test/render";
 import { __setClientSettingsForTests, getClientSettings } from "../../hooks/useSettings";
 import { isMacPlatform } from "../../lib/utils";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
-import { makeThreadFixture, makeThreadProjectionFixture } from "../../test-fixtures";
+import { makeThreadProjectionFixture } from "../../test-fixtures";
 import { ToastProvider } from "../ui/toast";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 
@@ -258,71 +258,7 @@ it.each(["panel", "main"] as const)(
     expect(panel().surfaces).toHaveLength(1);
   },
 );
-
-it("uses agent icons, timing, and separate status counts for reporting relationships", async () => {
-  setup();
-  const owner = makeThreadFixture({ id: ThreadId.make("owner"), title: "Reporting owner" }).source;
-  const fixture = makeThreadProjectionFixture();
-  const projection = {
-    ...fixture,
-    thread: { ...fixture.thread, reportTo: { threadId: owner.id } },
-  };
-  state.projection = projection;
-  const provider: ServerProvider = {
-    instanceId: projection.thread.providerInstanceId,
-    driver: ProviderDriverKind.make("codex"),
-    enabled: true,
-    installed: true,
-    version: null,
-    status: "ready",
-    auth: { status: "authenticated" },
-    checkedAt: DateTime.formatIso(projection.thread.updatedAt),
-    models: [],
-    slashCommands: [],
-    skills: [],
-  };
-  state.providers.set(environmentId, [provider]);
-  const reporter = (title: string, status: "running" | "failed") => ({
-    ...makeThreadFixture({ id: ThreadId.make(title), title }).source,
-    providerInstanceId: provider.instanceId,
-    reportTo: { threadId: projection.thread.id },
-    activityRunStatus: status,
-    activityRunStartedAt: status === "running" ? DateTime.makeUnsafe("2026-01-01T00:00:00Z") : null,
-  });
-  state.relatedShells = [
-    { ...owner, activityRunStatus: "running" },
-    reporter("Running reporter", "running"),
-    reporter("Failed reporter", "failed"),
-  ];
-  await using screen = await render(
-    <ThreadRelationshipsPanel
-      environmentId={environmentId}
-      threadId={projection.thread.id}
-      showLineage
-      showSideChats={false}
-    />,
-  );
-
-  const heading = screen.getByRole("button", { name: /Reporting threads.*1 running.*1 failed/ });
-  await expect.element(heading.getByText("Reporting threads", { exact: true })).toBeVisible();
-  await expect.element(heading.getByText("1 running", { exact: true })).toBeVisible();
-  expect(
-    heading.element().querySelector(".text-destructive-foreground + .lucide-chevron-down")
-      ?.previousElementSibling?.textContent,
-  ).toBe("1 failed");
-  const ownerRow = screen.getByRole("button", { name: "Reporting owner Running" });
-  await expect.element(ownerRow).toBeVisible();
-  expect(ownerRow.element().querySelector(".isolate svg")).not.toBeNull();
-  expect(ownerRow.element().querySelector(".bg-info")).not.toBeNull();
-  expect(
-    ownerRow.element().querySelector(".lucide-corner-left-up, .lucide-arrow-right"),
-  ).toBeNull();
-  const running = screen.getByRole("button", { name: /Running reporter/ });
-  await expect.element(running.getByText(/^\d+(?:\.\d+)?[smh]$/)).toBeVisible();
-  expect(
-    running.element().querySelector(".lucide-corner-down-right, .lucide-arrow-right"),
-  ).toBeNull();
-});
+runThreadRelationshipsControlBrowserForkSuite({ setup, environmentId, state });
 
 it("shows a remote subagent's current title and falls back when disconnected", async () => {
   setup();
@@ -442,157 +378,4 @@ it("shows a remote subagent's current title and falls back when disconnected", a
   await expect
     .element(screen.getByRole("button", { name: /Renamed idle remote child/ }))
     .toBeVisible();
-});
-
-it("orders subagents before Reports to and Reporting threads in Lineage", async () => {
-  setup();
-  const projection = makeThreadProjectionFixture();
-  const ownerId = ThreadId.make("report-owner");
-  const runningSubagentId = ThreadId.make("running-subagent");
-  const finishedSubagentId = ThreadId.make("finished-subagent");
-  const reportingThreadId = ThreadId.make("reporting-worker");
-  state.projection = {
-    ...projection,
-    thread: {
-      ...projection.thread,
-      reportTo: { threadId: ownerId },
-    },
-  };
-  state.relatedShells = [
-    makeThreadFixture({
-      id: ownerId,
-      title: "Main coordinator",
-    }).source,
-    {
-      ...makeThreadFixture({
-        id: runningSubagentId,
-        title: "Running worker",
-        lineage: {
-          parentThreadId: projection.thread.id,
-          rootThreadId: projection.thread.id,
-          relationshipToParent: "subagent",
-        },
-      }).source,
-      status: "running" as const,
-      activityRunStatus: "running" as const,
-    },
-    {
-      ...makeThreadFixture({
-        id: finishedSubagentId,
-        title: "Finished worker",
-        lineage: {
-          parentThreadId: projection.thread.id,
-          rootThreadId: projection.thread.id,
-          relationshipToParent: "subagent",
-        },
-      }).source,
-      status: "completed" as const,
-      activityRunStatus: null,
-    },
-    {
-      ...makeThreadFixture({
-        id: reportingThreadId,
-        title: "Reporting worker",
-      }).source,
-      reportTo: { threadId: projection.thread.id },
-    },
-  ];
-
-  await using screen = await render(
-    <ThreadRelationshipsPanel
-      environmentId={environmentId}
-      threadId={projection.thread.id}
-      showLineage
-      showSideChats={false}
-    />,
-  );
-
-  const ordered = [
-    screen.getByRole("button", { name: /^Running worker/ }),
-    screen.getByRole("button", { name: /^Previous agents/ }),
-    screen.getByRole("button", { name: /^Reports to/ }),
-    screen.getByRole("button", { name: /^Main coordinator/ }),
-    screen.getByRole("button", { name: /^Reporting threads/ }),
-    screen.getByRole("button", { name: /^Reporting worker/ }),
-  ];
-  for (const locator of ordered) {
-    await expect.element(locator).toBeVisible();
-  }
-  for (let index = 0; index < ordered.length - 1; index += 1) {
-    const current = ordered[index]!.element();
-    const next = ordered[index + 1]!.element();
-    expect(current.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
-  }
-});
-
-it("sorts running rows to the top then newest-first inside a Lineage section", async () => {
-  setup();
-  const projection = makeThreadProjectionFixture();
-  state.projection = projection;
-  state.relatedShells = [
-    {
-      ...makeThreadFixture({
-        id: ThreadId.make("idle-newer"),
-        title: "Idle newer",
-      }).source,
-      status: "completed" as const,
-      activityRunStatus: null,
-      latestRunCompletedAt: DateTime.makeUnsafe("2026-12-04T10:30:00.000Z"),
-      reportTo: { threadId: projection.thread.id },
-    },
-    {
-      ...makeThreadFixture({
-        id: ThreadId.make("running-older"),
-        title: "Running older",
-      }).source,
-      status: "running" as const,
-      activityRunStatus: "running" as const,
-      activityRunStartedAt: DateTime.makeUnsafe("2026-12-04T10:10:00.000Z"),
-      reportTo: { threadId: projection.thread.id },
-    },
-    {
-      ...makeThreadFixture({
-        id: ThreadId.make("idle-older"),
-        title: "Idle older",
-      }).source,
-      status: "completed" as const,
-      activityRunStatus: null,
-      latestRunCompletedAt: DateTime.makeUnsafe("2026-12-04T10:05:00.000Z"),
-      reportTo: { threadId: projection.thread.id },
-    },
-    {
-      ...makeThreadFixture({
-        id: ThreadId.make("running-newer"),
-        title: "Running newer",
-      }).source,
-      status: "running" as const,
-      activityRunStatus: "running" as const,
-      activityRunStartedAt: DateTime.makeUnsafe("2026-12-04T10:20:00.000Z"),
-      reportTo: { threadId: projection.thread.id },
-    },
-  ];
-
-  await using screen = await render(
-    <ThreadRelationshipsPanel
-      environmentId={environmentId}
-      threadId={projection.thread.id}
-      showLineage
-      showSideChats={false}
-    />,
-  );
-
-  const ordered = [
-    screen.getByRole("button", { name: /^Running newer/ }),
-    screen.getByRole("button", { name: /^Running older/ }),
-    screen.getByRole("button", { name: /^Idle newer/ }),
-    screen.getByRole("button", { name: /^Idle older/ }),
-  ];
-  for (const locator of ordered) {
-    await expect.element(locator).toBeVisible();
-  }
-  for (let index = 0; index < ordered.length - 1; index += 1) {
-    const current = ordered[index]!.element();
-    const next = ordered[index + 1]!.element();
-    expect(current.compareDocumentPosition(next) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
-  }
 });

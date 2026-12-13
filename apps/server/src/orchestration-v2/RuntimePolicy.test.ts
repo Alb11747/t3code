@@ -1,3 +1,4 @@
+import { runAutoCompactLimit } from "./RuntimePolicy.fork.testkit.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
@@ -192,22 +193,7 @@ it.layer(layerTest)("RuntimePolicyV2", (it) => {
       assert.equal(yield* modeFor(providerInstanceId, "auto-accept-edits"), "auto-accept-edits");
     }),
   );
-
-  it.effect("carries the thread's auto-compact limit to the provider", () =>
-    Effect.gen(function* () {
-      const policy = yield* RuntimePolicy.RuntimePolicyV2;
-      const now = yield* DateTime.now;
-      const limitFor = (autoCompactLimit: number | null) =>
-        policy
-          .resolve({
-            thread: makeThread({ now, worktreePath: null, autoCompactLimit }),
-            modelSelection,
-          })
-          .pipe(Effect.map((resolved) => resolved.autoCompactLimit));
-      assert.equal(yield* limitFor(250_000), 250_000);
-      assert.isUndefined(yield* limitFor(null));
-    }),
-  );
+  runAutoCompactLimit({ it, makeThread, modelSelection });
 
   it.effect("carries tracked folders only for a thread in the project's own checkout", () =>
     Effect.gen(function* () {
@@ -286,3 +272,9 @@ it.layer(
     }),
   );
 });
+
+export type ForkFixtures = {
+  it: import("@effect/vitest").Vitest.MethodsNonLive<Layer.Success<typeof layerTest>>;
+  makeThread: typeof makeThread;
+  modelSelection: typeof modelSelection;
+};

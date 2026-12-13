@@ -1,3 +1,4 @@
+import { runThreadLaunchServiceForkSuite } from "./ThreadLaunchService.fork.testkit.ts";
 import { type ChatAttachment, type ServerProvider } from "@t3tools/contracts";
 
 import * as DocumentText from "../provider/DocumentText.ts";
@@ -27,11 +28,9 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   OrchestrationV2ThreadProjectionJson,
-  RouterAccountAlias,
   ScheduledTaskId,
   ThreadId,
   TextGenerationError,
-  UsageLimitSourceId,
   VcsProcessExitError,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -625,55 +624,12 @@ it.effect("runs a thread-bound automation on the provider the thread uses now", 
     Effect.provide(Layer.mergeAll(harness.layer, layerScheduledTasks, harness.layerOrchestrator)),
   );
 });
-
-it.effect("stores a draft's account choice under the alias the hub's router uses now", () => {
-  const harness = makeHarness({
-    routerAliases: { "account-aaaaaaaaaaaaaaa1": "account-1111111111111111" },
-    dispatch: (command, dispatch) =>
-      dispatch(command).pipe(
-        Effect.tap((result) =>
-          Effect.sync(() => {
-            if (command.type !== "thread.create") return;
-            const created = result.storedEvents.find(
-              (stored) => stored.event.type === "thread.created",
-            )?.event;
-            assert.deepStrictEqual(
-              created?.type === "thread.created" ? created.payload.accountChoice : undefined,
-              {
-                sourceId: UsageLimitSourceId.make("hub"),
-                account: RouterAccountAlias.make("account-1111111111111111"),
-                stall: true,
-              },
-            );
-            assert.isTrue(
-              result.storedEvents.some((stored) => stored.event.type === "run.created"),
-            );
-          }),
-        ),
-      ),
-  });
-  return Effect.gen(function* () {
-    const launches = yield* ThreadLaunch.ThreadLaunchService;
-    const threads = yield* ThreadManagement.ThreadManagementService;
-    const launched = yield* launches.launch({
-      ...launchInput({
-        command: "command:account",
-        thread: "thread:account",
-        message: "First turn",
-      }),
-      accountChoice: {
-        sourceId: UsageLimitSourceId.make("hub"),
-        account: RouterAccountAlias.make("account-aaaaaaaaaaaaaaa1"),
-        stall: true,
-      },
-    });
-    const projection = yield* threads.getThreadProjection(launched.threadId);
-    assert.deepStrictEqual(projection.thread.accountChoice, {
-      sourceId: UsageLimitSourceId.make("hub"),
-      account: RouterAccountAlias.make("account-1111111111111111"),
-      stall: true,
-    });
-  }).pipe(Effect.provide(harness.layer));
+runThreadLaunchServiceForkSuite({
+  makeHarness,
+  launchInput,
+  projectId,
+  otherProjectId,
+  modelSelection,
 });
 
 it.effect("retains automation and sender attribution while a message waits in the queue", () => {
@@ -1128,66 +1084,6 @@ it.effect("a rejected initial message leaves no title change and no new thread",
   }),
 );
 
-it.effect.each([
-  { type: "root" },
-  { type: "worktree", baseRef: "main", startFromOrigin: true },
-  { type: "existing_worktree", worktreePath: "/old-checkout" },
-] as const)("runs a Scratch thread in its own folder for workspace strategy %j", (workspace) =>
-  Effect.gen(function* () {
-    const claimed: Array<{ readonly threadId: ThreadId; readonly text: string }> = [];
-    const setupStarted = yield* Deferred.make<void>();
-    const harness = makeHarness({
-      runSetup: () =>
-        Deferred.succeed(setupStarted, undefined).pipe(Effect.as({ status: "no-script" as const })),
-      managedFolders: Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-        namedProjectsRoot: "/projects",
-        isScratchProject: (id) => Effect.succeed(id === projectId),
-        folderForThread: (input) =>
-          Effect.sync(() => {
-            if (input.projectId !== projectId) return Option.none();
-            claimed.push({ threadId: input.threadId, text: input.text });
-            return Option.some(`/scratch/folder-${claimed.length}`);
-          }),
-      }),
-    });
-    yield* Effect.gen(function* () {
-      const launches = yield* ThreadLaunch.ThreadLaunchService;
-      const threads = yield* ThreadManagement.ThreadManagementService;
-      const input = launchInput({
-        command: "command:launch:scratch",
-        thread: "thread:launch:scratch",
-        message: "Convert these PNGs",
-        workspace,
-      });
-      const launched = yield* launches.launch(input);
-      assert.deepEqual(claimed, [{ threadId: launched.threadId, text: "Convert these PNGs" }]);
-      assert.equal(launched.projection.thread.worktreePath, "/scratch/folder-1");
-      yield* Deferred.await(setupStarted);
-      assert.equal(harness.runSetup.mock.calls[0]?.[0]?.worktreePath, "/scratch/folder-1");
-      assert.equal(harness.createWorktree.mock.calls.length, 0);
-
-      const retried = yield* launches.launch(input);
-      assert.isTrue(retried.resumed);
-      assert.lengthOf(claimed, 1);
-      assert.equal(
-        (yield* threads.getThreadProjection(launched.threadId)).thread.worktreePath,
-        "/scratch/folder-1",
-      );
-
-      const other = yield* launches.launch({
-        ...launchInput({
-          command: "command:launch:scratch-other",
-          thread: "thread:launch:scratch-other",
-          message: "Elsewhere",
-        }),
-        projectId: otherProjectId,
-      });
-      assert.lengthOf(claimed, 1);
-      assert.isNull(other.projection.thread.worktreePath);
-    }).pipe(Effect.provide(harness.layer));
-  }),
-);
-
 // Stands `projectId` in for a plain folder, not a Git repository, so Git fails
 // there with the error a real one raises. It is the Scratch project unless
 // `scratch` is false.
@@ -1446,128 +1342,6 @@ it.effect.each([false])(
       assert.deepEqual(git.task.workspaceStrategy, worktreeStrategy);
     }).pipe(Effect.provide(harness.layer));
   },
-);
-
-it.effect.each([
-  { type: "worktree", baseRef: "main", startFromOrigin: true },
-  { type: "existing_worktree", worktreePath: "/old-checkout" },
-] as const)("replays a Scratch create before its initial message with strategy %j", (workspace) =>
-  Effect.gen(function* () {
-    const setupStarted = yield* Deferred.make<void>();
-    const harness = makeHarness({
-      runSetup: () =>
-        Deferred.succeed(setupStarted, undefined).pipe(Effect.as({ status: "no-script" as const })),
-      managedFolders: Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-        namedProjectsRoot: "/projects",
-        isScratchProject: (id) => Effect.succeed(id === projectId),
-        folderForThread: () => Effect.die("A replay must not claim another Scratch folder"),
-      }),
-    });
-    yield* Effect.gen(function* () {
-      const launches = yield* ThreadLaunch.ThreadLaunchService;
-      const threads = yield* ThreadManagement.ThreadManagementService;
-      const input = launchInput({
-        command: "command:launch:scratch-partial-create",
-        thread: "thread:launch:scratch-partial-create",
-        message: "Resume the accepted Scratch thread",
-        workspace,
-      });
-      yield* threads.dispatch({
-        type: "thread.create",
-        commandId: input.commandId,
-        threadId: input.threadId,
-        projectId,
-        title: input.title,
-        modelSelection,
-        runtimeMode: input.runtimeMode,
-        interactionMode: input.interactionMode,
-        branch: null,
-        worktreePath: "/scratch/already-claimed",
-        createdBy: input.createdBy,
-        creationSource: input.creationSource,
-      });
-      const launched = yield* launches.launch(input);
-      assert.isFalse(launched.resumed);
-      assert.equal(launched.projection.messages.length, 1);
-      assert.equal(launched.projection.runs.length, 1);
-      assert.deepEqual(launched.projection.runs[0]?.workspacePreparation, {
-        type: "existing_worktree",
-        worktreePath: "/scratch/already-claimed",
-      });
-      yield* Deferred.await(setupStarted);
-      assert.equal(harness.runSetup.mock.calls[0]?.[0]?.worktreePath, "/scratch/already-claimed");
-      assert.equal(harness.createWorktree.mock.calls.length, 0);
-      const replayed = yield* launches.launch(input);
-      assert.isTrue(replayed.resumed);
-    }).pipe(Effect.provide(harness.layer));
-  }),
-);
-
-it.effect(
-  "launches fresh Scratch folders for an unbound scheduled task with a saved worktree strategy",
-  () =>
-    Effect.gen(function* () {
-      const setupStarted = yield* Deferred.make<void>();
-      const claimed: ThreadId[] = [];
-      const harness = makeHarness({
-        runSetup: () =>
-          Deferred.succeed(setupStarted, undefined).pipe(
-            Effect.as({ status: "no-script" as const }),
-          ),
-        managedFolders: Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
-          namedProjectsRoot: "/projects",
-          isScratchProject: (id) => Effect.succeed(id === projectId),
-          folderForThread: ({ threadId }) =>
-            Effect.sync(() => {
-              claimed.push(threadId);
-              return Option.some(`/scratch/folder-${claimed.length}`);
-            }),
-        }),
-      });
-      const layerScheduledTasks = ScheduledTasks.layer.pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            harness.layer,
-            NodeCrypto.layer,
-            Scheduler.layer,
-            ManagedPolicy.layerTest(),
-            Layer.mock(SecretRequests.SecretRequests)({}),
-          ),
-        ),
-      );
-      yield* Effect.gen(function* () {
-        const tasks = yield* ScheduledTasks.ScheduledTaskService;
-        const threads = yield* ThreadManagement.ThreadManagementService;
-        const { task } = yield* tasks.upsert({
-          id: ScheduledTaskId.make("scheduled-task:scratch-worktree"),
-          title: "Scratch schedule",
-          prompt: "SCHEDULER_REPRO_OK",
-          enabled: false,
-          schedule: { type: "interval", everyMs: 60_000 },
-          projectId,
-          threadId: null,
-          workspaceStrategy: { type: "worktree", baseRef: "main", startFromOrigin: true },
-          modelSelection,
-          runtimeMode: "full-access",
-          interactionMode: "default",
-          createdBy: "agent",
-          creationSource: "mcp",
-        });
-        for (let run = 1; run <= 2; run += 1) {
-          const result = yield* tasks.runNow({ id: task.id });
-          assert.equal(result.task.lastRunStatus, "succeeded");
-          assert.lengthOf(claimed, run);
-          const projection = yield* threads.getThreadProjection(claimed[run - 1]!);
-          assert.equal(projection.thread.worktreePath, `/scratch/folder-${run}`);
-          assert.equal(projection.messages[0]?.text, task.prompt);
-          // Manual run ids include the trigger time; each tick is a new run.
-          yield* TestClock.adjust(Duration.millis(1));
-        }
-        assert.notEqual(claimed[0], claimed[1]);
-        yield* Deferred.await(setupStarted);
-        assert.equal(harness.createWorktree.mock.calls.length, 0);
-      }).pipe(Effect.provide(Layer.mergeAll(harness.layer, layerScheduledTasks)));
-    }),
 );
 
 it.effect.each([
@@ -3591,85 +3365,6 @@ it.effect("names the branch from the request when branch naming hangs", () =>
       const projection = yield* threads.getThreadProjection(launched.threadId);
       assert.equal(projection.thread.branch, "t3/fix-the-parser");
       assert.isFalse(projection.turnItems.some((item) => item.type === "system_notice"));
-    }).pipe(Effect.provide(harness.layer));
-  }),
-);
-
-it.effect.each([
-  { title: "Parser crash", branch: "t3/parser-crash" },
-  { title: "修正", branch: "t3/fix-parser" },
-])("chooses $branch when the title is $title and generation fails", ({ title, branch }) =>
-  Effect.gen(function* () {
-    const harness = makeHarness({
-      generateBranchName: () =>
-        Effect.fail(new TextGenerationError({ operation: "generateBranchName", detail: "Down" })),
-    });
-    yield* Effect.gen(function* () {
-      const launches = yield* ThreadLaunch.ThreadLaunchService;
-      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
-      const launched = yield* launches.launch({
-        ...launchInput({
-          command: "launch:rename-from-title",
-          thread: "thread:rename-from-title",
-          message: "Fix parser",
-          workspace: { type: "worktree", baseRef: "main" },
-        }),
-        title,
-        titleRenamed: true,
-      });
-      yield* tracker.stream(launched.threadId).pipe(
-        Stream.filter((snapshot) => snapshot?.phase === "done"),
-        Stream.runHead,
-      );
-      assert.equal(harness.renameBranch.mock.calls[0]?.[0]?.newBranch, branch);
-    }).pipe(Effect.provide(harness.layer));
-  }),
-);
-
-it.effect("lets branch naming run for as long as the worktree takes to create", () =>
-  Effect.gen(function* () {
-    const branchNameStarted = yield* Deferred.make<void>();
-    const allowBranchName = yield* Deferred.make<void>();
-    const checkoutStarted = yield* Deferred.make<void>();
-    const allowCheckout = yield* Deferred.make<void>();
-    const renamedTo = yield* Deferred.make<string>();
-    const harness = makeHarness({
-      generateBranchName: () =>
-        Deferred.succeed(branchNameStarted, undefined).pipe(
-          Effect.andThen(Deferred.await(allowBranchName)),
-          Effect.as({ branch: "generated-branch" }),
-        ),
-      createWorktree: (input) =>
-        Deferred.succeed(checkoutStarted, undefined).pipe(
-          Effect.andThen(Deferred.await(allowCheckout)),
-          Effect.as({
-            worktree: {
-              path: "/repo-worktrees/feature",
-              refName: input.newRefName,
-              headSha: "abc",
-            },
-          } as never),
-        ),
-      renameBranch: (input) =>
-        Deferred.succeed(renamedTo, input.newBranch).pipe(Effect.as({ branch: input.newBranch })),
-    });
-    yield* Effect.gen(function* () {
-      const launches = yield* ThreadLaunch.ThreadLaunchService;
-      yield* launches.launch(
-        launchInput({
-          command: "launch:slow-checkout",
-          thread: "thread:slow-checkout",
-          message: "Start",
-          workspace: { type: "worktree", baseRef: "main" },
-        }),
-      );
-      yield* Deferred.await(branchNameStarted);
-      yield* Deferred.await(checkoutStarted);
-      // A large repository's checkout outlasts the timeout, and the name isn't needed before it.
-      yield* TestClock.adjust("60 seconds");
-      yield* Deferred.succeed(allowBranchName, undefined);
-      yield* Deferred.succeed(allowCheckout, undefined);
-      assert.equal(yield* Deferred.await(renamedTo), "generated-branch");
     }).pipe(Effect.provide(harness.layer));
   }),
 );

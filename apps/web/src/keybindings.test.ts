@@ -419,32 +419,6 @@ describe("resolveChatShortcutCommand", () => {
 });
 
 describe("resolveShortcutCommand", () => {
-  it.each(["MacIntel", "Linux"])("routes mod+alt+e by terminal focus on %s", (platform) => {
-    // macOS reports Option+E as the dead key "´", so the physical key decides.
-    const mac = platform === "MacIntel";
-    const shortcut = event({
-      key: mac ? "´" : "e",
-      code: "KeyE",
-      metaKey: mac,
-      ctrlKey: !mac,
-      altKey: true,
-    });
-    assert.strictEqual(
-      resolveShortcutCommand(shortcut, DEFAULT_RESOLVED_KEYBINDINGS, {
-        platform,
-        context: { terminalFocus: false },
-      }),
-      "composer.increaseEffort",
-    );
-    assert.strictEqual(
-      resolveShortcutCommand(shortcut, DEFAULT_RESOLVED_KEYBINDINGS, {
-        platform,
-        context: { terminalFocus: true },
-      }),
-      "rightPanel.toggleMaximized",
-    );
-  });
-
   it("matches punctuation shortcuts by physical key across keyboard layouts", () => {
     const keybindings = compile([
       { shortcut: modShortcut("'", { shiftKey: true }), command: "diff.toggle" },
