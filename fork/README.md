@@ -26,6 +26,12 @@ one-time cold starts after a planned restart are fine.
 - **Idle gaps, keep-warm holds, and question waits:** preserve `ClaudeKeepWarm.fork.ts` (`X-T3-Keep-Warm: 1`, `CLAUDE_STREAM_IDLE_TIMEOUT_MS`, `routerHoldDeadline`, and stall actions) and `ClaudeQuestionWait.fork.ts` (keeping `AskUserQuestion` waits under the reported cache TTL); letting a retry/stall watchdog abort a held request or waiting past cache expiry turns a cheap keep-warm read into a cold rewrite.
 - **Compaction and cold-context guards:** keep `IdleCompaction.ts` / `IdleCompactionService.ts` (`LEAD_MS`, reuse tiers, warm-only idle compaction, `compactBeforeCacheExpires`) and the cold-Claude `contextPolicy` (`compact` vs `keep`) guard intact so account moves use a warm compaction and queued or scheduled messages wait for prerequisite compaction.
 
+## Checking product rules
+
+Use [rule IDs](rules.md) in reviews and regression tests. Verify [update privileges](rules.md#update-privileges) against the actual relaunched desktop and server processes in both elevated and non-elevated cases.
+
+For [account choice](rules.md#account-choice), requests carry thread and session IDs. A specific choice includes the account, wait policy and version. An absent account header means Automatic. Until provider headers catch up, T3 sends a temporary override with thread ID, session ID, choice and version. The router persists overrides in a file, honors the newer version and renews an override for seven days whenever it receives an older header.
+
 ## Hold and stall notices
 
 Follow [wait reports](rules.md#wait-reports) for the delay, cancellation and deduplication rules. See `sameDelegatedUsageHold` for local delegate comparisons.

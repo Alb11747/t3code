@@ -2,7 +2,7 @@
 
 These rules apply throughout the fork, including diagnosis, reviews, upstream work and releases. Follow the root AGENTS.md for upstream conventions and the [fork guide](README.md) for procedures. Read the guide from freshly fetched `origin/main` before changing the fork. Stop and report a failed fetch rather than working from stale refs.
 
-Read [fork product rules](rules.md) before changing or reviewing behavior. Preserve them through upstream syncs and releases.
+Read [fork product rules](rules.md) before changing or reviewing behavior. Update them in the same turn when a product requirement is agreed or changes. Keep each rule concise and declarative. State the outcome, conditions and exceptions once under a stable ID. Put implementation and verification steps in the [fork guide](README.md). Preserve the rules through upstream syncs and releases.
 
 ## Upstream issues and pull requests
 
