@@ -265,7 +265,8 @@ const serveBox = (
   thread: BoxThread,
   providers: ReadonlyArray<ServerProvider> = [boxClaude],
   settings?: Parameters<typeof ServerSettings.layerTest>[0],
-) => servePeer(box, boxToolkitLayer(thread, providers, settings));
+  options?: { readonly capabilitiesFail?: boolean },
+) => servePeer(box, boxToolkitLayer(thread, providers, settings, options));
 
 const boxRunId = RunId.make("run:box");
 const boxLaterRunId = RunId.make("run:box-later");
@@ -277,6 +278,7 @@ const boxToolkitLayer = (
   thread: BoxThread,
   providers: ReadonlyArray<ServerProvider>,
   settings: Parameters<typeof ServerSettings.layerTest>[0],
+  options?: { readonly capabilitiesFail?: boolean },
 ) => {
   const runId = boxRunId;
   const interrupts = new Set<string>();
@@ -791,7 +793,11 @@ const boxToolkitLayer = (
     ),
     Layer.provide(
       Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
-        list: () => Effect.succeed(providers.map((provider) => provider.instanceId)),
+        // Only orchestrator_capabilities lists adapters, so this fails just that tool.
+        list: () =>
+          options?.capabilitiesFail === true
+            ? Effect.die("adapter registry unavailable")
+            : Effect.succeed(providers.map((provider) => provider.instanceId)),
       }),
     ),
     Layer.provide(
@@ -1580,6 +1586,73 @@ it.effect("a task named only by environment inherits the parent's model, within 
         clientRequestId: "broader",
       });
       expect(broader.isError).toBe(true);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect.each([
+  { case: "the parent's", supported: undefined, expected: "full-access" },
+  {
+    case: "the broadest offered",
+    supported: ["approval-required", "auto-accept-edits"],
+    expected: "auto-accept-edits",
+  },
+] as const)(
+  "a task inheriting into an approval-required project there runs at $case mode",
+  ({ supported, expected }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const thread = yield* makeBoxThread;
+        const b = yield* serveBox(thread, [
+          supported === undefined ? boxCodex : { ...boxCodex, supportedRuntimeModes: supported },
+        ]);
+        yield* b.settings.updateSettings({ defaultRuntimeMode: "approval-required" });
+        const offers = yield* SubscriptionRef.make<
+          ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+        >([]);
+        const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+        const a = yield* makeLaptop(database, offers);
+        yield* linkTo(a.links, b, "full-access");
+        yield* seedParent(a);
+
+        for (const runtimeMode of [undefined, "inherit"] as const) {
+          const result = yield* a.call("delegate_task", {
+            task: "Run the suite on the box.",
+            target: { environmentId: box.environmentId },
+            ...(runtimeMode === undefined ? {} : { runtimeMode }),
+            clientRequestId: `inherit-${runtimeMode}`,
+          });
+          expect(result.isError, JSON.stringify(result.content)).toBe(false);
+          expect(result.structuredContent).not.toHaveProperty("modeNote");
+          expect((yield* Ref.get(thread.launchedWith))?.runtimeMode).toBe(expected);
+        }
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("a task inheriting falls back to the default there when capabilities fail there", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const thread = yield* makeBoxThread;
+      const b = yield* serveBox(thread, [boxCodex], undefined, { capabilitiesFail: true });
+      yield* b.settings.updateSettings({ defaultRuntimeMode: "approval-required" });
+      const offers = yield* SubscriptionRef.make<
+        ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+      >([]);
+      const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+      const a = yield* makeLaptop(database, offers);
+      yield* linkTo(a.links, b, "full-access");
+      yield* seedParent(a);
+
+      const result = yield* a.call("delegate_task", {
+        task: "Run the suite on the box.",
+        target: { environmentId: box.environmentId },
+      });
+      expect(result.isError, JSON.stringify(result.content)).toBe(false);
+      expect(result.structuredContent).toMatchObject({
+        modeNote: expect.stringContaining("remote project default"),
+      });
+      expect((yield* Ref.get(thread.launchedWith))?.runtimeMode).toBe("approval-required");
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

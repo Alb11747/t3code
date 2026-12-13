@@ -19,6 +19,7 @@ import {
   type ProviderInstanceId,
   ProviderDriverKind,
   type RunId,
+  type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -42,6 +43,7 @@ import {
   providerOptionDescriptors,
   resolveInteractionMode,
   resolveRuntimeMode,
+  runtimeModeRank,
   taskPrompt,
   withoutAgentModePicks,
 } from "../mcp/delegatedTaskModes.ts";
@@ -123,7 +125,11 @@ export class RemoteDelegation extends Context.Service<
         };
       },
     ) => Effect.Effect<
-      { readonly taskId: NodeId; readonly startOutcome?: OrchestratorMcpRunStartOutcome },
+      {
+        readonly taskId: NodeId;
+        readonly startOutcome?: OrchestratorMcpRunStartOutcome;
+        readonly modeNote?: string;
+      },
       OrchestratorMcpFailure
     >;
     /**
@@ -255,15 +261,17 @@ const make = Effect.gen(function* () {
 
   /** The instance there of the driver the caller named, preferring the one this thread runs on, as a task here does. */
   const resolveRemoteInstance = Effect.fn("RemoteDelegation.resolveRemoteInstance")(function* (
-    scope: ThreadScope,
-    environmentId: EnvironmentId,
+    remoteProviders: Effect.Effect<
+      OrchestratorMcpCapabilitiesResult["providers"],
+      OrchestratorMcpFailure
+    >,
     requested: {
       readonly driverKind: ProviderDriverKind;
       readonly providerInstanceId: ProviderInstanceId | undefined;
       readonly inheritedInstanceId: ProviderInstanceId;
     },
   ) {
-    const { providers } = yield* forwarding.call(scope, RemoteCapabilitiesTool, environmentId, {});
+    const providers = yield* remoteProviders;
     if (requested.providerInstanceId !== undefined) {
       const named = providers.find(
         (provider) => provider.providerInstanceId === requested.providerInstanceId,
@@ -336,13 +344,33 @@ const make = Effect.gen(function* () {
         parent.thread.projectId,
         target.projectId,
       );
+      // Fetched at most once, when a driver or an inherited mode needs it; an alias reply fills it.
+      let capabilities: OrchestratorMcpCapabilitiesResult | undefined;
+      const remoteCapabilities = Effect.suspend(() =>
+        capabilities !== undefined
+          ? Effect.succeed(capabilities)
+          : forwarding.call(scope, RemoteCapabilitiesTool, target.environmentId, {}).pipe(
+              Effect.tap((result) =>
+                Effect.sync(() => {
+                  capabilities = result;
+                }),
+              ),
+            ),
+      );
+      const link = yield* links.get(target.environmentId).pipe(
+        Effect.map(Option.getOrUndefined),
+        Effect.orElseSucceed(() => undefined),
+      );
       let instanceId = target.providerInstanceId;
       if (target.driverKind !== undefined) {
-        instanceId = yield* resolveRemoteInstance(scope, target.environmentId, {
-          driverKind: target.driverKind,
-          providerInstanceId: target.providerInstanceId,
-          inheritedInstanceId: inherited.instanceId,
-        });
+        instanceId = yield* resolveRemoteInstance(
+          remoteCapabilities.pipe(Effect.map((result) => result.providers)),
+          {
+            driverKind: target.driverKind,
+            providerInstanceId: target.providerInstanceId,
+            inheritedInstanceId: inherited.instanceId,
+          },
+        );
       } else if (
         instanceId === undefined &&
         target.model !== undefined &&
@@ -360,6 +388,7 @@ const make = Effect.gen(function* () {
             },
           },
         );
+        capabilities = resolved;
         instanceId = resolved.familyProviderInstanceId;
       }
       instanceId ??= inherited.instanceId;
@@ -380,11 +409,7 @@ const make = Effect.gen(function* () {
       const options =
         target.options ??
         (inheritedOptions === undefined ||
-        (parent.thread.runtimeMode === "full-access" &&
-          (yield* links.get(target.environmentId).pipe(
-            Effect.map((link) => Option.getOrUndefined(link)?.access === "full-access"),
-            Effect.orElseSucceed(() => false),
-          )))
+        (parent.thread.runtimeMode === "full-access" && link?.access === "full-access")
           ? inheritedOptions
           : withoutAgentModePicks(
               inheritedOptions,
@@ -394,13 +419,43 @@ const make = Effect.gen(function* () {
                 ),
               ),
             ));
-      // Modes asked for are checked against this thread. Omitted ones are left
-      // to the other side, which inherits this thread's modes capped by the
-      // link's access, so a narrower link still takes the task.
-      const runtimeMode =
-        input.runtimeMode === undefined || input.runtimeMode === "inherit"
+      // An inherited runtime mode is sent too, or the other side would start the
+      // project's default there. It is capped by this caller's limit there and
+      // steps down to what the provider offers. Without that limit, it is left
+      // to the project's default there, which never exceeds it.
+      let runtimeMode: RuntimeMode | undefined;
+      if (input.runtimeMode === undefined || input.runtimeMode === "inherit") {
+        const there = yield* remoteCapabilities.pipe(
+          Effect.asSome,
+          Effect.catch((failure) =>
+            Effect.logWarning(
+              "Linked task starts at the project's default mode there: its capabilities failed.",
+              {
+                parentThreadId: scope.thread.threadId,
+                environmentId: target.environmentId,
+                code: failure.code,
+                message: failure.message,
+              },
+            ).pipe(Effect.as(Option.none<OrchestratorMcpCapabilitiesResult>())),
+          ),
+        );
+        runtimeMode = Option.isNone(there)
           ? undefined
-          : yield* resolveRuntimeMode(parent.thread.runtimeMode, input.runtimeMode);
+          : yield* resolveRuntimeMode(
+              runtimeModeRank(there.value.runtimeMode) < runtimeModeRank(parent.thread.runtimeMode)
+                ? there.value.runtimeMode
+                : parent.thread.runtimeMode,
+              undefined,
+              {
+                modelSelection: { instanceId, model },
+                supportedRuntimeModes: there.value.providers.find(
+                  (provider) => provider.providerInstanceId === instanceId,
+                )?.runtimeModes,
+              },
+            );
+      } else {
+        runtimeMode = yield* resolveRuntimeMode(parent.thread.runtimeMode, input.runtimeMode);
+      }
       const interactionMode =
         input.interactionMode === undefined || input.interactionMode === "inherit"
           ? undefined
@@ -456,10 +511,6 @@ const make = Effect.gen(function* () {
             title: parent.thread.title,
           },
         },
-      );
-      const link = yield* links.get(target.environmentId).pipe(
-        Effect.map(Option.getOrUndefined),
-        Effect.orElseSucceed(() => undefined),
       );
       const commandId = CommandId.make(
         `command:mcp:${encodeURIComponent(scope.requestNamespace)}:remote-delegate:${encodeURIComponent(key)}`,
@@ -534,6 +585,13 @@ const make = Effect.gen(function* () {
       return {
         taskId,
         ...(launched.startOutcome === undefined ? {} : { startOutcome: launched.startOutcome }),
+        // A retry can return an existing task, whose original mode is unknown here.
+        ...(runtimeMode === undefined
+          ? {
+              modeNote:
+                "Could not check the linked environment’s permission limit. This request omitted runtimeMode. New tasks use the remote project default within your permissions.",
+            }
+          : {}),
       };
     },
   );

@@ -462,6 +462,7 @@ export const OrchestratorMcpQueueStartResult = Schema.Struct({
 });
 
 export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
+  modeNote: Schema.optional(Schema.String),
   startOutcome: Schema.optional(OrchestratorMcpRunStartOutcome),
   codexUsageHold: Schema.optional(CodexUsageHold),
   taskId: NodeId,

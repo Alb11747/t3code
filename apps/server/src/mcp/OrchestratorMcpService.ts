@@ -4375,7 +4375,7 @@ const make = Effect.gen(function* () {
         yield* requireCapability(callerScope);
         const scope = yield* requireThreadScope(callerScope, "delegate_task");
         // The task's child runs as an ordinary thread there; this thread keeps the task.
-        const { taskId, startOutcome } = yield* remoteDelegation.delegate(scope, {
+        const { taskId, startOutcome, modeNote } = yield* remoteDelegation.delegate(scope, {
           ...input,
           ...(title === undefined ? {} : { title }),
           target: { ...input.target, environmentId },
@@ -4390,7 +4390,9 @@ const make = Effect.gen(function* () {
               startOutcome === undefined ? undefined : () => Effect.succeed(startOutcome),
             )
           : readTask(scope, taskId, false, true);
-        return input.mode === "wait" ? result : withDelegateStartOutcome(result, startOutcome);
+        const receipt =
+          input.mode === "wait" ? result : withDelegateStartOutcome(result, startOutcome);
+        return modeNote === undefined ? receipt : { ...receipt, modeNote };
       }
       const { scope, parent } = yield* loadThreadCaller(callerScope, "delegate_task");
       const parentRun =
