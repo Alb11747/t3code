@@ -33,7 +33,11 @@ An owner (a delegated task's parent or a thread's `reportTo` owner) hears of a r
 ## User-requested issues and pull requests
 
 Follow the [upstream posting rules](AGENTS.md#upstream-issues-and-pull-requests).
-For confirmed fork-only bugs, use `gh issue create -R Alb11747/t3code` with a public-safe synthetic repro. Link the issue in the private backlog when applicable.
+Use [open fork backlog issues](https://github.com/Alb11747/t3code/issues?q=is%3Aissue+is%3Aopen+label%3Afork-backlog) for scope, priority, progress and closure. Search open and closed issues and pending changes before filing. Use `gh issue create -R Alb11747/t3code --label fork-backlog --title ... --body-file ...` and add the relevant type label.
+
+- Use `bug` for confirmed fork defects with a personally verified, synthetic failing repro. Use `investigation` for an open question with a verification plan. Add the repro before relabeling it as a bug.
+- Use `enhancement` for features and `maintenance` for tests, tooling or technical debt. Describe the goal and acceptance checks. Mark low-priority work `deferred` and existing candidates `pending integration`.
+- Write public summaries from scratch. Keep private evidence and operational details in private notes keyed by issue number. Link public fixes and close with verification or an explicit disposition. Keep upstream reports in the upstream tracker.
 For upstream work, pass `-R pingdotgg/t3code`. Recheck issue state with
 `gh issue view <n> -R pingdotgg/t3code --json state` and PR state and labels with
 `gh pr view <n> -R pingdotgg/t3code --json state,labels`.

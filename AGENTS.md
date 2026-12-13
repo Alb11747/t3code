@@ -1,8 +1,8 @@
 > **Fork:** Read [fork/AGENTS.md](fork/AGENTS.md) before any task in this checkout.
 >
-> File confirmed fork-only bugs publicly in `Alb11747/t3code`. File upstream issues and PRs in `pingdotgg/t3code`. Never comment on a closed
+> Track fork improvements in [GitHub Issues](https://github.com/Alb11747/t3code/labels/fork-backlog). File upstream issues and PRs in `pingdotgg/t3code`. Never comment on a closed
 > upstream issue or PR. Attach a runnable repro you personally saw fail to every
-> issue. Check `takeover:*` labels before pushing or commenting on an upstream PR
+> bug report. Check `takeover:*` labels before pushing or commenting on an upstream PR
 > and hold both during `takeover:in-progress`.
 
 @fork/AGENTS.md
