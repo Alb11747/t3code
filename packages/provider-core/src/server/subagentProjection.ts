@@ -462,6 +462,11 @@ export function subagentHoldsCompletion(
   );
 }
 
+/** Fork: a queued FYI that the queue never starts on its own; the server queue uses it too. */
+export const isPassiveInboxRun = (
+  run: Pick<OrchestrationV2Run, "status" | "inboxOnly" | "deliveryUncertain">,
+) => run.status === "queued" && run.inboxOnly === true && run.deliveryUncertain !== true;
+
 /**
  * `unsettled`: the task has no result and no cancel, so a Monitor-woken run that completed
  * continued its wait and is its work, not an acknowledgement after its report. A cancel keeps
@@ -491,7 +496,11 @@ export function delegatedTaskProgress(
       : projection.runs,
   );
   const workRuns = projection.runs.filter(
-    (run) => !monitorRuns.has(run.id) && run.status !== "rolled_back",
+    (run) =>
+      !monitorRuns.has(run.id) &&
+      run.status !== "rolled_back" &&
+      // Fork: an unread FYI waits for the child's next turn and is never its work.
+      !isPassiveInboxRun(run),
   );
   const held = (run: OrchestrationV2Run) => run.status === "queued" && run.queueHeld === true;
   const active = workRuns.some((run) => !terminal(run.status) && !held(run));

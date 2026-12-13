@@ -1315,6 +1315,8 @@ export const OrchestrationV2Subagent = Schema.Struct({
   result: Schema.NullOr(Schema.String),
   /** App-owned tasks: the child's tracked background work still running when `result` was recorded. */
   backgroundWork: Schema.optional(Schema.Array(OrchestrationV2TaskBackgroundWork)),
+  /** Fork: app-owned tasks: FYIs still unread in the child's inbox when `result` was recorded. */
+  unreadFyiCount: Schema.optional(PositiveInt),
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
   updatedAt: Schema.DateTimeUtc,
@@ -4787,6 +4789,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     stopCount: Schema.optional(NonNegativeInt),
     /** Tracked background work the thread there still had when its run ended. */
     backgroundWork: Schema.optional(Schema.Array(OrchestrationV2TaskBackgroundWork)),
+    /** Fork: FYIs still unread in the remote thread's inbox when its run ended. */
+    unreadFyiCount: Schema.optional(PositiveInt),
   }),
   /**
    * Records a later turn of a remote task's thread there as a follow-up task here, as a child

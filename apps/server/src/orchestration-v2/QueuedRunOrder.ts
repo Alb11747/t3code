@@ -5,6 +5,7 @@ import {
   parseGoalCommand,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
 } from "@t3tools/contracts";
+import { isPassiveInboxRun } from "@t3tools/provider-core/server/subagentProjection";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import * as DateTime from "effect/DateTime";
@@ -327,8 +328,8 @@ export function canBatchQueuedMessage(
   );
 }
 
-export const isPassiveInboxRun = (run: OrchestrationV2Run) =>
-  run.status === "queued" && run.inboxOnly === true && run.deliveryUncertain !== true;
+// Fork: delegated progress shares this predicate, so it lives beside that check.
+export { isPassiveInboxRun };
 
 export function withDirectBatch(
   run: OrchestrationV2Run,

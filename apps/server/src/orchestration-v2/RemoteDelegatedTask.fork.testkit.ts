@@ -43,6 +43,45 @@ export function runRemoteDelegatedTaskForkSuite<E, F>({
       "newer explicit already settled",
     ] as const;
 
+    // The thread there settled with FYIs it had not read; the parent learns the count from
+    // the completion while the result stays the reply there verbatim.
+    it.effect("records the unread FYI count a linked child reported at completion", () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const parent = yield* seedLiveParent("unread-fyis");
+        yield* orchestrator.dispatch({
+          type: "delegated_task.remote.request",
+          commandId: CommandId.make("command:remote-delegate:unread-fyis"),
+          parentThreadId: parent.threadId,
+          parentRunId: parent.runId,
+          parentNodeId: parent.rootNodeId,
+          task: "Run a check.",
+          driver: ProviderDriverKind.make("remote"),
+          modelSelection,
+          remoteChild,
+        });
+        const task = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents[0]!;
+        const complete = (attempt: string) =>
+          orchestrator.dispatch({
+            type: "delegated_task.remote.complete",
+            commandId: CommandId.make(`command:result:unread-fyis:${attempt}`),
+            parentThreadId: parent.threadId,
+            taskId: task.id,
+            status: "completed",
+            result: "All green.",
+            stoppedThere: "ran-out",
+            unreadFyiCount: 2,
+          });
+        yield* complete("first");
+        // A repeated follower report records nothing new.
+        yield* complete("again").pipe(Effect.ignore);
+        const [settled] = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents;
+        assert.equal(settled?.status, "completed");
+        assert.equal(settled?.result, "All green.");
+        assert.equal(settled?.unreadFyiCount, 2);
+      }),
+    );
+
     it.effect("records no later turn for a task that owes a stop there", () =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;

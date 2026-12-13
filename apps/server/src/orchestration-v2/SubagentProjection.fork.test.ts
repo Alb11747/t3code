@@ -168,3 +168,48 @@ it("keeps a delegated child's report across its idle compaction", () => {
     failedTurn.id,
   );
 });
+
+// A parent's passive FYI queued behind a delegated child's report kept the child "working",
+// so the parent stayed on "Waiting on a subagent" with the result already written.
+it("unread FYIs alone never keep a delegated child working", () => {
+  const { projection, run, report } = child();
+  const fyi = (id: string, ordinal: number, overrides: Partial<OrchestrationV2Run> = {}) =>
+    run(id, ordinal, {
+      status: "queued",
+      startedAt: null,
+      completedAt: null,
+      activeAttemptId: null,
+      inboxOnly: true,
+      ...overrides,
+    });
+  const progress = (...runs: ReadonlyArray<OrchestrationV2Run>) =>
+    delegatedTaskProgress({ ...projection, runs: [report, ...runs] }, { unsettled: true });
+  assert.equal(progress().state, "result_available");
+  for (const unread of [
+    [fyi("fyi-1", 2)],
+    [fyi("fyi-1", 2), fyi("fyi-2", 3)],
+    // A timed FYI is just as passive until its deadline flushes it into a turn.
+    [fyi("fyi-timed", 2, { inboxFlushAt: at(59) })],
+  ]) {
+    const result = progress(...unread);
+    assert.equal(result.state, "result_available", unread.map((r) => r.id).join());
+    assert.equal(result.resultRun?.id, report.id);
+  }
+  // Delivery that may already have reached the provider is still the child's work.
+  assert.equal(progress(fyi("fyi-uncertain", 2, { deliveryUncertain: true })).state, "working");
+  // So is an ordinary queued follow-up, whether or not an FYI sits beside it.
+  const queued = fyi("queued", 3, { inboxOnly: undefined });
+  assert.equal(progress(fyi("fyi-1", 2), queued).state, "working");
+  // A child's own unfinished subagent still holds the parent.
+  assert.equal(
+    delegatedTaskProgress(
+      {
+        ...projection,
+        runs: [report, fyi("fyi-1", 2)],
+        providerThreads: [{ pendingBackgroundTasks: [{ taskId: "native", kind: "subagent" }] }],
+      },
+      { unsettled: true },
+    ).state,
+    "waiting_for_children",
+  );
+});

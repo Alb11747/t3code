@@ -3468,3 +3468,186 @@ it.layer(layerRestartTest)("delegated tasks across a server restart", (it) => {
     }),
   );
 });
+
+// A parent waited on two local delegates forever. Each child had completed run 1 and then
+// had only a queued inboxOnly FYI with no timer. The FYI read as work, and startup recovery skipped
+// the child because its latest run was queued. Reconcile command ids keep the live run reaction off,
+// so recovery alone has to settle this stuck state, as it does after a restart.
+it.layer(layerTest)("unread FYIs at delegated completion", (it) => {
+  it.effect("startup recovery settles children whose only queued runs are unread FYIs", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:fyi-completion-parent");
+      const projectId = ProjectId.make("project:fyi-completion-parent");
+      const runId = RunId.make("run:fyi-completion-parent");
+      const rootNodeId = NodeId.make("node:fyi-completion-root");
+      yield* seedParentWithTerminalTask({
+        threadId,
+        projectId,
+        runId,
+        rootNodeId,
+        taskId: NodeId.make("node:fyi-completion-earlier"),
+        deliveryState: "acknowledged",
+        parentRunStatus: "completed",
+        now,
+      });
+      const seedChild = Effect.fn(function* (
+        name: string,
+        fyis: ReadonlyArray<Partial<OrchestrationV2Run>>,
+      ) {
+        const child = yield* seedRestartCancelledChild({
+          parentThreadId: threadId,
+          projectId,
+          parentRunId: runId,
+          rootNodeId,
+          name,
+          completionWake: "settled_only",
+          continuationPending: false,
+          runStatus: "completed",
+          now,
+        });
+        yield* eventSink.write({
+          commandId: reconcileCommandId(`${name}-fyis`),
+          events: [
+            {
+              id: EventId.make(`event:${name}:reply`),
+              type: "message.updated",
+              threadId: child.childThreadId,
+              runId: child.childRunId,
+              occurredAt: now,
+              payload: {
+                id: MessageId.make(`message:${name}:reply`),
+                threadId: child.childThreadId,
+                runId: child.childRunId,
+                nodeId: null,
+                role: "assistant",
+                text: `${name} reply`,
+                attachments: [],
+                streaming: false,
+                createdBy: "agent",
+                creationSource: "server",
+                createdAt: now,
+                updatedAt: now,
+              },
+            },
+            ...fyis.map((fyi, index) => {
+              const event = runEvent({
+                threadId: child.childThreadId,
+                runId: RunId.make(`run:${name}:fyi-${index}`),
+                ordinal: index + 2,
+                status: "queued",
+                now,
+              });
+              return {
+                ...event,
+                payload: {
+                  ...event.payload,
+                  startedAt: null,
+                  completedAt: null,
+                  inboxOnly: true as const,
+                  ...fyi,
+                },
+              };
+            }),
+          ],
+        });
+        return child;
+      });
+      const flushAt = DateTime.add(now, { hours: 1 });
+      const timed = yield* seedChild("fyi-timed", [{ inboxFlushAt: flushAt }]);
+      // More unread FYIs than the bounded control read's window of finished runs.
+      const many = yield* seedChild(
+        "fyi-many",
+        Array.from({ length: 25 }, () => ({})),
+      );
+      // An FYI a turn already took leaves its run cancelled before it started.
+      const consumed = yield* seedChild("fyi-consumed", [
+        { status: "cancelled", completedAt: now },
+      ]);
+      // A delivery that may have reached the provider is still the child's work.
+      const uncertain = yield* seedChild("fyi-uncertain", [{ deliveryUncertain: true }]);
+      const children = [timed, many, consumed, uncertain];
+      const runsBefore = yield* Effect.forEach(children, (child) =>
+        orchestrator.getThreadProjection(child.childThreadId).pipe(Effect.map((p) => p.runs)),
+      );
+
+      // Recovery may run on every start; a second pass must not report or wake again.
+      yield* orchestrator.recoverDelegatedTasks;
+      yield* orchestrator.recoverDelegatedTasks;
+
+      const parent = yield* orchestrator.getThreadProjection(threadId);
+      const task = (child: { readonly taskId: NodeId }) =>
+        parent.subagents.find((candidate) => candidate.id === child.taskId)!;
+      // The result stays the child's verbatim reply; the count is the envelope's.
+      assert.deepInclude(task(timed), {
+        status: "completed",
+        result: "fyi-timed reply",
+        unreadFyiCount: 1,
+      });
+      assert.deepInclude(task(many), {
+        status: "completed",
+        result: "fyi-many reply",
+        unreadFyiCount: 25,
+      });
+      assert.equal(task(consumed).status, "completed");
+      assert.isUndefined(task(consumed).unreadFyiCount);
+      assert.equal(task(uncertain).status, "running");
+      assert.isNull(task(uncertain).result);
+      for (const child of children) {
+        assert.lengthOf(
+          parent.contextTransfers.filter(
+            (transfer) =>
+              transfer.type === "subagent_result" &&
+              transfer.sourceThreadId === child.childThreadId,
+          ),
+          child === uncertain ? 0 : 1,
+          child.childThreadId,
+        );
+      }
+      // One wake reports every settled task.
+      const delivery = parent.runs.find((candidate) => candidate.id === runId)!.delegatedCompletion!
+        .delivery!;
+      assert.sameMembers([...delivery.taskIds], [timed.taskId, many.taskId, consumed.taskId]);
+      // The FYIs stay unread and unstarted, and the timed one keeps its deadline.
+      for (const [index, child] of children.entries()) {
+        assert.deepEqual(
+          (yield* orchestrator.getThreadProjection(child.childThreadId)).runs,
+          runsBefore[index],
+          child.childThreadId,
+        );
+      }
+
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("command:fyi-completion-delivery"),
+        threadId,
+        messageId: delivery.messageId,
+        text: "Delegated task finished.",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "agent",
+        creationSource: "server",
+        delegatedCompletion: {
+          parentRunId: runId,
+          generation: delivery.generation,
+          taskIds: delivery.taskIds,
+        },
+      });
+      const text =
+        (yield* orchestrator.getThreadProjection(threadId)).messages.find(
+          (message) => message.id === delivery.messageId,
+        )?.text ?? "";
+      assert.include(
+        text,
+        `[completed; the child had 1 unread FYI in its inbox at completion]:\nfyi-timed reply`,
+      );
+      assert.include(
+        text,
+        `[completed; the child had 25 unread FYIs in its inbox at completion]:\nfyi-many reply`,
+      );
+      assert.include(text, `[completed]:\nfyi-consumed reply`);
+    }),
+  );
+});

@@ -691,6 +691,7 @@ const make = Effect.gen(function* () {
       readonly stopCount?: number | undefined;
       readonly backgroundWork?: ReadonlyArray<OrchestrationV2TaskBackgroundWork>;
       readonly executedModel?: string | undefined;
+      readonly unreadFyiCount?: number;
       readonly expectedRemoteRunId?: RunId | null;
     } = {},
   ) {
@@ -1159,6 +1160,8 @@ const make = Effect.gen(function* () {
         backgroundWork,
         executedModel: result.executedModel,
         expectedRemoteRunId: remote.runId ?? null,
+        // Fork: an older peer omits the count, which leaves it out here too.
+        ...(waited.unreadFyiCount === undefined ? {} : { unreadFyiCount: waited.unreadFyiCount }),
       },
     );
     return backgroundWork.length === 0 ? yield* settled(parentThreadId, taskId) : false;

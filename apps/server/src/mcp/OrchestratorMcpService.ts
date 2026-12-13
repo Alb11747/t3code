@@ -80,6 +80,7 @@ import {
   threadAccountChoiceStalls,
   isUnfinishedIdleCompactionRun,
 } from "@t3tools/contracts";
+import { unreadFyiCountField } from "../orchestration-v2/FyiInbox.fork.ts";
 import {
   queuedStartOutcome,
   observeRunStart,
@@ -5613,6 +5614,14 @@ const make = Effect.gen(function* () {
               (yield* threadManagement
                 .getThreadShell(input.threadId)
                 .pipe(Effect.mapError(threadManagementFailure)))?.pendingBackgroundTasks ?? [],
+            )
+          : {}),
+        // Fork: and the FYIs it settled without reading, for the remote task's completion.
+        ...(input.untilDelegatedWorkSettled === true && !result.timedOut
+          ? unreadFyiCountField(
+              (yield* threadManagement
+                .getThreadRecords(input.threadId, ["runs"], { inboxRuns: "pending" })
+                .pipe(Effect.mapError(threadManagementFailure))).runs,
             )
           : {}),
         ...(result.run?.output === undefined ? {} : { output: result.run.output.value }),

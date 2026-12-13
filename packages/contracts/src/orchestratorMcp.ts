@@ -1016,7 +1016,7 @@ export const OrchestratorMcpThreadWaitInput = Schema.Struct({
   untilDelegatedWorkSettled: Schema.optional(
     Schema.Boolean.annotate({
       description:
-        "Also wait for its delegated and background tasks and their completions to settle. `resultRun` then names the run with its final answer.",
+        "Wait for delegates, background work and completions to settle. Returns the final `resultRun` and any unread FYI count.",
     }),
   ),
   untilOutput: Schema.optional(
@@ -1038,6 +1038,8 @@ export const OrchestratorMcpThreadWaitResult = Schema.Struct({
   /** With untilDelegatedWorkSettled, once settled: the run whose reply is the thread's result. */
   resultRun: Schema.optional(Schema.Struct({ runId: RunId, status: OrchestrationV2RunStatus })),
   backgroundWork: Schema.optional(OrchestratorMcpBackgroundWork),
+  /** Fork: with untilDelegatedWorkSettled, once settled: FYIs the thread has not read yet. */
+  unreadFyiCount: Schema.optional(PositiveInt),
   /** What the run returned against the `outputSchema` it was sent with. Absent until submitted. */
   output: Schema.optional(Schema.Json),
 });

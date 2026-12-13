@@ -1,4 +1,9 @@
-import { inboxRunFields, isTimedInboxRun } from "./FyiInbox.fork.ts";
+import {
+  inboxRunFields,
+  isTimedInboxRun,
+  unreadFyiCountField,
+  unreadFyiNote,
+} from "./FyiInbox.fork.ts";
 import { claudeHoldNoticeIsStale } from "./HoldNoticeStale.fork.ts";
 import {
   DELEGATED_ROUTER_PAUSE_PREFIX,
@@ -1267,7 +1272,7 @@ function delegatedCompletionWakeDetail(
       const task = tasks.find((candidate) => candidate.id === taskId);
       // A follow-up gets a fresh task id; the child thread links it to the task delegate_task returned.
       const thread = task?.childThreadId == null ? "" : ` in child thread ${task.childThreadId}`;
-      const label = `Delegated task ${taskId}${task?.title == null ? "" : ` (${task.title})`}${thread}${task === undefined ? " reached a terminal state" : ` [${task.status}${backgroundWorkNote(task.backgroundWork ?? [])}]`}`;
+      const label = `Delegated task ${taskId}${task?.title == null ? "" : ` (${task.title})`}${thread}${task === undefined ? " reached a terminal state" : ` [${task.status}${backgroundWorkNote(task.backgroundWork ?? [])}${unreadFyiNote(task.unreadFyiCount)}]`}`;
       if (task?.result != null) {
         const detail = `${label}:\n${task.result}`;
         const bytes = Buffer.byteLength(detail);
@@ -13564,7 +13569,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const now = message.createdAt;
     const adapter = yield* providerAdapters.get(run.providerInstanceId);
     const taskId = idAllocator.derive.delegatedTaskNode({ commandId: command.commandId });
-    const { backgroundWork: _originalWork, ...originalTask } = original;
+    const {
+      backgroundWork: _originalWork,
+      unreadFyiCount: _originalUnread,
+      ...originalTask
+    } = original;
     const task: OrchestrationV2Subagent = {
       ...originalTask,
       createdBy: command.createdBy,
@@ -14224,6 +14233,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? {}
         : { backgroundWork: command.backgroundWork }),
       ...(command.executedModel === undefined ? {} : { executedModel: command.executedModel }),
+      ...(command.unreadFyiCount === undefined ? {} : { unreadFyiCount: command.unreadFyiCount }),
       completedAt: now,
       updatedAt: now,
     };
@@ -14449,7 +14459,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return;
     const now = yield* DateTime.now;
     const taskId = idAllocator.derive.delegatedTaskNode({ commandId: command.commandId });
-    const { backgroundWork: _sourceWork, ...sourceTask } = source;
+    const { backgroundWork: _sourceWork, unreadFyiCount: _sourceUnread, ...sourceTask } = source;
     const {
       stoppedThere: _stopped,
       stopCount: _stops,
@@ -20267,7 +20277,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const parentTurnItem = parentTask.turnItems.find(
         (candidate) => candidate.type === "subagent" && candidate.subagentId === task.id,
       );
-      const { backgroundWork: _earlierWork, ...unfinished } = task;
+      const { backgroundWork: _earlierWork, unreadFyiCount: _earlierUnread, ...unfinished } = task;
       // The shell also derives work no roster lists (a Codex command), but none while a run is active.
       const shellWork =
         (yield* projectionStore.getThreadShell(childThreadId))?.pendingBackgroundTasks ?? [];
@@ -20283,6 +20293,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         status: terminalStatus,
         result: result.text,
         ...(backgroundWork.length === 0 ? {} : { backgroundWork }),
+        // Fork: the bounded control read holds every queued run, so this counts all of them.
+        ...unreadFyiCountField(childControls.runs),
         completedAt: now,
         updatedAt: now,
         // The cancelling parent gets no wake, and the task records the run it settled from.

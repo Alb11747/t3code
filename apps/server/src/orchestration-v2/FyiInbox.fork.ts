@@ -36,3 +36,17 @@ export function earliestTimedInboxRun(
   }
   return earliest;
 }
+
+/** The task field for FYIs a delegated child left unread at completion; absent when none. */
+export const unreadFyiCountField = (
+  runs: ReadonlyArray<Pick<OrchestrationV2Run, "status" | "inboxOnly" | "deliveryUncertain">>,
+): { readonly unreadFyiCount?: number } => {
+  const count = runs.filter(isPassiveInboxRun).length;
+  return count === 0 ? {} : { unreadFyiCount: count };
+};
+
+/** Completion envelope note; the result text itself stays the child's verbatim reply. */
+export const unreadFyiNote = (count: number | undefined): string =>
+  count === undefined
+    ? ""
+    : `; the child had ${count} unread FYI${count === 1 ? "" : "s"} in its inbox at completion`;

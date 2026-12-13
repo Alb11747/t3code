@@ -316,3 +316,73 @@ it.effect("a settled wait names the last answer, not a later compaction, as the 
     });
   }),
 );
+
+// A remote parent follows its task there with this settled wait. An unread FYI queued
+// behind the child's answer kept the wait open, so the parent here never got the result.
+it.effect("a settled wait does not wait on an unread FYI", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:thread-management:unread-fyi");
+    const threadId = ThreadId.make("thread:thread-management:unread-fyi");
+    const answer = {
+      id: RunId.make("run:thread-management:unread-fyi:answer"),
+      ordinal: 1,
+      status: "completed",
+      userMessageId: "message:answer",
+      startedAt: DateTime.makeUnsafe(1_000),
+      completedAt: DateTime.makeUnsafe(2_000),
+    } as unknown as OrchestrationV2Run;
+    const fyi = (overrides: Partial<OrchestrationV2Run> = {}) =>
+      ({
+        id: RunId.make("run:thread-management:unread-fyi:fyi"),
+        ordinal: 2,
+        status: "queued",
+        userMessageId: "message:fyi",
+        startedAt: null,
+        completedAt: null,
+        inboxOnly: true,
+        ...overrides,
+      }) as unknown as OrchestrationV2Run;
+    const waitWith = (runs: ReadonlyArray<OrchestrationV2Run>) =>
+      Effect.gen(function* () {
+        const service = yield* ThreadManagementService.ThreadManagementService.pipe(
+          Effect.provide(
+            Layer.fresh(ThreadManagementService.layer).pipe(
+              Layer.provide(
+                layerWithEvents({
+                  getThreadEventSequence: () => Effect.succeed(0),
+                  restartContinuationPending: () => Effect.succeed(false),
+                  readDelegatedTaskResult: () => Effect.succeed({ pending: false, messages: [] }),
+                  streamStoredEventsFrom: () => Stream.never,
+                  getThreadRecords: () =>
+                    Effect.succeed({
+                      thread: { id: threadId, projectId, deletedAt: null },
+                      runs,
+                      messages: [],
+                      subagents: [],
+                      providerThreads: [],
+                    } as unknown as OrchestrationV2ThreadProjection),
+                }),
+              ),
+              Layer.provide(ServerSettings.layerTest()),
+              Layer.provide(layerRuntime),
+            ),
+          ),
+        );
+        const waited = yield* service
+          .waitForThread({ projectId, threadId, timeoutMs: 1_000, untilDelegatedWorkSettled: true })
+          .pipe(Effect.forkChild);
+        yield* TestClock.adjust("1 second");
+        return yield* Fiber.join(waited);
+      });
+    for (const unread of [fyi(), fyi({ inboxFlushAt: DateTime.makeUnsafe(3_600_000) })]) {
+      expect(yield* waitWith([answer, unread])).toMatchObject({
+        timedOut: false,
+        resultRun: { id: answer.id },
+      });
+    }
+    // A delivery that may already have reached the provider is still work to wait on.
+    expect(yield* waitWith([answer, fyi({ deliveryUncertain: true })])).toMatchObject({
+      timedOut: true,
+    });
+  }),
+);
