@@ -33,7 +33,8 @@ An owner (a delegated task's parent or a thread's `reportTo` owner) hears of a r
 ## User-requested issues and pull requests
 
 Follow the [upstream posting rules](AGENTS.md#upstream-issues-and-pull-requests).
-With `gh`, pass `-R pingdotgg/t3code`. Recheck issue state with
+For confirmed fork-only bugs, use `gh issue create -R Alb11747/t3code` with a public-safe synthetic repro. Link the issue in the private backlog when applicable.
+For upstream work, pass `-R pingdotgg/t3code`. Recheck issue state with
 `gh issue view <n> -R pingdotgg/t3code --json state` and PR state and labels with
 `gh pr view <n> -R pingdotgg/t3code --json state,labels`.
 
@@ -42,7 +43,7 @@ If that happens, close the PR and open a new one on the pipeline's commits.
 
 Install the takeover guard once per clone with `sh fork/scripts/takeover-pre-push.sh --install` from the fork checkout. It also refuses pushes to fork `main` while a sync request is open, since moving `main` makes that sync's resolver discard its work; set `T3_ALLOW_SYNC_PUSH=1` for the sync's own local resolution or a workflow fix it needs. Reinstall it after the script changes, because the install copies it. It uses Git 2.54 or later and shares its configuration with linked worktrees, including checkouts based on upstream. Git runs it alongside Vite+ hooks. Keep `gh` signed in on each machine. If GitHub is unavailable, a human can set `T3_ALLOW_TAKEOVER_PUSH=1` for one push after verifying that the takeover is idle.
 
-For a requested report that turns out to be fork-only, fix it in the current
+After filing a fork-only bug, fix it in the current
 thread or hand the repro and fork-only evidence to a subagent or top-level
 thread that reports back.
 

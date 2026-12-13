@@ -4,8 +4,8 @@ These rules apply throughout the fork, including diagnosis, reviews, upstream wo
 
 ## Upstream issues and pull requests
 
-- File user-requested T3 Code issues and PRs in `pingdotgg/t3code`, even for a fork build or branch. Set the repository explicitly. A request to report a fork-only bug authorizes a fork fix. See [posting procedure](README.md#user-requested-issues-and-pull-requests).
-- Search upstream reports and fixes first. Link an existing report or fix to avoid duplicate work.
+- File confirmed fork-only bugs publicly in `Alb11747/t3code` so they are visible outside the private backlog. File upstream issues and PRs in `pingdotgg/t3code`. Set the repository explicitly. A request to report a fork-only bug authorizes a fork fix. See [posting procedure](README.md#user-requested-issues-and-pull-requests).
+- Search both repositories for reports and fixes first. Link an existing report or fix to avoid duplicate work.
 - Check state immediately before posting. Never comment on closed upstream issues or PRs, regardless of why they closed. If the problem persists, open a new issue with fresh evidence or a new PR and link the closed one.
 - Every T3 Code issue needs a runnable script the filer personally ran and saw fail. Use synthetic data and provide a sign-in-free repro. Reproduce load-only failures under resource limits with synthetic load. Keep private paths, accounts, thread IDs, projects and secrets out of public material. See [reproduction checklist](README.md#fixing-bugs).
 - Report verified upstream bugs by default, even when they do not block the task. Open a bug-fix PR too when the fix applies upstream. Mark fork-only bugs in [CHANGES.md](CHANGES.md) and keep their reports out of upstream. Features, product changes and discussions stay fork-only unless the user asks for an upstream submission.
