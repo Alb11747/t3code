@@ -1,38 +1,139 @@
 # T3 Code fork features
 
-Each link opens the [product rules](rules.md) for that capability.
+Capabilities, controls and defaults across supported clients and tools. [Product rules](rules.md) cover interactions, failure cases and limits.
 
-## Send and receive messages
+## Messages and threads
 
-- [Send a passive or timed FYI](rules.md#fyi-wake) and [see unread FYIs in a child’s report](rules.md#fyi-completion).
-- [Steer active work](rules.md#steer-delivery), [queue a separate turn](rules.md#queue-order) or [start a queued message and check its receipt](rules.md#start-receipts).
-- [Address threads by link, short ID or alias](rules.md#thread-addressing) and [follow results across provider switches](rules.md#completion-binding).
+### FYIs, steering and Queue
 
-## Coordinate work
+Passive FYIs have optional delivery deadlines and stay in the inbox outside Queue. The next eligible prompt includes all pending FYIs. Steer targets active work. Queue requests a later turn. MCP Auto and Steer can start an eligible idle thread. Auto uses native steering where supported and otherwise stays pending ahead of Queue. With Claude tool-boundary delivery, steers wait for the next safe boundary. [Delivery guarantees](rules.md#steer-delivery)
 
-- [Assign a reporting owner](rules.md#reporting-owner), [group reporting threads and inspect their inboxes](rules.md#lineage), and [answer questions and approvals](rules.md#owner-attention).
-- [Delegate from a thread, script or CLI across projects and environments](rules.md#delegation-scope) and [choose when child results wake the parent](rules.md#delegation-wakes).
-- [Inspect active and waiting work](rules.md#work-status), [manage question timeouts](rules.md#question-waits) and [watch GitHub issues](rules.md#issue-watches).
-- [Set auto-settle per thread](rules.md#settlement) or [snooze until an account reset](rules.md#reset-snooze).
+### Thread addresses
 
-## Automate tasks
+Tools accept thread links, encoded IDs, short IDs and task handles. Aliases resolve to one visible target per send or scheduled occurrence.
 
-- [Schedule by time zone, run without a project or move a webhook](rules.md#schedule-target).
-- [Choose a scheduled model or follow a family](rules.md#schedule-selection) and [gate runs with stateful checks](rules.md#scheduled-outcome).
+### Start receipts
 
-## Manage conversations
+A launch, delegation or send that starts work reports the exact run's acceptance, hold and expected release, failure or unconfirmed start. Agent Send now targets one queued user message on an idle thread and respects funding, setup, archive and compaction guards.
 
-- [Select a model by family](rules.md#model-selection), [inspect the actual model and handoff](rules.md#context-handoff) and [enable free Codex prompt suggestions](rules.md#prompt-suggestions).
-- [Compact and send](rules.md#compact-and-send), [set compaction defaults](rules.md#compaction-policy), [track context usage](rules.md#compaction-notice) and [fork at a compaction boundary](rules.md#conversation-forks).
-- [Reuse warm sessions](rules.md#prompt-cache-reuse), [recover interrupted work](rules.md#restart-delivery) and [retry provider failures](rules.md#provider-recovery).
+### Thread history
 
-## Manage accounts and usage
+Thread notes supplement or explicitly replace opening reference reads without changing history or provider input. Author and text search spans selected threads, projects or all accessible history, including archived and delegated work. Time-bounded results are resumable even after an empty page with more matches. Final answers remain visible outside progress folds.
 
-- [Choose an account](rules.md#account-choice), [inspect pooled limits and switch history](rules.md#usage-visibility) and [control funding](rules.md#routing-and-funding).
-- [Check Codex exhaustion](rules.md#codex-credit-limits), [manage resets and grants](rules.md#quota-recovery), [distinguish holds from warm stalls](rules.md#cache-waits) and [receive delayed wait notices](rules.md#wait-reports).
+### Settlement and reset snoozes
 
-## Work with projects and installations
+Per-thread auto-settle follows global settings, never settles automatically or settles on successful completion even when global rules are off. Agents may change this thread override. Manual reopening lasts through the next turn. A reset snooze follows the account last used and the chosen window. An unavailable explicit window fails without substitution. Without a specified window the latest blocking reset wins, otherwise the next reset. Manual snooze remains independent of automatic recovery.
 
-- [Search messages and maintain thread notes](rules.md#thread-history), [find work using a folder](rules.md#workspace-ownership) and [use shortcuts and remote file downloads](rules.md#client-continuity).
-- [Manage settings through agents](rules.md#agent-settings), [inspect diagnostics](rules.md#diagnostics) and [archive tool output or isolate development data](rules.md#data-isolation).
-- [Keep Windows agents running in the tray](rules.md#windows-tray), [update fork installations](rules.md#release-continuity) and [retain elevation across updates](rules.md#update-privileges).
+### Issue watches
+
+A GitHub issue watch survives turn completion and counts as awaited work. Another account's comment or issue closure wakes the owner. Closure, unwatch, Stop, explicit settlement, archive or deletion ends the watch. Eight consecutive read failures or ten consecutive wakes end it with a final notice. Forks and children never inherit watches.
+
+## Coordination
+
+### Reporting owners
+
+A thread can bind, change or clear one authorized local or linked owner. Default `fyi` puts ordinary results in the inbox and wakes on settlement or interruption. `settle` reports when no work is ready, `turn` after each turn and `never` retains lineage without ordinary reports. [Reporting boundaries](rules.md#reporting-owner)
+
+### Owner attention
+
+Notifying owners receive actionable questions, approvals and sign-in requests immediately. Failures use a timed FYI (default one minute) or the next tool boundary for a busy local owner. An authorized owner may answer questions.
+
+### Delegation
+
+Authorized hooks, scripts and CLI callers can delegate under a named parent within their permission ceiling without starting a parent turn. The parent owns the result. A child can start from a native fork of the parent’s conversation. Cross-project children belong to the selected project. Shared work uses its root and isolated work defaults to its repositories' default branches. Numeric Tailscale addresses remain usable for linking without treating arbitrary LAN addresses as trusted.
+
+### Parent notifications
+
+Local `every_turn` reports finished turns except while explicitly awaited work runs. Inherited `settled` combines successful follow-ups into one wake after descendants and background work finish. Interim results remain readable. Failures, questions and direct messages need not wait for settlement. Linked children do not inherit this policy. Awaited Codex commands cease to count on completion, unmark or session cleanup.
+
+### Lineage and status
+
+Thread views expose the reporting owner, reachable reporters, inactive bindings, pending inbox count and oldest age where available. Grouping preserves visible pins, attention and hidden reporters' urgency. Direct and nested running counts are distinct. Linked child results retain their child identity. Individual and grouped views distinguish running, queued, held, stalled and finished work. Held server compactions remain visible with controls. Pending deliveries show their reason.
+
+### Interactive questions
+
+Claude questions have configurable minimum and maximum waits (defaults 5 and 60 minutes). Both are capped one minute before prompt-cache expiry. An already expired cache leaves only the configured maximum. Agent-created threads, delegates, subagents, workflow steps and threads with a reporting owner have a 10-minute ceiling. Delivered human input ends the wait immediately. Agent or system input ends it after the minimum. Queued human input and paused queue items wait for turn end. The question remains answerable after timeout.
+
+## Scheduled work and models
+
+### Schedules and webhooks
+
+Fixed-time schedules honor the chosen IANA zone. New schedules default to server time. Omission on edit preserves the zone and clearing restores server time. Projectless retries reuse the same per-thread scratch folder. Moving a webhook changes future delivery without changing its URL or signing secret.
+
+### Task models
+
+New threads use the task's validated model and options. Bound tasks default to the destination thread's model. Omitted settings survive edits, including fresh-session and check-script choices. Clearing a task model restores the project default. A new task without an explicit model inherits the caller's selection. Opted-in schedules and webhooks follow newer releases in the same family on the chosen instance, including the bound thread when applicable. A retired selection may fall back to the newest listed family member. No family match leaves the saved choice intact. Unsupported effort falls back to the model default.
+
+### Preflight checks
+
+Scheduled, manual and webhook runs honor the same preflight check. It sees provider, quota, thread and trigger context, retains state across checks and may skip, adjust the prompt or next run, or override the model for one dispatch. For a bound thread the check can request compaction or override session freshness for one run. Fresh sessions skip scheduled compaction. New threads ignore both overrides. The current check and reason are separate from the last dispatched turn. Recurring checks continue recording state and next run time while earlier work is queued. [Skip and failure rules](rules.md#scheduled-outcome)
+
+### Model families
+
+Family names select the newest eligible unmarked model. An explicit provider wins. Otherwise eligible caller and default instances take precedence. Linked choices use the destination catalog. Ambiguous models never imply a provider. Receipts expose the resolved selection. Threads and projects retain concrete models. Unbound family schedules follow new releases unless disabled.
+
+### Provider handoffs
+
+The executing provider and model reflect actual execution, including proxy substitutions, independently of future selections.
+
+### Prompt suggestions
+
+Free Codex suggestions predict the next prompt after a direct human turn completes in a root thread with ChatGPT sign-in. It excludes agent messages, automated wakes, schedules and delegations and respects attachment safeguards.
+
+## Context
+
+### Compact and send
+
+Explicit Compact and send links one prerequisite to the immediately following message on a supported existing conversation. Both wait behind active work. MCP self-compaction with a continuation follows the active turn. Other targets must be idle. An incompatible pending request, handoff, fresh session or multi-model send precludes the action. A backlog cap counts pending steers, queued turns and held messages at acceptance and deferred start. [Continuation guarantees](rules.md#compact-and-send)
+
+### Compaction settings
+
+Thread overrides take precedence over project driver defaults, then provider model settings. Unset values follow changes next turn. Native context limits remain independent. Notices distinguish last measured context from the advisory threshold and refresh after compaction. Idle thresholds reflect model cost and likelihood of reuse. Eligibility respects tier, snooze and provider settings. Never also disables one-off idle compaction. Planned downtime preparation prioritizes eligible caches expiring soonest within its budget, reports unfinished work and preserves normal timers.
+
+### Conversation forks
+
+A completed compaction marker becomes forkable after its run settles. Automatic compaction includes the rest of that turn. Native forks require an exact persisted boundary. Inherited history remains pageable through long turns.
+
+## Accounts and usage
+
+### Funding and waits
+
+Threads can use Automatic with no preferred account or select a specific account and wait policy. Codex defaults to subscription quota. Pausing new work leaves in-flight requests intact. Return-error mode disables automatic recovery and automatic reset snoozing. [Funding limits](rules.md#routing-and-funding)
+
+### Usage and resets
+
+Supported sources offer manual usage refresh. Pooled limits weight accounts by plan for each window and show pace and next refill. Account details retain known Codex credits and valid Claude subscription ends across partial reads. An earlier subscription end caps the displayed reset. Valid read times expose staleness. Shared usage views prioritize Codex, Claude and Antigravity, with one active Antigravity source. Routing changes identify account switches once and show the assigned account's reset.
+
+### Provider recovery
+
+Confirmed Codex capacity waits continue until progress or Stop. Other temporary Codex retries expire after 24 hours without progress. A catalog gap retains recently listed Codex choices for 24 hours. Status timeouts preserve cached choices and warn without blocking known targets. Claude outage recovery excludes delegates, settled threads and pending requests. Explicit thinking-prefix recovery applies only to the failed attempt in the same conversation without resending the prompt.
+
+## Workspace and installation
+
+### Folder ownership
+
+Folder lookup distinguishes exact, descendant and ancestor use across projects, tracked roots, tasks and worktrees. Each thread appears once at its closest match. Archived use still counts and deleted use alone does not bind a path. Background auto-pull is limited to projects with a live, unarchived thread updated in the last 24 hours or watching a pull request.
+
+### Shortcuts and files
+
+Projectless shortcuts prefer the last manually selected connected machine supporting scratch work. Navigation preserves in-flight image sends and their destination. Explicit file opens show fresh contents. Chat downloads respect connection read permissions. Effort and speed shortcuts honor supported options and existing bindings.
+
+### Tool output archives
+
+Older settled tool results can be archived outside the database, viewed and restored.
+
+### Diagnostics
+
+Connection traces identify clients. Startup stalls, delayed handoffs, repeated failures and slow database operations remain diagnosable across log rotation. Routine tracing and history reads stay bounded.
+
+### Agent settings
+
+Agents can edit fork settings through MCP and service methods except user-only settings. [Protected settings](rules.md#agent-settings)
+
+### Windows tray
+
+With close-to-tray enabled, closing the main window hides it without stopping agents or the server. The tray restores the window or quits the app. Hidden startup survives updates and restarts until reopening. Explicit Quit still exits.
+
+### Fork updates
+
+Fork Nightly versions retain their upstream base and fork revision. Release links follow the configured source. Notes distinguish upstream changes from new or revised fork patches since the previous release. The separate Android fork preserves app data and signing identity across verified APK updates. Installation remains a user choice. [Privilege preservation](rules.md#update-privileges)

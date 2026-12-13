@@ -2,7 +2,7 @@
 
 These rules apply throughout the fork, including diagnosis, reviews, upstream work and releases. Follow the root AGENTS.md for upstream conventions and the [fork guide](README.md) for procedures. Read the guide from freshly fetched `origin/main` before changing the fork. Stop and report a failed fetch rather than working from stale refs.
 
-Read the [feature index](features.md) and [product rules](rules.md) before changing or reviewing behavior. Update them in the same turn as an agreed requirement changes or a new one arises. Index capabilities by user task. State outcomes, conditions and exceptions once in concise declarative rules with stable IDs. Fork issues cite the applicable rule IDs. Keep issue numbers, links to tickets and work status out of both product files. Put procedures in the [fork guide](README.md). Preserve both files through syncs and releases.
+Read [features](features.md) and [product rules](rules.md) before changing or reviewing behavior. Update the relevant file in the same turn as a requirement is agreed or changes. Features describe capabilities, modes, defaults and normal behavior independently. Rules protect non-obvious constraints, precedence, permissions and failure behavior under stable IDs. State each fact once in concise declarative language. A feature needs no matching rule. Fork issues cite applicable rule IDs. Keep ticket references and work status out of both files, and procedures in the [fork guide](README.md). Preserve both files through syncs and releases.
 
 ## Upstream issues and pull requests
 
