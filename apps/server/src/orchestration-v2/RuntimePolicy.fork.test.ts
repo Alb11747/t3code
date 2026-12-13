@@ -57,6 +57,7 @@ const thread = (input: {
   readonly projectId: ProjectId;
   readonly instanceId: ProviderInstanceId;
   readonly autoCompactLimit?: number;
+  readonly codexNativeAutoCompactLimit?: number | null;
 }) =>
   ({
     id: ThreadId.make("thread:compact-default"),
@@ -68,6 +69,9 @@ const thread = (input: {
     // A worktree path skips the project lookup, which this test does not cover.
     worktreePath: "/worktree",
     ...(input.autoCompactLimit === undefined ? {} : { autoCompactLimit: input.autoCompactLimit }),
+    ...(input.codexNativeAutoCompactLimit === undefined
+      ? {}
+      : { codexNativeAutoCompactLimit: input.codexNativeAutoCompactLimit }),
   }) as unknown as OrchestrationV2AppThread;
 
 it.layer(layer)("RuntimePolicyV2 project compaction default", (it) => {
@@ -88,6 +92,32 @@ it.layer(layer)("RuntimePolicyV2 project compaction default", (it) => {
       // No project value for Codex, and the environment-wide one is ignored.
       assert.isUndefined(yield* limitFor({ projectId, instanceId: codex }));
       assert.isUndefined(yield* limitFor({ projectId: otherProjectId, instanceId: claude }));
+    }),
+  );
+
+  it.effect("passes only the thread's own Codex native limit, with no default", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const resolve = (input: Parameters<typeof thread>[0]) =>
+        policy.resolve({ thread: thread(input), modelSelection: thread(input).modelSelection });
+      const limited = yield* resolve({
+        projectId,
+        instanceId: codex,
+        codexNativeAutoCompactLimit: 300_000,
+      });
+      assert.equal(limited.codexNativeAutoCompactLimit, 300_000);
+      assert.isUndefined(limited.autoCompactLimit);
+      const cleared = yield* resolve({
+        projectId,
+        instanceId: codex,
+        codexNativeAutoCompactLimit: null,
+      });
+      assert.notProperty(cleared, "codexNativeAutoCompactLimit");
+      // A project's threshold default never becomes Codex's native limit.
+      assert.notProperty(
+        yield* resolve({ projectId, instanceId: claude }),
+        "codexNativeAutoCompactLimit",
+      );
     }),
   );
 });

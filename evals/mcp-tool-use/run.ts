@@ -1887,7 +1887,9 @@ export const t3Default = (
             runtimeMode: "full-access",
             interactionMode: "default",
             compactBeforeCacheExpires: null,
+            compactionThreshold: null,
             autoCompactLimit: null,
+            codexNativeAutoCompactLimit: null,
             reportTo: null,
             foldChildren: true,
           }

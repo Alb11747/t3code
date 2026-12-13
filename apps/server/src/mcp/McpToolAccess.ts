@@ -33,6 +33,7 @@ import {
   assertSameLink,
   callerLinkOrigin,
 } from "./linkOrigin.ts";
+import { withWireCompactionThreshold } from "./compactionLimits.fork.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { readThreadAddressLink, resolveThreadAddresses } from "./mcpAddresses.fork.ts";
 import {
@@ -616,8 +617,14 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         if ((params as { planUsageOnly?: unknown }).planUsageOnly === true) {
           yield* forwarding.value.requirePlanUsageOnly(scope, target);
         }
+        if (
+          (params as { codexNativeAutoCompactLimit?: unknown }).codexNativeAutoCompactLimit !==
+          undefined
+        ) {
+          yield* forwarding.value.requireCodexNativeAutoCompactLimit(scope, target);
+        }
         const result = yield* forwarding.value.call(scope, tool, target, {
-          ...params,
+          ...(yield* withWireCompactionThreshold(params)),
           environmentId: destination,
         });
         return forwarded === undefined ? result : yield* forwarded(params, target, result);

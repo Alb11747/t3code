@@ -78,7 +78,7 @@ Prerequisites survive restart. A continuation starts at most once. Automatic dis
 
 ### compaction-notice
 
-Advisory thresholds inform without forcing compaction. Unavailable usage is unknown, never zero by default. At or above 200k tokens on cold Claude, agent sends require an explicit compact or keep choice. Ordinary server notices and delegated wakes on those idle conversations compact first unless idle compaction is disabled for the provider or thread.
+Advisory thresholds inform without forcing compaction. A Codex native limit change reloads a loaded thread only at a turn start with no active turn, pending request or retained background work; until then the thread keeps its loaded limit. Linked environments that would ignore the native limit refuse it. Unavailable usage is unknown, never zero by default. At or above 200k tokens on cold Claude, agent sends require an explicit compact or keep choice. Ordinary server notices and delegated wakes on those idle conversations compact first unless idle compaction is disabled for the provider or thread.
 
 ### context-handoff
 

@@ -4665,10 +4665,16 @@ export default function ChatView(props: ChatViewProps) {
                     providers: providerStatuses,
                     sources: serverConfig?.usageLimitSources ?? EMPTY_USAGE_LIMIT_SOURCES,
                     contextWindow: activeContextWindow,
-                    autoCompactLimit:
-                      (activeProviderStatus?.driver ?? activeProviderThread?.driver) === "codex"
-                        ? null
-                        : (serverProjection?.thread.autoCompactLimit ?? null),
+                    // Fork: Codex only reminds at the threshold, shown apart from its native limit.
+                    ...((activeProviderStatus?.driver ?? activeProviderThread?.driver) === "codex"
+                      ? {
+                          autoCompactLimit: null,
+                          codexNativeAutoCompactLimit:
+                            serverProjection?.thread.codexNativeAutoCompactLimit ?? null,
+                          codexCompactionReminder:
+                            serverProjection?.thread.autoCompactLimit ?? null,
+                        }
+                      : { autoCompactLimit: serverProjection?.thread.autoCompactLimit ?? null }),
                   }}
                   taskList={detailsTaskList}
                 />

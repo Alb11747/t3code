@@ -2,6 +2,7 @@ import type { OrchestrationV2HistoricalMessage } from "@t3tools/contracts";
 import {
   type AgentFeedbackMode,
   ChatAttachment,
+  CodexNativeAutoCompactLimit,
   CheckpointId,
   MessageId,
   ModelSelection,
@@ -90,6 +91,8 @@ export const ProviderAdapterV2RuntimePolicy = Schema.Struct({
   workspace: Schema.optional(ProviderAdapterV2RuntimeWorkspace),
   /** Fork: the thread's auto-compaction limit in tokens; adapters cap it at the model's window. */
   autoCompactLimit: Schema.optional(PositiveInt),
+  /** Fork: the thread's Codex `model_auto_compact_token_limit`; other adapters ignore it. */
+  codexNativeAutoCompactLimit: Schema.optional(CodexNativeAutoCompactLimit),
   /** Fork: delegated work, which a quota router pauses like a usage-limited thread. */
   routerDelegate: Schema.optional(Schema.Boolean),
   /** Fork: agent-started work, which a quota router's worker cap and reserve apply to. */

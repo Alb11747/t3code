@@ -17,4 +17,22 @@ describe("CodexAdapterV2 thread config", () => {
     assert.isFalse(config["features.async_compaction"]);
     assert.equal(config.model_post_turn_compact_threshold_percent, 0);
   });
+
+  it("sends only the separate native limit as model_auto_compact_token_limit", () => {
+    const { config } = CodexAdapterV2.codexThreadRuntimeParams({
+      threadId: null,
+      mcpSession: undefined,
+      modelSelection: { model: "gpt-6-astra" },
+      runtimePolicy: {
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: null,
+        autoCompactLimit: 120_000,
+        codexNativeAutoCompactLimit: 300_000,
+      },
+    });
+    assert.equal(config.model_auto_compact_token_limit, 300_000);
+    assert.equal(CodexAdapterV2.nativeCompactLimitFromConfig(config), 300_000);
+    assert.isNull(CodexAdapterV2.nativeCompactLimitFromConfig({}));
+  });
 });

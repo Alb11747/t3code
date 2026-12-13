@@ -134,9 +134,11 @@ export interface ThreadLaunchInput {
   readonly reportTo?: ThreadReportTo;
   /** Fork: false shows the threads that report to this one at top level in the sidebar. */
   readonly foldChildren?: boolean;
-  /** Fork: tokens at which the new thread auto-compacts. */
   readonly compactAfterIdle?: OrchestrationV2AppThread["compactAfterIdle"];
+  /** Fork: the compaction threshold (`compactionThreshold` to agents). */
   readonly autoCompactLimit?: number;
+  /** Fork: Codex's native `model_auto_compact_token_limit` for the new thread. */
+  readonly codexNativeAutoCompactLimit?: number;
   readonly planUsageOnly?: boolean;
   readonly initialMessage?: ThreadLaunchInitialMessage;
   readonly importedNativeThread?: {
@@ -1731,6 +1733,9 @@ const make = Effect.gen(function* () {
                 ...(input.autoCompactLimit === undefined
                   ? {}
                   : { autoCompactLimit: input.autoCompactLimit }),
+                ...(input.codexNativeAutoCompactLimit === undefined
+                  ? {}
+                  : { codexNativeAutoCompactLimit: input.codexNativeAutoCompactLimit }),
                 ...(input.planUsageOnly === undefined
                   ? {}
                   : { planUsageOnly: input.planUsageOnly }),
@@ -1756,6 +1761,9 @@ const make = Effect.gen(function* () {
                 ...(input.autoCompactLimit === undefined
                   ? {}
                   : { autoCompactLimit: input.autoCompactLimit }),
+                ...(input.codexNativeAutoCompactLimit === undefined
+                  ? {}
+                  : { codexNativeAutoCompactLimit: input.codexNativeAutoCompactLimit }),
                 ...(input.planUsageOnly === undefined
                   ? {}
                   : { planUsageOnly: input.planUsageOnly }),

@@ -53,6 +53,7 @@ import { ChatAttachment } from "./chatAttachment.ts";
 import { CodexAdmissionContext } from "./providerUsageLimits.ts";
 import { ClaudeKeepWarmHold } from "./claudeKeepWarm.fork.ts";
 import { ThreadAccountChoice } from "./threadAccount.fork.ts";
+import { CodexNativeAutoCompactLimit } from "./codexNativeAutoCompactLimit.fork.ts";
 import { ThreadReportTo } from "./threadReportTo.fork.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
 import { ThreadContextNote, ThreadContextNoteUpdate } from "./threadContextNote.fork.ts";
@@ -655,8 +656,13 @@ export const OrchestrationV2AppThread = Schema.Struct({
     Schema.Record(ProviderThreadId, Schema.Record(TrimmedNonEmptyString, IsoDateTime)),
   ),
   compactAfterIdle: Schema.optional(CodexIdleCompactionOverride),
-  /** Fork: tokens to auto-compact at, set by agents; null follows the model's default. */
+  /**
+   * Fork: the compaction threshold (`compactionThreshold` to agents), set by agents; null follows
+   * the model's default. Claude also auto-compacts at it; Codex only reminds the agent.
+   */
   autoCompactLimit: Schema.optional(Schema.NullOr(PositiveInt)),
+  /** Fork: Codex's native `model_auto_compact_token_limit` for this thread; null: Codex's own. */
+  codexNativeAutoCompactLimit: Schema.optional(Schema.NullOr(CodexNativeAutoCompactLimit)),
   modelSelection: ModelSelection,
   runtimeMode: RuntimeMode,
   interactionMode: ProviderInteractionMode,
@@ -3925,6 +3931,7 @@ export const OrchestrationV2Command = Schema.Union([
     planUsageOnly: Schema.optional(Schema.Boolean),
     compactAfterIdle: Schema.optional(CodexIdleCompactionOverride),
     autoCompactLimit: Schema.optional(PositiveInt),
+    codexNativeAutoCompactLimit: Schema.optional(CodexNativeAutoCompactLimit),
     branch: Schema.NullOr(GitRefName),
     worktreePath: Schema.NullOr(TrimmedNonEmptyString),
     toolOverrides: Schema.optional(ThreadToolOverrides),
@@ -4107,6 +4114,8 @@ export const OrchestrationV2Command = Schema.Union([
     compactAfterIdle: Schema.optional(CodexIdleCompactionOverride),
     /** Fork: null returns the thread to its model's default. */
     autoCompactLimit: Schema.optional(Schema.NullOr(PositiveInt)),
+    /** Fork: null returns the thread to Codex's configured or model default. */
+    codexNativeAutoCompactLimit: Schema.optional(Schema.NullOr(CodexNativeAutoCompactLimit)),
     /** Fork: marks or clears the thread as a coordinator for the quota router. */
     routerCoordinator: Schema.optional(Schema.Boolean),
     /** Fork: null stops reporting. */
@@ -4494,6 +4503,7 @@ export const OrchestrationV2Command = Schema.Union([
     planUsageOnly: Schema.optional(Schema.Boolean),
     compactAfterIdle: Schema.optional(CodexIdleCompactionOverride),
     autoCompactLimit: Schema.optional(PositiveInt),
+    codexNativeAutoCompactLimit: Schema.optional(CodexNativeAutoCompactLimit),
     // Defaults to settled_only; fire-and-forget wakes require always.
     completionWake: Schema.optional(Schema.Literals(["always", "settled_only"])),
     // Absent inherits the parent thread's own delegation policy.

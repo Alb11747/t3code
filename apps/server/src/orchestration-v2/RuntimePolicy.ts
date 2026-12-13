@@ -87,7 +87,13 @@ const threadAutoCompactLimit = (
   projectLimit: number | undefined,
 ) => {
   const limit = thread.autoCompactLimit ?? projectLimit;
-  return limit === undefined ? {} : { autoCompactLimit: limit };
+  return {
+    ...(limit === undefined ? {} : { autoCompactLimit: limit }),
+    // Codex's native limit has no project or provider default here; without one Codex uses its own.
+    ...(thread.codexNativeAutoCompactLimit == null
+      ? {}
+      : { codexNativeAutoCompactLimit: thread.codexNativeAutoCompactLimit }),
+  };
 };
 
 export function providerRuntimeMode(

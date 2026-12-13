@@ -481,6 +481,7 @@ export function runOrchestratorControlReadsForkSuite<E, S>({
         runtimeMode: "full-access",
         interactionMode: "default",
         autoCompactLimit: 250_000,
+        codexNativeAutoCompactLimit: 300_000,
         branch: null,
         worktreePath: null,
         createdBy: "agent",
@@ -490,7 +491,12 @@ export function runOrchestratorControlReadsForkSuite<E, S>({
         projections.getThread(threadId),
         (thread) => thread.autoCompactLimit,
       );
+      const nativeLimit = Effect.map(
+        projections.getThread(threadId),
+        (thread) => thread.codexNativeAutoCompactLimit,
+      );
       assert.equal(yield* limit, 250_000);
+      assert.equal(yield* nativeLimit, 300_000);
       const setLimit = (step: string, autoCompactLimit: number | null) =>
         orchestrator.dispatch({
           type: "thread.metadata.update",
@@ -507,6 +513,16 @@ export function runOrchestratorControlReadsForkSuite<E, S>({
         threadId,
         title: "Renamed",
       });
+      assert.equal(yield* limit, 400_000);
+      // The threshold and Codex's native limit change independently.
+      assert.equal(yield* nativeLimit, 300_000);
+      yield* orchestrator.dispatch({
+        type: "thread.metadata.update",
+        commandId: CommandId.make("auto-compact-limit-native-clear"),
+        threadId,
+        codexNativeAutoCompactLimit: null,
+      });
+      assert.isNull(yield* nativeLimit);
       assert.equal(yield* limit, 400_000);
       yield* setLimit("clear", null);
       assert.isNull(yield* limit);

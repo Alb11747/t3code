@@ -1852,6 +1852,13 @@ function codexStdioMcpServerNames(mcpServers: unknown): ReadonlyArray<string> {
     .map(([name]) => name);
 }
 
+/** Fork: the native auto-compact limit a thread config sends; null when it leaves Codex's own. */
+export function nativeCompactLimitFromConfig(config: unknown): number | null {
+  if (typeof config !== "object" || config === null) return null;
+  const limit = (config as Record<string, unknown>).model_auto_compact_token_limit;
+  return typeof limit === "number" ? limit : null;
+}
+
 export function codexThreadRuntimeParams(input: {
   readonly threadId: ThreadId | null;
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
@@ -1884,6 +1891,11 @@ export function codexThreadRuntimeParams(input: {
       ...(input.reasoningEffort === undefined
         ? {}
         : { model_reasoning_effort: input.reasoningEffort }),
+      // Fork: Codex reads it only when it loads the thread; the adapter reloads an idle thread
+      // whose loaded value differs. Without one, Codex's config or model default applies.
+      ...(input.runtimePolicy?.codexNativeAutoCompactLimit === undefined
+        ? {}
+        : { model_auto_compact_token_limit: input.runtimePolicy.codexNativeAutoCompactLimit }),
       // One app-server serves many threads, so the id goes in per-thread shell config, not its env.
       ...(input.threadId === null
         ? {}
@@ -2663,6 +2675,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         });
         const loadedFunding = new Map<string, CodexRouterHeaderKey>();
         const fundingFromConfig = codexRouterHeaderKeyFromConfig;
+        // Fork: the native auto-compact limit each loaded thread was loaded with (null: none sent).
+        const loadedNativeCompactLimit = new Map<string, number | null>();
+        // Fork: closings a turn-start reload created and alone holds. Codex 0.177 reports the
+        // thread notLoaded within milliseconds and sends no thread/closed once the reload resumes
+        // it, so the reload retires its own entry; a later unsubscribe that joins it keeps it.
+        const reloadClosings = new WeakSet<Deferred.Deferred<void>>();
         const now = yield* DateTime.now;
         const session = providerSession({
           providerSessionId: input.providerSessionId,
@@ -6824,6 +6842,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           Effect.gen(function* () {
             mcpSessionByNativeThread.delete(payload.threadId);
             loadedFunding.delete(payload.threadId);
+            loadedNativeCompactLimit.delete(payload.threadId);
             const closing = threadClosings.get(payload.threadId);
             threadClosings.delete(payload.threadId);
             pinnedStdioMcpServers.delete(payload.threadId);
@@ -9235,6 +9254,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           return false;
         });
 
+        // Fork: unloading kills a thread's background terminals and ends its active turn with any
+        // pending approval or question, so a native compact limit change waits until it is idle.
+        const nativeThreadBusy = Effect.fnUntraced(function* (nativeThreadId: string) {
+          const owns = (context: ActiveCodexTurnContext) =>
+            context.providerThread.nativeThreadRef?.nativeId === nativeThreadId;
+          if ([...(yield* Ref.get(activeTurns)).values()].some(owns)) return true;
+          return yield* hasRetainedWorkUnder(owns);
+        });
+
         // Fork: unloading kills the thread's background terminals (exit -1), so a change in
         // router work marks alone waits until that work ends; funding changes still reload.
         // Stale marks are harmless today: the quota router (e6de3f4) reads Delegate only for
@@ -9277,7 +9305,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           // A loaded thread ignores resume overrides, so a kept thread keeps its old headers.
           const keep = yield* keepsLoadedHeaders(threadId, previousFunding, requested);
           const funding = keep && previousFunding !== undefined ? previousFunding : requested;
-          if (previousFunding !== undefined && previousFunding !== funding) {
+          // Fork: a compact limit change reloads only at an idle turn start (nativeTurnStartParams),
+          // which needs no thread/closed; Codex 0.177 can send that a minute after unloading.
+          const previousLimit = loadedNativeCompactLimit.get(threadId);
+          const unloads = previousFunding !== undefined && previousFunding !== funding;
+          if (unloads) {
             yield* Effect.logInfo("orchestration-v2.codex-header-reload", {
               nativeThreadId: threadId,
               loaded: previousFunding,
@@ -9343,6 +9375,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               Effect.sync(() => {
                 pinStdioMcpServers(threadId, stdioMcpServers);
                 loadedFunding.set(threadId, funding);
+                // A thread still loaded ignored the resume's value and keeps the one it had.
+                loadedNativeCompactLimit.set(
+                  threadId,
+                  previousLimit !== undefined && !unloads
+                    ? previousLimit
+                    : nativeCompactLimitFromConfig(params.config),
+                );
                 if (!mcpSessionByNativeThread.has(threadId)) {
                   mcpSessionByNativeThread.set(threadId, mcpSessionId);
                 }
@@ -9357,10 +9396,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             // A resume may already wait on the pending entry; replacing it would strand that wait.
             const pending = threadClosings.get(nativeThreadId);
             const closing = pending ?? Deferred.makeUnsafe<void>();
+            if (pending !== undefined) reloadClosings.delete(pending);
             threadClosings.set(nativeThreadId, closing);
             const { status } = yield* client.request("thread/unsubscribe", {
               threadId: nativeThreadId,
             });
+            // Codex 0.177 unloads an unsubscribed thread at once (thread/closed can come a minute
+            // later), and the next resume loads it with that resume's config.
+            if (status === "unsubscribed") loadedNativeCompactLimit.delete(nativeThreadId);
             if (
               status === "notLoaded" ||
               (status === "notSubscribed" && pending === undefined && !confirmClosed)
@@ -9370,7 +9413,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               }
               mcpSessionByNativeThread.delete(nativeThreadId);
               pinnedStdioMcpServers.delete(nativeThreadId);
-              if (status === "notLoaded") loadedFunding.delete(nativeThreadId);
+              if (status === "notLoaded") {
+                loadedFunding.delete(nativeThreadId);
+                loadedNativeCompactLimit.delete(nativeThreadId);
+              }
               yield* Deferred.succeed(closing, undefined);
             }
             return closing;
@@ -9420,15 +9466,26 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             (funding === null || config !== undefined) &&
             nextKey !== previous &&
             !(yield* keepsLoadedHeaders(threadId, loadedFunding.get(threadId), nextKey));
+          const loadedLimit = loadedNativeCompactLimit.get(threadId);
+          const limitChanged =
+            loadedLimit !== undefined &&
+            loadedLimit !== (turnInput.runtimePolicy.codexNativeAutoCompactLimit ?? null) &&
+            !(yield* nativeThreadBusy(threadId));
           if (
             planChanged ||
+            limitChanged ||
             (stdioMcpServers !== undefined &&
               pinned !== undefined &&
               [...pinned].some((name) => !stdioMcpServers.includes(name)))
           ) {
-            // Only a fresh load drops the removed server's override.
+            // Only a fresh load drops the removed server's override or applies a new compact limit.
+            let reloadClosing: Deferred.Deferred<void> | undefined;
             if (!planChanged) {
-              yield* unsubscribeNativeThread(threadId);
+              const joined = threadClosings.has(threadId);
+              reloadClosing = yield* unsubscribeNativeThread(threadId);
+              if (!joined && threadClosings.get(threadId) === reloadClosing) {
+                reloadClosings.add(reloadClosing);
+              }
             }
             pinnedStdioMcpServers.delete(threadId);
             const { config } = codexThreadRuntimeParams({
@@ -9446,6 +9503,15 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               { excludeTurns: true, config },
               mcpSession?.providerSessionId,
             ).pipe(withAppServerDeadline("thread/resume"));
+            // The thread is loaded again: drop the entry without signalling an unload to anyone.
+            if (
+              reloadClosing !== undefined &&
+              reloadClosings.has(reloadClosing) &&
+              threadClosings.get(threadId) === reloadClosing
+            ) {
+              reloadClosings.delete(reloadClosing);
+              threadClosings.delete(threadId);
+            }
           }
           return yield* buildCodexTurnStartParams({
             models,
@@ -10132,6 +10198,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                       Effect.sync(() => {
                         pinStdioMcpServers(response.thread.id, stdioMcpServers);
                         loadedFunding.set(response.thread.id, fundingFromConfig(params.config));
+                        loadedNativeCompactLimit.set(
+                          response.thread.id,
+                          nativeCompactLimitFromConfig(params.config),
+                        );
                         mcpSessionByNativeThread.set(
                           response.thread.id,
                           mcpSession?.providerSessionId,
@@ -10565,6 +10635,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 mcpSessionByNativeThread.delete(nativeThreadId);
                 pinnedStdioMcpServers.delete(nativeThreadId);
                 loadedFunding.delete(nativeThreadId);
+                loadedNativeCompactLimit.delete(nativeThreadId);
               } else {
                 const closing = yield* unsubscribeNativeThread(nativeThreadId);
                 if (unloadInput.awaitClosed === true) yield* Deferred.await(closing);
@@ -11536,6 +11607,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               );
               mcpSessionByNativeThread.set(response.thread.id, mcpSession?.providerSessionId);
               loadedFunding.set(response.thread.id, fundingFromConfig(params.config));
+              loadedNativeCompactLimit.set(
+                response.thread.id,
+                nativeCompactLimitFromConfig(params.config),
+              );
               pinStdioMcpServers(response.thread.id, stdioMcpServers);
               let forkedThread = response.thread;
               if (boundary.rollbackTurnCount > 0) {

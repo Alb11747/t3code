@@ -319,6 +319,8 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
               <ThreadDetailsContext
                 usage={props.usage.contextWindow}
                 autoCompactLimit={props.usage.autoCompactLimit ?? null}
+                codexNativeAutoCompactLimit={props.usage.codexNativeAutoCompactLimit ?? null}
+                codexCompactionReminder={props.usage.codexCompactionReminder ?? null}
               />
             ) : null,
           machineLoad: visible.machineLoad ? (

@@ -22968,8 +22968,6 @@
   "b516a7e7c61d4421": "Compact first",
   "40507d6afe770146": "Switch now",
   "711d18cbcaac3673": "Auto-compact",
-  "aab1c62e9884a745": ["at ", ["tokens"]],
-  "5e203be2391697be": ["This thread compacts at ", ["tokens"], " tokens, a limit set for it."],
   "8d67ed342f39d189": "Open nested subagent in this chat",
   "89cd6d5531cbcf56": "Open reporting thread",
   "6b0e5fd8a45fc1ae": "Open the thread this one reports to",
@@ -23452,5 +23450,19 @@
   "8b276c8eecc61ac3": [["count"], " held"],
   "a6317d124074f0c0": [["status"], " · ", ["label"]],
   "aee7bdeaf9d03f52": ["Waiting on a subagent · ", ["status"]],
-  "25ff812e57026e67": [["title"], " · ", ["stalled"]]
+  "25ff812e57026e67": [["title"], " · ", ["stalled"]],
+  "978d22c568bf627c": ["requested ", ["tokens"]],
+  "c70b86d9ba16646e": [
+    ["tokens"],
+    " tokens requested for this thread. Claude Code compacts near it, and the agent is reminded to compact there."
+  ],
+  "7efe1cead341045d": [
+    ["tokens"],
+    " tokens requested for this thread. Codex applies it once no work is running and may cap it, so compaction can start earlier."
+  ],
+  "7ea1a20f73d09406": "Reminder",
+  "140af170223d0d42": [
+    ["tokens"],
+    " tokens requested for this thread. The agent is reminded to compact there; Codex does not compact at it."
+  ]
 }

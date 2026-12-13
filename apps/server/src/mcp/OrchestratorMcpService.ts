@@ -205,6 +205,7 @@ import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlTo
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
+import { compactionThresholdOf } from "./compactionLimits.fork.ts";
 import * as FamilyAliases from "./modelFamilyAliases.fork.ts";
 
 // Return recoverable handles before common MCP client timeouts expire.
@@ -3404,6 +3405,7 @@ const make = Effect.gen(function* () {
       restore: <X, E, R>(effect: Effect.Effect<X, E, R>) => Effect.Effect<X, E, R>,
     ) => Effect.Effect<A, OrchestratorMcpFailure>,
   ) {
+    const compactionThreshold = yield* compactionThresholdOf(input.target ?? {});
     const projectId = input.target?.projectId ?? parent.thread.projectId;
     const crossProject = projectId !== parent.thread.projectId;
     if (crossProject)
@@ -3609,9 +3611,10 @@ const make = Effect.gen(function* () {
             ...(input.target?.compactAfterIdle === undefined
               ? {}
               : { compactAfterIdle: input.target.compactAfterIdle }),
-            ...(input.target?.autoCompactLimit === undefined
+            ...(compactionThreshold === undefined ? {} : { autoCompactLimit: compactionThreshold }),
+            ...(input.target?.codexNativeAutoCompactLimit === undefined
               ? {}
-              : { autoCompactLimit: input.target.autoCompactLimit }),
+              : { codexNativeAutoCompactLimit: input.target.codexNativeAutoCompactLimit }),
             ...(input.target?.planUsageOnly === undefined
               ? {}
               : { planUsageOnly: input.target.planUsageOnly }),
@@ -4356,6 +4359,7 @@ const make = Effect.gen(function* () {
           scheduledTasks: true,
           maxBatchThreads: 20,
           launchAccount: true,
+          codexNativeAutoCompactLimit: true,
           planUsageOnly: true,
         },
       };
@@ -4764,6 +4768,10 @@ const make = Effect.gen(function* () {
     createThreads: Effect.fn("OrchestratorMcpService.createThreads")(
       function* (callerScope, input) {
         const { scope, parent } = yield* loadThreadCaller(callerScope, "create_threads");
+        // Fork: a conflicting alias fails the batch before any thread exists.
+        yield* Effect.forEach(input.threads, (request) =>
+          compactionThresholdOf(request.target ?? {}),
+        );
         const parentRun = ThreadManagementService.latestActiveRun(parent);
         if (
           parentRun === undefined ||
@@ -4868,6 +4876,7 @@ const make = Effect.gen(function* () {
                       text: request.prompt,
                       attachments: [],
                     };
+              const compactionThreshold = yield* compactionThresholdOf(request.target ?? {});
               if (request.reportOn !== undefined && request.reportTo === undefined)
                 return yield* failure("invalid_request", "reportOn needs reportTo.");
               const reportTo =
@@ -4899,9 +4908,12 @@ const make = Effect.gen(function* () {
                   ...(request.target?.compactAfterIdle === undefined
                     ? {}
                     : { compactAfterIdle: request.target.compactAfterIdle }),
-                  ...(request.target?.autoCompactLimit === undefined
+                  ...(compactionThreshold === undefined
                     ? {}
-                    : { autoCompactLimit: request.target.autoCompactLimit }),
+                    : { autoCompactLimit: compactionThreshold }),
+                  ...(request.target?.codexNativeAutoCompactLimit === undefined
+                    ? {}
+                    : { codexNativeAutoCompactLimit: request.target.codexNativeAutoCompactLimit }),
                   ...(request.target?.planUsageOnly === undefined
                     ? {}
                     : { planUsageOnly: request.target.planUsageOnly }),

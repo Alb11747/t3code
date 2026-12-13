@@ -59,6 +59,7 @@ import {
   readProjectAutoCompactLimits,
   saveProjectAutoCompactLimits,
 } from "./autoCompactLimits.fork.ts";
+import { compactionThresholdOf } from "../../compactionLimits.fork.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestrationMcp from "../../OrchestratorMcpService.ts";
 import { firstLineTitle } from "../../firstLineTitle.ts";
@@ -529,6 +530,7 @@ const launchesThread = McpToolAccess.startsThreads(
           )?.supportedRuntimeModes,
         });
       }
+      const compactionThreshold = yield* compactionThresholdOf(input);
       const result = yield* ThreadMessageIntake.launchThread({
         commandId,
         threadId,
@@ -550,9 +552,10 @@ const launchesThread = McpToolAccess.startsThreads(
         ...(input.compactAfterIdle === undefined
           ? {}
           : { compactAfterIdle: input.compactAfterIdle }),
-        ...(input.autoCompactLimit === undefined
+        ...(compactionThreshold === undefined ? {} : { autoCompactLimit: compactionThreshold }),
+        ...(input.codexNativeAutoCompactLimit === undefined
           ? {}
-          : { autoCompactLimit: input.autoCompactLimit }),
+          : { codexNativeAutoCompactLimit: input.codexNativeAutoCompactLimit }),
         ...(input.planUsageOnly === undefined ? {} : { planUsageOnly: input.planUsageOnly }),
         ...(input.coordinator === true ? { routerCoordinator: true } : {}),
         ...(reportTo === undefined ? {} : { reportTo }),

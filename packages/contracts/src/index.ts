@@ -82,6 +82,7 @@ export * from "./scheduledTaskScript.fork.ts";
 export * from "./fyiFlush.fork.ts";
 export * from "./idleCompactionRun.fork.ts";
 export * from "./projectAutoCompactLimits.fork.ts";
+export * from "./codexNativeAutoCompactLimit.fork.ts";
 export * from "./milestones.ts";
 export * from "./workflow.ts";
 export * from "./worktreeMcp.ts";

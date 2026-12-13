@@ -34,7 +34,21 @@ it("shows a thread's custom auto-compact limit beside its context", async () => 
     <ThreadDetailsContext usage={usage} autoCompactLimit={200_000} />,
   );
   await expect.element(page.getByText("Auto-compact")).toBeVisible();
-  await expect.element(page.getByText("at 200k")).toBeVisible();
+  await expect.element(page.getByText("requested 200k")).toBeVisible();
+});
+
+it("labels a Codex native limit as requested, not a promised trigger", async () => {
+  await using _screen = await render(
+    <ThreadDetailsContext
+      usage={usage}
+      codexNativeAutoCompactLimit={300_000}
+      codexCompactionReminder={150_000}
+    />,
+  );
+  await expect.element(page.getByText("requested 300k")).toBeVisible();
+  // The reminder threshold shows on its own row, apart from Codex's native limit.
+  await expect.element(page.getByText("Reminder")).toBeVisible();
+  await expect.element(page.getByText("requested 150k")).toBeVisible();
 });
 
 it("shows no limit row for a thread that follows its model", async () => {

@@ -3260,6 +3260,328 @@ export function runCodexBackgroundForkSuite({
         ),
       ),
   );
+
+  // Fork: Codex reads model_auto_compact_token_limit only when it loads a thread (pinned 0.177.4
+  // ignores it on a loaded thread's resume), so a change reloads the thread, but never while its
+  // background command runs, because unloading kills it.
+  it.effect("applies a native compact limit change by reloading only an idle Codex thread", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const preamble = (nativeTurnId: string, prompt: string) =>
+          codexReplayPreamble({ nativeThreadId: BG_NATIVE_THREAD, nativeTurnId, prompt });
+        const initial = preamble(BG_NATIVE_TURN, BG_PROMPT);
+        const entries = initial.slice(0, 3);
+        let id = 2;
+        const exchange = (method: string, params: unknown, result: unknown) => {
+          entries.push(
+            { type: "expect_outbound", label: method, frame: { id, method, params } },
+            { type: "emit_inbound", label: method, frame: { id, result } },
+          );
+          id += 1;
+        };
+        const workspaceConfig = () =>
+          exchange(
+            "config/read",
+            { cwd: CODEX_TEST_RUNTIME_POLICY.cwd, includeLayers: false },
+            { config: {}, origins: {} },
+          );
+        const promptTurn = (turnId: string, prompt: string) => {
+          const [request, response, started] = preamble(turnId, prompt).slice(5);
+          entries.push(
+            withReplayRequestId(request!, id),
+            withReplayRequestId(response!, id),
+            started!,
+          );
+          id += 1;
+        };
+        const bgEntry = (label: string) => {
+          const entry = backgroundExecTranscript.entries.find(
+            (candidate) => "label" in candidate && candidate.label === label,
+          );
+          assert(entry?.type === "emit_inbound");
+          return entry;
+        };
+        const reload = (config: Record<string, unknown>) => {
+          exchange(
+            "thread/unsubscribe",
+            { threadId: BG_NATIVE_THREAD },
+            { status: "unsubscribed" },
+          );
+          exchange(
+            "thread/resume",
+            {
+              threadId: BG_NATIVE_THREAD,
+              excludeTurns: true,
+              config: { ...CodexAdapterV2.CODEX_THREAD_CONFIG, ...config },
+            },
+            codexReplayThreadResult({ nativeThreadId: BG_NATIVE_THREAD, forkedFromId: null }),
+          );
+        };
+        const completeTurn = (turnId: string) =>
+          entries.push({
+            type: "emit_inbound",
+            label: `${turnId} turn/completed`,
+            frame: {
+              method: "turn/completed",
+              params: {
+                threadId: BG_NATIVE_THREAD,
+                turn: makeCodexReplayTurn({ id: turnId, status: "completed" }),
+              },
+            },
+          });
+
+        workspaceConfig();
+        entries.push(withReplayRequestId(initial[3]!, id), withReplayRequestId(initial[4]!, id));
+        id += 1;
+        exchange(
+          "thread/name/set",
+          { threadId: BG_NATIVE_THREAD, name: CODEX_TEST_THREAD_TITLE },
+          {},
+        );
+        // The thread loaded without a limit, so the first limited turn reloads it.
+        workspaceConfig();
+        reload({ model_auto_compact_token_limit: 300_000 });
+        promptTurn(BG_NATIVE_TURN, BG_PROMPT);
+        entries.push(
+          bgEntry("item/started/command"),
+          bgEntry("item/completed/root-answer"),
+          bgEntry("turn/completed"),
+          ...backgroundTerminalLive(id),
+        );
+        id += 1;
+        // Clearing it while the command runs keeps the thread loaded.
+        workspaceConfig();
+        promptTurn("cleared-turn", "Cleared");
+        completeTurn("cleared-turn");
+        entries.push({ ...bgEntry("item/completed/command-late"), afterMs: 0 });
+        // Once the command ended, the next start returns the thread to Codex's own limit.
+        workspaceConfig();
+        reload({});
+        promptTurn("reloaded-turn", "Reloaded");
+        completeTurn("reloaded-turn");
+
+        const requests: string[] = [];
+        const harness = yield* makeCodexReplayHarness(
+          {
+            ...makeCodexReplayTranscript({ scenario: "codex-native-compact-limit", entries }),
+            exactRequests: true,
+          },
+          undefined,
+          (method) => Effect.sync(() => void requests.push(method)),
+        );
+        const makeTurn = (attempt: string, text: string) =>
+          makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: DateTime.makeUnsafe("2026-12-13T12:00:00Z"),
+            attemptId: RunAttemptId.make(attempt),
+            text,
+          });
+        const limited = makeTurn("limited", BG_PROMPT);
+        yield* harness.runtime.startTurn({
+          ...limited,
+          runtimePolicy: { ...limited.runtimePolicy, codexNativeAutoCompactLimit: 300_000 },
+        });
+        yield* harness.awaitTerminal(1);
+        yield* harness.runtime.startTurn(makeTurn("cleared", "Cleared"));
+        yield* harness.awaitTerminal(2);
+        const commandStatuses = () =>
+          harness.events.flatMap((event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "command_execution"
+              ? [event.turnItem.status]
+              : [],
+          );
+        yield* harness.until(() => commandStatuses().at(-1) === "completed");
+        assert.deepEqual(
+          requests.filter((method) => method === "thread/unsubscribe"),
+          ["thread/unsubscribe"],
+        );
+        yield* harness.runtime.startTurn(makeTurn("reloaded", "Reloaded"));
+        yield* harness.awaitTerminal(3);
+        assert.deepEqual(
+          requests.filter((method) => method === "thread/unsubscribe"),
+          ["thread/unsubscribe", "thread/unsubscribe"],
+        );
+        assert.deepEqual(commandStatuses(), ["running", "completed"]);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            ServerSettings.layerTest({}),
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    ),
+  );
+
+  // Fork: pinned Codex 0.177.4 reports notLoaded within milliseconds of a limit reload's
+  // thread/unsubscribe, the immediate resume succeeds, and no thread/closed follows (offline CLI
+  // probe, Dec 13, 2026). A closing left pending by that reload made keepsLoadedHeaders treat the
+  // loaded thread as unloading, so a later mark-only change unloaded it under a running command.
+  it.effect("keeps a limit-reloaded Codex thread loaded for a later mark-only change", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const preamble = (nativeTurnId: string, prompt: string) =>
+          codexReplayPreamble({ nativeThreadId: BG_NATIVE_THREAD, nativeTurnId, prompt });
+        const initial = preamble(BG_NATIVE_TURN, BG_PROMPT);
+        const entries = initial.slice(0, 3);
+        let id = 2;
+        const exchange = (method: string, params: unknown, result: unknown) => {
+          entries.push(
+            { type: "expect_outbound", label: method, frame: { id, method, params } },
+            { type: "emit_inbound", label: method, frame: { id, result } },
+          );
+          id += 1;
+        };
+        const hubConfig = () =>
+          exchange(
+            "config/read",
+            { cwd: CODEX_TEST_RUNTIME_POLICY.cwd, includeLayers: false },
+            {
+              config: {
+                model_provider: "fixture",
+                model_providers: { fixture: { base_url: "http://127.0.0.1:8899/v1" } },
+              },
+              origins: {},
+            },
+          );
+        const promptTurn = (turnId: string, prompt: string) => {
+          const [request, response, started] = preamble(turnId, prompt).slice(5);
+          entries.push(
+            withReplayRequestId(request!, id),
+            withReplayRequestId(response!, id),
+            started!,
+          );
+          id += 1;
+        };
+        const bgEntry = (label: string) => {
+          const entry = backgroundExecTranscript.entries.find(
+            (candidate) => "label" in candidate && candidate.label === label,
+          );
+          assert(entry?.type === "emit_inbound");
+          return entry;
+        };
+        const completeTurn = (turnId: string) =>
+          entries.push({
+            type: "emit_inbound",
+            label: `${turnId} turn/completed`,
+            frame: {
+              method: "turn/completed",
+              params: {
+                threadId: BG_NATIVE_THREAD,
+                turn: makeCodexReplayTurn({ id: turnId, status: "completed" }),
+              },
+            },
+          });
+
+        hubConfig();
+        entries.push(withReplayRequestId(initial[3]!, id), withReplayRequestId(initial[4]!, id));
+        id += 1;
+        exchange(
+          "thread/name/set",
+          { threadId: BG_NATIVE_THREAD, name: CODEX_TEST_THREAD_TITLE },
+          {},
+        );
+        // The limit reload: unsubscribed, then resumed at once, with no thread/closed.
+        hubConfig();
+        exchange("thread/unsubscribe", { threadId: BG_NATIVE_THREAD }, { status: "unsubscribed" });
+        exchange(
+          "thread/resume",
+          {
+            threadId: BG_NATIVE_THREAD,
+            excludeTurns: true,
+            config: {
+              ...CodexAdapterV2.CODEX_THREAD_CONFIG,
+              model_auto_compact_token_limit: 300_000,
+            },
+          },
+          codexReplayThreadResult({ nativeThreadId: BG_NATIVE_THREAD, forkedFromId: null }),
+        );
+        promptTurn(BG_NATIVE_TURN, BG_PROMPT);
+        entries.push(
+          bgEntry("item/started/command"),
+          bgEntry("item/completed/root-answer"),
+          bgEntry("turn/completed"),
+          ...backgroundTerminalLive(id),
+        );
+        id += 1;
+        // Router marks change while the command runs: the thread stays loaded.
+        hubConfig();
+        promptTurn("marked-turn", "Marked");
+        completeTurn("marked-turn");
+        entries.push({ ...bgEntry("item/completed/command-late"), afterMs: 0 });
+
+        const requests: string[] = [];
+        const harness = yield* makeCodexReplayHarness(
+          {
+            ...makeCodexReplayTranscript({ scenario: "codex-limit-then-marks", entries }),
+            exactRequests: true,
+          },
+          undefined,
+          (method) => Effect.sync(() => void requests.push(method)),
+        );
+        const makeTurn = (attempt: string, text: string) =>
+          makeCodexTestTurnInput({
+            threadId: harness.threadId,
+            providerThread: harness.providerThread,
+            now: DateTime.makeUnsafe("2026-12-13T12:00:00Z"),
+            attemptId: RunAttemptId.make(attempt),
+            text,
+          });
+        const limited = makeTurn("limited", BG_PROMPT);
+        yield* harness.runtime.startTurn({
+          ...limited,
+          runtimePolicy: { ...limited.runtimePolicy, codexNativeAutoCompactLimit: 300_000 },
+        });
+        yield* harness.awaitTerminal(1);
+        const marked = makeTurn("marked", "Marked");
+        yield* harness.runtime.startTurn({
+          ...marked,
+          runtimePolicy: {
+            ...marked.runtimePolicy,
+            codexNativeAutoCompactLimit: 300_000,
+            routerDelegate: true,
+            routerWorker: true,
+          },
+        });
+        yield* harness.awaitTerminal(2);
+        const commandStatuses = () =>
+          harness.events.flatMap((event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "command_execution"
+              ? [event.turnItem.status]
+              : [],
+          );
+        yield* harness.until(() => commandStatuses().at(-1) === "completed");
+        assert.deepEqual(
+          requests.filter((method) => method === "thread/unsubscribe"),
+          ["thread/unsubscribe"],
+        );
+        assert.deepEqual(commandStatuses(), ["running", "completed"]);
+      }).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            ServerSettings.layerTest({
+              usageLimitSources: {
+                [UsageLimitSourceId.make("fixture")]: {
+                  kind: "cliproxy",
+                  enabled: true,
+                  url: "http://127.0.0.1:8899",
+                  managementKey: "",
+                },
+              },
+            }),
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 export function runCodexGoalsForkSuite({

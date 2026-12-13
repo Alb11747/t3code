@@ -10,6 +10,7 @@ import {
   OrchestratorMcpThreadStall,
 } from "./claudeKeepWarm.fork.ts";
 import { AccountName, UsageWindowKey } from "./threadAccount.fork.ts";
+import { CodexNativeAutoCompactLimit } from "./codexNativeAutoCompactLimit.fork.ts";
 import {
   ContextTransferId,
   EnvironmentId,
@@ -129,11 +130,20 @@ export const OrchestratorMcpLaunchAccountFields = {
   ),
 };
 
-/** Fork: older environments ignore it. */
-export const OrchestratorMcpAutoCompactLimit = Schema.optional(
+/** Fork: older environments read only the `autoCompactLimit` alias; forwarding rewrites it. */
+export const OrchestratorMcpCompactionThreshold = Schema.optional(
   PositiveInt.annotate({
-    description:
-      "Compaction threshold in tokens. Advisory on Codex, automatic on Claude. Omit to use the default.",
+    description: "Tokens. Codex: a reminder only. Claude: also Claude Code's auto-compact point.",
+  }),
+);
+
+export const OrchestratorMcpAutoCompactLimit = Schema.optional(
+  PositiveInt.annotate({ description: "Alias of compactionThreshold." }),
+);
+
+export const OrchestratorMcpCodexNativeAutoCompactLimit = Schema.optional(
+  CodexNativeAutoCompactLimit.annotate({
+    description: "Codex only: native `model_auto_compact_token_limit`; Codex may cap it.",
   }),
 );
 
@@ -148,7 +158,7 @@ export const OrchestratorMcpBooleanOrOnce = Schema.Union([
 
 export const OrchestratorMcpCompactAfterIdle = Schema.optional(
   OrchestratorMcpBooleanOrOnce.annotate({
-    description: "Deprecated. Ignored by newer servers. Set autoCompactLimit for Codex compaction.",
+    description: "Deprecated and ignored. See compactionThreshold and codexNativeAutoCompactLimit.",
   }),
 );
 
@@ -282,7 +292,9 @@ export const OrchestratorMcpTarget = Schema.Struct({
     }),
   ),
   ...OrchestratorMcpLaunchAccountFields,
+  compactionThreshold: OrchestratorMcpCompactionThreshold,
   autoCompactLimit: OrchestratorMcpAutoCompactLimit,
+  codexNativeAutoCompactLimit: OrchestratorMcpCodexNativeAutoCompactLimit,
   planUsageOnly: Schema.optional(
     Schema.Boolean.annotate({
       description:
@@ -1261,6 +1273,8 @@ export const OrchestratorMcpCapabilitiesResult = Schema.Struct({
     /** Fork: launches take `account`; absent from environments that would ignore it. */
     launchAccount: Schema.optional(Schema.Boolean),
     planUsageOnly: Schema.optional(Schema.Boolean),
+    /** Fork: threads take `codexNativeAutoCompactLimit`; absent where it would be ignored. */
+    codexNativeAutoCompactLimit: Schema.optional(Schema.Boolean),
   }),
 });
 export type OrchestratorMcpCapabilitiesResult = typeof OrchestratorMcpCapabilitiesResult.Type;

@@ -52,8 +52,12 @@ export interface ThreadDetailsUsageInput {
   readonly providers: readonly ServerProvider[];
   readonly sources: UsageLimitSourceSnapshots;
   readonly contextWindow: ContextWindowSnapshot | null;
-  /** Fork: tokens this thread auto-compacts at, set by an agent; null follows the model. */
+  /** Fork: Claude's requested compaction threshold for this thread; null follows the model. */
   readonly autoCompactLimit?: number | null;
+  /** Fork: Codex's requested native auto-compact limit for this thread; null: Codex's own. */
+  readonly codexNativeAutoCompactLimit?: number | null;
+  /** Fork: Codex's requested compaction reminder threshold, which compacts nothing itself. */
+  readonly codexCompactionReminder?: number | null;
 }
 
 export type UsageTone = "error" | "warning" | null;
@@ -71,7 +75,10 @@ export function ThreadDetailsUsage({
   model,
   providers,
   sources,
-}: Omit<ThreadDetailsUsageInput, "contextWindow" | "autoCompactLimit"> & {
+}: Omit<
+  ThreadDetailsUsageInput,
+  "contextWindow" | "autoCompactLimit" | "codexNativeAutoCompactLimit" | "codexCompactionReminder"
+> & {
   readonly environmentId: EnvironmentId;
 }) {
   const gt = useGT();
@@ -195,16 +202,23 @@ function UsageAccessRow({
 export function ThreadDetailsContext({
   usage,
   autoCompactLimit = null,
+  codexNativeAutoCompactLimit = null,
+  codexCompactionReminder = null,
 }: {
   readonly usage: ContextWindowSnapshot;
   readonly autoCompactLimit?: number | null;
+  readonly codexNativeAutoCompactLimit?: number | null;
+  readonly codexCompactionReminder?: number | null;
 }) {
   const maxTokens = usage.maxTokens != null && usage.maxTokens > 0 ? usage.maxTokens : null;
   const used =
     maxTokens !== null && usage.usedPercentage !== null
       ? Math.round(Math.max(0, Math.min(100, usage.usedPercentage)))
       : null;
-  const threshold = autoCompactLimit ?? usage.autoCompactThreshold ?? null;
+  // A provider-reported point wins over Codex's requested limit, which Codex may cap.
+  const threshold =
+    autoCompactLimit ?? usage.autoCompactThreshold ?? codexNativeAutoCompactLimit ?? null;
+  const requestedLimit = autoCompactLimit ?? codexNativeAutoCompactLimit;
   const tick =
     maxTokens !== null && threshold !== null && threshold > 0 && threshold < maxTokens
       ? (threshold / maxTokens) * 100
@@ -254,15 +268,30 @@ export function ThreadDetailsContext({
             </>
           }
         />
-        {autoCompactLimit !== null ? (
+        {requestedLimit !== null ? (
           <UsageRow
             label={gt({ context: "context window row label" })`Auto-compact`}
             fill={null}
             tone={null}
-            value={gt`at ${{ tokens: formatContextWindowTokens(autoCompactLimit, formattingLocale) }}`}
+            value={gt`requested ${{ tokens: formatContextWindowTokens(requestedLimit, formattingLocale) }}`}
             tooltip={
               <span className="text-foreground">
-                {gt`This thread compacts at ${{ tokens: autoCompactLimit.toLocaleString(locale) }} tokens, a limit set for it.`}
+                {autoCompactLimit !== null
+                  ? gt`${{ tokens: autoCompactLimit.toLocaleString(locale) }} tokens requested for this thread. Claude Code compacts near it, and the agent is reminded to compact there.`
+                  : gt`${{ tokens: requestedLimit.toLocaleString(locale) }} tokens requested for this thread. Codex applies it once no work is running and may cap it, so compaction can start earlier.`}
+              </span>
+            }
+          />
+        ) : null}
+        {codexCompactionReminder !== null ? (
+          <UsageRow
+            label={gt({ context: "context window row label" })`Reminder`}
+            fill={null}
+            tone={null}
+            value={gt`requested ${{ tokens: formatContextWindowTokens(codexCompactionReminder, formattingLocale) }}`}
+            tooltip={
+              <span className="text-foreground">
+                {gt`${{ tokens: codexCompactionReminder.toLocaleString(locale) }} tokens requested for this thread. The agent is reminded to compact there; Codex does not compact at it.`}
               </span>
             }
           />

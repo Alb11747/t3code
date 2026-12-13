@@ -5682,6 +5682,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ...(command.autoCompactLimit === undefined
         ? {}
         : { autoCompactLimit: command.autoCompactLimit }),
+      ...(command.codexNativeAutoCompactLimit === undefined
+        ? {}
+        : { codexNativeAutoCompactLimit: command.codexNativeAutoCompactLimit }),
       ...initialPlanUsagePolicy(codex, command.planUsageOnly),
       branch: command.branch,
       worktreePath: command.worktreePath,
@@ -6982,6 +6985,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(command.autoCompactLimit === undefined
               ? {}
               : { autoCompactLimit: command.autoCompactLimit }),
+            ...(command.codexNativeAutoCompactLimit === undefined
+              ? {}
+              : { codexNativeAutoCompactLimit: command.codexNativeAutoCompactLimit }),
             ...(command.planUsageOnly === undefined || codexUsageAlias
               ? {}
               : { planUsageOnly: command.planUsageOnly }),
@@ -13224,6 +13230,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.autoCompactLimit === undefined
           ? {}
           : { autoCompactLimit: command.autoCompactLimit }),
+        ...(command.codexNativeAutoCompactLimit === undefined
+          ? {}
+          : { codexNativeAutoCompactLimit: command.codexNativeAutoCompactLimit }),
         ...initialPlanUsagePolicy(targetAdapter.driver === "codex", command.planUsageOnly),
       };
       const task: OrchestrationV2Subagent = {
