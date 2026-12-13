@@ -2843,12 +2843,26 @@ export default function ChatView(props: ChatViewProps) {
       entry.enabled &&
       entry.isAvailable,
   );
-  const pendingHandoff = resolvePendingHandoff(
-    serverProjection,
-    pendingHandoffSelectionUsable ? pendingHandoffSelection : null,
-    providerStatuses,
-    freshSessionPending,
-  );
+  const handoffFor = (delivery: "queue" | "immediate") =>
+    resolvePendingHandoff(
+      serverProjection,
+      pendingHandoffSelectionUsable ? pendingHandoffSelection : null,
+      providerStatuses,
+      freshSessionPending,
+      delivery,
+    );
+  const queuedHandoff = handoffFor("queue");
+  const pendingHandoff = (
+    phase !== "running"
+      ? !serverProjection?.runs.some(
+          (run) => run.status === "queued" && !run.queueHeld && !run.inboxOnly,
+        )
+      : canSteer &&
+        !sendQueuesBehindSetup &&
+        (settings.followUpBehavior !== "queue" || pendingApprovals.length > 0)
+  )
+    ? handoffFor("immediate")
+    : queuedHandoff;
   const compactThreadUnavailable =
     !canOperateThread ||
     !activeThread ||
@@ -2880,7 +2894,7 @@ export default function ChatView(props: ChatViewProps) {
   });
   const resumeCompaction =
     compactFirstSupported &&
-    pendingHandoff === null &&
+    queuedHandoff === null &&
     !freshSessionPending &&
     resumeCompactionProviderThread?.driver === "claudeAgent" &&
     resumeCompactionContext &&
@@ -2928,7 +2942,7 @@ export default function ChatView(props: ChatViewProps) {
     compactFirstSupported &&
     !compactThreadUnavailable &&
     !queuedRunEdit.isEditing &&
-    pendingHandoff === null &&
+    queuedHandoff === null &&
     multipleModelSelections === null &&
     !freshSessionPending;
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
@@ -3485,6 +3499,11 @@ export default function ChatView(props: ChatViewProps) {
     isGitRepo,
     knownIsGitRepo,
     phase,
+    activeRunRef: {
+      runs: serverProjection?.runs ?? [],
+      activeRunId: activeRuntime?.activeRunId ?? null,
+      canSteer,
+    },
     runtimeMode,
     sendEnvMode,
     worktreeRepositories,

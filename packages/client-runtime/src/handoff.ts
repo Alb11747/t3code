@@ -25,11 +25,16 @@ export type HandoffTimelineRun = Pick<
 export type HandoffEndpoints = ReturnType<typeof resolveHandoffEndpoints>;
 
 export function resolvePendingHandoff(
-  projection: Pick<ThreadStructure, "runs" | "visibleTurnItems"> | null | undefined,
+  projection:
+    | (Pick<ThreadStructure, "thread" | "providerThreads" | "runs" | "visibleTurnItems"> &
+        Partial<Pick<ThreadStructure, "messages">>)
+    | null
+    | undefined,
   selection: ModelSelection | null | undefined,
   providers: ReadonlyArray<ServerProvider>,
   // `/clear` armed a fresh session for the next message.
   freshSession = false,
+  delivery: "immediate" | "queue" = "immediate",
 ): HandoffEndpoints | null {
   // A thread with an empty timeline has nothing to hand off. Any loaded row
   // counts: paging can leave a window of only tool rows.
@@ -51,13 +56,9 @@ export function resolvePendingHandoff(
   ) {
     return null;
   }
-  // The handoff row is committed before the provider starts. Use its destination
-  // during startup so the footer does not duplicate the committed handoff.
-  const from = projection.runs.findLast(
-    (run) =>
-      run.status !== "rolled_back" &&
-      (run.startedAt !== null || (run.status === "starting" && run.contextHandoffId !== null)),
-  )?.modelSelection;
+  const from =
+    (delivery === "queue" ? queuedSource(projection) : undefined) ??
+    resolveConversationSource(projection);
   if (from === undefined || selection == null) return null;
   const source = providers.find((provider) => provider.instanceId === from.instanceId);
   const target = providers.find((provider) => provider.instanceId === selection.instanceId);
@@ -67,6 +68,85 @@ export function resolvePendingHandoff(
       source.driver !== target?.driver ||
       source.continuation.groupKey !== target.continuation?.groupKey);
   return needsHandoff ? { from: [from], to: selection } : null;
+}
+
+// A queued send runs after earlier choices. A steer can still join the current turn.
+// As in queueTailModelSelection, a wake following the conversation makes no choice of its own.
+function queuedSource(
+  projection: Pick<ThreadStructure, "runs"> & Partial<Pick<ThreadStructure, "messages">>,
+) {
+  let tail: OrchestrationV2Run | undefined;
+  let source: OrchestrationV2Run | undefined;
+  for (const run of projection.runs) {
+    // Promotion covers delivered runs. A cancelled start or a held retry contributed no content.
+    if (
+      run.status !== "rolled_back" &&
+      run.status !== "queued" &&
+      (run.startedAt !== null ||
+        run.status === "completed" ||
+        run.status === "failed" ||
+        run.status === "interrupted" ||
+        (run.status === "starting" && run.contextHandoffId !== null)) &&
+      (source === undefined || run.ordinal > source.ordinal)
+    )
+      source = run;
+    if (run.status !== "queued" || run.queueHeld || run.inboxOnly) continue;
+    const message = projection.messages?.find((entry) => entry.id === run.userMessageId);
+    if (
+      message?.delegatedCompletion !== undefined ||
+      message?.followsThreadSelection ||
+      (message?.notification?.source.kind === "monitor" &&
+        !(message.createdBy === "agent" && message.creationSource === "provider"))
+    )
+      continue;
+    const position = run.queuePosition ?? run.ordinal;
+    if (
+      tail === undefined ||
+      position > (tail.queuePosition ?? tail.ordinal) ||
+      (position === (tail.queuePosition ?? tail.ordinal) && run.ordinal > tail.ordinal)
+    )
+      tail = run;
+  }
+  return (tail ?? source)?.modelSelection;
+}
+
+/**
+ * The conversation a send now continues. The server switches providers when the selection leaves
+ * the thread's active provider thread, so mirror that. A handoff run that is requeued, failed or
+ * cancelled before it started still left the conversation on its destination.
+ */
+function resolveConversationSource(
+  projection: Pick<ThreadStructure, "thread" | "providerThreads" | "runs">,
+): { readonly instanceId: ProviderInstanceId; readonly model?: string | undefined } | undefined {
+  const active = projection.providerThreads.find(
+    (thread) => thread.id === projection.thread.activeProviderThreadId,
+  );
+  // Windowed snapshots append older updates. An unsent model choice is not a source.
+  type Run = ThreadStructure["runs"][number];
+  let latest: Run | undefined;
+  let activeRun: Run | undefined;
+  for (const run of projection.runs) {
+    if (run.status === "rolled_back" || (run.startedAt === null && run.contextHandoffId === null)) {
+      continue;
+    }
+    if (latest === undefined || run.ordinal > latest.ordinal) latest = run;
+    if (
+      run.providerInstanceId === active?.providerInstanceId &&
+      (activeRun === undefined || run.ordinal > activeRun.ordinal)
+    ) {
+      activeRun = run;
+    }
+  }
+  // A run newer than the active thread's last run means this projection has not caught up yet.
+  if (
+    active === undefined ||
+    (latest !== undefined &&
+      latest.providerThreadId !== active.id &&
+      latest.ordinal > (active.lastRunOrdinal ?? 0))
+  ) {
+    return latest?.modelSelection;
+  }
+  return { instanceId: active.providerInstanceId, model: activeRun?.modelSelection.model };
 }
 
 export function resolveHandoffEndpoints(

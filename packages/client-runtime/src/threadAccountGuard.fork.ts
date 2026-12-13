@@ -1,4 +1,5 @@
 import type {
+  ProviderInstanceId,
   RouterAccountAlias,
   ServerProvider,
   ThreadAccountPreview,
@@ -26,6 +27,27 @@ export function mayRouteThroughHub(
     (provider.auth.type === "customEndpoint" ||
       (provider.usageLimits?.unavailable?.reason === "unsupported" &&
         provider.auth.type !== "apiKey"))
+  );
+}
+
+/**
+ * Whether a send joins the running turn, which skips the account check because it reuses the
+ * turn's requests. A steer to another instance starts a new turn there, so it is checked, as is a
+ * steer whose running run is not loaded.
+ */
+export function sendJoinsRunningTurn(input: {
+  readonly steers: boolean;
+  readonly runs: ReadonlyArray<{
+    readonly id: string;
+    readonly providerInstanceId: ProviderInstanceId;
+  }>;
+  readonly activeRunId: string | null | undefined;
+  readonly selectedInstanceId: ProviderInstanceId;
+}): boolean {
+  return (
+    input.steers &&
+    input.runs.find((run) => run.id === input.activeRunId)?.providerInstanceId ===
+      input.selectedInstanceId
   );
 }
 

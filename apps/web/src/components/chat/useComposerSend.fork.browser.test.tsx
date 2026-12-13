@@ -227,6 +227,7 @@ function setup(
     isGitRepo: false,
     knownIsGitRepo: false,
     phase: "ready",
+    activeRunRef: { runs: [], activeRunId: null, canSteer: true },
     runtimeMode: "full-access",
     sendEnvMode: "local",
     worktreeRepositories: undefined,
@@ -355,6 +356,36 @@ it.each(["original", "destination"] as const)(
     expect(mocks.startTurn).toHaveBeenCalledTimes(owner === "original" ? 0 : 1);
   },
 );
+
+// Fork: Steer and Auto skipped the account check whenever a turn ran, though a send to
+// another instance starts a new turn there, after the running one.
+describe("steering while a turn runs", () => {
+  it.each([
+    ["the running instance", "claudeAgent", "steer", true, false, "steer"],
+    // A held or unsteerable turn (Stop requested, compaction) may run the send as its own turn.
+    ["the running instance that cannot steer", "claudeAgent", "auto", false, true, undefined],
+    ["another instance", "codex", "steer", true, true, "queued_turn"],
+    ["another instance with Auto", "codex", "auto", true, true, "queued_turn"],
+  ] as const)("on %s", async (_name, runningInstance, mode, canSteer, checks, intent) => {
+    const { input, sender } = setup();
+    const running: SendInput = {
+      ...input,
+      phase: "running",
+      activeRunRef: {
+        runs: [{ id: "run:2", providerInstanceId: ProviderInstanceId.make(runningInstance) }],
+        activeRunId: "run:2",
+        canSteer,
+      },
+      resumeCompaction: null,
+    };
+    await using _screen = await render(<Harness input={running} sender={sender} />);
+    await act(() => sender.current!.onSend(undefined, mode));
+    expect(mocks.confirmAccount).toHaveBeenCalledTimes(checks ? 1 : 0);
+    expect(running.anchorNewTurn).toHaveBeenCalledTimes(intent === "queued_turn" ? 0 : 1);
+    const update = vi.mocked(running.setOptimisticUserMessages).mock.calls[0]![0];
+    expect(typeof update === "function" ? update([]).at(-1)?.inputIntent : undefined).toBe(intent);
+  });
+});
 
 describe("resume compaction dispatch", () => {
   it("sends once to live Codex despite stale parent Claude eligibility", async () => {

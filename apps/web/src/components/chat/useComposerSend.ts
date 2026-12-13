@@ -116,6 +116,7 @@ import {
   resolveResumeCompactionContext,
 } from "./compaction.logic";
 import { confirmAccountForSend } from "./threadAccountSendGuard.fork";
+import { sendJoinsRunningTurn } from "@t3tools/client-runtime/thread-account-guard";
 import { vcsEnvironment } from "../../state/vcs";
 import { runMobileComposerTransition } from "./draftHeroTransition";
 import { useClientSettingsHydrated } from "../../hooks/useSettings";
@@ -247,6 +248,13 @@ interface ComposerSendInput {
   /** Undefined until the project folder's Git status has loaded. */
   readonly knownIsGitRepo: boolean | undefined;
   readonly phase: SessionPhase;
+  /** Fork: the runs and active run that decide whether a steer joins the running turn. */
+  readonly activeRunRef: {
+    readonly runs: Parameters<typeof sendJoinsRunningTurn>[0]["runs"];
+    readonly activeRunId: string | null;
+    /** False while the turn cannot take steering input; such a send may start its own turn. */
+    readonly canSteer: boolean;
+  };
   readonly runtimeMode: RuntimeMode;
   readonly sendEnvMode: DraftThreadEnvMode;
   /** Tracked repositories a new worktree takes; undefined leaves the choice to the server. */
@@ -352,6 +360,7 @@ export function useComposerSend(input: ComposerSendInput) {
     isGitRepo,
     knownIsGitRepo,
     phase,
+    activeRunRef,
     runtimeMode,
     sendEnvMode,
     worktreeRepositories,
@@ -1245,7 +1254,16 @@ export function useComposerSend(input: ComposerSendInput) {
     sendInFlightRef.current = true;
     // Fork: stop once if the CLI Proxy account the chip showed changed. A message that steers a
     // running turn joins requests the turn makes anyway, so only new turns are checked.
-    if (multipleModelSelections === null && (phase !== "running" || shouldQueueBehindActiveRun)) {
+    const joinsRunningTurn = sendJoinsRunningTurn({
+      steers: phase === "running" && !shouldQueueBehindActiveRun,
+      runs: activeRunRef.runs,
+      activeRunId: activeRunRef.activeRunId,
+      selectedInstanceId: ctxSelectedModelSelection.instanceId,
+    });
+    // A steer to another instance becomes a turn after the running one.
+    const queuesBehindRun =
+      shouldQueueBehindActiveRun || (phase === "running" && !joinsRunningTurn);
+    if (multipleModelSelections === null && !(joinsRunningTurn && activeRunRef.canSteer)) {
       const { compactBeforeSend: compactsFirst } = readTurnPlan();
       const proceed = await confirmAccountForSend(
         routeThreadKey,
@@ -1529,7 +1547,7 @@ export function useComposerSend(input: ComposerSendInput) {
       return;
     }
     const optimisticAttachments = optimisticMessageAttachments(composerAttachmentsSnapshot);
-    if (!shouldQueueBehindActiveRun) {
+    if (!queuesBehindRun) {
       anchorNewTurn(
         scopedThreadKey(scopeThreadRef(activeThread.environmentId, threadIdForSend)),
         messageIdForSend,
@@ -1545,9 +1563,9 @@ export function useComposerSend(input: ComposerSendInput) {
       createdAt: messageCreatedAt,
       updatedAt: messageCreatedAt,
       streaming: false,
-      ...(shouldQueueBehindActiveRun
+      ...(queuesBehindRun
         ? { inputIntent: "queued_turn" as const }
-        : phase === "running" && dispatchMode === "steer"
+        : joinsRunningTurn && dispatchMode === "steer"
           ? { inputIntent: "steer" as const }
           : {}),
     };

@@ -1,8 +1,16 @@
-import type { RouterAccountAlias, ThreadAccountPreview } from "@t3tools/contracts";
+import {
+  ProviderInstanceId,
+  type RouterAccountAlias,
+  type ThreadAccountPreview,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { accountShortLabel } from "@t3tools/shared/hubAccountLabel";
-import { accountRequestKind, createAccountSendGuard } from "./threadAccountGuard.fork.ts";
+import {
+  accountRequestKind,
+  createAccountSendGuard,
+  sendJoinsRunningTurn,
+} from "./threadAccountGuard.fork.ts";
 
 const MAX = "account-1111111111111111" as RouterAccountAlias;
 const PRO = "account-2222222222222222" as RouterAccountAlias;
@@ -130,5 +138,29 @@ describe("accountShortLabel", () => {
       "alb@hotmail.com",
       "work",
     ]);
+  });
+});
+
+// Fork: Steer and Auto skipped the account check whenever a turn ran, though a send to
+// another instance starts a new turn there, such as steering a running Astra turn back to Claude.
+describe("sends that join the running turn", () => {
+  const claude = ProviderInstanceId.make("claude_max");
+  const claudeOther = ProviderInstanceId.make("claude_other");
+  const astra = ProviderInstanceId.make("codex_personal");
+  const runs = [
+    { id: "run:1", providerInstanceId: claude },
+    { id: "run:2", providerInstanceId: astra },
+  ];
+  const joins = (selectedInstanceId: ProviderInstanceId, steers = true, activeRunId = "run:2") =>
+    sendJoinsRunningTurn({ steers, runs, activeRunId, selectedInstanceId });
+
+  it("skips the check only for a steer on the running instance", () => {
+    expect(joins(astra)).toBe(true);
+    expect(joins(claude)).toBe(false);
+    // An account sibling sharing the conversation still starts a new turn on that account.
+    expect(joins(claudeOther, true, "run:1")).toBe(false);
+    expect(joins(astra, false)).toBe(false);
+    // A running run outside the loaded window cannot be compared, so the check runs.
+    expect(joins(astra, true, "run:9")).toBe(false);
   });
 });

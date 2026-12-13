@@ -90,7 +90,10 @@ import {
 import { threadAllowsProviderSwitch } from "./thread-provider-switching";
 import { appAtomRegistry } from "./atom-registry";
 import { confirmThreadAccountForSend } from "./thread-account-send-guard.fork";
-import { accountRequestKind } from "@t3tools/client-runtime/thread-account-guard";
+import {
+  accountRequestKind,
+  sendJoinsRunningTurn,
+} from "@t3tools/client-runtime/thread-account-guard";
 import { pendingThreadCreationMessage } from "./pending-thread-creation";
 import type { SideChatMessage } from "../features/threads/useStartSideChat";
 import {
@@ -369,14 +372,17 @@ export function useThreadComposerState(input: {
   const selectedThread = selectedThreadShell;
   const modelSelection = selectedDraft.modelSelection ?? selectedThread?.modelSelection ?? null;
   const serverConfig = selectedEnvironmentRuntime?.serverConfig;
-  const pendingHandoff = resolvePendingHandoff(
-    selectedThreadProjection?.projection,
-    isModelSelectionUnavailable(serverConfig, modelSelection, selectedThread?.projectId ?? null)
-      ? null
-      : modelSelection,
-    serverConfig?.providers ?? [],
-    selectedDraft.freshContext === true,
-  );
+  const handoffFor = (delivery: "queue" | "immediate") =>
+    resolvePendingHandoff(
+      selectedThreadProjection?.projection,
+      isModelSelectionUnavailable(serverConfig, modelSelection, selectedThread?.projectId ?? null)
+        ? null
+        : modelSelection,
+      serverConfig?.providers ?? [],
+      selectedDraft.freshContext === true,
+      delivery,
+    );
+  const queuedHandoff = handoffFor("queue");
   const runtimeMode = threadDraftSettings.runtimeMode ?? selectedThread?.runtimeMode ?? null;
   // Plan mode is not offered to users; every send runs in build mode.
   const interactionMode = selectedThread ? DEFAULT_PROVIDER_INTERACTION_MODE : null;
@@ -487,6 +493,15 @@ export function useThreadComposerState(input: {
     : null;
 
   const activeThreadBusy = threadRuntimeIsActive(selectedThreadRuntime);
+  const pendingHandoff = (
+    activeThreadBusy
+      ? canSteerActiveTurn && followUpBehavior !== "queue"
+      : !selectedThreadProjection?.projection.runs.some(
+          (run) => run.status === "queued" && !run.queueHeld && !run.inboxOnly,
+        )
+  )
+    ? handoffFor("immediate")
+    : queuedHandoff;
   // Older servers drop `compactFirst` and would send without compacting.
   const compactFirstSupported = serverConfig?.environment.capabilities.compactFirst === true;
   const resumeCompactionTokens = (selection: ModelSelection | null, text: string, now: string) =>
@@ -927,7 +942,7 @@ export function useThreadComposerState(input: {
       ((compactRequested &&
         compactFirstSupported &&
         beforeDispatch === undefined &&
-        pendingHandoff === null &&
+        queuedHandoff === null &&
         !COMPACT_COMMAND_PATTERN.test(text)) ||
         (compactTokens !== null &&
           followUpDelivery.dispatchMode === undefined &&
@@ -936,7 +951,12 @@ export function useThreadComposerState(input: {
     // Fork: a send that steers the running turn joins requests the turn makes anyway.
     if (
       beforeDispatch === undefined &&
-      followUpAction !== "steer" &&
+      !sendJoinsRunningTurn({
+        steers: followUpAction === "steer" && canSteerActiveTurn,
+        runs: selectedThreadProjection?.projection.runs ?? [],
+        activeRunId: selectedThreadRuntime?.activeRunId,
+        selectedInstanceId: modelSelection.instanceId,
+      }) &&
       (!(await confirmThreadAccountForSend({
         environmentId: thread.environmentId,
         threadId: thread.id,

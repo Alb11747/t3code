@@ -26,6 +26,8 @@ const run = (
 });
 
 const projection = {
+  thread: { activeProviderThreadId: null },
+  providerThreads: [],
   runs: [
     {
       ...run("source", 1, from, "source"),
@@ -76,6 +78,7 @@ describe("pending context handoff", () => {
     ]);
     // A scheduled task's fresh run leaves the thread's conversation to hand off.
     const scheduled = {
+      ...projection,
       runs: sent.runs,
       visibleTurnItems: [
         ...projection.visibleTurnItems,
