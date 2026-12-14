@@ -906,7 +906,7 @@ Work on your own machine with a fresh full clone and synthetic data. The public 
 
 ### Setup
 
-Install Git with a commit identity, Bash and [Vite+](https://viteplus.dev/guide/) for the pinned toolchain. For syncs, sign in to GitHub CLI with your own account for public PR lookups. On Windows, add `-c core.longpaths=true` after `git clone`. Replace angle-bracket placeholders throughout with actual values. Run these commands in a new directory outside synced folders.
+Install Git with a commit identity, Bash and [Vite+](https://viteplus.dev/guide/) for the pinned toolchain. For PRs and syncs, sign in to GitHub CLI with your own account using `gh auth login`. On Windows, add `-c core.longpaths=true` after `git clone`. Replace angle-bracket placeholders throughout with actual values. Run these commands in a new directory outside synced folders.
 
 ```bash
 git clone https://github.com/Alb11747/t3code.git t3code-contrib &&
@@ -917,7 +917,34 @@ If you need the app, use `vp run dev --no-seed --home-dir <empty-temporary-direc
 
 ### Working on a backlog issue
 
-Create a branch from the issue’s fork commit or current `origin/main` with `git switch -c help/issue <base>`. Record `git rev-parse HEAD` as `<main_sha>`, run `vp i` and follow the issue’s reproduction or investigation plan and acceptance checks. Follow the [fork conventions](../AGENTS.md#changes-and-verification) and use the scoped handoff below.
+Create a branch from the issue’s fork commit or current `origin/main` with `git switch -c help/<issue-number> <base>`. Record `git rev-parse HEAD` as `<main_sha>`, run `vp i` and follow the issue’s reproduction or investigation plan and acceptance checks. Follow the [fork conventions](../AGENTS.md#changes-and-verification). Use synthetic data, run focused checks and inspect the diff. You can use Codex alone. The maintainer arranges independent review after you open the PR.
+
+Reuse your existing GitHub fork of `pingdotgg/t3code` or `Alb11747/t3code`. If you have neither, run `gh repo fork Alb11747/t3code --clone=false --remote=false` once. Copy your fork’s clone URL from GitHub. The clone above keeps `origin` pointing at Alb11747. Add your writable remote once. Commit only the intended changes, then prepare `../pr.md` with the issue link, problem, change, evidence, skipped checks and [model credits](#model-attribution). Verify the base repository in the command below. GitHub can otherwise default to upstream.
+
+```bash
+git remote add mine <your-fork-clone-url>
+git push -u mine HEAD:refs/heads/help/<issue-number> &&
+gh pr create -R Alb11747/t3code --base main --head <your-login>:help/<issue-number> --title "<type(scope)>: <summary>" --body-file ../pr.md
+```
+
+Push follow-ups to the same branch. For a partial sync resolution, use the scoped patch instructions below instead of opening a PR with a partial merge.
+
+### Model attribution
+
+End every fork issue and PR body with a visible attribution block, including submissions made by CLI or API. Credit the actual writers and reviewers as in commit trailers, primary first. Give the model, known effort, role and provider noreply address. Omit unknown details and never use personal addresses. Replace examples with the models that actually participated.
+
+```text
+Co-Authored-By: GPT-6.3 Astra medium (implementation) <noreply@openai.com>
+Co-Authored-By: Claude Opus 5.5 high (review) <noreply@anthropic.com>
+```
+
+Use `AI assistance: none` for human-only work or `AI assistance: automated` for a generated notice without a model author. Preserve earlier credits on edits. If you cannot verify historical authors, say so. A submitter needs only their own credits at opening. Add actual reviewers after review.
+
+### Maintainer review of contributor PRs
+
+Confirm the target is `Alb11747/t3code:main`. Check scope, issue and credits before accepting a contribution. Ask for missing attribution. Review the exact PR head with Claude or Neon and follow the independent review requirements for the risk involved. Record the reviewed SHA and model in the review, then append reviewer credit to the PR body. Recheck changed commits before merging.
+
+Treat the branch as untrusted. Inspect the diff and scripts before running anything. Validate in an isolated environment without maintainer credentials, live data or privileged workflows. Follow [the landing procedure](#adding-a-change) for the combined revision, including the sync guard and exact-commit receipt. Preserve human authorship and model trailers. Fast-forward `main` to the validated commit. The GitHub merge and squash buttons would create a different commit.
 
 ### Helping with a pinned sync conflict
 

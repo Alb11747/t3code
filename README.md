@@ -6,6 +6,8 @@
 
 <h1 align="center">T3 Code</h1>
 
+> **Contributing to Alb11747/t3code?** Pick a [fork issue](https://github.com/Alb11747/t3code/labels/fork-backlog) and [open a PR from your fork](fork/README.md#external-contributors). The maintainer handles independent review and integration.
+
 <p align="center">The open-source control plane for coding agents.</p>
 
 <p align="center">
