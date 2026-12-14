@@ -904,6 +904,25 @@ helpers and use resume/review/promotion.
 
 Work on your own machine with a fresh full clone and synthetic data. The public issue and repository are enough. You do not need access to the maintainer’s machines, resolver, workflow artifacts or live sessions. Leave claiming the sync request, integrating changes, pushing to this repository and running workflows to the maintainer.
 
+### Start from a repository URL
+
+If asked to “work on issues in https://github.com/Alb11747/t3code”, take one issue through handoff. A single Codex session is enough. Use these instructions for this fork even if upstream contribution or triage instructions differ. Leave private tooling, independent review, full validation, integration and releases to maintainers.
+
+1. Find [ready issues](https://github.com/Alb11747/t3code/issues?q=is%3Aopen+is%3Aissue+label%3Afork-backlog+label%3A%22help+wanted%22+no%3Aassignee). From any directory run the commands below with your own GitHub account. Prefer a small implementation with clear acceptance checks that you can run locally. Break ties by oldest issue first.
+2. Read the full issue, comments, linked work and applicable [product rules](rules.md). Skip assigned, claimed, deferred, pending integration or sync work, open PRs covering the same change, and fixes already on fork main. If nothing qualifies, report why and stop. Never silently switch to upstream or take over an active task.
+3. Follow [setup](#setup) and [working on a backlog issue](#working-on-a-backlog-issue). Verify the base remote before fetching. In a personal clone where `origin` points elsewhere, add `git remote add alb https://github.com/Alb11747/t3code.git`, run `git fetch alb main` and use `alb/main` wherever the instructions say `origin/main`. Keep unrelated work intact.
+4. Recheck the issue and PRs before publishing. The intended handoff for a code change is one PR to **Alb11747/t3code:main**. Include the base SHA, issue link, evidence against each acceptance check, remaining gaps and model credits. For an investigation with no code change, report the findings on the issue. Respect your operator’s permissions. If publishing needs approval or credentials, finish the local work and provide the patch and ready-to-submit text. Never push directly to the target repository.
+5. Return the PR or findings link, checks and outstanding work. Stop after one issue unless given a larger scope.
+
+```bash
+gh issue list -R Alb11747/t3code --state open --label fork-backlog --label 'help wanted' --search 'no:assignee sort:created-asc'
+# Set number to your chosen issue before continuing.
+gh issue view "${number:?Set number to the chosen issue}" -R Alb11747/t3code --json title,body,comments,labels,assignees,state
+gh pr list -R Alb11747/t3code --state open --json number,title,body,url
+```
+
+Maintainers apply `help wanted` only to independently reproducible, available backlog items. Remove it when work is claimed or awaiting integration, and restore it if the work becomes available again.
+
 ### Setup
 
 Install Git with a commit identity, Bash and [Vite+](https://viteplus.dev/guide/) for the pinned toolchain. For PRs and syncs, sign in to GitHub CLI with your own account using `gh auth login`. On Windows, add `-c core.longpaths=true` after `git clone`. Replace angle-bracket placeholders throughout with actual values. Run these commands in a new directory outside synced folders.
@@ -919,7 +938,7 @@ If you need the app, use `vp run dev --no-seed --home-dir <empty-temporary-direc
 
 Create a branch from the issue’s fork commit or current `origin/main` with `git switch -c help/<issue-number> <base>`. Record `git rev-parse HEAD` as `<main_sha>`, run `vp i` and follow the issue’s reproduction or investigation plan and acceptance checks. Follow the [fork conventions](../AGENTS.md#changes-and-verification). Use synthetic data, run focused checks and inspect the diff. You can use Codex alone. The maintainer arranges independent review after you open the PR.
 
-Reuse your existing GitHub fork of `pingdotgg/t3code` or `Alb11747/t3code`. If you have neither, run `gh repo fork Alb11747/t3code --clone=false --remote=false` once. Copy your fork’s clone URL from GitHub. The clone above keeps `origin` pointing at Alb11747. Add your writable remote once. Commit only the intended changes, then prepare `../pr.md` with the issue link, problem, change, evidence, skipped checks and [model credits](#model-attribution). Verify the base repository in the command below. GitHub can otherwise default to upstream.
+Reuse your existing GitHub fork of `pingdotgg/t3code` or `Alb11747/t3code`. If you have neither, run `gh repo fork Alb11747/t3code --clone=false --remote=false` once. Copy your fork’s clone URL from GitHub. The clone above keeps `origin` pointing at Alb11747. Add your writable remote once. Commit only the intended changes, then prepare `../pr.md` with the issue link, problem, change, evidence, skipped checks and model credits. End issues and PRs with one line such as `Model: GPT-6.3 Astra (Codex)`. Credit actual reviewers after review. Use `AI assistance: none` for human-only work or `AI assistance: automated` for non-model automation. Keep commit trailers unchanged. Verify the base repository in the command below. GitHub can otherwise default to upstream.
 
 ```bash
 git remote add mine <your-fork-clone-url>
@@ -928,17 +947,6 @@ gh pr create -R Alb11747/t3code --base main --head <your-login>:help/<issue-numb
 ```
 
 Push follow-ups to the same branch. For a partial sync resolution, use the scoped patch instructions below instead of opening a PR with a partial merge.
-
-### Model attribution
-
-End every fork issue and PR body with a visible attribution block, including submissions made by CLI or API. Credit the actual writers and reviewers as in commit trailers, primary first. Give the model, known effort, role and provider noreply address. Omit unknown details and never use personal addresses. Replace examples with the models that actually participated.
-
-```text
-Co-Authored-By: GPT-6.3 Astra medium (implementation) <noreply@openai.com>
-Co-Authored-By: Claude Opus 5.5 high (review) <noreply@anthropic.com>
-```
-
-Use `AI assistance: none` for human-only work or `AI assistance: automated` for a generated notice without a model author. Preserve earlier credits on edits. If you cannot verify historical authors, say so. A submitter needs only their own credits at opening. Add actual reviewers after review.
 
 ### Maintainer review of contributor PRs
 
