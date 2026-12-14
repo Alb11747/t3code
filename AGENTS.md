@@ -4,7 +4,7 @@ These rules take precedence over the upstream guide below in `Alb11747/t3code`. 
 
 ## Hosts and safety
 
-- **Check the host before launching.** Read-only reviews can run on the PC or Lazarus. Run implementation and tests on Lazarus except for Windows-specific work. Use the Lazarus environment ID when delegating. The PC is shared with games.
+- **Check the host before launching.** [External contributors](fork/README.md#external-contributors) work on their own machines. The following host restrictions apply to the maintainer’s machines. Read-only reviews can run on the PC or Lazarus. Run implementation and tests on Lazarus except for Windows-specific work. Use the Lazarus environment ID when delegating. The PC is shared with games.
 - Keep useful work running. Never cancel and repeat it just to change hosts. When work must move, hand off the existing thread if supported or transfer its findings and edits.
 - Leave the shared checkout on `main`. Use a separate worktree outside Syncthing and OneDrive. Never rewrite fork `main`.
 - Inspect live installs read-only. Never run `t3 triage` there. Seed dev data only with `vp run migrate-dev-db` or the dev runner. A raw copy can resume live sessions because provider homes are shared.
