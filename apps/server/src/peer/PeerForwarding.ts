@@ -30,6 +30,7 @@ import { PeerReportersTool } from "./reportToProtocol.fork.ts";
 import { runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
 import { assertNotLinked } from "../mcp/linkOrigin.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import { queueReadLimits } from "../mcp/queueAccess.fork.ts";
 import { readCaller, unavailable } from "../mcp/threadAccess.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "./PeerLinks.ts";
@@ -234,7 +235,10 @@ const make = Effect.gen(function* () {
         environmentId,
         tool: toolName,
         arguments: args,
-        limits,
+        limits:
+          toolName === "t3_queue" && (args.action === "list" || args.action === "read")
+            ? queueReadLimits({ scope, limits })
+            : limits,
         ...(sender === undefined ? {} : { sender }),
         success: success as Schema.Decoder<A>,
       })

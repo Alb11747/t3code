@@ -1506,6 +1506,73 @@ it.effect("keeps a held commentary draft before the steer when turn end flushes 
   ),
 );
 
+it.effect.each([false, true])(
+  "queue-provenance: requeuing a declined promotion preserves direct input only if unedited (edited=%s)",
+  (edited) =>
+    Effect.gen(function* () {
+      const { started, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
+        "queue-provenance",
+        {
+          onSteer: (turn) =>
+            Effect.fail(
+              new ProviderAdapter.ProviderAdapterSteerDeclinedError({
+                driver,
+                providerThreadId: turn.providerThread.id,
+                providerTurnId: turn.providerTurnId,
+              }),
+            ),
+        },
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = yield* startFirstTurn;
+        const messageId = MessageId.make("message:queued");
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("queued"),
+          threadId,
+          messageId,
+          text: "Same request",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "user",
+          creationSource: "web",
+        });
+        const queued = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (run) => run.userMessageId === messageId,
+        )!;
+        if (edited) {
+          yield* orchestrator.dispatch({
+            type: "queued-run.edit",
+            commandId: CommandId.make("edit"),
+            threadId,
+            runId: queued.id,
+            text: "Edited",
+          });
+        }
+        yield* orchestrator.dispatch({
+          type: "queued-message.promote-to-steer",
+          commandId: CommandId.make("promote"),
+          threadId,
+          queuedRunId: queued.id,
+          targetRunId: started[0]!.runId,
+        });
+        yield* worker.drain();
+        const { messages, runs } = yield* orchestrator.getThreadProjection(threadId);
+        const retry = runs.find(
+          (run) => run.status === "queued" && run.userMessageId === messageId,
+        );
+        assert.isDefined(retry);
+        assert.notEqual(retry.id, queued.id);
+        const message = messages.find((entry) => entry.id === messageId);
+        assert.equal(message?.runId, retry.id);
+        assert.equal(message?.text, edited ? "Edited" : "Same request");
+        assert.equal(message?.isDirectUser, edited ? undefined : true);
+      }).pipe(Effect.provide(layer));
+    }),
+);
+
 it.effect("steers a promoted queued message with the selection it was queued with", () =>
   Effect.scoped(
     Effect.gen(function* () {

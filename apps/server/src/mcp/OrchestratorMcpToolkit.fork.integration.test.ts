@@ -967,8 +967,16 @@ describe("orchestrator MCP toolkit", () => {
               cursor: 1,
               limit: 1,
             });
+            const userOrigin = {
+              queuedRunId: queuedUserRun.id,
+              createdBy: "user",
+              creationSource: "web",
+              requestedAt: DateTime.formatIso(queuedUserRun.requestedAt),
+              origin: "user",
+              isDirectUser: true,
+            };
             expect(queueSecondPage.structuredContent).toEqual({
-              items: [{ queuedRunId: queuedUserRun.id, text: "🙂".repeat(1000), truncated: true }],
+              items: [{ ...userOrigin, text: "🙂".repeat(1000), truncated: true }],
               nextCursor: null,
             });
             const queueRead = yield* invoke("t3_queue", {
@@ -976,7 +984,7 @@ describe("orchestrator MCP toolkit", () => {
               queuedRunId: queuedUserRun.id,
             });
             expect(queueRead.structuredContent).toEqual({
-              queuedRunId: queuedUserRun.id,
+              ...userOrigin,
               text: "🙂".repeat(16000),
               truncated: true,
             });
@@ -1573,6 +1581,18 @@ describe("orchestrator MCP toolkit", () => {
               queuedFollowupCall.structuredContent,
             ).pipe(Effect.orDie);
             expect(queuedFollowup).toMatchObject({ status: "queued", taskId: expect.any(String) });
+            const queuedReport = yield* invoke("t3_queue", {
+              action: "read",
+              threadId: delegated.childThreadId,
+              queuedRunId: queuedFollowup.runId,
+            });
+            expect(queuedReport.structuredContent).toMatchObject({
+              senderThreadId: parentThreadId,
+              createdBy: "agent",
+              creationSource: "mcp",
+              origin: "agent",
+              isDirectUser: false,
+            });
             const completedTaskCancelCall = yield* invoke("task_cancel", {
               taskId: delegated.taskId,
               reason: "Stop the child's later work too.",

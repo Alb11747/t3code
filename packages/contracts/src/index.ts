@@ -54,6 +54,7 @@ export * from "./guestStream.ts";
 export * from "./applicationEvent.ts";
 export * from "./orchestratorMcp.ts";
 export * from "./messageSearchMcp.fork.ts";
+export * from "./queueMcp.fork.ts";
 export * from "./peerLink.ts";
 export * from "./threadMetadataMcp.ts";
 export * from "./threadContextNote.fork.ts";

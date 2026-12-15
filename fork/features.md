@@ -8,6 +8,8 @@ Capabilities, controls and defaults across supported clients and tools. [Product
 
 Passive FYIs have optional delivery deadlines and stay in the inbox outside Queue. The next eligible prompt includes all pending FYIs. Steer targets active work. Queue requests a later turn. MCP Auto and Steer can start an eligible idle thread. Auto uses native steering where supported and otherwise stays pending ahead of Queue. With Claude tool-boundary delivery, steers wait for the next safe boundary. [Delivery guarantees](rules.md#steer-delivery)
 
+Agents can read when a queued message was requested and whether its current text came directly from a person. Queue list and detail reads distinguish agent messages, scheduled tasks and forwarded messages, including on linked environments. [Sender visibility](rules.md#queue-provenance)
+
 ### Thread addresses
 
 Tools accept thread links, encoded IDs, short IDs and task handles. Aliases resolve to one visible target per send or scheduled occurrence.
