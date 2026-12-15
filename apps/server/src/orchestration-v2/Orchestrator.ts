@@ -217,7 +217,7 @@ import {
   runOutcome,
 } from "./RestartBackgroundNote.ts";
 import { followUpOwnedRuns } from "./FollowUpRunOwnership.fork.ts";
-import { directUserStamp } from "./QueueProvenance.fork.ts";
+import { queueProvenance } from "./QueueProvenance.fork.ts";
 import {
   isBufferedProviderNotification,
   isUndeliveredMailboxSteer,
@@ -8525,6 +8525,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     readonly createdBy: OrchestrationV2ConversationMessage["createdBy"];
     readonly creationSource: OrchestrationV2ConversationMessage["creationSource"];
     readonly isDirectUser?: true | undefined;
+    readonly isForwarded?: true | undefined;
     readonly scheduledTaskId?: OrchestrationV2ConversationMessage["scheduledTaskId"];
     readonly senderThreadId?: OrchestrationV2ConversationMessage["senderThreadId"];
     readonly linkedSender?: OrchestrationV2ConversationMessage["linkedSender"];
@@ -8559,6 +8560,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }) {
         const message: OrchestrationV2ConversationMessage = {
           ...(input.isDirectUser === true ? { isDirectUser: true } : {}),
+          ...(input.isForwarded === true ? { isForwarded: true } : {}),
           createdBy: input.createdBy,
           creationSource: input.creationSource,
           ...(input.delegatedCompletion === undefined
@@ -10488,7 +10490,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             outcome: "updated" as const,
             summary: "Resumed thread",
           };
-    const provenance = directUserStamp(command, commandProjection.messages);
+    const provenance = queueProvenance(command, commandProjection.messages);
     const dispatchText =
       command.manualContinuationOfRunId !== undefined
         ? ""
@@ -16659,6 +16661,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       targetRunId,
       messageId: queuedMessage.id,
       isDirectUser: queuedMessage.isDirectUser,
+      isForwarded: queuedMessage.isForwarded,
       text: queuedMessage.text,
       attachments: queuedMessage.attachments,
       ...(queuedMessage.context ? { context: queuedMessage.context } : {}),

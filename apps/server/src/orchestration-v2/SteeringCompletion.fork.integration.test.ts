@@ -14,6 +14,8 @@ import * as TestClock from "effect/testing/TestClock";
 import {
   CheckpointScopeId,
   CommandId,
+  GuestMessageId,
+  GuestShareId,
   MessageId,
   RunId,
   EventId,
@@ -46,6 +48,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import { groupAgentReportOffers } from "./AgentMessageBatch.fork.ts";
+import { queueOrigin } from "./QueueProvenance.fork.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -1506,9 +1509,9 @@ it.effect("keeps a held commentary draft before the steer when turn end flushes 
   ),
 );
 
-it.effect.each([false, true])(
-  "queue-provenance: requeuing a declined promotion preserves direct input only if unedited (edited=%s)",
-  (edited) =>
+it.effect.each(["direct", "edited", "guest"] as const)(
+  "queue-provenance: requeuing a declined promotion preserves the source (%s)",
+  (source) =>
     Effect.gen(function* () {
       const { started, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
         "queue-provenance",
@@ -1528,11 +1531,39 @@ it.effect.each([false, true])(
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         const threadId = yield* startFirstTurn;
         const messageId = MessageId.make("message:queued");
+        const guestMessageId = GuestMessageId.make("guest-message:queued");
+        if (source === "guest") {
+          const shareId = GuestShareId.make("share:queued");
+          yield* orchestrator.dispatch({
+            type: "thread.guest-share.open",
+            commandId: CommandId.make("share"),
+            threadId,
+            shareId,
+            host: "env.t3.test",
+            expiresAt: DateTime.formatIso(DateTime.add(yield* DateTime.now, { hours: 1 })),
+          });
+          yield* orchestrator.dispatch({
+            type: "thread.guest-share.redeem",
+            commandId: CommandId.make("redeem"),
+            threadId,
+            shareId,
+            guestName: "Sam",
+          });
+          yield* orchestrator.dispatch({
+            type: "thread.guest-message.submit",
+            commandId: CommandId.make("submit"),
+            threadId,
+            shareId,
+            guestMessageId,
+            text: "Same request",
+          });
+        }
         yield* orchestrator.dispatch({
           type: "message.dispatch",
           commandId: CommandId.make("queued"),
           threadId,
           messageId,
+          ...(source === "guest" ? { guestMessageId } : {}),
           text: "Same request",
           attachments: [],
           dispatchMode: { type: "queue_after_active" },
@@ -1542,7 +1573,7 @@ it.effect.each([false, true])(
         const queued = (yield* orchestrator.getThreadProjection(threadId)).runs.find(
           (run) => run.userMessageId === messageId,
         )!;
-        if (edited) {
+        if (source === "edited") {
           yield* orchestrator.dispatch({
             type: "queued-run.edit",
             commandId: CommandId.make("edit"),
@@ -1566,9 +1597,15 @@ it.effect.each([false, true])(
         assert.isDefined(retry);
         assert.notEqual(retry.id, queued.id);
         const message = messages.find((entry) => entry.id === messageId);
-        assert.equal(message?.runId, retry.id);
-        assert.equal(message?.text, edited ? "Edited" : "Same request");
-        assert.equal(message?.isDirectUser, edited ? undefined : true);
+        assert.isDefined(message);
+        assert.equal(message.runId, retry.id);
+        assert.equal(message.isDirectUser, source === "direct" ? true : undefined);
+        if (source === "guest") {
+          assert.include(message.text, "Same request");
+          assert.equal(queueOrigin(message), "forwarded");
+        } else {
+          assert.equal(message.text, source === "edited" ? "Edited" : "Same request");
+        }
       }).pipe(Effect.provide(layer));
     }),
 );

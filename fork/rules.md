@@ -24,7 +24,7 @@ Explicit Queue stays separate from the active turn, including during steering. O
 
 ### queue-provenance
 
-Only an unedited message sent directly from a person's client can claim direct user input. A guest submission, linked send, scheduled task, automated continuation or message without a trusted record of direct input never qualifies. Promotion and retries preserve that distinction. Queue reads stay within the requested thread. Only full-access callers in default mode may see sender and task identifiers, subject to link and administrator limits.
+Only an unedited message sent directly from a person's client can claim direct user input. A guest submission, linked send, scheduled task, automated continuation or message without a trusted record of direct input never qualifies. Guest submissions and linked sends remain forwarded through promotion and retries, even without a sender thread. Queue reads stay within the requested thread. Only full-access callers in default mode may see sender and task identifiers, subject to link and administrator limits.
 
 ### thread-addressing
 

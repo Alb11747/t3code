@@ -20,12 +20,20 @@ function clientInput(input: Dispatch | OrchestrationV2ConversationMessage) {
   );
 }
 
-export function directUserStamp(
+export function queueProvenance(
   command: Dispatch,
   messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
 ) {
+  if (command.viaLink === true || command.context?.guest !== undefined)
+    return { isForwarded: true as const };
+  const direct = clientInput(command);
+  if (!direct && command.creationSource !== "mcp") return {};
+  // A declined steer reuses its message ID and original creator, even after an agent edit.
+  const previous = messages.find((message) => message.id === command.messageId);
+  if (previous?.isForwarded === true || previous?.context?.guest !== undefined)
+    return { isForwarded: true as const };
   if (
-    !clientInput(command) ||
+    !direct ||
     command.guestMessageId !== undefined ||
     command.restartContinuationOfRunId !== undefined ||
     command.usageLimitContinuationOfRunId !== undefined ||
@@ -33,8 +41,6 @@ export function directUserStamp(
     command.sourcePlanRef !== undefined
   )
     return {};
-  // A declined steer reuses its message ID and original creator, even after an agent edit.
-  const previous = messages.find((message) => message.id === command.messageId);
   if (
     previous === undefined
       ? command.steerFollowUpOfRunId !== undefined
@@ -47,7 +53,11 @@ export function directUserStamp(
 export function queueOrigin(
   message: OrchestrationV2ConversationMessage,
 ): OrchestratorMcpQueueEntry["origin"] {
-  if (message.linkedSender !== undefined || message.context?.guest !== undefined)
+  if (
+    message.isForwarded === true ||
+    message.linkedSender !== undefined ||
+    message.context?.guest !== undefined
+  )
     return "forwarded";
   if (message.scheduledTaskId !== undefined) return "scheduled_task";
   if (message.senderThreadId !== undefined || message.createdBy === "agent") return "agent";

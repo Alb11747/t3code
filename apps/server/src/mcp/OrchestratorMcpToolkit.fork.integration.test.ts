@@ -1012,6 +1012,30 @@ describe("orchestrator MCP toolkit", () => {
               runId: queuedUserRun.id,
             });
 
+            // A linked workflow has no sending thread to identify it.
+            const workflowSend = yield* invokeAs(
+              {
+                ...invocation,
+                thread: undefined,
+                client: { sessionId: "link", label: "Peer", access: "full-access", linked: true },
+              },
+              "t3_thread_send",
+              { threadId: parentThreadId, mode: "queue", message: "Remote workflow" },
+            );
+            const workflow = yield* decodeThreadSendResult(workflowSend.structuredContent).pipe(
+              Effect.orDie,
+            );
+            const workflowRead = yield* invoke("t3_queue", {
+              action: "read",
+              queuedRunId: workflow.runId,
+            });
+            expect(workflowRead.structuredContent).toMatchObject({
+              origin: "forwarded",
+              isDirectUser: false,
+            });
+            expect(workflowRead.structuredContent).not.toHaveProperty("linkedSender");
+            yield* invoke("t3_queue", { action: "cancel", queuedRunId: workflow.runId });
+
             const steerRace = yield* queueAutomaticCompletion(
               "steer-race",
               "Complete before a user steers the parent.",
