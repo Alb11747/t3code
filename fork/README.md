@@ -77,7 +77,7 @@ AGENTS.md.
 
 1. Search for an existing report or fix (_Fixing bugs_, step 1, and the [upstream posting rules](AGENTS.md#upstream-issues-and-pull-requests)). If one exists, link it and file nothing.
 2. Unblock the fork without waiting on upstream: carry the fix as a fork change, or in the candidate during a sync. With no fix yet, skip only the one failing test, with `// quarantine: <upstream issue URL> <why>` above it; file the issue first to get its URL.
-3. Report it. With a fix upstream could take, open the issue and PR together (_Fixing bugs_ from step 2) and carry the fix once the PR is open, with its `Upstream-PR:` trailer, instead of waiting for its review (_Release lineage_); that completes step 6 there. Otherwise open the issue alone, using the reproduction checklist in _Fixing bugs_, step 4. Link any upstream CI run that shows the failure. If you need to build a failing test, Sol (`gpt-6.2-sol` at `high`) can prepare it. Link the issue in the fork change's `CHANGES.md` entry.
+3. Before preparing any upstream fix, verify the reproduction using _Fixing bugs_, step 4. Reuse a matching open upstream issue or file one with the reproduction. If the PR is deferred or no upstream fix is planned, report the issue alone. Otherwise follow _Fixing bugs_ from step 2, link the issue in the PR and carry the fix once the PR is open with its `Upstream-PR:` trailer (_Release lineage_). That completes step 6 there. Link any upstream CI run that shows the failure. If you need to build a failing test, Sol (`gpt-6.2-sol` at `high`) can prepare it. Link the issue in the fork change's `CHANGES.md` entry.
 
 These need no question either:
 
@@ -654,11 +654,7 @@ in dry-run mode to check scope and evidence.
      squash it into one fork commit with its `Upstream-PR:` trailer, and
      continue at step 6. Put any fixes of your own in a separate commit on top
      (without the trailer) so sync reverts only the PR's commit when it merges.
-   - **Otherwise** prepare your own fix (steps 2–6). With no issue, a very small,
-     obvious fix can go without one; substantial fixes need a linked bug issue.
-     Wait to create that issue until the PR branch is ready to publish, as
-     described in step 4. Creating an issue starts a maintainer workflow, so
-     give them the evidence and proposed fix together rather than filing early.
+   - **Otherwise** verify the reproduction using the checklist in step 4. Reuse a matching open issue on `pingdotgg/t3code` or file one with the verified reproduction before starting step 2, even for a tiny fix. Check [upstream PR capacity](#upstream-bugs-are-reported-by-default). If the PR is deferred, report only the issue upstream and track the fix in the fork backlog.
 
    For a bug seen on a real install, gather evidence as the `t3 triage`
    playbook (`.github/triage/PLAYBOOK.md`, section 5) describes: the server
@@ -683,8 +679,7 @@ in dry-run mode to check scope and evidence.
    and recheck whether upstream has fixed the bug in the meantime. If so, sync
    instead of opening the PR. If rebasing changed HEAD, rerun affected checks,
    push the revised branch with an explicit lease, and update step 3's local report
-   for that revision. Prepare the PR body and triage the branch and drafted body;
-   resolve any gaps before creating an issue or opening the PR.
+   for that revision. Link the issue in the draft PR body and triage the branch and draft. Resolve any gaps before opening the PR.
 
    For every upstream bug report, use the [upstream bug report form](https://github.com/pingdotgg/t3code/blob/main/.github/ISSUE_TEMPLATE/bug_report.yml). Put **Steps to reproduce** before diagnosis and fork context. Fill in **Expected behavior**, **Actual behavior**, **Version or commit**, and **Environment** with what you ran and observed. Expected behavior may include a proposed design for how the affected behavior should work. The steps, any failing script, and the evidence must establish the defect independently of that proposal. File a pure feature request in [Ideas discussions](https://github.com/pingdotgg/t3code/discussions/categories/ideas) only when the user asks.
 
@@ -695,17 +690,14 @@ in dry-run mode to check scope and evidence.
 
    Triage lacked provider sign-in in [#36106](https://github.com/pingdotgg/t3code/issues/36106), [#36453](https://github.com/pingdotgg/t3code/issues/36453), [#36454](https://github.com/pingdotgg/t3code/issues/36454) and [#41268](https://github.com/pingdotgg/t3code/issues/41268), and closed them as no repro even when it recorded a failing offline case.
 
-   If a substantial fix has no existing issue, file the report on `pingdotgg/t3code` once the fix is reviewed, validated and ready for PR publication. Include the proposed fix below the evidence with links to the published fork branch and its comparison against upstream `main`, plus the validation results and any hosted checks. Maintainers decide whether to use it. Reuse the existing issue if it covers the bug.
-
    Then open the PR with a Conventional Commits title in plain
    language (`fix(web): …`) and the template's sections: **Problem**,
-   **Change**, **Scope and approval** (link the issue, or explain why a tiny
-   obvious fix needs none), and **Verification** (focused tests and
+   **Change**, **Scope and approval** (link the issue), and **Verification** (focused tests and
    manual checks with results, any hosted checks run link, what you couldn't
    check; before/after screenshots for UI). End with the model and harness
-   that did the work. Add the new issue link to the drafted body, then open the PR:
+   that did the work. Recheck [upstream PR capacity](#upstream-bugs-are-reported-by-default) before opening the PR with
    `gh pr create -R pingdotgg/t3code --base main --head Alb11747:fix/<slug> --title "…" --body-file pr.md`.
-   Then comment the PR link on the issue, if there is one and it is still open.
+   Then recheck the issue state and comment with the PR link only if the issue is still open.
 
 5. Call `link_pull_request` from the thread that opened the PR, then hand
    watching to a Sol thread on **Lazarus**: `t3_thread_launch` with model `gpt-sol` on
