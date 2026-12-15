@@ -131,13 +131,26 @@ jobs:
       - name: Ensure Electron runtime is installed
         run: vp run --filter @t3tools/desktop ensure:electron
 
+      # Upstream #53461 moved type checking into the lint pass behind the root
+      # `check` script; plain `vp check` rejects its `effecttsgo` lint plugin.
+      # A sync's checks run this workflow from main against the candidate, so
+      # both shapes are supported until main carries that upstream change.
       - name: Check
-        run: vp check
+        id: check
+        run: |
+          if node -e "process.exit(require('./package.json').scripts?.check ? 0 : 1)"; then
+            echo "combined=true" >> "$GITHUB_OUTPUT"
+            vpr check
+          else
+            vp check
+          fi
 
       # Repeats the errors at the end of the log and in the job summary; they
       # were easy to miss among hundreds of suggestion lines. The script comes
       # from this workflow's commit, so refs without it are summarized too.
+      # `vpr check` already reports type errors, so refs using it skip this.
       - name: Typecheck
+        if: steps.check.outputs.combined != 'true'
         env:
           TOKEN: ${{ github.token }}
         run: |
