@@ -6,7 +6,7 @@ import type {
 } from "@t3tools/contracts";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
 
-import { MAX_OVERDUE_ARM_MS } from "./UsageLimitRecoveryWorker.ts";
+import { MAX_OVERDUE_ARM_MS } from "./usageLimitRecovery.ts";
 
 export { DELEGATED_ROUTER_PAUSE_PREFIX } from "./HoldNotice.fork.ts";
 

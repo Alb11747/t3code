@@ -69,7 +69,12 @@ import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const layerRecovery = ProviderRuntimeRecovery.layer.pipe(
-  Layer.provide(Layer.mergeAll(IdAllocator.layer, ServerSettings.layerTest())),
+  Layer.provide(
+    Layer.mergeAll(
+      IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+      ServerSettings.layerTest(),
+    ),
+  ),
 );
 const modelSelection = { instanceId, model: "test" };
 const layerDatabase = SqlitePersistence.layerMemory;

@@ -57,7 +57,7 @@ export const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.p
   Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
   Layer.provide(Layer.mock(PeerForwarding)({})),
   Layer.provide(Layer.mock(PeerLinkRequests)({})),
-  Layer.provide(Layer.mock(PeerLinks)({})),
+  Layer.provide(Layer.mock(PeerLinks)({ get: () => Effect.succeedNone })),
   Layer.provide(Layer.mock(RemoteDelegation)({})),
 );
 

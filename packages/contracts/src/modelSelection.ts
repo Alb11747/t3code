@@ -57,7 +57,7 @@ const McpModelSelectionWire = Schema.Struct({
   ),
 });
 
-export const McpModelSelection = ModelSelectionSource.pipe(
+const McpModelSelectionDecoded = ModelSelectionSource.pipe(
   Schema.decodeTo(
     McpModelSelectionWire,
     SchemaTransformation.transformEffect({
@@ -66,8 +66,31 @@ export const McpModelSelection = ModelSelectionSource.pipe(
       encode: (value) => Effect.succeed(value as typeof ModelSelectionSource.Type),
     }),
   ),
-).annotate({
-  description:
-    "A model selection. For a family name such as claude-opus or gpt-sol, omit instanceId to use your provider if it offers the family, otherwise the default provider for that family.",
-});
+);
+
+const McpModelSelectionJsonSchema = Schema.toJsonSchemaDocument(
+  Schema.Struct({
+    instanceId: Schema.optionalKey(
+      Schema.String.annotate({
+        description:
+          "Required for an exact model. Omit for a family such as claude-opus or gpt-sol to use your provider if it offers the family, otherwise the default provider for that family.",
+      }),
+    ),
+    model: Schema.String,
+    options: Schema.optional(Schema.NullOr(ProviderOptionSelections)),
+  }),
+).schema;
+
+// Advertise typed fields (as upstream's OrchestratorMcpModelSelection does) while still decoding
+// legacy `provider` calls and an omitted instanceId.
+export const McpModelSelection = Schema.Any.check(
+  Schema.makeFilter(() => true, { toJsonSchema: () => McpModelSelectionJsonSchema }),
+)
+  .pipe(
+    Schema.decodeTo(McpModelSelectionDecoded, SchemaTransformation.passthrough({ strict: false })),
+  )
+  .annotate({
+    description:
+      "A model selection. For a family name such as claude-opus or gpt-sol, omit instanceId to use your provider if it offers the family, otherwise the default provider for that family.",
+  });
 export type McpModelSelection = typeof McpModelSelection.Type;

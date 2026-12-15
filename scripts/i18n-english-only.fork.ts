@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - A one-shot dev helper; synchronous Node APIs keep it small.
+// oxlint-disable effecttsgo/node-builtin-import -- A one-shot dev helper; synchronous Node APIs keep it small.
 // The fork's copy is English-only: non-English catalogs stay upstream's and lack the fork's keys,
 // and GT shows English for a missing key. `gt generate` fills every configured locale with English
 // copies, so fork tooling hands gt this config, which lists no locales and only touches en.json.

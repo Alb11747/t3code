@@ -16,7 +16,7 @@ const id = ThreadId.make;
 const threadsWith = (
   reportTo: Record<string, ThreadReportTo | undefined>,
   archived: ReadonlyArray<string> = [],
-  nativeSubagent: ThreadId | undefined = undefined,
+  nativeSubagent?: ThreadId,
 ) => ({
   getThreadShell: (threadId: ThreadId) =>
     Effect.succeed(

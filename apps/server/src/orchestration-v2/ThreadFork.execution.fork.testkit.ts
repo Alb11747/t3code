@@ -344,7 +344,7 @@ export const runForkWithFailingNativeSource = (
       ProviderReplayHarness.layerWithRegistry(
         { name: "fork-missing-native-source" },
         ProviderAdapterRegistry.layerFromAdapters([adapter]),
-        { runEffectWorker: false },
+        { runEffectWorker: false, runContinuationWorker: false },
       ),
     ),
   );

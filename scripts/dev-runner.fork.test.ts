@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - builds a real dev home on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- Builds a real dev home on disk.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";

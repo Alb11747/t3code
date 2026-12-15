@@ -15,7 +15,7 @@ import {
   CONNECTION_OPEN_SPAN_NAME,
   recordConnectionIdentity,
 } from "./ConnectionIdentity.fork.ts";
-import { RpcInstrumentation, rpcInstrumentationLayer } from "./RpcInstrumentation.ts";
+import { RpcInstrumentation, makeRpcInstrumentationLayer } from "./RpcInstrumentation.ts";
 
 const CONNECTION_SPAN_ID = "c".repeat(16);
 
@@ -84,7 +84,12 @@ const traceConnection = (
       Effect.provideService(Tracer.Tracer, tracer),
     );
     return written;
-  }).pipe(Effect.provide([rpcInstrumentationLayer, NodeServices.layer]));
+  }).pipe(
+    Effect.provide([
+      makeRpcInstrumentationLayer({ userAgent: undefined, surface: undefined }),
+      NodeServices.layer,
+    ]),
+  );
 
 describe("ConnectionIdentity.fork", () => {
   it.effect("names the client before the socket closes, even when every call is sampled out", () =>

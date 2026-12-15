@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as TestClock from "effect/testing/TestClock";
 import { assert, it } from "@effect/vitest";
 import {
@@ -31,7 +32,7 @@ import { restartContinuationRun, continueRestartedRun } from "./RestartContinuat
 
 const settings = ServerSettings.layerTest({ continueThreadsAfterServerUpdate: true });
 const layer = ProviderRuntimeRecovery.layer.pipe(
-  Layer.provide(IdAllocator.layer),
+  Layer.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom))),
   Layer.provide(settings),
   Layer.provideMerge(layerTest),
 );
@@ -316,6 +317,13 @@ it.effect.each([
               ...(preservesDelegates ? { preserveDelegatedTasks: true } : {}),
             },
           },
+        ],
+      });
+      // Startup reconcile cancels the cut-short run under its own command, which the run-update
+      // reaction skips; a plain write would settle the task as unread before the restart check.
+      yield* sink.write({
+        commandId: CommandId.make(`command:runtime-reconcile:startup:${threadId}`),
+        events: [
           {
             id: EventId.make("child"),
             type: "run.updated",

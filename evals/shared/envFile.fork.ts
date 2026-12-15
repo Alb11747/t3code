@@ -2,7 +2,7 @@
 // variable that is already set, even to "". Agent shells routed through a gateway export
 // ANTHROPIC_API_KEY="" on purpose so a stray key cannot bypass the gateway, which left every
 // eval without its key. Here an empty variable counts as unset; non-empty ones still win.
-// @effect-diagnostics nodeBuiltinImport:off -- a node --import preload runs before any Effect runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- A node --import preload runs before any Effect runtime.
 import * as NodeFS from "node:fs";
 import * as NodeUtil from "node:util";
 

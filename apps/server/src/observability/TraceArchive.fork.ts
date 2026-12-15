@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - streaming gzip from one open handle needs node:fs, node:zlib and node:stream.
+// oxlint-disable effecttsgo/node-builtin-import -- Streaming gzip from one open handle needs node:fs, node:zlib and node:stream.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";

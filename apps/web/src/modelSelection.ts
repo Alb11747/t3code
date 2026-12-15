@@ -134,6 +134,7 @@ function applyInstanceModelPreferences(
     readonly hiddenModels: ReadonlyArray<string>;
     readonly modelOrder: ReadonlyArray<string>;
   },
+  keptSlug?: string | null,
 ): AppModelOption[] {
   const hiddenModels = new Set(preferences.hiddenModels);
   // Fork: a retired ID the hub answers with another model is here only as the stored selection
@@ -141,7 +142,10 @@ function applyInstanceModelPreferences(
   return sortModelsForProviderInstance(
     options.filter(
       (option) =>
-        option.isCustom || option.servedBy !== undefined || !hiddenModels.has(option.slug),
+        option.isCustom ||
+        option.servedBy !== undefined ||
+        !hiddenModels.has(option.slug) ||
+        option.slug === keptSlug,
     ),
     { modelOrder: preferences.modelOrder },
   );
@@ -219,11 +223,15 @@ export function getAppModelOptionsForInstance(
   settings: UnifiedSettings,
   entry: ProviderInstanceEntry,
   selectedModel?: string | null,
-  /** A stored model to keep offering though the hub answers it with another; see isOfferedModel. */
-  storedModel: string | null | undefined = selectedModel,
+  // A started thread keeps a model the user hid after picking it; hiding only affects new choices.
+  listOptions?: {
+    readonly keepHiddenSelection?: boolean;
+    /** Fork: a stored model to keep offering though the hub answers it with another. */
+    readonly storedModel?: string | null | undefined;
+  },
 ): AppModelOption[] {
   const options: AppModelOption[] = entry.models
-    .filter((model) => isOfferedModel(model, storedModel))
+    .filter((model) => isOfferedModel(model, listOptions?.storedModel ?? selectedModel))
     .map((model) => toAppModelOption(model, entry.driverKind));
   const seen = new Set(options.map((option) => option.slug));
   const builtInModelSlugs = new Set(
@@ -250,7 +258,11 @@ export function getAppModelOptionsForInstance(
 
   const preferences = readInstanceModelPreferences(settings, entry.instanceId);
   return appendUnavailableDynamicModelSelection(
-    applyInstanceModelPreferences(options, preferences),
+    applyInstanceModelPreferences(
+      options,
+      preferences,
+      listOptions?.keepHiddenSelection ? selectedModel : null,
+    ),
     entry.models,
     entry.driverKind,
     selectedModel,
@@ -277,7 +289,10 @@ export function resolveAppModelSelectionForInstance(
   settings: UnifiedSettings,
   providers: ReadonlyArray<ServerProvider>,
   selectedModel: string | null | undefined,
-  resolutionOptions?: { readonly preserveUnavailableSelection?: boolean },
+  resolutionOptions?: {
+    readonly preserveUnavailableSelection?: boolean;
+    readonly preserveHiddenSelection?: boolean;
+  },
 ): string | null {
   const entry = deriveProviderInstanceEntries(providers).find(
     (candidate) => candidate.instanceId === instanceId,
@@ -286,8 +301,13 @@ export function resolveAppModelSelectionForInstance(
   const options = getAppModelOptionsForInstance(
     settings,
     entry,
-    resolutionOptions?.preserveUnavailableSelection ? selectedModel : null,
-    selectedModel,
+    resolutionOptions?.preserveUnavailableSelection || resolutionOptions?.preserveHiddenSelection
+      ? selectedModel
+      : null,
+    {
+      keepHiddenSelection: resolutionOptions?.preserveHiddenSelection === true,
+      storedModel: selectedModel,
+    },
   );
   const resolvedSelection = resolveSelectableModel(entry.driverKind, selectedModel, options);
   if (resolvedSelection) {
@@ -388,7 +408,7 @@ function getTextGenerationModelOptionsForInstance(
       .map((model) => model.slug),
   );
   // Filter after custom entries are rebuilt so a display-name override cannot restore a model.
-  return getAppModelOptionsForInstance(settings, entry, selectedModel, storedModel).filter(
+  return getAppModelOptionsForInstance(settings, entry, selectedModel, { storedModel }).filter(
     (option) => !unsupported.has(option.slug),
   );
 }

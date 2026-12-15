@@ -46,6 +46,16 @@ import * as ReportToNotices from "./ReportToNotices.fork.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
+import * as CommandOutputHub from "./CommandOutputHub.ts";
+import * as ProjectStore from "./ProjectStore.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as RuntimePolicy from "./RuntimePolicy.ts";
+import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
+import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
+import { layerThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ProviderTurnStartServiceTestkit from "./ProviderTurnStartService.testkit.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -110,8 +120,40 @@ const layerTestProviderInstanceRegistry = Layer.merge(
   }),
 );
 
+// Upstream's layerCore runs the continuation worker, which would consume the wakes these tests
+// take and dispatch themselves. Park its `takeTracked` on the shared instance (tests decorate that
+// same object) while `take` still drains the queue.
+const layerContinuationRequestsWithoutWorker = Layer.effect(
+  ProviderContinuationRequests.ProviderContinuationRequests,
+  Effect.map(ProviderContinuationRequests.ProviderContinuationRequests, (requests) =>
+    Object.assign(requests, { takeTracked: Effect.never }),
+  ),
+).pipe(Layer.provide(ProviderContinuationRequests.layer));
+
+// RuntimeLayer.layer's leaves, with the parked continuation queue.
+const layerRuntimeLeaves = Layer.mergeAll(
+  ProviderAdapterRegistry.layerFromProviderInstanceRegistry,
+  layerContinuationRequestsWithoutWorker,
+  RuntimePolicy.layerFromProjectStore.pipe(
+    Layer.provide(
+      WorkspaceFolders.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(ProjectStore.layer, TaskFolderStore.layer, GitVcsDriver.layer),
+        ),
+      ),
+    ),
+    Layer.provide(ProjectStore.layer),
+  ),
+  ProjectionStore.layer,
+  CommandOutputHub.layer.pipe(
+    Layer.provide(Layer.merge(RuntimeLayer.layerEventSink, ProjectionStore.layer)),
+  ),
+  TextGeneration.layer.pipe(Layer.provide(ProviderInstallationGate.layer)),
+  layerThreadWorktreeRestore,
+);
+
 export const layerTest = Layer.mergeAll(
-  RuntimeLayer.layer,
+  RuntimeLayer.layerCore.pipe(Layer.provideMerge(layerRuntimeLeaves)),
   RuntimeLayer.layerEventSink,
   ThreadCommandExecutor.layer,
   EffectOutbox.layer,

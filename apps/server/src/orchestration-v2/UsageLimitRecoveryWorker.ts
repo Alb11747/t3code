@@ -1,6 +1,6 @@
 import * as ProjectService from "../project/ProjectService.ts";
 import * as Option from "effect/Option";
-import { CommandId, MessageId, type OrchestrationV2Command } from "@t3tools/contracts";
+import { CommandId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -18,97 +18,10 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
-import { CODEX_USAGE_RECHECK_MS } from "@t3tools/shared/usageLimits";
 import { routineSpan } from "@t3tools/shared/observability";
 
-export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
-
-export function limitRecoveryCommand(
-  thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
-  autoResume: boolean,
-  nowMs: number,
-  snooze = false,
-  ready = false,
-): OrchestrationV2Command | null {
-  if (
-    thread.status !== "failed" ||
-    thread.lastErrorClass !== "usage_limit" ||
-    (thread.codex === true && thread.codexQuotaWait === "return-error") ||
-    !thread.latestRunId ||
-    (thread.usageLimitResetAt == null &&
-      !(
-        thread.codex === true &&
-        (thread.codexQuotaWait === "until-reset" ||
-          (thread.codexQuotaWait === undefined &&
-            thread.codexFunding === undefined &&
-            thread.planUsageOnly))
-      )) ||
-    thread.archivedAt !== null ||
-    thread.settledOverride === "settled" ||
-    thread.pendingRuntimeRequest !== null
-  )
-    return null;
-  const resetAt = thread.usageLimitResetAt ?? null;
-  const resetMs = resetAt === null ? Infinity : Date.parse(resetAt);
-  // An already-expired window reported with a fresh failure cannot start a retry loop.
-  if (
-    (resetAt !== null && !Number.isFinite(resetMs)) ||
-    resetMs <= DateTime.toEpochMillis(thread.latestRunCompletedAt ?? thread.updatedAt)
-  )
-    return null;
-  const identity = `${thread.id}:${thread.latestRunId}:${resetMs}`;
-  const recovery = thread.limitRecovery;
-  if (
-    recovery?.runId !== thread.latestRunId ||
-    (recovery.resetUnknown ? null : recovery.resetAt) !== resetAt
-  ) {
-    if (nowMs - resetMs > MAX_OVERDUE_ARM_MS) return null;
-    // "Pause until reset" promises a resume, whatever the global setting.
-    autoResume ||= thread.pausedUntilReset === true || thread.routerQuotaPause === true;
-    if (!autoResume && (resetAt === null || !snooze || resetMs <= nowMs)) return null;
-    return {
-      type: "thread.metadata.update",
-      commandId: CommandId.make(`limit-arm:${identity}`),
-      threadId: thread.id,
-      limitRecovery: {
-        runId: thread.latestRunId,
-        // Keep the old ISO field decodable. This timestamp is a check, not a reported reset.
-        resetAt: resetAt ?? DateTime.formatIso(DateTime.makeUnsafe(nowMs + CODEX_USAGE_RECHECK_MS)),
-        ...(resetAt === null ? { resetUnknown: true as const } : {}),
-        autoResume,
-        snooze: snooze && resetAt !== null && resetMs > nowMs,
-      },
-    };
-  }
-  const nextCheckMs = Date.parse(recovery.nextCheckAt ?? recovery.resetAt);
-  const snoozedUntil =
-    thread.snoozedUntil == null ? null : DateTime.toEpochMillis(thread.snoozedUntil);
-  if (
-    !recovery.autoResume ||
-    (!ready && nextCheckMs > nowMs) ||
-    (snoozedUntil !== null &&
-      snoozedUntil > nowMs &&
-      !(ready && recovery.snooze && snoozedUntil === nextCheckMs))
-  )
-    return null;
-  const deliveryIdentity = `${identity}:${recovery.requestId ?? "legacy"}`;
-  return {
-    type: "message.dispatch",
-    commandId: CommandId.make(`limit-resume:${deliveryIdentity}`),
-    messageId: MessageId.make(`limit-resume:${deliveryIdentity}`),
-    threadId: thread.id,
-    usageLimitContinuationOfRunId: thread.latestRunId,
-    ...(ready ? { usageLimitReady: true } : {}),
-    ...(recovery.requestId === undefined
-      ? {}
-      : { usageLimitRecoveryRequestId: recovery.requestId }),
-    text: "Continue where you left off.",
-    attachments: [],
-    dispatchMode: { type: "start_immediately" },
-    createdBy: "agent",
-    creationSource: "server",
-  };
-}
+export { MAX_OVERDUE_ARM_MS, limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 // Events that can make a thread a candidate or change its command; streaming items cannot.
 const affectsLimitRecovery = (event: OrchestrationV2DomainEvent) =>

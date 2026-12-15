@@ -1,59 +1,64 @@
-import { formatCompactionReminder } from "./compactionReminder.fork.ts";
-import * as Deferred from "effect/Deferred";
-import * as Clock from "effect/Clock";
-import { ServerSettingsService } from "../../serverSettings.ts";
-import type {
-  SDKMessage,
-  SDKRateLimitInfo,
-  SDKResultMessage,
-  SDKUserMessage,
-} from "@anthropic-ai/claude-agent-sdk";
+import * as ClaudeSdk from "@anthropic-ai/claude-agent-sdk";
+import type { SDKMessage, SDKResultMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
-  ChatImageAttachment,
-  EnvironmentId,
-  ProviderTurnId,
   ChatAttachmentId,
   ChatFileAttachment,
-  type ClaudeSettings,
+  ChatImageAttachment,
+  ClaudeSettings,
+  EnvironmentId,
   MessageId,
   type ModelSelection,
+  NodeId,
+  type OrchestrationV2AppThread,
+  OrchestrationV2ProviderThread,
+  ProjectId,
+  ProviderInstanceId,
   ProviderSessionId,
-  type OrchestrationV2ProviderThread,
-  type ResolvedProviderInstanceEnvironment,
+  ProviderTurnId,
   RunAttemptId,
+  type ResolvedProviderInstanceEnvironment,
   RunId,
   ThreadId,
-  UsageLimitSourceId,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
-import * as Duration from "effect/Duration";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as Option from "effect/Option";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
-import * as Random from "effect/Random";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as TestClock from "effect/testing/TestClock";
 
 import { attachmentRelativePath } from "../../attachmentStore.ts";
-import * as ClaudeKeepWarm from "../../provider/ClaudeKeepWarm.fork.ts";
+import * as ServerConfig from "../../config.ts";
+import { type ClaudeModelCatalog } from "../../provider/ClaudeModelCatalog.ts";
 import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
+import { formatCompactionReminder } from "./compactionReminder.fork.ts";
+import * as Clock from "effect/Clock";
+import { ServerSettingsService } from "../../serverSettings.ts";
+import type { SDKRateLimitInfo } from "@anthropic-ai/claude-agent-sdk";
+import { UsageLimitSourceId } from "@t3tools/contracts";
+import * as Duration from "effect/Duration";
+import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as Option from "effect/Option";
+import * as Random from "effect/Random";
+
+import * as ClaudeKeepWarm from "../../provider/ClaudeKeepWarm.fork.ts";
 
 type HarnessServices =
   | ChildProcessSpawner.ChildProcessSpawner
@@ -612,7 +617,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -634,7 +639,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         Effect.provideService(HostProcess.Environment, sharedEnvironment),
         Effect.provide(
           Layer.mergeAll(
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -670,7 +675,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         Effect.provideService(HostProcess.Environment, testCase.hostEnvironment),
         Effect.provide(
           Layer.mergeAll(
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -755,7 +760,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       return input;
     });
   const layers = Layer.mergeAll(
-    IdAllocator.layer,
+    IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
     McpProviderSessions.layer,
     NodeServices.layer,
     NodeCrypto.layer,
@@ -1006,7 +1011,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -1112,7 +1117,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -1301,7 +1306,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -1433,7 +1438,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -1484,7 +1489,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -1617,7 +1622,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -1682,7 +1687,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         }).pipe(
           Effect.provide(
             Layer.mergeAll(
-              IdAllocator.layer,
+              IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
               McpProviderSessions.layer,
               NodeServices.layer,
               NodeCrypto.layer,
@@ -1807,7 +1812,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       }),
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -1964,7 +1969,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         }),
         Effect.provide(
           Layer.mergeAll(
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -2111,7 +2116,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         Effect.scoped,
         Effect.provide(
           Layer.mergeAll(
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -2167,7 +2172,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       }),
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -2339,7 +2344,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       }),
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -2480,7 +2485,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
                 },
               },
             }),
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -2547,7 +2552,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
               },
             },
           }),
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -2594,7 +2599,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
               },
             },
           }),
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -2659,7 +2664,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
               },
             },
           }),
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -2704,7 +2709,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
           Layer.mergeAll(
             NodeServices.layer,
             NodeCrypto.layer,
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
           ),
         ),
@@ -2774,7 +2779,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
           }),
           NodeServices.layer,
           NodeCrypto.layer,
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
         ),
       ),
@@ -2794,7 +2799,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
     }),
     NodeServices.layer,
     NodeCrypto.layer,
-    IdAllocator.layer,
+    IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
     McpProviderSessions.layer,
   );
   // A request that writes a 5-minute prompt cache, so the live process knows when it goes cold.
@@ -2997,7 +3002,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
           Layer.mergeAll(
             NodeServices.layer,
             NodeCrypto.layer,
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
           ),
         ),
@@ -3028,7 +3033,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
           Layer.mergeAll(
             NodeServices.layer,
             NodeCrypto.layer,
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
           ),
         ),
@@ -3131,7 +3136,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
           Layer.mergeAll(
             NodeServices.layer,
             NodeCrypto.layer,
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
           ),
         ),
@@ -3149,7 +3154,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
           : [],
       );
     const recoveryLayers = Layer.mergeAll(
-      IdAllocator.layer,
+      IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
       McpProviderSessions.layer,
       NodeServices.layer,
       NodeCrypto.layer,
@@ -4180,7 +4185,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       Effect.scoped,
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -4306,7 +4311,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       Effect.scoped,
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -4361,7 +4366,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         Effect.scoped,
         Effect.provide(
           Layer.mergeAll(
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -4406,7 +4411,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       Effect.scoped,
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -4519,7 +4524,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       Effect.scoped,
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -4746,7 +4751,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         Effect.scoped,
         Effect.provide(
           Layer.mergeAll(
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -4874,7 +4879,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         Effect.scoped,
         Effect.provide(
           Layer.mergeAll(
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -4946,7 +4951,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       Effect.scoped,
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -5012,7 +5017,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       Effect.scoped,
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -5083,7 +5088,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       Effect.scoped,
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -5158,7 +5163,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       Effect.scoped,
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -5325,7 +5330,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -5471,7 +5476,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         Layer.mergeAll(
           NodeServices.layer,
           NodeCrypto.layer,
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
         ),
       ),
@@ -5594,7 +5599,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       Effect.scoped,
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -5670,7 +5675,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       Effect.scoped,
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -5970,7 +5975,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
         }).pipe(
           Effect.provide(
             Layer.mergeAll(
-              IdAllocator.layer,
+              IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
               McpProviderSessions.layer,
               NodeServices.layer,
               NodeCrypto.layer,
@@ -6078,7 +6083,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -6151,7 +6156,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -6399,7 +6404,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
     }).pipe(
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -6408,3 +6413,856 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
     ),
   );
 }
+
+// Moved from ClaudeAdapterV2.test.ts: the SDK-mock harness upstream retired, plus copies
+// of the upstream fixtures it uses.
+export const DEFAULT_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({});
+
+export const CLAUDE_TEST_RUNTIME_POLICY = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  cwd: "/workspace",
+});
+
+export const NOOP_RESOLVE_SETTINGS: typeof ClaudeSdk.resolveSettings = async () => ({
+  effective: {},
+  provenance: {},
+  sources: [],
+});
+
+export const CLAUDE_TEST_MODEL_SELECTION = {
+  instanceId: ProviderInstanceId.make(ClaudeAdapterV2.CLAUDE_PROVIDER),
+  model: "claude-sonnet-4-6",
+  options: [{ id: "effort", value: "ultrathink" }],
+} satisfies ModelSelection;
+
+export function makeClaudeTestAppThread(input: {
+  readonly threadId: ThreadId;
+  readonly providerThread: OrchestrationV2ProviderThread;
+  readonly now: DateTime.Utc;
+  readonly title?: string;
+}): OrchestrationV2AppThread {
+  return {
+    createdBy: "user",
+    creationSource: "web",
+    id: input.threadId,
+    projectId: ProjectId.make(`project-${input.threadId}`),
+    title: input.title ?? "Claude attachment test",
+    providerInstanceId: ProviderInstanceId.make(ClaudeAdapterV2.CLAUDE_PROVIDER),
+    modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    activeProviderThreadId: input.providerThread.id,
+    lineage: {
+      parentThreadId: null,
+      relationshipToParent: null,
+      rootThreadId: input.threadId,
+    },
+    forkedFrom: null,
+    createdAt: input.now,
+    updatedAt: input.now,
+    archivedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    lastVisitedAt: null,
+    deletedAt: null,
+  };
+}
+
+export function makeClaudeTestTurnInput(input: {
+  readonly threadId: ThreadId;
+  readonly providerThread: OrchestrationV2ProviderThread;
+  readonly now: DateTime.Utc;
+  readonly attemptId: RunAttemptId;
+  readonly text: string;
+  readonly attachments: ProviderAdapter.ProviderAdapterV2TurnInput["message"]["attachments"];
+  readonly providerTurnOrdinal?: number;
+  readonly nativeThreadHasTurns?: boolean;
+  readonly promptCacheExpiresAt?: DateTime.Utc;
+  readonly title?: string;
+  readonly messageCreatedBy?: ProviderAdapter.ProviderAdapterV2TurnInput["message"]["createdBy"];
+  readonly messageCreationSource?: ProviderAdapter.ProviderAdapterV2TurnInput["message"]["creationSource"];
+  readonly modelSelection?: ModelSelection;
+  readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+}): ProviderAdapter.ProviderAdapterV2TurnInput {
+  return {
+    appThread: makeClaudeTestAppThread(input),
+    threadId: input.threadId,
+    runId: RunId.make(`run-${input.attemptId}`),
+    runOrdinal: 1,
+    providerTurnOrdinal: input.providerTurnOrdinal ?? 1,
+    ...(input.nativeThreadHasTurns === undefined
+      ? {}
+      : { nativeThreadHasTurns: input.nativeThreadHasTurns }),
+    ...(input.promptCacheExpiresAt === undefined
+      ? {}
+      : { promptCacheExpiresAt: input.promptCacheExpiresAt }),
+    attemptId: input.attemptId,
+    rootNodeId: NodeId.make(`node-${input.attemptId}`),
+    providerThread: input.providerThread,
+    message: {
+      createdBy: input.messageCreatedBy ?? "user",
+      creationSource: input.messageCreationSource ?? "web",
+      messageId: MessageId.make(`message-${input.attemptId}`),
+      text: input.text,
+      attachments: input.attachments,
+    },
+    modelSelection: input.modelSelection ?? CLAUDE_TEST_MODEL_SELECTION,
+    runtimePolicy: input.runtimePolicy ?? CLAUDE_TEST_RUNTIME_POLICY,
+  };
+}
+
+export const captureSdkExecutablePaths = Effect.fn("captureSdkExecutablePaths")(function* (
+  binaryPath: string,
+  environment: ResolvedProviderInstanceEnvironment = [],
+) {
+  const executablePaths: Array<string | undefined> = [];
+  const taskToolEnvironment: Array<string | undefined> = [];
+  const apiTimeoutEnvironment: Array<string | undefined> = [];
+  const adapter = yield* ClaudeAdapterV2.createClaudeAdapterV2(
+    {
+      instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+      displayName: undefined,
+      environment,
+      enabled: true,
+      config: { ...DEFAULT_CLAUDE_SETTINGS, binaryPath },
+    },
+    {},
+  ).pipe(
+    Effect.provide(
+      ServerConfig.layerTest(process.cwd(), {
+        prefix: "t3-claude-binary-path-",
+      }),
+    ),
+    Effect.provideService(ClaudeAdapterV2.ClaudeAgentSdkQueryRunner, {
+      allocateSessionId: Effect.succeed("native-thread-claude-binary-path"),
+      open: (input) =>
+        Effect.sync(() => {
+          executablePaths.push(input.options.pathToClaudeCodeExecutable);
+          taskToolEnvironment.push(input.options.env?.CLAUDE_CODE_ENABLE_TODO_TOOLS);
+          apiTimeoutEnvironment.push(input.options.env?.API_TIMEOUT_MS);
+          return {
+            messages: Stream.never,
+            offer: () => Effect.void,
+            setModel: () => Effect.void,
+            applyFlagSettings: () => Effect.void,
+            setPermissionMode: () => Effect.void,
+            renameSession: () => Effect.void,
+            backgroundTasks: () => Effect.succeed(false),
+            mcpServerStatus: Effect.succeed([]),
+            readMcpResource: () => Effect.die("unexpected MCP resource read"),
+            callMcpTool: () => Effect.die("unexpected MCP tool call"),
+            mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
+            mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
+            reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
+            listPermissionRules: Effect.die("unexpected permission rules read"),
+            stopTask: () => Effect.void,
+            interrupt: Effect.void,
+            close: Effect.void,
+          };
+        }),
+      forkSession: () => Effect.die("unused"),
+      subagentLaunchToolUseId: () => Effect.succeed(null),
+      subagentModel: () => Effect.succeed(null),
+      assertComplete: Effect.void,
+    }),
+  );
+  const threadId = ThreadId.make("thread-claude-binary-path");
+  const runtime = yield* adapter.openSession({
+    threadId,
+    providerSessionId: ProviderSessionId.make("provider-session-claude-binary-path"),
+    modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+    runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+  });
+  const providerThread = yield* runtime.ensureThread({
+    threadId,
+    modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+    runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+  });
+  yield* runtime.startTurn(
+    makeClaudeTestTurnInput({
+      threadId,
+      providerThread,
+      now: yield* DateTime.now,
+      attemptId: RunAttemptId.make("attempt-claude-binary-path"),
+      text: "hello",
+      attachments: [],
+    }),
+  );
+  return { executablePaths, taskToolEnvironment, apiTimeoutEnvironment };
+});
+
+export const WAKE_NATIVE_SESSION = "native-thread-claude-wake";
+
+export const WAKE_TASK_ID = "bdqirlcyw";
+
+export const WAKE_TOOL_USE_ID = "toolu_01Rs6JNNf5SqHRxpq5DeJHrW";
+
+export const WAKE_TASK_DESCRIPTION = "Background sleep test";
+
+export const WAKE_SUMMARY = 'Background command "Background sleep test" completed (exit code 0)';
+
+export const WAKE_ASSISTANT_TEXT = "WAKE_DONE";
+
+export const WAKE_RESULT_TEXT = "WAKE_DONE";
+
+export function claudeSdkFrame(frame: unknown): SDKMessage {
+  if (
+    typeof frame !== "object" ||
+    frame === null ||
+    typeof Reflect.get(frame, "type") !== "string"
+  ) {
+    throw new Error("Frame is not a Claude Agent SDK message.");
+  }
+  return frame as SDKMessage;
+}
+
+export const wakeTaskStarted = claudeSdkFrame({
+  type: "system",
+  subtype: "task_started",
+  task_id: WAKE_TASK_ID,
+  tool_use_id: WAKE_TOOL_USE_ID,
+  description: WAKE_TASK_DESCRIPTION,
+  is_backgrounded: true,
+  task_type: "local_bash",
+  uuid: "00000000-0000-4000-8000-000000000101",
+  session_id: WAKE_NATIVE_SESSION,
+});
+
+export const makeAssistantTextFrame = (input: {
+  readonly uuid: string;
+  readonly text: string;
+  readonly model?: string;
+}) =>
+  claudeSdkFrame({
+    type: "assistant",
+    message: {
+      model: input.model ?? "claude-sonnet-4-6",
+      id: `msg_${input.uuid}`,
+      type: "message",
+      role: "assistant",
+      content: [{ type: "text", text: input.text }],
+      stop_reason: null,
+      stop_sequence: null,
+      usage: {
+        input_tokens: 1,
+        output_tokens: 1,
+        cache_creation_input_tokens: 0,
+        cache_read_input_tokens: 0,
+      },
+    },
+    parent_tool_use_id: null,
+    uuid: input.uuid,
+    session_id: WAKE_NATIVE_SESSION,
+  });
+
+export const makeAssistantErrorFrame = (input: {
+  readonly uuid: string;
+  readonly error:
+    | "authentication_failed"
+    | "invalid_request"
+    | "rate_limit"
+    | "server_error"
+    | undefined;
+  readonly text?: string;
+  readonly parentToolUseId?: string | null;
+  readonly apiErrorParams?: unknown;
+}) =>
+  claudeSdkFrame({
+    type: "assistant",
+    message: {
+      model: "claude-sonnet-4-6",
+      id: `msg_${input.uuid}`,
+      type: "message",
+      role: "assistant",
+      content: [{ type: "text", text: input.text ?? "Claude could not complete this request." }],
+      stop_reason: null,
+      stop_sequence: null,
+      usage: {
+        input_tokens: 1,
+        output_tokens: 1,
+        cache_creation_input_tokens: 0,
+        cache_read_input_tokens: 0,
+      },
+    },
+    parent_tool_use_id: input.parentToolUseId ?? null,
+    ...(input.error === undefined ? {} : { error: input.error }),
+    ...(input.apiErrorParams === undefined ? {} : { api_error_params: input.apiErrorParams }),
+    uuid: input.uuid,
+    session_id: WAKE_NATIVE_SESSION,
+  });
+
+export const makeResultFrame = (input: {
+  readonly uuid: string;
+  readonly result: string;
+  readonly numTurns?: number;
+  readonly origin?: { readonly kind: "task-notification" };
+  readonly subtype?: string;
+  readonly isError?: boolean;
+  readonly errors?: ReadonlyArray<string>;
+  readonly apiErrorStatus?: number;
+  // null omits the field, as the CLI does on a zero-turn result.
+  readonly terminalReason?: SDKResultMessage["terminal_reason"] | null;
+  readonly usage?: {
+    readonly input_tokens: number;
+    readonly output_tokens: number;
+    readonly cache_creation_input_tokens: number;
+    readonly cache_read_input_tokens: number;
+  };
+  readonly modelUsage?: SDKResultMessage["modelUsage"];
+}) =>
+  claudeSdkFrame({
+    type: "result",
+    subtype: input.subtype ?? "success",
+    duration_ms: 10,
+    duration_api_ms: 10,
+    is_error: input.isError ?? false,
+    num_turns: input.numTurns ?? 1,
+    result: input.result,
+    stop_reason: "end_turn",
+    total_cost_usd: 0,
+    usage: input.usage ?? {
+      input_tokens: 1,
+      output_tokens: 1,
+      cache_creation_input_tokens: 0,
+      cache_read_input_tokens: 0,
+    },
+    modelUsage: input.modelUsage ?? {},
+    permission_denials: [],
+    uuid: input.uuid,
+    session_id: WAKE_NATIVE_SESSION,
+    ...(input.origin === undefined ? {} : { origin: input.origin }),
+    ...(input.errors === undefined ? {} : { errors: input.errors }),
+    ...(input.apiErrorStatus === undefined ? {} : { api_error_status: input.apiErrorStatus }),
+    ...(input.terminalReason === null
+      ? {}
+      : { terminal_reason: input.terminalReason ?? "completed" }),
+  });
+
+export const turnOneResult = makeResultFrame({
+  uuid: "00000000-0000-4000-8000-000000000102",
+  result: "Kicked off the build in the background.",
+});
+
+export const wakeNotification = claudeSdkFrame({
+  type: "system",
+  subtype: "task_notification",
+  task_id: WAKE_TASK_ID,
+  tool_use_id: WAKE_TOOL_USE_ID,
+  status: "completed",
+  output_file: `/tmp/claude-replay/tasks/${WAKE_TASK_ID}.output`,
+  summary: WAKE_SUMMARY,
+  uuid: "00000000-0000-4000-8000-000000000103",
+  session_id: WAKE_NATIVE_SESSION,
+});
+
+export const wakeAssistant = makeAssistantTextFrame({
+  uuid: "00000000-0000-4000-8000-000000000107",
+  text: WAKE_ASSISTANT_TEXT,
+});
+
+export const wakeTurnInit = claudeSdkFrame({
+  type: "system",
+  subtype: "init",
+  uuid: "00000000-0000-4000-8000-000000000110",
+  session_id: WAKE_NATIVE_SESSION,
+});
+
+export const wakeResult = makeResultFrame({
+  uuid: "00000000-0000-4000-8000-000000000104",
+  result: WAKE_RESULT_TEXT,
+  origin: { kind: "task-notification" },
+});
+
+// Harnesses notify after every recorded event, continuation, or prompt, so a
+// wait re-checks exactly when the state it reads changes. Subscribing before
+// the first check means a change that lands in between is not lost.
+export const makeChangeSignal = Effect.gen(function* () {
+  const changes = yield* PubSub.unbounded<void>();
+  const until = (predicate: () => boolean): Effect.Effect<void> =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const subscription = yield* PubSub.subscribe(changes);
+        while (!predicate()) yield* PubSub.take(subscription);
+      }),
+    );
+  return { notify: PubSub.publish(changes, undefined), until };
+});
+
+// Fixed quiet windows for asserting that nothing happens after input the
+// harness cannot observe being handled (a shut-down query, a replaced process).
+
+export const makeWakeHarnessWithOptions = (options?: {
+  readonly forkSession?: ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerShape["forkSession"];
+  readonly close?: (sdkMessages: Queue.Queue<SDKMessage>) => Effect.Effect<void>;
+  readonly interrupt?: Effect.Effect<void, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>;
+  readonly setPermissionMode?: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["setPermissionMode"];
+  readonly setModel?: (
+    model: string,
+    offerAndWait: (message: SDKMessage) => Effect.Effect<void>,
+  ) => Effect.Effect<void>;
+  readonly renameSession?: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["renameSession"];
+  readonly applyFlagSettings?: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["applyFlagSettings"];
+  readonly stopTask?: (
+    taskId: string,
+  ) => Effect.Effect<void, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>;
+  readonly backgroundTasks?: (
+    toolUseId: string,
+  ) => Effect.Effect<boolean, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>;
+  readonly mcp?: Pick<
+    ClaudeAdapterV2.ClaudeAgentSdkQuerySession,
+    "mcpServerStatus" | "readMcpResource" | "callMcpTool"
+  > &
+    Partial<Pick<ClaudeAdapterV2.ClaudeAgentSdkQuerySession, "listPermissionRules">>;
+  readonly environment?: NodeJS.ProcessEnv;
+  readonly onSessionInit?: (cwd: string) => Effect.Effect<void>;
+  readonly subagentLaunchToolUseId?: string;
+  readonly subagentModel?: string;
+  readonly nativeSessionId?: string;
+  readonly settings?: ClaudeSettings;
+  readonly modelCatalog?: Effect.Effect<ClaudeModelCatalog>;
+  readonly freshQueueOnReopen?: boolean;
+  readonly endFirstProcess?: Effect.Effect<void>;
+  readonly claimAgentMessages?: ProviderContinuationRequests.ClaimAgentMessages;
+  readonly allocateSessionId?: Effect.Effect<string>;
+  readonly queryFailure?: Effect.Effect<never, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>;
+  readonly reopenFailure?: Effect.Effect<void, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>;
+  readonly offerFailure?: Effect.Effect<void, ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError>;
+  readonly withdrawAgentMessages?: ProviderContinuationRequests.AcknowledgeAgentMessages;
+  readonly acknowledgeAgentMessages?: ProviderContinuationRequests.AcknowledgeAgentMessages;
+  readonly onHandoff?: (
+    handoff: NonNullable<Parameters<ClaudeAdapterV2.ClaudeAgentSdkQuerySession["offer"]>[2]>,
+  ) => void;
+  readonly offer?: (message: SDKUserMessage) => Effect.Effect<void>;
+  readonly promptSuggestions?: boolean;
+  readonly routeModelCatalog?: ClaudeAdapterV2.ClaudeAdapterV2Options["routeModelCatalog"];
+}) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const idAllocator = yield* IdAllocator.IdAllocatorV2;
+    const attachmentsDir = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "t3-claude-v2-wake-",
+    });
+    const sdkMessages = yield* Queue.unbounded<SDKMessage>();
+    const processQueues: Array<Queue.Queue<SDKMessage>> = [];
+    const processedMessages = new WeakMap<SDKMessage, Deferred.Deferred<void>>();
+    const offerAndWait = Effect.fnUntraced(function* (
+      message: SDKMessage,
+      offered?: Deferred.Deferred<void>,
+    ) {
+      const processed = yield* Deferred.make<void>();
+      processedMessages.set(message, processed);
+      yield* Queue.offer(processQueues.at(-1) ?? sdkMessages, message);
+      if (offered !== undefined) yield* Deferred.succeed(offered, undefined);
+      yield* Deferred.await(processed);
+    });
+    const changes = yield* makeChangeSignal;
+    const offeredMessages: Array<SDKUserMessage> = [];
+    const offerPrompt: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["offer"] = (
+      message,
+      onQueued,
+      handoff,
+    ) =>
+      Effect.gen(function* () {
+        if (offeredMessages.length > 0 && options?.offerFailure !== undefined) {
+          yield* options.offerFailure;
+        }
+        yield* Effect.sync(() => {
+          offeredMessages.push(message);
+          onQueued?.();
+          if (handoff !== undefined) {
+            if (options?.onHandoff !== undefined) options.onHandoff(handoff);
+            else if (handoff.isCurrent()) {
+              handoff.onPulled();
+              handoff.onConsumed();
+            } else handoff.onDiscarded();
+          }
+        });
+        yield* changes.notify;
+        yield* options?.offer?.(message) ?? Effect.void;
+      });
+    const permissionModeChanges: Array<string> = [];
+    const renameCalls: Array<string> = [];
+    const liveSelectionChanges: Array<unknown> = [];
+    const continuationRequests: Array<ProviderContinuationRequests.ProviderContinuationRequest> =
+      [];
+    const continuationReceipts =
+      yield* Queue.unbounded<ProviderContinuationRequests.ProviderContinuationRequest>();
+    const terminalReceipts =
+      yield* Queue.unbounded<
+        Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }>
+      >();
+    const subagentReceipts =
+      yield* Queue.unbounded<
+        Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "subagent.updated" }>
+      >();
+    const systemNoticeReceipts =
+      yield* Queue.unbounded<
+        Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn_item.updated" }>
+      >();
+    const runtimeRequestReceipts =
+      yield* Queue.unbounded<
+        Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "runtime_request.updated" }>
+      >();
+    const planReceipts =
+      yield* Queue.unbounded<
+        Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "plan.updated" }>
+      >();
+    const providerThreadReceipts =
+      yield* Queue.unbounded<
+        Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "provider_thread.updated" }>
+      >();
+    let openedOptions: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions | undefined;
+    const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
+      resolveSettings: NOOP_RESOLVE_SETTINGS,
+      instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+      settings: options?.settings ?? DEFAULT_CLAUDE_SETTINGS,
+      ...(options?.modelCatalog === undefined ? {} : { modelCatalog: options.modelCatalog }),
+      environment: options?.environment ?? {},
+      attachmentsDir,
+      fileSystem,
+      path: yield* Path.Path,
+      random: yield* SecureRandom.SecureRandom,
+      idAllocator,
+      ...(options?.onSessionInit ? { onSessionInit: options.onSessionInit } : {}),
+      ...(options?.routeModelCatalog ? { routeModelCatalog: options.routeModelCatalog } : {}),
+      continuationRequests: {
+        ...(options?.claimAgentMessages === undefined
+          ? {}
+          : { claimAgentMessages: options.claimAgentMessages }),
+        ...(options?.withdrawAgentMessages === undefined
+          ? {}
+          : { withdrawAgentMessages: options.withdrawAgentMessages }),
+        ...(options?.acknowledgeAgentMessages === undefined
+          ? {}
+          : { acknowledgeAgentMessages: options.acknowledgeAgentMessages }),
+        offer: (request) =>
+          Effect.sync(() => {
+            continuationRequests.push(request);
+          }).pipe(
+            Effect.andThen(Queue.offer(continuationReceipts, request)),
+            Effect.andThen(changes.notify),
+          ),
+      },
+      queryRunner: {
+        allocateSessionId:
+          options?.allocateSessionId ??
+          Effect.succeed(options?.nativeSessionId ?? WAKE_NATIVE_SESSION),
+        open: (input) =>
+          Effect.gen(function* () {
+            openedOptions = input.options;
+            if (processQueues.length > 0 && options?.reopenFailure !== undefined) {
+              yield* options.reopenFailure;
+            }
+            const processMessages =
+              options?.freshQueueOnReopen === true && processQueues.length > 0
+                ? yield* Queue.unbounded<SDKMessage>()
+                : sdkMessages;
+            const messages = Stream.fromQueue(processMessages).pipe(
+              Stream.flatMap((message) =>
+                Stream.make(message).pipe(
+                  Stream.concat(
+                    Stream.fromEffect(
+                      Effect.suspend(() => {
+                        const processed = processedMessages.get(message);
+                        return processed === undefined
+                          ? Effect.void
+                          : Deferred.succeed(processed, undefined);
+                      }),
+                    ).pipe(Stream.drain),
+                  ),
+                ),
+              ),
+              (stream) =>
+                options?.endFirstProcess === undefined || processQueues.length > 0
+                  ? stream
+                  : Stream.interruptWhen(stream, options.endFirstProcess),
+              (stream) =>
+                options?.queryFailure === undefined
+                  ? stream
+                  : Stream.merge(stream, Stream.fromEffect(options.queryFailure)),
+            );
+            if (options?.freshQueueOnReopen === true && processQueues.length > 0) {
+              processQueues.push(processMessages);
+              return {
+                messages,
+                offer: offerPrompt,
+                setModel: () => Effect.void,
+                applyFlagSettings: () => Effect.void,
+                setPermissionMode: (mode) =>
+                  Effect.sync(() => {
+                    permissionModeChanges.push(mode);
+                  }).pipe(Effect.andThen(() => options?.setPermissionMode?.(mode) ?? Effect.void)),
+                renameSession: (title) =>
+                  Effect.sync(() => {
+                    renameCalls.push(title);
+                  }).pipe(Effect.andThen(() => options?.renameSession?.(title) ?? Effect.void)),
+                backgroundTasks: options?.backgroundTasks ?? (() => Effect.succeed(false)),
+                mcpServerStatus: options?.mcp?.mcpServerStatus ?? Effect.succeed([]),
+                readMcpResource: () => Effect.die("unexpected MCP resource read"),
+                callMcpTool: () => Effect.die("unexpected MCP tool call"),
+                mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
+                mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
+                reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
+                listPermissionRules: Effect.die("unexpected permission rules read"),
+                stopTask: options?.stopTask ?? (() => Effect.void),
+                interrupt: options?.interrupt ?? Effect.void,
+                close: Queue.shutdown(processMessages),
+              };
+            }
+            processQueues.push(sdkMessages);
+            return {
+              messages,
+              offer: offerPrompt,
+              setModel: (model) =>
+                Effect.sync(() => {
+                  liveSelectionChanges.push({ model });
+                }).pipe(
+                  Effect.andThen(() => options?.setModel?.(model, offerAndWait) ?? Effect.void),
+                ),
+              applyFlagSettings: (settings) =>
+                Effect.sync(() => {
+                  liveSelectionChanges.push(settings);
+                }).pipe(
+                  Effect.andThen(() => options?.applyFlagSettings?.(settings) ?? Effect.void),
+                ),
+              setPermissionMode: (mode) =>
+                Effect.sync(() => {
+                  permissionModeChanges.push(mode);
+                }).pipe(Effect.andThen(() => options?.setPermissionMode?.(mode) ?? Effect.void)),
+              renameSession: (title) =>
+                Effect.sync(() => {
+                  renameCalls.push(title);
+                }).pipe(Effect.andThen(() => options?.renameSession?.(title) ?? Effect.void)),
+              backgroundTasks: options?.backgroundTasks ?? (() => Effect.succeed(false)),
+              mcpServerStatus: options?.mcp?.mcpServerStatus ?? Effect.succeed([]),
+              readMcpResource:
+                options?.mcp?.readMcpResource ?? (() => Effect.die("unexpected MCP resource read")),
+              callMcpTool:
+                options?.mcp?.callMcpTool ?? (() => Effect.die("unexpected MCP tool call")),
+              mcpAuthenticate: () => Effect.die("unexpected MCP sign-in"),
+              mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in"),
+              reconnectMcpServer: () => Effect.die("unexpected MCP reconnect"),
+              listPermissionRules: options?.mcp?.listPermissionRules ?? Effect.succeed([]),
+              stopTask: options?.stopTask ?? (() => Effect.void),
+              interrupt: options?.interrupt ?? Effect.void,
+              close: options?.close?.(sdkMessages) ?? Effect.void,
+            };
+          }),
+        forkSession: options?.forkSession ?? (() => Effect.die("unused forkSession")),
+        subagentLaunchToolUseId: () => Effect.succeed(options?.subagentLaunchToolUseId ?? null),
+        subagentModel: () => Effect.succeed(options?.subagentModel ?? null),
+        assertComplete: Effect.void,
+      },
+    });
+    const threadId = ThreadId.make("thread-claude-wake");
+    const runtime = yield* adapter.openSession({
+      threadId,
+      providerSessionId: ProviderSessionId.make("provider-session-claude-wake"),
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+      promptSuggestions: Effect.succeed(options?.promptSuggestions === true),
+    });
+    const providerThread = yield* runtime.ensureThread({
+      threadId,
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+    });
+    const events: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+    yield* runtime.events.pipe(
+      Stream.runForEach((event) =>
+        Effect.gen(function* () {
+          events.push(event);
+          if (event.type === "subagent.updated") {
+            yield* Queue.offer(subagentReceipts, event);
+          }
+          if (event.type === "turn.terminal") {
+            yield* Queue.offer(terminalReceipts, event);
+          }
+          if (event.type === "runtime_request.updated") {
+            yield* Queue.offer(runtimeRequestReceipts, event);
+          }
+          if (event.type === "plan.updated") {
+            yield* Queue.offer(planReceipts, event);
+          }
+          if (event.type === "provider_thread.updated") {
+            yield* Queue.offer(providerThreadReceipts, event);
+          }
+          if (event.type === "turn_item.updated" && event.turnItem.type === "system_notice") {
+            yield* Queue.offer(systemNoticeReceipts, event);
+          }
+          yield* changes.notify;
+        }),
+      ),
+      Effect.forkScoped,
+    );
+    if (runtime.hasPendingBackgroundWork === undefined) {
+      throw new Error("Claude adapter runtime must expose hasPendingBackgroundWork.");
+    }
+    const hasPendingBackgroundWork = runtime.hasPendingBackgroundWork;
+    const terminalEvents = () =>
+      events.filter(
+        (
+          event,
+        ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
+          event.type === "turn.terminal",
+      );
+    return {
+      adapter,
+      attachmentsDir,
+      runtime,
+      providerThread,
+      threadId,
+      sdkMessages,
+      processQueues,
+      offerAndWait,
+      offeredMessages,
+      promptUuid: (index: number) => {
+        const uuid = offeredMessages[index]?.uuid;
+        if (uuid === undefined) throw new Error(`No prompt offered at index ${index}.`);
+        return uuid;
+      },
+      permissionModeChanges,
+      renameCalls,
+      liveSelectionChanges,
+      continuationRequests,
+      continuationReceipts,
+      events,
+      terminalReceipts,
+      subagentReceipts,
+      systemNoticeReceipts,
+      runtimeRequestReceipts,
+      planReceipts,
+      providerThreadReceipts,
+      getOpenedOptions: () => openedOptions,
+      terminalEvents,
+      hasPendingBackgroundWork,
+      until: changes.until,
+      awaitTerminal: (count: number) => changes.until(() => terminalEvents().length >= count),
+      awaitContinuation: (count: number) =>
+        changes.until(() => continuationRequests.length >= count),
+    };
+  });
+
+export const makeWakeHarness = makeWakeHarnessWithOptions();
+
+export const usageStreamFrame = (
+  event: unknown,
+  parentToolUseId: string | null = null,
+  apiMessageId?: string,
+) =>
+  claudeSdkFrame({
+    type: "stream_event",
+    event,
+    parent_tool_use_id: parentToolUseId,
+    session_id: WAKE_NATIVE_SESSION,
+    uuid: "usage-stream-frame",
+    ...(apiMessageId === undefined ? {} : { api_message_id: apiMessageId }),
+  });
+
+export const usageSnapshotFrame = (
+  id: string,
+  uuid: string,
+  usage: unknown,
+  stopReason: "end_turn" | "tool_use" | "max_tokens" | "stop_sequence" | null = null,
+) =>
+  claudeSdkFrame({
+    type: "assistant",
+    message: {
+      model: "claude-sonnet-4-6",
+      id,
+      type: "message",
+      role: "assistant",
+      content: [{ type: "text", text: "Working." }],
+      stop_reason: stopReason,
+      stop_sequence: null,
+      usage,
+    },
+    parent_tool_use_id: null,
+    uuid,
+    session_id: WAKE_NATIVE_SESSION,
+  });
+
+export const zeroUsage = {
+  input_tokens: 0,
+  output_tokens: 0,
+  cache_creation_input_tokens: 0,
+  cache_read_input_tokens: 0,
+};
+
+export const offerApiRetry = (
+  harness: Pick<Effect.Success<typeof makeWakeHarness>, "sdkMessages" | "until"> & {
+    readonly events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>;
+  },
+  uuid: string,
+) =>
+  Effect.gen(function* () {
+    yield* Queue.offer(
+      harness.sdkMessages,
+      claudeSdkFrame({
+        type: "system",
+        subtype: "api_retry",
+        attempt: 1,
+        max_retries: 10,
+        retry_delay_ms: 600,
+        error_status: 503,
+        error: "server_error",
+        uuid,
+        session_id: WAKE_NATIVE_SESSION,
+      }),
+    );
+    yield* harness.until(() =>
+      harness.events.some(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "error" &&
+          event.turnItem.status === "running",
+      ),
+    );
+  });
+
+export const providerThreadRosterEvents = (
+  events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+) =>
+  events.filter(
+    (
+      event,
+    ): event is Extract<
+      ProviderAdapter.ProviderAdapterV2Event,
+      { type: "provider_thread.updated" }
+    > => event.type === "provider_thread.updated",
+  );
+
+export const deployQuestion = {
+  questions: [
+    {
+      header: "Target",
+      question: "Where should this deploy?",
+      options: [
+        { label: "Production", description: "Deploy to production." },
+        { label: "Staging", description: "Deploy to staging." },
+      ],
+      multiSelect: false,
+    },
+  ],
+};
+
+export const makeSubagentNotificationFrame = (input: {
+  readonly taskId: string;
+  readonly toolUseId: string;
+  readonly summary: string;
+  readonly uuid: string;
+}) =>
+  claudeSdkFrame({
+    type: "system",
+    subtype: "task_notification",
+    task_id: input.taskId,
+    tool_use_id: input.toolUseId,
+    status: "completed",
+    output_file: `/tmp/${input.taskId}.output`,
+    summary: input.summary,
+    uuid: input.uuid,
+    session_id: WAKE_NATIVE_SESSION,
+  });

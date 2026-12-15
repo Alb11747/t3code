@@ -187,6 +187,33 @@ function HttpQuotaSourceCard({
   );
 }
 
+type ExternalUsageLink = ReturnType<typeof collectExternalUsageLinks>[number];
+
+function ExternalUsageMessage({ link }: { readonly link: ExternalUsageLink }) {
+  return link.url === CHATGPT_USAGE_URL ? (
+    <T>
+      T3 Code cannot show limits for ChatGPT connections. View your usage in ChatGPT, or use a Codex
+      CLI subscription login to see limits here.
+    </T>
+  ) : (
+    (link.message ?? null)
+  );
+}
+
+function ManageUsageButton({ link }: { readonly link: ExternalUsageLink }) {
+  const gt = useGT();
+  return (
+    <Button
+      variant="ghost-muted"
+      size="xs"
+      onClick={() => void ensureLocalApi().shell.openExternal(link.url)}
+    >
+      {gt`Manage usage`}
+      <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
+    </Button>
+  );
+}
+
 export function UsageLimitsPooled({
   presentations,
   hiddenDrivers,
@@ -197,7 +224,6 @@ export function UsageLimitsPooled({
   readonly hiddenDrivers?: ReadonlySet<string>;
   readonly now: number;
 }) {
-  const gt = useGT();
   const m = useMessages();
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
   const quotaSources = collectHttpQuotaSources(presentations);
@@ -238,7 +264,7 @@ export function UsageLimitsPooled({
       ))}
       {externalLinks.map((link) => (
         <section
-          key={link.url}
+          key={`${link.driver}:${link.url}`}
           className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-4"
         >
           <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -250,23 +276,12 @@ export function UsageLimitsPooled({
               <p className="text-xs break-words text-muted-foreground">
                 {link.accounts.join(", ")}
               </p>
-              {link.url === CHATGPT_USAGE_URL ? (
-                <p className="text-xs text-muted-foreground">
-                  <T>View usage in ChatGPT with your connected account.</T>
-                </p>
-              ) : link.message ? (
-                <p className="max-w-xl text-xs text-muted-foreground">{link.message}</p>
-              ) : null}
+              <p className="max-w-xl text-xs text-muted-foreground empty:hidden">
+                <ExternalUsageMessage link={link} />
+              </p>
             </div>
           </div>
-          <Button
-            variant="ghost-muted"
-            size="xs"
-            onClick={() => void ensureLocalApi().shell.openExternal(link.url)}
-          >
-            {gt`Manage usage`}
-            <ExternalLinkIcon className="size-3.5" aria-hidden="true" />
-          </Button>
+          <ManageUsageButton link={link} />
         </section>
       ))}
       <LimitNotices notices={notices} />

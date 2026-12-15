@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - the probe test needs a real child process.
+// oxlint-disable effecttsgo/node-builtin-import -- The probe test needs a real child process.
 import * as NodeChildProcess from "node:child_process";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";

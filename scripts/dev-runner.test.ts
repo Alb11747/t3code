@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - builds real worktree layouts on disk.
+// oxlint-disable effecttsgo/node-builtin-import -- builds real worktree layouts on disk.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { runDevRunnerForkSuite } from "./dev-runner.fork.testkit.ts";
 import * as NodeFS from "node:fs";

@@ -36,6 +36,8 @@ import { TestClock } from "effect/testing";
 import { ClaudeKeepWarm, QUOTA_PIN_HOLD_GRACE_MS } from "../provider/ClaudeKeepWarm.fork.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+import * as McpGateway from "../mcp/McpGateway.ts";
+import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import { HostResources } from "../resourceTelemetry/HostResources.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as EventSink from "./EventSink.ts";
@@ -89,6 +91,7 @@ export function runProviderSessionManagerForkSuite<
       input: Pick<ProviderAdapter.ProviderAdapterV2TurnInput, "preparePrompt">,
     ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
     interruptTurn?: Effect.Effect<void>;
+    mcpConfigs?: Ref.Ref<ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>>;
   }) => Layer.Layer<
     | EventSink.EventSinkV2
     | IdAllocator.IdAllocatorV2
@@ -422,7 +425,7 @@ export function runProviderSessionManagerForkSuite<
             modelSelection,
             runtimePolicy,
           });
-          const subscription = yield* runtime.subscribeEvents!;
+          const subscription = yield* runtime.subscribeEvents!();
           const published = yield* Queue.unbounded<void>();
           // The pump updates the stall watch before it publishes a turn item.
           const collected = yield* subscription.events.pipe(
@@ -747,5 +750,91 @@ export function runProviderSessionManagerForkSuite<
           ),
         );
       }),
+  );
+
+  it.effect("ProviderSessionManagerV2 duplicate detach preserves replacement MCP credentials", () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const mcpConfigs = yield* Ref.make<
+        ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>
+      >([]);
+      const revokedRoutes: Array<string> = [];
+      const effect = Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const registry = yield* McpSessionRegistry.McpSessionRegistry;
+        const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-provider-session-manager-replacement-mcp");
+        const oldSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        const replacementSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        yield* manager.open({
+          threadId,
+          providerSessionId: oldSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const original = (yield* Ref.get(mcpConfigs)).at(-1);
+        yield* manager.detach({ providerSessionId: oldSessionId, threadId });
+        // The detached attachment's gateway routes end with it.
+        assert.deepStrictEqual([...new Set(revokedRoutes)], [original?.providerSessionId]);
+        yield* manager.open({
+          threadId,
+          providerSessionId: replacementSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+
+        const replacement = (yield* Ref.get(mcpConfigs)).at(-1);
+        assert.isDefined(replacement);
+        const replacementToken = replacement?.authorizationHeader.replace(/^Bearer\s+/, "");
+        assert.isDefined(replacementToken);
+        assert.equal(
+          (yield* mcpSessions.read(threadId, modelSelection.instanceId))?.providerSessionId,
+          replacement?.providerSessionId,
+        );
+
+        yield* manager.detach({ providerSessionId: oldSessionId, threadId });
+
+        assert.equal(
+          (yield* mcpSessions.read(threadId, modelSelection.instanceId))?.providerSessionId,
+          replacement?.providerSessionId,
+        );
+        assert.equal((yield* registry.resolve(replacementToken!))?.thread.threadId, threadId);
+        // A late duplicate of the old detach leaves the replacement's gateway routes alone.
+        assert.deepStrictEqual([...new Set(revokedRoutes)], [original?.providerSessionId]);
+      });
+
+      yield* effect.pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            idleTimeoutMs: 1_000,
+            capabilities: ExclusiveCapabilities,
+            mcpConfigs,
+          }).pipe(
+            Layer.provide(
+              Layer.mock(McpGateway.McpGateway)({
+                route: (input) => Effect.succeed(input.tools),
+                forgetThread: () => Effect.void,
+                revokeCredential: (credentialId) =>
+                  Effect.sync(() => void revokedRoutes.push(credentialId)),
+              }),
+            ),
+          ),
+        ),
+      );
+    }),
   );
 }

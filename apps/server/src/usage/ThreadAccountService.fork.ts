@@ -1480,9 +1480,7 @@ export const make = Effect.gen(function* () {
           // Stock hubs have no quota router to read.
           Effect.orElseSucceed(() => null),
           // After the routing read, which can bring a newer listing.
-          Effect.flatMap((routes) =>
-            accountsOf(source).pipe(Effect.map((accounts) => ({ routes, accounts }))),
-          ),
+          Effect.zipWith(accountsOf(source), (routes, accounts) => ({ routes, accounts })),
           Effect.map(({ routes, accounts }) => {
             const nameOf = accountNamesIn(accounts);
             return {

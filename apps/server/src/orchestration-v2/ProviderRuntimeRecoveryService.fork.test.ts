@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
 import { assert, it } from "@effect/vitest";
@@ -25,7 +26,7 @@ import { layerTest, createWatchingThread } from "./ThreadStop.fork.testkit.ts";
 import { runEvent } from "./DelegatedCompletionDelivery.fork.testkit.ts";
 
 const layer = ProviderRuntimeRecovery.layer.pipe(
-  Layer.provide(IdAllocator.layer),
+  Layer.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom))),
   Layer.provideMerge(layerTest),
 );
 

@@ -1,3 +1,4 @@
+import { FetchHttpClient } from "effect/http";
 import * as DelegatedTaskHoldReactor from "./DelegatedTaskHoldReactor.fork.ts";
 import { ROUTER_WORK_QUOTA_PAUSE } from "./RouterQuotaPause.fork.ts";
 import * as Exit from "effect/Exit";
@@ -61,15 +62,19 @@ import {
 import {
   modelSelection,
   driver,
-  layerTest,
+  layerTest as layerTestWithoutHttp,
   seedParentWithTerminalTask,
   parentProviderThreadId,
   reconcileCommandId,
   runEvent,
   seedRestartCancelledChild,
-  layerRestartTest,
+  layerRestartTest as layerRestartTestWithoutHttp,
   buildNotices,
 } from "./DelegatedCompletionDelivery.fork.testkit.ts";
+
+// The merged runtime layer needs an HTTP client; these tests make no requests through it.
+const layerTest = layerTestWithoutHttp.pipe(Layer.provide(FetchHttpClient.layer));
+const layerRestartTest = layerRestartTestWithoutHttp.pipe(Layer.provide(FetchHttpClient.layer));
 
 // The runtime has already captured these services. Decorate the shared instance only
 // for the racing operation, so the real queue and transaction still run.

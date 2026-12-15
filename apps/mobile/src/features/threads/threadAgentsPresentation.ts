@@ -2,7 +2,7 @@ import {
   formatSubagentDisplayTitle,
   resolveSubagentMetadata,
   subagentCardDetail,
-  subagentDetailPreview,
+  subagentCardPreview,
 } from "@t3tools/client-runtime/state/subagent-display";
 import {
   isActiveSubagentStatus,
@@ -12,23 +12,12 @@ import {
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import { REASONING_EFFORT_OPTION_IDS } from "@t3tools/client-runtime/state/thread-execution";
 import type { OrchestrationV2Subagent, ServerProvider } from "@t3tools/contracts";
-import { copySorted } from "@t3tools/shared/Array";
 import { resolveSelectableModel } from "@t3tools/shared/model";
 import { msg } from "gt-react-native";
 
 import { m, type MessageResolver } from "../../i18n/messages";
 
 export type SubagentRowTone = "working" | "stalled" | "completed" | "failed" | "stopped";
-
-export function orderAgentsSheetRows<T extends Pick<OrchestrationV2Subagent, "status">>(
-  subagents: ReadonlyArray<T>,
-): ReadonlyArray<T> {
-  return copySorted(
-    subagents,
-    (left, right) =>
-      Number(isActiveSubagentStatus(right.status)) - Number(isActiveSubagentStatus(left.status)),
-  );
-}
 
 export interface SubagentRowPresentation {
   readonly title: string;
@@ -96,7 +85,7 @@ export function resolveSubagentRowPresentation(
   const live = isActiveSubagentStatus(subagent.status) || held;
   return {
     title: rowTitle(subagent, resolve),
-    detail: subagentDetailPreview(subagent),
+    detail: subagentCardPreview(subagent),
     statusLabel: heldStatusLabel ?? rowStatusLabel(subagent.status, resolve),
     tone: held ? "stalled" : rowTone(subagent.status),
     live,
@@ -205,7 +194,7 @@ export function workflowMemberDetail(
   member: Pick<RuntimeSubagent, "status" | "progress" | "result" | "error">,
 ) {
   return {
-    detail: subagentCardDetail(subagentDetailPreview(member)),
+    detail: subagentCardPreview(member),
     error: member.status === "failed" ? subagentCardDetail(member.error) : null,
   };
 }

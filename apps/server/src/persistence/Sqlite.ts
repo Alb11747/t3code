@@ -8,7 +8,14 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlError from "effect/sql/SqlError";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
-import { hasPendingMigrations, runMigrations } from "./Migrations.ts";
+import {
+  BUILD_MIGRATION_HEAD,
+  checkMigrations,
+  checkDatabaseFile,
+  isDatabaseBusy,
+  runMigrations,
+} from "./Migrations.ts";
+import { missingDatabaseError } from "./databaseMigrationHead.ts";
 import { ensureForkProjectionIndexes } from "./ProjectionIndexes.fork.ts";
 import { ensureScheduledTaskScriptTable } from "./ScheduledTaskScripts.fork.ts";
 import { initializeV2Database } from "./initializeV2Database.ts";
@@ -58,18 +65,27 @@ const migrateSchema = runMigrations().pipe(
   Effect.andThen(ensureScheduledTaskScriptTable()),
 );
 
-// CLI commands open the server's database from another process; migrating behind its owner changes the schema it runs on.
-const runMigrationsAsOwner = Effect.fn("SqlitePersistence.runMigrationsAsOwner")(function* () {
+const FORK_SCHEMA_INDEXES = [
+  "fork_runs_latest_started_idx",
+  "fork_runs_fresh_context_idx",
+  "fork_turn_items_transport_error_idx",
+  "fork_messages_user_created_idx",
+  "fork_threads_report_to_idx",
+];
+
+// Setup skips migration at the upstream head, so a missing fork object must still trigger it.
+const forkSchemaInstalled = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const forkSchema = yield* sql<{ readonly count: number }>`
+  const rows = yield* sql<{ readonly count: number }>`
     SELECT COUNT(*) AS count FROM sqlite_schema
-    WHERE (type = 'index' AND name IN ('fork_runs_latest_started_idx', 'fork_runs_fresh_context_idx'))
+    WHERE (type = 'index' AND name IN ${sql.in(FORK_SCHEMA_INDEXES)})
       OR (type = 'table' AND name = 'fork_scheduled_task_scripts')
   `;
-  // With nothing pending, runMigrations only validates the recorded history and writes nothing.
-  if (!(yield* hasPendingMigrations()) && forkSchema[0]?.count === 3) {
-    return yield* runMigrations();
-  }
+  return rows[0]?.count === FORK_SCHEMA_INDEXES.length + 1;
+});
+
+// CLI commands open the server's database from another process; migrating behind its owner changes the schema it runs on.
+const runMigrationsAsOwner = Effect.fn("SqlitePersistence.runMigrationsAsOwner")(function* () {
   const { serverRuntimeStatePath } = yield* ServerConfig.ServerConfig;
   yield* ServerOwnership.holdServerOwnershipLock(serverRuntimeStatePath).pipe(
     Effect.catchTags({
@@ -86,6 +102,7 @@ const makeLayerSetup = <E, R>(migrate: Effect.Effect<unknown, E, R>) =>
       const sql = yield* SqlClient.SqlClient;
       // CLI and server write from separate processes; wait rather than fail with SQLITE_BUSY.
       yield* sql`PRAGMA busy_timeout = 5000;`;
+      const { latest } = yield* checkMigrations();
       yield* sql`PRAGMA foreign_keys = ON;`;
       // Existing databases need doctor's offline VACUUM to add pointer maps for this mode.
       const tables = yield* sql<{
@@ -103,7 +120,7 @@ const makeLayerSetup = <E, R>(migrate: Effect.Effect<unknown, E, R>) =>
       yield* sql`PRAGMA temp_store = MEMORY;`;
       // PASSIVE checkpoints retain peak WAL size until the last connection closes.
       yield* sql.unsafe(`PRAGMA journal_size_limit = ${WAL_SIZE_LIMIT_BYTES};`);
-      yield* migrate;
+      if (latest < BUILD_MIGRATION_HEAD || !(yield* forkSchemaInstalled)) yield* migrate;
       // Collecting stats scans every page, and stale small-table stats cause scans after growth; use indexes by default.
       // Connections cache stats; reload after deleting them.
       const statTables = yield* sql`SELECT 1 FROM sqlite_schema WHERE name = 'sqlite_stat1'`;
@@ -122,6 +139,26 @@ const makeLayerFromPath = <E, R>(makeSetup: (dbPath: string) => Layer.Layer<neve
     const path = yield* Path.Path;
     yield* fs.makeDirectory(path.dirname(dbPath), { recursive: true });
 
+    const openError = <A>(error: A) =>
+      SqlError.isSqlError(error) && isDamagedDatabase(error)
+        ? damagedDatabaseError(dbPath, error)
+        : error;
+    const resolved = yield* fs.realPath(dbPath).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.undefined,
+      ),
+    );
+    if (resolved === undefined) {
+      const error = missingDatabaseError(dbPath);
+      if (error) return yield* error;
+    } else if (yield* fs.exists(`${resolved}-wal`)) {
+      yield* checkDatabaseFile(dbPath).pipe(
+        // On contention the worker waits up to five seconds without blocking the event loop.
+        Effect.catchIf(isDatabaseBusy, () => checkDatabaseFile(dbPath, { writerWorker: true })),
+        Effect.mapError(openError),
+      );
+    }
     return Layer.provideMerge(
       makeSetup(dbPath),
       NodeSqliteClient.layer({
@@ -136,14 +173,7 @@ const makeLayerFromPath = <E, R>(makeSetup: (dbPath: string) => Layer.Layer<neve
       }),
     ).pipe(
       Layer.catchTag("SqlError", (error) =>
-        Layer.effect(
-          SqlClient.SqlClient,
-          Effect.fail(
-            SqlError.isSqlError(error) && isDamagedDatabase(error)
-              ? damagedDatabaseError(dbPath, error)
-              : error,
-          ),
-        ),
+        Layer.effect(SqlClient.SqlClient, Effect.fail(openError(error))),
       ),
     );
   }, Layer.unwrap);

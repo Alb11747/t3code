@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off - A one-shot dev script; synchronous Node APIs keep it small.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- A one-shot dev script; synchronous Node APIs keep it small.
 // Runs an app's `gt generate` (the node script and args passed in) for en.json, then puts it back
 // in its committed order. gt writes keys in source-scan order, but the catalog grows by appending,
 // here and in upstream merges, so a plain run moves thousands of lines. Kept entries keep their

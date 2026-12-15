@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Keep management credentials out of holds.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Keep management credentials out of holds.
 import * as NodeCrypto from "node:crypto";
 import * as Schema from "effect/Schema";
 

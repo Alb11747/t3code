@@ -70,7 +70,7 @@ const prepareStart = Effect.fn("prepareStart")(function* ({
   );
   const runtime = yield* Layer.build(
     ProviderRuntimeRecovery.layer.pipe(
-      Layer.provide(IdAllocator.layer),
+      Layer.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom))),
       Layer.provide(
         ProjectionStore.layer.pipe(Layer.provide(Layer.merge(databaseLayer, NodeCrypto.layer))),
       ),

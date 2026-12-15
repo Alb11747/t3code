@@ -46,3 +46,28 @@ it("decodes an explicit automatic account without conflating it with omission", 
   expect(decode({})).toEqual({});
   expect(decode({ account: "null" })).toEqual({ account: "null" });
 });
+
+it("advertises an optional instanceId where agents may name a model family", () => {
+  for (const tool of [
+    ProjectToolkit.tools.t3_thread_launch,
+    ThreadToolkit.tools.t3_thread_configure,
+  ] as const) {
+    const schema = advertisedJsonSchema(tool) as {
+      properties: Record<string, { properties?: Record<string, unknown>; required?: string[] }>;
+    };
+    const selection = schema.properties.modelSelection!;
+    expect(selection.properties, tool.name).toMatchObject({
+      instanceId: { type: "string" },
+      model: { type: "string" },
+    });
+    expect(selection.required ?? [], tool.name).not.toContain("instanceId");
+    expect(selection.required ?? [], tool.name).toContain("model");
+
+    const fields: Record<string, Schema.Codec<unknown, unknown>> = tool.parametersSchema.fields;
+    const decode = Schema.decodeUnknownSync(Schema.toCodecJson(fields.modelSelection!));
+    expect(decode({ provider: "codex", model: "gpt-6-astra" }), tool.name).toEqual({
+      instanceId: "codex",
+      model: "gpt-6-astra",
+    });
+  }
+});

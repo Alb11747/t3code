@@ -76,10 +76,13 @@ export function makeSubagentChildThread(input: {
   readonly creationSource: OrchestrationV2CreationSource;
 }): OrchestrationV2AppThread {
   // Task completion routes to the immediate parent. Reporting relationships belong to the parent thread.
+  // The remote parent delegated the parent thread, not its subagents.
+  // Nor does a subagent take part in its parent's move.
   const {
     delegatedFrom: _delegatedFrom,
     reportTo: _reportTo,
     reportToClearedAt: _reportToClearedAt,
+    handoff: _handoff,
     ...inherited
   } = input.parentThread;
   return {
@@ -213,6 +216,18 @@ export function makeSubagentConversationArtifacts(input: {
   return { message, turnItem };
 }
 
+const THINKING_LEVEL_SUFFIXES = new Set(["minimal", "low", "medium", "high", "xhigh", "max"]);
+
+/** Some agents (e.g. Antigravity) report the model ID with its thinking level appended. */
+function reportsRequestedModel(requestedModel: string, executedModel: string): boolean {
+  if (executedModel === requestedModel) return true;
+  const prefix = `${requestedModel}-`;
+  return (
+    executedModel.startsWith(prefix) &&
+    THINKING_LEVEL_SUFFIXES.has(executedModel.slice(prefix.length))
+  );
+}
+
 /**
  * A delegated result, led by a note when the provider reported running another model than
  * requested. Fork: a newer release of the requested family is what a CLI Proxy hub answers a
@@ -224,7 +239,7 @@ export function withExecutedModelNote(
   executedModel: string | null | undefined,
 ): string {
   return executedModel == null ||
-    executedModel === requestedModel ||
+    reportsRequestedModel(requestedModel, executedModel) ||
     isNewerOfFamily(executedModel, requestedModel)
     ? result
     : `Requested model ${requestedModel}; the provider reported running ${executedModel}.\n\n${result}`;

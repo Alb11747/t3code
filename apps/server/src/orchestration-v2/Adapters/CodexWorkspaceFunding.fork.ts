@@ -12,7 +12,7 @@ import { isConfiguredRouterHub } from "../../usage/ConfiguredRouterHub.fork.ts";
 // Admission's own launch read failed; the start fails here only where a failed read did before.
 export class CodexAdmissionConfigUnavailableError extends Schema.TaggedError<CodexAdmissionConfigUnavailableError>()(
   "CodexAdmissionConfigUnavailableError",
-  {},
+  { cause: Schema.optional(Schema.Defect()) },
 ) {
   override get message() {
     return "Could not read the Codex workspace config.";
@@ -57,7 +57,7 @@ export const makeCodexWorkspaceFunding = (input: {
     }
     if (admitted.config === undefined) return yield* new CodexAdmissionConfigUnavailableError();
     return yield* decodeAdmittedConfig(admitted.config).pipe(
-      Effect.mapError(() => new CodexAdmissionConfigUnavailableError()),
+      Effect.mapError((cause) => new CodexAdmissionConfigUnavailableError({ cause })),
     );
   });
   return { verifiedFunding, workspaceConfig };

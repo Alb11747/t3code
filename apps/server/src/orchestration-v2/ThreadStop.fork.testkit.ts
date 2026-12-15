@@ -46,7 +46,7 @@ export const layerTest = ThreadManagementService.layer.pipe(
       ProviderReplayHarness.layerWithRegistry(
         { name: "thread-stop" },
         ProviderAdapterRegistry.layerFromAdapters([adapter]),
-        { databaseLayer: layerDatabase, runEffectWorker: false },
+        { databaseLayer: layerDatabase, runEffectWorker: false, runContinuationWorker: false },
       ),
     ),
   ),

@@ -231,6 +231,31 @@ export function mergeCodexRateLimits(
   return { ...(samePlan ? previous : {}), ...update };
 }
 
+export function activeCodexUsageLimit(
+  snapshot: CodexRateLimitSnapshot | undefined,
+  now?: DateTime.Utc,
+) {
+  if (!snapshot) return undefined;
+  const nowMs = now === undefined ? undefined : DateTime.toEpochMillis(now);
+  let resetAt: string | undefined;
+  for (const window of codexRateLimitsToWindows(snapshot)) {
+    if (window.usedPercent < 100) continue;
+    // All exhausted windows must reset before a continuation can run.
+    if (!window.resetsAt) return { resetAt: null };
+    if (nowMs !== undefined && Date.parse(window.resetsAt) <= nowMs) continue;
+    if (resetAt === undefined || Date.parse(window.resetsAt) > Date.parse(resetAt)) {
+      resetAt = window.resetsAt;
+    }
+  }
+  return resetAt === undefined ? undefined : { resetAt };
+}
+
+export function codexUsageLimitResetAt(
+  snapshot: CodexRateLimitSnapshot | undefined,
+): string | null {
+  return activeCodexUsageLimit(snapshot)?.resetAt ?? null;
+}
+
 const CODEX_RESET_TEXT =
   /[Tt]ry again at (?:([A-Z][a-z]{2}) (\d{1,2})(?:st|nd|rd|th), (\d{4}) )?(\d{1,2}):(\d{2}) ([AP]M)\./;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

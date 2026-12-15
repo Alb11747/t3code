@@ -259,6 +259,8 @@ export function runIdleCompactionForkSuite({
         ScheduledTaskService.of({
           ...source,
           findByCreateCommand: readOnly,
+          find: readOnly,
+          findSettled: () => Effect.succeed(null),
           upsert: readOnly,
           setEnabled: readOnly,
           delete: readOnly,

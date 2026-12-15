@@ -200,7 +200,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
         Effect.scoped,
         Effect.provide(
           Layer.mergeAll(
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -326,7 +326,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
       Effect.scoped,
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -432,7 +432,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
       Effect.scoped,
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -521,7 +521,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
       Effect.scoped,
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -611,7 +611,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
       Effect.scoped,
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -682,7 +682,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
       Effect.scoped,
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -962,7 +962,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
           Effect.scoped,
           Effect.provide(
             Layer.mergeAll(
-              IdAllocator.layer,
+              IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
               McpProviderSessions.layer,
               NodeServices.layer,
               NodeCrypto.layer,
@@ -1114,7 +1114,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
         Effect.scoped,
         Effect.provide(
           Layer.mergeAll(
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -1236,7 +1236,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
           Effect.scoped,
           Effect.provide(
             Layer.mergeAll(
-              IdAllocator.layer,
+              IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
               McpProviderSessions.layer,
               NodeServices.layer,
               NodeCrypto.layer,
@@ -1300,7 +1300,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
         Effect.scoped,
         Effect.provide(
           Layer.mergeAll(
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -1355,7 +1355,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
         Effect.scoped,
         Effect.provide(
           Layer.mergeAll(
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -1436,7 +1436,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
           Effect.scoped,
           Effect.provide(
             Layer.mergeAll(
-              IdAllocator.layer,
+              IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
               McpProviderSessions.layer,
               NodeServices.layer,
               NodeCrypto.layer,
@@ -1538,7 +1538,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
           Effect.scoped,
           Effect.provide(
             Layer.mergeAll(
-              IdAllocator.layer,
+              IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
               McpProviderSessions.layer,
               NodeServices.layer,
               NodeCrypto.layer,
@@ -1610,7 +1610,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
         Effect.scoped,
         Effect.provide(
           Layer.mergeAll(
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -1672,7 +1672,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
         Effect.scoped,
         Effect.provide(
           Layer.mergeAll(
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -1726,7 +1726,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
         Effect.scoped,
         Effect.provide(
           Layer.mergeAll(
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -1849,7 +1849,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
         Effect.scoped,
         Effect.provide(
           Layer.mergeAll(
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -1930,7 +1930,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
         Effect.scoped,
         Effect.provide(
           Layer.mergeAll(
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -2081,7 +2081,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
         Effect.scoped,
         Effect.provide(
           Layer.mergeAll(
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -2165,7 +2165,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
       Effect.scoped,
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -2256,7 +2256,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
       Effect.scoped,
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -2346,7 +2346,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
         Effect.scoped,
         Effect.provide(
           Layer.mergeAll(
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -2426,7 +2426,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
       }).pipe(
         Effect.provide(
           Layer.mergeAll(
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -2546,7 +2546,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
                   },
                 },
               }),
-              IdAllocator.layer,
+              IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
               McpProviderSessions.layer,
               NodeServices.layer,
               NodeCrypto.layer,
@@ -2694,7 +2694,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
         }).pipe(
           Effect.provide(
             Layer.mergeAll(
-              IdAllocator.layer,
+              IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
               McpProviderSessions.layer,
               NodeServices.layer,
               NodeCrypto.layer,
@@ -2851,7 +2851,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
         }).pipe(
           Effect.provide(
             Layer.mergeAll(
-              IdAllocator.layer,
+              IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
               McpProviderSessions.layer,
               NodeServices.layer,
               NodeCrypto.layer,
@@ -2956,7 +2956,7 @@ export function runCodexStartForkSuite<E>({
       Effect.scoped,
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -3037,7 +3037,7 @@ export function runCodexStartForkSuite<E>({
       Effect.scoped,
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -3251,7 +3251,7 @@ export function runCodexBackgroundForkSuite({
                   },
                 },
               }),
-              IdAllocator.layer,
+              IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
               McpProviderSessions.layer,
               NodeServices.layer,
               NodeCrypto.layer,
@@ -3407,7 +3407,7 @@ export function runCodexBackgroundForkSuite({
         Effect.provide(
           Layer.mergeAll(
             ServerSettings.layerTest({}),
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -3573,7 +3573,7 @@ export function runCodexBackgroundForkSuite({
                 },
               },
             }),
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -3726,7 +3726,7 @@ export function runCodexGoalsForkSuite({
         Effect.scoped,
         Effect.provide(
           Layer.mergeAll(
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -3804,7 +3804,7 @@ export function runCodexGoalsForkSuite({
       Effect.scoped,
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -3881,7 +3881,7 @@ export function runCodexGoalsForkSuite({
       Effect.scoped,
       Effect.provide(
         Layer.mergeAll(
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,

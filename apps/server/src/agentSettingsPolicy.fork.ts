@@ -201,7 +201,6 @@ const TOP_LEVEL: Exhaustive<ServerSettings> = {
   hiddenThreadTags: "user",
   hideTaggedThreads: "user",
   guestSharingEnabled: "user",
-  linkedEnvironmentsEnabled: "user",
   // On lets agents edit thread groups; off hides groups from the user.
   threadGroupsEnabled: "user",
   // Runs every workflow file in the T3 home.
@@ -210,6 +209,12 @@ const TOP_LEVEL: Exhaustive<ServerSettings> = {
   workflowSkippedRunsKept: "user",
   // A model call after every completed turn.
   promptSuggestionsEnabled: "user",
+  // Spends quota on background compactions.
+  backgroundCompactionEnabled: "user",
+  // The user's own sign-in notices.
+  dismissedMcpSignIns: "user",
+  // Which MCP servers agents can reach.
+  disabledAgentMcpServers: "user",
   // Lets agents reach servers T3 signed in to.
   mcpGatewayEnabled: "user",
   sidebarAutoSettleKeepPullRequests: "user",

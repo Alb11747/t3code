@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- CLI tests create temporary state paths.
+// oxlint-disable effecttsgo/node-builtin-import -- CLI tests create temporary state paths.
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
@@ -30,7 +30,12 @@ import { PrepareRestartCliError } from "./prepareRestart.fork.ts";
 
 const isPrepareRestartCliError = Schema.is(PrepareRestartCliError);
 
-const layerCliRuntime = Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer);
+const layerCliRuntime = Layer.mergeAll(
+  NodeServices.layer,
+  NodeCrypto.layer,
+  NetService.layer,
+  FetchHttpClient.layer,
+);
 
 const runCli = (args: ReadonlyArray<string>) =>
   Command.runWith(cli, { version: "0.0.0" })(args).pipe(Effect.provide(layerCliRuntime));

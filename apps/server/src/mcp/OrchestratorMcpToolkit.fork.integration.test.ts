@@ -256,7 +256,9 @@ describe("orchestrator MCP toolkit", () => {
               },
             },
             layerRegistry,
-          ).pipe(Layer.provide(layerContinuationProbe));
+            // The harness now provides the live queue by default, which would shadow an outer probe.
+            { continuationRequests: layerContinuationProbe },
+          );
           const layerSettings = ServerSettings.layerTest({
             providerInstances: {
               [safeSteeringInstanceId]: { driver: "codex", enabled: true, config: {} },
@@ -324,6 +326,14 @@ describe("orchestrator MCP toolkit", () => {
             ScheduledTaskService.ScheduledTaskService.of({
               list: () => Ref.get(scheduledStore).pipe(Effect.map((tasks) => ({ tasks }))),
               findByCreateCommand: () => Effect.die("unused in this test"),
+              find: (id) =>
+                Ref.get(scheduledStore).pipe(
+                  Effect.map((tasks) => tasks.find((task) => task.id === id) ?? null),
+                ),
+              findSettled: (id) =>
+                Ref.get(scheduledStore).pipe(
+                  Effect.map((tasks) => tasks.find((task) => task.id === id) ?? null),
+                ),
               subscribeList: () => Stream.empty,
               upsert: (input) =>
                 Effect.gen(function* () {
@@ -794,11 +804,9 @@ describe("orchestrator MCP toolkit", () => {
             const pastEnd = yield* decodeThreadReadResult(pastEndCall.structuredContent).pipe(
               Effect.orDie,
             );
-            expect(pastEnd.items[0]).toMatchObject({
-              text: "",
-              textTruncated: false,
-              nextTextOffset: null,
-            });
+            expect(pastEnd.items[0]).toMatchObject({ text: "", textTruncated: false });
+            // Upstream now omits nextTextOffset on untruncated text instead of sending null.
+            expect(pastEnd.items[0]).not.toHaveProperty("nextTextOffset");
             expect(
               (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(
                 (task) => task.id === directRead.task.id,
@@ -813,7 +821,7 @@ describe("orchestrator MCP toolkit", () => {
             const remainder = yield* decodeThreadReadResult(remainderCall.structuredContent).pipe(
               Effect.orDie,
             );
-            expect(remainder.items[0]?.nextTextOffset).toBeNull();
+            expect(remainder.items[0]).not.toHaveProperty("nextTextOffset");
             expect(firstChunk.text + (remainder.items[0]?.text ?? "")).toBe(directReadResult);
             expect(
               (yield* orchestrator.getThreadProjection(parentThreadId)).subagents.find(

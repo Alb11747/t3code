@@ -1,7 +1,6 @@
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as Tracer from "effect/Tracer";
-import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { AcpRequestError } from "effect-acp/errors";
@@ -1252,7 +1251,7 @@ it.effect.each(["live", "restart", "accepted before restart", "rejected"] as con
         }
         if (path === "accepted before restart") {
           const recovery = yield* ProviderRuntimeRecovery.make.pipe(
-            Effect.provide(IdAllocator.layer),
+            Effect.provide(IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom))),
           );
           yield* recovery.reconcile("startup");
           yield* engine.recoverDelegatedTasks;
@@ -1779,7 +1778,7 @@ it.effect("abandons an open Claude report offer on startup without a delivery re
     const recoveryLayer = Layer.mergeAll(
       ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
       TurnItemPositionStore.layer,
-      IdAllocator.layer,
+      IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
     ).pipe(Layer.provide(databaseLayer));
     yield* Effect.gen(function* () {
       const engine = yield* Orchestrator.OrchestratorV2;
@@ -4288,20 +4287,30 @@ it.effect(
           const releaseCommit = yield* Deferred.make<void>();
           let gate = false;
           let toolCommitted = false;
-          const coordinator = yield* ProviderCommitBatch.make(
-            (work) =>
+          // A settled tool item commits in stream order outside the shared provider batch,
+          // so the gate holds the sink write that carries it.
+          const gated =
+            <I extends { readonly events: ReadonlyArray<OrchestrationV2DomainEvent> }, A, E, R>(
+              write: (input: I) => Effect.Effect<A, E, R>,
+            ) =>
+            (input: I) =>
               Effect.gen(function* () {
-                const tool = gate;
+                const tool =
+                  gate &&
+                  input.events.some(
+                    (event) =>
+                      event.type === "turn-item.updated" &&
+                      event.payload.id === "native-batch-tool",
+                  );
                 if (tool) {
                   gate = false;
                   yield* Deferred.succeed(commitStarted, undefined);
                   yield* Deferred.await(releaseCommit);
                 }
-                yield* sink.withProviderBatch(work).pipe(Effect.orDie);
+                const result = yield* write(input);
                 if (tool) toolCommitted = true;
-              }),
-            true,
-          );
+                return result;
+              });
           const reserve = positions.reserveBoundary;
           const reservations: ProviderTurnId[] = [];
           Object.assign(positions, {
@@ -4312,7 +4321,11 @@ it.effect(
                 yield* reserve(input);
               }),
           });
-          Object.assign(sink, { consumeProviderEvents: coordinator.consume });
+          Object.assign(sink, {
+            write: gated(sink.write),
+            writeIfRunCurrent: gated(sink.writeIfRunCurrent),
+            writeIfProviderThreadOwner: gated(sink.writeIfProviderThreadOwner),
+          });
           const threadId = yield* startFirstTurn;
           const projectId = (yield* orchestrator.getThreadProjection(threadId)).thread.projectId;
           const first = started[0]!;

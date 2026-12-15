@@ -9,6 +9,7 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import { Quiescence } from "@t3tools/shared/Quiescence";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -82,6 +83,11 @@ interface AgentMessageDelivery {
   readonly withdraw: AcknowledgeAgentMessages;
 }
 
+export interface TrackedProviderContinuationRequest {
+  readonly request: ProviderContinuationRequest;
+  readonly release: () => void;
+}
+
 /** The default drops requests; share the live layer with the worker that drains them. */
 export class ProviderContinuationRequests extends Context.Reference<{
   readonly offer: (request: ProviderContinuationRequest) => Effect.Effect<void>;
@@ -90,6 +96,7 @@ export class ProviderContinuationRequests extends Context.Reference<{
   readonly acknowledgeAgentMessages?: AcknowledgeAgentMessages;
   readonly withdrawAgentMessages?: AcknowledgeAgentMessages;
   readonly serveAgentMessages?: (delivery: AgentMessageDelivery) => Effect.Effect<void>;
+  readonly takeTracked?: Effect.Effect<TrackedProviderContinuationRequest>;
 }>("@t3tools/provider-core/server/ProviderContinuationRequests", {
   defaultValue: () => ({ offer: () => Effect.void, take: Effect.never }),
 }) {}
@@ -97,7 +104,9 @@ export class ProviderContinuationRequests extends Context.Reference<{
 export const layer = Layer.effect(
   ProviderContinuationRequests,
   Effect.gen(function* () {
-    const queue = yield* Queue.unbounded<ProviderContinuationRequest>();
+    const quiescence = yield* Quiescence;
+    const queue = yield* Queue.unbounded<TrackedProviderContinuationRequest>();
+    const takeTracked = Queue.take(queue);
     const delivery = yield* Ref.make<AgentMessageDelivery>({
       claim: () => Effect.succeed([]),
       acknowledge: () => Effect.void,
@@ -107,9 +116,19 @@ export const layer = Layer.effect(
       offer: Effect.fn("ProviderContinuationRequests.offer")(function (
         request: ProviderContinuationRequest,
       ) {
-        return Queue.offer(queue, request).pipe(Effect.asVoid);
+        return Effect.suspend(() => {
+          const release = quiescence.enqueue();
+          return Queue.offer(queue, { request, release }).pipe(
+            Effect.onInterrupt(() => Effect.sync(release)),
+            Effect.asVoid,
+          );
+        });
       }),
-      take: Queue.take(queue),
+      take: Effect.map(takeTracked, ({ request, release }) => {
+        release();
+        return request;
+      }),
+      takeTracked,
       claimAgentMessages: Effect.fn("ProviderContinuationRequests.claimAgentMessages")((input) =>
         Ref.get(delivery).pipe(Effect.flatMap((served) => served.claim(input))),
       ),

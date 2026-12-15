@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   NodeId,
@@ -144,7 +145,11 @@ it.effect("takes a hub's reset for an unreset usage_limit, then refreshes the sn
       assert.deepEqual(hubLookups, [["cursor", "http://hub.test:8317", "retry-model"]]);
       yield* Deferred.await(refreshed);
     }).pipe(
-      Effect.provide(makeLayerTest(layerTestEventSink, instances)),
+      Effect.provide(
+        makeLayerTest(layerTestEventSink, instances).pipe(
+          Layer.provide(NodeCrypto.layerSecureRandom),
+        ),
+      ),
       Effect.provideService(UsageLimitResetFallback, {
         resetAt: (driver, endpoint, model) =>
           Effect.sync(() => {
@@ -156,88 +161,171 @@ it.effect("takes a hub's reset for an unreset usage_limit, then refreshes the sn
   }),
 );
 
-it.layer(layerTest)("ProviderEventIngestorV2", (it) => {
-  it.effect("preserves an answer committed during question conversion", () =>
-    checkAnswer("question conversion"),
-  );
+it.layer(layerTest.pipe(Layer.provide(NodeCrypto.layerSecureRandom)))(
+  "ProviderEventIngestorV2",
+  (it) => {
+    it.effect("preserves an answer committed during question conversion", () =>
+      checkAnswer("question conversion"),
+    );
 
-  it.effect.each(["interrupted", "control"] as const)(
-    "rejects a late pending event for a withdrawn approval after %s",
-    (terminal) =>
-      Effect.gen(function* () {
-        const now = yield* DateTime.now;
-        const eventSink = yield* EventSink.EventSinkV2;
+    it.effect.each(["interrupted", "control"] as const)(
+      "rejects a late pending event for a withdrawn approval after %s",
+      (terminal) =>
+        Effect.gen(function* () {
+          const now = yield* DateTime.now;
+          const eventSink = yield* EventSink.EventSinkV2;
 
-        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
-        const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
-        const idAllocator = yield* IdAllocator.IdAllocatorV2;
-        const threadEvent = yield* threadCreatedEvent(now);
-        const threadId = threadEvent.threadId;
-        const providerSessionId = yield* idAllocator.allocate.providerSession({
-          providerInstanceId: modelSelection.instanceId,
-          threadId,
-        });
-        const providerThreadId = idAllocator.derive.providerThread({
-          driver: CODEX_DRIVER,
-          nativeThreadId: `${threadId}:questions`,
-        });
-        const providerTurnId = idAllocator.derive.providerTurn({
-          driver: CODEX_DRIVER,
-          nativeTurnId: `${threadId}:questions`,
-        });
-        const nodeId = NodeId.make(`${threadId}:approval`);
+          const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+          const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+          const idAllocator = yield* IdAllocator.IdAllocatorV2;
+          const threadEvent = yield* threadCreatedEvent(now);
+          const threadId = threadEvent.threadId;
+          const providerSessionId = yield* idAllocator.allocate.providerSession({
+            providerInstanceId: modelSelection.instanceId,
+            threadId,
+          });
+          const providerThreadId = idAllocator.derive.providerThread({
+            driver: CODEX_DRIVER,
+            nativeThreadId: `${threadId}:questions`,
+          });
+          const providerTurnId = idAllocator.derive.providerTurn({
+            driver: CODEX_DRIVER,
+            nativeTurnId: `${threadId}:questions`,
+          });
+          const nodeId = NodeId.make(`${threadId}:approval`);
 
-        const request: OrchestrationV2RuntimeRequest = {
-          id: RuntimeRequestId.make(`${threadId}:approval`),
-          nodeId,
-          providerTurnId: providerTurnId,
-          nativeRequestRef: null,
-          kind: "command",
-          status: "pending",
-          responseCapability: { type: "live", providerSessionId },
-          createdAt: now,
-          resolvedAt: null,
-        };
-        const node: OrchestrationV2ExecutionNode = {
-          id: nodeId,
-          threadId,
-          runId: null,
-          parentNodeId: null,
-          rootNodeId: nodeId,
-          kind: "approval_request",
-          status: "waiting",
-          countsForRun: false,
-          providerThreadId,
-          providerTurnId: request.providerTurnId,
-          nativeItemRef: null,
-          runtimeRequestId: request.id,
-          checkpointScopeId: null,
-          startedAt: now,
-          completedAt: null,
-        };
-        const item: OrchestrationV2TurnItem = {
-          id: TurnItemId.make(`${threadId}:approval`),
-          threadId,
-          runId: null,
-          nodeId,
-          providerThreadId,
-          providerTurnId: request.providerTurnId,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal: 0,
-          status: "waiting",
-          title: "Which option?",
-          startedAt: now,
-          completedAt: null,
-          updatedAt: now,
+          const request: OrchestrationV2RuntimeRequest = {
+            id: RuntimeRequestId.make(`${threadId}:approval`),
+            nodeId,
+            providerTurnId: providerTurnId,
+            nativeRequestRef: null,
+            kind: "command",
+            status: "pending",
+            responseCapability: { type: "live", providerSessionId },
+            createdAt: now,
+            resolvedAt: null,
+          };
+          const node: OrchestrationV2ExecutionNode = {
+            id: nodeId,
+            threadId,
+            runId: null,
+            parentNodeId: null,
+            rootNodeId: nodeId,
+            kind: "approval_request",
+            status: "waiting",
+            countsForRun: false,
+            providerThreadId,
+            providerTurnId: request.providerTurnId,
+            nativeItemRef: null,
+            runtimeRequestId: request.id,
+            checkpointScopeId: null,
+            startedAt: now,
+            completedAt: null,
+          };
+          const item: OrchestrationV2TurnItem = {
+            id: TurnItemId.make(`${threadId}:approval`),
+            threadId,
+            runId: null,
+            nodeId,
+            providerThreadId,
+            providerTurnId: request.providerTurnId,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 0,
+            status: "waiting",
+            title: "Which option?",
+            startedAt: now,
+            completedAt: null,
+            updatedAt: now,
 
-          type: "approval_request",
-          requestId: request.id,
-          requestKind: "command",
-        };
-        yield* eventSink.write({ events: [threadEvent] });
-        if (terminal === "interrupted") {
-          yield* ingestor.ingestNormalized({
+            type: "approval_request",
+            requestId: request.id,
+            requestKind: "command",
+          };
+          yield* eventSink.write({ events: [threadEvent] });
+          if (terminal === "interrupted") {
+            yield* ingestor.ingestNormalized({
+              providerSessionId,
+              providerInstanceId: modelSelection.instanceId,
+              threadId,
+              event: {
+                type: "runtime_request.updated",
+                driver: CODEX_DRIVER,
+                runtimeRequest: request,
+                artifacts: { node, turnItem: item },
+              },
+            });
+          }
+          const input = {
+            providerSessionId,
+            providerInstanceId: modelSelection.instanceId,
+            threadId,
+            event:
+              terminal === "control"
+                ? {
+                    type: "turn.terminal" as const,
+                    driver: CODEX_DRIVER,
+                    providerThreadId,
+                    providerTurnId,
+                    runOrdinal: 1,
+                    status: "completed" as const,
+                    failure: null,
+                    threadDisposition: "reusable" as const,
+                  }
+                : {
+                    type: "provider_turn.updated" as const,
+                    driver: CODEX_DRIVER,
+
+                    providerTurn: {
+                      id: providerTurnId,
+                      providerThreadId,
+                      nodeId: NodeId.make(`${threadId}:root`),
+                      runAttemptId: null,
+                      nativeTurnRef: null,
+                      ordinal: 1,
+                      status: terminal,
+                      startedAt: now,
+                      completedAt: now,
+                    },
+                  },
+          };
+
+          yield* ingestor.ingestNormalized(input);
+          const before = yield* projectionStore.getRuntimeResponseContext(threadId, request.id);
+          // Upstream cancels a turn's live approvals when the turn ends, so the provider's
+          // withdrawal after an interrupted turn finds the approval already closed.
+          assert.equal(before.request?.status, terminal === "control" ? undefined : "cancelled");
+          const withdrawal = yield* ingestor.ingestNormalized({
+            providerSessionId,
+            providerInstanceId: modelSelection.instanceId,
+            threadId,
+            event: {
+              type: "runtime_request.updated",
+              driver: CODEX_DRIVER,
+              runtimeRequest: { ...request, status: "cancelled", resolvedAt: now },
+              artifacts: {
+                node: { ...node, status: "cancelled", completedAt: now },
+                turnItem: { ...item, status: "cancelled", completedAt: now },
+              },
+            },
+          });
+          assert.deepEqual(
+            withdrawal.map((stored) => stored.event.type),
+            terminal === "control" ? ["runtime-request.updated"] : [],
+          );
+          const closedApproval = yield* projectionStore.getRuntimeResponseContext(
+            threadId,
+            request.id,
+          );
+          assert.equal(closedApproval.request?.status, "cancelled");
+          if (terminal === "control") {
+            assert.isUndefined(closedApproval.node);
+            assert.isUndefined(closedApproval.item);
+          } else {
+            assert.equal(closedApproval.node?.status, "cancelled");
+            assert.equal(closedApproval.item?.status, "cancelled");
+          }
+          const latePending = yield* ingestor.ingestNormalized({
             providerSessionId,
             providerInstanceId: modelSelection.instanceId,
             threadId,
@@ -245,91 +333,11 @@ it.layer(layerTest)("ProviderEventIngestorV2", (it) => {
               type: "runtime_request.updated",
               driver: CODEX_DRIVER,
               runtimeRequest: request,
-              artifacts: { node, turnItem: item },
+              artifacts: { node: node, turnItem: item },
             },
           });
-        }
-        const input = {
-          providerSessionId,
-          providerInstanceId: modelSelection.instanceId,
-          threadId,
-          event:
-            terminal === "control"
-              ? {
-                  type: "turn.terminal" as const,
-                  driver: CODEX_DRIVER,
-                  providerThreadId,
-                  providerTurnId,
-                  runOrdinal: 1,
-                  status: "completed" as const,
-                  failure: null,
-                  threadDisposition: "reusable" as const,
-                }
-              : {
-                  type: "provider_turn.updated" as const,
-                  driver: CODEX_DRIVER,
-
-                  providerTurn: {
-                    id: providerTurnId,
-                    providerThreadId,
-                    nodeId: NodeId.make(`${threadId}:root`),
-                    runAttemptId: null,
-                    nativeTurnRef: null,
-                    ordinal: 1,
-                    status: terminal,
-                    startedAt: now,
-                    completedAt: now,
-                  },
-                },
-        };
-
-        yield* ingestor.ingestNormalized(input);
-        const before = yield* projectionStore.getRuntimeResponseContext(threadId, request.id);
-        assert.equal(before.request?.status, terminal === "control" ? undefined : "pending");
-        const withdrawal = yield* ingestor.ingestNormalized({
-          providerSessionId,
-          providerInstanceId: modelSelection.instanceId,
-          threadId,
-          event: {
-            type: "runtime_request.updated",
-            driver: CODEX_DRIVER,
-            runtimeRequest: { ...request, status: "cancelled", resolvedAt: now },
-            artifacts: {
-              node: { ...node, status: "cancelled", completedAt: now },
-              turnItem: { ...item, status: "cancelled", completedAt: now },
-            },
-          },
-        });
-        assert.deepEqual(
-          withdrawal.map((stored) => stored.event.type),
-          terminal === "control"
-            ? ["runtime-request.updated"]
-            : ["node.updated", "turn-item.updated", "runtime-request.updated"],
-        );
-        const closedApproval = yield* projectionStore.getRuntimeResponseContext(
-          threadId,
-          request.id,
-        );
-        assert.equal(closedApproval.request?.status, "cancelled");
-        if (terminal === "control") {
-          assert.isUndefined(closedApproval.node);
-          assert.isUndefined(closedApproval.item);
-        } else {
-          assert.equal(closedApproval.node?.status, "cancelled");
-          assert.equal(closedApproval.item?.status, "cancelled");
-        }
-        const latePending = yield* ingestor.ingestNormalized({
-          providerSessionId,
-          providerInstanceId: modelSelection.instanceId,
-          threadId,
-          event: {
-            type: "runtime_request.updated",
-            driver: CODEX_DRIVER,
-            runtimeRequest: request,
-            artifacts: { node: node, turnItem: item },
-          },
-        });
-        assert.deepEqual(latePending, []);
-      }),
-  );
-});
+          assert.deepEqual(latePending, []);
+        }),
+    );
+  },
+);

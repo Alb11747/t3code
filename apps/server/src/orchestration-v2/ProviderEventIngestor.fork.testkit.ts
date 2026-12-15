@@ -65,7 +65,6 @@ export const makeLayerTest = <E>(
     layerTestEventSink,
     IdAllocator.layer,
     ThreadCommandExecutor.layer,
-    layerGit,
     ProviderEventIngestor.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -74,11 +73,10 @@ export const makeLayerTest = <E>(
           ingestorEventSink,
           IdAllocator.layer,
           ThreadCommandExecutor.layer,
-          layerGit,
-        ),
+        ).pipe(Layer.provideMerge(layerGit)),
       ),
     ),
-  );
+  ).pipe(Layer.provideMerge(layerGit));
 export const layerTest = makeLayerTest(layerTestEventSink);
 export const modelSelection = {
   instanceId: ProviderInstanceId.make("codex"),

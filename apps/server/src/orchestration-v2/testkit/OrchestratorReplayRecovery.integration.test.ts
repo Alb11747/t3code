@@ -361,7 +361,9 @@ describe("orchestrator replay recovery", () => {
       }).pipe(
         provideDeterministicTestRuntime,
         Effect.provide(
-          Layer.merge(IdAllocator.layer, Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          IdAllocator.layer.pipe(
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
         ),
       ),
   );
@@ -377,7 +379,9 @@ describe("orchestrator replay recovery", () => {
       }).pipe(
         provideDeterministicTestRuntime,
         Effect.provide(
-          Layer.merge(IdAllocator.layer, Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          IdAllocator.layer.pipe(
+            Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+          ),
         ),
       ),
   );
@@ -487,7 +491,9 @@ describe("orchestrator replay recovery", () => {
     }).pipe(
       provideDeterministicTestRuntime,
       Effect.provide(
-        Layer.merge(IdAllocator.layer, Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        IdAllocator.layer.pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
       ),
     ),
   );
@@ -608,7 +614,9 @@ describe("orchestrator replay recovery", () => {
     }).pipe(
       provideDeterministicTestRuntime,
       Effect.provide(
-        Layer.merge(IdAllocator.layer, Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        IdAllocator.layer.pipe(
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
       ),
     ),
   );

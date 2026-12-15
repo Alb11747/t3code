@@ -17,12 +17,24 @@ import {
   isGeneratedReportText,
 } from "./AgentMessageBatch.fork.ts";
 
+// Stored queue positions only order runs within one of these lanes; nothing keeps them comparable
+// across lanes, so each lane is ordered by itself.
+const LANES = ["completion", "notification", "message"] as const;
+
+function queueLane(
+  message: Pick<OrchestrationV2ConversationMessage, "delegatedCompletion" | "notification">,
+): (typeof LANES)[number] {
+  if (message.delegatedCompletion !== undefined) return "completion";
+  return message.notification === undefined ? "message" : "notification";
+}
+
+/** A delegated completion or wake notification: delivered in request order, never moved by hand. */
 export function isAutomaticCompletionRun(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
   run: OrchestrationV2Run,
 ): boolean {
   return projection.messages.some(
-    (message) => message.id === run.userMessageId && message.delegatedCompletion !== undefined,
+    (message) => message.id === run.userMessageId && queueLane(message) !== "message",
   );
 }
 
@@ -126,10 +138,8 @@ export function queuedRunsInDeliveryOrder(
       .filter((message) => parseGoalCommand(message) !== null)
       .map((message) => message.id),
   );
-  const automaticCompletionMessageIds = new Set(
-    projection.messages
-      .filter((message) => message.delegatedCompletion !== undefined)
-      .map((message) => message.id),
+  const laneByMessageId = new Map(
+    projection.messages.map((message) => [message.id, queueLane(message)]),
   );
   const steeringRunIds = queuedSteeringRunIds(projection.runs);
   const queued = projection.runs
@@ -144,45 +154,43 @@ export function queuedRunsInDeliveryOrder(
   const priority = (run: OrchestrationV2Run) =>
     tiers?.priority(run) ??
     Number(run.queuePosition === 1 && goalMessageIds.has(run.userMessageId)) * 2;
-  const completions = queued.filter((run) => automaticCompletionMessageIds.has(run.userMessageId));
-  const messages = queued.filter((run) => !automaticCompletionMessageIds.has(run.userMessageId));
-  // Completions and messages each keep their queue order and interleave by request time,
-  // so neither kind can hold the other back while more of it keeps arriving.
+  const lanes = LANES.map((lane) => ({
+    runs: queued.filter((run) => (laneByMessageId.get(run.userMessageId) ?? "message") === lane),
+    index: 0,
+  }));
+  // Each lane keeps its queue order and the lanes interleave by request time, so no kind can
+  // hold another back while more of it keeps arriving.
   const ordered: Array<OrchestrationV2Run> = [];
-  let completionIndex = 0;
-  let messageIndex = 0;
   for (;;) {
-    const completion = completions[completionIndex];
-    const message = messages[messageIndex];
-    if (completion === undefined || message === undefined) {
+    let next:
+      | { readonly lane: (typeof lanes)[number]; readonly run: OrchestrationV2Run }
+      | undefined;
+    for (const lane of lanes) {
+      const run = lane.runs[lane.index];
+      if (run === undefined) continue;
+      const runAt = DateTime.toEpochMillis(run.requestedAt);
+      const nextAt = next === undefined ? Infinity : DateTime.toEpochMillis(next.run.requestedAt);
+      // Same-millisecond requests follow commit order.
+      if (runAt < nextAt || (runAt === nextAt && run.ordinal < (next?.run.ordinal ?? Infinity))) {
+        next = { lane, run };
+      }
+    }
+    if (next === undefined) {
       return withCompactionFollowUpsNext(
         projection.runs,
-        withBoundarySteersFirst(projection, queued, steeringRunIds, [
-          ...ordered,
-          ...completions.slice(completionIndex),
-          ...messages.slice(messageIndex),
-        ]).toSorted((left, right) => {
-          const leftPriority = priority(left);
-          const ordering = priority(right) - leftPriority;
-          if (ordering !== 0) return ordering;
-          if (leftPriority === 1 && tiers !== undefined) return tiers.compareNow(left, right);
-          return Number(steeringRunIds.has(right.id)) - Number(steeringRunIds.has(left.id));
-        }),
+        withBoundarySteersFirst(projection, queued, steeringRunIds, ordered).toSorted(
+          (left, right) => {
+            const leftPriority = priority(left);
+            const ordering = priority(right) - leftPriority;
+            if (ordering !== 0) return ordering;
+            if (leftPriority === 1 && tiers !== undefined) return tiers.compareNow(left, right);
+            return Number(steeringRunIds.has(right.id)) - Number(steeringRunIds.has(left.id));
+          },
+        ),
       );
     }
-    const completionAt = DateTime.toEpochMillis(completion.requestedAt);
-    const messageAt = DateTime.toEpochMillis(message.requestedAt);
-    // Same-millisecond requests follow commit order.
-    if (
-      completionAt < messageAt ||
-      (completionAt === messageAt && completion.ordinal < message.ordinal)
-    ) {
-      ordered.push(completion);
-      completionIndex += 1;
-    } else {
-      ordered.push(message);
-      messageIndex += 1;
-    }
+    ordered.push(next.run);
+    next.lane.index += 1;
   }
 }
 
@@ -342,8 +350,8 @@ export function withDirectBatch(
 
 /**
  * A steer that missed its tool boundary moves ahead of the plain messages committed before it.
- * Completions keep their place, so one never passes a message committed before it. Like Auto, a
- * steer stops at a fresh context.
+ * Completions and wake notifications keep their place, so one never passes a message committed
+ * before it. Like Auto, a steer stops at a fresh context.
  */
 function withBoundarySteersFirst(
   projection: Pick<OrchestrationV2ThreadProjection, "messages">,
@@ -353,14 +361,12 @@ function withBoundarySteersFirst(
 ): Array<OrchestrationV2Run> {
   const boundaryMessageIds = new Set(
     projection.messages
-      .filter(
-        (message) => message.atToolBoundary === true && message.delegatedCompletion === undefined,
-      )
+      .filter((message) => message.atToolBoundary === true && queueLane(message) === "message")
       .map((message) => message.id),
   );
-  const completionMessageIds = new Set(
+  const automaticMessageIds = new Set(
     projection.messages
-      .filter((message) => message.delegatedCompletion !== undefined)
+      .filter((message) => queueLane(message) !== "message")
       .map((message) => message.id),
   );
   const boundarySteerIds = queuedSteeringRunIds(queued, boundaryMessageIds);
@@ -375,7 +381,7 @@ function withBoundarySteersFirst(
     if (
       firstPlain === -1 &&
       !steeringRunIds.has(run.id) &&
-      !completionMessageIds.has(run.userMessageId)
+      !automaticMessageIds.has(run.userMessageId)
     )
       firstPlain = result.length;
     result.push(run);

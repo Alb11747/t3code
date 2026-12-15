@@ -38,6 +38,11 @@ const runId = RunId.make("run-1");
 const instanceId = ProviderInstanceId.make("claudeAgent");
 const providerThreadId = ProviderThreadId.make("provider-thread");
 const modelSelection = { instanceId, model: "claude-opus-5-5" };
+const noScheduledTasks = Layer.mock(ScheduledTaskService)({
+  list: () => Effect.succeed({ tasks: [] }),
+  subscribeList: () => Stream.empty,
+  findSettled: () => Effect.succeed(null),
+});
 
 function records(
   usage: { readonly usedTokens?: number; readonly cacheExpiresInMs?: number } = {},
@@ -239,11 +244,6 @@ describe("idleCompactionWindow", () => {
     delegated.thread = { ...delegated.thread, activeProviderThreadId: null };
     expect(idleCompactionWindow(delegated, NOW_MS)).toBeNull();
   });
-});
-
-const noScheduledTasks = Layer.mock(ScheduledTaskService)({
-  list: () => Effect.succeed({ tasks: [] }),
-  subscribeList: () => Stream.empty,
 });
 
 describe("IdleCompactionService", () => {
@@ -578,6 +578,7 @@ describe("IdleCompactionService", () => {
                     (message.runId !== null && options.messageRunIds.includes(message.runId)),
                 ),
               }),
+            getMessagesById: () => Effect.succeed(new Map()),
           }),
           Layer.mock(ServerSettings.ServerSettingsService)({
             streamChanges: Stream.never,

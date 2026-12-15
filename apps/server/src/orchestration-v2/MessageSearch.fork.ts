@@ -464,7 +464,9 @@ export const make = Effect.gen(function* () {
                 ? Buffer.from(cursor.slice(TIME_CURSOR_PREFIX.length), "base64url").toString()
                 : undefined,
             ),
-          ).pipe(Effect.mapError(() => new MessageSearchError({ reason: "invalid_cursor" })));
+          ).pipe(
+            Effect.mapError((cause) => new MessageSearchError({ reason: "invalid_cursor", cause })),
+          );
     if (position.order !== order) {
       return yield* new MessageSearchError({ reason: "invalid_cursor" });
     }
@@ -510,7 +512,9 @@ export const make = Effect.gen(function* () {
         input.cursor === undefined
           ? null
           : yield* Effect.fromOption(decodeCursor(input.cursor)).pipe(
-              Effect.mapError(() => new MessageSearchError({ reason: "invalid_cursor" })),
+              Effect.mapError(
+                (cause) => new MessageSearchError({ reason: "invalid_cursor", cause }),
+              ),
             );
       return yield* read(
         Effect.gen(function* () {

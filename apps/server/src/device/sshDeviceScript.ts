@@ -250,6 +250,7 @@ async function install(name, version, entry) {
         ? '[t3] Starting device hub in a systemd user scope' + (scopeLimit ? ' (MemoryMax=' + scopeLimit + ' bytes)' : '') + '.\n'
         : '[t3] Starting detached device hub' + (scopeUnavailable ? ': ' + scopeUnavailable : '.') + '\n');
       const logStart = fs.fstatSync(log).size;
+      // logStart is a byte offset, so cut the log before decoding any multibyte text in it.
       const startupLog = () => fs.readFileSync(logFile).subarray(logStart).toString('utf8');
       const announcedToken = () => /\btoken=([\w.~-]+)/.exec(startupLog())?.[1];
       const hubArgs = [hubEntry, '--port', String(hubPort), '--host', '127.0.0.1', '--require-token', '--hide-sidebar', '--hide-boot-device', ...(hubPlatform ? ['--platform', hubPlatform] : [])];

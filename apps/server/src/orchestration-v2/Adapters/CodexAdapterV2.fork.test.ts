@@ -6,6 +6,7 @@ describe("CodexAdapterV2 thread config", () => {
       threadId: null,
       mcpSession: undefined,
       modelSelection: { model: "gpt-6-astra" },
+      backgroundCompaction: false,
       runtimePolicy: {
         runtimeMode: "full-access",
         interactionMode: "default",
@@ -23,6 +24,7 @@ describe("CodexAdapterV2 thread config", () => {
       threadId: null,
       mcpSession: undefined,
       modelSelection: { model: "gpt-6-astra" },
+      backgroundCompaction: false,
       runtimePolicy: {
         runtimeMode: "full-access",
         interactionMode: "default",

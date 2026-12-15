@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
@@ -7,6 +8,7 @@ import {
   ThreadId,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -29,6 +31,11 @@ const projection = {
 } as unknown as OrchestrationV2ThreadProjection;
 
 import { layerTest as layerRuntime } from "./ThreadStop.fork.testkit.ts";
+
+// The runtime graph builds the same worker layer; fresh keeps this one on the test's own queue.
+const layerContinuationService = Layer.fresh(ProviderContinuationService.layer);
+// Queued delivery order interleaves lanes by request time.
+const requestedAt = (index: number) => DateTime.makeUnsafe(Date.UTC(2026, 0, 1) + index * 1_000);
 
 function layerBoundary(
   operations: Pick<ThreadManagementService.ThreadManagementService["Service"], "dispatch"> &
@@ -59,6 +66,7 @@ describe("ProviderContinuationService", () => {
         status: "queued",
         ordinal: index,
         queuePosition: index + 1,
+        requestedAt: requestedAt(index),
         userMessageId: MessageId.make(`message-boundary-${index}`),
         ...report.run,
       }));
@@ -94,10 +102,10 @@ describe("ProviderContinuationService", () => {
         );
       }).pipe(
         Effect.provide(
-          ProviderContinuationService.layer.pipe(
+          layerContinuationService.pipe(
             Layer.provideMerge(
               Layer.mergeAll(
-                IdAllocator.layer,
+                IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
                 ProviderContinuationRequests.layer,
                 layerBoundary({
                   dispatch: (command) =>
@@ -129,6 +137,7 @@ describe("ProviderContinuationService", () => {
         status: "queued",
         ordinal,
         queuePosition: ordinal,
+        requestedAt: requestedAt(ordinal),
         userMessageId: MessageId.make(`message-boundary-${ordinal}`),
       }));
       const messages = runs.map((run) => ({
@@ -167,9 +176,13 @@ describe("ProviderContinuationService", () => {
       });
       const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests.pipe(
         Effect.provide(
-          ProviderContinuationService.layer.pipe(
+          layerContinuationService.pipe(
             Layer.provideMerge(
-              Layer.mergeAll(IdAllocator.layer, ProviderContinuationRequests.layer, layerThreads),
+              Layer.mergeAll(
+                IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+                ProviderContinuationRequests.layer,
+                layerThreads,
+              ),
             ),
           ),
         ),
@@ -208,9 +221,13 @@ describe("ProviderContinuationService", () => {
       });
       const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests.pipe(
         Effect.provide(
-          ProviderContinuationService.layer.pipe(
+          layerContinuationService.pipe(
             Layer.provideMerge(
-              Layer.mergeAll(IdAllocator.layer, ProviderContinuationRequests.layer, layerThreads),
+              Layer.mergeAll(
+                IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+                ProviderContinuationRequests.layer,
+                layerThreads,
+              ),
             ),
           ),
         ),
@@ -239,6 +256,7 @@ describe("ProviderContinuationService", () => {
           status: "queued",
           ordinal,
           queuePosition: ordinal,
+          requestedAt: requestedAt(ordinal),
           userMessageId: MessageId.make(`message-partial-${ordinal}`),
         }));
         const messages = runs.map((run, index) => ({
@@ -285,9 +303,13 @@ describe("ProviderContinuationService", () => {
         });
         const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests.pipe(
           Effect.provide(
-            ProviderContinuationService.layer.pipe(
+            layerContinuationService.pipe(
               Layer.provideMerge(
-                Layer.mergeAll(IdAllocator.layer, ProviderContinuationRequests.layer, layerThreads),
+                Layer.mergeAll(
+                  IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+                  ProviderContinuationRequests.layer,
+                  layerThreads,
+                ),
               ),
             ),
           ),

@@ -11,7 +11,7 @@ import {
 } from "./orchestrationV2ClaudeThinkingRecovery.fork.ts";
 
 const bindingError =
-  'API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \\\"drop_block\\\"."}}';
+  'API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"messages.1.content.0: Invalid `signature` in `thinking` block. The block is bound to a different conversation. Remove the block, or set `thinking.block_binding.prefix_mismatch_behavior` to \\"drop_block\\"."}}';
 const failure = (message: string): OrchestrationV2ProviderFailure => ({
   class: "provider_error",
   code: "invalid_request",

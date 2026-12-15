@@ -9,6 +9,7 @@ import type { CommandReceiptStoreV2Error } from "./CommandReceiptStore.ts";
 
 class ThreadAliasError extends Schema.TaggedError<ThreadAliasError>()("ThreadAliasError", {
   message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
 }) {}
 
 export const isThreadAlias = (value: string): boolean => value.startsWith("@");
@@ -29,7 +30,7 @@ export const resolveThreadAlias = Effect.fn("resolveThreadAlias")(function* (
   if (acceptedThread !== undefined) {
     const target = yield* acceptedThread.pipe(
       Effect.mapError(
-        () => new ThreadAliasError({ message: "Could not read the delivery receipt." }),
+        (cause) => new ThreadAliasError({ message: "Could not read the delivery receipt.", cause }),
       ),
     );
     if (target !== null) return target;
@@ -39,7 +40,7 @@ export const resolveThreadAlias = Effect.fn("resolveThreadAlias")(function* (
     return yield* new ThreadAliasError({ message: "Thread alias settings are unavailable." });
   const { threadAliases: aliases } = yield* settings.value.getSettings.pipe(
     Effect.mapError(
-      () => new ThreadAliasError({ message: "Could not read thread alias settings." }),
+      (cause) => new ThreadAliasError({ message: "Could not read thread alias settings.", cause }),
     ),
   );
   const target = threadForBinding(aliases, ThreadId.make(alias));

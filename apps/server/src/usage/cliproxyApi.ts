@@ -1499,6 +1499,9 @@ export const makeCliproxyApi = Effect.gen(function* () {
     const response = yield* management(hub, "oauth-model-alias");
     return modelAliasMap(
       yield* decodeModelAliasList(response).pipe(
+        Effect.tapError((error) =>
+          Effect.logDebug("quota router returned unexpected model aliases", { error }),
+        ),
         Effect.mapError(
           () => new UsageLimitSourceError({ detail: "The hub returned unexpected model aliases." }),
         ),

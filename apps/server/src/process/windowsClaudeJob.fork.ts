@@ -1,4 +1,3 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The named pipe is private to the Windows job helper.
 import * as NodeNet from "node:net";
 
 export interface WindowsClaudeJob {
