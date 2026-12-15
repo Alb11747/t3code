@@ -113,13 +113,17 @@ const prepareStart = Effect.fn("prepareStart")(function* ({
     const projection = orchestrator.getThreadProjection(threadId);
     const read = projection.pipe(Effect.map((p) => p.runs[0]!));
     const runId = (yield* read).id;
-    const start = service.start({ threadId, runId });
+    // Direct calls bypass the worker's per-attempt fiber. An early return (e.g. login mismatch)
+    // can leave the baseline writing Git objects when the test scope removes the workspace.
+    const startAttempt = (input: Parameters<typeof service.start>[0]) =>
+      Effect.awaitAllChildren(service.start(input));
+    const start = startAttempt({ threadId, runId });
     const replay = (
       held: OrchestrationV2ThreadProjection["runs"][number],
       revision?: number,
       willRetry = false,
     ) =>
-      service.start({
+      startAttempt({
         threadId,
         runId,
         willRetry,
