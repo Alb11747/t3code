@@ -6,6 +6,8 @@
 
 <h1 align="center">T3 Code</h1>
 
+> **Work on issues in https://github.com/Alb11747/t3code** — [Start here](fork/README.md#external-contributors). One agent with Codex can pick a [ready issue](https://github.com/Alb11747/t3code/issues?q=is%3Aopen+is%3Aissue+label%3Afork-backlog+label%3A%22help+wanted%22+no%3Aassignee), test a change and submit it from a personal fork. Maintainers review and merge.
+
 <p align="center">The open-source control plane for coding agents.</p>
 
 <p align="center">

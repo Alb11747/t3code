@@ -11,8 +11,7 @@ Installed desktop copies update through the in-app **Install update** button.
 To set up another computer, follow [Install the fork](INSTALL.md) for downloads,
 installation, remote connections and updates.
 
-[Fork rules](AGENTS.md) apply to every task in this checkout. This guide gives
-the procedures and background for those rules.
+[Fork rules](AGENTS.md) apply to every task in this checkout. This guide gives the procedures and background for those rules. If you’re helping from your own machine, start with [External contributors](#external-contributors).
 
 ## Prompt-cache hit rate
 
@@ -43,10 +42,8 @@ Use [open fork backlog issues](https://github.com/Alb11747/t3code/issues?q=is%3A
 
 - Use `bug` for confirmed fork defects with a personally verified, synthetic failing repro. Use `investigation` for an open question with a verification plan. Add the repro before relabeling it as a bug.
 - Use `enhancement` for features and `maintenance` for tests, tooling or technical debt. Describe the goal and acceptance checks. Mark low-priority work `deferred` and existing candidates `pending integration`.
-- Write public summaries from scratch. Keep private evidence and operational details in private notes keyed by issue number. Link public fixes and close with verification or an explicit disposition. Keep upstream reports in the upstream tracker.
-  For upstream work, pass `-R pingdotgg/t3code`. Recheck issue state with
-  `gh issue view <n> -R pingdotgg/t3code --json state` and PR state and labels with
-  `gh pr view <n> -R pingdotgg/t3code --json state,labels`.
+- Make each backlog issue usable from a public clone. Include synthetic reproduction steps or an investigation plan, code and test entry points, existing public candidates or a note that there are none, acceptance checks and current status. Write the public summary from scratch. Keep private inputs, logs, paths, accounts, thread IDs, assignments and budgets in private notes keyed by issue number. Link public fixes and close with verification or an explicit disposition.
+- Keep upstream reports in the upstream tracker. For upstream work, pass `-R pingdotgg/t3code`. Recheck issue state with `gh issue view <n> -R pingdotgg/t3code --json state` and PR state and labels with `gh pr view <n> -R pingdotgg/t3code --json state,labels`.
 
 A push during `takeover:in-progress` stops the maintainer pipeline for good.
 If that happens, close the PR and open a new one on the pipeline's commits.
@@ -223,9 +220,7 @@ The steps below cover review, validation, push and release.
    report it and arrange automatic continuation (_Waiting for a sync_) rather
    than leaving the task waiting for another user message. If nobody is
    working on it, take it over (_A stuck sync_).
-   Main may lag upstream by up to about three days; pushes do not sync it
-   (step 6). During a conflict, step 6 permits documentation advances before publication. Workflow repairs use _A stuck sync_. Start from fork `main` in a new worktree
-   (`git fetch origin && git worktree add -b <branch> <path> origin/main`).
+   The watchdog batches upstream changes weekly. Pushes do not sync first (step 6). During a conflict, step 6 permits documentation advances before publication. Workflow repairs use _A stuck sync_. Start from fork `main` in a new worktree (`git fetch origin && git worktree add -b <branch> <path> origin/main`).
 2. Prefer one focused commit per change. Keep the diff small and inside existing
    files' structure: every line touched in an upstream file is a potential
    conflict on each sync. Prefer new files and narrow hooks over edits spread
@@ -316,7 +311,7 @@ The steps below cover review, validation, push and release.
 
 6. Push to `main` once the change is finished (_Release lineage_), without asking for separate confirmation unless told to stop at commit:
 
-   - **Check sync status:** Fetch fork main and run `fork/scripts/check-sync-request.sh` in the committed worktree. Active runs and review PRs block pushes. During an open conflict, before candidate publication, a fast-forward adding or editing only regular non-executable root or fork `AGENTS.md` and `README.md`, or fork `features.md`, `rules.md` and `INSTALL.md`, may land. The installed hook checks the actual push range. Pushes do not sync with upstream first: the release builds on whatever nightly main already has, and the watchdog syncs about every three days (_Syncing with upstream_). Do not dispatch **Fork sync** to get a newer upstream for your change; each conflicting sync starts a model-driven resolver. Exit 3 means wait: when someone is working on it, watch that issue and resume automatically (_Waiting for a sync_); when it is stuck, resolve it yourself (_A stuck sync_). Then run the script again.
+   - **Check sync status:** Fetch fork main and run `fork/scripts/check-sync-request.sh` in the committed worktree. Active runs and review PRs block pushes. During an open conflict, before candidate publication, a fast-forward adding or editing only regular non-executable root or fork `AGENTS.md` and `README.md`, or fork `features.md`, `rules.md` and `INSTALL.md`, may land. The installed hook checks the actual push range. Pushes do not sync with upstream first: the release builds on whatever nightly main already has, and the watchdog batches changes weekly (_Syncing with upstream_). Do not dispatch **Fork sync** to get a newer upstream for your change; each conflicting sync starts a model-driven resolver. Exit 3 means wait: when someone is working on it, watch that issue and resume automatically (_Waiting for a sync_); when it is stuck, resolve it yourself (_A stuck sync_). Then run the script again.
    - **Rebase and record validation:** Fetch `origin` and rebase the task branch's own commits onto current `origin/main` (they are not on `main` yet, so this rewrites nothing published); rerun focused checks if the rebase touched the change's files. If the rebased tree equals the validated one (`git diff <validated-sha> <new-sha>` is empty), reuse that validation instead of rerunning the full gate; if only other files changed, rerun just the checks whose inputs changed (for example the direct-importer tests of files the new base touched). Record the local validation receipt (step 5) after any rebase and before pushing to `main`; otherwise the release falls back to the hosted matrix.
    - **Push:** From the task worktree, run `git push origin HEAD:main` (a plain push: it must fast-forward). If the push is rejected because another thread pushed first, `git fetch origin`, rebase onto `origin/main`, re-record the receipt if needed, and push again.
    - **Releasing:** a push doesn't release. When every change planned for the release is on `main` (_Release lineage_), the coordinator, or the user, starts it: `gh workflow run fork-release.yml -R Alb11747/t3code --ref main` (add `gh workflow run fork-android.yml -R Alb11747/t3code --ref main` only when the release contains fork mobile changes; see the mobile rule in [AGENTS.md](AGENTS.md)). Fork release runs the validation gate, skipping hosted checks when a local receipt or matching hosted pass exists on the exact release commit (both the normal release and Labs fallback use this gate), then builds and publishes. It first compares files with the newest published release and stops when only workflows, actions or `fork/` differ. A newer release run cancels an older one.
@@ -804,38 +799,17 @@ A fork patch touching the same code as a pending upstream PR will conflict when
 that PR merges and sync merges it, unless sync reverts the patch first through
 its `Upstream-PR:` trailer. A `Related-PR:` trailer keeps the patch.
 
-**Fork sync** follows upstream's nightly releases. It has no GitHub schedule:
-every Actions run costs a job, so deciding when to sync happens off GitHub.
-The Lazarus host's `t3code-fork-sync-watchdog.timer` checks every half hour
-and dispatches the workflow only when a sync is due (setup and the decision
-script: `Setup/T3Code` in the synced Agents folder). You can also run it from
-the Actions tab, which syncs immediately.
+**Fork sync** follows upstream’s nightly releases. The Lazarus host’s `t3code-fork-sync-watchdog.timer` checks every half hour to avoid spending Actions jobs on scheduling. For setup and the decision script, see `Setup/T3Code` in the synced Agents folder. Check open requests and candidate reviews before any manual dispatch. Use the existing request for recovery.
 
 1. The run finds upstream's newest nightly release and stops if fork `main`
    already contains that commit. The fork follows released nightlies rather
    than every upstream `main` commit. A manual run with `upstream=main` syncs
    to upstream's tip instead.
-2. The watchdog dispatches once the oldest nightly the fork lacks is 72 hours
-   old, onto the newest nightly at that point, so the fork runs at most about
-   three days behind upstream. Fork pushes no longer sync first (_Adding a
-   change_, step 6), so these are the only automatic syncs. Each sync that
-   conflicts starts a resolver run, its review and often
-   follow-up fixes; in November 2026, with pushes syncing first and a 24-hour
-   cap, that was more than one conflict a day and about 15% of the owner's
-   model tokens. Batching three days of upstream into one sync costs one
-   resolver run instead of several small ones. It also skips while a sync is running, for 12
-   hours after a failed run (a failure without a conflict issue needs a fix,
-   not a retry), and while any conflict issue or candidate review PR remains open. Closing a request as not planned defers automatic dispatch for 72 hours from closure.
+2. Once the oldest missing nightly is at least 168 hours old, the watchdog targets the newest available nightly. Weekly batching reduces repeated conflict resolution. The watchdog waits while a sync runs or a conflict issue or candidate review remains open, so the fork can lag longer than a week. Keep open requests pinned until resolved. A failed run, even one without a tracking issue, blocks automatic dispatch until a later **Fork sync** run succeeds. Fix the failure before retrying. If the owner explicitly abandons a request by closing it as **not planned**, automatic dispatch waits at least 168 hours from closure. All other checks still apply.
 3. `sync-upstream.sh --onto <nightly SHA>` reverts fork commits whose
    `Upstream-PR` merged into that nightly (deleting their `CHANGES.md`
    entries in the revert), then merges the nightly.
-4. On a conflict, Actions saves pinned request metadata in a `sync-request`
-   artifact and opens/updates the single `fork-sync` tracking issue. With both
-   webhook secrets configured, it signs a notification to T3. A successful
-   HTTP response marks the issue **Handed to T3 (request run <id>)** and finishes
-   the run successfully; it does not prove resolution. Without configuration
-   or after a failed delivery, the issue says **Needs local resolution** with
-   the reason, and the run fails.
+4. On a conflict, Actions saves pinned request metadata in a `sync-request` artifact and records the conflict in a `fork-sync` tracking issue. With both webhook secrets configured, it signs a notification to T3. **Handed to T3 (request run <id>)** confirms delivery only. Without configuration or after a failed delivery, the issue reports **Needs local resolution** with the reason and the run fails.
 5. The candidate is pushed to `sync/candidate` and checked with `fork-checks.yml`.
    Migrations already in upstream `main` count as tested upstream. A sync that brings them in needs only a quick check or a code review of the migration files, for example that they only add columns or tables and that the sync resolution left them unchanged. They don't need the user's approval or a test against copied data.
 6. Clean merge and green checks: `main` fast-forwards to the exact checked SHA,
@@ -886,11 +860,11 @@ equally take upstream's `en.json` and regenerate.
 
 ### A stuck sync
 
-The resolver merges allowed documentation advances into the pinned resolution before validation. If documentation conflicts, resolve both changes and repeat validation and review. Publication and promotion still require the exact checked candidate to contain current main. A sync is stuck when its tracking issue says **Needs local resolution** or leaves a candidate for a person, when it has had no update for three hours, or when a clean merge failed its checks. That last case has no tracking issue, so use the open review PR from `sync/candidate` into `upstream-main` as "the issue". Check for an abandoned request before takeover. If a stuck sync blocks you or was handed to you, take it over without asking and fix what stopped it (_When something blocks your work_). A watcher does the same when the sync it watches becomes stuck.
+The resolver merges allowed documentation advances into the pinned resolution before validation. If documentation conflicts, resolve both changes and repeat validation and review. Publication and promotion still require the exact checked candidate to contain current main. A sync is stuck when its tracking issue says **Needs local resolution** or leaves a candidate for a person, when it has had no update for three hours, or when a clean merge failed its checks. That last case has no tracking issue, so use the open review PR from `sync/candidate` into `upstream-main` as "the issue". Check current ownership, saved work, and candidate status before takeover. If a stuck sync blocks you or was handed to you, take it over without asking and fix what stopped it (_When something blocks your work_). A watcher does the same when the sync it watches becomes stuck.
 
 One agent owns it: if another agent claimed it on the issue within the last three hours, wait; otherwise comment that you have it. On Lazarus, the standing maintainer thread **Maintain Fork Upstream Sync Resolver** takes resolver failures itself through `claim-request.sh`, so also check the request ledger (`requests/<run_id>.json` under the resolver home) for a `claimed` status before you claim. It reports to the T3 fork lead, who owns sync recovery.
 
-For a tracking issue open at least 24 hours from creation, check the current request, resolver ledger, saved work, candidate and review activity with the owner before reclaiming it. Resolved conflicts, substantive patches or verified fixes count as significant work. Claims, status messages, retries and time spent waiting alone do not. If no significant work was done, recheck that the request is still current and no worker or candidate is active, then close it as not planned with a brief reason. Preserve artifacts, retire the matching queued recovery and let the watchdog schedule the next sync. If significant work exists, preserve it and reassess with the owner at 48 hours from creation. Keep active recovery open while progress continues. Age alone never closes a request with substantive work. If progress is unclear, reconcile with the owner first. Never infer abandonment from the last GitHub update alone.
+Keep the recorded `main_sha` and `upstream_sha` through recovery. Before reclaiming a stalled request, check ownership, the resolver ledger, saved work, the candidate branch and review activity. Preserve existing work and escalate blocked decisions to the owner. Age alone never authorizes closing or retargeting a request. Only an explicit owner decision can abandon the batch or change its upstream target.
 
 The standing resolver maintainer (the `maintainer-thread` in _T3 webhook setup_) uses the resolver's model rule. Before it claims a request it reads `model-pick.json` in the resolver state folder, which the resolver run that woke it wrote. If that file is missing or more than six hours old, it applies the same rule to `t3_usage` itself. If the pick is not its own model, it switches itself to the picked model at medium effort (`t3_thread_configure` `modelSelection` on its own thread), queues itself a message to continue with `t3_thread_send` `mode: "queue"` and ends the turn, because the new model applies from the next turn. It is woken hours apart, so its cache is usually cold and the switch rewrites nothing; if its cache is warm in the middle of a request, it finishes that request on its current model first. Handing the work to a child instead would still spend the maintainer's own provider on relaying. Fetch `origin` before each push to `main` or `sync/candidate`, and stop if either moved without you.
 
@@ -910,15 +884,14 @@ A fix to the fork's workflows has to land on `main`, because a sync's checks run
 
 If the same check fails again, try one different fix; a second workflow commit is allowed, and each round costs about a dozen jobs. After two rounds, report what you found and what you would try next, and keep watching the issue (_Waiting for a sync_).
 
-To resolve a conflict locally (use the artifact's `upstream_sha` to reconstruct
-the original request, or omit `--onto` to sync to today's upstream):
+To resolve a conflict locally, use the original fork base and upstream SHA from the request. Verify both against the original run. Preserve an existing candidate if one has already been published. For a fresh reconstruction use an isolated worktree and substitute the full SHAs below.
 
 ```sh
-git fetch origin && git switch -c sync/local origin/main   # in a worktree
-fork/scripts/sync-upstream.sh --onto <full upstream SHA> # exit 2 = conflict
+git fetch origin && git switch -c sync/local <main_sha>
+bash fork/scripts/sync-upstream.sh --onto <upstream_sha> # exit 2 = conflict
 # resolve the files, `git add` them, `git commit --no-edit`, then rerun the
 # same command; repeat until it exits 0
-# validate as _Adding a change_, step 5, then push: git push origin HEAD:main
+# merge allowed origin/main advances, validate as _Adding a change_, step 5, then push: git push origin HEAD:main
 ```
 
 To carry over an earlier request's committed resolution, claim the new request on Lazarus and use `reuse-resolution.sh` as in `T3-RESOLVER.md` step 4. It copies only whole files whose conflict inputs and retirements match exactly, stages nothing, and publication requires a `Reviewed reused resolution: <path>` line in the summary for each copied file. Restarting a request saves any stopped attempt's changes to `logs/<branch>-stopped-<time>.patch` before clearing it.
@@ -926,6 +899,95 @@ To carry over an earlier request's committed resolution, claim the new request o
 After a local push to main, close the tracking issue with the resolution and
 checks. Alternatively publish a candidate with the resolver
 helpers and use resume/review/promotion.
+
+## External contributors
+
+Work on your own machine with a fresh full clone and synthetic data. The public issue and repository are enough. You do not need access to the maintainer’s machines, resolver, workflow artifacts or live sessions. Leave claiming the sync request, integrating changes, pushing to this repository and running workflows to the maintainer.
+
+### Start from a repository URL
+
+If asked to “work on issues in https://github.com/Alb11747/t3code”, take one issue through handoff. A single Codex session is enough. Use these instructions for this fork even if upstream contribution or triage instructions differ. Leave private tooling, independent review, full validation, integration and releases to maintainers.
+
+1. Find [ready issues](https://github.com/Alb11747/t3code/issues?q=is%3Aopen+is%3Aissue+label%3Afork-backlog+label%3A%22help+wanted%22+no%3Aassignee). From any directory run the commands below with your own GitHub account. Prefer a small implementation with clear acceptance checks that you can run locally. Break ties by oldest issue first.
+2. Read the full issue, comments, linked work and applicable [product rules](rules.md). Skip assigned, claimed, deferred, pending integration or sync work, open PRs covering the same change, and fixes already on fork main. If nothing qualifies, report why and stop. Never silently switch to upstream or take over an active task.
+3. Follow [setup](#setup) and [working on a backlog issue](#working-on-a-backlog-issue). Verify the base remote before fetching. In a personal clone where `origin` points elsewhere, add `git remote add alb https://github.com/Alb11747/t3code.git`, run `git fetch alb main` and use `alb/main` wherever the instructions say `origin/main`. Keep unrelated work intact.
+4. Recheck the issue and PRs before publishing. The intended handoff for a code change is one PR to **Alb11747/t3code:main**. Include the base SHA, issue link, evidence against each acceptance check, remaining gaps and model credits. For an investigation with no code change, report the findings on the issue. Respect your operator’s permissions. If publishing needs approval or credentials, finish the local work and provide the patch and ready-to-submit text. Never push directly to the target repository.
+5. Return the PR or findings link, checks and outstanding work. Stop after one issue unless given a larger scope.
+
+```bash
+gh issue list -R Alb11747/t3code --state open --label fork-backlog --label 'help wanted' --search 'no:assignee sort:created-asc'
+# Set number to your chosen issue before continuing.
+gh issue view "${number:?Set number to the chosen issue}" -R Alb11747/t3code --json title,body,comments,labels,assignees,state
+gh pr list -R Alb11747/t3code --state open --json number,title,body,url
+```
+
+Maintainers apply `help wanted` only to independently reproducible, available backlog items. Remove it when work is claimed or awaiting integration, and restore it if the work becomes available again.
+
+### Setup
+
+Install Git with a commit identity, Bash and [Vite+](https://viteplus.dev/guide/) for the pinned toolchain. For PRs and syncs, sign in to GitHub CLI with your own account using `gh auth login`. On Windows, add `-c core.longpaths=true` after `git clone`. Replace angle-bracket placeholders throughout with actual values. Run these commands in a new directory outside synced folders.
+
+```bash
+git clone https://github.com/Alb11747/t3code.git t3code-contrib &&
+cd t3code-contrib
+```
+
+If you need the app, use `vp run dev --no-seed --home-dir <empty-temporary-directory>` with the Replay (dev) provider. Never use live data or credentials for testing.
+
+### Working on a backlog issue
+
+Create a branch from the issue’s fork commit or current `origin/main` with `git switch -c help/<issue-number> <base>`. Record `git rev-parse HEAD` as `<main_sha>`, run `vp i` and follow the issue’s reproduction or investigation plan and acceptance checks. Follow the [fork conventions](../AGENTS.md#changes-and-verification). Use synthetic data, run focused checks and inspect the diff. You can use Codex alone. The maintainer arranges independent review after you open the PR.
+
+Reuse your existing GitHub fork of `pingdotgg/t3code` or `Alb11747/t3code`. If you have neither, run `gh repo fork Alb11747/t3code --clone=false --remote=false` once. Copy your fork’s clone URL from GitHub. The clone above keeps `origin` pointing at Alb11747. Add your writable remote once. Commit only the intended changes, then prepare `../pr.md` with the issue link, problem, change, evidence, skipped checks and model credits. End issues and PRs with one line such as `Model: GPT-6.3 Astra (Codex)`. Credit actual reviewers after review. Use `AI assistance: none` for human-only work or `AI assistance: automated` for non-model automation. Keep commit trailers unchanged. Verify the base repository in the command below. GitHub can otherwise default to upstream.
+
+```bash
+git remote add mine <your-fork-clone-url>
+git push -u mine HEAD:refs/heads/help/<issue-number> &&
+gh pr create -R Alb11747/t3code --base main --head <your-login>:help/<issue-number> --title "<type(scope)>: <summary>" --body-file ../pr.md
+```
+
+Push follow-ups to the same branch. For a partial sync resolution, use the scoped patch instructions below instead of opening a PR with a partial merge.
+
+### Maintainer review of contributor PRs
+
+Confirm the target is `Alb11747/t3code:main`. Check scope, issue and credits before accepting a contribution. Ask for missing attribution. Review the exact PR head with Claude or Neon and follow the independent review requirements for the risk involved. Record the reviewed SHA and model in the review, then append reviewer credit to the PR body. Recheck changed commits before merging.
+
+Treat the branch as untrusted. Inspect the diff and scripts before running anything. Validate in an isolated environment without maintainer credentials, live data or privileged workflows. Follow [the landing procedure](#adding-a-change) for the combined revision, including the sync guard and exact-commit receipt. Preserve human authorship and model trailers. Fast-forward `main` to the validated commit. The GitHub merge and squash buttons would create a different commit.
+
+### Helping with a pinned sync conflict
+
+The initial inventory shows where the sync stopped. Comment on the fork issue with one file group and check for overlap before editing. Independent tests or review also help. Take both full SHAs from the issue or its maintainer comment. If either is missing, ask for it there. Keep both pins even if the branches advance.
+
+```bash
+git switch -c help/sync <main_sha> &&
+vp i &&
+bash fork/scripts/sync-upstream.sh --onto <upstream_sha>
+```
+
+Exit 2 with unmerged paths is expected. Exit 1 indicates an error. Check the stopped commit and paths against the issue before editing.
+
+```bash
+git rev-parse -q --verify REVERT_HEAD || git rev-parse --verify MERGE_HEAD
+git diff --name-only --diff-filter=U
+git ls-files -u -- <paths>
+```
+
+The script can retire fork patches already merged upstream before the merge, so `HEAD` may advance beyond the fork pin. At a stopped revert, verify `REVERT_HEAD` against the recorded patch and preserve later fork edits. At a stopped merge, `MERGE_HEAD` must match the upstream pin. Inspect available stages with `git show :1:path`, `git show :2:path` and `git show :3:path`. A deleted side has no stage. Stop and report mismatches. For deleted tests, identify where each unique assertion survives and flag any coverage loss for maintainer approval.
+
+### Scoped patch, validation and handoff
+
+Resolve only the agreed paths. Leave unrelated conflicts open and the merge or revert uncommitted. From the clone root, stage just those paths, including deletions. Inspect the staged diff before sharing. The binary patch goes outside the clone.
+
+```bash
+git add -A -- <paths>
+git diff --cached --check <main_sha> -- <paths>
+git diff --cached <main_sha> -- <paths>
+git diff --cached --binary <main_sha> -- <paths> > ../resolution.patch
+```
+
+Run `vp fmt --check <files>` and `vp lint <files>` on applicable changed files that still exist. From each affected package directory, run `vp test run <test-file>` and `vp run typecheck`. For fork UI copy, edit only `en.json` and run `vp run i18n:check` at the repository root. Report unrelated whitespace findings and checks blocked by unresolved imports without changing unrelated files.
+
+On the fork issue, share a link to the scoped patch or to your own public review branch. Include the fork SHA, upstream SHA and stopped commit where applicable, paths, reasoning, uncertainties and exact check results, including skipped checks. A diff against the fork base includes upstream edits in those files. The maintainer compares it with the stopped state before integrating, reviewing and validating the combined result.
 
 ## T3 webhook setup
 

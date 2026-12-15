@@ -1,9 +1,24 @@
-> **Fork:** Read [fork/AGENTS.md](fork/AGENTS.md) before any task in this checkout.
->
-> Track fork improvements in [GitHub Issues](https://github.com/Alb11747/t3code/labels/fork-backlog). File upstream issues and PRs in `pingdotgg/t3code`. Never comment on a closed
-> upstream issue or PR. Attach a runnable repro you personally saw fail to every
-> bug report. Check `takeover:*` labels before pushing or commenting on an upstream PR
-> and hold both during `takeover:in-progress`.
+# Fork rules
+
+These rules take precedence over the upstream guide below in `Alb11747/t3code`. Read the linked sections of [fork/AGENTS.md](fork/AGENTS.md) before the relevant work. Fetch `origin/main` and read its [fork guide](fork/README.md) before making changes. Stop and report a failed fetch.
+
+**External issue work.** When asked to work on issues in this fork without an issue number, follow the [external contributor workflow](fork/README.md#external-contributors) first. Pick one available issue, check for competing work and prepare a tested contribution to `Alb11747/t3code:main`. For external contributors, a request to work on fork issues includes preparing a PR. Follow the contributor workflow over upstream or maintainer procedures and respect the operator’s publishing permissions.
+
+## Hosts and safety
+
+- **Check the host before launching.** [External contributors](fork/README.md#external-contributors) work on their own machines. The following host restrictions apply to the maintainer’s machines. Read-only reviews can run on the PC or Lazarus. Run implementation and tests on Lazarus except for Windows-specific work. Use the Lazarus environment ID when delegating. The PC is shared with games.
+- Keep useful work running. Never cancel and repeat it just to change hosts. When work must move, hand off the existing thread if supported or transfer its findings and edits.
+- Leave the shared checkout on `main`. Use a separate worktree outside Syncthing and OneDrive. Never rewrite fork `main`.
+- Inspect live installs read-only. Never run `t3 triage` there. Seed dev data only with `vp run migrate-dev-db` or the dev runner. A raw copy can resume live sessions because provider homes are shared.
+- Ask before fork database migrations (including tables, columns, indexes and format changes requiring data migration), runner spending, raising job budgets, promoting with failed checks or unresolved review findings, weakening or deleting a fork regression test, or making an exception to immutable history.
+
+## Changes and verification
+
+- Read [features](fork/features.md) and [product rules](fork/rules.md) before changing or reviewing behavior. Update the relevant file the same turn requirements change. Cite applicable rule IDs in fork issues.
+- Keep fork code in `*.fork.ts` or `*.fork.tsx` and fork tests in `*.fork.*` files. Leave both code and tests for `Upstream-PR:` patches at the paths used by the PR so they can retire cleanly. Use narrow integration points. Keep background and per-turn reads indexed and bounded. Long-lived threads can have thousands of turns.
+- Change only `en.json` for fork UI copy. Track each native mobile follow-up in a separate deferred issue. Use expiring capacity for mobile only after higher priorities. Preserve shared web and desktop behavior. Keep both mobile clients compiling and passing required checks. Release Android only for mobile changes.
+- Track fork work in [fork-backlog](https://github.com/Alb11747/t3code/labels/fork-backlog). Use [upstream filing rules](fork/AGENTS.md#upstream-issues-and-pull-requests) for `pingdotgg/t3code`. Personally run a failing repro before reporting a bug. Never comment on closed upstream issues or PRs. Check takeover labels before work, at milestones and before pushes and comments. Hold both during `takeover:in-progress`.
+- [Resolve blockers](fork/AGENTS.md#bugs-and-blockers) and [verify the fork changes](fork/AGENTS.md#implementation-and-landing) locally. Record patches in [CHANGES](fork/CHANGES.md). End issues and PRs with a short model and harness line. External contributors can open a PR from their own fork after focused checks. Maintainers complete independent review before pushing here. Run the [sync guard](fork/AGENTS.md#syncs-and-releases) and record validation for the exact commit before fast-forwarding `main`. Pushes do not start desktop releases. Batch releases and local installs until planned work lands.
 
 @fork/AGENTS.md
 
