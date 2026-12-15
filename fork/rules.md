@@ -22,6 +22,10 @@ A steer never becomes an ordinary queued turn. Pending steers remain distinct in
 
 Explicit Queue stays separate from the active turn, including during steering. Order survives holds, restarts and model or provider switches except for user reordering, promotion or cancellation. Queued human and scheduled prompts each get their own turn. Compatible agent reports may share a turn with original bodies, senders and history intact. Linked forwarding preserves sender and delivery intent.
 
+### queue-provenance
+
+Only an unedited message sent directly from a person's client can claim direct user input. A guest submission, linked send, scheduled task, automated continuation or message without a trusted record of direct input never qualifies. Guest submissions and linked sends remain forwarded through promotion and retries, even without a sender thread. Queue reads stay within the requested thread. Only full-access callers in default mode may see sender and task identifiers, subject to link and administrator limits.
+
 ### thread-addressing
 
 Exact IDs, including deleted targets, take precedence. Links retain their environment. Encoded IDs, unique prefixes of at least eight hex digits and owned task handles resolve only within their authorized scope. Ambiguity requires clarification. Fuzzy matches are hints only. Accepted retries retain the original destination across alias changes.

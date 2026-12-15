@@ -5,9 +5,7 @@ import {
   type ServerProvider,
   type RuntimeRequestId,
   ThreadId,
-  type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
-  type RunId,
   OrchestratorMcpFailure,
   type OrchestrationV2Command,
   autoSettleChoiceOf,
@@ -46,10 +44,9 @@ import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageInt
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import { findScheduledTask, scheduledTaskNearMiss } from "../../mcpAddresses.fork.ts";
-import {
-  isPassiveInboxRun,
-  queuedRunsInDeliveryOrder,
-} from "../../../orchestration-v2/QueuedRunOrder.ts";
+import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
+import { canReadQueueSender } from "../../queueAccess.fork.ts";
+import { queueEntry } from "./queueEntry.fork.ts";
 import * as ThreadAccountService from "../../../usage/ThreadAccountService.fork.ts";
 import { PeerForwarding } from "../../../peer/PeerForwarding.ts";
 import { PeerReportToTool } from "../../../peer/reportToProtocol.fork.ts";
@@ -64,24 +61,6 @@ import {
 import { ThreadToolkit } from "./tools.ts";
 import { routerCoordinatorPending } from "../../../orchestration-v2/RouterCoordinator.fork.ts";
 
-function queueEntry(
-  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
-  runId: RunId,
-  limit: number,
-) {
-  const run = projection.runs.find(
-    (run) => run.id === runId && run.status === "queued" && !isPassiveInboxRun(run),
-  );
-  const message = projection.messages.find((message) => message.id === run?.userMessageId);
-  if (run === undefined || message === undefined) return undefined;
-  const characters = Array.from(message.text);
-  return {
-    queuedRunId: run.id,
-    text: characters.slice(0, limit).join(""),
-    truncated: characters.length > limit,
-    ...(run.deliveryUncertain === true ? { deliveryUncertain: true as const } : {}),
-  };
-}
 const dispatch = Effect.fn("mcp.dispatchThreadCommand")(function* (
   threadId: ThreadId | undefined,
   command: (common: { commandId: CommandId; threadId: ThreadId }) => OrchestrationV2Command,
@@ -738,32 +717,40 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
     (input) => input.action === "list" || input.action === "read",
     McpToolAccess.reads((input) =>
       Effect.gen(function* () {
-        const { threads, projection: queued } = yield* readThread(input.threadId, ["runs"], {
+        const queuedRunId =
+          input.action === "list" ? undefined : yield* required(input.queuedRunId, "queuedRunId");
+        const context = yield* readThread(input.threadId, ["runs"], {
           runStatuses: ["queued"],
           inboxRuns: "hide",
+          ...(queuedRunId === undefined ? {} : { runIds: [queuedRunId] }),
         });
+        const { threads, projection: queued } = context;
+        const includeSender = canReadQueueSender(context);
         const messages = yield* threads
           .getMessagesById(
             queued.thread.id,
             queued.runs.map((run) => run.userMessageId),
           )
           .pipe(Effect.mapError(unavailable));
-        const projection = { runs: queued.runs, messages: [...messages.values()] };
-        if (input.action === "list") {
-          const runs = queuedRunsInDeliveryOrder(projection);
+        if (queuedRunId === undefined) {
+          const runs = queuedRunsInDeliveryOrder({
+            runs: queued.runs,
+            messages: [...messages.values()],
+          });
           const cursor = input.cursor ?? 0;
           const end = cursor + (input.limit ?? 20);
           return {
             items: runs.slice(cursor, end).flatMap((run) => {
-              const entry = queueEntry(projection, run.id, 1000);
+              const entry = queueEntry(run, messages.get(run.userMessageId), 1000, includeSender);
               return entry === undefined ? [] : [entry];
             }),
             nextCursor: end < runs.length ? end : null,
           };
         }
-        const queuedRunId = yield* required(input.queuedRunId, "queuedRunId");
+        const run = queued.runs.find((candidate) => candidate.id === queuedRunId);
+        const entry = run && queueEntry(run, messages.get(run.userMessageId), 16000, includeSender);
         return (
-          queueEntry(projection, queuedRunId, 16000) ??
+          entry ??
           (yield* new OrchestratorMcpFailure({
             code: "invalid_request",
             message: "The queued message was not found.",

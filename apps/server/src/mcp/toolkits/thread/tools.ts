@@ -39,6 +39,7 @@ import {
   OrchestratorMcpAutoSettle,
   OrchestratorMcpAutoSettleChoice,
   OrchestratorMcpResetWindow,
+  OrchestratorMcpQueueEntry,
   OrchestratorMcpQueueStartResult,
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -122,12 +123,6 @@ const ThreadGroupTool = Tool.make("t3_thread_group", {
   .annotate(Tool.Destructive, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWhileThreadGroupsOff);
 
-const queueEntry = Schema.Struct({
-  queuedRunId: RunId,
-  text: Schema.String,
-  truncated: Schema.Boolean,
-  deliveryUncertain: Schema.optional(Schema.Literal(true)),
-});
 const QUEUE_READ_ACTIONS = ["list", "read"] as const;
 const QueueTool = Tool.make("t3_queue", {
   ...commandTool,
@@ -152,8 +147,11 @@ const QueueTool = Tool.make("t3_queue", {
     limit: Schema.optional(clampedPositiveInt(100)),
   }),
   success: Schema.Union([
-    Schema.Struct({ items: Schema.Array(queueEntry), nextCursor: Schema.NullOr(NonNegativeInt) }),
-    queueEntry,
+    Schema.Struct({
+      items: Schema.Array(OrchestratorMcpQueueEntry),
+      nextCursor: Schema.NullOr(NonNegativeInt),
+    }),
+    OrchestratorMcpQueueEntry,
     OrchestratorMcpQueueStartResult,
     OrchestrationV2DispatchCommandResult,
   ]),

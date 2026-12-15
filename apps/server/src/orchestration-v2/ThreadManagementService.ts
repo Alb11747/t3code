@@ -130,7 +130,7 @@ export function withCreationProvenance(
       return { ...rest, ...provenance };
     }
     case "message.dispatch": {
-      const { idleSinceMs: _idleSinceMs, ...rest } = command;
+      const { idleSinceMs: _idleSinceMs, viaLink: _viaLink, ...rest } = command;
       return { ...rest, ...provenance };
     }
     case "thread.fork":
@@ -194,6 +194,7 @@ export interface ThreadManagementSendInput {
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly senderThreadId?: ThreadId;
   readonly linkedSender?: OrchestrationV2LinkedSender;
+  readonly viaLink?: true;
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly modelSelection?: ModelSelection;
@@ -1207,6 +1208,7 @@ const make = Effect.gen(function* () {
       ...(input.scheduledTaskId === undefined ? {} : { scheduledTaskId: input.scheduledTaskId }),
       ...(input.senderThreadId === undefined ? {} : { senderThreadId: input.senderThreadId }),
       ...(input.linkedSender === undefined ? {} : { linkedSender: input.linkedSender }),
+      ...(input.viaLink === true ? { viaLink: true } : {}),
       text: input.text,
       attachments: input.attachments,
       ...(compactBeforeSend

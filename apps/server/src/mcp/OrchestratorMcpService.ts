@@ -5468,9 +5468,12 @@ const make = Effect.gen(function* () {
           commandId,
           threadId: input.threadId,
           ...(parent === undefined ? {} : { senderThreadId: parent.thread.id }),
-          // A linked environment's agent has no thread here; the link names it.
+          // Linked workflows and outside clients have no sending thread.
           ...(parent === undefined && scope.client?.senderThread !== undefined
             ? { linkedSender: scope.client.senderThread }
+            : {}),
+          ...(scope.client?.linked === true && scope.client.senderThread === undefined
+            ? { viaLink: true }
             : {}),
           messageId,
           text: input.message,
