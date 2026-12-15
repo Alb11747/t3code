@@ -102,8 +102,9 @@ export const layer = Layer.effect(
           )
             return;
           // A wait that ended while the peer was unreachable must not reach it after its cancel.
-          if ("send" in notice && (yield* claudeHoldNoticeIsStale(projections, messageId)) === true)
-            return;
+          const staleClaudeHold =
+            "send" in notice ? yield* claudeHoldNoticeIsStale(projections, messageId) : undefined;
+          if (staleClaudeHold === true) return;
           const active = "send" in notice ? notice.active : undefined;
           if (active !== undefined) {
             if ("requestId" in active) {
@@ -147,17 +148,25 @@ export const layer = Layer.effect(
             yield* failed("The owner's environment is no longer linked.");
             return;
           }
-          // A receiver cannot tell a continuing hold from a lost cancellation. Recheck the
-          // same token here at the deadline and on every retry, even after a restart.
-          const delay = codexHold && "send" in notice ? notice.send.flushAfterMs : undefined;
-          if (delay !== undefined && delay > 0 && "send" in notice) {
+          // The wait can outlive the process that queued it. Keep its original deadline and
+          // recheck the same wait on every confirmation attempt, even after a restart.
+          let remainingMs: number | undefined;
+          if (
+            "send" in notice &&
+            (codexHold || staleClaudeHold === false) &&
+            notice.send.flushAfterMs !== undefined &&
+            notice.send.flushAfterMs > 0
+          ) {
             const id = HOLD_CONFIRMATION_PREFIX + job.id;
+            const deadline = DateTime.add(DateTime.makeUnsafe(job.createdAt), {
+              milliseconds: notice.send.flushAfterMs,
+            });
             yield* outbox.enqueue([
               {
                 id,
                 commandId: CommandId.make(id),
                 threadId: job.threadId,
-                availableAt: DateTime.add(yield* DateTime.now, { milliseconds: delay }),
+                availableAt: deadline,
                 request: {
                   ...request,
                   notice: {
@@ -167,6 +176,9 @@ export const layer = Layer.effect(
                 },
               },
             ]);
+            remainingMs =
+              DateTime.toEpochMillis(deadline) - DateTime.toEpochMillis(yield* DateTime.now);
+            if (remainingMs <= 0) return;
           }
           yield* peers
             .call({
@@ -179,7 +191,9 @@ export const layer = Layer.effect(
                   ? {
                       notice: {
                         ...notice.send,
-                        ...(delay !== undefined && delay > 0 ? { holdPhase: "pending" } : {}),
+                        ...(remainingMs === undefined
+                          ? {}
+                          : { holdPhase: "pending", flushAfterMs: remainingMs }),
                         text: `${notice.send.text}\n\nReporting thread ${formatThreadLink({ environmentId, threadId: reporter.id }, reporter.title)}`,
                       },
                     }

@@ -62,6 +62,7 @@ import {
   reportToHoldNoticePrefix,
 } from "./ReportToDeliveryFailure.fork.ts";
 import { codexHoldKey } from "./CodexHoldNotice.fork.ts";
+import { claudeHoldNoticeIds } from "./HoldNotice.fork.ts";
 import * as RemoteReport from "../peer/RemoteReportToDelivery.fork.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
@@ -212,6 +213,53 @@ const releaseCodexHold = (held: Effect.Success<ReturnType<typeof persistCodexHol
     } satisfies OrchestrationV2DomainEvent;
     yield* sink.write({ events: [released] });
     return released;
+  });
+
+const persistClaudeHold = (run: OrchestrationV2Run, minutes = 10) =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const now = yield* DateTime.now;
+    const until = DateTime.formatIso(DateTime.add(now, { minutes }));
+    const hold = {
+      type: "turn-item.updated",
+      id: EventId.make("event:hold"),
+      threadId: childId,
+      occurredAt: now,
+      payload: {
+        type: "system_notice",
+        id: TurnItemId.make("item:hold"),
+        threadId: childId,
+        runId: run.id,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "running",
+        title: "Usage hold",
+        message: "Waiting for the usage window to reset.",
+        startedAt: now,
+        completedAt: null,
+        updatedAt: now,
+        keepWarm: { kind: "pin", resetAt: until, releaseAt: until },
+      },
+    } satisfies OrchestrationV2DomainEvent;
+    yield* sink.write({ events: [hold] });
+    return hold;
+  });
+
+const releaseClaudeHold = (hold: Effect.Success<ReturnType<typeof persistClaudeHold>>) =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const ended = {
+      ...hold,
+      id: EventId.make("event:hold-released"),
+      occurredAt: now,
+      payload: { ...hold.payload, status: "completed", completedAt: now, updatedAt: now },
+    } satisfies OrchestrationV2DomainEvent;
+    yield* (yield* EventSink.EventSinkV2).write({ events: [ended] });
+    return ended;
   });
 
 const ownerNotices = Effect.gen(function* () {
@@ -521,26 +569,70 @@ it.live.each(["turn", DEFAULT_THREAD_REPORT_ON, "never", "hold-mode-change"] as 
     }).pipe(Effect.provide(Layer.merge(layerTest, NodeCrypto.layerDigest))),
 );
 
+const linkedOwner = Effect.gen(function* () {
+  const owner = yield* nextTurnSelectionHarness("owner", { runContinuationWorker: false });
+  const receiver = yield* Layer.build(
+    Layer.fresh(
+      FyiFlush.layer.pipe(
+        Layer.provideMerge(owner.layer),
+        Layer.provide(ProjectionStore.layer.pipe(Layer.provide(owner.databaseLayer))),
+      ),
+    ),
+  );
+  const engine = Context.get(receiver, Orchestrator.OrchestratorV2);
+  const worker = Context.get(receiver, OrchestrationEffectWorkerV2);
+  yield* owner.createThread.pipe(Effect.provide(receiver));
+  yield* Context.get(receiver, FyiFlush.FyiFlush).start();
+  yield* setup({ threadId: ownerId, environmentId: destinationId, on: "never" });
+  const reporter = yield* (yield* ProjectionStore.ProjectionStoreV2).findThread(childId);
+  return { owner, receiver, engine, worker, reportTo: reporter!.reportTo! };
+});
+
+// wait-reports: a crash can leave the original send pending before the first delivery attempt.
+it.effect.each([5, 20])(
+  "keeps the linked hold deadline when delivery starts %i minutes late",
+  (minutes) =>
+    Effect.gen(function* () {
+      const { owner, worker, engine } = yield* linkedOwner;
+      const { notices, remote, sendReceipt } = yield* linkedReports(engine, () => undefined);
+      yield* send(childId, "held-work");
+      yield* notices.handle(yield* persistCodexHold((yield* childRuns)[0]!));
+      yield* TestClock.adjust(minutes * 60_000);
+      yield* notices.recover();
+      yield* remote.start();
+      yield* Deferred.await(sendReceipt);
+      if (minutes < 15) {
+        const { runs } = yield* engine.getThreadProjection(ownerId);
+        expect(DateTime.toEpochMillis(runs[0]!.inboxFlushAt!)).toBe(15 * 60_000);
+        yield* TestClock.setTime(15 * 60_000);
+      } else {
+        yield* TestClock.adjust(0);
+      }
+      yield* worker.drain();
+      expect(owner.started.map(({ message }) => message.text)).toEqual([
+        expect.stringContaining("is held"),
+      ]);
+      expect((yield* engine.getThreadShell(ownerId))?.agentInbox).toBeUndefined();
+    }).pipe(
+      Effect.provide(Layer.mergeAll(layerTest, NodeCrypto.layerDigest, ServerSettings.layerTest())),
+    ),
+);
+
 // wait-reports, reporting-owner, fyi-wake: the receiver’s timer keeps running while the link is down.
-it.effect.each(["prolonged", "short", "still held", "connected", "earlier FYI"] as const)(
+const linkedOutages = [
+  "prolonged",
+  "short",
+  "still held",
+  "connected",
+  "earlier FYI",
+  "Claude released",
+  "Claude held",
+] as const;
+it.effect.each(linkedOutages)(
   "delivers only a continuing hold across a linked outage (%s)",
   (scenario) =>
     Effect.gen(function* () {
-      const owner = yield* nextTurnSelectionHarness("owner", { runContinuationWorker: false });
-      const receiver = yield* Layer.build(
-        Layer.fresh(
-          FyiFlush.layer.pipe(
-            Layer.provideMerge(owner.layer),
-            Layer.provide(ProjectionStore.layer.pipe(Layer.provide(owner.databaseLayer))),
-          ),
-        ),
-      );
-      const engine = Context.get(receiver, Orchestrator.OrchestratorV2);
-      const worker = Context.get(receiver, OrchestrationEffectWorkerV2);
-      yield* owner.createThread.pipe(Effect.provide(receiver));
-      yield* Context.get(receiver, FyiFlush.FyiFlush).start();
-      const reportTo = { threadId: ownerId, environmentId: destinationId, on: "never" } as const;
-      yield* setup(reportTo);
+      const { owner, receiver, engine, worker, reportTo } = yield* linkedOwner;
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       let offline = false;
       const missed: unknown[] = [];
@@ -551,13 +643,19 @@ it.effect.each(["prolonged", "short", "still held", "connected", "earlier FYI"] 
       });
       yield* remote.start();
       yield* send(childId, "held-work");
-      const held = yield* persistCodexHold((yield* childRuns)[0]!);
+      const run = (yield* childRuns)[0]!;
+      const claude = scenario === "Claude released" || scenario === "Claude held";
+      const held = claude ? yield* persistClaudeHold(run, 60) : yield* persistCodexHold(run);
       yield* notices.handle(held);
-      const id = MessageId.make(
-        reportToHoldNoticePrefix(childId) + codexHoldKey(held.runId, held.payload.codexUsageHold),
-      );
-      const sent = EffectOutbox.peerReportEffectPrefix(reportTo, "send", true) + id;
-      const cancel = EffectOutbox.peerReportEffectPrefix(reportTo, "cancel", true) + id;
+      const id =
+        held.type === "turn-item.updated"
+          ? claudeHoldNoticeIds(childId, run.id, held.payload.keepWarm).messageId
+          : MessageId.make(
+              reportToHoldNoticePrefix(childId) +
+                codexHoldKey(held.runId, held.payload.codexUsageHold),
+            );
+      const sent = EffectOutbox.peerReportEffectPrefix(reportTo, "send", !claude) + id;
+      const cancel = EffectOutbox.peerReportEffectPrefix(reportTo, "cancel", !claude) + id;
       yield* outbox.awaitSettled(sent);
       expect(Option.getOrThrow(yield* outbox.get(sent))).toMatchObject({
         status: "succeeded",
@@ -612,15 +710,19 @@ it.effect.each(["prolonged", "short", "still held", "connected", "earlier FYI"] 
       const quiet = { inbox: 2, queued: [other, "unrelated"], wakes: [], prompts: [] };
       const pending = { ...quiet, inbox: 3, queued: [...quiet.queued, wait.userMessageId].sort() };
       expect(yield* snapshot).toEqual(pending);
-      const continuing = scenario === "still held" || scenario === "connected";
+      const continuing =
+        scenario === "still held" || scenario === "connected" || scenario === "Claude held";
       offline = scenario !== "connected";
       yield* TestClock.adjust("1 minute");
       if (!continuing) {
-        const released = yield* releaseCodexHold(held);
+        const released =
+          held.type === "turn-item.updated"
+            ? yield* releaseClaudeHold(held)
+            : yield* releaseCodexHold(held);
         expect(DateTime.toEpochMillis(released.occurredAt)).toBe(60_000);
         yield* notices.handle(released);
         yield* TestClock.adjust(1);
-        expect(missed).toEqual([id]);
+        if (!claude) expect(missed).toEqual([id]);
       }
       if (scenario === "short") {
         expect(yield* snapshot).toEqual(pending);
@@ -663,7 +765,12 @@ it.effect.each(["prolonged", "short", "still held", "connected", "earlier FYI"] 
       }
       yield* TestClock.adjust(1);
       const atDeadline = yield* snapshot;
-      if (scenario === "still held") {
+      if (scenario === "Claude released") {
+        // Claude also sends a legacy cancellation before the poll grace expires.
+        yield* TestClock.adjust("15 minutes");
+        expect(missed.filter((messageId) => messageId === id)).toHaveLength(30);
+      }
+      if (scenario === "still held" || scenario === "Claude held") {
         // Connectivity may return after the ordinary retry window for the confirmation, too.
         yield* TestClock.adjust("15 minutes");
         expect(missed.length).toBeGreaterThan(30);
@@ -701,7 +808,9 @@ it.effect.each(["prolonged", "short", "still held", "connected", "earlier FYI"] 
       }
       expect(owner.started).toHaveLength(1);
       const prompt = owner.started[0]!.message.text;
-      expect(prompt.match(/is held/g) ?? []).toHaveLength(continuing ? 1 : 0);
+      // Claude's explanation repeats "is held" in the body of a single notice.
+      const header = claude ? /which reports to you, is held/g : /is held/g;
+      expect(prompt.match(header) ?? []).toHaveLength(continuing ? 1 : 0);
       expect(prompt).toContain("Other child finished");
       expect(prompt).toContain("Work unrelated");
     }).pipe(
@@ -1281,39 +1390,11 @@ it.effect.each(["turn", "never"] as const)("notifies a %s owner of a reporter's 
   Effect.gen(function* () {
     const notices = yield* ReportToNotices.ReportToNotices;
     const engine = yield* Orchestrator.OrchestratorV2;
-    const sink = yield* EventSink.EventSinkV2;
     yield* setup({ threadId: ownerId, on });
     if (on === "never") yield* send(ownerId, "busy-with-reporting-off");
     yield* send(childId, "held-work");
     const [heldRun] = yield* childRuns;
-    const now = yield* DateTime.now;
-    const until = DateTime.formatIso(DateTime.add(now, { minutes: 10 }));
-    const hold = {
-      type: "turn-item.updated",
-      id: EventId.make("event:hold"),
-      threadId: childId,
-      occurredAt: now,
-      payload: {
-        type: "system_notice",
-        id: TurnItemId.make("item:hold"),
-        threadId: childId,
-        runId: heldRun!.id,
-        nodeId: null,
-        providerThreadId: null,
-        providerTurnId: null,
-        nativeItemRef: null,
-        parentItemId: null,
-        ordinal: 0,
-        status: "running",
-        title: "Usage hold",
-        message: "Waiting for the usage window to reset.",
-        startedAt: now,
-        completedAt: null,
-        updatedAt: now,
-        keepWarm: { kind: "pin", resetAt: until, releaseAt: until },
-      },
-    } satisfies OrchestrationV2DomainEvent;
-    yield* sink.write({ events: [hold] });
+    const hold = yield* persistClaudeHold(heldRun!);
     yield* notices.handle(hold);
     const [notice] = yield* ownerNotices;
     expect(notice?.text).toContain("is held");
@@ -1322,12 +1403,7 @@ it.effect.each(["turn", "never"] as const)("notifies a %s owner of a reporter's 
     expect(noticeRun?.inboxOnly).toBeUndefined();
     expect(noticeRun?.status).toBe(on === "never" ? "queued" : "starting");
     if (on === "never") {
-      const ended = {
-        ...hold,
-        id: EventId.make("event:hold-released"),
-        payload: { ...hold.payload, status: "completed", completedAt: now },
-      } satisfies OrchestrationV2DomainEvent;
-      yield* sink.write({ events: [ended] });
+      const ended = yield* releaseClaudeHold(hold);
       yield* notices.handle(ended);
       // The next router poll may show the same wait again, so the drop waits out its grace.
       yield* TestClock.adjust("46 seconds");

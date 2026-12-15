@@ -38,7 +38,7 @@ A thread can bind, change or clear one authorized local or linked owner. Default
 
 Notifying owners receive actionable questions, approvals and sign-in requests immediately. Failures use a timed FYI (default one minute) or the next tool boundary for a busy local owner. An authorized owner may answer questions.
 
-A delayed Codex hold notice reaches a linked owner only after the reporter confirms the hold. If the link is down at the deadline, a continuing hold is reported once the link recovers. [Wait reports](rules.md#wait-reports)
+A linked owner receives a delayed Codex hold or Claude wait notice only after the reporter confirms the wait. A restart preserves the original deadline. If the link is down at the deadline, a continuing hold is reported once the link recovers. [Wait reports](rules.md#wait-reports)
 
 ### Delegation
 
