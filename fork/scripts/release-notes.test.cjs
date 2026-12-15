@@ -3,6 +3,7 @@ const { execFileSync } = require("node:child_process");
 const { mkdtempSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
+const { pathToFileURL } = require("node:url");
 const test = require("node:test");
 
 const { buildReleaseNotes, previousReleaseTag } = require("./release-notes.cjs");
@@ -251,6 +252,57 @@ test("does not repeat a carried patch when upstream changes its surrounding cont
   assert.match(notes(), /Upstream: fix: upstream context/);
   assert.doesNotMatch(notes(), /Fork: feat: adjacent fork patch/);
   assert.doesNotMatch(notes(), /Fork: feat: carried patch/);
+});
+
+// Fork release run 49576099060 (2026-12-15) timed out writing notes: the
+// blobless checkout fetched each patch's blobs in its own round trip.
+test("writes the same notes from a blobless clone without fetching blobs one at a time", (t) => {
+  const { cwd, git, commit, notes } = fixture(t);
+  commit("upstream.txt", "initial\nfork addition\n", "feat: adjacent fork patch");
+  git("tag", "-f", previousTag);
+  git("switch", "upstream");
+  commit("upstream.txt", "changed context\n", "fix: upstream context");
+  git("switch", "-c", "rebased-fork");
+  commit("carried.txt", "old patch\n", "feat: carried patch");
+  commit("upstream.txt", "changed context\nfork addition\n", "feat: adjacent fork patch");
+  commit("new.txt", "new patch\n", "feat: new fork patch");
+  const expected = notes();
+
+  git("config", "uploadpack.allowFilter", "true");
+  git("config", "uploadpack.allowAnySHA1InWant", "true");
+  const clone = mkdtempSync(path.join(tmpdir(), "t3-release-notes-blobless-"));
+  t.after(() => rmSync(clone, { recursive: true, force: true }));
+  execFileSync(
+    "git",
+    [
+      "clone",
+      "-q",
+      "--filter=blob:none",
+      "--no-checkout",
+      "--branch=rebased-fork",
+      pathToFileURL(cwd).href,
+      clone,
+    ],
+    { stdio: "pipe" },
+  );
+  // Any blob the notes read without prefetching it now fails instead of
+  // fetching on demand.
+  const lazyFetch = process.env.GIT_NO_LAZY_FETCH;
+  process.env.GIT_NO_LAZY_FETCH = "1";
+  t.after(() => {
+    if (lazyFetch === undefined) delete process.env.GIT_NO_LAZY_FETCH;
+    else process.env.GIT_NO_LAZY_FETCH = lazyFetch;
+  });
+  const body = buildReleaseNotes({
+    cwd: clone,
+    releases: [release(previousTag)],
+    currentTag,
+    repository: "example/fork",
+    upstreamRef: "origin/upstream",
+  });
+  assert.equal(body, expected);
+  assert.match(body, /Fork: feat: new fork patch/);
+  assert.doesNotMatch(body, /Fork: feat: adjacent fork patch/);
 });
 
 test("detects an identical edit moved to a different location in the same file", (t) => {

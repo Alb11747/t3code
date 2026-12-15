@@ -124,6 +124,69 @@ function releaseChanges({ cwd, previousTag, repository, upstreamRef }) {
       });
     });
   }
+  // A blobless clone (actions/checkout with sparse-checkout) fetches missing
+  // blobs one commit at a time, a network round trip each, so signing every
+  // fork patch outlasted the release job. Fetch the blobs they read at once.
+  function prefetchPatchBlobs(ranges) {
+    let promisors;
+    try {
+      promisors = git("config", "--get-regexp", "^remote\\..+\\.promisor$");
+    } catch {
+      return;
+    }
+    const remote = /^remote\.(.+)\.promisor true$/m.exec(promisors)?.[1];
+    if (!remote) return;
+    const blobs = new Set();
+    for (const range of ranges) {
+      const raw = gitOutput(
+        "log",
+        "--no-merges",
+        "--raw",
+        "--no-abbrev",
+        "--no-renames",
+        "--format=",
+        range,
+      );
+      for (const [, oldMode, newMode, oldBlob, newBlob] of raw.matchAll(
+        /^:(\d+) (\d+) ([0-9a-f]+) ([0-9a-f]+) /gm,
+      )) {
+        // Submodule entries (mode 160000) name commits, not blobs.
+        if (!/^0+$/.test(oldBlob) && oldMode !== "160000") blobs.add(oldBlob);
+        if (!/^0+$/.test(newBlob) && newMode !== "160000") blobs.add(newBlob);
+      }
+    }
+    if (blobs.size === 0) return;
+    const missing = execFileSync("git", ["cat-file", "--batch-check"], {
+      cwd,
+      encoding: "utf8",
+      input: `${[...blobs].join("\n")}\n`,
+      env: { ...process.env, GIT_NO_LAZY_FETCH: "1" },
+      maxBuffer: 16 * 1024 * 1024,
+    })
+      .split("\n")
+      .filter((line) => line.endsWith(" missing"))
+      .map((line) => line.split(" ")[0]);
+    if (missing.length === 0) return;
+    // The request git itself makes for a lazily fetched object. Noop
+    // negotiation stops the server from treating blobs reachable from commits
+    // we already have as present.
+    execFileSync(
+      "git",
+      [
+        "-c",
+        "fetch.negotiationAlgorithm=noop",
+        "fetch",
+        "--no-tags",
+        "--no-write-fetch-head",
+        "--recurse-submodules=no",
+        "--filter=blob:none",
+        "--stdin",
+        remote,
+      ],
+      { cwd, input: `${missing.join("\n")}\n`, stdio: ["pipe", "pipe", "pipe"] },
+    );
+  }
+
   const head = git("rev-parse", "HEAD");
   const base = git("merge-base", head, upstreamRef);
   let previousBase = null;
@@ -135,6 +198,7 @@ function releaseChanges({ cwd, previousTag, repository, upstreamRef }) {
     // A rewind needs explicit release notes; silently listing a forward range
     // would describe changes that were actually removed.
     git("merge-base", "--is-ancestor", previousBase, base);
+    prefetchPatchBlobs([`${previousBase}..${previousHead}`, `${base}..${head}`]);
     previousPatches = new Map();
     for (const sha of git("rev-list", "--no-merges", `${previousBase}..${previousHead}`)
       .split("\n")
