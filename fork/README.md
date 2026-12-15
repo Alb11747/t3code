@@ -467,7 +467,7 @@ PR checks default, and syncs) plans the run in its first job with
   any `package.json` or vite config changed (vitest then selects every test).
   A selected server shard gets 45 minutes, in case a config dependency the
   plan can't see selects every test anyway.
-- **Always:** Quality (`vp check`, the whole typecheck, fork script tests).
+- **Always:** Quality (`vpr check`: format, lint and the whole typecheck; fork script tests).
   Mobile typechecks and lints; its tests run only on the `fork/mobile` branch.
 
 A selected pass records `fork-checks-selected`, never `fork-checks`, so it
@@ -985,7 +985,7 @@ git diff --cached <main_sha> -- <paths>
 git diff --cached --binary <main_sha> -- <paths> > ../resolution.patch
 ```
 
-Run `vp fmt --check <files>` and `vp lint <files>` on applicable changed files that still exist. From each affected package directory, run `vp test run <test-file>` and `vp run typecheck`. For fork UI copy, edit only `en.json` and run `vp run i18n:check` at the repository root. Report unrelated whitespace findings and checks blocked by unresolved imports without changing unrelated files.
+Run `vp fmt --check <files>` and `vp exec effect-tsgo vp lint <files>` on applicable changed files that still exist. From each affected package directory, run `vp test run <test-file>` and `effect-tsgo tsrs --noEmit`. For fork UI copy, edit only `en.json` and run `vp run i18n:check` at the repository root. Report unrelated whitespace findings and checks blocked by unresolved imports without changing unrelated files.
 
 On the fork issue, share a link to the scoped patch or to your own public review branch. Include the fork SHA, upstream SHA and stopped commit where applicable, paths, reasoning, uncertainties and exact check results, including skipped checks. A diff against the fork base includes upstream edits in those files. The maintainer compares it with the stopped state before integrating, reviewing and validating the combined result.
 
