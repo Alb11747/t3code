@@ -109,9 +109,11 @@ describe("Spec: Provider Runtime Recovery", () => {
       Story.when(Thread.queue(t1, "queued-after-crash")),
 
       Story.reconcile("startup"),
-      Story.runs(t1, ["cancelled", "queued:held"]),
+      // Fork (rules: restart-delivery): an ordinary undelivered queued message is not held. Startup
+      // resumes the queue after recovery (runtimeLayer's recover), which Reconcile does not run.
+      Story.runs(t1, ["cancelled", "queued"]),
 
-      Story.when(Thread.resumeQueue(t1)),
+      Story.resumeQueuedRuns(),
       Story.turnStarts(t1, "queued-after-crash"),
       Story.emit(Provider.turnCompleted(t1)),
       Story.runs(t1, ["cancelled", "completed"]),

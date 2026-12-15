@@ -1080,6 +1080,8 @@ export const OrchestrationV2Run = Schema.Struct({
   workspaceBasePinned: Schema.optional(Schema.Literal(true)),
   /** Preserves steering intent when a message queues until a turn can receive it. */
   deliveryIntent: Schema.optional(Schema.Literals(["auto", "steer"])),
+  /** Fork: a direct send that released a pending steer; it runs right after the steers. */
+  afterReleasedSteer: Schema.optional(Schema.Literal(true)),
   /** The compaction delaying this steer. It may join the next turn without interrupting it. */
   steerAfterCompactionMessageId: Schema.optional(MessageId),
   /** Starts a new provider conversation; earlier runs stay visible but never reach the provider. */

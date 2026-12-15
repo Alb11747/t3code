@@ -1,6 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+
+import type { ThreadId } from "@t3tools/contracts";
 
 import { Provider, Story, Thread } from "./story/Story.ts";
+import type { CommandBuilder } from "./story/ThreadCommands.ts";
 
 // rules.md#steer-delivery: Stop holds a late steer with the queue; it is never dropped, never
 // restarts the thread, and reaches the provider once the user releases the hold.
@@ -9,65 +13,177 @@ import { Provider, Story, Thread } from "./story/Story.ts";
 describe("Fork: a late steer after Stop", () => {
   const story = Story.make({ name: "late-steer-after-stop" });
 
-  it.effect("a steer sent before Stop that fails after Stop and completion stays held", () => {
+  // Ordinary work and a background notice are queued before the steer, so only steer priority
+  // can put the steer first.
+  const queueBeforeSteer = (t1: ThreadId) => [
+    Story.runningTurn(t1, "first"),
+    Story.when(Thread.queue(t1, "later")),
+    Story.when(
+      Thread.queue(t1, "background done", {
+        createdBy: "agent",
+        creationSource: "server",
+        notification: {
+          source: { kind: "command" },
+          outcome: "completed",
+          summary: "Background task completed",
+        },
+      }),
+    ),
+    Story.when(Thread.steer(t1, "redirect")),
+    Story.call(Provider.steerTurn, { threadId: t1 }),
+    Story.when(Thread.stop(t1)),
+    Story.call(Provider.interruptTurn, { threadId: t1 }),
+    Story.succeed(Provider.interruptTurn),
+  ];
+
+  const heldSteerIsDistinct = (t1: ThreadId) => [
+    // No restart, everything stays held, and the steer keeps its own held run as a steer.
+    Story.runs(t1, ["interrupted", "queued:held", "queued:held", "queued:held"]),
+    Story.projection(t1, (p) => {
+      const steers = p.runs.filter(
+        (run) =>
+          run.status === "queued" &&
+          p.messages.find((message) => message.id === run.userMessageId)?.text === "redirect",
+      );
+      assert.equal(steers.length, 1);
+      assert.equal(steers[0]?.deliveryIntent, "steer");
+      assert.isTrue(steers[0]?.queueHeld);
+      const others = p.runs.filter((run) => run.status === "queued" && run !== steers[0]);
+      assert.isTrue(others.every((run) => run.deliveryIntent !== "steer"));
+    }),
+  ];
+
+  // The steer runs first and once, then the releasing send, then the earlier queue in its order.
+  const steerThenSendThenQueue = (t1: ThreadId, queued: ReadonlyArray<string> = []) => [
+    Story.turnStarts(t1, "redirect"),
+    Story.emit(Provider.turnCompleted(t1)),
+    Story.turnStarts(t1, "back"),
+    Story.emit(Provider.turnCompleted(t1)),
+    Story.turnStarts(t1, "later"),
+    Story.emit(Provider.turnCompleted(t1)),
+    Story.turnStarts(t1, /background done|Background task completed/),
+    Story.emit(Provider.turnCompleted(t1)),
+    ...queued.flatMap((text) => [
+      Story.turnStarts(t1, text),
+      Story.emit(Provider.turnCompleted(t1)),
+    ]),
+    Story.runs(t1, [
+      "interrupted",
+      ...Array.from({ length: 4 + queued.length }, () => "completed" as const),
+    ]),
+    Story.projection(t1, (p) => {
+      const texts = p.runs.map(
+        (run) => p.messages.find((message) => message.id === run.userMessageId)?.text,
+      );
+      assert.equal(texts.filter((text) => text === "redirect").length, 1);
+    }),
+  ];
+
+  // The client's Queue button: an explicit queued turn, not a direct send.
+  const explicitQueue = (t1: ThreadId, text: string): CommandBuilder => ({
+    _tag: "CommandBuilder",
+    label: `explicit queue ${JSON.stringify(text)}`,
+    threadId: t1,
+    build: (ctx, threadId) =>
+      Effect.succeed({
+        type: "message.dispatch",
+        commandId: ctx.nextCommandId("queue"),
+        threadId,
+        messageId: ctx.nextMessageId("queue"),
+        text,
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "web",
+        explicitQueue: true,
+        queueIntent: "queue",
+      }),
+  });
+
+  it.effect("a steer that fails after Stop and completion is held, then runs first", () => {
     const t1 = Thread.ref("fork-steer-fails-after-stop");
     return story(
-      Story.runningTurn(t1, "first"),
-      Story.when(Thread.queue(t1, "later")),
-      Story.when(Thread.steer(t1, "redirect")),
-      Story.call(Provider.steerTurn, { threadId: t1 }),
-      Story.when(Thread.stop(t1)),
-      Story.call(Provider.interruptTurn, { threadId: t1 }),
-      Story.succeed(Provider.interruptTurn),
+      ...queueBeforeSteer(t1),
       Story.emit(Provider.turnCompleted(t1)),
       Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
-
-      // No restart, the queue stays held, and the steer keeps its own held run.
-      Story.runs(t1, ["interrupted", "queued:held", "queued:held"]),
-      Story.projection(t1, (p) => {
-        const held = p.runs.filter((run) => run.status === "queued");
-        const texts = held.map(
-          (run) => p.messages.find((message) => message.id === run.userMessageId)?.text,
-        );
-        assert.sameMembers(texts, ["later", "redirect"]);
-      }),
-
-      // The user returns: their message runs, then each held message exactly once, in place.
+      ...heldSteerIsDistinct(t1),
       Story.when(Thread.send(t1, "back")),
-      Story.turnStarts(t1, "back"),
+      ...steerThenSendThenQueue(t1),
+    );
+  });
+
+  it.effect("a steer declined after Stop is held instead of dropped, then runs first", () => {
+    const t1 = Thread.ref("fork-steer-declined-after-stop");
+    return story(
+      ...queueBeforeSteer(t1),
+      Story.emit(Provider.turnInterrupted(t1)),
+      Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+      ...heldSteerIsDistinct(t1),
+      Story.when(Thread.send(t1, "back")),
+      ...steerThenSendThenQueue(t1),
+    );
+  });
+
+  it.effect("resuming the queue delivers a held steer first", () => {
+    const t1 = Thread.ref("fork-steer-held-resume");
+    return story(
+      ...queueBeforeSteer(t1),
+      Story.emit(Provider.turnInterrupted(t1)),
+      Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+      ...heldSteerIsDistinct(t1),
+      Story.when(Thread.resumeQueue(t1)),
+      Story.turnStarts(t1, "redirect"),
       Story.emit(Provider.turnCompleted(t1)),
-      // The steer keeps its place behind the message queued before it was sent.
       Story.turnStarts(t1, "later"),
       Story.emit(Provider.turnCompleted(t1)),
-      Story.turnStarts(t1, "redirect"),
+      Story.turnStarts(t1, /background done|Background task completed/),
       Story.emit(Provider.turnCompleted(t1)),
       Story.runs(t1, ["interrupted", "completed", "completed", "completed"]),
     );
   });
 
-  it.effect("a steer declined after Stop stays held instead of being dropped", () => {
-    const t1 = Thread.ref("fork-steer-declined-after-stop");
+  it.effect("a held steer stays a steer across a server restart and runs first", () => {
+    const t1 = Thread.ref("fork-steer-held-restart");
     return story(
-      Story.runningTurn(t1, "first"),
-      Story.when(Thread.queue(t1, "later")),
-      Story.when(Thread.steer(t1, "redirect")),
-      Story.call(Provider.steerTurn, { threadId: t1 }),
-      Story.when(Thread.stop(t1)),
-      Story.call(Provider.interruptTurn, { threadId: t1 }),
-      Story.succeed(Provider.interruptTurn),
+      ...queueBeforeSteer(t1),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
+      ...heldSteerIsDistinct(t1),
+      // Startup recovery keeps the Stop hold and the steer's identity; nothing starts.
+      Story.reconcile("startup"),
+      ...heldSteerIsDistinct(t1),
+      Story.when(Thread.send(t1, "back")),
+      ...steerThenSendThenQueue(t1),
+    );
+  });
+
+  // Today a client Queue on a stopped idle thread releases the hold like a send. With a held
+  // steer it gets no priority: the steer runs first and the queued message keeps its place.
+  it.effect("an explicit Queue that releases a held steer keeps its normal queue place", () => {
+    const t1 = Thread.ref("fork-steer-held-explicit-queue");
+    return story(
+      ...queueBeforeSteer(t1),
       Story.emit(Provider.turnInterrupted(t1)),
       Story.fail(Provider.steerTurn, Provider.steerDeclined()),
-      Story.runs(t1, ["interrupted", "queued:held", "queued:held"]),
-
-      Story.when(Thread.send(t1, "back")),
-      Story.turnStarts(t1, "back"),
-      Story.emit(Provider.turnCompleted(t1)),
-      // The steer keeps its place behind the message queued before it was sent.
-      Story.turnStarts(t1, "later"),
-      Story.emit(Provider.turnCompleted(t1)),
+      ...heldSteerIsDistinct(t1),
+      Story.when(explicitQueue(t1, "queued note")),
+      Story.projection(t1, (p) => {
+        const note = p.runs.find(
+          (run) =>
+            p.messages.find((message) => message.id === run.userMessageId)?.text === "queued note",
+        );
+        assert.isUndefined(note?.afterReleasedSteer);
+        assert.isUndefined(note?.deliveryIntent);
+      }),
       Story.turnStarts(t1, "redirect"),
       Story.emit(Provider.turnCompleted(t1)),
-      Story.runs(t1, ["interrupted", "completed", "completed", "completed"]),
+      Story.turnStarts(t1, "later"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, /background done|Background task completed/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "queued note"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["interrupted", "completed", "completed", "completed", "completed"]),
     );
   });
 

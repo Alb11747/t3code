@@ -1932,7 +1932,6 @@ export const layerWithOutbox = Layer.effect(
           AND updated_at = ${task.updatedAt}
           AND next_run_at IS ${task.nextRunAt}
           AND last_run_at IS ${task.lastRunAt}
-          AND updated_at = ${task.updatedAt}
         RETURNING task_id
       `.pipe(
         Effect.mapError((cause) =>

@@ -13,6 +13,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
@@ -332,6 +333,8 @@ it.effect.each(["unchanged", "edited during lookup"] as const)(
           test.next,
           evaluation({ stateJson: '{"checked":true}', nextRunAtMs: nextRunAt }),
         );
+        // Due runs are forked, so the test awaits the edit before it reads the stored task.
+        const edited = yield* Deferred.make<void>();
         if (revision === "edited during lookup") {
           yield* Ref.set(
             test.beforeQueueRead,
@@ -346,11 +349,16 @@ it.effect.each(["unchanged", "edited during lookup"] as const)(
                 }),
               );
               expect(saved.task.nextRunAt).toBe(task.nextRunAt);
-            }).pipe(Effect.orDie),
+            }).pipe(
+              Effect.orDie,
+              Effect.exit,
+              Effect.flatMap((exit) => Deferred.done(edited, exit)),
+            ),
           );
         }
         yield* TestClock.adjust("1 hour");
         yield* Effect.flatten(Ref.get(test.runDueWork));
+        if (revision === "edited during lookup") yield* Deferred.await(edited);
         expect(yield* Ref.get(test.seen)).toHaveLength(1);
         expect(yield* Ref.get(test.sends)).toEqual([]);
         const stored = (yield* service.list()).tasks[0];

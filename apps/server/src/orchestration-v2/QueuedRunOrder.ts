@@ -184,7 +184,12 @@ export function queuedRunsInDeliveryOrder(
             const ordering = priority(right) - leftPriority;
             if (ordering !== 0) return ordering;
             if (leftPriority === 1 && tiers !== undefined) return tiers.compareNow(left, right);
-            return Number(steeringRunIds.has(right.id)) - Number(steeringRunIds.has(left.id));
+            return (
+              Number(steeringRunIds.has(right.id)) - Number(steeringRunIds.has(left.id)) ||
+              // Fork: a direct send that released a held steer runs right after the steers,
+              // ahead of the queue it released (rules.md#steer-delivery).
+              Number(right.afterReleasedSteer === true) - Number(left.afterReleasedSteer === true)
+            );
           },
         ),
       );

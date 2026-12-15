@@ -116,8 +116,9 @@ it.effect(
         .readStatusPoll(cwd, "main", true)
         .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
 
+      // Git 2.28+ fetches once through a reference-transaction hook; older Git dry-runs first.
       const fetchIndex = spawned.findIndex(
-        (args) => args.includes("fetch") && args.includes("--dry-run"),
+        (args) => args.includes("fetch") && args.includes("--no-write-fetch-head"),
       );
       assert.isAtLeast(fetchIndex, 0);
       assert.isFalse(

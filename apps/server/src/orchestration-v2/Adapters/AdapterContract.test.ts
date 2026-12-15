@@ -25,11 +25,7 @@ import * as ServerConfig from "../../config.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { makeAntigravityAdapterV2 } from "./AntigravityAdapterV2.ts";
 import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
-import {
-  claudeRunnerError,
-  makeFakeClaudeQueryRunner,
-  type FakeClaudeQueryOptions,
-} from "./ClaudeQueryFake.ts";
+import { makeFakeClaudeQueryRunner, type FakeClaudeQueryOptions } from "./ClaudeQueryFake.ts";
 import * as CodexAdapterV2 from "./CodexAdapterV2.ts";
 import {
   codexTransportError,
@@ -179,18 +175,11 @@ AdapterContract.suite("ClaudeAdapterV2", {
           result: "API Error: 429 rate limit exceeded",
         }),
     }),
-  transportCrashMidTurn: () =>
-    Effect.gen(function* () {
-      const started = yield* Deferred.make<void>();
-      const { adapter, controller } = yield* makeTestClaudeAdapter({
-        onOffer: () => Deferred.succeed(started, undefined).pipe(Effect.asVoid),
-      });
-      return {
-        adapter,
-        awaitTurnStarted: Deferred.await(started),
-        triggerCrash: controller.failStream(claudeRunnerError("stream", "Claude CLI crashed")),
-      };
-    }),
+  // Fork (rules: restart-delivery): Claude retries a transport crash in the same run.
+  transportCrashMidTurn: {
+    unsupported:
+      "Fork: Claude retries a mid-turn transport crash; see AdapterContract.fork.test.ts",
+  },
   hungOpen: {
     unsupported: "Claude opens its SDK query lazily on startTurn rather than during openSession",
   },
@@ -282,7 +271,12 @@ AdapterContract.suite("CodexAdapterV2", {
           threadId,
           turnId,
           status: "failed",
-          error: { message: "Usage limit exceeded", codexErrorInfo: "usageLimitExceeded" },
+          // Fork: a usage limit without a reset time retries in the same run (CodexRetryPolicy.fork.ts),
+          // so the case gives Codex's reset text to reach the usage_limit failure.
+          error: {
+            message: "You’ve hit your usage limit. Try again at May 19th, 2099 12:03 PM.",
+            codexErrorInfo: "usageLimitExceeded",
+          },
         }),
     }),
   transportCrashMidTurn: () =>

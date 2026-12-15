@@ -798,7 +798,7 @@ it("readThread includes completed user input answers in activity text", async ()
       itemId: pendingItemId,
       maxCharsPerItem: 5_000,
     });
-    expect(pending.items[0]?.text).toBe(JSON.stringify(questions, null, 2));
+    expect(pending.items[0]?.text).toBe(JSON.stringify(questions));
 
     const completed = yield* service.readThread(makeScope(), {
       threadId: parentThreadId,
@@ -1917,6 +1917,7 @@ it("provider-run subagents are read-only to sends; delegate_task children are no
           getTimelinePage: () =>
             Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
           getRunCount: () => Effect.succeed(1),
+          getReportingThreads: () => Effect.succeed([]),
           listProjectThreads: () => Effect.succeed([...threads.keys()].map(shell)),
           getShellSnapshot: () =>
             Effect.succeed({ threads: [...threads.keys()].map(shell) } as never),

@@ -7742,13 +7742,23 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
 
       const countQueries = statements.filter((statement) => statement.includes("item_count"));
       assert.isNotEmpty(countQueries);
+      // The fixture includes a forked thread, so the fork-source run read below is planned too.
+      assert.isTrue(countQueries.some((query) => query.includes("limits.key")));
       for (const countQuery of countQueries) {
         for (const detail of yield* planOf(countQuery)) {
-          // A thread's counts read only each run's status, never its row and payload. Upstream's
-          // fork-source run read (selectShellForkRuns) also reads completed_at through the indexed,
-          // ordinal-bounded thread index, so it is exempt from the covering check.
-          if (/^SEARCH (r|run) /.test(detail) && !countQuery.includes("limits.key")) {
+          // A thread's counts read only each run's status, never its row and payload.
+          const forkSourceRuns = countQuery.includes("limits.key");
+          if (/^SEARCH (r|run) /.test(detail) && !forkSourceRuns) {
             assert.include(detail, "COVERING INDEX", detail);
+          }
+          // Upstream's fork-source run read also needs completed_at: it must still seek the
+          // thread/ordinal index up to the fork point, never scan the runs table.
+          if (forkSourceRuns && /^(SEARCH|SCAN) r\b/.test(detail)) {
+            assert.include(
+              detail,
+              "SEARCH r USING INDEX orchestration_v2_projection_runs_thread_ordinal_idx (thread_id=? AND ordinal<?)",
+              detail,
+            );
           }
           // A thread's item count reads one count row per hidden run, not one per run it had.
           if (detail.startsWith("SEARCH counts ")) {

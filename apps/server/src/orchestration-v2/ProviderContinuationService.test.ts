@@ -279,6 +279,30 @@ describe("ProviderContinuationService", () => {
 
       yield* sink.write({
         events: [
+          // The fork holds a delegated completion whose parent run has no verified conversation.
+          {
+            id: EventId.make("evt:steer-parent-conversation"),
+            type: "provider-thread.updated",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: providerThreadId,
+              driver,
+              providerInstanceId: instanceId,
+              providerSessionId: null,
+              appThreadId: threadId,
+              ownerNodeId: null,
+              nativeThreadRef: null,
+              nativeConversationHeadRef: null,
+              status: "idle",
+              firstRunOrdinal: 1,
+              lastRunOrdinal: 2,
+              handoffIds: [],
+              forkedFrom: null,
+              createdAt: now,
+              updatedAt: now,
+            },
+          },
           {
             id: EventId.make("evt:steer-parent-run"),
             type: "run.created",
@@ -291,7 +315,7 @@ describe("ProviderContinuationService", () => {
               ordinal: 1,
               providerInstanceId: instanceId,
               modelSelection,
-              providerThreadId: null,
+              providerThreadId,
               userMessageId: MessageId.make("message:steer-parent-user"),
               rootNodeId: NodeId.make("node:steer-parent-root"),
               activeAttemptId: null,

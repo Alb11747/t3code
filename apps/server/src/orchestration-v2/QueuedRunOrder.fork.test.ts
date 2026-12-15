@@ -301,6 +301,7 @@ it("admits passive messages on either side of a Claude skill lead", () => {
     threadId: "receiver",
     status: "queued",
     ordinal: index + 1,
+    requestedAt: message.createdAt,
     inboxOnly: message.id !== "lead",
   }));
   const batch = queuedAgentReportBatch(

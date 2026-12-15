@@ -10965,11 +10965,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         compactionFollowUp.afterCompactionMessageId,
         projection.runs,
       ));
+    // Fork: a pending steer this send releases runs first (rules.md#steer-delivery).
+    const releasedSteer =
+      compactionFollowUp?.deliveryIntent === "steer" &&
+      heldRunsToRelease.some((run) => run.id === compactionFollowUp.id)
+        ? compactionFollowUp
+        : undefined;
     const queueBehindRun =
       activeRun ??
       worktreeMissingRun ??
       steerFollowUpSource ??
       stoppedQueueRun ??
+      releasedSteer ??
       (waitsForCompaction ? requiredCompactionRun : undefined) ??
       (startsAfterCompaction ? compactionFollowUp : undefined) ??
       (command.inboxOnly === true && latestRun?.providerThreadId != null ? latestRun : undefined);
@@ -11368,9 +11375,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? {}
           : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
         ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
-        ...((compactionDeliveryIntent ?? startupDeliveryIntent) === undefined
-          ? {}
-          : { deliveryIntent: compactionDeliveryIntent ?? startupDeliveryIntent }),
+        ...(releasedSteer !== undefined && command.dispatchMode.type === "start_immediately"
+          ? { afterReleasedSteer: true as const }
+          : {}),
+        // Fork: a steer held by Stop stays a steer, so its release delivers it ahead of Queue
+        // (rules.md#steer-delivery).
+        ...(steerFollowUpHeldByStop
+          ? { deliveryIntent: "steer" as const }
+          : (compactionDeliveryIntent ?? startupDeliveryIntent) === undefined
+            ? {}
+            : { deliveryIntent: compactionDeliveryIntent ?? startupDeliveryIntent }),
         ...(compactionDeliveryIntent === undefined
           ? {}
           : { steerAfterCompactionMessageId: blockingCompactionId }),
@@ -22958,6 +22972,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ({ event }) => event.type === "run.updated" && event.payload.queueHeld === false,
         ) &&
         !committed.storedEvents.some(({ event }) => event.type === "run.created")) ||
+      // Fork: a client message that releases a pending steer queues behind it, so the steer
+      // starts here.
+      (command.type === "message.dispatch" &&
+        command.createdBy === "user" &&
+        (command.creationSource === "web" || command.creationSource === "mobile") &&
+        committed.storedEvents.some(
+          ({ event }) =>
+            event.type === "run.updated" &&
+            event.payload.queueHeld === false &&
+            event.payload.deliveryIntent === "steer",
+        )) ||
       // An offer Claude drops after its turn ended rejoins an idle queue.
       (command.type === "queued-message.promote-to-steer" &&
         command.boundaryOffer?.step === "withdraw") ||
