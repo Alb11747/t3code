@@ -14,6 +14,7 @@ import * as Layer from "effect/Layer";
 import type * as Scope from "effect/Scope";
 
 import { forkParked } from "../serverActivation.ts";
+import { expirePeerHoldCommandId } from "../peer/reportToNotice.fork.ts";
 import { watchDomainEvents } from "./DomainEventWatch.fork.ts";
 import { isActiveRun } from "./CommandPolicy.ts";
 import { earliestTimedInboxRun, isTimedInboxRun } from "./FyiInbox.fork.ts";
@@ -21,8 +22,8 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 /**
- * Fork: delivers timed FYIs. A thread holding FYIs with deadlines gets one in-memory timer for the
- * earliest; if no turn has started by then, T3 starts one turn that delivers every pending FYI.
+ * Fork: delivers timed FYIs. At the earliest deadline T3 starts one turn of eligible FYIs
+ * if no turn has started. Unconfirmed peer holds have a separate expiry timer.
  * A turn that starts sooner consumes them as usual. Idle compaction's cache-expiry check calls
  * `flush` too, so a warm cache sends the waiting FYIs instead of a compaction.
  */
@@ -62,7 +63,11 @@ export const make = Effect.gen(function* () {
     const { runs } = yield* projections.getThreadRecords(threadId, ["runs"], {
       runStatuses: [...ACTIVE_OR_QUEUED],
     });
-    return { lead: earliestTimedInboxRun(runs), busy: runs.some(isActiveRun) };
+    return {
+      lead: earliestTimedInboxRun(runs),
+      expiry: earliestTimedInboxRun(runs, "expire"),
+      busy: runs.some(isActiveRun),
+    };
   });
 
   /** Starts the lead now if the normal start guard allows it. A refusal changes nothing. */
@@ -123,17 +128,38 @@ export const make = Effect.gen(function* () {
    */
   const flushWhenDue = Effect.fn("FyiFlush.flushWhenDue")(
     function* (threadId: ThreadId) {
-      const { lead, busy } = yield* pending(threadId);
-      if (lead === undefined) {
+      const { lead, expiry, busy } = yield* pending(threadId);
+      if (lead === undefined && expiry === undefined) {
         watched.delete(threadId);
         return;
       }
       watched.add(threadId);
-      if (busy) return;
-      const waitMs =
-        DateTime.toEpochMillis(lead.inboxFlushAt) - DateTime.toEpochMillis(yield* DateTime.now);
-      if (waitMs > 0) yield* Effect.sleep(Duration.millis(waitMs));
-      yield* flush(threadId);
+      const now = DateTime.toEpochMillis(yield* DateTime.now);
+      // An unconfirmed peer hold expires even while another turn or a stopped queue blocks FYIs.
+      const delay = (at: DateTime.Utc) =>
+        Duration.millis(Math.max(0, DateTime.toEpochMillis(at) - now));
+      yield* Effect.all(
+        [
+          expiry === undefined
+            ? Effect.void
+            : orchestrator
+                .dispatch({
+                  type: "queued-run.cancel",
+                  commandId: expirePeerHoldCommandId(expiry.id),
+                  threadId,
+                  runId: expiry.id,
+                })
+                .pipe(
+                  Effect.uninterruptible,
+                  Effect.delay(delay(expiry.inboxFlushAt)),
+                  Effect.catch((cause) => Effect.logWarning("peer hold expiry failed", { cause })),
+                ),
+          lead === undefined || busy
+            ? Effect.void
+            : flush(threadId).pipe(Effect.delay(delay(lead.inboxFlushAt))),
+        ],
+        { concurrency: "unbounded", discard: true },
+      );
     },
     (effect, threadId) =>
       effect.pipe(
@@ -142,7 +168,7 @@ export const make = Effect.gen(function* () {
   );
 
   const start: FyiFlush["Service"]["start"] = Effect.fn("FyiFlush.start")(function* () {
-    // One timer per thread, for its earliest deadline; a recheck replaces it.
+    // A recheck replaces both timers for the thread.
     const timers = yield* FiberMap.make<ThreadId>();
     const recheck = (threadId: ThreadId) => FiberMap.run(timers, threadId, flushWhenDue(threadId));
     // Timers live in memory; a restart rearms every thread still holding a timed FYI.

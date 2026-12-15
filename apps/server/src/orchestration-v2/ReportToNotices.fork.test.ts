@@ -41,6 +41,12 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ServerSettings from "../serverSettings.ts";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import { ThreadManagementService } from "./ThreadManagementService.ts";
+import { OrchestrationEffectWorkerV2 } from "./EffectWorker.ts";
+import * as FyiFlush from "./FyiFlush.fork.ts";
+import {
+  nextTurnSelectionHarness,
+  queueReportingNotice,
+} from "./SteeringCompletion.integration.fork.testkit.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
@@ -52,6 +58,7 @@ import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import {
   REPORT_TO_DELIVERY_FAILURE_ITEM_PREFIX,
   reportToDeliveryFailureEvent,
+  reportToDeliveryFailureItemId,
   reportToHoldNoticePrefix,
 } from "./ReportToDeliveryFailure.fork.ts";
 import { codexHoldKey } from "./CodexHoldNotice.fork.ts";
@@ -131,7 +138,12 @@ const setup = (reportTo: ThreadReportTo) =>
     }
   });
 
-const send = (threadId: ThreadId, id: string, inboxOnly?: true) =>
+const send = (
+  threadId: ThreadId,
+  id: string,
+  inboxSource?: "server" | "mcp",
+  inboxFlushAt?: DateTime.Utc,
+) =>
   Effect.flatMap(Orchestrator.OrchestratorV2, (orchestrator) =>
     orchestrator.dispatch({
       type: "message.dispatch",
@@ -141,9 +153,10 @@ const send = (threadId: ThreadId, id: string, inboxOnly?: true) =>
       text: `Work ${id}`,
       attachments: [],
       dispatchMode: { type: "queue_after_active" },
-      createdBy: inboxOnly ? "agent" : "user",
-      creationSource: inboxOnly ? "server" : "web",
-      inboxOnly,
+      createdBy: inboxSource ? "agent" : "user",
+      creationSource: inboxSource ?? "web",
+      inboxOnly: inboxSource ? true : undefined,
+      ...(inboxFlushAt === undefined ? {} : { inboxFlushAt }),
     }),
   );
 
@@ -186,6 +199,19 @@ const persistCodexHold = (run: OrchestrationV2Run) =>
     } satisfies OrchestrationV2DomainEvent;
     yield* sink.write({ events: [event] });
     return event;
+  });
+
+const releaseCodexHold = (held: Effect.Success<ReturnType<typeof persistCodexHold>>) =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const released = {
+      ...held,
+      id: EventId.make("event:codex-admission-released"),
+      occurredAt: yield* DateTime.now,
+      payload: { ...held.payload, status: "running", codexUsageHold: null },
+    } satisfies OrchestrationV2DomainEvent;
+    yield* sink.write({ events: [released] });
+    return released;
   });
 
 const ownerNotices = Effect.gen(function* () {
@@ -286,12 +312,119 @@ const layerPeerReportMcp = McpHttpServer.toolkitRegistration(
 const decodePeerResult = <S extends Schema.Decoder<unknown>>(schema: S, result: unknown) =>
   Schema.decodeUnknownEffect(schema)(result).pipe(Effect.orDie);
 
+const sourceId = EnvironmentId.make("reporter-environment");
+const destinationId = EnvironmentId.make("owner-environment");
+
+const linkedReports = (
+  engine: Orchestrator.OrchestratorV2Shape,
+  fault: (call: number, cancel: unknown) => "offline" | "lost" | undefined,
+) =>
+  Effect.gen(function* () {
+    const registrations = yield* Layer.build(
+      layerPeerReportMcp.pipe(
+        Layer.provide(
+          Layer.mock(ThreadManagementService)({
+            getThreadShell: engine.getThreadShell,
+            getThreadRecords: engine.getThreadRecords,
+            getReportingThreads: engine.getReportingThreads,
+            dispatch: engine.dispatch,
+          }),
+        ),
+      ),
+    );
+    const server = Context.get(registrations, McpServer.McpServer);
+    const client = McpSchema.McpServerClient.of({
+      clientId: 1,
+      clientCapabilities: {},
+      clientInfo: { name: "report-to-test", version: "1" },
+      protocolVersion: "2025-06-18",
+      initializePayload: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "report-to-test", version: "1" },
+      },
+      getClient: Effect.die("unused"),
+    });
+    const sendReceipt = yield* Deferred.make<void>();
+    let calls = 0;
+    const mockPeer = PeerMcpClient.of({
+      call: (input) =>
+        Effect.gen(function* () {
+          const failure = fault(++calls, input.arguments.cancel);
+          if (failure === "offline")
+            return yield* transportFailure.unreachable("The test peer is asleep.");
+          expect(input.environmentId).toBe(destinationId);
+          const result = yield* server
+            .callTool({ name: input.tool, arguments: input.arguments })
+            .pipe(
+              Effect.provideService(McpSchema.McpServerClient, client),
+              Effect.provideService(McpInvocationContext, {
+                environmentId: destinationId,
+                capabilities: new Set(["orchestration"] as const),
+                issuedAt: 0,
+                requestNamespace: "peer-test",
+                thread: undefined,
+                client: {
+                  sessionId: "peer-test",
+                  label: "Reporter",
+                  access: "full-access",
+                  linked: true,
+                  senderThread: input.sender,
+                  narrowedTo: input.limits,
+                },
+              }),
+              Effect.orDie,
+            );
+          expect(result.isError).toBeFalsy();
+          if (failure === "lost") return yield* transportFailure.replyLost;
+          yield* Deferred.succeed(sendReceipt, undefined);
+          return yield* decodePeerResult(input.success, result.structuredContent);
+        }),
+    });
+    const remote = Context.get(
+      yield* Layer.build(
+        RemoteReport.layer.pipe(
+          Layer.provide(Layer.succeed(PeerMcpClient, mockPeer)),
+          Layer.provide(
+            Layer.mock(PeerLinks)({
+              get: () =>
+                Effect.succeedSome({
+                  environmentId: destinationId,
+                  label: "Owner",
+                  urls: [],
+                  access: "full-access",
+                  linkedAt: DateTime.makeUnsafe(0),
+                  expiresAt: DateTime.makeUnsafe(3600000),
+                  lastReachedAt: null,
+                  lastError: null,
+                }),
+            }),
+          ),
+          Layer.provide(
+            Layer.succeed(ServerEnvironmentIdentity, {
+              getEnvironmentId: Effect.succeed(sourceId),
+            }),
+          ),
+        ),
+      ),
+      RemoteReport.RemoteReportToDelivery,
+    );
+    const notices = Context.get(
+      yield* Layer.build(
+        Layer.fresh(ReportToNotices.layer).pipe(
+          Layer.provide(layerDatabase),
+          Layer.provide(Layer.succeed(RemoteReport.RemoteReportToDelivery, remote)),
+        ),
+      ),
+      ReportToNotices.ReportToNotices,
+    );
+    return { notices, remote, mockPeer, sendReceipt, calls: () => calls };
+  });
+
 it.live.each(["turn", DEFAULT_THREAD_REPORT_ON, "never", "hold-mode-change"] as const)(
   "delivers a linked %s report once after an outage and a lost reply",
   (mode) =>
     Effect.gen(function* () {
-      const sourceId = EnvironmentId.make("reporter-environment");
-      const destinationId = EnvironmentId.make("owner-environment");
       // Identical thread IDs on each host must still address the owner by environment.
       yield* setup({
         threadId: ownerId,
@@ -302,102 +435,8 @@ it.live.each(["turn", DEFAULT_THREAD_REPORT_ON, "never", "hold-mode-change"] as 
       });
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       const engine = yield* Orchestrator.OrchestratorV2;
-      const registrations = yield* Layer.build(
-        layerPeerReportMcp.pipe(
-          Layer.provide(
-            Layer.mock(ThreadManagementService)({
-              getThreadShell: engine.getThreadShell,
-              getThreadRecords: engine.getThreadRecords,
-              getReportingThreads: engine.getReportingThreads,
-              dispatch: engine.dispatch,
-            }),
-          ),
-        ),
-      );
-      const server = Context.get(registrations, McpServer.McpServer);
-      const client = McpSchema.McpServerClient.of({
-        clientId: 1,
-        clientCapabilities: {},
-        clientInfo: { name: "report-to-test", version: "1" },
-        protocolVersion: "2025-06-18",
-        initializePayload: {
-          protocolVersion: "2025-06-18",
-          capabilities: {},
-          clientInfo: { name: "report-to-test", version: "1" },
-        },
-        getClient: Effect.die("unused"),
-      });
-      const sendReceipt = yield* Deferred.make<void>();
-      let calls = 0;
-      const mockPeer = PeerMcpClient.of({
-        call: (input) =>
-          Effect.gen(function* () {
-            if (++calls === 1)
-              return yield* transportFailure.unreachable("The test peer is asleep.");
-            expect(input.environmentId).toBe(destinationId);
-            const result = yield* server
-              .callTool({ name: input.tool, arguments: input.arguments })
-              .pipe(
-                Effect.provideService(McpSchema.McpServerClient, client),
-                Effect.provideService(McpInvocationContext, {
-                  environmentId: destinationId,
-                  capabilities: new Set(["orchestration"] as const),
-                  issuedAt: 0,
-                  requestNamespace: "peer-test",
-                  thread: undefined,
-                  client: {
-                    sessionId: "peer-test",
-                    label: "Reporter",
-                    access: "full-access",
-                    linked: true,
-                    senderThread: input.sender,
-                    narrowedTo: input.limits,
-                  },
-                }),
-                Effect.orDie,
-              );
-            expect(result.isError).toBeFalsy();
-            if (calls === 2) return yield* transportFailure.replyLost;
-            yield* Deferred.succeed(sendReceipt, undefined);
-            return yield* decodePeerResult(input.success, result.structuredContent);
-          }),
-      });
-      const remote = Context.get(
-        yield* Layer.build(
-          RemoteReport.layer.pipe(
-            Layer.provide(Layer.succeed(PeerMcpClient, mockPeer)),
-            Layer.provide(
-              Layer.mock(PeerLinks)({
-                get: () =>
-                  Effect.succeedSome({
-                    environmentId: destinationId,
-                    label: "Owner",
-                    urls: [],
-                    access: "full-access",
-                    linkedAt: DateTime.makeUnsafe(0),
-                    expiresAt: DateTime.makeUnsafe(3600000),
-                    lastReachedAt: null,
-                    lastError: null,
-                  }),
-              }),
-            ),
-            Layer.provide(
-              Layer.succeed(ServerEnvironmentIdentity, {
-                getEnvironmentId: Effect.succeed(sourceId),
-              }),
-            ),
-          ),
-        ),
-        RemoteReport.RemoteReportToDelivery,
-      );
-      const notices = Context.get(
-        yield* Layer.build(
-          Layer.fresh(ReportToNotices.layer).pipe(
-            Layer.provide(layerDatabase),
-            Layer.provide(Layer.succeed(RemoteReport.RemoteReportToDelivery, remote)),
-          ),
-        ),
-        ReportToNotices.ReportToNotices,
+      const { notices, remote, sendReceipt, calls } = yield* linkedReports(engine, (call) =>
+        call === 1 ? "offline" : call === 2 ? "lost" : undefined,
       );
       yield* send(childId, "remote-work");
       const [run] = yield* childRuns;
@@ -436,7 +475,7 @@ it.live.each(["turn", DEFAULT_THREAD_REPORT_ON, "never", "hold-mode-change"] as 
                   const lastError = Option.getOrUndefined(job)?.lastError;
                   return Effect.die(
                     new Error(
-                      `After ${calls} peer calls the report has no receipt. ${lastError ?? "No recorded dispatch error."}`,
+                      `After ${calls()} peer calls the report has no receipt. ${lastError ?? "No recorded dispatch error."}`,
                     ),
                   );
                 }),
@@ -445,7 +484,7 @@ it.live.each(["turn", DEFAULT_THREAD_REPORT_ON, "never", "hold-mode-change"] as 
           );
           yield* outbox.awaitSettled(effectId).pipe(Effect.timeout("5 seconds"));
           expect(Option.getOrThrow(yield* outbox.get(effectId)).status).toBe("succeeded");
-          expect(calls).toBe(3);
+          expect(calls()).toBe(3);
           const delivered = yield* ownerNotices;
           expect(delivered).toHaveLength(1);
           const { runs: receivingRuns } = yield* engine.getThreadProjection(ownerId);
@@ -480,6 +519,194 @@ it.live.each(["turn", DEFAULT_THREAD_REPORT_ON, "never", "hold-mode-change"] as 
         }),
       );
     }).pipe(Effect.provide(Layer.merge(layerTest, NodeCrypto.layerDigest))),
+);
+
+// wait-reports, reporting-owner, fyi-wake: the receiver’s timer keeps running while the link is down.
+it.effect.each(["prolonged", "short", "still held", "connected", "earlier FYI"] as const)(
+  "delivers only a continuing hold across a linked outage (%s)",
+  (scenario) =>
+    Effect.gen(function* () {
+      const owner = yield* nextTurnSelectionHarness("owner", { runContinuationWorker: false });
+      const receiver = yield* Layer.build(
+        Layer.fresh(
+          FyiFlush.layer.pipe(
+            Layer.provideMerge(owner.layer),
+            Layer.provide(ProjectionStore.layer.pipe(Layer.provide(owner.databaseLayer))),
+          ),
+        ),
+      );
+      const engine = Context.get(receiver, Orchestrator.OrchestratorV2);
+      const worker = Context.get(receiver, OrchestrationEffectWorkerV2);
+      yield* owner.createThread.pipe(Effect.provide(receiver));
+      yield* Context.get(receiver, FyiFlush.FyiFlush).start();
+      const reportTo = { threadId: ownerId, environmentId: destinationId, on: "never" } as const;
+      yield* setup(reportTo);
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      let offline = false;
+      const missed: unknown[] = [];
+      const { remote, notices, mockPeer } = yield* linkedReports(engine, (_, cancel) => {
+        if (!offline) return undefined;
+        missed.push(cancel);
+        return "offline";
+      });
+      yield* remote.start();
+      yield* send(childId, "held-work");
+      const held = yield* persistCodexHold((yield* childRuns)[0]!);
+      yield* notices.handle(held);
+      const id = MessageId.make(
+        reportToHoldNoticePrefix(childId) + codexHoldKey(held.runId, held.payload.codexUsageHold),
+      );
+      const sent = EffectOutbox.peerReportEffectPrefix(reportTo, "send", true) + id;
+      const cancel = EffectOutbox.peerReportEffectPrefix(reportTo, "cancel", true) + id;
+      yield* outbox.awaitSettled(sent);
+      expect(Option.getOrThrow(yield* outbox.get(sent))).toMatchObject({
+        status: "succeeded",
+        attemptCount: 1,
+      });
+      const accepted = yield* engine.getThreadProjection(ownerId);
+      expect(accepted.messages[0]?.linkedSender).toMatchObject({
+        environmentId: sourceId,
+        threadId: childId,
+      });
+      const wait = accepted.runs[0]!;
+      expect(wait).toMatchObject({
+        status: "queued",
+        inboxOnly: true,
+        userMessageId: accepted.messages[0]!.id,
+      });
+      const deadline = DateTime.toEpochMillis(wait.inboxFlushAt!);
+      expect(deadline).toBe(15 * 60_000);
+      expect((yield* engine.getThreadShell(ownerId))?.agentInbox?.count).toBe(1);
+
+      // Only the early-flush control has another deadline.
+      const other = MessageId.make("other-child");
+      yield* queueReportingNotice(ownerId, other, "Other child finished", true).pipe(
+        Effect.provide(receiver),
+      );
+      const early = scenario === "earlier FYI";
+      yield* send(
+        ownerId,
+        "unrelated",
+        "mcp",
+        early ? DateTime.makeUnsafe(120_000) : undefined,
+      ).pipe(Effect.provide(receiver));
+      const snapshot = Effect.gen(function* () {
+        yield* worker.drain();
+        const { runs, messages } = yield* engine.getThreadProjection(ownerId);
+        return {
+          inbox: (yield* engine.getThreadShell(ownerId))?.agentInbox?.count ?? 0,
+          queued: runs
+            .filter((run) => run.status === "queued")
+            .map((run) => run.userMessageId)
+            .sort(),
+          wakes: runs
+            .filter((run) => run.status === "starting" || run.status === "running")
+            .map(
+              (run) =>
+                messages.find((message) => message.id === run.userMessageId)?.linkedSender
+                  ?.threadId ?? run.userMessageId,
+            ),
+          prompts: owner.started.map((turn) => turn.message.text),
+        };
+      });
+      const quiet = { inbox: 2, queued: [other, "unrelated"], wakes: [], prompts: [] };
+      const pending = { ...quiet, inbox: 3, queued: [...quiet.queued, wait.userMessageId].sort() };
+      expect(yield* snapshot).toEqual(pending);
+      const continuing = scenario === "still held" || scenario === "connected";
+      offline = scenario !== "connected";
+      yield* TestClock.adjust("1 minute");
+      if (!continuing) {
+        const released = yield* releaseCodexHold(held);
+        expect(DateTime.toEpochMillis(released.occurredAt)).toBe(60_000);
+        yield* notices.handle(released);
+        yield* TestClock.adjust(1);
+        expect(missed).toEqual([id]);
+      }
+      if (scenario === "short") {
+        expect(yield* snapshot).toEqual(pending);
+        offline = false;
+        yield* TestClock.adjust("1 second");
+        expect(Option.getOrThrow(yield* outbox.get(cancel))).toMatchObject({
+          status: "succeeded",
+          attemptCount: 2,
+        });
+        expect(
+          (yield* engine.getThreadProjection(ownerId)).runs.find((run) => run.id === wait.id)
+            ?.status,
+        ).toBe("cancelled");
+      }
+      yield* TestClock.setTime(deadline - 1);
+      if (scenario === "prolonged") {
+        expect(missed).toEqual(Array(30).fill(id));
+        const exhausted = Option.getOrThrow(yield* outbox.get(cancel));
+        // The final failed call records a warning and settles the job.
+        expect(exhausted).toMatchObject({ attemptCount: 30, status: "succeeded" });
+        expect(Date.parse(exhausted.createdAt)).toBe(60_000);
+        expect(Date.parse(exhausted.completedAt!)).toBeGreaterThan(60_000);
+        expect(Date.parse(exhausted.completedAt!)).toBeLessThan(deadline);
+        const warning = yield* (yield* ProjectionStore.ProjectionStoreV2).getTurnItem({
+          threadId: childId,
+          itemId: reportToDeliveryFailureItemId(id),
+        });
+        expect(warning).toMatchObject({ title: "Report delivery issue" });
+      }
+      const earlier = {
+        inbox: 0,
+        queued: [],
+        wakes: ["unrelated"],
+        prompts: [expect.stringContaining("Work unrelated")],
+      };
+      if (early) {
+        expect(yield* snapshot).toEqual({ ...earlier, inbox: 1, queued: [wait.userMessageId] });
+      } else {
+        expect(yield* snapshot).toEqual(scenario === "short" ? quiet : pending);
+      }
+      yield* TestClock.adjust(1);
+      const atDeadline = yield* snapshot;
+      if (scenario === "still held") {
+        // Connectivity may return after the ordinary retry window for the confirmation, too.
+        yield* TestClock.adjust("15 minutes");
+        expect(missed.length).toBeGreaterThan(30);
+        expect(yield* snapshot).toEqual(quiet);
+      }
+      offline = false;
+      const reachable = yield* mockPeer.call({
+        environmentId: destinationId,
+        tool: PeerReportToTool.name,
+        success: PeerReportToTool.successSchema,
+        arguments: { threadId: ownerId },
+        limits: { runtimeMode: "full-access", interactionMode: "default" },
+      });
+      expect(reachable.threadId).toBe(ownerId);
+      yield* notices.recover();
+      yield* TestClock.adjust("1 minute");
+      yield* outbox.awaitSettled(sent);
+      if (!continuing) yield* outbox.awaitSettled(cancel);
+      expect(Option.isNone(yield* outbox.nextClaimableAt({ peerReportOnly: true }))).toBe(true);
+      const recovered = yield* snapshot;
+      const alert = {
+        inbox: 0,
+        queued: [],
+        wakes: [childId],
+        prompts: [expect.stringContaining("is held")],
+      };
+      const withoutHold = early ? earlier : quiet;
+      expect({ atDeadline, recovered }).toEqual({
+        atDeadline: scenario === "connected" ? alert : withoutHold,
+        recovered: continuing ? alert : withoutHold,
+      });
+      if (!continuing && !early) {
+        yield* send(ownerId, "next-turn").pipe(Effect.provide(receiver));
+        yield* worker.drain();
+      }
+      expect(owner.started).toHaveLength(1);
+      const prompt = owner.started[0]!.message.text;
+      expect(prompt.match(/is held/g) ?? []).toHaveLength(continuing ? 1 : 0);
+      expect(prompt).toContain("Other child finished");
+      expect(prompt).toContain("Work unrelated");
+    }).pipe(
+      Effect.provide(Layer.mergeAll(layerTest, NodeCrypto.layerDigest, ServerSettings.layerTest())),
+    ),
 );
 
 it.effect("keeps a lineage-only relationship without reporting live or on recovery", () =>
@@ -550,7 +777,7 @@ it.effect.each(["live", "recovery"] as const)(
       yield* setup({ threadId: ownerId, on: "settle" });
       yield* send(childId, "completed-before-cancellation");
       yield* send(childId, "cancel-before-start");
-      yield* send(childId, "passive-fyi", true);
+      yield* send(childId, "passive-fyi", "server");
       const [first, second, pendingFyi] = yield* childRuns;
       expect(pendingFyi).toMatchObject({ status: "queued", inboxOnly: true });
       yield* notices.handle(yield* endRun(first!, "completed"));
@@ -1156,7 +1383,6 @@ it.effect.each(["turn", "never"] as const)(
     Effect.gen(function* () {
       const notices = yield* ReportToNotices.ReportToNotices;
       const engine = yield* Orchestrator.OrchestratorV2;
-      const sink = yield* EventSink.EventSinkV2;
       yield* setup({ threadId: ownerId, on });
       yield* send(ownerId, "owner-working");
       yield* send(childId, "held-codex-turn");
@@ -1169,13 +1395,7 @@ it.effect.each(["turn", "never"] as const)(
       expect(received).toHaveLength(1);
       expect(received[0]?.text).toContain("paused");
 
-      const released = {
-        ...held,
-        id: EventId.make("event:codex-admission-released"),
-        payload: { ...held.payload, status: "running", codexUsageHold: null },
-      } satisfies OrchestrationV2DomainEvent;
-      yield* sink.write({ events: [released] });
-      yield* notices.handle(released);
+      yield* notices.handle(yield* releaseCodexHold(held));
       yield* notices.recover();
       const { runs } = yield* engine.getThreadProjection(ownerId);
       expect(runs.find((entry) => entry.userMessageId === received[0]?.id)?.status).toBe(

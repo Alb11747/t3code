@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -38,6 +39,7 @@ import { forkParked } from "../serverActivation.ts";
 import { PeerLinks } from "./PeerLinks.ts";
 import { PeerMcpClient, transportFailure, unconfirmedReplyDetail } from "./PeerMcpClient.ts";
 import { PeerReportToTool } from "./reportToProtocol.fork.ts";
+import { HOLD_CONFIRMATION_PREFIX } from "./reportToNotice.fork.ts";
 
 type Delivery = Extract<OrchestrationEffectRequestV2, { type: "peer-report-to.deliver" }>;
 
@@ -145,6 +147,27 @@ export const layer = Layer.effect(
             yield* failed("The owner's environment is no longer linked.");
             return;
           }
+          // A receiver cannot tell a continuing hold from a lost cancellation. Recheck the
+          // same token here at the deadline and on every retry, even after a restart.
+          const delay = codexHold && "send" in notice ? notice.send.flushAfterMs : undefined;
+          if (delay !== undefined && delay > 0 && "send" in notice) {
+            const id = HOLD_CONFIRMATION_PREFIX + job.id;
+            yield* outbox.enqueue([
+              {
+                id,
+                commandId: CommandId.make(id),
+                threadId: job.threadId,
+                availableAt: DateTime.add(yield* DateTime.now, { milliseconds: delay }),
+                request: {
+                  ...request,
+                  notice: {
+                    ...notice,
+                    send: { ...notice.send, flushAfterMs: 0, holdPhase: "confirmed" },
+                  },
+                },
+              },
+            ]);
+          }
           yield* peers
             .call({
               environmentId: request.environmentId,
@@ -156,6 +179,7 @@ export const layer = Layer.effect(
                   ? {
                       notice: {
                         ...notice.send,
+                        ...(delay !== undefined && delay > 0 ? { holdPhase: "pending" } : {}),
                         text: `${notice.send.text}\n\nReporting thread ${formatThreadLink({ environmentId, threadId: reporter.id }, reporter.title)}`,
                       },
                     }
@@ -203,7 +227,11 @@ export const layer = Layer.effect(
     const worker = layerWithOptions({
       workerId: `peer-report-to:${process.pid}`,
       maxAttempts: 30,
-      peerReports: { awaitWork: Queue.take(wake) },
+      peerReports: {
+        awaitWork: Queue.take(wake),
+        // Confirmations revalidate the hold before every call. An expired wait ends the retry.
+        retryWhileActive: (id) => id.startsWith(HOLD_CONFIRMATION_PREFIX),
+      },
     }).pipe(
       Layer.provide(Layer.succeed(OrchestrationEffectExecutorV2, deliveryExecutor)),
       Layer.provide(Layer.succeed(EffectOutboxV2, outbox)),
