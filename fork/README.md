@@ -56,6 +56,8 @@ thread that reports back.
 
 ## Upstream bugs are reported by default
 
+Before preparing a PR and again before opening it, run `gh pr list -R pingdotgg/t3code --author "@me" --state open`. Prioritize high-value fixes. Normally keep at most two upstream PRs open and reserve the third slot for an important fix, such as data loss or a widespread regression. Track deferred fixes in the fork backlog and keep reporting verified bugs. This limit does not apply to incoming fork PRs.
+
 For a verified upstream bug, follow steps 1 and 3 of the blocker workflow below.
 The agent that found the bug reviews the repro and report before filing, even
 if a helper prepared them. See the [upstream posting rules](AGENTS.md#upstream-issues-and-pull-requests)
