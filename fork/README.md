@@ -80,7 +80,7 @@ AGENTS.md.
 2. For an urgent blocker, follow step 3 first and carry the fix in the fork or pinned candidate without waiting for review upstream. Local review and validation still apply. Otherwise wait for upstream review to settle before carrying the fix. With no fix yet, skip only the one failing test, with `// quarantine: <upstream issue URL> <why>` above it; file the issue first to get its URL.
 3. Before preparing any upstream fix, verify the reproduction using _Fixing bugs_, step 4. Reuse a matching open upstream issue or file one with the reproduction. If the PR is deferred or no upstream fix is planned, report the issue alone. Otherwise follow _Fixing bugs_ from step 2, link the issue in the PR and follow _Release lineage_ for when to carry the fix with its `Upstream-PR:` trailer. Link any upstream CI run that shows the failure. If you need to build a failing test, Sol (`gpt-6.2-sol` at `high`) can prepare it. Link the issue in the fork change's `CHANGES.md` entry.
 
-Stay within [approved spending](../AGENTS.md#hosts-and-safety) and use _A stuck sync_ for pinned requests instead of rerunning the original workflow.
+Stay within the [job budget](../AGENTS.md#hosts-and-safety) and use _A stuck sync_ for pinned requests instead of rerunning the original workflow.
 
 - **An intermittent hosted failure.** Rerun the failed jobs once: `gh run rerun <run id> --failed -R Alb11747/t3code`. A pass doesn't close it: fix or report the flake once your task is unblocked, or hand it to a subagent or thread with the run link. If it fails again the same way, fix it before going on.
 - **A fork limit is used up** (the hosted job budget, say). Say which limit you hit and when it frees up, then create a `schedule_task` with `bindToCurrentThread: true` for that time to continue the work, and remove it afterwards. Don't push again to retry.
@@ -172,7 +172,7 @@ authorized scope without waiting for another approval. A good plan covers:
    Complete validation, commit, and push `main` once the change is finished
    (_Release lineage_) as part of authorized fork work; report what is still
    untested. Don't open an upstream issue, PR, or discussion for a feature unless
-   the user asks for one: those are public actions on a repository we don't maintain. Follow _Release lineage_ for release timing and ask before runner spending.
+   the user asks for one: those are public actions on a repository we don't maintain. Follow _Release lineage_ for release timing and the [job budget](../AGENTS.md#hosts-and-safety) for hosted jobs.
 
 Maintainers use a separate worktree based on fetched fork `origin/main`. The plan owner reviews helper changes and test results before committing.
 
@@ -321,16 +321,9 @@ The steps below cover review, validation, push and release.
    `gh workflow run fork-release.yml -R Alb11747/t3code --ref main`.
    Rerunning the failed run still uses its original commit and publisher.
 
-   Fork release and Fork PR checks first check a job budget
-   (`fork/scripts/job-budget.sh`): once the fork's workflows have run 150 jobs
-   in the last 24 hours, they fail
-   before the checks and builds start. The `FORK_JOB_BUDGET` repository
-   variable is the source of truth for the limit (150 since December 11, 2026);
-   the workflows' fallback only applies if it is unset. Local validation saves the hosted check
-   matrix; release builds still count against this budget. If
-   one fails this way, rerun it once older runs age out rather than pushing
-   again to retry; schedule that rerun instead of waiting for the user
-   (_When something blocks your work_).
+   Ordinary hosted Actions jobs need no approval when the fork’s total, including the planned jobs, stays at or below 150 in a rolling 24-hour window. Ask only before exceeding or raising that limit. Actual payments require separate authorization.
+
+   The `FORK_JOB_BUDGET` repository variable sets the limit. The workflow default applies only when it is unset. `fork/scripts/job-budget.sh` counts runner starts across workflows, including retries and release builds. Fork release and Fork PR checks stop before checks and builds when the count reaches the limit. Local validation saves the hosted check matrix. If blocked, schedule continuation when older jobs age out (_When something blocks your work_). Keep active sync requests pinned and follow _A stuck sync_ instead of rerunning the original workflow.
 
 To change or fix a fork change already on `main`, add a commit with the same
 `Upstream-PR:` trailer (if it has one) and rewrite its `CHANGES.md` entry to
@@ -859,7 +852,7 @@ Where the fix goes:
 - **The resolver failed and `main` is unchanged or has only allowed documentation advances:** on Lazarus, reclaim with `claim-request.sh <request run id>`, commit on top of the candidate, publish with the helpers and let `settle-candidate.sh` promote it.
 - **Other published candidates:** preserve the candidate, commit fixes on top in a worktree, validate and review the exact revision under the sync policy, then fast-forward `sync/candidate` and continue at step 3 below.
 
-A fix to the fork's workflows has to land on `main`, because a sync's checks run `main`'s workflows. Only a workflow fix needed by that sync may use this exception. Reconcile the candidate manually outside the documentation path and obtain approval before runner spending.
+A fix to the fork's workflows has to land on `main`, because a sync's checks run `main`'s workflows. Only a workflow fix needed by that sync may use this exception. Reconcile the candidate manually outside the documentation path and follow the [job budget](../AGENTS.md#hosts-and-safety).
 
 1. Commit only under `.github/workflows/**`, `.github/actions/**` and `fork/**`. Validate and review the workflow fix, record its exact receipt (_Adding a change_, step 5) and push only that fix to `main`; `check-sync-request.sh` exiting 3 is expected.
 2. Merge the new `origin/main` into the candidate with a plain merge commit. Don't rebase it or start a fresh sync, which can pick a newer nightly and bring every conflict back. Confirm the merge adds only your commit's changes and still contains the request's upstream commit, then fast-forward `sync/candidate`.
@@ -1102,7 +1095,7 @@ The existing public Clerk and relay variables also configure Android.
 | `FORK_DEPLOY_KEY`          | secret   | Private key of the write-enabled deploy key "fork-sync" (see below).   |
 | `FORK_SYNC_WEBHOOK_URL`    | secret   | Optional T3 public HTTPS webhook URL (contains a bearer token).        |
 | `FORK_SYNC_WEBHOOK_SECRET` | secret   | Optional HMAC-SHA256 signing key; both webhook secrets are required.   |
-| `FORK_JOB_BUDGET`          | variable | Daily job limit for releases and checks; the source of truth (150).    |
+| `FORK_JOB_BUDGET`          | variable | Job limit per rolling 24 hours across fork workflows (150).            |
 | `CLERK_*`, `RELAY_URL`     | variable | T3 Connect public client settings (see Releases and updates).          |
 | Upstream workflows         | Actions  | Disabled except `release-desktop.yml`; Fork release disables new ones. |
 
