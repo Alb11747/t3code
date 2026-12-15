@@ -274,7 +274,7 @@ jobs:
           run-install: true
 
       - name: Lint ChatView.tsx
-        run: vp lint apps/web/src/components/ChatView.tsx
+        run: vp exec effect-tsgo vp lint apps/web/src/components/ChatView.tsx
 
   # Builds wait for the checks so a failing commit doesn't also spend the
   # desktop builds. Checks skipped because they already passed count as
