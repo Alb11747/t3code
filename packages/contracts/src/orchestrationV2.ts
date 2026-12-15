@@ -1030,6 +1030,8 @@ export const OrchestrationV2Run = Schema.Struct({
   status: OrchestrationV2RunStatus,
   queuePosition: Schema.optional(Schema.NullOr(PositiveInt)),
   queueHeld: Schema.optional(Schema.Boolean),
+  /** Fork: runs numbered together across lanes by the same direct send releasing a held steer. */
+  steerReleaseId: Schema.optional(RunId),
   deliveryUncertain: Schema.optional(Schema.Literal(true)),
   codexUsageHold: Schema.optional(Schema.NullOr(CodexUsageHold)),
   codexSubmissionAttemptId: Schema.optional(RunAttemptId),

@@ -155,7 +155,6 @@ export function queuedRunsInDeliveryOrder(
     tiers?.priority(run) ??
     Number(run.queuePosition === 1 && goalMessageIds.has(run.userMessageId)) * 2;
   const lanes = LANES.map((lane) => ({
-    kind: lane,
     runs: queued.filter((run) => (laneByMessageId.get(run.userMessageId) ?? "message") === lane),
     index: 0,
   }));
@@ -169,17 +168,16 @@ export function queuedRunsInDeliveryOrder(
     for (const lane of lanes) {
       const run = lane.runs[lane.index];
       if (run === undefined) continue;
-      // Fork: a send inserted into the released queue can precede an older notice.
-      // Never promote automatic deliveries by position: older servers numbered them first.
+      // Fork: only the same direct steer release numbered both lanes together.
+      // Ordinary Resume and Send now leave positions local to each lane.
       if (
-        lane.kind === "message" &&
-        run.queueHeld === false &&
-        next?.run.queueHeld === false &&
+        run.steerReleaseId !== undefined &&
+        run.steerReleaseId === next?.run.steerReleaseId &&
         run.queuePosition != null &&
         next.run.queuePosition != null &&
-        run.queuePosition < next.run.queuePosition
+        run.queuePosition !== next.run.queuePosition
       ) {
-        next = { lane, run };
+        if (run.queuePosition < next.run.queuePosition) next = { lane, run };
         continue;
       }
       const runAt = DateTime.toEpochMillis(run.requestedAt);

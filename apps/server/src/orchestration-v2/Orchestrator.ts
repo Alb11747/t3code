@@ -11034,7 +11034,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: {
           ...held,
           queueHeld: false,
-          ...(position === undefined ? {} : { queuePosition: position }),
+          ...(position === undefined
+            ? {}
+            : { queuePosition: position, steerReleaseId: releasedSteer?.id }),
         },
       });
     }
@@ -11282,6 +11284,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 candidate.deliveryUncertain !== true &&
                 candidate.afterCompactionMessageId === undefined,
             );
+      // Fork: Stop holds even a lone steer. A client send or Resume can release it
+      // before the interrupt settles or a deferred start reaches latestExecutedRun.
+      const stopStillHoldsSteer =
+        steerSourceStopped &&
+        latestRun?.id === steerFollowUpSource?.id &&
+        !projection.runs.some(
+          (candidate) =>
+            candidate.status === "queued" &&
+            candidate.queueHeld === false &&
+            candidate.deliveryUncertain !== true &&
+            !isPassiveInboxRun(candidate),
+        );
       // Buffered wakes need a T3 run for output the CLI already started producing.
       // Stop still holds wakes that arrive before the active run settles.
       const wakeSkipsHold =
@@ -11359,17 +11373,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
         ...(worktreeMissingRun !== undefined ||
         steerFollowUpSource?.status === "cancelled" ||
-        // Stop can hold a steer even with an empty queue. Once another run starts,
-        // only the current queue hold applies, never the old interrupt request.
-        (steerSourceStopped && latestRun?.id === steerFollowUpSource?.id) ||
+        stopStillHoldsSteer ||
         (heldRunsToRelease.length === 0 &&
           queueIsHeld &&
           !wakeSkipsHold &&
           queuedRunStop?.skipsHeldQueue !== true)
           ? { queueHeld: true }
-          : sendPosition === undefined
-            ? {}
-            : { queueHeld: false }),
+          : // Record the release even if the client send itself is the only queued run.
+            sentByUserFromClient && !worktreeSetupUnresolved
+            ? { queueHeld: false }
+            : {}),
+        ...(sendPosition === undefined ? {} : { steerReleaseId: releasedSteer?.id }),
         queuePosition:
           queuedRunStop !== undefined
             ? 1
@@ -17070,12 +17084,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       moving,
       ...withoutMoving.slice(beforeIndex),
     ];
-    // Keep automatic deliveries in their existing slots while moving only user messages.
+    // Only a shared steer release has automatic slots to preserve across lanes.
     const automaticIds = new Set(automaticRuns.map((run) => run.id));
     let messageIndex = 0;
-    const reordered = queuedRuns.map((run) =>
-      automaticIds.has(run.id) ? run : messages[messageIndex++]!,
-    );
+    const reordered = queuedRuns.some((run) => run.steerReleaseId !== undefined)
+      ? queuedRuns.map((run) => (automaticIds.has(run.id) ? run : messages[messageIndex++]!))
+      : [...automaticRuns, ...messages];
     if (
       reordered.some(
         (run, index) => run.boundaryOffer !== undefined && queuedRuns[index]?.id !== run.id,
@@ -22424,6 +22438,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               run.afterCompactionMessageId !== undefined
                 ? { afterCompactionMessageId: undefined, keepFullHistory: true as const }
                 : {}),
+              // Send now renumbers the message lane independently of automatic deliveries.
+              ...(selectedRun === undefined ? {} : { steerReleaseId: undefined }),
               ...(position === -1 ? {} : { queuePosition: position + 1 }),
             },
           });

@@ -74,7 +74,7 @@ describe("Spec: Thread Stop & Held Queues", () => {
         Story.turnInterrupts(t1),
         Story.runs(t1, ["interrupted", "queued:held"]),
 
-        // Fork: Stop's hold also covers agent messages; only the user's return releases it
+        // Fork (rules.md#queue-order): Stop holds agent messages until the user returns
         // (upstream runs an agent message on the stopped thread at once).
         Story.when(
           Thread.queue(t1, "agent-followup", {

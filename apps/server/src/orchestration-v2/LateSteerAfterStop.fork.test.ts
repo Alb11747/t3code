@@ -124,6 +124,83 @@ describe("Fork: a late steer after Stop", () => {
     );
   });
 
+  it.effect.each([
+    { release: "send", queued: true, resume: false },
+    { release: "resume", queued: true, resume: true },
+    { release: "send with no prior queue", queued: false, resume: false },
+  ])(
+    "a $release while Stop is in flight releases a later decline before any run starts",
+    ({ queued, resume }) => {
+      const t1 = Thread.ref(`fork-steer-stopping-${resume ? "resume" : queued ? "send" : "empty"}`);
+      return story(
+        Story.runningTurn(t1, "first"),
+        ...(queued ? [Story.when(Thread.queue(t1, "later"))] : []),
+        Story.when(Thread.steer(t1, "redirect")),
+        Story.call(Provider.steerTurn, { threadId: t1 }),
+        Story.when(Thread.stop(t1)),
+        Story.call(Provider.interruptTurn, { threadId: t1 }),
+        Story.when(resume ? Thread.resumeQueue(t1) : Thread.send(t1, "back")),
+        Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+        Story.projection(t1, (p) => {
+          const pending = p.runs.at(-1);
+          assert.equal(pending?.deliveryIntent, "steer");
+          assert.isNotTrue(pending?.queueHeld);
+        }),
+        Story.succeed(Provider.interruptTurn),
+        Story.emit(Provider.turnInterrupted(t1)),
+        Story.turnStarts(t1, "redirect"),
+        Story.emit(Provider.turnCompleted(t1)),
+        ...(queued ? [Story.turnStarts(t1, "later"), Story.emit(Provider.turnCompleted(t1))] : []),
+        ...(!resume ? [Story.turnStarts(t1, "back"), Story.emit(Provider.turnCompleted(t1))] : []),
+        Story.when(
+          Thread.send(t1, "agent update", {
+            createdBy: "agent",
+            creationSource: "mcp",
+            deliveryIntent: "auto",
+          }),
+        ),
+        Story.turnStarts(t1, /agent update$/),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, [
+          "interrupted",
+          ...Array.from({ length: queued && !resume ? 4 : 3 }, () => "completed" as const),
+        ]),
+      );
+    },
+  );
+
+  it.effect("starting C after Stop keeps both earlier wakes ahead of B", () => {
+    const t1 = Thread.ref("fork-start-after-stop");
+    const wake = (text: string) =>
+      Thread.queue(t1, text, {
+        createdBy: "agent",
+        creationSource: "server",
+        notification: { source: { kind: "command" }, outcome: "completed", summary: text },
+      });
+    return story(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.queue(t1, "X")),
+      Story.when(wake("wake one")),
+      Story.when(wake("wake two")),
+      Story.when(Thread.queue(t1, "B")),
+      Story.when(Thread.queue(t1, "C")),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "X"),
+      Story.when(Thread.stop(t1)),
+      Story.turnInterrupts(t1),
+      // Starting C renumbers B to 2, while the wake lane keeps positions 2 and 3.
+      Story.when(Thread.startQueued(t1, 3)),
+      Story.turnStarts(t1, "C"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, /wake one/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, /wake two/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "B"),
+      Story.emit(Provider.turnCompleted(t1)),
+    );
+  });
+
   it.effect("Stop holds a declined steer even when there was no earlier queue", () => {
     const t1 = Thread.ref("fork-steer-alone-after-stop");
     return story(
