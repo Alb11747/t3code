@@ -44,6 +44,8 @@ Notices are unique per run or request across retries and restarts. Answered requ
 
 Local held prompts produce one owner notice unless the receipt already disclosed the hold. Cancellation before delivery reports unread status. Only the latest undelivered successful follow-up may wake the parent after cancellation. Earlier results remain inspectable.
 
+Only a blocking question on the linked task’s own run or its continuation may interrupt the parent’s wait. An asynchronous parent receives one notice per question. The child owns the only prompt. An answer, cancellation or superseding run retires a queued notice. A question never settles the task or consumes its completion.
+
 ### delegation-scope
 
 Native delegation forks require the last completed boundary, source model and applicable account binding. A summary is never an implicit fallback. Project removal cannot orphan running children or start queued descendants. Linked follow-ups share one open wait per destination thread, follow the newest accepted run even with reordered receipts and retain accepted model options. Neither a link nor a project change widens permissions.

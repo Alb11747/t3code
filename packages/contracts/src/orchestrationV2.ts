@@ -1289,6 +1289,10 @@ export const OrchestrationV2Subagent = Schema.Struct({
   providerThreadId: Schema.NullOr(ProviderThreadId),
   childThreadId: Schema.NullOr(ThreadId),
   remoteChild: Schema.optional(OrchestrationV2RemoteTaskChild),
+  /** The peer keeps the prompt. A blocking wait can report the request itself. */
+  remoteQuestion: Schema.optional(
+    Schema.Struct({ requestId: RuntimeRequestId, notify: Schema.Boolean }),
+  ),
   nativeTaskRef: Schema.NullOr(OrchestrationV2ProviderRef),
   prompt: Schema.String,
   title: Schema.NullOr(Schema.String),
@@ -4758,6 +4762,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     parentThreadId: ThreadId,
     taskId: NodeId,
     expectedRemoteRunId: Schema.NullOr(RunId),
+    pendingQuestionId: Schema.optional(Schema.NullOr(RuntimeRequestId)),
     status: Schema.Literals(["running", "pending", "idle", "waiting"]),
   }),
   /**

@@ -44,7 +44,7 @@ Authorized hooks, scripts and CLI callers can delegate under a named parent with
 
 ### Parent notifications
 
-Local `every_turn` reports finished turns except while explicitly awaited work runs. Inherited `settled` combines successful follow-ups into one wake after descendants and background work finish. Interim results remain readable. Failures, questions and direct messages need not wait for settlement. Linked children do not inherit this policy. Awaited Codex commands cease to count on completion, unmark or session cleanup.
+Local `every_turn` reports finished turns except while explicitly awaited work runs. Inherited `settled` combines successful follow-ups into one wake after descendants and background work finish. Interim results remain readable. Failures, questions and direct messages need not wait for settlement. Linked children do not inherit this policy. When both environments support linked questions, a live question on the delegated run ends a blocking wait or sends the parent one notice. The prompt stays in the child. Sidebar grouping and reconnects do not change where the question or the final result goes. Awaited Codex commands cease to count on completion, unmark or session cleanup.
 
 ### Lineage and status
 

@@ -1,10 +1,18 @@
 import type { RemoteDelegationFixtures } from "./RemoteDelegation.test.ts";
 import { NodeHttpServer } from "@effect/platform-node";
-import { CommandId, EventId, NodeId } from "@t3tools/contracts";
+import {
+  CommandId,
+  EventId,
+  NodeId,
+  MessageId,
+  RuntimeRequestId,
+  ProviderSessionId,
+} from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -24,11 +32,173 @@ export function runRemoteDelegationForkSuite({
   delegateToBox,
   taskResult,
   parentThreadId,
+  boxRunId,
+  boxProject,
+  boxCodex,
   boxLaterRunId,
   box,
   boxQueuedRunId,
   laptop,
 }: RemoteDelegationFixtures) {
+  it.effect.each(["async", "wait"] as const)(
+    "a linked question reaches the parent once in %s mode and clears before completion",
+    (mode) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const thread = yield* makeBoxThread;
+          const b = yield* serveBox(thread, [boxCodex]);
+          const database = yield* SqlitePersistence.layerMemory.pipe(Layer.build);
+          const a = yield* makeLaptop(
+            database,
+            yield* SubscriptionRef.make<
+              ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>
+            >([]),
+          );
+          yield* linkTo(a.links, b, "approval-required");
+          yield* seedParent(a);
+          const parent = yield* a.orchestrator.getThreadProjection(parentThreadId);
+          const { modelSelection } = parent.runs[0]!;
+          const waits = yield* Queue.unbounded<RuntimeRequestId | null | undefined>();
+          const nodeId = NodeId.make("node:linked-question");
+          yield* Ref.set(
+            thread.afterLaunch,
+            Effect.gen(function* () {
+              const threadId = (yield* Ref.get(thread.launched))!;
+              yield* a.orchestrator.dispatch({
+                type: "thread.create",
+                commandId: CommandId.make("command:create:linked-question"),
+                threadId,
+                projectId: boxProject,
+                title: "Linked child",
+                modelSelection,
+                runtimeMode: "approval-required",
+                interactionMode: "default",
+                branch: null,
+                worktreePath: null,
+                createdBy: "agent",
+                creationSource: "mcp",
+                delegatedFrom: (yield* Ref.get(thread.delegatedFrom))!,
+                linkOrigin: (yield* Ref.get(thread.linkOrigin))!,
+              });
+              const common = { threadId, runId: boxRunId, nodeId, occurredAt: yield* DateTime.now };
+              yield* a.sink.write({
+                events: [
+                  {
+                    ...common,
+                    id: EventId.make("event:box-node"),
+                    type: "node.updated",
+                    payload: {
+                      ...parent.nodes[0]!,
+                      id: nodeId,
+                      threadId,
+                      runId: boxRunId,
+                      rootNodeId: nodeId,
+                      providerThreadId: null,
+                    },
+                  },
+                  {
+                    ...common,
+                    id: EventId.make("event:box-run"),
+                    type: "run.updated",
+                    payload: {
+                      ...parent.runs[0]!,
+                      id: boxRunId,
+                      threadId,
+                      rootNodeId: nodeId,
+                      providerThreadId: null,
+                      userMessageId: MessageId.make("message:box"),
+                    },
+                  },
+                ],
+              });
+              yield* Ref.set(thread.real, {
+                ...a.threads,
+                waitForThread: (input) =>
+                  Queue.offer(waits, input.knownQuestionId).pipe(
+                    Effect.andThen(a.threads.waitForThread(input)),
+                  ),
+              });
+            }).pipe(Effect.orDie),
+          );
+          const waiting = yield* a
+            .call("delegate_task", {
+              task: "Check the color",
+              mode,
+              target: {
+                environmentId: box.environmentId,
+                providerInstanceId: modelSelection.instanceId,
+                model: modelSelection.model,
+              },
+              clientRequestId: "linked-question",
+            })
+            .pipe(Effect.forkChild);
+          expect(yield* Queue.take(waits)).toBeNull();
+          const threadId = (yield* Ref.get(thread.launched))!;
+          const requestId = RuntimeRequestId.make("question:box");
+          const now = yield* DateTime.now;
+          const question = (status: "pending" | "resolved") =>
+            a.sink.write({
+              events: [
+                {
+                  type: "runtime-request.updated",
+                  id: EventId.make("event:box-question:" + status),
+                  threadId,
+                  runId: boxRunId,
+                  nodeId,
+                  occurredAt: now,
+                  payload: {
+                    id: requestId,
+                    nodeId,
+                    providerTurnId: null,
+                    nativeRequestRef: null,
+                    kind: "user_input",
+                    status,
+                    responseCapability: {
+                      type: "live",
+                      providerSessionId: ProviderSessionId.make("session:box"),
+                    },
+                    createdAt: now,
+                    resolvedAt: status === "pending" ? null : now,
+                  },
+                },
+              ],
+            });
+          yield* question("pending");
+          expect(yield* Queue.take(waits)).toBe(requestId);
+          const receipt = yield* Fiber.join(waiting);
+          expect(receipt.isError).toBe(false);
+          if (mode === "wait")
+            expect(receipt.structuredContent).toMatchObject({
+              hasPendingQuestion: true,
+              waitTimedOut: false,
+            });
+          const { taskId } = receipt.structuredContent as { taskId: NodeId };
+          const status = () =>
+            a.call("task_status", { taskId }).pipe(Effect.map((r) => r.structuredContent));
+          expect(yield* status()).toMatchObject({
+            hasPendingQuestion: true,
+            remoteChild: { threadId },
+          });
+          const current = yield* a.orchestrator.getThreadProjection(parentThreadId);
+          const notices = current.messages.filter(
+            (m) => m.notification?.source.kind === "delegated_task",
+          );
+          expect(current.runtimeRequests).toHaveLength(0);
+          expect(notices).toHaveLength(mode === "async" ? 1 : 0);
+          if (mode === "async") expect(notices[0]?.text).toContain(requestId);
+          yield* question("resolved");
+          expect(yield* Queue.take(waits)).toBeNull();
+          expect(yield* status()).toMatchObject({ hasPendingQuestion: false, status: "running" });
+          const cleared = yield* a.orchestrator.getThreadProjection(parentThreadId);
+          expect(
+            cleared.runs.some(
+              (run) => run.status === "queued" && run.userMessageId === notices[0]?.id,
+            ),
+          ).toBe(false);
+        }),
+      ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  );
+
   it.effect("a task whose thread there still runs background work reports its later turn", () =>
     Effect.scoped(
       Effect.gen(function* () {

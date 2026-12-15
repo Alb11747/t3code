@@ -14,6 +14,7 @@ import {
   OrchestratorMcpThreadWaitResult,
   type PeerLinkError,
   RuntimeMode,
+  type RuntimeRequestId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -77,6 +78,7 @@ export class PeerForwarding extends Context.Service<
       scope: Scope,
       environmentId: EnvironmentId,
       input: OrchestratorMcpThreadWaitInput,
+      knownQuestionId?: RuntimeRequestId | null,
     ) => Effect.Effect<OrchestratorMcpThreadWaitResult, OrchestratorMcpFailure>;
     /** Fork: refuses a launch with `account` there when that environment would ignore it. */
     readonly requireLaunchAccount: (
@@ -194,6 +196,7 @@ const make = Effect.gen(function* () {
     success: Schema.Top,
     environmentId: EnvironmentId,
     params: unknown,
+    knownQuestionId?: RuntimeRequestId | null,
   ) {
     const { caller, limits } = yield* forwardingCaller(scope);
     const encoded = (yield* Schema.encodeUnknownEffect(parameters as Schema.Encoder<unknown>)(
@@ -236,6 +239,7 @@ const make = Effect.gen(function* () {
         arguments: args,
         limits,
         ...(sender === undefined ? {} : { sender }),
+        ...(knownQuestionId === undefined ? {} : { knownQuestionId }),
         success: success as Schema.Decoder<A>,
       })
       .pipe(
@@ -275,7 +279,12 @@ const make = Effect.gen(function* () {
       input,
     );
 
-  const waitForThread: PeerForwarding["Service"]["waitForThread"] = (scope, environmentId, input) =>
+  const waitForThread: PeerForwarding["Service"]["waitForThread"] = (
+    scope,
+    environmentId,
+    input,
+    knownQuestionId,
+  ) =>
     forward<OrchestratorMcpThreadWaitResult>(
       scope,
       "t3_thread_wait",
@@ -289,6 +298,7 @@ const make = Effect.gen(function* () {
           Math.max(1, input.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS),
         ),
       },
+      knownQuestionId,
     );
 
   // While the beta is off, agents start nothing over links. Tasks already running there keep

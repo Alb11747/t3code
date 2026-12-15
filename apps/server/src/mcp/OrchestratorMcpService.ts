@@ -152,6 +152,8 @@ import {
   delegatedTaskRuns,
   runOutcome,
 } from "../orchestration-v2/RestartBackgroundNote.ts";
+import { pendingQuestionsByRun } from "../orchestration-v2/pendingRunQuestion.fork.ts";
+import { isLinkedParent, linkedQuestionCursor } from "../orchestration-v2/RemoteQuestion.fork.ts";
 import { followUpOwnedRuns } from "../orchestration-v2/FollowUpRunOwnership.fork.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { canonicalAbsolutePath } from "../orchestration-v2/threadPathUse.fork.ts";
@@ -3139,8 +3141,12 @@ const make = Effect.gen(function* () {
         : null,
       latestTerminalSummary: terminal ? task.result : null,
       latestTerminalResultContextTransferId: null,
-      // Its questions and approvals are answered in the environment it runs in.
-      hasPendingQuestion: false,
+      // A blocking waiter must observe the follower's event before it upgrades its wake policy.
+      hasPendingQuestion:
+        !terminal &&
+        (task.completionWake === "settled_only"
+          ? task.remoteQuestion !== undefined
+          : (remoteRun?.hasPendingQuestion ?? task.remoteQuestion !== undefined)),
       pendingApproval: null,
       waitTimedOut,
     } satisfies OrchestratorMcpDelegateTaskResult;
@@ -5304,10 +5310,22 @@ const make = Effect.gen(function* () {
             .pipe(Effect.orElseSucceed(() => [])),
         },
       );
+      const questions = isLinkedParent(scope.client, target.thread)
+        ? yield* pendingQuestionsByRun(
+            threadManagement.getProjectThreadRecords,
+            { projectId: target.thread.projectId, threadId: target.thread.id },
+            target.runtimeRequests,
+          ).pipe(Effect.mapError(threadManagementFailure))
+        : undefined;
       const recentRuns = target.runs
         .toSorted((left, right) => right.ordinal - left.ordinal)
         .slice(0, runLimit)
-        .map((run) => threadRun(target, run));
+        .map((run) => ({
+          ...threadRun(target, run),
+          ...(questions === undefined || !ThreadManagementService.isActiveRun(run)
+            ? {}
+            : { hasPendingQuestion: questions.has(run.id) }),
+        }));
       const { items, start } = timelineItemsWithinBudget(
         {
           thread,
@@ -5598,6 +5616,7 @@ const make = Effect.gen(function* () {
             Math.max(1, input.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS),
           ),
           ...(input.untilDelegatedWorkSettled === true ? { untilDelegatedWorkSettled: true } : {}),
+          ...linkedQuestionCursor(scope.client, target.thread, input),
           ...(input.untilOutput === true ? { untilOutput: true } : {}),
         })
         .pipe(Effect.mapError(threadManagementFailure));
@@ -5627,6 +5646,10 @@ const make = Effect.gen(function* () {
             .getThreadRecords(input.threadId, ["runtimeRequests"])
             .pipe(Effect.mapError(threadManagementFailure))).runtimeRequests
         : [];
+      const delegatedWorkSettled =
+        input.untilDelegatedWorkSettled === true &&
+        !result.timedOut &&
+        result.pendingQuestionId === undefined;
       const wakesCaller =
         ownedTask &&
         !childRequests.some(
@@ -5637,6 +5660,9 @@ const make = Effect.gen(function* () {
         runId: result.run?.id ?? null,
         status,
         timedOut: result.timedOut,
+        ...(result.pendingQuestionId === undefined
+          ? {}
+          : { pendingQuestionId: result.pendingQuestionId }),
         ...(result.run?.queueHeld === true ? { queueHeld: true } : {}),
         ...(wakesCaller ? { next: ORCHESTRATOR_MCP_RUNNING_TASK_NEXT } : {}),
         ...(result.resultRun === undefined
@@ -5645,7 +5671,7 @@ const make = Effect.gen(function* () {
               resultRun: { runId: result.resultRun.id, status: runOutcome(result.resultRun) },
             }),
         // What a follower of a remote task reads to know the thread may report again.
-        ...(input.untilDelegatedWorkSettled === true && !result.timedOut
+        ...(delegatedWorkSettled
           ? backgroundWorkField(
               (yield* threadManagement
                 .getThreadShell(input.threadId)
@@ -5653,7 +5679,7 @@ const make = Effect.gen(function* () {
             )
           : {}),
         // Fork: and the FYIs it settled without reading, for the remote task's completion.
-        ...(input.untilDelegatedWorkSettled === true && !result.timedOut
+        ...(delegatedWorkSettled
           ? unreadFyiCountField(
               (yield* threadManagement
                 .getThreadRecords(input.threadId, ["runs"], { inboxRuns: "pending" })

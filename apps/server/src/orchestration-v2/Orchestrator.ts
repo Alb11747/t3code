@@ -123,6 +123,11 @@ import {
   COMPACTION_BACKLOG_FAILURE_CODE,
   readCompactionBacklogError,
 } from "./CompactionBacklog.fork.ts";
+import {
+  cancelRemoteQuestion,
+  observedQuestion,
+  remoteQuestionNotice,
+} from "./RemoteQuestion.fork.ts";
 import { queuedRunCancellationEvents } from "./QueuedAgentReportDelivery.fork.ts";
 import { claudeThinkingRecoveryTarget } from "@t3tools/shared/orchestrationV2ClaudeThinkingRecovery";
 import {
@@ -3474,6 +3479,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         .subagents[0];
     // An unknown task gives no evidence the question is obsolete.
     if (task === undefined) return false;
+    if (task.remoteChild !== undefined) return remoteQuestionNotice(task)?.messageId !== messageId;
     const childThreadId = task.childThreadId;
     if (
       childThreadId === null ||
@@ -13716,6 +13722,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   ) {
     const emitEvent = emit(events, command);
     const now = yield* DateTime.now;
+    const remoteQuestion =
+      command.type === "delegated_task.remote.status"
+        ? observedQuestion(existing, command.pendingQuestionId)
+        : existing.remoteChild?.runId === remoteChild.runId
+          ? existing.remoteQuestion
+          : undefined;
+    if (existing.remoteQuestion !== undefined && existing.remoteQuestion !== remoteQuestion) {
+      for (const event of yield* cancelRemoteQuestion(projectionStore, existing, now).pipe(
+        mapDispatchError(command),
+      )) {
+        yield* emitEvent(event);
+      }
+    }
     const { nodes, turnItems } = yield* projectionStore
       .getThreadRecords(command.parentThreadId, ["nodes", "turnItems"], {
         nodeIds: [existing.id],
@@ -13738,7 +13757,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* emitEvent({
       ...common,
       type: "subagent.updated",
-      payload: { ...existing, remoteChild, status, completionWake, prompt, updatedAt: now },
+      payload: {
+        ...existing,
+        remoteChild,
+        remoteQuestion,
+        status,
+        completionWake,
+        prompt,
+        updatedAt: now,
+      },
     });
     for (const item of turnItems) {
       if (item.type !== "subagent") continue;
@@ -13763,7 +13790,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         task?.remoteChild &&
         task.result === null &&
         (task.remoteChild.runId ?? null) === command.expectedRemoteRunId &&
-        task.status !== command.status
+        (task.status !== command.status ||
+          task.remoteQuestion?.requestId !== (command.pendingQuestionId ?? undefined))
       ) {
         yield* updateRemoteTask(
           command,
@@ -14225,9 +14253,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return;
     }
     const now = yield* DateTime.now;
+    if (task.remoteQuestion !== undefined) {
+      for (const event of yield* cancelRemoteQuestion(projectionStore, task, now).pipe(
+        mapDispatchError(command),
+      )) {
+        yield* emit(events, command)(event);
+      }
+    }
     const updatedTask: OrchestrationV2Subagent = {
       ...task,
       remoteChild,
+      remoteQuestion: undefined,
       status: command.status,
       result: command.result,
       ...(command.superseded
@@ -22537,12 +22573,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         const source = command.notification.source;
         const parent = yield* projectionStore
-          .getThreadRecords(command.threadId, ["subagents"])
+          .getThreadRecords(command.threadId, ["subagents"], { subagentIds: source.taskIds })
           .pipe(mapDispatchError(command));
         const task = parent.subagents.find(
           (candidate) =>
             candidate.origin === "app_owned" &&
-            candidate.childThreadId === source.childThreadId &&
+            (candidate.childThreadId === source.childThreadId ||
+              (source.childThreadId === undefined &&
+                remoteQuestionNotice(candidate)?.messageId === command.messageId)) &&
             source.taskIds.includes(candidate.id),
         );
         // Serialize with Stop, task_cancel and archive: the reactor's earlier
