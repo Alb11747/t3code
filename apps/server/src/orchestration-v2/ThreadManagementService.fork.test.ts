@@ -2,6 +2,7 @@ import { expect, it } from "@effect/vitest";
 import {
   CommandId,
   MessageId,
+  NodeId,
   type OrchestrationV2Run,
   type OrchestrationV2ServerCommand,
   ProviderTurnId,
@@ -10,6 +11,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
@@ -234,6 +236,167 @@ it.effect("a scoped wait follows a queued run after another run starts ahead of 
       timedOut: false,
       resultRun: { id: runId, ordinal: 3, status: "completed" },
     });
+  }),
+);
+
+const linkedQuestionWait = Effect.fnUntraced(function* (
+  target: { projectId: ProjectId; threadId: ThreadId; runId: RunId },
+  fixture: Pick<
+    Orchestrator.OrchestratorV2["Service"],
+    "streamStoredEventsFrom" | "getThreadRecords"
+  >,
+) {
+  const layerTest = Layer.fresh(ThreadManagementService.layer).pipe(
+    Layer.provide(
+      layerWithEvents({
+        getThreadEventSequence: () => Effect.succeed(0),
+        restartContinuationPending: () => Effect.succeed(false),
+        readDelegatedTaskResult: () => Effect.succeed({ pending: false, messages: [] }),
+        ...fixture,
+      }),
+    ),
+    Layer.provide(ServerSettings.layerTest()),
+    Layer.provide(layerRuntime),
+  );
+  const service = yield* ThreadManagementService.ThreadManagementService.pipe(
+    Effect.provide(layerTest),
+  );
+  const wait = (knownQuestionId: RuntimeRequestId | null) =>
+    service.waitForThread({
+      ...target,
+      knownQuestionId,
+      timeoutMs: 1_000,
+      untilDelegatedWorkSettled: true,
+    });
+  const advance = (knownQuestionId: RuntimeRequestId | null) =>
+    Effect.gen(function* () {
+      const waiting = yield* wait(knownQuestionId).pipe(Effect.forkChild);
+      yield* TestClock.adjust("1 second");
+      return yield* Fiber.join(waiting);
+    });
+  return { wait, advance };
+});
+
+it.effect("a linked wait reports only changes to a blocking question on the continued run", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:question");
+    const threadId = ThreadId.make("thread:question");
+    const runId = RunId.make("run:original");
+    const continued = RunId.make("run:continued");
+    const node = (runId: RunId) => NodeId.make(`node:${runId}`);
+    const question = RuntimeRequestId.make("question:current");
+    const listening = yield* Deferred.make<void>();
+    const answer = yield* Deferred.make<OrchestrationV2StoredEvent>();
+    const current = { id: question, nodeId: node(continued), responseCapability: { type: "live" } };
+    const requests = [
+      { id: "question:old", nodeId: node(runId), responseCapability: { type: "live" } },
+      { id: "question:fyi", nodeId: node(continued), responseCapability: { type: "message" } },
+      { ...current, id: "approval:current", kind: "command" },
+      current,
+    ];
+    const { wait, advance } = yield* linkedQuestionWait(
+      { projectId, threadId, runId },
+      {
+        streamStoredEventsFrom: (input) =>
+          input?.eventType === "runtime-request.updated"
+            ? Stream.fromEffect(
+                Deferred.succeed(listening, undefined).pipe(Effect.andThen(Deferred.await(answer))),
+              )
+            : Stream.never,
+        getThreadRecords: () =>
+          Effect.sync(
+            () =>
+              ({
+                thread: { id: threadId, projectId, deletedAt: null },
+                runs: [
+                  { id: runId, status: "interrupted" },
+                  { id: continued, restartContinuationOfRunId: runId, status: "running" },
+                ],
+                nodes: [runId, continued].map((runId) => ({ id: node(runId), runId })),
+                runtimeRequests: requests.map((request) => ({
+                  kind: "user_input",
+                  status: "pending",
+                  ...request,
+                })),
+              }) as unknown as OrchestrationV2ThreadProjection,
+          ),
+      },
+    );
+    expect(yield* advance(null)).toMatchObject({
+      run: { id: continued },
+      timedOut: false,
+      pendingQuestionId: question,
+    });
+    const blocked = yield* wait(question).pipe(Effect.forkChild);
+    yield* Deferred.await(listening);
+    requests.pop();
+    yield* Deferred.succeed(answer, {
+      sequence: 1,
+      event: {
+        threadId,
+        runId: continued,
+        type: "runtime-request.updated",
+        payload: { ...current, kind: "user_input", status: "resolved" },
+      },
+    } as unknown as OrchestrationV2StoredEvent);
+    expect(yield* Fiber.join(blocked)).toMatchObject({ timedOut: false, pendingQuestionId: null });
+    expect(yield* advance(null)).toMatchObject({ timedOut: true, pendingQuestionId: null });
+  }),
+);
+
+it.effect("a linked wait follows questions only on turns started by its completion", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:question-wake");
+    const threadId = ThreadId.make("thread:question-wake");
+    const runId = RunId.make("run:answered");
+    const wakeId = RunId.make("run:wake");
+    const wake = { id: wakeId, ordinal: 2, status: "queued", userMessageId: "message:wake" };
+    const request = RuntimeRequestId.make("question:wake");
+    const nodeId = NodeId.make("node:wake");
+    const messages = [
+      { id: "message:wake", runId: wakeId, delegatedCompletion: { parentRunId: runId } },
+      { id: "message:send", runId: wakeId },
+    ];
+    const question = {
+      id: request,
+      nodeId,
+      kind: "user_input",
+      status: "pending",
+      responseCapability: { type: "live" },
+    };
+    const { wait, advance } = yield* linkedQuestionWait(
+      { projectId, threadId, runId },
+      {
+        streamStoredEventsFrom: () => Stream.never,
+        getThreadRecords: (_threadId, _fields, filter) =>
+          Effect.sync(
+            () =>
+              ({
+                thread: { id: threadId, projectId, deletedAt: null },
+                runs: [{ id: runId, ordinal: 1, status: "completed" }, wake],
+                messages: filter?.messageRunIds?.includes(wakeId) ? messages : [],
+                subagents: [],
+                providerThreads: [],
+                nodes: [{ id: nodeId, runId: wakeId }],
+                runtimeRequests: wake.status === "running" ? [question] : [],
+              }) as unknown as OrchestrationV2ThreadProjection,
+          ),
+      },
+    );
+    expect(yield* wait(RuntimeRequestId.make("question:old"))).toMatchObject({
+      timedOut: false,
+      pendingQuestionId: null,
+    });
+    wake.status = "running";
+    // The same two messages can start a run in either order. Only the first names its owner.
+    wake.userMessageId = "message:send";
+    expect(yield* advance(null)).toMatchObject({ timedOut: true, pendingQuestionId: null });
+    wake.userMessageId = "message:wake";
+    expect(yield* wait(null)).toMatchObject({ timedOut: false, pendingQuestionId: request });
+    wake.status = "completed";
+    const settled = yield* wait(request);
+    expect(settled).toMatchObject({ timedOut: false, resultRun: { id: wakeId } });
+    expect(settled).not.toHaveProperty("pendingQuestionId");
   }),
 );
 

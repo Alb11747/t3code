@@ -494,7 +494,7 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   resultContextTransferId: Schema.NullOr(ContextTransferId),
   hasPendingQuestion: Schema.Boolean.annotate({
     description:
-      "A question blocks the child and ends a wait. Answer via `t3_pending_request` on `childThreadId`, or the user does.",
+      "A blocking question ends a wait. Use `t3_pending_request` on `childThreadId` or, for a linked child, on `remoteChild.environmentId` and `remoteChild.threadId`. The user can also answer.",
   }),
   pendingApproval: Schema.NullOr(
     Schema.Struct({ requestId: RuntimeRequestId, kind: ProviderRequestKind, runId: RunId }),
@@ -887,6 +887,8 @@ export type OrchestratorMcpThreadDetail = typeof OrchestratorMcpThreadDetail.Typ
 
 export const OrchestratorMcpThreadRun = Schema.Struct({
   runId: RunId,
+  /** A live question on this run, visible to the linked parent. */
+  hasPendingQuestion: Schema.optional(Schema.Boolean),
   ordinal: PositiveInt,
   status: OrchestrationV2RunStatus,
   codexUsageHold: Schema.optional(CodexUsageHold),
@@ -1030,6 +1032,8 @@ export const OrchestratorMcpThreadWaitInput = Schema.Struct({
 export type OrchestratorMcpThreadWaitInput = typeof OrchestratorMcpThreadWaitInput.Type;
 
 export const OrchestratorMcpThreadWaitResult = Schema.Struct({
+  /** A linked task's live question, or null if cleared. Omitted once the run settles. */
+  pendingQuestionId: Schema.optional(Schema.NullOr(RuntimeRequestId)),
   queueHeld: Schema.optional(Schema.Boolean),
   threadId: ThreadId,
   runId: Schema.NullOr(RunId),

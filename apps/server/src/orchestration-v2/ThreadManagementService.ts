@@ -47,6 +47,7 @@ import {
   type ProviderSessionId,
   resolveProjectProviderInstanceEnabled,
   RunId,
+  type RuntimeRequestId,
   type ScheduledTaskId,
   ThreadId,
   type TurnItemId,
@@ -100,6 +101,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
 import { routerWorkQuotaPending } from "./RouterQuotaPause.fork.ts";
+import { isCompletionWake, pendingRunQuestion } from "./pendingRunQuestion.fork.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
 export type ThreadManagementSendMode = "auto" | "queue" | "steer" | "restart";
@@ -236,6 +238,8 @@ export interface ThreadManagementWaitInput {
    * its agent waits to be woken, and submit it from a later turn.
    */
   readonly untilOutput?: boolean;
+  /** A pinned task follower also waits for its live question to change. */
+  readonly knownQuestionId?: RuntimeRequestId | null;
 }
 
 export interface ThreadManagementWaitResult {
@@ -244,6 +248,7 @@ export interface ThreadManagementWaitResult {
   readonly timedOut: boolean;
   /** With `untilDelegatedWorkSettled`, once settled: the run with the thread's final answer. */
   readonly resultRun?: OrchestrationV2Run;
+  readonly pendingQuestionId?: RuntimeRequestId | null;
 }
 
 export interface ThreadManagementInterruptInput {
@@ -1462,6 +1467,7 @@ const make = Effect.gen(function* () {
     let targetRunId = selectedRun.id;
     // Work counts from the run that answers, so sends queued after it are left out.
     let anchorRun = selectedRun;
+    const watchQuestions = input.runId !== undefined && input.knownQuestionId !== undefined;
     const outcome = Effect.fnUntraced(function* (runs: ReadonlyArray<OrchestrationV2Run>) {
       const found = runs.find((candidate) => candidate.id === targetRunId);
       if (found === undefined) {
@@ -1550,7 +1556,16 @@ const make = Effect.gen(function* () {
         run.status === "completed" &&
         run.outputSchema !== undefined &&
         run.output === undefined;
-      return { run, pending, settled: terminal && !pending && !steerPending && !owesOutput };
+      const pendingQuestionId =
+        watchQuestions && isActiveRun(run)
+          ? yield* pendingRunQuestion(getProjectThreadRecords, input, run.id)
+          : null;
+      return {
+        run,
+        pending,
+        pendingQuestionId,
+        settled: terminal && !pending && !steerPending && !owesOutput,
+      };
     });
     const untilDelegatedWorkSettled = input.untilDelegatedWorkSettled === true;
     const delegatedWorkResult = Effect.gen(function* () {
@@ -1576,8 +1591,9 @@ const make = Effect.gen(function* () {
       const messagesByRun = Map.groupBy(laterMessages, (message) => message.runId);
       const dropped = new Set<RunId>();
       // Work an earlier run left open is that run's, unless the answering run continues it.
-      if (input.runId !== undefined) {
-        const runsById = new Map(all.runs.map((run) => [run.id, run]));
+      const runsById =
+        input.runId === undefined ? undefined : new Map(all.runs.map((run) => [run.id, run]));
+      if (runsById !== undefined) {
         const continued = new Set<RunId>();
         for (
           let ancestor = anchorRun.restartContinuationOfRunId;
@@ -1626,8 +1642,16 @@ const make = Effect.gen(function* () {
       ) {
         return latestRun(records);
       }
-      if (progress.state !== "result_available" || progress.resultRun === undefined)
-        return undefined;
+      if (progress.state !== "result_available" || progress.resultRun === undefined) {
+        if (!watchQuestions || runsById === undefined) return undefined;
+        const wake = records.runs.find(
+          (run) => isActiveRun(run) && isCompletionWake(run, anchorRun.id, runsById, messagesByRun),
+        );
+        if (wake === undefined) return undefined;
+        return {
+          pendingQuestionId: yield* pendingRunQuestion(getProjectThreadRecords, input, wake.id),
+        };
+      }
       // The thread-wide check would count the runs left out above, so check the kept runs from
       // the result on, as that check does.
       const resultRun = progress.resultRun;
@@ -1695,17 +1719,26 @@ const make = Effect.gen(function* () {
       if (input.runId !== undefined && neverStarted(current.run)) {
         return { ...current, resultRun: current.run };
       }
-      const resultRun = yield* delegatedWorkResult;
-      return { ...current, settled: resultRun !== undefined, resultRun };
+      const delegated = yield* delegatedWorkResult;
+      if (delegated !== undefined && "pendingQuestionId" in delegated) {
+        return { ...current, ...delegated, settled: false, resultRun: undefined };
+      }
+      return { ...current, settled: delegated !== undefined, resultRun: delegated };
     });
-    const settledResult = (current: Effect.Success<ReturnType<typeof evaluate>>) => ({
+    type Current = Effect.Success<ReturnType<typeof evaluate>>;
+    const endsWait = (current: Current) =>
+      current.settled || (watchQuestions && current.pendingQuestionId !== input.knownQuestionId);
+    const waitResult = (current: Current) => ({
       threadId: input.threadId,
       run: current.run,
-      timedOut: !current.settled,
+      timedOut: !endsWait(current),
+      ...(watchQuestions && !current.settled
+        ? { pendingQuestionId: current.pendingQuestionId }
+        : {}),
       ...(current.resultRun === undefined ? {} : { resultRun: current.resultRun }),
     });
     const initial = yield* evaluate(runs);
-    if (initial.settled) return settledResult(initial);
+    if (endsWait(initial)) return waitResult(initial);
 
     // A declined continuation records no event, so its effect settling wakes
     // the wait too.
@@ -1719,6 +1752,7 @@ const make = Effect.gen(function* () {
               ? (["turn-item.updated"] as const)
               : []),
             ...(input.untilOutput === true ? (["run.output-submitted"] as const) : []),
+            ...(watchQuestions ? (["runtime-request.updated"] as const) : []),
             // What delegated work reads besides runs: tasks and their
             // deliveries, and a provider thread's background tasks.
             ...(untilDelegatedWorkSettled
@@ -1736,6 +1770,15 @@ const make = Effect.gen(function* () {
       ).pipe(
         Stream.mapError(loadError),
         Stream.filter((stored) => {
+          if (stored.event.type === "runtime-request.updated") {
+            const request = stored.event.payload;
+            return (
+              request.id === input.knownQuestionId ||
+              (request.kind === "user_input" &&
+                request.status === "pending" &&
+                request.responseCapability.type === "live")
+            );
+          }
           if (stored.event.type === "turn-item.updated") {
             return (
               stored.event.payload.type === "user_message" &&
@@ -1757,16 +1800,16 @@ const make = Effect.gen(function* () {
         : Stream.empty,
     ).pipe(
       Stream.mapEffect(() => readRuns(targetRunId).pipe(Effect.flatMap(evaluate))),
-      Stream.filter((current) => current.settled),
+      Stream.filter(endsWait),
       Stream.runHead,
       Effect.timeoutOption(Duration.millis(Math.max(1, input.timeoutMs))),
     );
     const waited = Option.flatten(yield* wait);
-    if (Option.isSome(waited)) return settledResult(waited.value);
+    if (Option.isSome(waited)) return waitResult(waited.value);
     // The run may have reached a terminal status while the timeout was
     // winning the race; the final projection read decides what actually
     // happened, so only a still-active run counts as timed out.
-    return settledResult(yield* readRuns(targetRunId).pipe(Effect.flatMap(evaluate)));
+    return waitResult(yield* readRuns(targetRunId).pipe(Effect.flatMap(evaluate)));
   });
 
   const settleAfterRun: ThreadManagementServiceShape["settleAfterRun"] = Effect.fn(

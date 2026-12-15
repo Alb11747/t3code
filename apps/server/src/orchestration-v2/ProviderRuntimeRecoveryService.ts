@@ -942,7 +942,8 @@ export const make = Effect.gen(function* () {
           driver: task.driver,
           providerInstanceId: task.providerInstanceId,
           occurredAt: now,
-          payload: { ...task, completionWake: "always", updatedAt: now },
+          // The cut waiter cannot acknowledge a linked question. Ask the peer again on recovery.
+          payload: { ...task, completionWake: "always", remoteQuestion: undefined, updatedAt: now },
         });
       }
       const recoveredNonterminalRunIds = new Set(runs.map((run) => run.id));

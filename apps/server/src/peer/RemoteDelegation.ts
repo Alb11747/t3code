@@ -49,6 +49,7 @@ import {
 } from "../mcp/delegatedTaskModes.ts";
 import { followUpOwnerRun } from "../orchestration-v2/CommandPolicy.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { remoteQuestionNotice } from "../orchestration-v2/RemoteQuestion.fork.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -1124,23 +1125,30 @@ const make = Effect.gen(function* () {
       );
     const pending = task.status === "pending";
     const waited = yield* forwarding
-      .waitForThread(scope, remote.environmentId, {
-        threadId: remote.threadId,
-        ...(remote.runId === undefined ? {} : { runId: remote.runId }),
-        // A wait there ends only with the run, so a queued one is looked at again soon to see it start.
-        timeoutMs: pending ? PENDING_WAIT_MS : FOLLOW_WAIT_MS,
-        // A thread there whose run ended may still be waiting on its own
-        // tasks to wake it for the answer, which a task here waits for too.
-        // An older peer ignores this and reports the run alone.
-        untilDelegatedWorkSettled: true,
-      })
+      .waitForThread(
+        scope,
+        remote.environmentId,
+        {
+          threadId: remote.threadId,
+          ...(remote.runId === undefined ? {} : { runId: remote.runId }),
+          // A queued run needs a short wait to observe its start.
+          timeoutMs: pending ? PENDING_WAIT_MS : FOLLOW_WAIT_MS,
+          // A thread there whose run ended may still be waiting on its own
+          // tasks to wake it for the answer, which a task here waits for too.
+          // An older peer ignores this and reports the run alone.
+          untilDelegatedWorkSettled: true,
+        },
+        remote.runId === undefined ? undefined : (task.remoteQuestion?.requestId ?? null),
+      )
       .pipe(Effect.raceFirst(endedHere));
     // Re-read the task before waiting on a new run or propagating a local stop.
     if ("endedHere" in waited) return false;
-    if (waited.timedOut) {
+    if (waited.timedOut || waited.pendingQuestionId !== undefined) {
       const status = openTaskStatus(waited.status, waited.queueHeld);
-      if (status !== undefined && status !== task.status) {
-        yield* threads.dispatch({
+      const changed = task.remoteQuestion?.requestId !== (waited.pendingQuestionId ?? undefined);
+      let observed: OrchestrationV2Subagent | undefined = task;
+      if ((status !== undefined && status !== task.status) || changed) {
+        const recorded = yield* threads.dispatch({
           type: "delegated_task.remote.status",
           commandId: CommandId.make(
             `command:remote-task-status:${taskId}:${yield* random.uuidV4()}`,
@@ -1148,8 +1156,21 @@ const make = Effect.gen(function* () {
           parentThreadId,
           taskId,
           expectedRemoteRunId: remote.runId ?? null,
-          status,
+          status: status ?? "running",
+          pendingQuestionId: waited.pendingQuestionId,
         });
+        const update = recorded.storedEvents.find(
+          ({ event }) => event.type === "subagent.updated",
+        )?.event;
+        observed = update?.type === "subagent.updated" ? update.payload : undefined;
+      }
+      // Reconfirm after a restart between saving the question and dispatching its notice.
+      const notice = observed === undefined ? undefined : remoteQuestionNotice(observed);
+      if (
+        notice !== undefined &&
+        (changed || !(yield* threads.hasReceipt(notice.commandId, "accepted")))
+      ) {
+        yield* threads.dispatch(notice);
       }
       return false;
     }
