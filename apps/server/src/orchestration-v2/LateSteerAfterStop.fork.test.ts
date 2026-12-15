@@ -124,6 +124,91 @@ describe("Fork: a late steer after Stop", () => {
     );
   });
 
+  it.effect("Stop holds a declined steer even when there was no earlier queue", () => {
+    const t1 = Thread.ref("fork-steer-alone-after-stop");
+    return story(
+      Story.runningTurn(t1, "first"),
+      Story.when(Thread.steer(t1, "redirect")),
+      Story.call(Provider.steerTurn, { threadId: t1 }),
+      Story.when(Thread.stop(t1)),
+      Story.turnInterrupts(t1),
+      Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+      Story.runs(t1, ["interrupted", "queued:held"]),
+      Story.when(Thread.resumeQueue(t1)),
+      Story.turnStarts(t1, "redirect"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["interrupted", "completed"]),
+    );
+  });
+
+  it.effect(
+    "a decline after the user returns delivers once without holding later MCP sends",
+    () => {
+      const t1 = Thread.ref("fork-steer-after-return");
+      return story(
+        Story.runningTurn(t1, "first"),
+        Story.when(Thread.steer(t1, "redirect")),
+        Story.call(Provider.steerTurn, { threadId: t1 }),
+        Story.when(Thread.stop(t1)),
+        Story.turnInterrupts(t1),
+        Story.when(Thread.send(t1, "back")),
+        Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+        Story.projection(t1, (p) => {
+          const pending = p.runs.at(-1);
+          assert.equal(pending?.deliveryIntent, "steer");
+          assert.isNotTrue(pending?.queueHeld);
+        }),
+        Story.turnStarts(t1, "back"),
+        // As soon as the new turn can accept input, the pending steer joins it.
+        Story.call(Provider.steerTurn, { threadId: t1, text: "redirect" }),
+        Story.succeed(Provider.steerTurn),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.when(
+          Thread.send(t1, "agent update", {
+            createdBy: "agent",
+            creationSource: "mcp",
+            deliveryIntent: "auto",
+          }),
+        ),
+        Story.turnStarts(t1, /agent update$/),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["interrupted", "completed", "cancelled", "completed"]),
+      );
+    },
+  );
+
+  it.effect("reordering after release moves later before back in display and delivery", () => {
+    const t1 = Thread.ref("fork-steer-release-reorder");
+    const positions = (expected: string[]) =>
+      Story.projection(t1, (p) => {
+        const texts = p.runs
+          .filter((run) => run.status === "queued")
+          .toSorted((a, b) => (a.queuePosition ?? a.ordinal) - (b.queuePosition ?? b.ordinal))
+          .map((run) => p.messages.find((message) => message.id === run.userMessageId)?.text);
+        assert.deepEqual(texts, expected);
+      });
+    return story(
+      ...queueBeforeSteer(t1),
+      Story.emit(Provider.turnInterrupted(t1)),
+      Story.fail(Provider.steerTurn, Provider.steerDeclined()),
+      ...heldSteerIsDistinct(t1),
+      Story.when(Thread.send(t1, "back")),
+      Story.turnStarts(t1, "redirect"),
+      positions(["back", "later", "background done"]),
+      // Story indexes queued runs in creation order: later, notice, back.
+      Story.when(Thread.reorderQueued(t1, 0, 2)),
+      positions(["later", "back", "background done"]),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "later"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, "back"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.turnStarts(t1, /background done|Background task completed/),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["interrupted", "completed", "completed", "completed", "completed"]),
+    );
+  });
+
   it.effect("resuming the queue delivers a held steer first", () => {
     const t1 = Thread.ref("fork-steer-held-resume");
     return story(
@@ -151,6 +236,7 @@ describe("Fork: a late steer after Stop", () => {
       ...heldSteerIsDistinct(t1),
       // Startup recovery keeps the Stop hold and the steer's identity; nothing starts.
       Story.reconcile("startup"),
+      Story.resumeQueuedRuns(),
       ...heldSteerIsDistinct(t1),
       Story.when(Thread.send(t1, "back")),
       ...steerThenSendThenQueue(t1),
@@ -172,7 +258,7 @@ describe("Fork: a late steer after Stop", () => {
           (run) =>
             p.messages.find((message) => message.id === run.userMessageId)?.text === "queued note",
         );
-        assert.isUndefined(note?.afterReleasedSteer);
+        assert.isDefined(note);
         assert.isUndefined(note?.deliveryIntent);
       }),
       Story.turnStarts(t1, "redirect"),

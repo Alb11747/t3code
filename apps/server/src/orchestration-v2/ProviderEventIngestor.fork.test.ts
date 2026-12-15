@@ -337,6 +337,11 @@ it.layer(layerTest.pipe(Layer.provide(NodeCrypto.layerSecureRandom)))(
             },
           });
           assert.deepEqual(latePending, []);
+          const afterLatePending = yield* projectionStore.getRuntimeResponseContext(
+            threadId,
+            request.id,
+          );
+          assert.equal(afterLatePending.request?.status, "cancelled");
         }),
     );
   },

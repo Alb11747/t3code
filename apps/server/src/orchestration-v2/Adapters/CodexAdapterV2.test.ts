@@ -2924,6 +2924,74 @@ describe("CodexAdapterV2 retries, failure classification, reasoning & media", ()
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect.each([
+    {
+      name: "message-reset",
+      error: {
+        message: "You’ve hit your usage limit. Try again at Nov 11th, 2033 3:37 PM.",
+        codexErrorInfo: "usageLimitExceeded",
+      },
+      expectedClass: "usage_limit" as const,
+      expectedResetAt: DateTime.formatIso(
+        DateTime.makeZonedUnsafe(
+          { year: 2033, month: 11, day: 11, hour: 15, minute: 38 },
+          { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
+        ),
+      ),
+    },
+    {
+      name: "chatgpt-sharing-prose",
+      error: {
+        message: CHATGPT_SHARING_LIMIT_MESSAGE,
+        codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } },
+      },
+      expectedClass: "usage_limit" as const,
+      expectedCode: "subscription_sharing_usage_limit_exceeded",
+      expectedMessage: "Usage settings",
+    },
+    {
+      name: "invalid-encrypted-history",
+      error: {
+        message:
+          '{"error":{"type":"invalid_request_error","code":"invalid_encrypted_content","message":"Encrypted content could not be decrypted."},"headers":{"x-codex-turn-state":"dummy-sensitive"},"status":400}',
+        codexErrorInfo: "other",
+      },
+      expectedClass: "provider_error" as const,
+      expectedCode: "invalid_encrypted_content",
+      expectedMessage: "encrypted conversation history",
+    },
+  ])("classifies terminal Codex failure ($name)", (testCase) =>
+    Effect.gen(function* () {
+      const { thread } = yield* openCodexHarness({
+        scenario: `classify-${testCase.name}`,
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            controller.completeTurn({
+              threadId,
+              turnId,
+              status: "failed",
+              error: testCase.error,
+            }),
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "account/rateLimits/read"
+              ? Effect.fail(codexRpcError(method, -32600, "Not signed in."))
+              : fallback(),
+        },
+      });
+      const { terminal } = yield* thread.turn("Continue.");
+      assert.equal(terminal.status, "failed");
+      if (terminal.status !== "failed") return;
+      assert.equal(terminal.failure.class, testCase.expectedClass);
+      assert.notInclude(terminal.failure.message, "dummy-sensitive");
+      assert.equal(terminal.threadDisposition, "reusable");
+      if ("expectedCode" in testCase) assert.equal(terminal.failure.code, testCase.expectedCode);
+      if ("expectedMessage" in testCase)
+        assert.include(terminal.failure.message, testCase.expectedMessage);
+      if ("expectedResetAt" in testCase)
+        assert.equal(terminal.failure.resetAt, testCase.expectedResetAt);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #28032 an unlisted codexErrorInfo dropped the failed turn/completed
   it.effect("decodes and fails a turn when Codex reports an unlisted codexErrorInfo", () =>
     Effect.gen(function* () {
@@ -5915,6 +5983,198 @@ describe("CodexAdapterV2 file-change approval paths", () => {
         assert.equal(seen[0]?.kind, "file-change");
         assert.equal(seen[4]?.kind, "file-read");
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+});
+
+describe("CodexAdapterV2 fork cancellation and retries", () => {
+  it.effect("interrupts the accepted native turn when Stop abandons its start", () =>
+    Effect.gen(function* () {
+      const accepted = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const interrupted = yield* Deferred.make<void>();
+      const { thread, controller, nativeThreadId, hasPendingBackgroundWork } =
+        yield* openCodexHarness({
+          scenario: "cancelled-accepted-start",
+          client: {
+            onRequest: (method, _params, _ctrl, fallback) => {
+              if (method === "turn/start") {
+                return Deferred.succeed(accepted, undefined).pipe(
+                  Effect.andThen(Deferred.await(release)),
+                  Effect.andThen(
+                    Effect.succeed({
+                      turn: {
+                        id: "cancelled-start-turn",
+                        items: [],
+                        itemsView: "notLoaded",
+                        status: "inProgress",
+                        error: null,
+                        startedAt: 1_782_622_440,
+                        completedAt: null,
+                        durationMs: null,
+                      },
+                    }),
+                  ),
+                );
+              }
+              return fallback();
+            },
+            onTurnInterrupt: ({ threadId, turnId, controller }) =>
+              controller
+                .completeTurn({ threadId, turnId, status: "interrupted" })
+                .pipe(Effect.andThen(Deferred.succeed(interrupted, undefined))),
+          },
+        });
+      const starting = yield* thread.startTurn("Run a command.").pipe(Effect.forkScoped);
+      yield* Deferred.await(accepted);
+      yield* Fiber.interrupt(starting);
+      yield* Deferred.succeed(release, undefined);
+      yield* controller.emitTurnStarted({
+        threadId: nativeThreadId(),
+        turnId: "cancelled-start-turn",
+      });
+      // The abandoned caller never owns a public turn. The adapter stops it directly.
+      yield* Deferred.await(interrupted);
+      assert.deepEqual(
+        controller
+          .requests()
+          .filter((r) => r.method === "turn/interrupt")
+          .map((r) => r.params),
+        [{ threadId: nativeThreadId(), turnId: "cancelled-start-turn" }],
+      );
+      assert.isFalse(yield* hasPendingBackgroundWork);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("stops a stalled 429 and honors a confirmed quota reset on retry", () =>
+    Effect.gen(function* () {
+      const details = "You’ve hit your usage limit. Try again at Nov 11th, 2033 3:37 PM.";
+      const nextNotice = yield* Deferred.make<void>();
+      let attempts = 0;
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "retry-stall-quota-message",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              if (++attempts > 1) {
+                yield* controller.completeTurn({
+                  threadId,
+                  turnId,
+                  status: "failed",
+                  error: { message: details, codexErrorInfo: "usageLimitExceeded" },
+                });
+                return;
+              }
+              const notice = (attempt: number) =>
+                controller.emitError({
+                  threadId,
+                  turnId,
+                  willRetry: true,
+                  message: `Reconnecting... ${attempt}/5`,
+                  additionalDetails: details,
+                  codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: 429 } },
+                });
+              yield* notice(1);
+              yield* Deferred.await(nextNotice);
+              yield* notice(2);
+            }),
+          onTurnInterrupt: ({ threadId, turnId, controller }) =>
+            controller.completeTurn({ threadId, turnId, status: "interrupted" }),
+        },
+      });
+      const turn = yield* thread.startTurn("Continue.");
+      yield* harness.awaitEventOf("turn_item.updated", (e) => e.turnItem.type === "error");
+      yield* TestClock.adjust("5 minutes");
+      yield* Deferred.succeed(nextNotice, undefined);
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) => e.turnItem.type === "error" && e.turnItem.retry?.attempt === 2,
+      );
+      const interrupts = () => controller.requests().filter((r) => r.method === "turn/interrupt");
+      yield* TestClock.adjust("4 minutes");
+      assert.isEmpty(interrupts());
+      yield* TestClock.adjust("1 minute");
+      assert.lengthOf(interrupts(), 1);
+      assert.isEmpty(harness.terminals());
+      // A transport 429 alone never starts a quota hold in the fork.
+      const retry = harness.turnItems().findLast((item) => item.type === "error");
+      assert.equal(retry?.failure.message, details);
+      assert.equal(retry?.failure.class, "transport_error");
+      yield* TestClock.adjust("10 seconds");
+      assert.equal(attempts, 2);
+      const terminal = yield* turn.awaitTerminal();
+      assert.equal(terminal.status, "failed");
+      if (terminal.status !== "failed") return;
+      assert.equal(terminal.failure.class, "usage_limit");
+      assert.equal(
+        terminal.failure.resetAt,
+        DateTime.formatIso(
+          DateTime.makeZonedUnsafe(
+            { year: 2033, month: 11, day: 11, hour: 15, minute: 38 },
+            { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
+          ),
+        ),
+      );
+      assert.equal(terminal.threadDisposition, "reusable");
+      assert.isFalse(controller.requests().some((r) => r.method === "account/rateLimits/read"));
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("retries a late interrupt after Codex recorded the prompt", () =>
+    Effect.gen(function* () {
+      const error = {
+        message:
+          '{"type":"error","status":400,"error":{"message":"no active upstream websocket for response.interrupt","type":"invalid_request_error"}}',
+        codexErrorInfo: "other",
+      };
+      let attempts = 0;
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "capacity-late-interrupt",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              if (++attempts > 1) {
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+                return;
+              }
+              yield* controller.emitItem({
+                phase: "completed",
+                threadId,
+                turnId,
+                item: {
+                  type: "userMessage",
+                  id: turnId,
+                  content: [{ type: "text", text: "Continue.", text_elements: [] }],
+                },
+              });
+              yield* controller.emitError({ threadId, turnId, willRetry: false, ...error });
+              yield* controller.completeTurn({ threadId, turnId, status: "failed", error });
+            }),
+        },
+      });
+      const turn = yield* thread.startTurn("Continue.");
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (e) =>
+          e.turnItem.type === "error" &&
+          e.turnItem.status === "running" &&
+          e.turnItem.retry?.attempt === 1,
+      );
+      assert.isEmpty(harness.terminals());
+      yield* TestClock.adjust("5 seconds");
+      assert.equal(attempts, 1);
+      yield* TestClock.adjust("5 seconds");
+      assert.equal(attempts, 2);
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.lengthOf(
+        new Set(
+          harness
+            .turnItems()
+            .filter((i) => i.type === "error")
+            .map((i) => i.id),
+        ),
+        1,
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 });
 
@@ -10301,6 +10561,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       expectedClass: "transport_error",
     },
     {
+      name: "exhausted-500",
+      code: "responseTooManyFailedAttempts",
+      errorInfo: { responseTooManyFailedAttempts: { httpStatusCode: 500 } },
+      notification: false,
+      forkRetry: true,
+      expectedClass: "provider_error",
+    },
+    {
       name: "http-provider-failure",
       code: "httpConnectionFailed",
       errorInfo: { httpConnectionFailed: { httpStatusCode: 503 } },
@@ -10654,6 +10922,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           );
           assert.equal(retry?.type, "turn_item.updated");
           if (retry?.type !== "turn_item.updated" || retry.turnItem.type !== "error") return;
+          assert.notInclude(retry.turnItem.failure.message, "dummy-sensitive");
           assert.equal(retry.turnItem.failure.class, scenario.expectedClass);
           assert.equal(
             retry.turnItem.failure.code,
@@ -10664,6 +10933,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             providerTurnId: retry.turnItem.providerTurnId!,
           });
           yield* harness.firstTerminal;
+          assert.equal(harness.terminalEvents()[0]?.threadDisposition, "reusable");
           assert.equal(harness.terminalEvents()[0]?.status, "interrupted");
           return;
         }
@@ -10817,6 +11087,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           );
           assert.equal(retry?.type, "turn_item.updated");
           if (retry?.type !== "turn_item.updated" || retry.turnItem.type !== "error") return;
+          assert.notInclude(retry.turnItem.failure.message, "dummy-sensitive");
           assert.equal(retry.turnItem.failure.class, expectedClass);
           assert.equal(retry.turnItem.failure.code, code);
           const notificationClass =
@@ -10834,6 +11105,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             providerTurnId: retry.turnItem.providerTurnId!,
           });
           yield* harness.firstTerminal;
+          assert.equal(harness.terminalEvents()[0]?.threadDisposition, "reusable");
           assert.equal(harness.terminalEvents()[0]?.status, "interrupted");
         }).pipe(
           Effect.provide(

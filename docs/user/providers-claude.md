@@ -40,9 +40,11 @@ to compact. Each Claude provider's settings can override the timing.
 - **Before the cache expires** compacts an idle thread shortly before its prompt
   cache expires, while the history is still cached. This is the default.
 
-A scheduled task that continues the same thread counts as a wake: when its next
-run comes after the cache expires, the thread compacts before the cache expires,
-while the history is still cached. **Never** turns this off.
+With **Before the cache expires**, a scheduled task that continues the same
+thread counts as a wake: when its next run comes after the cache expires and the
+thread is above the waiting-thread minimum below, the thread compacts before the
+cache expires, while the history is still cached. **When you return** and
+**Never** don't compact ahead of scheduled runs.
 
 Before the cache expires, how large a thread must be depends on how likely you are
 to come back to it. Each group has its own switch and minimum context size. Left

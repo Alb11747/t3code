@@ -155,6 +155,7 @@ export function queuedRunsInDeliveryOrder(
     tiers?.priority(run) ??
     Number(run.queuePosition === 1 && goalMessageIds.has(run.userMessageId)) * 2;
   const lanes = LANES.map((lane) => ({
+    kind: lane,
     runs: queued.filter((run) => (laneByMessageId.get(run.userMessageId) ?? "message") === lane),
     index: 0,
   }));
@@ -168,6 +169,19 @@ export function queuedRunsInDeliveryOrder(
     for (const lane of lanes) {
       const run = lane.runs[lane.index];
       if (run === undefined) continue;
+      // Fork: a send inserted into the released queue can precede an older notice.
+      // Never promote automatic deliveries by position: older servers numbered them first.
+      if (
+        lane.kind === "message" &&
+        run.queueHeld === false &&
+        next?.run.queueHeld === false &&
+        run.queuePosition != null &&
+        next.run.queuePosition != null &&
+        run.queuePosition < next.run.queuePosition
+      ) {
+        next = { lane, run };
+        continue;
+      }
       const runAt = DateTime.toEpochMillis(run.requestedAt);
       const nextAt = next === undefined ? Infinity : DateTime.toEpochMillis(next.run.requestedAt);
       // Same-millisecond requests follow commit order.
@@ -184,12 +198,7 @@ export function queuedRunsInDeliveryOrder(
             const ordering = priority(right) - leftPriority;
             if (ordering !== 0) return ordering;
             if (leftPriority === 1 && tiers !== undefined) return tiers.compareNow(left, right);
-            return (
-              Number(steeringRunIds.has(right.id)) - Number(steeringRunIds.has(left.id)) ||
-              // Fork: a direct send that released a held steer runs right after the steers,
-              // ahead of the queue it released (rules.md#steer-delivery).
-              Number(right.afterReleasedSteer === true) - Number(left.afterReleasedSteer === true)
-            );
+            return Number(steeringRunIds.has(right.id)) - Number(steeringRunIds.has(left.id));
           },
         ),
       );
@@ -355,8 +364,8 @@ export function withDirectBatch(
 
 /**
  * A steer that missed its tool boundary moves ahead of the plain messages committed before it.
- * Completions and wake notifications keep their place, so one never passes a message committed
- * before it. Like Auto, a steer stops at a fresh context.
+ * Delegated completions keep their place. Wake notifications yield to boundary steers.
+ * Like Auto, a steer stops at a fresh context.
  */
 function withBoundarySteersFirst(
   projection: Pick<OrchestrationV2ThreadProjection, "messages">,
@@ -371,7 +380,7 @@ function withBoundarySteersFirst(
   );
   const automaticMessageIds = new Set(
     projection.messages
-      .filter((message) => queueLane(message) !== "message")
+      .filter((message) => queueLane(message) === "completion")
       .map((message) => message.id),
   );
   const boundarySteerIds = queuedSteeringRunIds(queued, boundaryMessageIds);

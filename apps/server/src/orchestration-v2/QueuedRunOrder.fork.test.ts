@@ -221,10 +221,13 @@ it("delivers pending steering before completion notices while explicit Queue kee
   ]);
 });
 
-it("starts a steer that missed its tool boundary ahead of an older queued message", () => {
+it.each([
+  { label: "queued message", earlier: {} },
+  { label: "wake notice", earlier: { notification: { source: { kind: "background_task" } } } },
+])("starts a steer that missed its tool boundary ahead of an older $label", ({ earlier }) => {
   const projection = {
     messages: [
-      { id: "queued", text: "Queued earlier" },
+      { id: "queued", text: "Queued earlier", ...earlier },
       { id: "steer", text: "Missed the boundary", atToolBoundary: true },
     ],
     runs: [

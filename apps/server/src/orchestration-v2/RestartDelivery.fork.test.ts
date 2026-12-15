@@ -1,0 +1,244 @@
+import { assert, it } from "@effect/vitest";
+import {
+  CommandId,
+  EventId,
+  MessageId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderTurnId,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
+import * as EventSink from "./EventSink.ts";
+import * as EventStore from "./EventStore.ts";
+import * as Orchestrator from "./Orchestrator.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProviderRuntimeRecoveryService from "./ProviderRuntimeRecoveryService.ts";
+import * as RuntimeLayer from "./runtimeLayer.ts";
+import * as ProjectionReplay from "./testkit/ProjectionReplay.ts";
+import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+
+// Fork (rules: restart-delivery). Ported from the runtimeLayer lifecycle test that fork commit
+// e2593ac261 changed and upstream later deleted with that file.
+
+const instanceId = ProviderInstanceId.make("codex");
+const modelSelection = { instanceId, model: "test" };
+const adapter = {
+  instanceId,
+  driver: ProviderDriverKind.make("codex"),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
+  openSession: () => Effect.die("Restart delivery tests must not open a provider process"),
+} as ProviderAdapter.ProviderAdapterV2["Service"];
+const layerDatabase = SqlitePersistence.layerMemory;
+// Read-only oracle: projections still equal a replay of the unpruned test log.
+const layerProjectionReplay = ProjectionReplay.layer.pipe(
+  Layer.provide(
+    Layer.merge(
+      EventStore.layerFromOrchestrationEventStore.pipe(
+        Layer.provide(RuntimeLayer.layerEventInfrastructure),
+      ),
+      ProjectionStore.layer,
+    ),
+  ),
+  Layer.provide(Layer.mergeAll(layerDatabase, NodeServices.layer, NodeCrypto.layer)),
+);
+// The harness's recovery service is runtimeLayer's, whose `recover` is the real startup path.
+const layerTest = Layer.merge(
+  ProviderReplayHarness.layerWithRegistry(
+    { name: "restart-delivery" },
+    ProviderAdapterRegistry.layerFromAdapters([adapter]),
+    { runEffectWorker: false, databaseLayer: layerDatabase },
+  ),
+  layerProjectionReplay,
+);
+
+it.effect.each([
+  { trigger: "startup", started: true },
+  { trigger: "shutdown", started: true },
+  { trigger: "startup", started: false },
+  { trigger: "shutdown", started: false },
+] as const)(
+  "preserves queued messages across $trigger with started=$started, holding them behind an unaccepted start",
+  ({ trigger, started }) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const recovery = yield* ProviderRuntimeRecoveryService.ProviderRuntimeRecoveryService;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make(`queue-hold-${trigger}-${started}`);
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}:create`),
+        threadId,
+        projectId: ProjectId.make(`${threadId}:project`),
+        title: "Recover queue",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      for (const [index, text] of ["Active", "First queued", "Second queued"].entries()) {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:message:${index}`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:message:${index}`),
+          text,
+          attachments: [],
+          modelSelection,
+          dispatchMode: { type: index === 0 ? "start_immediately" : "queue_after_active" },
+        });
+      }
+      const before = yield* orchestrator.getThreadProjection(threadId);
+      const source = before.runs[0]!;
+      if (started) {
+        yield* (yield* EventSink.EventSinkV2).write({
+          events: [
+            {
+              id: EventId.make(`${threadId}:started`),
+              type: "run.updated",
+              threadId,
+              occurredAt: yield* DateTime.now,
+              payload: { ...source, status: "running", startedAt: yield* DateTime.now },
+            },
+            {
+              id: EventId.make(`${threadId}:accepted`),
+              type: "provider-turn.updated",
+              threadId,
+              runId: source.id,
+              occurredAt: yield* DateTime.now,
+              payload: {
+                id: ProviderTurnId.make(`${threadId}:turn`),
+                providerThreadId: source.providerThreadId!,
+                nodeId: source.rootNodeId!,
+                runAttemptId: source.activeAttemptId,
+                nativeTurnRef: null,
+                ordinal: 1,
+                status: "running",
+                startedAt: yield* DateTime.now,
+                completedAt: null,
+              },
+            },
+          ],
+        });
+      }
+      const queued = before.runs.filter((run) => run.status === "queued");
+      assert.equal(queued.length, 2);
+      const pendingStartsOf = (runId: (typeof queued)[number]["id"]) =>
+        outbox
+          .listByCommandId(CommandId.make(`command:system:start-queued:${runId}`))
+          .pipe(Effect.map((effects) => effects.filter((effect) => effect.status === "pending")));
+      yield* recovery.reconcile(trigger);
+      // Startup as the server runs it: reconcile, settle boundary offers, then resume queues.
+      yield* recovery.recover;
+      assert.isTrue((yield* (yield* ProjectionReplay.ProjectionReplay).rebuild).valid);
+      if (started) {
+        // Nothing queued reached the provider, so the queue resumes on its own, in order.
+        const resumed = yield* orchestrator.getThreadProjection(threadId);
+        assert.deepEqual(
+          resumed.runs.map((run) => [run.id, run.status, run.queueHeld === true]),
+          [
+            [source.id, "cancelled", false],
+            [queued[0]!.id, "starting", false],
+            [queued[1]!.id, "queued", false],
+          ],
+        );
+        // Exactly once: one start for the head of the queue, none yet for the message behind it.
+        assert.lengthOf(yield* pendingStartsOf(queued[0]!.id), 1);
+        assert.lengthOf(yield* pendingStartsOf(queued[1]!.id), 0);
+        assert.lengthOf(resumed.runs, 3, "recovery must not duplicate runs");
+        assert.deepEqual(resumed.messages, before.messages, "recovery must not alter messages");
+        return;
+      }
+      const held = yield* orchestrator.getThreadProjection(threadId);
+      // The source's start may already be with the provider, so it and the queue behind it hold.
+      assert.deepEqual(
+        held.runs.map((run) => run.status),
+        ["queued", "queued", "queued"],
+      );
+      assert.deepInclude(
+        held.runs.find((run) => run.id === source.id),
+        { status: "queued", queueHeld: true, queuePosition: 1 },
+      );
+      const prompt = held.turnItems.find(
+        (item) => item.type === "user_message" && item.messageId === source.userMessageId,
+      );
+      assert.deepInclude(prompt, {
+        inputIntent: "queued_turn",
+        status: "pending",
+        startedAt: null,
+        completedAt: null,
+      });
+      for (const [index, run] of queued.entries()) {
+        assert.deepEqual(
+          held.runs.find((row) => row.id === run.id),
+          { ...run, queueHeld: true, queuePosition: index + 2 },
+        );
+        assert.deepEqual(
+          held.messages.find((row) => row.id === run.userMessageId),
+          before.messages.find((row) => row.id === run.userMessageId),
+        );
+        assert.equal(
+          held.attempts.find((row) => row.id === run.activeAttemptId)?.status,
+          "pending",
+        );
+        assert.equal(held.nodes.find((row) => row.id === run.rootNodeId)?.status, "pending");
+      }
+      const first = queued[0]!;
+      yield* orchestrator.resumeQueuedRuns;
+      const resume = {
+        type: "queue.resume" as const,
+        commandId: CommandId.make(`${threadId}:resume`),
+        threadId,
+      };
+      yield* orchestrator.dispatch(resume);
+      yield* orchestrator.dispatch(resume);
+      const resumed = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(resumed.runs.find((run) => run.id === source.id)?.status, "starting");
+      assert.equal(resumed.runs.find((run) => run.id === first.id)?.status, "queued");
+      assert.isFalse(resumed.runs.some((run) => run.status === "queued" && run.queueHeld));
+      assert.equal(resumed.messages.find((row) => row.id === source.userMessageId)?.text, "Active");
+      assert.equal(
+        resumed.attempts.find((row) => row.id === source.activeAttemptId)?.status,
+        "pending",
+      );
+      assert.equal(resumed.nodes.find((row) => row.id === source.rootNodeId)?.status, "pending");
+      // Recovery command identities include the restart timestamp.
+      yield* TestClock.adjust("1 millis");
+      yield* recovery.reconcile("startup");
+      yield* orchestrator.dispatch({
+        ...resume,
+        commandId: CommandId.make(`${threadId}:resume-again`),
+      });
+      const pendingStarts = yield* pendingStartsOf(source.id);
+      assert.lengthOf(pendingStarts, 1);
+      assert.deepEqual(pendingStarts[0]?.request, {
+        type: "provider-turn.start",
+        runId: source.id,
+      });
+      const afterRetries = yield* orchestrator.getThreadProjection(threadId);
+      assert.equal(
+        afterRetries.runs.length,
+        3,
+        "resume retries must not duplicate messages or runs",
+      );
+      assert.lengthOf(afterRetries.messages, before.messages.length);
+    }).pipe(Effect.provide(layerTest)),
+);

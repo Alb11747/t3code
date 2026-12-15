@@ -9723,7 +9723,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       recentCommandRuns,
     });
     let projection: OrchestrationV2ThreadProjection = commandProjection;
-    let steerFollowUpHeldByStop = false;
+    let steerSourceStopped = false;
     if (command.steerFollowUpOfRunId !== undefined) {
       const source = projection.runs.find((run) => run.id === command.steerFollowUpOfRunId);
       if (
@@ -9746,9 +9746,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
         return;
       }
-      // Fork: a steer whose run Stop reached is held with the stopped queue, not dropped
-      // (rules.md#steer-delivery). Upstream drops it here.
-      steerFollowUpHeldByStop = yield* stopReachedRun(command, command.threadId, source.id);
+      // Fork: retain the steer even if Stop reached its source (rules.md#steer-delivery).
+      steerSourceStopped = yield* stopReachedRun(command, command.threadId, source.id);
     }
     if (yield* isStaleQuestionWake(projection, command.messageId, command.notification)) {
       yield* emit(
@@ -10971,6 +10970,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       heldRunsToRelease.some((run) => run.id === compactionFollowUp.id)
         ? compactionFollowUp
         : undefined;
+    // A direct send takes the slot after the released steers. Persist the whole release
+    // order so clients and later reorder commands see the same queue (rules.md#queue-order).
+    const releasePositions = new Map<RunId, number>();
+    let sendPosition: number | undefined;
+    if (releasedSteer !== undefined && command.dispatchMode.type === "start_immediately") {
+      const releasedIds = new Set(heldRunsToRelease.map((run) => run.id));
+      const released = queuedRunsInDeliveryOrder(projection).filter((run) =>
+        releasedIds.has(run.id),
+      );
+      sendPosition = released.findLastIndex((run) => run.deliveryIntent === "steer") + 2;
+      for (const [index, run] of released.entries()) {
+        releasePositions.set(run.id, index + 1 < sendPosition ? index + 1 : index + 2);
+      }
+    }
     const queueBehindRun =
       activeRun ??
       worktreeMissingRun ??
@@ -11008,6 +11021,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* ensureGoalCommandSupported(command, command, modelSelection.instanceId);
     const releasedAt = yield* DateTime.now;
     for (const held of heldRunsToRelease) {
+      const position = releasePositions.get(held.id);
       yield* emit(
         events,
         command,
@@ -11017,7 +11031,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         runId: held.id,
         providerInstanceId: held.providerInstanceId,
         occurredAt: releasedAt,
-        payload: { ...held, queueHeld: false },
+        payload: {
+          ...held,
+          queueHeld: false,
+          ...(position === undefined ? {} : { queuePosition: position }),
+        },
       });
     }
     const activeRunMessage = projection.messages.find(
@@ -11341,17 +11359,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
         ...(worktreeMissingRun !== undefined ||
         steerFollowUpSource?.status === "cancelled" ||
-        steerFollowUpHeldByStop ||
+        // Stop can hold a steer even with an empty queue. Once another run starts,
+        // only the current queue hold applies, never the old interrupt request.
+        (steerSourceStopped && latestRun?.id === steerFollowUpSource?.id) ||
         (heldRunsToRelease.length === 0 &&
           queueIsHeld &&
           !wakeSkipsHold &&
           queuedRunStop?.skipsHeldQueue !== true)
           ? { queueHeld: true }
-          : {}),
+          : sendPosition === undefined
+            ? {}
+            : { queueHeld: false }),
         queuePosition:
           queuedRunStop !== undefined
             ? 1
-            : (steerFollowUpQueuePosition ??
+            : (sendPosition ??
+              steerFollowUpQueuePosition ??
               Math.max(
                 0,
                 ...projection.runs
@@ -11375,12 +11398,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? {}
           : { usageLimitContinuationOfRunId: command.usageLimitContinuationOfRunId }),
         ...(continuedTaskId === undefined ? {} : { delegatedTaskId: continuedTaskId }),
-        ...(releasedSteer !== undefined && command.dispatchMode.type === "start_immediately"
-          ? { afterReleasedSteer: true as const }
-          : {}),
         // Fork: a steer held by Stop stays a steer, so its release delivers it ahead of Queue
         // (rules.md#steer-delivery).
-        ...(steerFollowUpHeldByStop
+        ...(steerSourceStopped
           ? { deliveryIntent: "steer" as const }
           : (compactionDeliveryIntent ?? startupDeliveryIntent) === undefined
             ? {}
@@ -17045,12 +17065,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: `Queue target ${command.beforeRunId} is not queued.`,
       });
     }
-    const reordered = [
-      ...automaticRuns,
+    const messages = [
       ...withoutMoving.slice(0, beforeIndex),
       moving,
       ...withoutMoving.slice(beforeIndex),
     ];
+    // Keep automatic deliveries in their existing slots while moving only user messages.
+    const automaticIds = new Set(automaticRuns.map((run) => run.id));
+    let messageIndex = 0;
+    const reordered = queuedRuns.map((run) =>
+      automaticIds.has(run.id) ? run : messages[messageIndex++]!,
+    );
     if (
       reordered.some(
         (run, index) => run.boundaryOffer !== undefined && queuedRuns[index]?.id !== run.id,

@@ -5,6 +5,7 @@ import { remoteCacheUrl } from "./infra/task-cache/src/remoteCache.ts";
 import { cachedTestInclude, cachedTestTasks } from "./scripts/lib/cached-tests.ts";
 import { cliTestFiles } from "./scripts/lib/cli-test-files.ts";
 import legacyMockSoupAllowlist from "./oxlint-plugin-t3code/legacy-mock-soup-allowlist.json" with { type: "json" };
+import forkMockSoupAllowlist from "./oxlint-plugin-t3code/fork-mock-soup-allowlist.fork.json" with { type: "json" };
 
 const TEST_EXCLUDE = [
   "**/.repos/**",
@@ -574,8 +575,8 @@ export default defineConfig({
           "**/*.{test,spec,story}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}",
           "apps/server/src/orchestration-v2/story/**/*.{ts,tsx}",
         ],
-        // Fork: fork-only tests keep their older mock harnesses until each is rewritten.
-        excludeFiles: [...legacyMockSoupAllowlist, "**/*.fork.test.*", "**/*.fork.*.test.*"],
+        // Fork: existing fork tests keep their older mock harnesses until each is rewritten; new ones follow the rule.
+        excludeFiles: [...legacyMockSoupAllowlist, ...forkMockSoupAllowlist],
         rules: { "t3code/no-mock-soup-in-tests": "error" },
       },
       {

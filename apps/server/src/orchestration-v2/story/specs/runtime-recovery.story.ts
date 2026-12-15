@@ -102,7 +102,7 @@ describe("Spec: Provider Runtime Recovery", () => {
     },
   );
 
-  it.effect("holds queued messages across process loss until explicitly resumed", () => {
+  it.effect("resumes ordinary queued messages automatically after process loss", () => {
     const t1 = Thread.ref("recovery-queued-hold");
     return story(
       Story.runningTurn(t1, "active"),

@@ -85,26 +85,23 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
     },
   );
 
-  it.effect(
-    "continues a cut run ahead of queued follow-ups, leaving queued follow-ups held",
-    () => {
-      const t1 = Thread.ref("restart-queued");
-      return autoContinueStory(
-        Story.runningTurn(t1, "first task"),
-        Story.when(Thread.queue(t1, "queued follow-up")),
-        Story.runs(t1, ["running", "queued"]),
+  it.effect("continues an interrupted run before resuming queued follow-ups", () => {
+    const t1 = Thread.ref("restart-queued");
+    return autoContinueStory(
+      Story.runningTurn(t1, "first task"),
+      Story.when(Thread.queue(t1, "queued follow-up")),
+      Story.runs(t1, ["running", "queued"]),
 
-        // Restart cancels run 1 and runs continuation FIRST while keeping the queued follow-up held.
-        Story.reconcile("startup"),
-        Story.turnStarts(t1),
-        Story.emit(Provider.turnCompleted(t1)),
+      // Startup runs the continuation first, then resumes the queued follow-up.
+      Story.reconcile("startup"),
+      Story.turnStarts(t1),
+      Story.emit(Provider.turnCompleted(t1)),
 
-        // Fork (rules: restart-delivery): an ordinary undelivered queued message resumes in order
-        // after the continuation instead of staying held.
-        Story.turnStarts(t1, "queued follow-up"),
-      );
-    },
-  );
+      // Fork (rules: restart-delivery): an ordinary undelivered queued message resumes in order
+      // after the continuation instead of staying held.
+      Story.turnStarts(t1, "queued follow-up"),
+    );
+  });
 
   it.effect("does not continue a run the user already asked to stop before the restart", () => {
     const t1 = Thread.ref("restart-after-stop");

@@ -8051,11 +8051,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         const sessionSubagentsByTaskId = yield* Ref.make(new Map<string, ActiveClaudeSubagent>());
         const sessionSubagentTaskIdsByToolUseId = yield* Ref.make(new Map<string, string>());
         // Fork: Claude may never answer a background move; later steers must wait on the same request.
-        const backgroundMovesByToolUseId = new Map<string, Fiber.Fiber<void>>();
-        const backgroundMoveInFlight = (toolUseId: string) => {
-          const move = backgroundMovesByToolUseId.get(toolUseId);
-          return move !== undefined && move.pollUnsafe() === undefined;
-        };
+        const backgroundMovesByToolUseId = new Map<string, Fiber.Fiber<unknown>>();
         const subagentToolCalls = new Map<string, ActiveClaudeToolCall>();
         const pendingSubagentLaunchesByToolUseId = new Map<string, PendingClaudeSubagentLaunch>();
         const settledTurnByNativeThread = new Map<string, ActiveClaudeTurnContext>();
@@ -12369,9 +12365,20 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ) {
                 return;
               }
-              const moved = yield* live.query.backgroundTasks(toolUseId);
-              if (moved && isForeground()) yield* onMoved;
-              return moved;
+              // Fork: wait on a move Claude has not answered yet, then retry here if it did not move.
+              const inFlight = backgroundMovesByToolUseId.get(toolUseId);
+              if (inFlight !== undefined && inFlight.pollUnsafe() === undefined) {
+                yield* Fiber.await(inFlight);
+                if (!isForeground()) return;
+              }
+              // Fork: registered so a steer's pre-move waits on this request instead of repeating it.
+              const request = yield* live.query.backgroundTasks(toolUseId).pipe(
+                Effect.tap((moved) => (moved && isForeground() ? onMoved : Effect.void)),
+                Effect.exit,
+                Effect.forkIn(sessionScope),
+              );
+              backgroundMovesByToolUseId.set(toolUseId, request);
+              return yield* yield* Fiber.join(request);
             });
             yield* move.pipe(
               Effect.repeat({
@@ -12421,8 +12428,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               subagent.task.startedAt === null ||
               subagent.task.parentNodeId !== subagent.rootNodeId ||
               live.subagentsFromEarlierProcesses.has(subagent) ||
-              // Fork: the steer's own pre-move already asked for this one and is still waiting.
-              backgroundMoveInFlight(toolUseId) ||
+              Ref.getUnsafe(backgroundedSubagentTaskIds).has(taskId) ||
               (yield* isNestedSubagentTask(taskId))
             ) {
               continue;
@@ -19486,7 +19492,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           for (const [toolUseId, move] of backgroundMovesByToolUseId) {
             if (move.pollUnsafe() !== undefined) backgroundMovesByToolUseId.delete(toolUseId);
           }
-          const moves: Array<Fiber.Fiber<void>> = [];
+          const moves: Array<Fiber.Fiber<unknown>> = [];
           for (const { taskId, toolUseId } of foreground) {
             const inFlight = backgroundMovesByToolUseId.get(toolUseId);
             if (inFlight !== undefined) {

@@ -4,19 +4,32 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
-import { EnvironmentId, ProviderSessionId, RunAttemptId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  MessageId,
+  ProviderSessionId,
+  RunAttemptId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
+import { formatClaudeResumeCompactionQuestion } from "@t3tools/shared/claudeCompaction";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
+import * as Scope from "effect/Scope";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -54,6 +67,11 @@ import {
   wakeTurnInit,
   zeroUsage,
 } from "./ClaudeAdapterV2.fork.testkit.ts";
+import {
+  ClaudeSdkFrames,
+  type FakeClaudeQueryOptions,
+  makeFakeClaudeQueryRunner,
+} from "./ClaudeQueryFake.ts";
 import { runClaudeThinkingRecoverySuite } from "./ClaudeThinkingRecovery.fork.testkit.ts";
 
 // Fork: the legacy harness spies on the SDK's `query` and `resolveSettings`, which needs a mockable
@@ -662,4 +680,321 @@ describe("ClaudeAdapterV2 fork suites (legacy harness)", () => {
     wakeTurnInit,
     turnOneResult,
   });
+});
+
+// Fork assertions that upstream's AdapterHarness rewrite of ClaudeAdapterV2.test.ts dropped.
+describe("ClaudeAdapterV2 fork assertions (AdapterHarness)", () => {
+  const F = ClaudeSdkFrames;
+  const layerAdapterTest = AdapterHarness.testLayer();
+
+  const openFakeClaude = Effect.fn("ClaudeAdapterV2.fork.test.openFakeClaude")(function* (
+    options: {
+      readonly query?: FakeClaudeQueryOptions;
+      readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterV2RuntimePolicy>;
+      readonly onSessionInit?: ClaudeAdapterV2.ClaudeAdapterV2Options["onSessionInit"];
+      readonly installationGate?: ProviderInstallationGate.ProviderInstallationGate["Service"];
+      // The real SDK runner hands the query over before `open` returns; the fake does not.
+      readonly handsOverOnAcquire?: boolean;
+    } = {},
+  ) {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-fork-cwd-" });
+    const fake = yield* makeFakeClaudeQueryRunner({ manual: true, ...options.query });
+    const queryRunner: ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerShape =
+      options.handsOverOnAcquire === true
+        ? {
+            ...fake.runner,
+            open: (input) =>
+              fake.runner
+                .open(input)
+                .pipe(Effect.tap((query) => Effect.sync(() => input.onAcquire?.(query)))),
+          }
+        : fake.runner;
+    const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
+      instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
+      settings: DEFAULT_CLAUDE_SETTINGS,
+      environment: {},
+      attachmentsDir: yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-fork-att-" }),
+      fileSystem,
+      path: yield* Path.Path,
+      random: yield* SecureRandom.SecureRandom,
+      idAllocator: yield* IdAllocator.IdAllocatorV2,
+      queryRunner,
+      resolveSettings: NOOP_RESOLVE_SETTINGS,
+      continuationRequests: { offer: () => Effect.void },
+      ...(options.onSessionInit === undefined ? {} : { onSessionInit: options.onSessionInit }),
+      ...(options.installationGate === undefined
+        ? {}
+        : { installationGate: options.installationGate }),
+    });
+    const harness = yield* AdapterHarness.open(adapter, {
+      modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+      runtimePolicy: { ...CLAUDE_TEST_RUNTIME_POLICY, cwd, ...options.runtimePolicy },
+    });
+    const thread = yield* harness.ensureThread();
+    return { claude: fake.controller, harness, thread };
+  });
+
+  // 8ae2e1b350: an agent's message before the minimum does not end a question's wait, so
+  // Claude withdrawing the question afterwards is a Stop, not an unanswered question.
+  it.effect("answers a withdrawn question as cancelled when an agent message came first", () =>
+    Effect.gen(function* () {
+      const h = yield* openFakeClaude({ runtimePolicy: { runtimeMode: "approval-required" } });
+      const turn = yield* h.thread.startTurn("Run the probe.");
+      // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- Claude, not the test fiber, withdraws the request.
+      const withdrawal = new AbortController();
+      const permission = yield* h.claude
+        .requestToolPermission({
+          toolName: "AskUserQuestion",
+          toolInput: deployQuestion,
+          signal: withdrawal.signal,
+        })
+        .pipe(Effect.forkScoped);
+      const pending = yield* h.harness.awaitRequest();
+      if (pending.providerTurnId === null) throw new Error("Live question has no provider turn");
+      yield* TestClock.adjust("2 minutes");
+      yield* h.harness.session.backgroundSubagents!({
+        providerTurnId: pending.providerTurnId,
+        message: { messageId: MessageId.make("message-before-abort"), createdBy: "agent" },
+      });
+      withdrawal.abort();
+      yield* h.claude.emit(F.result({ result: "Done.", userMessageUuid: h.claude.promptUuid(0) }));
+      yield* turn.awaitTerminal();
+      assert.deepEqual(yield* Fiber.join(permission), {
+        behavior: "deny",
+        message: "User cancelled tool execution.",
+      });
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // 8ae2e1b350: the resume-compaction dialog is not a question with a maximum wait.
+  it.effect("keeps the resume compaction dialog open past the question wait limit", () =>
+    Effect.gen(function* () {
+      const h = yield* openFakeClaude();
+      yield* h.thread.startTurn("Hello.");
+      const dialog = yield* h.claude
+        .requestUserDialog(
+          {
+            dialogKind: "resume_return",
+            payload: { sessionAgeMinutes: 90, estimatedTokens: 120000 },
+          },
+          { requestId: "dialog-resume-1" },
+        )
+        .pipe(Effect.forkScoped);
+      const request = yield* h.harness.awaitRequest();
+      yield* TestClock.adjust("2 hours");
+      assert.isUndefined(dialog.pollUnsafe());
+      yield* h.harness.session.respondToRuntimeRequest({
+        requestId: request.id,
+        answers: {
+          [formatClaudeResumeCompactionQuestion({ ageMinutes: 90, estimatedTokens: 120000 })]:
+            "Compact and continue",
+        },
+      });
+      assert.deepEqual(yield* Fiber.join(dialog), { behavior: "completed", result: "compact" });
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // c8d8398487: a query acquired inside the installation gate closes when the start is cancelled.
+  it.effect.each([
+    {
+      name: "closes an acquired Claude query if the installation gate is cancelled before return",
+      mode: "interrupt",
+    },
+    {
+      name: "closes the pending query and rejects installation when Force Stop closes the scope",
+      mode: "scope-close",
+    },
+  ] as const)("$name", ({ mode }) =>
+    Effect.gen(function* () {
+      const opened = yield* Deferred.make<void>();
+      const log: Array<string> = [];
+      const sessionScope = yield* Scope.fork(yield* Scope.Scope);
+      const h = yield* openFakeClaude({
+        handsOverOnAcquire: true,
+        query: {
+          onOpen: () => Effect.sync(() => log.push("open query")),
+          onClose: () => Effect.sync(() => log.push("close query")),
+        },
+        installationGate: ProviderInstallationGate.ProviderInstallationGate.of({
+          execute: (gatedInstanceId, effect) =>
+            Effect.sync(() => log.push(`enter ${gatedInstanceId}`)).pipe(
+              Effect.andThen(effect),
+              Effect.tap(() =>
+                Deferred.succeed(opened, undefined).pipe(Effect.andThen(Effect.never)),
+              ),
+              Effect.ensuring(Effect.sync(() => log.push("exit"))),
+            ),
+          update: () => Effect.die("unused"),
+        }),
+      }).pipe(Effect.provideService(Scope.Scope, sessionScope));
+      const interruptedSteps: Array<{ readonly step?: unknown; readonly durationMs?: unknown }> =
+        [];
+      const logger = Logger.make(({ message }) => {
+        if (Array.isArray(message) && message[0] === "Claude turn startup step interrupted") {
+          interruptedSteps.push(message[1]);
+        }
+      });
+      const starting = yield* h.thread
+        .startTurn("Hello")
+        .pipe(Effect.provide(Logger.layer([logger])), Effect.forkChild);
+      yield* Deferred.await(opened);
+      if (mode === "scope-close") {
+        yield* Scope.close(sessionScope, Exit.void);
+        assert.isTrue(Exit.isFailure(yield* Fiber.await(starting)));
+      } else {
+        yield* TestClock.adjust("2 minutes");
+        yield* Fiber.interrupt(starting);
+        assert.isTrue(
+          interruptedSteps.some(
+            (entry) => entry.step === "acquireQuery" && entry.durationMs === 120_000,
+          ),
+        );
+      }
+      assert.deepStrictEqual(log, [
+        `enter ${ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID}`,
+        "open query",
+        "exit",
+        "close query",
+      ]);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // 71afa5e3b5: once Claude initialized the session, a failed turn did not drop its prompt.
+  it.effect("keeps the prompt of a turn whose Claude process fails after init", () =>
+    Effect.gen(function* () {
+      const sessionInits = yield* Queue.unbounded<void>();
+      const h = yield* openFakeClaude({
+        onSessionInit: () => Queue.offer(sessionInits, undefined).pipe(Effect.asVoid),
+      });
+      const turnOptions = (ordinal: number) => ({
+        providerTurnOrdinal: ordinal,
+        nativeThreadHasTurns: false,
+      });
+      const first = yield* h.thread.startTurn("Attempt 1.", turnOptions(1));
+      yield* h.claude.failProcess(
+        0,
+        new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+          method: "fromAsyncIterable",
+          cause: new ClaudeAdapterV2.ClaudeCodeStartupExitError({
+            status: "Claude Code process exited with code 1",
+            guidance: "Check the server logs for the provider's output, then retry the turn.",
+            cause: new Error("Claude Code process exited with code 1"),
+          }),
+        }),
+      );
+      assert.equal((yield* first.awaitTerminal()).promptDropped, true);
+
+      const second = yield* h.thread.startTurn("Attempt 2.", turnOptions(2));
+      yield* h.claude.emitTo(1, F.init());
+      yield* Queue.take(sessionInits);
+      yield* h.claude.failProcess(
+        1,
+        new ClaudeAdapterV2.ClaudeAgentSdkQueryRunnerError({
+          method: "fromAsyncIterable",
+          cause: { status: 400 },
+        }),
+      );
+      assert.isUndefined((yield* second.awaitTerminal()).promptDropped);
+
+      yield* h.thread.startTurn("Attempt 3.", turnOptions(3));
+      assert.deepStrictEqual(
+        h.claude.openedInputs().map((input) => input.options.resume !== undefined),
+        [false, false, true],
+      );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // A steer's scheduled move waits on the pre-move Claude has not answered, then retries it.
+  it.effect("retries a subagent move after the steer's pending pre-move moved nothing", () =>
+    Effect.gen(function* () {
+      const TOOL_USE_ID = "toolu-steer-premove";
+      const calls: Array<string> = [];
+      const firstCall = yield* Deferred.make<void>();
+      const firstReply = yield* Deferred.make<boolean>();
+      const retried = yield* Deferred.make<void>();
+      const h = yield* openFakeClaude({
+        query: {
+          onBackgroundTasks: (toolUseId) =>
+            Effect.suspend(() => {
+              calls.push(toolUseId);
+              return calls.length === 1
+                ? Deferred.succeed(firstCall, undefined).pipe(
+                    Effect.andThen(Deferred.await(firstReply)),
+                  )
+                : Deferred.succeed(retried, undefined).pipe(Effect.as(true));
+            }),
+        },
+      });
+      const turn = yield* h.thread.startTurn("Audit the repo with a subagent.");
+      yield* h.claude.emitAndWait(
+        F.taskStarted({
+          taskId: "task-steer-premove",
+          toolUseId: TOOL_USE_ID,
+          description: "Audit",
+          subagentType: "general-purpose",
+          isBackgrounded: false,
+          taskType: "local_agent",
+          prompt: "Audit.",
+        }),
+      );
+      const steering = yield* turn.steer("Also check the docs.").pipe(Effect.forkChild);
+      yield* Deferred.await(firstCall);
+      // The steer waits at most 5 s on the pre-move before it is offered.
+      yield* TestClock.adjust("5 seconds");
+      yield* Fiber.join(steering);
+      yield* Deferred.succeed(firstReply, false);
+      const retry = yield* Deferred.await(retried).pipe(
+        Effect.timeoutOption("1 second"),
+        Effect.forkChild,
+      );
+      yield* TestClock.adjust("1 second");
+      assert.isTrue(Option.isSome(yield* Fiber.join(retry)));
+      assert.deepEqual(calls, [TOOL_USE_ID, TOOL_USE_ID]);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  // f8b9be7185: only end_turn and tool_use confirm an assistant's intent.
+  it.effect.each([
+    { reason: "end_turn", phase: "final_answer" },
+    { reason: "tool_use", phase: "commentary" },
+    { reason: "max_tokens", phase: undefined },
+    { reason: "stop_sequence", phase: undefined },
+    { reason: null, phase: undefined },
+    { reason: "end_turn", phase: "final_answer", resultOnly: true },
+  ] as const)(
+    "preserves only confirmed assistant intent from snapshot stop reason $reason",
+    (row) =>
+      Effect.gen(function* () {
+        const resultOnly = "resultOnly" in row;
+        const h = yield* openFakeClaude();
+        const turn = yield* h.thread.startTurn("Continue.");
+        if (!resultOnly) {
+          yield* h.claude.emit(
+            F.raw({
+              type: "assistant",
+              message: {
+                model: "claude-sonnet-4-6",
+                id: "msg_answer_phase",
+                type: "message",
+                role: "assistant",
+                content: [{ type: "text", text: "Working." }],
+                stop_reason: row.reason,
+                stop_sequence: null,
+                usage: zeroUsage,
+              },
+              parent_tool_use_id: null,
+            }),
+          );
+        }
+        yield* h.claude.emit(F.result({ result: "Done." }));
+        yield* turn.awaitTerminal();
+        const answer = h.harness
+          .eventsOf("turn_item.updated")
+          .flatMap((event) => (event.turnItem.type === "assistant_message" ? [event.turnItem] : []))
+          .at(-1);
+        assert.equal(answer?.phase, row.phase);
+        assert.equal(answer?.text, resultOnly ? "Done." : "Working.");
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
 });
