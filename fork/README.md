@@ -944,6 +944,8 @@ Push follow-ups to the same branch. For a partial sync resolution, use the scope
 
 ### Maintainer review of contributor PRs
 
+For a ready PR targeting `Alb11747/t3code:main`, maintainers may take over remaining work after two hours without contributor activity. Count from the latest opening, ready event, push, or substantive contributor edit or reply. Ignore bot reviews and CI updates. Check the timeline, head SHA and any active claim before starting and again before publishing. If the contributor resumes, coordinate before continuing. Preserve their commits and attribution, make follow-up commits on a maintainer branch, and keep the usual review, validation and sync gates. This permission does not authorize an automatic merge.
+
 Confirm the target is `Alb11747/t3code:main`. Check scope, issue and credits before accepting a contribution. Ask for missing attribution. Review the exact PR head with Claude or Neon and follow the independent review requirements for the risk involved. Record the reviewed SHA and model in the review, then append reviewer credit to the PR body. Recheck changed commits before merging.
 
 Treat the branch as untrusted. Inspect the diff and scripts before running anything. Validate in an isolated environment without maintainer credentials, live data or privileged workflows. Follow [the landing procedure](#adding-a-change) for the combined revision, including the sync guard and exact-commit receipt. Preserve human authorship and model trailers. Fast-forward `main` to the validated commit. The GitHub merge and squash buttons would create a different commit.

@@ -10,6 +10,7 @@ Universal fork defaults live in the root [AGENTS.md](../AGENTS.md#fork-rules). F
 - Check our open PRs against the upstream limit before filing. Prioritize high-value fixes, normally keep at most two PRs open on `pingdotgg/t3code`, and reserve the third slot for an important fix. Defer lower-priority PRs in the fork backlog.
 - Report verified upstream bugs even when they do not block the task, opening a bug-fix PR when applicable. Mark fork-only bugs in [CHANGES.md](CHANGES.md) and keep them out of upstream. Features, product changes and discussions stay fork-only unless asked.
 - Before preparing any upstream fix, reuse a matching open upstream issue or file one with the verified reproduction, even for a tiny fix. Link it in the PR. Branch from fetched `upstream/main` in its own worktree. Validate and review the exact head, recheck upstream before publishing, and run `contribution-triage` only as a dry run.
+- Maintainers may [take over an incoming fork PR](README.md#maintainer-review-of-contributor-prs) after two hours of contributor inactivity. Upstream and sync takeover rules are separate.
 - Never rebase or force-push a taken-over branch. Install the takeover pre-push guard per clone, check the PR timeline on each wake and before pushing, follow takeover waiting periods, and preserve the fork's copy with `Related-PR:`. Link new PRs and confirm a Lazarus Sol thread watches through merge or closure. Maintenance does not authorize merging ([PR maintenance](README.md#maintaining-your-upstream-prs)).
 
 ## Bugs and blockers
