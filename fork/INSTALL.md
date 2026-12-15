@@ -93,10 +93,7 @@ one copy at a time.
    agents and terminal commands.
 
 Updates come from `Alb11747/t3code`, including its upstream changes and fork
-patches. **Stable** does not receive these fork nightlies. Sync follows upstream's
-nightly releases (up to one every six hours); a new version appears after its
-checks and builds pass. Conflicts
-that need review can delay a release.
+patches. **Stable** does not receive these fork nightlies. The watchdog batches upstream nightlies weekly. Once the oldest missing nightly is 168 hours old, it targets the newest available nightly. Checks, builds and conflict resolution can delay publication.
 
 If an update fails, download the newest installer or AppImage from the same
 releases page and install it manually. Check that you launched the fork copy and
