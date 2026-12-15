@@ -108,10 +108,15 @@ describe("buildSidebarThreadMenuItems", () => {
     expect(disabled(items)).toEqual([
       "pin",
       "rename",
+      // Fork: editing context notes and changing auto-settle both require operate permission.
+      "context-note",
       "regenerate-title",
       "organize",
       "group",
       "move-workspace",
+      "auto-settle",
+      "auto-settle:enabled",
+      "auto-settle:disabled",
       "continue-elsewhere",
       "archive",
       "delete",

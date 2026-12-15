@@ -1375,10 +1375,16 @@ describe("sidebar thread hover card", () => {
     using stack = new DisposableStack();
     const activeProject = project("active");
     const machineName = "حاسوب المكتب الرئيسي في الطابق الثاني";
-    vi.mocked(useProjects).mockReturnValue([activeProject]);
-    vi.mocked(useQuietThreadShells).mockReturnValue([threadShell(activeProject.id, 0)]);
+    // Fork: machine labels appear only when visible threads span multiple environments.
+    const remoteProject = { ...project("remote"), environmentId: EnvironmentId.make("remote") };
+    vi.mocked(useProjects).mockReturnValue([activeProject, remoteProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      threadShell(activeProject.id, 0),
+      { ...threadShell(remoteProject.id, 1), environmentId: remoteProject.environmentId },
+    ]);
     vi.mocked(useEnvironmentIdentities).mockReturnValue([
       { environmentId: activeProject.environmentId, label: machineName },
+      { environmentId: remoteProject.environmentId, label: "Remote" },
     ]);
     stack.defer(() => vi.mocked(useEnvironmentIdentities).mockRestore());
     await using screen = await render(
