@@ -78,7 +78,7 @@ AGENTS.md.
 
 1. Search for an existing report or fix (_Fixing bugs_, step 1, and the [upstream posting rules](AGENTS.md#upstream-issues-and-pull-requests)). Link existing work and avoid duplicates. If a closed report still reproduces, follow step 3 and reference the closed report.
 2. For an urgent blocker, follow step 3 first and carry the fix in the fork or pinned candidate without waiting for review upstream. Local review and validation still apply. Otherwise wait for upstream review to settle before carrying the fix. With no fix yet, skip only the one failing test, with `// quarantine: <upstream issue URL> <why>` above it; file the issue first to get its URL.
-3. Before preparing any upstream fix, verify the reproduction using _Fixing bugs_, step 4. Reuse a matching open upstream issue or file one with the reproduction. If the PR is deferred or no upstream fix is planned, report the issue alone. Otherwise follow _Fixing bugs_ from step 2, link the issue in the PR and follow _Release lineage_ for when to carry the fix with its `Upstream-PR:` trailer. Link any upstream CI run that shows the failure. If you need to build a failing test, Sol (`gpt-6.2-sol` at `high`) can prepare it. Link the issue in the fork change's `CHANGES.md` entry.
+3. Before preparing any upstream fix, verify the reproduction using _Fixing bugs_, step 4. Reuse a matching open upstream issue or file one with the reproduction. If the PR is deferred or no upstream fix is planned, report the issue alone. Otherwise follow _Fixing bugs_ from step 2, link the issue in the PR and follow _Release lineage_ for when to carry the fix with its `Upstream-PR:` trailer. Link any upstream CI run that shows the failure. If you need to build a failing test, `gpt-astra` at medium effort can prepare it. Link the issue in the fork change's `CHANGES.md` entry.
 
 Stay within the [job budget](../AGENTS.md#hosts-and-safety) and use _A stuck sync_ for pinned requests instead of rerunning the original workflow.
 
@@ -684,11 +684,11 @@ in dry-run mode to check scope and evidence. Our issue-first rule applies even w
    Then recheck the issue state and comment with the PR link only if the issue is still open.
 
 5. Call `link_pull_request` from the thread that opened the PR, then hand
-   watching to a Sol thread on **Lazarus**: `t3_thread_launch` with model `gpt-sol` on
+   watching to an Astra thread on **Lazarus**: `t3_thread_launch` with model `gpt-astra` at medium effort on
    provider `codex`, an `existing_worktree` workspace on the PR branch, and a
    message to link the PR, call `watch_pull_request`, and handle follow-ups
    with the `babysit-pr` skill until it merges or closes, subject to the takeover
-   rules below. If you are Sol running on Lazarus, call
+   rules below. If you are already running `gpt-astra` at medium effort on Lazarus, call
    `watch_pull_request` in your own thread instead. From another machine, use
    `t3_environment_links` to find Lazarus and pass its `environmentId` when
    creating the maintenance thread and its watch. Confirm `watching: true`
@@ -743,7 +743,7 @@ reverts commits whose `Upstream-PR` also appears in a fork commit's
 Open PRs authored by `Alb11747` against `pingdotgg/t3code` should keep receiving
 maintenance after their initial submission. Handle existing conflicts, check
 failures and actionable review findings with the `babysit-pr` skill, then leave
-the watching Sol thread's `watch_pull_request` (step 5 of _Fixing bugs_) active
+the watching Astra thread's `watch_pull_request` (step 5 of _Fixing bugs_) active
 until the PR merges or closes. Update local validation for scoped follow-ups. Use an explicit lease after rebasing only on branches never taken over. Reuse upstream CI for
 overlapping coverage; additional fork hosted checks are optional. After the
 fork release, update the fork's copy only for follow-ups that _Release
@@ -796,7 +796,7 @@ its `Upstream-PR:` trailer. A `Related-PR:` trailer keeps the patch.
    (`sync/candidate` into `upstream-main`) instead. Ship one by running
    **Fork sync** with `mode=promote` and `candidate_sha=<full reviewed SHA>`;
    promotion fails if `sync/candidate` changed since review. Merging the PR does nothing.
-   A candidate is reviewed locally by a subagent: the resolver's own review in `T3-RESOLVER.md` step 7 (Sol, or Opus when the model pick chose Opus), or `delegate_task` to Sol at `xhigh` when you take a sync over. Codex's GitHub code review also reviews these PRs when automatic review is on for this repository in ChatGPT's Codex settings. That draws on the plan's Code Review usage, which is separate from its other Codex usage and can run out. It is a second look: when that usage is used up, skip it and go on with the local review alone, without waiting or asking; Codex ignores `@codex` comments from the workflow's bot.
+   A candidate is reviewed locally by a subagent: the resolver's own review in `T3-RESOLVER.md` step 7 (Astra at medium effort, or Opus when the model pick chose Opus), or `delegate_task` to `gpt-astra` at medium effort when you take a sync over. Codex's GitHub code review also reviews these PRs when automatic review is on for this repository in ChatGPT's Codex settings. That draws on the plan's Code Review usage, which is separate from its other Codex usage and can run out. It is a second look: when that usage is used up, skip it and go on with the local review alone, without waiting or asking; Codex ignores `@codex` comments from the workflow's bot.
 
 Workflow modes are `sync` (default, including the watchdog's), `resume` (the resolver
 dispatches with a full `candidate_sha` and numeric `request_run_id`), and
@@ -844,7 +844,7 @@ One agent owns it: if another agent claimed it on the issue within the last thre
 
 Keep the recorded `main_sha` and `upstream_sha` through recovery. Before reclaiming a stalled request, check ownership, the resolver ledger, saved work, the candidate branch and review activity. Preserve existing work and escalate blocked decisions to the owner. Age alone never authorizes closing or retargeting a request. Only an explicit owner decision can abandon the batch or change its upstream target.
 
-The standing resolver maintainer (the `maintainer-thread` in _T3 webhook setup_) uses the resolver's model rule. Before it claims a request it reads `model-pick.json` in the resolver state folder, which the resolver run that woke it wrote. If that file is missing or more than six hours old, it applies the same rule to `t3_usage` itself. If the pick is not its own model, it switches itself to the picked model at medium effort (`t3_thread_configure` `modelSelection` on its own thread), queues itself a message to continue with `t3_thread_send` `mode: "queue"` and ends the turn, because the new model applies from the next turn. It is woken hours apart, so its cache is usually cold and the switch rewrites nothing; if its cache is warm in the middle of a request, it finishes that request on its current model first. Handing the work to a child instead would still spend the maintainer's own provider on relaying. Fetch `origin` before each push to `main` or `sync/candidate`, and stop if either moved without you.
+The standing resolver maintainer (the `maintainer-thread` in _T3 webhook setup_) uses the resolver's model rule. Before it claims a request it reads `model-pick.json` in the resolver state folder, which the resolver run that woke it wrote. If that file is missing or more than six hours old, it applies the same rule to `t3_usage` itself. For a fresh `astra` or legacy `sol` pick, use `gpt-astra` at medium effort and ignore the saved model slug. For `opus`, keep using `claude-opus` at medium effort. If the pick is not its own model, it switches itself to the picked model at medium effort (`t3_thread_configure` `modelSelection` on its own thread), queues itself a message to continue with `t3_thread_send` `mode: "queue"` and ends the turn, because the new model applies from the next turn. It is woken hours apart, so its cache is usually cold and the switch rewrites nothing; if its cache is warm in the middle of a request, it finishes that request on its current model first. Handing the work to a child instead would still spend the maintainer's own provider on relaying. Fetch `origin` before each push to `main` or `sync/candidate`, and stop if either moved without you.
 
 Where the fix goes:
 
@@ -968,10 +968,10 @@ skips deliveries held longer than 60 minutes. The fixed prompt directs each run
 to the dedicated blobless clone at `/root/Local/Agents/Work/t3code-fork-resolver/repo`.
 
 Its check script, [`t3-resolver/model-pick.js`](scripts/t3-resolver/model-pick.js)
-(paste it as the task's script with `schedule_task`), picks each run's model
+(refresh the task's stored script with `schedule_task` whenever this file changes), picks each run's model
 from usage. The user prefers Opus for now, with Codex as the fallback when
 Claude is much further ahead of pace, so the default is Opus (latest, medium)
-and Sol (latest, medium) runs only when Codex's spare capacity beats Claude's by
+and Astra (`gpt-astra`, medium) runs only when Codex's spare capacity beats Claude's by
 more than 0.3. Spare capacity is the remaining weekly share ÷ the remaining time
 share of the window, weighted by plan size over the accounts a run would use
 (the router's accounts for Claude); 1 is on pace, below 1 is ahead. A

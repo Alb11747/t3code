@@ -1,6 +1,6 @@
 // Check script for the "Fork sync conflict resolver" scheduled task (fork/README.md, T3 webhook
 // setup). Paste it as the task's script. It picks the run's model from usage and never skips:
-// a skipped run stalls fork main. Opus is the default; Sol runs only when Codex has clearly more
+// a skipped run stalls fork main. Opus is the default; Astra runs only when Codex has clearly more
 // spare weekly capacity than Claude. It also saves the pick for the maintainer thread.
 const MARGIN = 0.3;
 const WEEK_MS = 7 * 24 * 3600 * 1000;
@@ -52,14 +52,14 @@ try {
   claude = spare("claudeAgent");
   codex = spare("codex");
   if (claude === null || codex === null) reason = "usage unreadable, default Opus";
-  else if (codex - claude > MARGIN) pick = "sol";
+  else if (codex - claude > MARGIN) pick = "astra";
   reason ??= `spare Claude ${claude.toFixed(2)}, Codex ${codex.toFixed(2)}, margin ${MARGIN}`;
 } catch (error) {
   reason = `usage check failed (${error.message}), default Opus`;
 }
 const model =
-  pick === "sol"
-    ? choice("codex", "Sol", "reasoningEffort")
+  pick === "astra"
+    ? choice("codex", "Astra", "reasoningEffort")
     : choice("claudeAgent", "Opus", "effort");
 if (model === null) reason += `; no ${pick} model listed, task default`;
 
