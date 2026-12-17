@@ -24,6 +24,7 @@ const testState = vi.hoisted(() => ({
   clipboard: vi.fn(),
   sessionAtom: null as unknown,
   configAtom: null as unknown,
+  configAtoms: new Map<string, unknown>(),
   serverVersions: new Map<string, string>(),
 }));
 
@@ -67,7 +68,8 @@ vi.mock(import("~/state/server"), async (original) => {
     ...actual,
     serverEnvironment: {
       ...actual.serverEnvironment,
-      configValueAtom: (() => testState.configAtom) as never,
+      configValueAtom: ((environmentId: string) =>
+        testState.configAtoms.get(environmentId) ?? testState.configAtom) as never,
     },
   };
 });
@@ -114,9 +116,17 @@ function setup(): Disposable {
   testState.serverVersions.clear();
   sessionAtom = Atom.make<SessionResult>(AsyncResult.success(currentSession));
   testState.sessionAtom = sessionAtom;
-  testState.configAtom = Atom.make({ environment: { serverVersion: "0.0.30" } });
+  testState.configAtoms.clear();
+  testState.configAtom = serverConfig("0.0.30");
   resetConfirmDialogForTests();
   return { [Symbol.dispose]: resetConfirmDialogForTests };
+}
+
+function serverConfig(
+  serverVersion: string,
+  serverSelfUpdate: "boot-service" | "respawn" | "desktop-managed" = "boot-service",
+) {
+  return Atom.make({ environment: { serverVersion, capabilities: { serverSelfUpdate } } });
 }
 
 function renderUpdate(element: ReactNode) {
@@ -152,8 +162,14 @@ describe("ServerUpdateAction", () => {
   runServerUpdateActionBrowserForkSuite({
     setup,
     configure: (target, current) => {
-      if (current) testState.configAtom = Atom.make({ environment: { serverVersion: current } });
+      if (current) testState.configAtom = serverConfig(current);
       testState.updateServer.mockResolvedValue(success("boot-service", target));
+    },
+    forgetServerVersion: () => {
+      testState.configAtom = Atom.make(null);
+    },
+    reconnectAs: (serverVersion, selfUpdate) => {
+      testState.configAtom = serverConfig(serverVersion, selfUpdate);
     },
     renderAction,
     renderOutdated: (fromVersion, targetVersion) =>
@@ -226,7 +242,10 @@ describe("ServerUpdatesAction", () => {
     },
   ];
 
-  const mount = (batch = targets) => renderUpdate(<ServerUpdatesAction targets={batch} />);
+  const mount = (batch = targets) => {
+    testState.configAtoms.set("batch-b", serverConfig("0.0.30", "respawn"));
+    return renderUpdate(<ServerUpdatesAction targets={batch} />);
+  };
 
   it("names a failed machine while letting the other machine complete", async () => {
     using _state = setup();

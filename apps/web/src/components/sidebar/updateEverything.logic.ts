@@ -16,7 +16,12 @@ import {
   type ServerConfig,
   type ServerSelfUpdateCapability,
 } from "@t3tools/contracts";
-import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import {
+  cliReleaseChannelOf,
+  desktopUpdateChannelOf,
+  isForkCliReleaseVersion,
+  leavesForkImplicitly,
+} from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import { msg, plural, part } from "gt-react";
 
@@ -97,6 +102,8 @@ export function resolveFleetTargetVersion(
   registryVersion: string | null,
 ): string {
   return registryVersion !== null &&
+    // npm holds only upstream builds; a fork fleet follows the fork release this app found.
+    isForkCliReleaseVersion(registryVersion) === isForkCliReleaseVersion(appTarget) &&
     cliReleaseChannelOf(registryVersion) === cliReleaseChannelOf(appTarget) &&
     compareSemverVersions(registryVersion, appTarget) > 0
     ? registryVersion
@@ -136,6 +143,14 @@ export function collectServerUpdateTargets(
     const unavailable = unavailableReason(machine, resolve);
     if (config === null || unavailable !== null) {
       skip(unavailable ?? resolve(msg("not connected")));
+      continue;
+    }
+    // The host refuses this too, but an older fork host does not.
+    if (
+      selfUpdate !== "desktop-managed" &&
+      leavesForkImplicitly(config.environment.serverVersion, serverTargetVersion)
+    ) {
+      skip(resolve(msg("runs a fork build")));
       continue;
     }
     const managedDenial = managedMachineUpdateDenial(
@@ -398,6 +413,15 @@ export function collectChannelSwitchTargets(
     const move = trackSwitchMove(config, sameTrack, resolve);
     if ("skip" in move) {
       skip(move.skip);
+      continue;
+    }
+    // The host refuses this too, but an older fork host does not; desktop-managed hosts install
+    // from their own app's feed.
+    if (
+      move.selfUpdate !== "desktop-managed" &&
+      leavesForkImplicitly(serverVersion, release.version)
+    ) {
+      skip(resolve(msg("runs a fork build")));
       continue;
     }
     const blocked = channelSwitchBlockReason(

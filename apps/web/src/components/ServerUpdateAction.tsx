@@ -34,7 +34,12 @@ import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { serverEnvironment, updateOutdatedServer } from "~/state/server";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { manualServerUpdateCommand, serverUpdateTargetVersion } from "~/versionSkew";
+import { manualServerUpdateCommand } from "~/versionSkew";
+import {
+  plannedServerUpdate,
+  requestedServerUpdate,
+  requestedServerUpdateRefusal,
+} from "~/versionSkew.fork";
 import { useServerConfigs } from "~/state/entities";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { environmentPresentations } from "~/state/presentation";
@@ -144,16 +149,26 @@ export function useServerUpdate() {
       pendingUpdateEnvironmentIds.has(environmentId)
     )
       return { status: "skipped" };
+    const requested = plannedServerUpdate(
+      { selfUpdate, targetVersion },
+      appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
+    );
+    if ("refusal" in requested) {
+      const message = requestedServerUpdateRefusal(requested.refusal, targetVersion);
+      if (!quiet) {
+        toastManager.add({
+          type: "error",
+          title: m(msg`${{ serverLabel }} not updated`),
+          description: message,
+        });
+      }
+      return { status: "failed", message };
+    }
     pendingUpdateEnvironmentIds.add(environmentId);
     const result = await updateServer({
       environmentId,
       input: {
-        targetVersion: serverUpdateTargetVersion(
-          targetVersion,
-          selfUpdate,
-          appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))?.environment
-            .serverVersion,
-        ),
+        targetVersion: requested.targetVersion,
         ...(target.channel === undefined ? {} : { channel: target.channel }),
         ...(target.targetDatabaseMigration === undefined
           ? {}
@@ -471,10 +486,19 @@ export function OutdatedServerUpdateAction({
   const update = useAtomCommand(updateOutdatedServer, { reportFailure: false });
   const handleUpdate = async () => {
     if (pendingUpdateEnvironmentIds.has(environmentId)) return;
+    const requested = requestedServerUpdate(targetVersion, null, fromVersion);
+    if ("refusal" in requested) {
+      toastManager.add({
+        type: "error",
+        title: m(msg`${{ serverLabel }} not updated`),
+        description: requestedServerUpdateRefusal(requested.refusal, targetVersion),
+      });
+      return;
+    }
     pendingUpdateEnvironmentIds.add(environmentId);
     const result = await update({
       environmentId,
-      input: { targetVersion: serverUpdateTargetVersion(targetVersion, null, fromVersion) },
+      input: { targetVersion: requested.targetVersion },
       ...(fromVersion === undefined ? {} : { fromVersion }),
     });
     pendingUpdateEnvironmentIds.delete(environmentId);

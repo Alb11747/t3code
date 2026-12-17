@@ -3,6 +3,7 @@ import {
   cliReleaseAssetUrl,
   cliReleaseChannelOf,
   cliReleaseIndexPageUrl,
+  leavesForkImplicitly,
 } from "./cliRelease.ts";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -35,5 +36,18 @@ describe("cliRelease", () => {
     expect(cliReleaseChannelOf("1.2.3-nightly.20260911.4.fork.2")).toBe("nightly");
     expect(cliReleaseChannelOf("1.2.3-preview.20260911.4")).toBe("preview");
     expect(cliReleaseChannelOf("1.2.3-rc.1")).toBe("stable");
+  });
+
+  // On Dec 17, 2026 a fork desktop sent upstream npm's newer nightly to a fork service host.
+  it("lets fork builds leave the fork only by switching tracks", () => {
+    const fork = "0.1.17-nightly.20261214.6183.fork.1";
+    expect(leavesForkImplicitly(fork, "0.1.17-nightly.20261217.6360")).toBe(true);
+    expect(leavesForkImplicitly(fork, "0.1.17-preview.20261217.6360")).toBe(true);
+    expect(leavesForkImplicitly("0.1.17-preview.20261214.6183.fork", "0.1.17")).toBe(true);
+    expect(leavesForkImplicitly(fork, "0.1.16")).toBe(false);
+    expect(leavesForkImplicitly(fork, "0.1.17-nightly.20261217.6360.fork")).toBe(false);
+    expect(
+      leavesForkImplicitly("0.1.17-nightly.20261214.6183", "0.1.17-nightly.20261217.6360"),
+    ).toBe(false);
   });
 });

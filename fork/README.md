@@ -1059,6 +1059,10 @@ Follow the [release and install rules](AGENTS.md#syncs-and-releases).
   newest fork release would roll every install back. The release workflow
   fails instead of publishing it, and also refuses a rebuild with no new
   upstream nightly or fork patches.
+- A server moved to an upstream build cannot go back to an older fork
+  release: the newer upstream migrations block it at startup and in the
+  update preflight. Restore it forward with a fork release built on that
+  upstream nightly or later, whose migration history matches the database.
 - The update feed is this repository's releases, set at build time from
   `GITHUB_REPOSITORY`. The app keeps upstream's app ID, so installing a fork
   build replaces official T3 Code and keeps its data.

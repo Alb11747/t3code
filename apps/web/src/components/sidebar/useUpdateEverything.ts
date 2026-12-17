@@ -1,7 +1,11 @@
 import { msg, useMessages } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { connectionErrorText } from "@t3tools/client-runtime/connection";
-import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
+import {
+  cliReleaseChannelOf,
+  desktopUpdateChannelOf,
+  isForkCliReleaseVersion,
+} from "@t3tools/shared/cliRelease";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { Atom } from "effect/reactivity";
 
@@ -13,7 +17,9 @@ import { environmentIdsKey } from "~/state/environmentAtomList";
 import { npmReleaseAtom } from "~/state/npmRelease";
 import { environmentUpdateStatesAtom, serverEnvironment } from "~/state/server";
 import { environmentSessionStatesAtom } from "~/state/session";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useAtomCommand } from "~/state/use-atom-command";
+import { plannedServerUpdate } from "~/versionSkew.fork";
 import { getProviderUpdateRunOutcome } from "../ProviderUpdateLaunchNotification.logic";
 import { useProviderUpdates } from "../ProviderUpdatesAction";
 import { canUpdateServer, type ServerUpdateOutcome, useServerUpdate } from "../ServerUpdateAction";
@@ -83,12 +89,13 @@ export function useUpdateEverything(
     updateState: updateStates[index]!,
   }));
   // Servers follow the registry only when this app updates in the same run, so they never move
-  // ahead of it. Preview builds have no registry track. A managed fleet can install from an update
-  // mirror that trails the registry, so it keeps the version this app found.
+  // ahead of it. Preview builds have no registry track, and npm has no fork builds. A managed fleet
+  // can install from an update mirror that trails the registry, so it keeps the version this app found.
   const registry = useAtomValue(
     lookUpNewest &&
       localUpdateVersion !== null &&
       cliReleaseChannelOf(APP_VERSION) !== "preview" &&
+      !isForkCliReleaseVersion(APP_VERSION) &&
       machines.every((machine) => machine.serverConfig?.managedPolicy === undefined)
       ? npmReleaseAtom(desktopUpdateChannelOf(APP_VERSION))
       : noRegistryLookupAtom,
@@ -219,19 +226,24 @@ export function useUpdateEverything(
             ? {
                 stageServers: () =>
                   new Map(
-                    servers
-                      .filter(
-                        (server) =>
-                          machines.find((machine) => machine.environmentId === server.environmentId)
-                            ?.serverConfig?.environment.capabilities.serverUpdateStaging === true,
-                      )
-                      .map((server) => [
-                        server.environmentId,
-                        stageServerUpdate({
-                          environmentId: server.environmentId,
-                          input: { targetVersion: server.targetVersion, stageOnly: true },
-                        }),
-                      ]),
+                    servers.flatMap((server) => {
+                      const config = appAtomRegistry.get(
+                        serverEnvironment.configValueAtom(server.environmentId),
+                      );
+                      if (config?.environment.capabilities.serverUpdateStaging !== true) return [];
+                      // Unstaged servers still go through the same check when they update.
+                      const requested = plannedServerUpdate(server, config);
+                      if ("refusal" in requested) return [];
+                      return [
+                        [
+                          server.environmentId,
+                          stageServerUpdate({
+                            environmentId: server.environmentId,
+                            input: { targetVersion: requested.targetVersion, stageOnly: true },
+                          }),
+                        ] as const,
+                      ];
+                    }),
                   ),
               }
             : {}),

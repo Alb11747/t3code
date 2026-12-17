@@ -2,6 +2,7 @@ import { resolveServerConfigVersionMismatch } from "./versionSkew";
 import { EnvironmentId } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 import { manualServerUpdateCommand, serverUpdateTargetVersion } from "./versionSkew";
+import { plannedServerUpdate, requestedServerUpdate } from "./versionSkew.fork";
 
 export function runVersionSkewForkSuite({ branding }: { branding: { APP_VERSION: string } }) {
   it("keeps fork versions for desktop feeds and upstream versions for server installs", () => {
@@ -53,6 +54,73 @@ export function runVersionSkewForkSuite({ branding }: { branding: { APP_VERSION:
     expect(
       resolveServerConfigVersionMismatch({ environment: { ...environment, serverVersion: fork } }),
     ).toBeNull();
+  });
+
+  it("sends a fork host no upstream nightly and a service host nothing without its version", () => {
+    const upstream = "0.1.17-nightly.20261217.6360";
+    const forkHost = "0.1.17-nightly.20261214.6183.fork.1";
+    const fork = "0.1.17-nightly.20261214.6183.fork.4";
+    expect(requestedServerUpdate(upstream, "boot-service", forkHost)).toEqual({
+      refusal: "leaves-fork",
+    });
+    expect(requestedServerUpdate("0.1.17-preview.20261217.6360", null, forkHost)).toEqual({
+      refusal: "leaves-fork",
+    });
+    expect(requestedServerUpdate(fork, "boot-service", undefined)).toEqual({
+      refusal: "unknown-version",
+    });
+    expect(requestedServerUpdate(fork, null, undefined)).toEqual({ refusal: "unknown-version" });
+    expect(requestedServerUpdate(fork, "boot-service", forkHost)).toEqual({ targetVersion: fork });
+    // The Stable switch keeps its database check on the host.
+    expect(requestedServerUpdate("0.1.18", "boot-service", forkHost)).toEqual({
+      targetVersion: "0.1.18",
+    });
+    // Upstream hosts keep the upstream mapping; desktop-managed hosts use their own feed.
+    expect(requestedServerUpdate(fork, "boot-service", "0.1.17-nightly.20261210.6100")).toEqual({
+      targetVersion: "0.1.17-nightly.20261214.6183",
+    });
+    expect(requestedServerUpdate(upstream, "desktop-managed", forkHost)).toEqual({
+      targetVersion: upstream,
+    });
+    expect(requestedServerUpdate(fork, "desktop-managed", undefined)).toEqual({
+      targetVersion: fork,
+    });
+  });
+
+  it("re-reads capability and version together before sending a planned update", () => {
+    const upstream = "0.1.17-nightly.20261217.6360";
+    const forkHost = "0.1.17-nightly.20261214.6183.fork.1";
+    const config = (
+      serverVersion: string,
+      serverSelfUpdate?: "boot-service" | "desktop-managed",
+    ) => ({
+      environment: {
+        environmentId: EnvironmentId.make("server"),
+        label: "server",
+        platform: { os: "linux", arch: "x64" } as const,
+        serverVersion,
+        capabilities: {
+          repositoryIdentity: true,
+          ...(serverSelfUpdate ? { serverSelfUpdate } : {}),
+        },
+      },
+    });
+    const planned = { selfUpdate: "desktop-managed", targetVersion: upstream } as const;
+    expect(plannedServerUpdate(planned, config(forkHost, "desktop-managed"))).toEqual({
+      targetVersion: upstream,
+    });
+    // An older fork service reconnected where a desktop app was.
+    expect(plannedServerUpdate(planned, config(forkHost, "boot-service"))).toEqual({
+      refusal: "changed",
+    });
+    expect(plannedServerUpdate(planned, config(forkHost))).toEqual({ refusal: "changed" });
+    expect(plannedServerUpdate(planned, null)).toEqual({ refusal: "unknown-version" });
+    expect(
+      plannedServerUpdate(
+        { selfUpdate: "boot-service", targetVersion: upstream },
+        config(forkHost, "boot-service"),
+      ),
+    ).toEqual({ refusal: "leaves-fork" });
   });
 
   it("does not keep offering an upstream server its client's fork-only patches", () => {

@@ -108,6 +108,20 @@ export function crossesReleaseTrack(fromVersion: string, toVersion: string): boo
   return from !== to && from !== "preview" && to !== "preview";
 }
 
+export function isForkCliReleaseVersion(version: string): boolean {
+  return upstreamCliReleaseVersion(version) !== version;
+}
+
+/** Fork builds leave the fork only by switching tracks, which checks the database first; any other
+ * move to an upstream build would silently swap fork and upstream (fork rule release-continuity). */
+export function leavesForkImplicitly(fromVersion: string, toVersion: string): boolean {
+  return (
+    isForkCliReleaseVersion(fromVersion) &&
+    !isForkCliReleaseVersion(toVersion) &&
+    !crossesReleaseTrack(fromVersion, toVersion)
+  );
+}
+
 /** The desktop update track a build belongs to. Preview builds have no feed and read as Stable. */
 export function desktopUpdateChannelOf(version: string): "latest" | "nightly" {
   return cliReleaseChannelOf(version) === "nightly" ? "nightly" : "latest";

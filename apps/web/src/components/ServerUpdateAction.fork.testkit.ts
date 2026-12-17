@@ -8,11 +8,19 @@ export function runServerUpdateActionBrowserForkSuite({
   renderOutdated,
   click,
   updates,
+  forgetServerVersion,
+  reconnectAs,
 }: {
   setup: () => Disposable;
   configure: (target: string, current?: string) => void;
-  renderAction: (input: { targetVersion: string }) => Promise<Screen>;
-  renderOutdated: (fromVersion: string, targetVersion: string) => Promise<Screen>;
+  forgetServerVersion: () => void;
+  reconnectAs: (serverVersion: string, selfUpdate: "boot-service" | "desktop-managed") => void;
+  renderAction: (input: {
+    targetVersion: string;
+    selfUpdate?: "boot-service" | "desktop-managed";
+    desktopAppUpdate?: boolean;
+  }) => Promise<Screen>;
+  renderOutdated: (fromVersion: string | undefined, targetVersion: string) => Promise<Screen>;
   click: (screen: Screen, name?: string) => Promise<void>;
   updates: () => readonly unknown[];
 }) {
@@ -53,5 +61,44 @@ export function runServerUpdateActionBrowserForkSuite({
       fromVersion,
       input: { targetVersion },
     });
+  });
+
+  // On Dec 17, 2026 a fork desktop moved a fork service host to upstream npm's newer nightly.
+  it("sends nothing that would move a fork host to an upstream nightly", async () => {
+    using _setup = setup();
+    const upstream = "0.1.17-nightly.20261217.6360";
+    configure(upstream, "0.1.17-nightly.20261214.6183.fork.1");
+    await using screen = await renderAction({ targetVersion: upstream });
+    await click(screen, "Update");
+    expect(updates()).toEqual([]);
+  });
+
+  it("sends nothing while a service host's version is unknown", async () => {
+    using _setup = setup();
+    const fork = "0.0.46-nightly.20261015.3176.fork.3";
+    configure(fork);
+    forgetServerVersion();
+    await using action = await renderAction({ targetVersion: fork });
+    await click(action, "Update");
+    await using outdated = await renderOutdated(undefined, fork);
+    await click(outdated);
+    expect(updates()).toEqual([]);
+  });
+
+  it("sends nothing to a host that reconnected as a different kind of server", async () => {
+    using _setup = setup();
+    const upstream = "0.1.17-nightly.20261217.6360";
+    configure(upstream);
+    // Offered while a desktop app answered; an older fork service took its place since.
+    reconnectAs("0.1.17-nightly.20261214.6183.fork.1", "boot-service");
+    await using screen = await renderAction({
+      targetVersion: upstream,
+      selfUpdate: "desktop-managed",
+      desktopAppUpdate: true,
+    });
+    await click(screen, "Update");
+    reconnectAs("0.1.17-nightly.20261214.6183.fork.1", "desktop-managed");
+    await click(screen, "Update");
+    expect(updates()).toHaveLength(1);
   });
 }

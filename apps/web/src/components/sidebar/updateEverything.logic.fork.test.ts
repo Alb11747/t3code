@@ -1,6 +1,11 @@
 import { EnvironmentId, type ServerSelfUpdateCapability } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { collectServerUpdateTargets, type UpdateEverythingMachine } from "./updateEverything.logic";
+import {
+  collectChannelSwitchTargets,
+  collectServerUpdateTargets,
+  resolveFleetTargetVersion,
+  type UpdateEverythingMachine,
+} from "./updateEverything.logic";
 function machine(
   id: string,
   serverVersion: string,
@@ -60,6 +65,80 @@ describe("collectServerUpdateTargets", () => {
       expect(skipped).toEqual([]);
     },
   );
+});
+// On Dec 17, 2026 npm's newer upstream nightly replaced a fork app's target, so a fork service
+// host was moved to the upstream build.
+describe("fork fleets and npm releases", () => {
+  const forkApp = "0.1.17-nightly.20261214.6183.fork.4";
+  const forkHost = "0.1.17-nightly.20261214.6183.fork.1";
+  const npmNightly = "0.1.17-nightly.20261217.6360";
+
+  it("keeps a fork fleet on the fork release even with a newer npm nightly", () => {
+    const fleet = resolveFleetTargetVersion(forkApp, npmNightly);
+    expect(fleet).toBe(forkApp);
+    expect(resolveFleetTargetVersion("0.1.17-nightly.20261214.6183", npmNightly)).toBe(npmNightly);
+    const { targets } = collectServerUpdateTargets(
+      [
+        machine("fork-service", forkHost, "boot-service"),
+        machine("upstream-service", "0.1.17-nightly.20261210.6100", "boot-service"),
+        machine("fork-desktop", forkHost, "desktop-managed"),
+      ],
+      fleet,
+    );
+    expect(targets.map((target) => [target.serverLabel, target.targetVersion])).toEqual([
+      ["fork-service", forkApp],
+      ["upstream-service", "0.1.17-nightly.20261214.6183"],
+      ["fork-desktop", forkApp],
+    ]);
+  });
+
+  it("skips a fork service host for an already upstream target", () => {
+    const { targets, skipped } = collectServerUpdateTargets(
+      [
+        machine("fork-service", forkHost, "boot-service"),
+        machine("upstream-service", "0.1.17-nightly.20261210.6100", "boot-service"),
+        machine("fork-desktop", forkHost, "desktop-managed"),
+      ],
+      npmNightly,
+    );
+    expect(targets.map((target) => [target.serverLabel, target.targetVersion])).toEqual([
+      ["upstream-service", npmNightly],
+      ["fork-desktop", npmNightly],
+    ]);
+    expect(skipped).toEqual([
+      expect.objectContaining({ label: "fork-service", reason: "runs a fork build" }),
+    ]);
+  });
+
+  it("moves fork service hosts to upstream only by switching to Stable", () => {
+    const nightly = { channel: "nightly" as const, version: npmNightly, databaseMigration: 151 };
+    const switched = collectChannelSwitchTargets(
+      [
+        machine("fork-service", forkHost, "boot-service"),
+        machine("upstream-service", "0.1.17-nightly.20261210.6100", "boot-service"),
+      ],
+      nightly,
+    );
+    expect(switched.targets.map((target) => target.serverLabel)).toEqual(["upstream-service"]);
+    expect(switched.skipped).toEqual([
+      expect.objectContaining({ label: "fork-service", reason: "runs a fork build" }),
+    ]);
+
+    const withMigration = machine("fork-service", forkHost, "boot-service");
+    const stable = collectChannelSwitchTargets(
+      [
+        {
+          ...withMigration,
+          serverConfig: {
+            ...withMigration.serverConfig!,
+            environment: { ...withMigration.serverConfig!.environment, databaseMigration: 137 },
+          },
+        },
+      ],
+      { channel: "latest", version: "0.1.18", databaseMigration: 151 },
+    );
+    expect(stable.targets.map((target) => target.targetVersion)).toEqual(["0.1.18"]);
+  });
 });
 describe("countRestartingThreads", () => {
   it("separates stalling threads from running threads", async () => {
