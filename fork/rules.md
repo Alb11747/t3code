@@ -16,7 +16,7 @@ Unread FYIs alone never keep a child working, a parent waiting or a settlement r
 
 ### fyi-history
 
-The recipient's ordinary message history shows each direct agent FYI once a prompt carries it, under that run, with its local sender. The entry says only that the FYI was attached to the prompt, never that the agent received or read it. A pending, restored or uncertain FYI appears only in the inbox count. History adds no linked environment's sender thread ID.
+The recipient's ordinary message history shows each standalone direct agent FYI once it is attached to a run, under that run, with its local sender. The entry says only that the FYI was attached to the run, never that the agent received or read it. FYIs coalesced into a reporting thread's report stay inside that report. A pending, restored or uncertain FYI appears only in the inbox count. History adds no linked environment's sender thread ID.
 
 ### steer-delivery
 

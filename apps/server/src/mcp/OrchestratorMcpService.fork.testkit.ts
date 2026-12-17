@@ -349,7 +349,12 @@ export function runForkChildLookup<E, F, X>({
     const thread = liveThreadShell(ThreadId.make("mcp:fyi-reader"));
     const shells = [thread];
     const runId = RunId.make("run:fyi-reader:1");
-    const fyi = (id: string, source: Record<string, string>, status = "completed") => ({
+    const fyi = (
+      id: string,
+      source: Record<string, string>,
+      status = "completed",
+      detail = "FYI body",
+    ) => ({
       position: Number(id),
       visibility: "local",
       sourceThreadId: thread.id,
@@ -363,7 +368,7 @@ export function runForkChildLookup<E, F, X>({
         source: { kind: "agent_fyi", ...source },
         outcome: "updated",
         summary: "Sender",
-        detail: "FYI body",
+        detail,
         updatedAt: thread.updatedAt,
       },
     });
@@ -371,6 +376,8 @@ export function runForkChildLookup<E, F, X>({
       fyi("0", { threadId: "thread:local-sender" }),
       fyi("1", { threadId: "thread:remote-sender", environmentId: "env-remote" }),
       fyi("2", { threadId: "thread:local-sender" }, "pending"),
+      // Two-byte characters overflow the read budget, so the item is cut to fit.
+      fyi("3", { threadId: "thread:local-sender" }, "completed", "é".repeat(20_000)),
     ];
     const scope: McpInvocationScope = {
       ...client,
@@ -383,7 +390,11 @@ export function runForkChildLookup<E, F, X>({
     };
     return Effect.gen(function* () {
       const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
-      const result = yield* mcp.readThread(scope, { threadId: thread.id, afterPosition: -1 });
+      const result = yield* mcp.readThread(scope, {
+        threadId: thread.id,
+        afterPosition: -1,
+        limit: 3,
+      });
       assert.deepEqual(
         result.items.map(({ runId, senderThreadId, title, text }) => ({
           runId,
@@ -395,18 +406,25 @@ export function runForkChildLookup<E, F, X>({
           {
             runId,
             senderThreadId: ThreadId.make("thread:local-sender"),
-            title: "FYI attached to this run's prompt (not a read receipt)",
+            title: "FYI attached to this run (not a read receipt)",
             text: "Sender\nFYI body",
           },
           {
             runId,
             senderThreadId: undefined,
-            title: "FYI attached to this run's prompt (not a read receipt)",
+            title: "FYI attached to this run (not a read receipt)",
             text: "Sender\nFYI body",
           },
           { runId, senderThreadId: undefined, title: null, text: "Sender\nFYI body" },
         ],
       );
+      const cut = yield* mcp.readThread(scope, {
+        threadId: thread.id,
+        itemId: rows[3]!.sourceItemId,
+        maxCharsPerItem: 20_000,
+      });
+      assert.isTrue(cut.items[0]?.textTruncated);
+      assert.equal(cut.items[0]?.title, "FYI attached to this run (not a read receipt)");
     }).pipe(
       Effect.provide(
         layerOrchestratorService.pipe(
@@ -418,9 +436,13 @@ export function runForkChildLookup<E, F, X>({
               getProjectThreadRecords: () => Effect.succeed(idleThreadProjection(thread)),
               getReportingThreads: () => Effect.succeed([]),
               getRunCount: () => Effect.succeed(1),
-              getTimelinePage: () =>
+              getTimelinePage: (_threadId, options) =>
                 Effect.succeed({
-                  items: rows as never,
+                  items: rows
+                    .filter(
+                      (row) => options.itemId === undefined || row.sourceItemId === options.itemId,
+                    )
+                    .slice(0, options.limit) as never,
                   totalItems: rows.length,
                   hasMore: false,
                   hasEarlier: false,

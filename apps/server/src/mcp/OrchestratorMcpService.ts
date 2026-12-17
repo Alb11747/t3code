@@ -1802,7 +1802,7 @@ function timelineItemWithin(
     const chars = longestFitting(2, input.maxChars - 1, (n) => jsonBytes(withText(n)) <= maxBytes);
     return withText(Math.max(chars, 1));
   };
-  const item = longestText(input.row.item.title);
+  const item = longestText(timelineItem(input).title);
   const title = item.title;
   if (title === null || jsonBytes(item) <= maxBytes) return item;
   // Half the budget for the title keeps `textOffset` pages of the text useful.
