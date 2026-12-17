@@ -18,8 +18,10 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   RouterAccountAlias,
+  RunId,
   ThreadAccountError,
   ThreadId,
+  TurnItemId,
   UsageLimitSourceId,
   type OrchestrationV2ServerCommand,
 } from "@t3tools/contracts";
@@ -335,6 +337,93 @@ export function runForkChildLookup<E, F, X>({
               cancelDelegatedTask: ({ taskId, command }) =>
                 Effect.sync(() => {
                   cancelled.push({ taskId, threadId: command.threadId });
+                }),
+            }),
+          ),
+        ),
+      ),
+    );
+  });
+
+  it.effect("labels an attached FYI and names only a local sender", () => {
+    const thread = liveThreadShell(ThreadId.make("mcp:fyi-reader"));
+    const shells = [thread];
+    const runId = RunId.make("run:fyi-reader:1");
+    const fyi = (id: string, source: Record<string, string>, status = "completed") => ({
+      position: Number(id),
+      visibility: "local",
+      sourceThreadId: thread.id,
+      sourceItemId: TurnItemId.make(`turn-item:fyi-reader:${id}`),
+      item: {
+        id: TurnItemId.make(`turn-item:fyi-reader:${id}`),
+        type: "notification",
+        runId,
+        status,
+        title: null,
+        source: { kind: "agent_fyi", ...source },
+        outcome: "updated",
+        summary: "Sender",
+        detail: "FYI body",
+        updatedAt: thread.updatedAt,
+      },
+    });
+    const rows = [
+      fyi("0", { threadId: "thread:local-sender" }),
+      fyi("1", { threadId: "thread:remote-sender", environmentId: "env-remote" }),
+      fyi("2", { threadId: "thread:local-sender" }, "pending"),
+    ];
+    const scope: McpInvocationScope = {
+      ...client,
+      thread: {
+        threadId: thread.id,
+        providerInstanceId: thread.providerInstanceId,
+        providerSessionId: "synthetic-fyi-reader-session",
+      },
+      client: undefined,
+    };
+    return Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const result = yield* mcp.readThread(scope, { threadId: thread.id, afterPosition: -1 });
+      assert.deepEqual(
+        result.items.map(({ runId, senderThreadId, title, text }) => ({
+          runId,
+          senderThreadId,
+          title,
+          text,
+        })),
+        [
+          {
+            runId,
+            senderThreadId: ThreadId.make("thread:local-sender"),
+            title: "FYI attached to this run's prompt (not a read receipt)",
+            text: "Sender\nFYI body",
+          },
+          {
+            runId,
+            senderThreadId: undefined,
+            title: "FYI attached to this run's prompt (not a read receipt)",
+            text: "Sender\nFYI body",
+          },
+          { runId, senderThreadId: undefined, title: null, text: "Sender\nFYI body" },
+        ],
+      );
+    }).pipe(
+      Effect.provide(
+        layerOrchestratorService.pipe(
+          Layer.provide(
+            dependencies(shells, {
+              findThreadIdentity: (id) =>
+                Effect.succeed(shells.find((shell) => shell.id === id) ?? null),
+              getThreadRecords: () => Effect.succeed(idleThreadProjection(thread)),
+              getProjectThreadRecords: () => Effect.succeed(idleThreadProjection(thread)),
+              getReportingThreads: () => Effect.succeed([]),
+              getRunCount: () => Effect.succeed(1),
+              getTimelinePage: () =>
+                Effect.succeed({
+                  items: rows as never,
+                  totalItems: rows.length,
+                  hasMore: false,
+                  hasEarlier: false,
                 }),
             }),
           ),

@@ -11,6 +11,7 @@ import {
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
 import { hydrateCompactionForkSupport } from "./CompactionSupport.fork.ts";
+import { ATTACHED_FYI_ITEM_SQL } from "./FyiTimeline.fork.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -11095,7 +11096,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
             WHERE thread_id = ${threadId} ${visible}
               AND type NOT IN ${CONVERSATION_INDEX_EXCLUDED_TYPES}
-              AND type IN ('user_message', 'assistant_message', 'proposed_plan')`;
+              AND (type IN ('user_message', 'assistant_message', 'proposed_plan')
+                OR ${sql.literal(ATTACHED_FYI_ITEM_SQL)})`;
 
       // The cursor is a visible position. Find its key from the nearer end, skipping the
       // lookup entirely for the first page in either direction.
@@ -11191,6 +11193,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 : null;
             const whole = Effect.gen(function* () {
               const index = yield* readSnapshotTimelineIndex(threadId, false);
+              // Fork: read only for this view, so building the cached index parses no notices.
+              const attachedFyis =
+                options.itemId !== undefined || options.view === "activity"
+                  ? new Set<string>()
+                  : new Set(
+                      (yield* sql<{ thread_id: string; turn_item_id: string }>`
+          SELECT thread_id, turn_item_id FROM orchestration_v2_projection_turn_items
+            INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx
+          WHERE thread_id IN ${sql.in(index.threadIds)} AND ${sql.literal(ATTACHED_FYI_ITEM_SQL)}`).map(
+                        (row) => `${row.thread_id}:${row.turn_item_id}`,
+                      ),
+                    );
               const attachmentOwners =
                 options.attachmentId === undefined
                   ? undefined
@@ -11210,7 +11224,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 .filter((row) =>
                   options.itemId === undefined
                     ? options.view === "activity" ||
-                      ["user_message", "assistant_message", "proposed_plan"].includes(row.item.type)
+                      ["user_message", "assistant_message", "proposed_plan"].includes(
+                        row.item.type,
+                      ) ||
+                      attachedFyis.has(`${row.sourceThreadId}:${row.sourceItemId}`)
                     : row.sourceItemId === options.itemId,
                 )
                 .filter(

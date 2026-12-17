@@ -83,6 +83,7 @@ import {
   isUnfinishedIdleCompactionRun,
 } from "@t3tools/contracts";
 import { unreadFyiCountField } from "../orchestration-v2/FyiInbox.fork.ts";
+import { ATTACHED_FYI_TITLE } from "../orchestration-v2/FyiTimeline.fork.ts";
 import {
   queuedStartOutcome,
   observeRunStart,
@@ -1744,6 +1745,14 @@ function timelineItem(input: {
       : input.messagesByThreadId
           .get(input.row.sourceThreadId)
           ?.find((candidate) => candidate.id === messageId);
+  const item = input.row.item;
+  // Fork: names the run whose prompt carried the FYI; a linked sender's thread stays unnamed.
+  const fyi =
+    item.type === "notification" && item.source.kind === "agent_fyi" && item.status === "completed"
+      ? item.source
+      : undefined;
+  const senderThreadId =
+    message?.senderThreadId ?? (fyi?.environmentId === undefined ? fyi?.threadId : undefined);
   return {
     position: input.row.position,
     visibility: input.row.visibility,
@@ -1755,10 +1764,10 @@ function timelineItem(input: {
     createdBy:
       message === undefined ? null : idleCompactionOf(message) ? "system" : message.createdBy,
     creationSource: message?.creationSource ?? null,
-    ...(message?.senderThreadId === undefined ? {} : { senderThreadId: message.senderThreadId }),
+    ...(senderThreadId === undefined ? {} : { senderThreadId }),
     type: input.row.item.type,
     status: input.row.item.status,
-    title: input.row.item.title,
+    title: input.row.item.title ?? (fyi === undefined ? null : ATTACHED_FYI_TITLE),
     text: text === null ? null : text.slice(offset, end),
     textTruncated,
     ...(textTruncated ? { nextTextOffset: end } : {}),

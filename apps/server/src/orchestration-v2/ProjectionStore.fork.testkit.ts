@@ -235,6 +235,189 @@ export function runProjectionStoreForkSuite<E>({
     }).pipe(Effect.provide(layerTest)),
   );
 
+  // regression: 2026-12-17, direct FYIs folded into a coordinator's prompts were missing from
+  // `t3_thread_read`'s default messages view. Thousands of other notices keep the matches sparse.
+  it.effect("lists attached agent FYIs, not restored ones, in the messages view", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = yield* DateTime.now;
+      const nowIso = DateTime.formatIso(now);
+      const threadId = ThreadId.make("thread:fyi-messages-view");
+      const runId = RunId.make("run:fyi-messages-view:1");
+      const thread = (
+        id: ThreadId,
+        forkedFrom: { type: "run"; threadId: ThreadId; runId: RunId } | null,
+      ) => ({
+        id: EventId.make(`event:${id}:created`),
+        type: "thread.created" as const,
+        threadId: id,
+        occurredAt: now,
+        payload: {
+          createdBy: "user" as const,
+          creationSource: "web" as const,
+          id,
+          projectId: ProjectId.make("project:fyi-messages-view"),
+          title: "FYI messages view",
+          providerInstanceId,
+          modelSelection,
+          runtimeMode: "full-access" as const,
+          interactionMode: "default" as const,
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          lineage:
+            forkedFrom === null
+              ? { parentThreadId: null, relationshipToParent: null, rootThreadId: id }
+              : {
+                  parentThreadId: forkedFrom.threadId,
+                  relationshipToParent: "fork" as const,
+                  rootThreadId: forkedFrom.threadId,
+                },
+          forkedFrom,
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+      });
+      const created = thread(threadId, null);
+      yield* store.apply(created);
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_runs (
+          run_id, thread_id, ordinal, provider, provider_thread_id, status,
+          requested_at, completed_at, payload_json
+        ) VALUES (${runId}, ${threadId}, 1, 'codex', NULL, 'completed', ${nowIso}, ${nowIso},
+          ${encodeJson({
+            id: runId,
+            threadId,
+            ordinal: 1,
+            providerInstanceId,
+            modelSelection,
+            providerThreadId: null,
+            userMessageId: "message:fyi-messages-view:lead",
+            rootNodeId: null,
+            activeAttemptId: null,
+            status: "completed",
+            requestedAt: nowIso,
+            startedAt: nowIso,
+            completedAt: nowIso,
+            checkpointId: null,
+            contextHandoffId: null,
+          })})`;
+      const items: Array<Record<string, unknown>> = [];
+      const add = (type: string, fields: Record<string, unknown>) =>
+        items.push({
+          id: `turn-item:fyi-messages-view:${items.length}`,
+          threadId,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: items.length + 1,
+          status: "completed",
+          title: null,
+          startedAt: nowIso,
+          completedAt: nowIso,
+          updatedAt: nowIso,
+          type,
+          ...fields,
+        });
+      const fyi = (status: string) =>
+        add("notification", {
+          status,
+          source: { kind: "agent_fyi", threadId: "thread:sender" },
+          outcome: "updated",
+          summary: "Sender",
+          detail: "FYI",
+        });
+      add("user_message", {
+        createdBy: "agent",
+        creationSource: "mcp",
+        messageId: "message:fyi-messages-view:lead",
+        inputIntent: "turn_start",
+        text: "Lead",
+        attachments: [],
+      });
+      const attached: Array<string> = [];
+      for (let notice = 0; notice < 3_000; notice += 1) {
+        if (notice === 1_000 || notice === 2_500) {
+          attached.push(String(items.length));
+          fyi("completed");
+        }
+        if (notice === 1_500) fyi("pending");
+        add("notification", {
+          source:
+            notice % 2 === 0
+              ? { kind: "system" }
+              : { kind: "reporting_thread", childThreadId: "thread:reporter" },
+          outcome: "completed",
+          summary: "Notice",
+        });
+      }
+      add("assistant_message", {
+        messageId: "message:fyi-messages-view:reply",
+        text: "Reply",
+        streaming: false,
+      });
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_turn_items (
+          turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,
+          parent_item_id, ordinal, type, status, updated_at, payload_json
+        )
+        SELECT json_extract(value, '$.id'), ${threadId}, ${runId}, NULL, NULL, NULL, NULL,
+          json_extract(value, '$.ordinal'), json_extract(value, '$.type'),
+          json_extract(value, '$.status'), ${nowIso}, value
+        FROM json_each(${encodeJson(items)})`;
+      const ids = (page: ProjectionStore.ProjectionTimelinePage) =>
+        page.items.map(({ sourceItemId }) => sourceItemId.split(":").at(-1));
+      const expected = ["0", ...attached, String(items.length - 1)];
+      const total = items.length;
+      const pages: ReadonlyArray<ProjectionStore.ProjectionTimelinePageOptions> = [
+        { view: "messages", beforePosition: Number.POSITIVE_INFINITY, limit: 10 },
+        { view: "messages", afterPosition: -1, limit: 10 },
+        { view: "messages", beforePosition: Number.POSITIVE_INFINITY, limit: 1 },
+        { view: "messages", afterPosition: -1, limit: 1 },
+        { view: "messages", afterPosition: 5, limit: 1 },
+        { view: "messages", beforePosition: total - 2, limit: 1 },
+        { view: "messages", afterPosition: 1_200, beforePosition: 2_800, limit: 1 },
+      ];
+      // A write drops the cached index, so these read a window.
+      const windowed = yield* Effect.forEach(pages, (options) =>
+        store.apply(created).pipe(Effect.andThen(store.getTimelinePage(threadId, options))),
+      );
+      assert.deepEqual(ids(windowed[0]!), expected);
+      assert.deepEqual(ids(windowed[1]!), expected);
+      assert.deepInclude(windowed[2]!, { hasEarlier: true, hasMore: false });
+      assert.deepInclude(windowed[3]!, { hasEarlier: false, hasMore: true });
+      assert.deepEqual(ids(windowed[4]!), [attached[0]]);
+      assert.deepEqual(ids(windowed[5]!), [attached[1]]);
+      assert.deepEqual(ids(windowed[6]!), [attached[1]]);
+      // An attachment lookup leaves the full index cached; it must answer the same.
+      yield* store.getTimelinePage(threadId, { attachmentId: "absent", limit: 1 });
+      for (const [index, options] of pages.entries())
+        assert.deepEqual(yield* store.getTimelinePage(threadId, options), windowed[index]);
+
+      // A fork reads its inherited rows through the full index.
+      const forkId = ThreadId.make("thread:fyi-messages-view:fork");
+      yield* store.apply(thread(forkId, { type: "run", threadId, runId }));
+      const inherited = yield* store.getTimelinePage(forkId, {
+        view: "messages",
+        afterPosition: -1,
+        limit: 10,
+      });
+      assert.deepEqual(
+        ids(inherited).filter((id) => id !== undefined && /^\d+$/.test(id)),
+        expected,
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
   const threadPathCandidatesUseTheWorktreeKeyIndex = Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;

@@ -31,6 +31,7 @@ import {
   type ModelSelection,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ConversationMessage,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -889,11 +890,69 @@ it.effect.each([
             },
           );
           assert.isUndefined((yield* orchestrator.getThreadShell(threadId))?.agentInbox);
+          const messages = yield* orchestrator.getTimelinePage(threadId, {
+            view: "messages",
+            afterPosition: -1,
+            limit: 10,
+          });
+          assert.include(
+            messages.items.map(({ item }) => item.type === "notification" && item.source.kind),
+            "agent_fyi",
+          );
           const replay = yield* threads.sendToThread(inboxSend);
           assert.equal(replay.run.id, sent.run.id);
           assert.equal(replay.delivery, "queued");
           yield* finishBatchFixtureTurn(harness, threadId, previousTurns);
           assert.lengthOf(harness.started, previousTurns + 1);
+        }).pipe(Effect.provide(harness.layer));
+      }),
+    ),
+);
+
+it.effect.each([true, false])(
+  "keeps an FYI restored from a rejected prompt out of the messages view (confirmed: %s)",
+  (rejectionConfirmed) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const harness = yield* nextTurnSelectionHarness("fyi-rejected-prompt", {
+          rejectPrompt: () => true,
+          rejectionConfirmed,
+        });
+        yield* Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const threadId = yield* harness.createThread;
+          const sent = yield* threads.sendToThread({
+            projectId: ProjectId.make("project:fyi-rejected-prompt"),
+            commandId: CommandId.make("send:fyi"),
+            messageId: MessageId.make("message:FYI details"),
+            threadId,
+            text: "FYI details",
+            attachments: [],
+            createdBy: "agent",
+            creationSource: "mcp",
+            senderThreadId: ThreadId.make("thread:sender"),
+            mode: "auto",
+            inboxOnly: true,
+          });
+          yield* sendBatchFixture(threadId, "Next prompt", "agent", true);
+          yield* worker.drain();
+          assert.lengthOf(harness.started, 1);
+          const projection = yield* orchestrator.getThreadProjection(threadId);
+          assert.include(
+            projection.runs.find((run) => run.id === sent.run.id),
+            { status: "queued", inboxOnly: true },
+          );
+          assert.equal((yield* orchestrator.getThreadShell(threadId))?.agentInbox?.count, 1);
+          const page = (view: "messages" | "activity") =>
+            orchestrator.getTimelinePage(threadId, { view, afterPosition: -1, limit: 20 });
+          const fyiItems = (items: ReadonlyArray<{ item: OrchestrationV2TurnItem }>) =>
+            items.flatMap(({ item }) =>
+              item.type === "notification" && item.source.kind === "agent_fyi" ? [item.status] : [],
+            );
+          assert.deepEqual(fyiItems((yield* page("activity")).items), ["pending"]);
+          assert.deepEqual(fyiItems((yield* page("messages")).items), []);
         }).pipe(Effect.provide(harness.layer));
       }),
     ),

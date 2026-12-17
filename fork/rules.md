@@ -14,6 +14,10 @@ Due FYIs take priority over idle compaction before a warm Claude cache expires. 
 
 Unread FYIs alone never keep a child working, a parent waiting or a settlement report pending. The parent receives one completion with the unread count when nonzero. The messages remain unread in the child's inbox without a separate reporting wake.
 
+### fyi-history
+
+The recipient's ordinary message history shows each direct agent FYI once a prompt carries it, under that run, with its local sender. The entry says only that the FYI was attached to the prompt, never that the agent received or read it. A pending, restored or uncertain FYI appears only in the inbox count. History adds no linked environment's sender thread ID.
+
 ### steer-delivery
 
 A steer never becomes an ordinary queued turn. Pending steers remain distinct in receipts and clients through startup, holds, reconnects and compaction. Delivery occurs exactly once at the first safe opportunity ahead of Queue and background completion notices, without bypassing holds or requiring manual promotion. Impossible steers receive an explicit rejection with a reason. If the target turn ends first, the steer joins a new active turn or starts the next one. With Claude tool-boundary delivery, only a person’s explicit Send now interrupts immediately.

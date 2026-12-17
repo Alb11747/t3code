@@ -6,7 +6,7 @@ Capabilities, controls and defaults across supported clients and tools. [Product
 
 ### FYIs, steering and Queue
 
-Passive FYIs have optional delivery deadlines and stay in the inbox outside Queue. The next eligible prompt includes all eligible pending FYIs. An [active hold notice](rules.md#wait-reports) becomes eligible only after the full configured delay. Cache expiry cannot shorten that delay. Steer targets active work. Queue requests a later turn. MCP Auto and Steer can start an eligible idle thread. Auto uses native steering where supported and otherwise stays pending ahead of Queue. With Claude tool-boundary delivery, steers wait for the next safe boundary. [Delivery guarantees](rules.md#steer-delivery)
+Passive FYIs have optional delivery deadlines and stay in the inbox outside Queue. The next eligible prompt includes all eligible pending FYIs. An [active hold notice](rules.md#wait-reports) becomes eligible only after the full configured delay. Cache expiry cannot shorten that delay. Steer targets active work. Queue requests a later turn. MCP Auto and Steer can start an eligible idle thread. Auto uses native steering where supported and otherwise stays pending ahead of Queue. With Claude tool-boundary delivery, steers wait for the next safe boundary. Thread reads list a direct FYI among messages once a prompt carries it ([history](rules.md#fyi-history)). [Delivery guarantees](rules.md#steer-delivery)
 
 ### Thread addresses
 
