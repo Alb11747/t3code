@@ -8968,9 +8968,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ${
               inboxFlushRunId === undefined
                 ? sql``
-                : sql`AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
+                : // Fork: an unconfirmed FYI awaits a person, not a queue release.
+                  sql`AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
               WHERE thread_id = ${threadId} AND status = 'queued'
-                AND json_extract(payload_json, '$.queueHeld') IS 1)`
+                AND json_extract(payload_json, '$.queueHeld') IS 1
+                AND NOT (json_extract(payload_json, '$.inboxOnly') IS 1
+                  AND json_extract(payload_json, '$.deliveryUncertain') IS 1))`
             }
             AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs
               WHERE thread_id = ${threadId}

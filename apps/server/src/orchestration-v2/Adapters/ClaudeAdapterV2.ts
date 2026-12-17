@@ -101,6 +101,8 @@ import {
   getSessionMessages,
   getSubagentMessages,
   type HookCallback,
+  type HookInput,
+  type HookJSONOutput,
   type McpServerStatus as ClaudeMcpServerStatus,
   query,
   resolveSettings as resolveClaudeSettings,
@@ -538,6 +540,51 @@ const withinClaudeHookBudget =
       });
       return {};
     });
+
+// Fork: Claude CLI 2.1.351 inlines PostToolBatch additionalContext up to about 10,000 characters
+// and saves longer output to a file the model must read (offline loopback probe, 2026-12-17).
+// FYIs that do not fit wait for the next prompt.
+const CLAUDE_BOUNDARY_FYI_MAX_CHARS = 8_000;
+
+interface BoundaryFyiHandoff {
+  claim: ProviderContinuationRequests.BoundaryFyiClaim | undefined;
+  closed: boolean;
+}
+
+/**
+ * Fork: settles FYIs a PostToolBatch hook claimed once its output is known. Output without their
+ * text proves they never left; an abort after returning them leaves them unconfirmed, never replayed.
+ */
+function settleBoundaryFyiHandoff<A extends HookJSONOutput>(
+  fyi: BoundaryFyiHandoff,
+  signal: AbortSignal,
+  output: Promise<A>,
+  runFork: (effect: Effect.Effect<void>) => unknown,
+): Promise<A> {
+  const close = (returned: HookJSONOutput | undefined) => {
+    fyi.closed = true;
+    const claim = fyi.claim;
+    if (claim === undefined) return;
+    const specific =
+      returned !== undefined && "hookSpecificOutput" in returned
+        ? returned.hookSpecificOutput
+        : undefined;
+    const handedOff =
+      specific?.hookEventName === "PostToolBatch" && specific.additionalContext === claim.text;
+    if (!handedOff) runFork(claim.settle("not_handed_off"));
+    else if (!signal.aborted) runFork(claim.settle("handed_off"));
+  };
+  return output.then(
+    (value) => {
+      close(value);
+      return value;
+    },
+    (cause: unknown) => {
+      close(undefined);
+      throw cause;
+    },
+  );
+}
 
 // A wake turn waits at most this long for the CLI to apply a changed model selection.
 const CLAUDE_LIVE_SELECTION_TIMEOUT_MS = 10_000;
@@ -7338,6 +7385,7 @@ export interface ClaudeAdapterV2Options {
     readonly claimAgentMessages?: ProviderContinuationRequests.ClaimAgentMessages;
     readonly acknowledgeAgentMessages?: ProviderContinuationRequests.AcknowledgeAgentMessages;
     readonly withdrawAgentMessages?: ProviderContinuationRequests.AcknowledgeAgentMessages;
+    readonly claimBoundaryFyis?: ProviderContinuationRequests.ClaimBoundaryFyis;
   };
   readonly installationGate?: ProviderInstallationGate.ProviderInstallationGate["Service"];
   readonly resolveSettings?: typeof resolveClaudeSettings;
@@ -17573,7 +17621,69 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             );
           const runHook = <A, E>(hook: Effect.Effect<A, E>) =>
             runPromise(withinClaudeHookBudget(nativeThreadId, "PostToolBatch")(hook));
-          const postToolBatch: HookCallback = (hookInput, _toolUseId, { signal }) =>
+          // Fork: ordinary FYIs ride a root batch's hook output, never queued input that could
+          // start a turn. The claim holds them as unconfirmed until the output is known returned.
+          const claimBoundaryFyiContext = Effect.fn("ClaudeAdapterV2.claimBoundaryFyiContext")(
+            function* (hookInput: HookInput, signal: AbortSignal, fyi: BoundaryFyiHandoff) {
+              const live = ownedQuery;
+              const context = yield* Ref.get(activeTurn);
+              const claim = continuationRequests.claimBoundaryFyis;
+              if (
+                claim === undefined ||
+                fyi.closed ||
+                signal.aborted ||
+                hookInput.agent_id !== undefined ||
+                live === undefined ||
+                live.stopping ||
+                (yield* Ref.get(queryContext)) !== live ||
+                context === null ||
+                live.lastTurn !== context ||
+                context.promptEcho !== "confirmed" ||
+                (yield* Ref.get(interruptedTurns)).has(context.providerTurnId)
+              )
+                return {};
+              // The hook budget can interrupt this fiber after it returned {}: the claim and the
+              // decision to register or restore it run as one, so no claimed FYI is stranded.
+              const claimed = yield* Effect.uninterruptible(
+                Effect.gen(function* () {
+                  const taken = yield* claim({
+                    threadId: context.input.threadId,
+                    runId: context.input.runId,
+                    providerTurnId: context.providerTurnId,
+                    maxChars: CLAUDE_BOUNDARY_FYI_MAX_CHARS,
+                    stillWanted: () => !fyi.closed && !signal.aborted,
+                  });
+                  if (taken === undefined) return undefined;
+                  const current =
+                    !signal.aborted &&
+                    !live.stopping &&
+                    (yield* Ref.get(queryContext)) === live &&
+                    (yield* Ref.get(activeTurn)) === context &&
+                    !(yield* Ref.get(interruptedTurns)).has(context.providerTurnId);
+                  const handing = yield* Effect.sync(() => {
+                    if (!current || fyi.closed) return false;
+                    fyi.claim = taken;
+                    return true;
+                  });
+                  if (handing) return taken;
+                  yield* taken.settle("not_handed_off");
+                  return undefined;
+                }),
+              );
+              if (claimed === undefined) return {};
+              return {
+                hookSpecificOutput: {
+                  hookEventName: "PostToolBatch" as const,
+                  additionalContext: claimed.text,
+                },
+              };
+            },
+          );
+          const boundarySteers = (
+            hookInput: HookInput,
+            signal: AbortSignal,
+            fyi: BoundaryFyiHandoff,
+          ) =>
             runHook(
               hookLock.withPermits(1)(
                 Effect.scoped(
@@ -17792,9 +17902,18 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                     );
                     return {};
                   }),
-                ),
+                ).pipe(Effect.andThen(claimBoundaryFyiContext(hookInput, signal, fyi))),
               ),
             );
+          const postToolBatch: HookCallback = (hookInput, _toolUseId, { signal }) => {
+            const fyi: BoundaryFyiHandoff = { claim: undefined, closed: false };
+            return settleBoundaryFyiHandoff(
+              fyi,
+              signal,
+              boundarySteers(hookInput, signal, fyi),
+              (effect) => void runPromise(effect),
+            );
+          };
           // Fork: read live so an edit applies at the next launch without rebuilding the instance.
           const { autoCompactWindow: settingsAutoCompactWindow } = yield* liveSettings;
           const sdkSettings = withThreadSkillSettings(

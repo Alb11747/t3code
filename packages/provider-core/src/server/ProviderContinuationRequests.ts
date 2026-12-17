@@ -76,6 +76,26 @@ export type AcknowledgeAgentMessages = (input: {
   readonly offers: ReadonlyArray<AgentMessageOfferRef>;
 }) => Effect.Effect<void>;
 
+/**
+ * Fork: ordinary FYIs claimed for one root tool boundary. The claim already holds them durably as
+ * unconfirmed; `settle` records whether the text left with the hook output.
+ */
+export interface BoundaryFyiClaim {
+  readonly text: string;
+  readonly count: number;
+  /** `handed_off`: the text was returned to the CLI. `not_handed_off`: provably never returned. */
+  readonly settle: (outcome: "handed_off" | "not_handed_off") => Effect.Effect<void>;
+}
+
+export type ClaimBoundaryFyis = (input: {
+  readonly threadId: ThreadId;
+  readonly runId: RunId;
+  readonly providerTurnId: ProviderTurnId;
+  readonly maxChars: number;
+  /** Rechecked under the thread lock; false claims nothing (the hook gave up while waiting). */
+  readonly stillWanted?: () => boolean;
+}) => Effect.Effect<BoundaryFyiClaim | undefined>;
+
 interface AgentMessageDelivery {
   readonly claim: ClaimAgentMessages;
   readonly acknowledge: AcknowledgeAgentMessages;
@@ -97,6 +117,8 @@ export class ProviderContinuationRequests extends Context.Reference<{
   readonly withdrawAgentMessages?: AcknowledgeAgentMessages;
   readonly serveAgentMessages?: (delivery: AgentMessageDelivery) => Effect.Effect<void>;
   readonly takeTracked?: Effect.Effect<TrackedProviderContinuationRequest>;
+  readonly claimBoundaryFyis?: ClaimBoundaryFyis;
+  readonly serveBoundaryFyis?: (claim: ClaimBoundaryFyis) => Effect.Effect<void>;
 }>("@t3tools/provider-core/server/ProviderContinuationRequests", {
   defaultValue: () => ({ offer: () => Effect.void, take: Effect.never }),
 }) {}
@@ -112,6 +134,7 @@ export const layer = Layer.effect(
       acknowledge: () => Effect.void,
       withdraw: () => Effect.void,
     });
+    const boundaryFyis = yield* Ref.make<ClaimBoundaryFyis>(() => Effect.undefined);
     return {
       offer: Effect.fn("ProviderContinuationRequests.offer")(function (
         request: ProviderContinuationRequest,
@@ -140,6 +163,12 @@ export const layer = Layer.effect(
       ),
       serveAgentMessages: Effect.fn("ProviderContinuationRequests.serveAgentMessages")((served) =>
         Ref.set(delivery, served),
+      ),
+      claimBoundaryFyis: Effect.fn("ProviderContinuationRequests.claimBoundaryFyis")((input) =>
+        Ref.get(boundaryFyis).pipe(Effect.flatMap((claim) => claim(input))),
+      ),
+      serveBoundaryFyis: Effect.fn("ProviderContinuationRequests.serveBoundaryFyis")((claim) =>
+        Ref.set(boundaryFyis, claim),
       ),
     };
   }),

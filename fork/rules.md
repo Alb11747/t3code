@@ -18,6 +18,10 @@ Unread FYIs alone never keep a child working, a parent waiting or a settlement r
 
 The recipient's ordinary message history shows each standalone direct agent FYI once it is attached to a run, under that run, with its local sender. The entry says only that the FYI was attached to the run, never that the agent received or read it. FYIs coalesced into a reporting thread's report stay inside that report. A pending, restored or uncertain FYI appears only in the inbox count. History adds no linked environment's sender thread ID.
 
+### fyi-boundary
+
+A busy Claude root agent may receive pending direct agent FYIs with tool results it is already returning. This adds no model request, prompt, steer, wake or interrupt, and native subagents never receive them. Reports, hold notices, completions, schedules and FYIs that do not fit wait for the next eligible prompt or their deadline. A claimed FYI stays unconfirmed until its text is returned and is recorded as attached only if the text and revision still match the handoff. Proven non-delivery restores it with its place and deadline only while it still matches. An uncertain handoff stays visible as unconfirmed, is never replayed automatically and does not hold back other deadlines.
+
 ### steer-delivery
 
 A steer never becomes an ordinary queued turn. Pending steers remain distinct in receipts and clients through startup, holds, reconnects and compaction. Delivery occurs exactly once at the first safe opportunity ahead of Queue and background completion notices, without bypassing holds or requiring manual promotion. Impossible steers receive an explicit rejection with a reason. If the target turn ends first, the steer joins a new active turn or starts the next one. With Claude tool-boundary delivery, only a person’s explicit Send now interrupts immediately.

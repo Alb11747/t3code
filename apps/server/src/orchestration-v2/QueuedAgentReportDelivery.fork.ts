@@ -75,6 +75,22 @@ export function queuedRunCancellationEvents(
   return events;
 }
 
+/** The completed agent_fyi notification a delivered direct FYI becomes. */
+export const agentFyiNotification = (
+  report: Pick<OrchestrationV2ConversationMessage, "linkedSender" | "senderThreadId" | "text">,
+  senderTitle: string | undefined,
+) => ({
+  source: {
+    kind: "agent_fyi" as const,
+    threadId: report.linkedSender?.threadId ?? report.senderThreadId,
+    environmentId: report.linkedSender?.environmentId,
+  },
+  outcome: "updated" as const,
+  summary: report.linkedSender?.title.trim() || senderTitle || report.senderThreadId || "FYI",
+  detail: report.text,
+  preview: inboxTextPreview(report.text),
+});
+
 export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDelivery.prepare")(
   function* (input: {
     readonly store: ProjectionStoreV2Shape;
@@ -255,23 +271,12 @@ export const prepareQueuedAgentReportDelivery = Effect.fn("QueuedAgentReportDeli
             delivered.notification === undefined &&
             delivered.delegatedCompletion === undefined &&
             delivered.creationSource === "mcp"
-              ? {
-                  source: {
-                    kind: "agent_fyi" as const,
-                    threadId: report.linkedSender?.threadId ?? report.senderThreadId,
-                    environmentId: report.linkedSender?.environmentId,
-                  },
-                  outcome: "updated" as const,
-                  summary:
-                    report.linkedSender?.title.trim() ||
-                    (report.senderThreadId === undefined
-                      ? undefined
-                      : senderTitles.get(report.senderThreadId)) ||
-                    report.senderThreadId ||
-                    "FYI",
-                  detail: report.text,
-                  preview: inboxTextPreview(report.text),
-                }
+              ? agentFyiNotification(
+                  report,
+                  report.senderThreadId === undefined
+                    ? undefined
+                    : senderTitles.get(report.senderThreadId),
+                )
               : delivered?.notification;
           return [
             report.id,

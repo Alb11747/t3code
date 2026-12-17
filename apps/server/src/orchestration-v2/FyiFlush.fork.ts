@@ -163,7 +163,14 @@ export const make = Effect.gen(function* () {
     );
     yield* forkParked(
       watchDomainEvents(orchestrator, { name: "timed FYI", catchUp: rearm }, (event) => {
-        if (event.type === "run.created" && event.payload.inboxFlushAt !== undefined) {
+        // A released timed FYI (a restored tool-boundary claim) can belong to a thread no longer
+        // watched, since its claim hid the thread's last deadline.
+        if (
+          (event.type === "run.created" && event.payload.inboxFlushAt !== undefined) ||
+          (event.type === "run.updated" &&
+            isTimedInboxRun(event.payload) &&
+            event.payload.queueHeld === false)
+        ) {
           watched.add(event.threadId);
           return recheck(event.threadId);
         }

@@ -46,6 +46,7 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderContinuationService from "./ProviderContinuationService.ts";
+import * as FyiToolBoundary from "./FyiToolBoundary.fork.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -350,6 +351,10 @@ const layerThreadWorkspaceServiceProvided = ThreadWorkspaceService.layer.pipe(
 const layerProviderContinuationWorkerProvided = ProviderContinuationService.layer.pipe(
   Layer.provide(Layer.merge(layerThreadManagementProvided, IdAllocator.layer)),
 );
+// Fork: serves Claude's root tool boundaries ordinary FYIs under the thread command lock.
+const layerFyiToolBoundaryProvided = FyiToolBoundary.layer.pipe(
+  Layer.provide(Layer.mergeAll(layerEventSink, IdAllocator.layer, ThreadCommandExecutor.layer)),
+);
 const layerThreadTitleRegenerationProvided = ThreadTitleRegenerationService.layer.pipe(
   Layer.provide(Layer.merge(layerThreadManagementProvided, ProjectStore.layer)),
 );
@@ -453,6 +458,7 @@ export const layerCore = Layer.mergeAll(
   layerProjectionMaintenanceProvided,
   layerLegacyV1ThreadImporterProvided,
   layerProviderContinuationWorkerProvided,
+  layerFyiToolBoundaryProvided,
   layerThreadTitleRegenerationProvided,
 );
 
