@@ -15,8 +15,11 @@ name: Fork release
 # Releases start only by hand or from a Fork sync promotion, never from a push:
 # agents push finished work to main as they go, and each release means an
 # install and a restart of every running thread, so a person or coordinator
-# starts one release once a batch of work is done:
-#   gh workflow run fork-release.yml -R Alb11747/t3code --ref main
+# starts one release once a batch of work is done. A manual request names the
+# reviewed main SHA, the batch's public issue and PR numbers and the installed
+# latest release (fork/scripts/release-request.cjs):
+#   gh workflow run fork-release.yml -R Alb11747/t3code --ref main \
+#     -f release_sha=<reviewed main SHA> -f scope="#169 #170" -f installed_tag=<latest fork tag>
 
 on:
   workflow_dispatch:
@@ -28,12 +31,32 @@ on:
         description: Labs only - build and validate all assets without publishing
         type: boolean
         default: true
+      release_sha:
+        description: Primary only - full reviewed main SHA of the finished batch
+        type: string
+      scope:
+        description: 'Primary only - public issue and PR numbers in the batch, such as "#169 #170"'
+        type: string
+      installed_tag:
+        description: 'Primary only - latest published fork tag, now installed ("none" before the first release)'
+        type: string
+      supersede:
+        description: Primary only - why the latest release is replaced before install (superseded needs the user's explicit direction)
+        type: choice
+        options: [none, broken, superseded]
+        default: none
 
-# A newer release run cancels the older one, even mid-build, so only the
-# latest main ships.
+# Releases queue one at a time (queue: max keeps up to 100 pending) and no
+# request cancels an active or pending run. Requests without a scope or with a
+# release_sha other than the dispatched commit get their own group and fail
+# alone in the request check. Other rejected requests fail there after
+# queueing. The v2 group keeps copies of this workflow on older refs, which
+# still cancel within the old group, away from these runs
+# (fork/scripts/release-request.test.cjs pins this).
 concurrency:
-  group: fork-release
-  cancel-in-progress: true
+  group: ${{ (github.repository != 'Alb11747/t3code' || (github.ref == 'refs/heads/main' && inputs.release_sha == github.sha && inputs.scope != '')) && 'fork-release-v2' || format('fork-release-request-{0}', github.run_id) }}
+  queue: max
+  cancel-in-progress: false
 
 permissions:
   # The Windows job reads this run's artifact list to wait for the Linux CLI archive.
@@ -65,6 +88,28 @@ jobs:
     steps:
       - run: echo "Releasing $GITHUB_SHA"
 
+      - id: last
+        name: Find the latest published release
+        run: |
+          set -euo pipefail
+          last=$(gh release list --exclude-drafts --limit 100 --json tagName,publishedAt \
+            --jq 'map(select(.tagName | test("^v[0-9]+\\.[0-9]+\\.[0-9]+-nightly\\.[0-9]+\\.[0-9]+\\.fork(\\.[0-9]+)?$"))) | sort_by(.publishedAt) | last | .tagName // ""')
+          echo "tag=$last" >> "$GITHUB_OUTPUT"
+
+      # Runs before any side effect, so a rejected request changes nothing.
+      - name: Check the release request
+        env:
+          RELEASE_SHA: ${{ inputs.release_sha }}
+          SCOPE: ${{ inputs.scope }}
+          INSTALLED_TAG: ${{ inputs.installed_tag }}
+          SUPERSEDE: ${{ inputs.supersede }}
+          LATEST_TAG: ${{ steps.last.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh api -H "Accept: application/vnd.github.raw" \
+            "repos/$GITHUB_REPOSITORY/contents/fork/scripts/release-request.cjs?ref=$GITHUB_SHA" > "$RUNNER_TEMP/release-request.cjs"
+          node "$RUNNER_TEMP/release-request.cjs"
+
       - name: Disable upstream workflows
         run: |
           set -euo pipefail
@@ -78,10 +123,10 @@ jobs:
       # objects are fetched.
       - id: changes
         name: Skip CI-only changes
+        env:
+          last: ${{ steps.last.outputs.tag }}
         run: |
           set -euo pipefail
-          last=$(gh release list --exclude-drafts --limit 100 --json tagName,publishedAt \
-            --jq 'map(select(.tagName | test("^v[0-9]+\\.[0-9]+\\.[0-9]+-nightly\\.[0-9]+\\.[0-9]+\\.fork(\\.[0-9]+)?$"))) | sort_by(.publishedAt) | last | .tagName // ""')
           release=true
           if [[ -n $last ]]; then
             git init --quiet

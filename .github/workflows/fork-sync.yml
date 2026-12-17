@@ -391,9 +391,15 @@ jobs:
 
       # Pushes don't start releases; a sync is the one automatic release, so an
       # unattended upstream sync still reaches installed copies.
+      # github.token dispatches as github-actions[bot]. That actor with this
+      # exact scope may skip the installed_tag attestation
+      # (fork/scripts/release-request.cjs).
       - name: Start the release
+        env:
+          CANDIDATE_SHA: ${{ inputs.mode == 'promote' && inputs.candidate_sha || needs.sync.outputs.candidate_sha }}
         run: |
-          gh workflow run fork-release.yml --ref main
+          gh workflow run fork-release.yml --ref main -f release_sha="$CANDIDATE_SHA" \
+            -f scope="Fork sync run $GITHUB_RUN_ID promoted $CANDIDATE_SHA"
           # No automatic Android release: it ships only fork mobile work (fork/AGENTS.md).
 
       - name: Close review PR and tracking issue
