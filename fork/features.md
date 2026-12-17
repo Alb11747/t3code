@@ -106,7 +106,7 @@ Supported sources offer manual usage refresh. Pooled limits weight accounts by p
 
 ### Provider recovery
 
-Confirmed Codex capacity waits continue until progress or Stop. Other temporary Codex retries expire after 24 hours without progress. A catalog gap retains recently listed Codex choices for 24 hours. Status timeouts preserve cached choices and warn without blocking known targets. Claude outage recovery excludes delegates, settled threads and pending requests. Explicit thinking-prefix recovery applies only to the failed attempt in the same conversation without resending the prompt.
+Confirmed Codex capacity waits continue until progress or Stop. Other temporary Codex retries expire after 24 hours without progress. A catalog gap retains recently listed Codex choices for 24 hours. Status timeouts preserve cached choices and warn without blocking known targets. Claude outage recovery excludes delegates, settled threads and pending requests. A Codex compaction loop stops the turn between tools, holds the thread and checks the reloaded context once without running tools before continuing; delegates and failed checks wait for a person, and paused goals stay paused ([compaction-loop](rules.md#compaction-loop)). Explicit thinking-prefix recovery applies only to the failed attempt in the same conversation without resending the prompt.
 
 ## Workspace and installation
 

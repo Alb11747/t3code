@@ -125,6 +125,16 @@ export const ProviderAdapterV2TurnMessage = Schema.Struct({
 });
 export type ProviderAdapterV2TurnMessage = typeof ProviderAdapterV2TurnMessage.Type;
 
+/** Fork: the outcome of `checkCompactionLoopRecovery`; `ok` only for a measured normal size. */
+export type CompactionLoopRecoveryCheck =
+  | {
+      readonly ok: true;
+      readonly inputTokens: number;
+      readonly window: number;
+      readonly detail: string;
+    }
+  | { readonly ok: false; readonly reason: string };
+
 export const ProviderAdapterV2SessionStatus = Schema.Literals([
   "starting",
   "ready",
@@ -1156,6 +1166,21 @@ export interface ProviderAdapterV2SessionRuntime {
     /** Also hide it from the provider's own clients where it can; resuming it must restore it. */
     readonly archive?: boolean;
   }) => Effect.Effect<void, ProviderAdapterV2Error>;
+  /**
+   * Fork: reloads an idle native thread after a compaction loop and measures its next request
+   * without running it (rules.md#compaction-loop). Never starts a turn or runs a tool.
+   */
+  readonly checkCompactionLoopRecovery?: (input: {
+    readonly providerThread: OrchestrationV2ProviderThread;
+    readonly modelSelection: ModelSelection;
+    readonly runtimePolicy: ProviderAdapterV2RuntimePolicy;
+    /** The native turn the loop stopped; it must still be the thread's latest, finished turn. */
+    readonly expectedNativeTurnId: string;
+    /** The effective window Codex reported for the looping requests. */
+    readonly recordedWindow: number;
+    /** Rechecked just before the sample spends; a reason refuses it. */
+    readonly beforeSample?: Effect.Effect<string | undefined>;
+  }) => Effect.Effect<CompactionLoopRecoveryCheck, ProviderAdapterV2Error>;
   readonly respondToRuntimeRequest: (
     input: ProviderAdapterV2RuntimeRequestResponseInput,
   ) => Effect.Effect<void, ProviderAdapterV2Error>;

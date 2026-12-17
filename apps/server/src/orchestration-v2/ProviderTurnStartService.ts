@@ -66,7 +66,11 @@ import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ThreadUsage from "../usage/ThreadUsageCheck.fork.ts";
 import { codexRouteKey } from "../usage/CodexRouteAdmission.fork.ts";
 import { CODEX_USAGE_RECHECK_MS } from "@t3tools/shared/usageLimits";
-import { codexUsageAdmission, usesCodexPlanQuota } from "../usage/codexUsageAdmission.fork.ts";
+import {
+  codexRouteMatches,
+  codexUsageAdmission,
+  usesCodexPlanQuota,
+} from "../usage/codexUsageAdmission.fork.ts";
 import * as ThreadAccountRouting from "../provider/ThreadAccountRouting.fork.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
@@ -2039,12 +2043,7 @@ export const layer: Layer.Layer<
         const readRoute = (runtime: typeof session) =>
           runtime.codexRoute?.({ cwd: resolvedRuntimePolicy.cwd }) ?? Effect.undefined;
         const matches = (reported: Effect.Success<ReturnType<typeof readRoute>>) =>
-          reported !== undefined &&
-          reported.route === admitted.route &&
-          (admitted.credential === undefined ||
-            (reported.credential?.key === admitted.credential.key &&
-              (admitted.credential.login === undefined ||
-                reported.credential.login === admitted.credential.login)));
+          codexRouteMatches(admitted, reported);
         let reported = yield* readRoute(session);
         // An unreadable route is not a mismatch; reread once so a busy shared runtime, which
         // cannot be retired and reopened, doesn't fail the start over one transient read.

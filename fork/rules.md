@@ -80,6 +80,12 @@ Prerequisites survive restart. A continuation starts at most once. Automatic dis
 
 Advisory thresholds inform without forcing compaction. A Codex native limit change reloads a loaded thread only at a turn start with no active turn, pending request or retained background work; until then the thread keeps its loaded limit. Linked environments that would ignore the native limit refuse it. Unavailable usage is unknown, never zero by default. At or above 200k tokens on cold Claude, agent sends require an explicit compact or keep choice. Ordinary server notices and delegated wakes on those idle conversations compact first unless idle compaction is disabled for the provider or thread.
 
+### compaction-loop
+
+Two consecutive Codex compactions on one native thread within 10 minutes, each followed by a first real request above 80% of that request's reported context window, are a loop. Zero-input estimates, a repeated notification, an unknown window and a compaction without a measured request never count. The root turn stops only when no tool, command or other side-effecting item is running, and a detected loop outranks the turn's own ending; only a person's Stop wins over it. A loop in a native child is reported to its owner and never interrupted on its own. A paused Codex goal stays paused.
+
+A loop failure holds the queue and new automation, including agent sends and Send now, schedules, notices and wakes, until a person sends, resumes, or one automatic check passes. The check runs once per loop failure and never after a restart, on a delegated task or on the server's own continuation. It requires a confirmed interrupted turn, an inactive goal, the same admission and route a turn start would use, a catalog entry for the model with its tool metadata and a window equal to the recorded one, and a confirmed native unload and reload. A `thread/sample` that runs no tools must then measure the next request at most 80% of the window. Only then does a fixed continuation start, and held unattended work follows it in order. Every other outcome stays held with a visible reason.
+
 ### context-handoff
 
 Committed provider handoffs never appear pending. Switches preserve queued input, permissions and separate provider credentials. Failures are visible without lost or duplicate continuations.

@@ -25,6 +25,7 @@ import {
   DEFAULT_ADVISORY_COMPACTION_THRESHOLD,
   prepareCompactionNotice,
 } from "./compactionReminder.fork.ts";
+import * as CompactionLoop from "./CodexCompactionLoop.fork.ts";
 import { historyResponseItems } from "@t3tools/provider-core/server/handoffBudget";
 import { makeProviderTextDeltaCoalescer } from "./ProviderTextDeltaCoalescer.ts";
 import {
@@ -403,6 +404,14 @@ const decodeCodexBackgroundTerminalsListResponse = Schema.decodeUnknownEffect(
 const CODEX_INITIALIZE_TIMEOUT = "30 seconds";
 const CodexThreadSampleResponse = Schema.Struct({ text: Schema.NullOr(Schema.String) });
 const decodeCodexThreadSampleResponse = Schema.decodeUnknownEffect(CodexThreadSampleResponse);
+const decodeCodexCatalogJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
+// Fork: the size a sample's request used; Codex 0.178 reports it on `thread/sample`.
+const decodeCodexCompactionLoopSample = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    sourceTurnId: Schema.String,
+    inputTokens: Schema.optional(Schema.NullOr(Schema.Number)),
+  }),
+);
 export const CODEX_PROMPT_SUGGESTION_PROMPT =
   "Predict the next message the user will send in this conversation. Reply with only that message, written as the user would type it, in under 20 words. Do not use tools. If there is no clear next step, reply with nothing.";
 const CODEX_CLIENT_CAPABILITIES = {
@@ -1620,6 +1629,8 @@ interface ActiveCodexTurnContext extends CodexSteerState {
   autoReviewDenials?: Map<string, string>;
   recoveredProviderRetries?: number;
   retriedFinalAnswers?: Map<string, "awaiting-replacement" | "superseded">;
+  /** Fork: a compaction loop stops this turn once no side-effecting item is running. */
+  compactionLoopStop?: { readonly message: string; sent: boolean };
   latestProviderFailure?: {
     readonly needsQuotaCheck?: boolean;
     readonly nativeMessage: string;
@@ -2618,6 +2629,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         // Codex 0.171 began keeping additionalContext in the compacted history; restoring it there duplicates it.
         let compactionKeepsAdditionalContext = false;
         let supportsRestartSteerReceipts = false;
+        // Fork: where this app-server keeps its catalog cache, and its version for that cache.
+        let initializedCodexHome: string | undefined;
+        let initializedVersion: string | undefined;
         // Older Codex drops client developer messages during compaction but only resends additionalContext
         // when it changes. Restore after turn/completed: items injected mid-turn make the turn sample again.
         const restoreAdditionalContext = Effect.fn("CodexAdapterV2.restoreAdditionalContext")(
@@ -2679,7 +2693,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 capabilities: CODEX_CLIENT_CAPABILITIES,
               })
               .pipe(
-                Effect.map((response) => response.userAgent),
+                Effect.map((response) => {
+                  initializedCodexHome = response.codexHome;
+                  return response.userAgent;
+                }),
                 Effect.catchTags({
                   // Interruption can leave Codex initialized before the local flag is set.
                   CodexAppServerRequestError: (error) =>
@@ -2706,6 +2723,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 }),
               );
             const version = userAgent && /\/(\S+)/u.exec(userAgent)?.[1];
+            initializedVersion = version || undefined;
             const parsedVersion = version ? parseSemver(version) : null;
             if (parsedVersion) {
               compactionKeepsAdditionalContext =
@@ -2998,6 +3016,16 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           new Map<string, Map<string, CodexDynamicToolItem>>(),
         );
         const interruptingNativeTurns = yield* Ref.make(new Set<string>());
+        // Fork: compaction-loop detection per native thread and the items that delay its stop.
+        const compactionLoops = CompactionLoop.makeCompactionLoopTracker();
+        const sideEffectItemsByTurn = new Map<string, Set<string>>();
+        // A turn start always wins over a recovery check of the same native thread.
+        const compactionLoopChecks = new Map<string, Fiber.Fiber<unknown, unknown>>();
+        const compactionLoopUnloads = new Set<string>();
+        const preemptCompactionLoopCheck = (nativeThreadId: string) => {
+          const check = compactionLoopChecks.get(nativeThreadId);
+          return check === undefined ? Effect.void : Fiber.interrupt(check).pipe(Effect.asVoid);
+        };
         // Running commands the user is stopping outside a turn interrupt; their exit wakes nobody.
         const userStoppedCommandItemIds = yield* Ref.make(new Set<string>());
         if (adapterOptions.watchCommandStops !== undefined) {
@@ -3702,6 +3730,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           Effect.uninterruptibleMask((restore) =>
             Effect.gen(function* () {
               const threadId = yield* getNativeThreadId(turnInput.providerThread);
+              yield* preemptCompactionLoopCheck(threadId);
               const hold = options?.hold;
               const acceptance: NativeTurnAcceptance = {
                 hasPrompt: options?.hasPrompt ?? false,
@@ -6639,8 +6668,62 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 tokenUsage,
               },
             });
+            const loop = compactionLoops.tokenUsage(
+              payload.threadId,
+              last.inputTokens,
+              payload.tokenUsage.modelContextWindow,
+            );
+            if (loop.kind === "loop") yield* reportCompactionLoop(context, loop.evidence);
           }).pipe(Effect.orDie),
         );
+
+        const reportCompactionLoop = Effect.fn("CodexAdapterV2.reportCompactionLoop")(function* (
+          context: ActiveCodexTurnContext,
+          evidence: CompactionLoop.CompactionLoopEvidence,
+        ) {
+          const message = CompactionLoop.compactionLoopFailureMessage(evidence);
+          yield* Effect.logWarning("orchestration-v2.codex-compaction-loop", {
+            threadId: context.projectionThreadId,
+            nativeTurnId: context.nativeTurnId,
+            subagent: context.subagent !== null,
+            ...evidence,
+          });
+          if (context.subagent === null) {
+            context.compactionLoopStop ??= { message, sent: false };
+            // Item handlers hold the terminalization permit; the stop waits its turn.
+            yield* stopCompactionLoop(context).pipe(Effect.forkIn(scope));
+            return;
+          }
+          // A native child is its root turn's work: tell its owner and leave Stop to them.
+          const nativeItemId = `compaction-loop:${context.providerTurnId}`;
+          const { ordinal, startedAt } = yield* resolveItemPosition(context, nativeItemId);
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver: CODEX_PROVIDER,
+            turnItem: {
+              id: idAllocator.derive.turnItemFromProviderItem({
+                driver: CODEX_PROVIDER,
+                nativeItemId,
+              }),
+              threadId: context.projectionThreadId,
+              runId: context.projectionRunId,
+              nodeId: context.providerNodeId,
+              providerThreadId: context.providerThread.id,
+              providerTurnId: context.providerTurnId,
+              nativeItemRef: { ...codexNativeItemRef(nativeItemId), strength: "weak" },
+              parentItemId: null,
+              ordinal,
+              type: "system_notice",
+              level: "warning",
+              status: "completed",
+              title: "Codex subagent is stuck in a compaction loop",
+              message: `${message.split(". T3 Code")[0]}. Stop it from its parent thread.`,
+              startedAt,
+              completedAt: startedAt,
+              updatedAt: startedAt,
+            },
+          });
+        });
 
         yield* client.handleServerNotification("thread/settings/updated", (payload) =>
           Effect.sync(() => reroutedThreads.delete(payload.threadId)).pipe(
@@ -7081,6 +7164,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             mcpSessionByNativeThread.delete(payload.threadId);
             loadedFunding.delete(payload.threadId);
             loadedNativeCompactLimit.delete(payload.threadId);
+            compactionLoops.forget(payload.threadId);
             const closing = threadClosings.get(payload.threadId);
             threadClosings.delete(payload.threadId);
             loadedConfig.delete(payload.threadId);
@@ -7136,6 +7220,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const context = yield* awaitActiveTurn(payload.turnId);
             if (context === undefined) {
               return;
+            }
+            if (CompactionLoop.codexItemMayHaveSideEffects(payload.item.type)) {
+              const running = sideEffectItemsByTurn.get(payload.turnId) ?? new Set<string>();
+              sideEffectItemsByTurn.set(payload.turnId, running.add(payload.item.id));
             }
 
             if (payload.item.type === "contextCompaction") {
@@ -7298,10 +7386,24 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
         yield* client.handleServerNotification("item/completed", (payload) =>
           Effect.gen(function* () {
-            if (payload.item.type === "contextCompaction")
+            if (payload.item.type === "contextCompaction") {
+              compactionLoops.compactionCompleted(
+                payload.threadId,
+                payload.item.id,
+                payload.completedAtMs,
+              );
               yield* Ref.update(threadsAwaitingContextRestore, (current) =>
                 new Set(current).add(payload.threadId),
               );
+            }
+            const running = sideEffectItemsByTurn.get(payload.turnId);
+            if (running?.delete(payload.item.id) === true && running.size === 0) {
+              sideEffectItemsByTurn.delete(payload.turnId);
+              const waiting = (yield* Ref.get(activeTurns)).get(payload.turnId);
+              if (waiting?.compactionLoopStop !== undefined) {
+                yield* stopCompactionLoop(waiting).pipe(Effect.forkIn(scope));
+              }
+            }
             if (
               (payload.item.type === "subAgentActivity" ||
                 payload.item.type === "collabAgentToolCall") &&
@@ -8809,7 +8911,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             );
         });
 
-        const finalizeCodexTurn = (input: {
+        const finalizeCodexTurn = (requested: {
           readonly context: ActiveCodexTurnContext;
           readonly nativeTurnId: string;
           readonly status: OrchestrationV2ProviderTurn["status"];
@@ -8823,20 +8925,56 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             readonly state: ActiveCodexProviderRetry;
             readonly failure: NonNullable<ActiveCodexTurnContext["latestProviderFailure"]>;
           };
+          /** Fork: fails the run for a compaction loop and stops its native turn after. */
+          readonly compactionLoopFailure?: NonNullable<
+            ActiveCodexTurnContext["latestProviderFailure"]
+          >;
         }) =>
           turnTerminalizationPermit.withPermits(1)(
             Effect.gen(function* () {
-              const current = (yield* Ref.get(activeTurns)).get(input.nativeTurnId);
-              if (current !== input.context) {
+              const current = (yield* Ref.get(activeTurns)).get(requested.nativeTurnId);
+              if (current !== requested.context) {
                 return;
+              }
+              const interrupting = (yield* Ref.get(interruptingNativeTurns)).has(
+                requested.nativeTurnId,
+              );
+              const loopStop = requested.context.compactionLoopStop;
+              if (
+                requested.compactionLoopFailure !== undefined &&
+                (sideEffectItemsByTurn.get(requested.nativeTurnId)?.size ?? 0) > 0
+              ) {
+                // A tool started before the permit; its completion stops the turn instead.
+                if (loopStop !== undefined) loopStop.sent = false;
+                return;
+              }
+              // Fork: a detected loop outranks the turn's own ending; only a person's Stop wins.
+              const loopOutranksEnding =
+                loopStop !== undefined &&
+                requested.compactionLoopFailure === undefined &&
+                requested.stalledRetry === undefined &&
+                !interrupting;
+              const { failureErrorInfo: _nativeErrorInfo, ...withoutNativeError } = requested;
+              const input = loopOutranksEnding
+                ? {
+                    ...withoutNativeError,
+                    status: "failed" as const,
+                    failureMessage: loopStop.message,
+                  }
+                : requested;
+              if (loopOutranksEnding) {
+                input.context.latestProviderFailure = compactionLoopProviderFailure(
+                  loopStop.message,
+                );
               }
               const nativeThreadId = input.context.providerThread.nativeThreadRef?.nativeId;
               let interruptAfterFinalize: Effect.Effect<void> | undefined;
-              if (input.stalledRetry !== undefined) {
+              if (input.stalledRetry !== undefined || input.compactionLoopFailure !== undefined) {
                 // Checked under the permit so item/started cannot clear the retry mid-finalize.
                 const retries = yield* Ref.get(providerRetries);
                 if (
-                  retries.get(input.context.providerTurnId) !== input.stalledRetry.state ||
+                  (input.stalledRetry !== undefined &&
+                    retries.get(input.context.providerTurnId) !== input.stalledRetry.state) ||
                   (yield* Ref.get(interruptingNativeTurns)).has(input.nativeTurnId)
                 )
                   return;
@@ -8853,7 +8991,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   });
                   if (!queued) interruptAfterFinalize = interrupt;
                 }
-                input.context.latestProviderFailure ??= input.stalledRetry.failure;
+                if (input.compactionLoopFailure !== undefined) {
+                  input.context.latestProviderFailure = input.compactionLoopFailure;
+                } else if (input.stalledRetry !== undefined) {
+                  input.context.latestProviderFailure ??= input.stalledRetry.failure;
+                }
               }
               input.context.fileChangeKindsByItem.clear();
               const providerRetry = yield* Ref.modify(providerRetries, (current) => {
@@ -9287,8 +9429,67 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           Effect.forkIn(scope, { startImmediately: true }),
         );
 
+        const compactionLoopProviderFailure = (
+          message: string,
+        ): NonNullable<ActiveCodexTurnContext["latestProviderFailure"]> => ({
+          nativeMessage: message,
+          nativeCode: CompactionLoop.CODEX_COMPACTION_LOOP_CODE,
+          failure: makeProviderFailure({
+            message,
+            code: CompactionLoop.CODEX_COMPACTION_LOOP_CODE,
+            class: "provider_error",
+            retryable: false,
+          }),
+        });
+
+        // Fork: stops a looping root turn only between tools (rules.md#compaction-loop). Sent once;
+        // a lost interrupt is not retried, and a person's Stop already in flight wins.
+        const stopCompactionLoop = Effect.fn("CodexAdapterV2.stopCompactionLoop")(function* (
+          context: ActiveCodexTurnContext,
+        ) {
+          const stop = context.compactionLoopStop;
+          if (
+            stop === undefined ||
+            stop.sent ||
+            (sideEffectItemsByTurn.get(context.nativeTurnId)?.size ?? 0) > 0
+          )
+            return;
+          stop.sent = true;
+          const nativeThreadId = context.providerThread.nativeThreadRef?.nativeId;
+          // An active goal would start the next turn itself; it stays paused until someone resumes it.
+          if (
+            nativeThreadId != null &&
+            goalsByNativeThread.get(nativeThreadId)?.status === "active"
+          ) {
+            yield* client
+              .request("thread/goal/set", { threadId: nativeThreadId, status: "paused" })
+              .pipe(
+                Effect.timeout("10 seconds"),
+                Effect.flatMap(({ goal }) =>
+                  Effect.sync(() =>
+                    goalsByNativeThread.set(nativeThreadId, providerGoalFromCodex(goal)),
+                  ).pipe(Effect.andThen(emitGoalUpdate(nativeThreadId))),
+                ),
+                Effect.catch((cause) =>
+                  Effect.logWarning("orchestration-v2.codex-compaction-loop-goal-pause-failed", {
+                    cause,
+                  }),
+                ),
+              );
+          }
+          const interrupt = yield* finalizeCodexTurn({
+            context,
+            nativeTurnId: context.nativeTurnId,
+            status: "failed",
+            completedAt: yield* DateTime.now,
+            compactionLoopFailure: compactionLoopProviderFailure(stop.message),
+          });
+          if (interrupt !== undefined) yield* interrupt;
+        });
+
         yield* client.handleServerNotification("turn/completed", (payload) =>
           Effect.gen(function* () {
+            sideEffectItemsByTurn.delete(payload.turn.id);
             const acceptance = nativeTurnAcceptances.get(payload.threadId);
             if (acceptance?.nativeTurnId === payload.turn.id) {
               yield* Deferred.succeed(acceptance.completed, undefined);
@@ -9578,6 +9779,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           mcpServerNames: CodexMcpServerNames,
           params: Record<string, unknown> & ReturnType<typeof codexThreadRuntimeParams>,
           mcpSessionId: string | undefined,
+          /** Fork: an automatic reload leaves a thread archived elsewhere alone. */
+          keepArchived = false,
         ) {
           const previousFunding = loadedFunding.get(threadId);
           const requested = fundingFromConfig(params.config);
@@ -9634,7 +9837,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           return yield* resume.pipe(
             Effect.catchTags({
               CodexAppServerRequestError: (cause) => {
-                if (/\bsession \S+ is archived\b|\bcodex unarchive\b/i.test(cause.errorMessage)) {
+                if (
+                  !keepArchived &&
+                  /\bsession \S+ is archived\b|\bcodex unarchive\b/i.test(cause.errorMessage)
+                ) {
                   return client.raw
                     .request("thread/unarchive", { threadId })
                     .pipe(Effect.andThen(resume));
@@ -9693,6 +9899,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           );
         });
 
+        // Fork: a compaction-loop reload must know the unsubscribe really unloaded the thread.
+        const unsubscribeStatuses = new WeakMap<Deferred.Deferred<void>, string>();
         /** Completes once the native thread is unloaded; Codex refuses a resume until then. */
         const unsubscribeNativeThread = Effect.fn("CodexAdapterV2.unsubscribeNativeThread")(
           function* (nativeThreadId: string, confirmClosed = false) {
@@ -9704,6 +9912,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             const { status } = yield* client.request("thread/unsubscribe", {
               threadId: nativeThreadId,
             });
+            unsubscribeStatuses.set(closing, status);
             // Codex 0.177 unloads an unsubscribed thread at once (thread/closed can come a minute
             // later), and the next resume loads it with that resume's config.
             if (status === "unsubscribed") loadedNativeCompactLimit.delete(nativeThreadId);
@@ -9731,6 +9940,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           codexInput: ReadonlyArray<CodexSchema.V2TurnStartParams__UserInput>,
         ) {
           const threadId = yield* getNativeThreadId(turnInput.providerThread);
+          yield* preemptCompactionLoopCheck(threadId);
           const mcpSession = yield* readMcpSession(turnInput.threadId);
           const models = adapterOptions.models === undefined ? [] : yield* adapterOptions.models;
           const requiredFunding = yield* verifiedFunding(
@@ -10396,6 +10606,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
             /** The saved cwd from the caller's own `thread/read`, so it is not read twice. */
             readonly savedCwd?: { readonly cwd: string | undefined };
+            readonly keepArchived?: true;
           },
         ) {
           const latest = threadInputsFor(providerThread.appThreadId);
@@ -10434,8 +10645,186 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             mcpServerNames,
             { excludeTurns: true, config },
             mcpSession?.providerSessionId,
+            overrides?.keepArchived === true,
           );
         });
+        // Fork: a fresh load plus one `thread/sample`, which answers on an ephemeral copy without
+        // running tools or compacting, show whether the next real request is back to normal
+        // (rules.md#compaction-loop). Every doubt fails closed and leaves the thread held.
+        const runCompactionLoopCheck = Effect.fn("CodexAdapterV2.runCompactionLoopCheck")(
+          function* (
+            nativeThreadId: string,
+            input: Parameters<
+              NonNullable<
+                ProviderAdapter.ProviderAdapterV2SessionRuntime["checkCompactionLoopRecovery"]
+              >
+            >[0],
+          ) {
+            const fail = (reason: string): ProviderAdapter.CompactionLoopRecoveryCheck => ({
+              ok: false,
+              reason,
+            });
+            if (yield* codexPaused) return fail("Codex is paused.");
+            // The loop's own stop fails the run before Codex confirms the interrupted turn ended.
+            const stopping = orphanTurns.get(nativeThreadId);
+            if (
+              stopping !== undefined &&
+              (yield* Deferred.await(stopping.ended).pipe(Effect.timeoutOption("2 minutes")))
+                ._tag === "None"
+            ) {
+              return fail("Codex has not confirmed the stopped turn ended.");
+            }
+            if (
+              nativeTurnAcceptances.has(nativeThreadId) ||
+              orphanTurns.has(nativeThreadId) ||
+              threadClosings.has(nativeThreadId) ||
+              (yield* nativeThreadBusy(nativeThreadId))
+            ) {
+              return fail("The thread has other Codex work.");
+            }
+            yield* ensureInitialized;
+            const { data: latest } = yield* client
+              .request("thread/turns/list", {
+                threadId: nativeThreadId,
+                limit: 1,
+                sortDirection: "desc",
+                itemsView: "notLoaded",
+              })
+              .pipe(withAppServerDeadline("thread/turns/list"));
+            if (latest[0]?.id !== input.expectedNativeTurnId) {
+              return fail("A newer Codex turn exists on this thread.");
+            }
+            // Only a turn Codex confirms it interrupted; one that completed or failed on its own
+            // proves nothing about the loop's stop.
+            if (latest[0].status !== "interrupted") {
+              return fail(`The stopped Codex turn ended ${latest[0].status}, not interrupted.`);
+            }
+            const config = yield* workspaceConfig(
+              input.runtimePolicy.cwd,
+              input.runtimePolicy.codexAdmission,
+            ).pipe(withAppServerDeadline("config/read"));
+            const catalogPath =
+              typeof config.model_catalog_json === "string"
+                ? config.model_catalog_json
+                : initializedCodexHome === undefined
+                  ? undefined
+                  : `${initializedCodexHome.replace(/[\\/]+$/u, "")}/models_cache.json`;
+            if (catalogPath === undefined)
+              return fail("Codex's model catalog location is unknown.");
+            const catalog = yield* fileSystem.readFileString(catalogPath).pipe(
+              Effect.flatMap(decodeCodexCatalogJson),
+              Effect.orElseSucceed((): unknown => undefined),
+            );
+            // The cache Codex fetched for another version is not the catalog this one uses.
+            const cacheVersion =
+              catalog !== null && typeof catalog === "object"
+                ? Reflect.get(catalog, "client_version")
+                : undefined;
+            if (
+              typeof config.model_catalog_json !== "string" &&
+              (initializedVersion === undefined || cacheVersion !== initializedVersion)
+            ) {
+              return fail("Codex's cached model catalog does not match the running Codex version.");
+            }
+            const model = input.modelSelection.model;
+            const entry = CompactionLoop.codexCatalogModel(
+              catalog,
+              model,
+              config.model_context_window,
+            );
+            if (entry === undefined) {
+              return fail(`${model} is missing from Codex's model catalog, so Codex would guess.`);
+            }
+            const tools = `tool mode ${entry.toolMode ?? "unknown"}, search tool ${entry.supportsSearchTool ?? "unknown"}, Responses Lite ${entry.useResponsesLite ?? "unknown"}`;
+            const invalidTools = CompactionLoop.codexCatalogToolsInvalid(model, entry);
+            if (invalidTools !== undefined) return fail(`${invalidTools} (${tools}).`);
+            if (entry.effectiveWindow !== input.recordedWindow) {
+              return fail(
+                `The catalog window for ${model} (${entry.effectiveWindow}) does not match the ${input.recordedWindow} Codex reported (${tools}).`,
+              );
+            }
+            // A goal Codex would continue on load must already read inactive.
+            const goal = yield* client
+              .request("thread/goal/get", { threadId: nativeThreadId })
+              .pipe(
+                withAppServerDeadline("thread/goal/get"),
+                Effect.catchIf(isCodexGoalsUnsupportedError, () => Effect.succeed({ goal: null })),
+              );
+            if (goal.goal?.status === "active") return fail("The Codex goal is still active.");
+            // Reload: drop the loaded thread, wait for Codex to confirm it closed, then resume
+            // the saved conversation. Once the unsubscribe is sent this runs to the end, so a turn
+            // start that preempts the check finds the thread loaded again; an unload or archive
+            // that preempts it skips the resume.
+            const reload = Effect.gen(function* () {
+              const closing = yield* unsubscribeNativeThread(nativeThreadId, true);
+              const status = unsubscribeStatuses.get(closing);
+              if (status !== "unsubscribed" && status !== "notLoaded") {
+                return `Codex did not unload the thread (${status ?? "no answer"}).`;
+              }
+              // A failed resume must not read as loaded from the entry the old load left.
+              loadedConfig.delete(nativeThreadId);
+              const closed = yield* Deferred.await(closing).pipe(Effect.timeoutOption("2 minutes"));
+              if (closed._tag === "None") return "Codex did not confirm the thread closed.";
+              if (compactionLoopUnloads.has(nativeThreadId)) return "The thread is being unloaded.";
+              const resumed = yield* resumeSavedThread(input.providerThread, nativeThreadId, {
+                modelSelection: input.modelSelection,
+                runtimePolicy: input.runtimePolicy,
+                keepArchived: true,
+              }).pipe(
+                withAppServerDeadline("thread/resume"),
+                Effect.as(true),
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("orchestration-v2.codex-compaction-loop-resume-failed", {
+                    nativeThreadId,
+                    cause,
+                  }).pipe(Effect.as(false)),
+                ),
+              );
+              return resumed && loadedConfig.has(nativeThreadId)
+                ? undefined
+                : "Codex did not reload the thread.";
+            }).pipe(Effect.uninterruptible);
+            const reloadFailure = yield* reload;
+            if (reloadFailure !== undefined) return fail(reloadFailure);
+            compactionLoops.forget(nativeThreadId);
+            const changed = yield* input.beforeSample ?? Effect.undefined;
+            if (changed !== undefined) return fail(changed);
+            // Last, right before spending: the recheck above is itself asynchronous.
+            if (yield* codexPaused) return fail("Codex is paused.");
+            const sample = yield* client.raw
+              .request("thread/sample", {
+                threadId: nativeThreadId,
+                expectedTurnId: input.expectedNativeTurnId,
+                prompt: CompactionLoop.COMPACTION_LOOP_SAMPLE_PROMPT,
+                effort: "low",
+              })
+              .pipe(
+                Effect.flatMap(decodeCodexCompactionLoopSample),
+                Effect.timeoutOption("45 seconds"),
+              );
+            if (sample._tag === "None") return fail("Codex did not answer the size check in time.");
+            const { sourceTurnId, inputTokens } = sample.value;
+            if (sourceTurnId !== input.expectedNativeTurnId) {
+              return fail("Codex measured a different turn.");
+            }
+            if (inputTokens == null || !(inputTokens > 0)) {
+              return fail("Codex did not report the request size.");
+            }
+            const limit = CompactionLoop.COMPACTION_LOOP_WINDOW_SHARE * input.recordedWindow;
+            if (inputTokens > limit) {
+              return fail(
+                `The reloaded context still needs ${inputTokens} of ${input.recordedWindow} tokens (${tools}).`,
+              );
+            }
+            return {
+              ok: true,
+              inputTokens,
+              window: input.recordedWindow,
+              detail: `The reloaded context needs ${inputTokens} of ${input.recordedWindow} tokens (${tools}).`,
+            } satisfies ProviderAdapter.CompactionLoopRecoveryCheck;
+          },
+        );
+
         const withLoadedThread = <A, E, R>(
           providerThread: OrchestrationV2ProviderThread,
           threadId: string,
@@ -11161,11 +11550,45 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             );
             yield* applyServiceTier(threadId, modelSelection);
           }),
+          checkCompactionLoopRecovery: Effect.fn("CodexAdapterV2.checkCompactionLoopRecovery")(
+            function* (checkInput) {
+              const nativeThreadId = yield* getNativeThreadId(checkInput.providerThread);
+              if (compactionLoopChecks.has(nativeThreadId)) {
+                return { ok: false, reason: "Another check is running." } as const;
+              }
+              const fiber = yield* acceptanceLock
+                .withLock(nativeThreadId, runCompactionLoopCheck(nativeThreadId, checkInput))
+                .pipe(Effect.forkIn(scope));
+              compactionLoopChecks.set(nativeThreadId, fiber);
+              const exit = yield* Fiber.await(fiber).pipe(
+                Effect.onInterrupt(() => Fiber.interrupt(fiber)),
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    if (compactionLoopChecks.get(nativeThreadId) === fiber) {
+                      compactionLoopChecks.delete(nativeThreadId);
+                    }
+                  }),
+                ),
+              );
+              if (Exit.isSuccess(exit)) return exit.value;
+              return {
+                ok: false,
+                reason: Cause.hasInterruptsOnly(exit.cause)
+                  ? "A new turn started on this thread first."
+                  : "Codex could not complete the check.",
+              } as const;
+            },
+          ),
           // Dropping this connection's subscription lets the shared app-server
           // shut the native thread (and its MCP servers) down once it is idle.
           unloadThread: Effect.fn("CodexAdapterV2.unloadThread")(
             function* (unloadInput) {
               const nativeThreadId = yield* getNativeThreadId(unloadInput.providerThread);
+              // Fork: an unload or archive cancels a compaction-loop check and waits for it.
+              compactionLoopUnloads.add(nativeThreadId);
+              yield* preemptCompactionLoopCheck(nativeThreadId).pipe(
+                Effect.ensuring(Effect.sync(() => compactionLoopUnloads.delete(nativeThreadId))),
+              );
               sessionApprovals.delete(nativeThreadId);
               // Another writer can take an unloaded thread, so its goal is no longer T3's to pause.
               restartLoads.delete(nativeThreadId);

@@ -166,6 +166,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { implicitCodexFallback } from "./CodexImplicitModelSwap.fork.ts";
+import * as CompactionLoopRecovery from "./CompactionLoopRecovery.fork.ts";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
@@ -626,7 +627,14 @@ export interface OrchestratorV2Shape {
     readonly threadId: ThreadId;
     readonly runId: RunId;
     readonly messageId: MessageId;
+    /** Fork: continues this provider failure instead; leaves the held queue for its own release. */
+    readonly failureCode?: string;
   }) => Effect.Effect<"resumed" | "skipped", OrchestratorV2Error>;
+  /** Fork: the one automatic check after a Codex compaction loop (rules.md#compaction-loop). */
+  readonly checkCompactionLoop: (input: {
+    readonly threadId: ThreadId;
+    readonly runId: RunId;
+  }) => Effect.Effect<"verified" | "held" | "skipped", OrchestratorV2Error>;
   readonly searchThreadStream: (
     input: OrchestrationV2SearchThreadInput,
   ) => Stream.Stream<OrchestrationV2SearchThreadResult, OrchestratorV2Error>;
@@ -3710,6 +3718,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         /** Treat the latest executed run as the one that just ended, as its run-end handler would. */
         readonly latestRunEnded?: boolean;
         readonly userStarted?: boolean;
+        /** Fork: an agent asked for this start, so automation holds still apply. */
+        readonly agentRequested?: boolean;
         readonly beforeAgentNow?: boolean;
         /** The restart continuation of the latest run has finished deciding. */
         readonly continuationSettled?: boolean;
@@ -3872,6 +3882,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           options?.userStarted === true ? undefined : yield* DateTime.now,
         )
       ) {
+        return;
+      }
+      // Fork: only a person or the verified continuation starts after a compaction loop.
+      if (
+        (options?.userStarted !== true || options.agentRequested === true) &&
+        (queuedMessage === undefined ||
+          !CompactionLoopRecovery.isCompactionLoopContinuation(queuedMessage)) &&
+        CompactionLoopRecovery.compactionLoopHoldingRun(projection) !== undefined
+      ) {
+        if (queuedRun.queueHeld !== true) {
+          yield* writeSystemEvents([
+            {
+              type: "run.updated",
+              threadId,
+              runId: queuedRun.id,
+              providerInstanceId: storedQueuedRun.providerInstanceId,
+              occurredAt: yield* DateTime.now,
+              payload: { ...storedQueuedRun, queueHeld: true },
+            },
+          ]);
+        }
         return;
       }
       // Waits without a hold: lowering the thread's mode starts the queue again.
@@ -10939,6 +10970,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.createdBy === "user" &&
       (command.creationSource === "web" || command.creationSource === "mobile") &&
       command.scheduledTaskId === undefined;
+    // Fork: a compaction loop holds automation until a person acts (rules.md#compaction-loop).
+    const compactionLoopRun =
+      activeRun === undefined &&
+      worktreeMissingRun === undefined &&
+      latestRun?.status === "failed" &&
+      (dispatchMode.type === "queue_after_active" || dispatchMode.type === "start_immediately") &&
+      !sentByUserFromClient &&
+      command.inboxOnly !== true &&
+      !CompactionLoopRecovery.isCompactionLoopContinuation(command)
+        ? CompactionLoopRecovery.compactionLoopHoldingRun({
+            runs: projection.runs,
+            turnItems: (yield* projectionStore
+              .getThreadRecords(command.threadId, ["turnItems"], {
+                turnItemTypes: ["error"],
+                turnItemStatuses: ["failed"],
+                turnItemRunId: latestRun.id,
+              })
+              .pipe(mapDispatchError(command))).turnItems,
+          })
+        : undefined;
     const heldRunsToRelease =
       sentByUserFromClient && startsOrQueuesRun && !worktreeSetupUnresolved
         ? projection.runs.filter(
@@ -10989,6 +11040,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       worktreeMissingRun ??
       steerFollowUpSource ??
       stoppedQueueRun ??
+      compactionLoopRun ??
       releasedSteer ??
       (waitsForCompaction ? requiredCompactionRun : undefined) ??
       (startsAfterCompaction ? compactionFollowUp : undefined) ??
@@ -11372,6 +11424,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(startupClaudeSteer ? { startupSteerAtToolBoundary: deliverAtToolBoundary } : {}),
         // A restart cancels its run; nobody knows whether the provider read the steer, so a person decides.
         ...(worktreeMissingRun !== undefined ||
+        compactionLoopRun !== undefined ||
         steerFollowUpSource?.status === "cancelled" ||
         stopStillHoldsSteer ||
         (heldRunsToRelease.length === 0 &&
@@ -22395,6 +22448,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause: "Retry worktree setup or choose a workspace before resuming the queue.",
           });
         }
+        // Fork: an agent's Send now must not release a compaction-loop hold (rules.md#compaction-loop).
+        const latestRun = latestExecutedRun(runs);
+        if (
+          command.type === "queued-run.start" &&
+          command.requestedBy === "agent" &&
+          latestRun?.status === "failed" &&
+          CompactionLoopRecovery.compactionLoopHoldingRun({
+            runs,
+            turnItems: (yield* loadProjectionForCommand(command, ["turnItems"], {
+              turnItemTypes: ["error"],
+              turnItemStatuses: ["failed"],
+              turnItemRunId: latestRun.id,
+            })).turnItems,
+          }) !== undefined
+        ) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "Codex stopped this thread in a compaction loop. Only a person can resume it.",
+          });
+        }
         // Fork: after every start guard, so a refused flush compacts nothing.
         if (
           inboxFlush &&
@@ -22610,6 +22684,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* mapDispatchError(command)(
         startNextQueuedRun(command.threadId, {
           userStarted: !(command.type === "queued-run.start" && command.inboxFlush === true),
+          ...(command.type === "queued-run.start" && command.requestedBy === "agent"
+            ? { agentRequested: true }
+            : {}),
           ...(command.type === "queued-run.start" ? { queuedRunId: command.runId } : {}),
           ...(command.type === "queued-run.start" && command.inboxFlush === true
             ? { inboxFlush: true }
@@ -23038,6 +23115,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* mapDispatchError(command)(
         startNextQueuedRun(commandThreadId(command), {
           userStarted: !automatic,
+          ...(command.type === "queued-run.start" && command.requestedBy === "agent"
+            ? { agentRequested: true }
+            : {}),
           ...(command.type === "boundary-offers.withdraw" ||
           command.type === "thread.metadata.update"
             ? { latestRunEnded: true }
@@ -24324,7 +24404,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             // A delegated task's failure is its delegator's to handle: task_status reports it, and
             // a plain continuation would answer no task. Local or linked, all such threads count.
             isDelegatedAppThread(thread) ||
-            latestRootProviderFailure(failed, turnItems)?.class !== "transport_error" ||
+            (input.failureCode === undefined
+              ? latestRootProviderFailure(failed, turnItems)?.class !== "transport_error"
+              : latestRootProviderFailure(failed, turnItems)?.code !== input.failureCode) ||
             thread.archivedAt !== null ||
             thread.deletedAt !== null ||
             thread.settledOverride === "settled" ||
@@ -24342,7 +24424,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : { ...continuation, outputSchema: failed.outputSchema },
           );
           // The continuation is active now, so the released queue follows it.
-          if (runs.some((run) => run.status === "queued" && run.queueHeld === true)) {
+          if (
+            input.failureCode === undefined &&
+            runs.some((run) => run.status === "queued" && run.queueHeld === true)
+          ) {
             yield* dispatchWithReceiptEffect({
               type: "queue.resume",
               commandId: CommandId.make(`command:${input.messageId}:queue`),
@@ -24353,6 +24438,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
       );
     }),
+    checkCompactionLoop: Effect.fn("OrchestratorV2.checkCompactionLoop")((input) =>
+      CompactionLoopRecovery.checkCompactionLoop(
+        { projectionStore, providerSessions, runtimePolicy, serverSettings, eventSink },
+        input,
+      ).pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
+        ),
+      ),
+    ),
     searchThreadStream: (input) =>
       projectionStore
         .searchThreadStream(input)

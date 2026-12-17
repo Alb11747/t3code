@@ -2,6 +2,7 @@ import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as ProviderOutageRecoveryWorker from "./ProviderOutageRecoveryWorker.fork.ts";
+import * as CompactionLoopRecoveryWorker from "./CompactionLoopRecoveryWorker.fork.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as Layer from "effect/Layer";
 import * as Effect from "effect/Effect";
@@ -490,6 +491,7 @@ export const layerProduction = Layer.mergeAll(
     Layer.provide(Layer.merge(EffectOutbox.layer, layerOrchestratorProvided)),
   ),
   ProviderOutageRecoveryWorker.layer.pipe(Layer.provide(layerOrchestratorProvided)),
+  CompactionLoopRecoveryWorker.layer.pipe(Layer.provide(layerOrchestratorProvided)),
   layerAgentSessionScannerProvided,
   layerAgentSessionImporterProvided,
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),

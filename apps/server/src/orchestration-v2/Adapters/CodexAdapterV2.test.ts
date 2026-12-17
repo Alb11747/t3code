@@ -81,6 +81,7 @@ import * as EffectWorker from "../EffectWorker.ts";
 import * as Orchestrator from "../Orchestrator.ts";
 import { withCodexReplayChildMetadata } from "./CodexAdapterV2.testkit.ts";
 import * as CodexAdapterV2Testkit from "./CodexAdapterV2.testkit.ts";
+import { runCodexCompactionLoopForkSuite } from "./CodexCompactionLoop.fork.testkit.ts";
 import {
   runCodexAdapterForkSuite,
   runCodexCancellationForkSuite,
@@ -5989,6 +5990,7 @@ describe("CodexAdapterV2 file-change approval paths", () => {
 });
 
 runCodexCancellationForkSuite(openCodexHarness, layerAdapterTest);
+runCodexCompactionLoopForkSuite(openCodexHarness, layerAdapterTest);
 
 // Fork: replay-transcript regressions for fork-only Codex behaviour. They also run the
 // CodexAdapterV2.fork.testkit.ts suites, which take these harness helpers as inputs.

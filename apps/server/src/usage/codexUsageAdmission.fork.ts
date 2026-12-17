@@ -115,3 +115,26 @@ export function codexUsageAdmission(input: {
     nextCheckAt: iso(nextCheckAt),
   };
 }
+
+/** Whether a Codex session's reported route and login are the ones admission checked. */
+export function codexRouteMatches(
+  admitted: {
+    readonly route: string;
+    readonly credential?: { readonly key: string; readonly login?: string | undefined };
+  },
+  reported:
+    | {
+        readonly route: string;
+        readonly credential?: { readonly key: string; readonly login?: string | undefined };
+      }
+    | undefined,
+): boolean {
+  return (
+    reported !== undefined &&
+    reported.route === admitted.route &&
+    (admitted.credential === undefined ||
+      (reported.credential?.key === admitted.credential.key &&
+        (admitted.credential.login === undefined ||
+          reported.credential.login === admitted.credential.login)))
+  );
+}
