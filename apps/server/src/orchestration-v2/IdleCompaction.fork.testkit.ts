@@ -29,6 +29,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as IdleCompactionService from "./IdleCompactionService.ts";
+import * as IdleWaitingThreads from "./IdleWaitingThreads.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import {
@@ -663,6 +664,111 @@ export function runIdleCompactionForkSuite({
               ? ["server:idle-compact:idle-thread:run-1"]
               : [],
           );
+        }),
+      ),
+    );
+
+    // Provider retention reuses the waiting tier whatever the compaction settings say.
+    const isWaiting = (input: {
+      readonly thread?: Partial<IdleCompactionRecords["thread"]>;
+      readonly tasks?: ReadonlyArray<ScheduledTask>;
+      readonly asyncWait?: boolean;
+    }) =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const base = records({ cacheExpiresInMs: 10 * MINUTE_MS });
+        const thread = { ...base.thread, ...input.thread };
+        const data: OrchestrationV2ThreadProjection = {
+          ...base,
+          thread,
+          attempts: [],
+          nodes: [],
+          subagents: [],
+          providerSessions: [],
+          plans: [],
+          checkpointScopes: [],
+          checkpoints: [],
+          contextHandoffs: [],
+          visibleTurnItems: [],
+          updatedAt: at(),
+        };
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const settings = yield* ServerSettings.ServerSettingsService;
+        const engine = yield* Orchestrator.OrchestratorV2;
+        const tasks = input.tasks ?? [];
+        return yield* Effect.gen(function* () {
+          const service = yield* IdleCompactionService.make;
+          yield* service.start();
+          return yield* (yield* IdleWaitingThreads.IdleWaitingThreads).isWaiting(threadId);
+        }).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              IdleWaitingThreads.layer,
+              taskLayer({
+                list: () => Effect.succeed({ tasks }),
+                subscribeList: () => Stream.make({ tasks }),
+              }),
+              Layer.succeed(Orchestrator.OrchestratorV2, {
+                ...engine,
+                streamDomainEvents: Stream.never,
+              }),
+              Layer.succeed(ProjectionStore.ProjectionStoreV2, {
+                ...store,
+                getRecoveryThreadIds: () => Effect.succeed([]),
+                getThread: () => Effect.succeed(thread),
+                getLastCompactionTokens: () => Effect.succeed(null),
+                hasIdleCompactionWait: () => Effect.succeed(input.asyncWait === true),
+                getThreadRecords: () => Effect.succeed(data),
+              }),
+              Layer.succeed(ServerSettings.ServerSettingsService, {
+                ...settings,
+                streamChanges: Stream.never,
+                getSettings: Effect.succeed({
+                  ...DEFAULT_SERVER_SETTINGS,
+                  idleCompaction: "off" as const,
+                  idleCompactionWaiting: { enabled: false, minTokens: 1_000_000 },
+                  idleCompactionOpen: { enabled: false, minTokens: 1_000_000 },
+                  idleCompactionSettled: { enabled: false, minTokens: 1_000_000 },
+                }),
+              }),
+            ),
+          ),
+        );
+      }).pipe(Effect.provide(layerTest));
+
+    it.effect.each([
+      { name: "an open thread", input: {}, waiting: false },
+      { name: "a settled thread", input: { thread: { settledAt: at() } }, waiting: false },
+      {
+        name: "a settled snoozed thread",
+        input: { thread: { settledAt: at(), snoozedUntil: at(90 * MINUTE_MS) } },
+        waiting: true,
+      },
+      { name: "a thread with a guest message", input: { thread: { guestShare } }, waiting: true },
+      { name: "a thread with a bound schedule", input: { tasks: [intervalTask] }, waiting: true },
+      {
+        name: "a thread with a bound webhook",
+        input: {
+          tasks: [
+            {
+              ...intervalTask,
+              schedule: { type: "webhook" as const, signature: null },
+              nextRunAt: null,
+            },
+          ],
+        },
+        waiting: true,
+      },
+      {
+        name: "a thread with a disabled schedule",
+        input: { tasks: [{ ...intervalTask, enabled: false }] },
+        waiting: false,
+      },
+      { name: "a thread still asked by a link", input: { asyncWait: true }, waiting: true },
+    ])("classifies $name as waiting: $waiting, with compaction off", ({ input, waiting }) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          expect(yield* isWaiting(input)).toBe(waiting);
         }),
       ),
     );

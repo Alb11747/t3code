@@ -113,6 +113,7 @@ import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceR
 import * as ProviderHostPathWatcher from "./provider/ProviderHostPathWatcher.ts";
 import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
 import * as ClaudeKeepWarm from "./provider/ClaudeKeepWarm.fork.ts";
+import * as IdleWaitingThreads from "./orchestration-v2/IdleWaitingThreads.fork.ts";
 import * as HubModelAliases from "./provider/HubModelAliases.fork.ts";
 import * as HubModelAliasSync from "./usage/HubModelAliasSync.fork.ts";
 import * as ThreadAccountRouting from "./provider/ThreadAccountRouting.fork.ts";
@@ -942,7 +943,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       ),
     ),
     // Provided below provider hydration so Claude adapters and the WebSocket routes share it.
-    Layer.provideMerge(ClaudeKeepWarm.layer),
+    // Fork: one waiting-thread registry, filled by idle compaction and read by provider sessions.
+    Layer.provideMerge(Layer.merge(ClaudeKeepWarm.layer, IdleWaitingThreads.layer)),
     // Fork: the registry and Codex adapters read hub model aliases that HubModelAliasSync writes.
     // Merged with the gate because `pipe` takes at most 20 steps.
     Layer.provideMerge(

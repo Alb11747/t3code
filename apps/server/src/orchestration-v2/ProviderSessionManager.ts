@@ -61,6 +61,7 @@ import {
   QUOTA_PIN_HOLD_GRACE_MS,
   routerHoldDeadline,
 } from "../provider/ClaudeKeepWarm.fork.ts";
+import { IdleWaitingThreads } from "./IdleWaitingThreads.fork.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
@@ -109,6 +110,8 @@ const CLAUDE_MIN_IDLE_NANOS = 120_000_000_000n;
 // A runtime that cannot restore its session comes back as a summary of the thread, so it stays longer.
 const NO_RESUME_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
+// Fork: threads in idle compaction's waiting tier keep their provider this long from idle start.
+const WAITING_MIN_IDLE_NANOS = 60n * 60n * 1_000_000_000n;
 const RELEASE_SCOPE_CLOSE_TIMEOUT_MS = 30 * 1000;
 /**
  * How long a provider may take to accept a control request. Turn starts
@@ -462,6 +465,8 @@ interface IdleThreadUnload {
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly generation: number;
   readonly fiber: Fiber.Fiber<void, never> | null;
+  /** Set when the unload timer starts; null while held loaded for a resume or turn. */
+  readonly idleSinceNanos: bigint | null;
 }
 
 interface IdleReleaseMemoryPressure {
@@ -653,6 +658,7 @@ export const layerWithOptions = (
               .pipe(Effect.catchCause(() => Effect.succeed(false)));
       const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
       const claudeKeepWarm = yield* ClaudeKeepWarm;
+      const idleWaitingThreads = yield* Effect.serviceOption(IdleWaitingThreads);
       // Read live: Codex per turn (its shared session outlives a toggle), Claude per query.
       // Unreadable settings keep it off.
       const promptSuggestionsEnabled = Option.isNone(serverSettings)
@@ -830,6 +836,25 @@ export const layerWithOptions = (
             Effect.orElseSucceed(() => DEFAULT_SERVER_SETTINGS),
           );
       const maxIdlePinMs = Math.max(0, options.maxIdlePinMs ?? DEFAULT_MAX_IDLE_PIN_MS);
+      /**
+       * Fork: how long to wait before rechecking an idle close, or 0 to close now. A waiting thread
+       * keeps its provider an hour from idle start; rechecks at the normal cadence let a thread
+       * that stops waiting close then. Longer normal timers and explicit closes are unaffected.
+       */
+      const waitingHoldMs = Effect.fnUntraced(function* (
+        threadIds: Iterable<ThreadId>,
+        idleSinceNanos: bigint | null,
+        recheckMs: number,
+      ) {
+        if (Option.isNone(idleWaitingThreads) || idleSinceNanos === null) return 0;
+        const now = yield* Clock.monotonicTimeNanos;
+        const remainingMs = Number(idleSinceNanos + WAITING_MIN_IDLE_NANOS - now) / 1_000_000;
+        if (remainingMs <= 0) return 0;
+        const waiting = yield* Effect.findFirst(threadIds, idleWaitingThreads.value.isWaiting);
+        return Option.isSome(waiting)
+          ? Math.max(1, Math.min(Math.ceil(remainingMs), recheckMs))
+          : 0;
+      });
       interface PreparedMcpCredential {
         readonly mcpCredentialId: string | undefined;
         readonly issued: boolean;
@@ -2124,6 +2149,27 @@ export const layerWithOptions = (
               pinnedForMs: now - pinnedSinceMs,
             });
           }
+          // After the pending-work pin, so its accounting starts when it would without this hold.
+          if (input.memoryPressure === undefined) {
+            const holdMs = yield* waitingHoldMs(
+              entry.attachedThreadIds,
+              entry.idleSinceNanos,
+              idleTimeoutFor(probedRuntime),
+            );
+            if (holdMs > 0) {
+              const latest = (yield* Ref.get(sessions)).get(key);
+              if (
+                latest?.runtime !== probedRuntime ||
+                latest.busyTurns.size > 0 ||
+                latest.idleGeneration !== input.generation
+              ) {
+                return;
+              }
+              // Recheck on this fiber; new activity interrupts it like any idle timer.
+              yield* Effect.sleep(Duration.millis(holdMs));
+              return yield* releaseIfStillIdle(input);
+            }
+          }
           // Closing skips the threads' own idle unloads, so archive delivered children first.
           yield* Effect.forEach(
             entry.idleThreadUnloads,
@@ -2569,6 +2615,7 @@ export const layerWithOptions = (
               providerThread: input.providerThread,
               generation: (current?.generation ?? 0) + 1,
               fiber: null,
+              idleSinceNanos: null,
             }),
           );
           yield* cancelIdleFiber(previous?.fiber ?? null);
@@ -2582,6 +2629,7 @@ export const layerWithOptions = (
           const pending = entry.idleThreadUnloads.get(providerThreadId);
           if (pending === undefined) return;
           const generation = pending.generation + 1;
+          const idleSinceNanos = yield* Clock.monotonicTimeNanos;
           const fiber = yield* Effect.sleep(Duration.millis(idleTimeoutFor(entry.runtime))).pipe(
             Effect.andThen(
               unloadIdleThread({
@@ -2598,7 +2646,7 @@ export const layerWithOptions = (
             providerThreadId,
             (current) =>
               current?.generation === pending.generation
-                ? { ...current, generation, fiber }
+                ? { ...current, generation, fiber, idleSinceNanos }
                 : current,
           );
           yield* cancelIdleFiber(
@@ -2747,6 +2795,21 @@ export const layerWithOptions = (
                   (yield* hasListeningAgentServerFor(new Set([input.threadId]))))
               ) {
                 return { retryAfterMs: idleTimeoutFor(entry.runtime) };
+              }
+              // Only the app thread's current native thread; one a fresh session replaced still unloads.
+              if (
+                input.archiveOnly !== true &&
+                isLoadKeyFor(
+                  entry.loadedProviderThreadKeyByThread.get(input.threadId),
+                  pending.providerThread,
+                )
+              ) {
+                const holdMs = yield* waitingHoldMs(
+                  [input.threadId],
+                  pending.idleSinceNanos,
+                  idleTimeoutFor(entry.runtime),
+                );
+                if (holdMs > 0) return { retryAfterMs: holdMs };
               }
               const child = yield* delegatedChildArchive(input.threadId);
               // Unloading now would miss the archive once the parent takes the result.

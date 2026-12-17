@@ -92,7 +92,7 @@ Committed provider handoffs never appear pending. Switches preserve queued input
 
 ### prompt-cache-reuse
 
-Warm context survives account moves, teardown, resume, compaction, waits and restarts wherever reusable. Live prefixes, runtime instructions and MCP tool lists stay stable and ordered. Live settings changes never rebuild providers or interrupt turns. Warm idle Claude sessions stay open except when available memory falls below the configured threshold. Starting sessions never close for reclamation. Idle compaction requires a warm account and an enabled waiting, open or settled tier. It occurs before expiry and preserves settlement. Long foreground Claude children continue in the background in time for the parent to retain its cache.
+Warm context survives account moves, teardown, resume, compaction, waits and restarts wherever reusable. Live prefixes, runtime instructions and MCP tool lists stay stable and ordered. Live settings changes never rebuild providers or interrupt turns. Warm idle Claude sessions stay open except when available memory falls below the configured threshold. An idle thread in the waiting tier keeps its provider loaded for at least one hour after it goes idle, whatever its compaction settings. Other threads close on the provider's normal timer. Explicit closes and the Claude low-memory release still apply. Codex has no low-memory release, so its waiting threads keep their memory for the full hour. Starting sessions never close for reclamation. Idle compaction requires a warm account and an enabled waiting, open or settled tier. It occurs before expiry and preserves settlement. Long foreground Claude children continue in the background in time for the parent to retain its cache.
 
 ## Accounts and costs
 

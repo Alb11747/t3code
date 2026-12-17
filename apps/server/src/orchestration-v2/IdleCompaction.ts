@@ -164,8 +164,7 @@ export function idleCompactionWindow(
   nowMs: number,
   policy: IdleCompactionPolicy = DEFAULT_POLICY,
 ) {
-  const { thread, runs, messages, providerThreads, providerTurns, runtimeRequests, turnItems } =
-    records;
+  const { thread, runs, messages, providerThreads, providerTurns } = records;
   if (thread.deletedAt !== null || thread.archivedAt !== null) return null;
   const snoozeEndMs =
     thread.snoozedUntil == null ? null : DateTime.toEpochMillis(thread.snoozedUntil);
@@ -220,15 +219,6 @@ export function idleCompactionWindow(
   const wakesMs = policy.scheduledWakesMs;
   // A wake before the cache expires reuses it, and its own run schedules the next check.
   if (wakesMs.some((wakeMs) => wakeMs < endMs)) return null;
-  const backgroundWork = derivePendingBackgroundWork({
-    latestRun,
-    runs,
-    providerThreads,
-    turnItems,
-    activeProviderThreadId: thread.activeProviderThreadId,
-    pullRequests: thread.pullRequests,
-    issueWatches: thread.issueWatches,
-  });
   const delegated = thread.lineage.relationshipToParent === "subagent";
   return {
     runId: latestRun.id,
@@ -240,15 +230,43 @@ export function idleCompactionWindow(
       thread.settledAt !== null ||
       thread.settledOverride === "settled" ||
       (delegated && latestRun.ordinal === 1),
-    hasWakeSignal:
-      wakesMs.length > 0 ||
-      // The user means to come back to a snoozed thread.
-      snoozed ||
-      pendingGuestMessageCount(thread.guestShare) > 0 ||
-      runtimeRequests.some(isPendingMessageUserInput) ||
-      backgroundWorkHoldsCompletion(backgroundWork) ||
-      backgroundWork.some(isPullRequestWatchTask),
+    hasWakeSignal: idleWaitSignal(records, latestRun, nowMs, wakesMs),
   };
+}
+
+/**
+ * The synchronous half of the waiting tier: something is due to bring the user or agent back to
+ * this idle thread. Independent of provider, compaction settings and token counts, so provider
+ * retention can share it (`ProjectionStore.hasIdleCompactionWait` is the async half).
+ */
+export function idleWaitSignal(
+  records: Pick<
+    IdleCompactionRecords,
+    "thread" | "runs" | "providerThreads" | "runtimeRequests" | "turnItems"
+  >,
+  latestRun: IdleCompactionRecords["runs"][number],
+  nowMs: number,
+  scheduledWakesMs: ReadonlyArray<number>,
+): boolean {
+  const { thread, runs, providerThreads, runtimeRequests, turnItems } = records;
+  const backgroundWork = derivePendingBackgroundWork({
+    latestRun,
+    runs,
+    providerThreads,
+    turnItems,
+    activeProviderThreadId: thread.activeProviderThreadId,
+    pullRequests: thread.pullRequests,
+    issueWatches: thread.issueWatches,
+  });
+  return (
+    scheduledWakesMs.length > 0 ||
+    // The user means to come back to a snoozed thread.
+    (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs) ||
+    pendingGuestMessageCount(thread.guestShare) > 0 ||
+    runtimeRequests.some(isPendingMessageUserInput) ||
+    backgroundWorkHoldsCompletion(backgroundWork) ||
+    backgroundWork.some(isPullRequestWatchTask)
+  );
 }
 
 export const lastStartedOrPendingRun = (runs: IdleCompactionRecords["runs"]) =>

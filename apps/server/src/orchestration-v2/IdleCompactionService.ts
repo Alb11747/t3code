@@ -43,8 +43,10 @@ import {
   idleCompactionScope,
   idleCompactionUsageFilter,
   idleCompactionWindow,
+  idleWaitSignal,
   isPendingMessageUserInput,
   lastStartedOrPendingRun,
+  type IdleCompactionRecords,
 } from "./IdleCompaction.ts";
 import { exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
 import { isThreadAlias, threadForBinding } from "./ThreadAlias.fork.ts";
@@ -56,6 +58,7 @@ import {
 } from "./PrepareRestart.fork.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { FyiFlush } from "./FyiFlush.fork.ts";
+import { IdleWaitingThreads } from "./IdleWaitingThreads.fork.ts";
 import { isPassiveInboxRun } from "./QueuedRunOrder.ts";
 
 export class IdleCompactionService extends Context.Service<
@@ -91,6 +94,9 @@ export const make = Effect.gen(function* () {
   const settings = yield* ServerSettingsService.ServerSettingsService;
   const scheduledTasks = yield* ScheduledTaskService;
   const fyiFlush = yield* Effect.serviceOption(FyiFlush);
+  const idleWaitingThreads = yield* Effect.serviceOption(IdleWaitingThreads);
+  // Fork: the latest list from the subscription in start(), so retention checks skip a table read.
+  let latestTasks: ReadonlyArray<ScheduledTask> | undefined;
   const isClaudeInstance = (current: ServerSettings, providerInstanceId: ProviderInstanceId) =>
     Object.hasOwn(current.providerInstances, providerInstanceId)
       ? current.providerInstances[providerInstanceId]?.driver === "claudeAgent"
@@ -108,6 +114,25 @@ export const make = Effect.gen(function* () {
       resolveIdleCompaction(current, selected.providerInstanceId),
       selected.compactBeforeCacheExpires,
       compactOnce,
+    );
+
+  /** Scheduled tasks that will next send to this thread, through aliases and dispatch limits. */
+  const wakeTasksFor = (
+    tasks: ReadonlyArray<ScheduledTask>,
+    current: ServerSettings,
+    threadId: ThreadId,
+    thread: IdleCompactionRecords["thread"],
+  ) =>
+    tasks.filter(
+      (task) =>
+        task.enabled &&
+        scheduledTaskThreadMode(task) === "continue" &&
+        task.blockedByPolicy === undefined &&
+        threadForBinding(current.threadAliases, task.threadId) === threadId &&
+        (task.threadId === null ||
+          !isThreadAlias(task.threadId) ||
+          (task.projectId === thread.projectId &&
+            exceededDispatchModeLimit(task, thread) === undefined)),
     );
 
   const loadRecords = Effect.fn("IdleCompactionService.loadRecords")(function* (
@@ -222,17 +247,7 @@ export const make = Effect.gen(function* () {
       }
 
       const tasks = options?.tasks ?? (yield* scheduledTasks.list()).tasks;
-      const wakes = tasks.filter(
-        (task) =>
-          task.enabled &&
-          scheduledTaskThreadMode(task) === "continue" &&
-          task.blockedByPolicy === undefined &&
-          threadForBinding(current.threadAliases, task.threadId) === threadId &&
-          (task.threadId === null ||
-            !isThreadAlias(task.threadId) ||
-            (task.projectId === records.thread.projectId &&
-              exceededDispatchModeLimit(task, records.thread) === undefined)),
-      );
+      const wakes = wakeTasksFor(tasks, current, threadId, records.thread);
       const window = idleCompactionWindow(records, nowMs, {
         compactSnoozed,
         scheduledWakesMs: wakes.flatMap((task) =>
@@ -395,7 +410,57 @@ export const make = Effect.gen(function* () {
       ),
   );
 
+  /**
+   * Fork: whether an idle thread is in the waiting tier, by the same signals compaction uses but
+   * whatever its provider, compaction setting, tier switches or token count. Providers for these
+   * threads stay loaded for at least an hour (rules.md#prompt-cache-reuse).
+   */
+  const isWaitingThread = Effect.fn("IdleCompactionService.isWaitingThread")(function* (
+    threadId: ThreadId,
+  ) {
+    const thread = yield* projections.getThread(threadId);
+    if (
+      thread.deletedAt !== null ||
+      thread.archivedAt !== null ||
+      thread.lineage.sideChat === true ||
+      thread.lineage.workflowStep === true
+    ) {
+      return false;
+    }
+    const records = yield* loadRecords(threadId, thread.activeProviderThreadId, undefined);
+    const latestRun = lastStartedOrPendingRun(records.runs);
+    // Anything else is still working or blocked, which the session manager already keeps loaded.
+    if (
+      latestRun === undefined ||
+      (latestRun.status !== "completed" && latestRun.status !== "interrupted") ||
+      hasBlockingIdleCompactionWork(records)
+    ) {
+      return false;
+    }
+    const current = yield* settings.getSettings;
+    const wakes = wakeTasksFor(
+      latestTasks ?? (yield* scheduledTasks.list()).tasks,
+      current,
+      threadId,
+      records.thread,
+    );
+    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+    return (
+      idleWaitSignal(
+        records,
+        latestRun,
+        nowMs,
+        wakes.flatMap((task) => (task.nextRunAt === null ? [] : [Date.parse(task.nextRunAt)])),
+      ) ||
+      wakes.some((task) => task.schedule.type === "webhook") ||
+      (yield* projections.hasIdleCompactionWait(threadId))
+    );
+  });
+
   const start = Effect.fn("IdleCompactionService.start")(function* () {
+    if (idleWaitingThreads._tag === "Some") {
+      idleWaitingThreads.value.register(isWaitingThread);
+    }
     // Keyed by thread: a newer completed run replaces the waiting timer.
     const timers = yield* FiberMap.make<ThreadId>();
     // A wake may appear after the run completed. Rechecks replace the thread's timer rather
@@ -464,6 +529,7 @@ export const make = Effect.gen(function* () {
         scheduledTasks.subscribeList(),
         Effect.fnUntraced(function* ({ tasks }) {
           const { threadAliases } = yield* settings.getSettings;
+          latestTasks = tasks;
           taskBindings = tasks.flatMap(({ threadId }) => (threadId === null ? [] : [threadId]));
           yield* recheckBindings(threadAliases);
         }),

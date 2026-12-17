@@ -39,6 +39,7 @@ import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import { HostResources } from "../resourceTelemetry/HostResources.ts";
+import * as IdleWaitingThreads from "./IdleWaitingThreads.fork.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -53,6 +54,8 @@ import {
 export function runProviderSessionManagerForkSuite<
   State extends {
     readonly interruptCount: number;
+    readonly closeCount: number;
+    readonly unloadedNativeThreadIds: ReadonlyArray<string>;
     readonly eventQueues: ReadonlyMap<
       string,
       Queue.Queue<ProviderAdapter.ProviderAdapterV2Event, Cause.Done>
@@ -833,6 +836,267 @@ export function runProviderSessionManagerForkSuite<
               }),
             ),
           ),
+        ),
+      );
+    }),
+  );
+
+  // Threads in idle compaction's waiting tier keep their provider an hour from idle start.
+  const IDLE_MS = 2 * 60_000;
+  const HOUR_MS = 60 * 60_000;
+  const withWaiting = <A, E2, R>(
+    state: Ref.Ref<State>,
+    body: (waiting: Ref.Ref<ReadonlySet<ThreadId>>) => Effect.Effect<A, E2, R>,
+  ) =>
+    Effect.gen(function* () {
+      const waiting = yield* Ref.make<ReadonlySet<ThreadId>>(new Set());
+      return yield* Effect.gen(function* () {
+        (yield* IdleWaitingThreads.IdleWaitingThreads).register((threadId) =>
+          Ref.get(waiting).pipe(Effect.map((ids) => ids.has(threadId))),
+        );
+        return yield* body(waiting);
+      }).pipe(
+        Effect.provide(
+          layerTest({ state, idleTimeoutMs: IDLE_MS }).pipe(
+            Layer.provideMerge(IdleWaitingThreads.layer),
+          ),
+        ),
+      );
+    });
+
+  it.effect.each([
+    { name: "waiting", waits: true, closesAtMs: HOUR_MS },
+    { name: "not waiting", waits: false, closesAtMs: IDLE_MS },
+  ])("keeps an idle provider for a $name thread until $closesAtMs ms", ({ waits, closesAtMs }) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* withWaiting(state, (waiting) =>
+        Effect.gen(function* () {
+          const eventSink = yield* EventSink.EventSinkV2;
+          const idAllocator = yield* IdAllocator.IdAllocatorV2;
+          const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+          const threadId = ThreadId.make("thread-waiting-idle-release");
+          if (waits) yield* Ref.set(waiting, new Set([threadId]));
+          const providerSessionId = yield* idAllocator.allocate.providerSession({
+            providerInstanceId: modelSelection.instanceId,
+            threadId,
+          });
+          yield* eventSink.write({
+            events: [
+              yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+            ],
+          });
+          yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+          yield* TestClock.adjust(closesAtMs - 1_000);
+          assert.isTrue(yield* manager.isLive(providerSessionId));
+          yield* TestClock.adjust("1 second");
+          assert.isFalse(yield* manager.isLive(providerSessionId));
+        }),
+      );
+    }),
+  );
+
+  it.effect("releases a held provider at the next check once its thread stops waiting", () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* withWaiting(state, (waiting) =>
+        Effect.gen(function* () {
+          const eventSink = yield* EventSink.EventSinkV2;
+          const idAllocator = yield* IdAllocator.IdAllocatorV2;
+          const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+          const threadId = ThreadId.make("thread-waiting-idle-changed");
+          yield* Ref.set(waiting, new Set([threadId]));
+          const providerSessionId = yield* idAllocator.allocate.providerSession({
+            providerInstanceId: modelSelection.instanceId,
+            threadId,
+          });
+          yield* eventSink.write({
+            events: [
+              yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+            ],
+          });
+          yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+          yield* TestClock.adjust("10 minutes");
+          assert.isTrue(yield* manager.isLive(providerSessionId));
+          yield* Ref.set(waiting, new Set());
+          yield* TestClock.adjust(IDLE_MS - 1_000);
+          assert.isTrue(yield* manager.isLive(providerSessionId));
+          yield* TestClock.adjust("1 second");
+          assert.isFalse(yield* manager.isLive(providerSessionId));
+        }),
+      );
+    }),
+  );
+
+  it.effect(
+    "holds only a waiting thread's current native thread on a shared provider, and the process with it",
+    () =>
+      Effect.gen(function* () {
+        const state = yield* Ref.make(emptyState);
+        yield* withWaiting(state, (waiting) =>
+          Effect.gen(function* () {
+            const eventSink = yield* EventSink.EventSinkV2;
+            const idAllocator = yield* IdAllocator.IdAllocatorV2;
+            const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+            const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+            const now = yield* DateTime.now;
+            const waitingThread = ThreadId.make("thread-waiting-shared-a");
+            const openThread = ThreadId.make("thread-waiting-shared-b");
+            yield* Ref.set(waiting, new Set([waitingThread]));
+            const providerSessionId = idAllocator.derive.providerSession({
+              providerInstanceId: modelSelection.instanceId,
+            });
+            yield* eventSink.write({
+              events: [
+                yield* makeThreadCreatedEvent({ idAllocator, threadId: waitingThread, now }),
+                yield* makeThreadCreatedEvent({ idAllocator, threadId: openThread, now }),
+              ],
+            });
+            const runtime = yield* manager.open({
+              threadId: waitingThread,
+              providerSessionId,
+              modelSelection,
+              runtimePolicy,
+            });
+            yield* manager.open({
+              threadId: openThread,
+              providerSessionId,
+              modelSelection,
+              runtimePolicy,
+            });
+            const queue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
+            assert.isDefined(queue);
+            const runTurn = (threadId: ThreadId, ordinal: number, nativeThreadId: string) =>
+              Effect.gen(function* () {
+                const providerThread = makeProviderThread({
+                  idAllocator,
+                  threadId,
+                  providerSessionId,
+                  now,
+                  nativeThreadId,
+                });
+                // Loading records which native thread is the app thread's current one.
+                yield* runtime.resumeThread({
+                  providerThread,
+                  threadId,
+                  modelSelection,
+                  runtimePolicy,
+                });
+                const runId = idAllocator.derive.run({ threadId, ordinal });
+                yield* runtime.startTurn({
+                  appThread: (yield* projectionStore.getThreadProjection(threadId)).thread,
+                  threadId,
+                  runId,
+                  runOrdinal: ordinal,
+                  providerTurnOrdinal: ordinal,
+                  attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+                  rootNodeId: idAllocator.derive.rootNode({ runId }),
+                  providerThread,
+                  message: {
+                    createdBy: "user",
+                    creationSource: "web",
+                    messageId: yield* idAllocator.allocate.message({ threadId, ordinal }),
+                    text: "turn",
+                    attachments: [],
+                  },
+                  modelSelection,
+                  runtimePolicy,
+                });
+                const subscription = yield* runtime.subscribeEvents!();
+                const terminal = yield* subscription.events.pipe(
+                  Stream.filter((event) => event.type === "turn.terminal"),
+                  Stream.runHead,
+                  Effect.forkScoped,
+                );
+                yield* Queue.offer(queue!, {
+                  type: "turn.terminal",
+                  driver: CODEX_DRIVER,
+                  providerThreadId: providerThread.id,
+                  providerTurnId: idAllocator.derive.providerTurn({
+                    driver: CODEX_DRIVER,
+                    nativeTurnId: `${nativeThreadId}-turn`,
+                  }),
+                  runOrdinal: ordinal,
+                  status: "completed",
+                  failure: null,
+                  threadDisposition: "reusable",
+                });
+                yield* Fiber.join(terminal);
+              });
+            // The waiting thread's first native thread is replaced by a fresh one and keeps its
+            // own timer; only the replacement is the thread's loaded one.
+            yield* runTurn(waitingThread, 1, "native-waiting-stale");
+            yield* runTurn(waitingThread, 2, "native-waiting-current");
+            yield* runTurn(openThread, 1, "native-open");
+
+            yield* TestClock.adjust(IDLE_MS);
+            assert.deepEqual([...(yield* Ref.get(state)).unloadedNativeThreadIds].toSorted(), [
+              "native-open",
+              "native-waiting-stale",
+            ]);
+            yield* TestClock.adjust(HOUR_MS - IDLE_MS - 1_000);
+            assert.isTrue(yield* manager.isLive(providerSessionId));
+            assert.notInclude(
+              (yield* Ref.get(state)).unloadedNativeThreadIds,
+              "native-waiting-current",
+            );
+            yield* TestClock.adjust("1 second");
+            assert.include(
+              (yield* Ref.get(state)).unloadedNativeThreadIds,
+              "native-waiting-current",
+            );
+            assert.isFalse(yield* manager.isLive(providerSessionId));
+          }),
+        );
+      }),
+  );
+
+  it.effect("ignores the waiting hold under memory pressure", () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const waiting = yield* Ref.make<ReadonlySet<ThreadId>>(new Set());
+      yield* Effect.gen(function* () {
+        (yield* IdleWaitingThreads.IdleWaitingThreads).register((threadId) =>
+          Ref.get(waiting).pipe(Effect.map((ids) => ids.has(threadId))),
+        );
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const threadId = ThreadId.make("thread-waiting-memory-pressure");
+        yield* Ref.set(waiting, new Set([threadId]));
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [
+            yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+          ],
+        });
+        yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        // The Claude timer alone would keep it for an hour; the pressure sweep runs every 15 seconds.
+        yield* TestClock.adjust(IDLE_MS + 15_000);
+        assert.isFalse(yield* manager.isLive(providerSessionId));
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            state,
+            driver: ProviderDriverKind.make("claudeAgent"),
+            serverSettingsLayer: ServerSettings.layerTest({
+              claudeIdleCloseMemoryThresholdPercent: 20,
+            }),
+            hostResourcesLayer: Layer.succeed(HostResources, {
+              read: Effect.succeed({
+                availableMemoryBytes: 18,
+                totalMemoryBytes: 100,
+                sampledAt: 0,
+                cpuUtilization: null,
+                cpuCount: 1,
+              }),
+              pressure: Stream.empty,
+              readPressure: Effect.succeed(CALM_HOST_PRESSURE),
+            }),
+          }).pipe(Layer.provideMerge(IdleWaitingThreads.layer)),
         ),
       );
     }),
