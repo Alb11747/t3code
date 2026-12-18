@@ -909,7 +909,12 @@ export function resolveSidebarThreadStatus(
 }
 
 export function ThreadTopStatusLabel(props: {
-  topStatus: NonNullable<ReturnType<typeof resolveSidebarThreadStatus>["topStatus"]>;
+  // Fork: rows also pass keep-warm and stalled-subagent statuses, which upstream's resolver lacks.
+  topStatus: {
+    readonly label: string;
+    readonly icon: keyof typeof TOP_STATUS_ICONS;
+    readonly className: string;
+  };
   status: ThreadListStatus;
   thread: Pick<SidebarThreadSummary, "environmentId" | "latestRun" | "runtime">;
 }) {

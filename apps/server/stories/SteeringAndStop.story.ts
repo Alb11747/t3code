@@ -66,7 +66,8 @@ describe("Spec: Steering & Completion Races", () => {
       Story.succeed(Provider.interruptTurn),
       Story.emit(Provider.turnCompleted(t1)),
       Story.fail(Provider.steerTurn, Provider.steerError("turn already completed")),
-      Story.runs(t1, ["interrupted", "queued:held"]),
+      // Fork: the late steer stays held as its own queued run (rules.md#steer-delivery).
+      Story.runs(t1, ["interrupted", "queued:held", "queued:held"]),
     );
   });
 
@@ -354,24 +355,25 @@ describe("Spec: Thread Stop & Held Queues", () => {
         Story.turnInterrupts(t1),
         Story.runs(t1, ["interrupted", "queued:held"]),
 
-        // An agent message runs on the idle thread without releasing the user's held queue.
+        // Fork (rules.md#queue-order): Stop holds agent messages until the user returns
+        // (upstream runs an agent message on the stopped thread at once).
         Story.when(
           Thread.queue(t1, "agent-followup", {
             createdBy: "agent",
             creationSource: "mcp",
           }),
         ),
-        Story.turnStarts(t1, /agent-followup/),
-        Story.emit(Provider.turnCompleted(t1)),
-        Story.runs(t1, ["interrupted", "queued:held", "completed"]),
+        Story.runs(t1, ["interrupted", "queued:held", "queued:held"]),
 
-        // A user message runs immediately, releases the hold, and the held run follows it once done.
+        // A user message runs immediately, releases the hold, and the held runs follow it in order.
         Story.when(Thread.send(t1, "user-resume")),
         Story.turnStarts(t1, "user-resume"),
-        Story.runs(t1, ["interrupted", "queued", "completed", "running"]),
+        Story.runs(t1, ["interrupted", "queued", "queued", "running"]),
 
         Story.emit(Provider.turnCompleted(t1)),
         Story.turnStarts(t1, "held-item"),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.turnStarts(t1, /agent-followup/),
         Story.runs(t1, ["interrupted", "completed", "completed", "running"]),
       );
     },

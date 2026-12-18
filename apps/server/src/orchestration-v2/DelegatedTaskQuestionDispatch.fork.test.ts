@@ -24,7 +24,7 @@ import * as Stream from "effect/Stream";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -99,9 +99,9 @@ it.effect.each([
       const started: Array<ProviderAdapter.ProviderAdapterTurnInput> = [];
       const steered: Array<string> = [];
       const capabilities = {
-        ...CodexProviderCapabilitiesV2,
+        ...CodexProviderCapabilities,
         turns: {
-          ...CodexProviderCapabilitiesV2.turns,
+          ...CodexProviderCapabilities.turns,
           supportsActiveSteering: true,
           activeSteeringInterruptsTools: interruptsTools,
         },

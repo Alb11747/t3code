@@ -1084,6 +1084,7 @@ describe("EventSinkV2 batching and isolation", () => {
       );
 
       let eventlessNotifications = 0;
+      let retirementCommits = 0;
       const recovery = yield* ProviderRuntimeRecovery.make.pipe(
         Effect.provide(ServerSettings.layerTest()),
         Effect.provideService(EffectOutbox.EffectOutboxV2, {
@@ -1095,11 +1096,23 @@ describe("EventSinkV2 batching and isolation", () => {
               yield* outbox.signalCancellations(ids);
             }),
         }),
+        Effect.provideService(EventSink.EventSinkV2, {
+          ...sink,
+          retireReportSteersAfterProcessLoss: sink.retireReportSteersAfterProcessLoss.pipe(
+            Effect.tap(() =>
+              Effect.sync(() => {
+                retirementCommits = commits;
+              }),
+            ),
+          ),
+        }),
       );
 
       commits = 0;
       yield* recovery.reconcile("shutdown");
-      assert.equal(commits, 3);
+      // Fork: report-steer retirement after process loss commits once before the grouped batches.
+      assert.equal(retirementCommits, 1);
+      assert.equal(commits - retirementCommits, 3);
 
       const receipts =
         yield* sql`SELECT aggregate_id FROM orchestration_command_receipts WHERE command_type = 'provider-runtime.reconcile' ORDER BY aggregate_id`;

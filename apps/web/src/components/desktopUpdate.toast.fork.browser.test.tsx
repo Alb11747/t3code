@@ -3,6 +3,7 @@ import type { DesktopUpdateState } from "@t3tools/contracts";
 
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
+import { mSource } from "gt-react";
 
 import { render } from "../../test/render";
 
@@ -59,7 +60,7 @@ describe("showDesktopUpdateDownloadedToast", () => {
     using _repository = setup("JustYannicc/t3code");
     const openExternal = vi.fn().mockResolvedValue(true);
 
-    showDesktopUpdateDownloadedToast({ openExternal }, downloadedState());
+    showDesktopUpdateDownloadedToast({ openExternal }, downloadedState(), mSource);
     await using screen = await renderDescription();
     await userEvent.click(screen.getByRole("button", { name: "Read more" }));
 
@@ -80,6 +81,7 @@ describe("showDesktopUpdateDownloadedToast", () => {
         availableVersion: "0.0.31",
         releaseHistoryUrl: "https://github.com/pingdotgg/t3code/releases",
       }),
+      mSource,
     );
     await using screen = await renderDescription();
     await userEvent.click(screen.getByRole("button", { name: "Read more" }));
@@ -99,6 +101,7 @@ describe("showDesktopUpdateDownloadedToast", () => {
     showDesktopUpdateDownloadedToast(
       { openExternal },
       downloadedState({ downloadedVersion: null }),
+      mSource,
     );
     await using screen = await renderDescription();
     await userEvent.click(screen.getByRole("button", { name: "Read more" }));
@@ -122,6 +125,7 @@ describe("showDesktopUpdateDownloadedToast", () => {
           downloadedVersion: version,
           releaseHistoryUrl: "https://github.com/Alb11747/t3code/releases",
         }),
+        mSource,
       );
       await using screen = await renderDescription();
       await userEvent.click(screen.getByRole("button", { name: "Read more" }));
@@ -138,6 +142,7 @@ describe("showDesktopUpdateDownloadedToast", () => {
     showDesktopUpdateDownloadedToast(
       { openExternal: vi.fn() },
       downloadedState({ availableVersion: null, downloadedVersion: null }),
+      mSource,
     );
 
     await using screen = await renderDescription();
@@ -152,7 +157,7 @@ describe("showDesktopUpdateDownloadedToast", () => {
     ["rejects", vi.fn().mockRejectedValue(new Error("open failed"))],
   ])("shows an error when opening release notes %s", async (_description, openExternal) => {
     using _repository = setup();
-    showDesktopUpdateDownloadedToast({ openExternal }, downloadedState());
+    showDesktopUpdateDownloadedToast({ openExternal }, downloadedState(), mSource);
     await using screen = await renderDescription();
     await userEvent.click(screen.getByRole("button", { name: "Read more" }));
 

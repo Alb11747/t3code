@@ -13,7 +13,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { encodeThreadHistoryCursor } from "./threadHistoryPaging.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 export function runThreadFindForkSuite({
   setup,
   commit,
@@ -43,8 +43,8 @@ export function runThreadFindForkSuite({
           strength: "strong",
         } as const;
         const capabilities = {
-          ...CodexProviderCapabilitiesV2,
-          context: { ...CodexProviderCapabilitiesV2.context, maxRecommendedHandoffChars: null },
+          ...CodexProviderCapabilities,
+          context: { ...CodexProviderCapabilities.context, maxRecommendedHandoffChars: null },
         };
         if (withSession) {
           const providerSessionId = ProviderSessionId.make("session:compact");

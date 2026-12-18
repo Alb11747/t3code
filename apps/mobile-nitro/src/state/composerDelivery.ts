@@ -2,14 +2,12 @@ import {
   type ActiveTurnComposerAction,
   resolveComposerDispatchMode,
 } from "@t3tools/client-runtime/state/composer-dispatch";
+import type { ThreadStructure } from "@t3tools/client-runtime/state/models";
 import { runStopRequested } from "@t3tools/client-runtime/state/thread-workflows";
-import {
-  isCompactionCommandMessage,
-  type OrchestrationV2ThreadProjection,
-} from "@t3tools/contracts";
+import { isCompactionCommandMessage } from "@t3tools/contracts";
 
 export function nitroDefersSendForCompaction(
-  projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages" | "turnItems">,
+  projection: Pick<ThreadStructure, "runs" | "messages" | "turnItems">,
 ) {
   const run = projection.runs.findLast(
     (candidate) =>

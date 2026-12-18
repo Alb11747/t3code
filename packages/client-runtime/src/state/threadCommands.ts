@@ -425,8 +425,8 @@ export function createThreadEnvironmentAtoms<R, E>(
       optimistic.wrap(commands.unsnooze, () => ThreadShellUpdates.unsnooze),
       "snooze",
     ),
-    setAutoSettle: optimistic.wrap(commands.setAutoSettle, (input) => (thread, now) => ({
-      ...ThreadShellUpdates.setAutoSettle(input)(thread, now),
+    setAutoSettle: optimistic.wrap(commands.setAutoSettle, (input) => (thread, now, accepted) => ({
+      ...ThreadShellUpdates.setAutoSettle(input)(thread, now, accepted),
       // Keep the field absent for servers that never sent it, which hides When done.
       ...(thread.autoSettleAlwaysAt === undefined && input.always !== true
         ? {}

@@ -1,4 +1,4 @@
-import { msg } from "gt-react-native";
+import { mSource as m, msg } from "gt-react-native";
 import type { ModelSelection, ScopedThreadRef } from "@t3tools/contracts";
 import {
   isAtomCommandInterrupted,
@@ -8,7 +8,6 @@ import {
 import { usageResetSnoozeOptions } from "@t3tools/client-runtime/usage-reset-snooze";
 
 import * as Dialog from "../../components/ui/Dialog";
-import { m } from "../../i18n/messages";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { serverEnvironment } from "../../state/server";
 

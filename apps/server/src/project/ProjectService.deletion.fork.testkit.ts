@@ -16,7 +16,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
@@ -195,7 +195,7 @@ export function runProjectServiceDeletionForkSuite({
                 {
                   instanceId: ProviderInstanceId.make("codex"),
                   driver: ProviderDriverKind.make("codex"),
-                  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+                  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
                   planSelectionTransition: () =>
                     Effect.succeed({ type: "apply_on_next_turn" as const }),
                   openSession: () => Effect.die("The test runs without an effect worker."),
