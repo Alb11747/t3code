@@ -935,7 +935,9 @@ describe("VcsStatusBroadcaster", () => {
           }),
         ),
         Layer.provide(
-          Layer.mock(GitWorkflowService.GitWorkflowService)({
+          Layer.succeed(
+            GitWorkflowService.GitWorkflowService,
+            makeTestWorkflowService({
             localStatus: () =>
               Effect.sync(() => {
                 localReads += 1;
@@ -955,6 +957,7 @@ describe("VcsStatusBroadcaster", () => {
                 return { status: "pulled" as const, refName: "main", upstreamRef: "origin/main" };
               }),
           }),
+          ),
         ),
       );
 
@@ -1012,7 +1015,9 @@ describe("VcsStatusBroadcaster", () => {
           }),
         ),
         Layer.provide(
-          Layer.mock(GitWorkflowService.GitWorkflowService)({
+          Layer.succeed(
+            GitWorkflowService.GitWorkflowService,
+            makeTestWorkflowService({
             localStatus: () =>
               Effect.suspend(() =>
                 guardScanFails
@@ -1038,6 +1043,7 @@ describe("VcsStatusBroadcaster", () => {
                 return { status: "pulled" as const, refName: "main", upstreamRef: "origin/main" };
               }),
           }),
+          ),
         ),
       );
       return Effect.gen(function* () {
