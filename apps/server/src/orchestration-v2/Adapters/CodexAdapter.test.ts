@@ -103,6 +103,7 @@ import {
 } from "./CodexAdapterV2.fork.testkit.ts";
 
 const layerAdapterTest = Layer.merge(AdapterHarness.testLayer(), ServerSettings.layerTest());
+export type CodexAdapterTestLayer = typeof layerAdapterTest;
 const isProviderAdapterEventStreamError = Schema.is(
   ProviderAdapter.ProviderAdapterEventStreamError,
 );
@@ -7288,6 +7289,7 @@ describe("CodexAdapter session initialize", () => {
       Effect.provide(
         Layer.mergeAll(
           IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+          ServerSettings.layerTest(),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -7633,6 +7635,7 @@ describe("CodexAdapter post-settle continuation", () => {
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            ServerSettings.layerTest(),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -7784,6 +7787,7 @@ describe("CodexAdapter post-settle continuation", () => {
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            ServerSettings.layerTest(),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -7911,6 +7915,7 @@ describe("CodexAdapter post-settle continuation", () => {
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            ServerSettings.layerTest(),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -8058,6 +8063,7 @@ describe("CodexAdapter post-settle continuation", () => {
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            ServerSettings.layerTest(),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -8245,6 +8251,7 @@ describe("CodexAdapter post-settle continuation", () => {
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            ServerSettings.layerTest(),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -8362,6 +8369,7 @@ describe("CodexAdapter post-settle continuation", () => {
       Effect.provide(
         Layer.mergeAll(
           IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+          ServerSettings.layerTest(),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -8476,6 +8484,7 @@ describe("CodexAdapter post-settle continuation", () => {
       Effect.provide(
         Layer.mergeAll(
           IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+          ServerSettings.layerTest(),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -8601,6 +8610,7 @@ describe("CodexAdapter post-settle continuation", () => {
       Effect.provide(
         Layer.mergeAll(
           IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+          ServerSettings.layerTest(),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -8726,6 +8736,7 @@ describe("CodexAdapter post-settle continuation", () => {
           Effect.provide(
             Layer.mergeAll(
               IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+              ServerSettings.layerTest(),
               McpProviderSessions.layer,
               NodeServices.layer,
               NodeCrypto.layer,
@@ -8829,6 +8840,7 @@ describe("CodexAdapter post-settle continuation", () => {
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            ServerSettings.layerTest(),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -9437,6 +9449,7 @@ describe("CodexAdapter post-settle continuation", () => {
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            ServerSettings.layerTest(),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -9542,6 +9555,7 @@ describe("CodexAdapter post-settle continuation", () => {
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            ServerSettings.layerTest(),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -9715,6 +9729,7 @@ describe("CodexAdapter post-settle continuation", () => {
           Effect.provide(
             Layer.mergeAll(
               IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+              ServerSettings.layerTest(),
               McpProviderSessions.layer,
               NodeServices.layer,
               NodeCrypto.layer,
@@ -9771,6 +9786,7 @@ describe("CodexAdapter post-settle continuation", () => {
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            ServerSettings.layerTest(),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -9852,6 +9868,7 @@ describe("CodexAdapter post-settle continuation", () => {
       Effect.provide(
         Layer.mergeAll(
           IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+          ServerSettings.layerTest(),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -9947,6 +9964,7 @@ describe("CodexAdapter post-settle continuation", () => {
       Effect.provide(
         Layer.mergeAll(
           IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+          ServerSettings.layerTest(),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -10079,6 +10097,7 @@ describe("CodexAdapter post-settle continuation", () => {
       Effect.provide(
         Layer.mergeAll(
           IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+          ServerSettings.layerTest(),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -10116,6 +10135,7 @@ describe("CodexAdapter post-settle continuation", () => {
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            ServerSettings.layerTest(),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -10321,6 +10341,7 @@ describe("CodexAdapter post-settle continuation", () => {
       Effect.provide(
         Layer.mergeAll(
           IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+          ServerSettings.layerTest(),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -10372,6 +10393,7 @@ describe("CodexAdapter post-settle continuation", () => {
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            ServerSettings.layerTest(),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -10820,6 +10842,7 @@ describe("CodexAdapter post-settle continuation", () => {
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            ServerSettings.layerTest(),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -11414,6 +11437,7 @@ describe("CodexAdapter post-settle continuation", () => {
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            ServerSettings.layerTest(),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -11540,6 +11564,7 @@ describe("CodexAdapter post-settle continuation", () => {
           Effect.provide(
             Layer.mergeAll(
               IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+              ServerSettings.layerTest(),
               McpProviderSessions.layer,
               NodeServices.layer,
               NodeCrypto.layer,
@@ -11800,6 +11825,7 @@ describe("CodexAdapter post-settle continuation", () => {
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            ServerSettings.layerTest(),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -11872,6 +11898,7 @@ describe("CodexAdapter post-settle continuation", () => {
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            ServerSettings.layerTest(),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -12193,6 +12220,7 @@ describe("CodexAdapter post-settle continuation", () => {
           Effect.provide(
             Layer.mergeAll(
               IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+              ServerSettings.layerTest(),
               McpProviderSessions.layer,
               NodeServices.layer,
               NodeCrypto.layer,
@@ -12317,6 +12345,7 @@ describe("CodexAdapter post-settle continuation", () => {
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            ServerSettings.layerTest(),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -12394,6 +12423,7 @@ describe("CodexAdapter post-settle continuation", () => {
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            ServerSettings.layerTest(),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -12513,6 +12543,7 @@ describe("CodexAdapter post-settle continuation", () => {
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            ServerSettings.layerTest(),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -12605,6 +12636,7 @@ describe("CodexAdapter post-settle continuation", () => {
           Effect.provide(
             Layer.mergeAll(
               IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+              ServerSettings.layerTest(),
               McpProviderSessions.layer,
               NodeServices.layer,
               NodeCrypto.layer,
@@ -12797,6 +12829,7 @@ describe("CodexAdapter post-settle continuation", () => {
       Effect.provide(
         Layer.mergeAll(
           IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+          ServerSettings.layerTest(),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,

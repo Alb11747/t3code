@@ -6521,7 +6521,7 @@ export const captureSdkExecutablePaths = Effect.fn("captureSdkExecutablePaths")(
   const executablePaths: Array<string | undefined> = [];
   const taskToolEnvironment: Array<string | undefined> = [];
   const apiTimeoutEnvironment: Array<string | undefined> = [];
-  const adapter = yield* ClaudeAdapterV2.createClaudeAdapterV2(
+  const adapter = yield* ClaudeAdapterV2.createClaudeAdapter(
     {
       instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
       displayName: undefined,
@@ -6837,7 +6837,7 @@ export const makeWakeHarnessWithOptions = (options?: {
   ) => void;
   readonly offer?: (message: SDKUserMessage) => Effect.Effect<void>;
   readonly promptSuggestions?: boolean;
-  readonly routeModelCatalog?: ClaudeAdapterV2.ClaudeAdapterV2Options["routeModelCatalog"];
+  readonly routeModelCatalog?: ClaudeAdapterV2.ClaudeAdapterOptions["routeModelCatalog"];
 }) =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
@@ -6915,7 +6915,7 @@ export const makeWakeHarnessWithOptions = (options?: {
         Extract<ProviderAdapter.ProviderAdapterEvent, { type: "provider_thread.updated" }>
       >();
     let openedOptions: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions | undefined;
-    const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
+    const adapter = yield* ClaudeAdapterV2.makeClaudeAdapter({
       resolveSettings: NOOP_RESOLVE_SETTINGS,
       instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
       settings: options?.settings ?? DEFAULT_CLAUDE_SETTINGS,

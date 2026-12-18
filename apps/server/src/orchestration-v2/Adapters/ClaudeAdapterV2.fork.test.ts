@@ -213,7 +213,7 @@ describe("ClaudeAdapterV2 fork suites (legacy harness)", () => {
           authorizationHeader: "Bearer test",
           browserToolsAvailable: true,
         });
-        const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
+        const adapter = yield* ClaudeAdapterV2.makeClaudeAdapter({
           resolveSettings: NOOP_RESOLVE_SETTINGS,
           instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
           settings: DEFAULT_CLAUDE_SETTINGS,
@@ -691,7 +691,7 @@ describe("ClaudeAdapterV2 fork assertions (AdapterHarness)", () => {
     options: {
       readonly query?: FakeClaudeQueryOptions;
       readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
-      readonly onSessionInit?: ClaudeAdapterV2.ClaudeAdapterV2Options["onSessionInit"];
+      readonly onSessionInit?: ClaudeAdapterV2.ClaudeAdapterOptions["onSessionInit"];
       readonly installationGate?: ProviderInstallationGate.ProviderInstallationGate["Service"];
       // The real SDK runner hands the query over before `open` returns; the fake does not.
       readonly handsOverOnAcquire?: boolean;
@@ -710,7 +710,7 @@ describe("ClaudeAdapterV2 fork assertions (AdapterHarness)", () => {
                 .pipe(Effect.tap((query) => Effect.sync(() => input.onAcquire?.(query)))),
           }
         : fake.runner;
-    const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
+    const adapter = yield* ClaudeAdapterV2.makeClaudeAdapter({
       instanceId: ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID,
       settings: DEFAULT_CLAUDE_SETTINGS,
       environment: {},
@@ -826,6 +826,7 @@ describe("ClaudeAdapterV2 fork assertions (AdapterHarness)", () => {
               Effect.ensuring(Effect.sync(() => log.push("exit"))),
             ),
           update: () => Effect.die("unused"),
+          setInstallationResolver: () => Effect.void,
         }),
       }).pipe(Effect.provideService(Scope.Scope, sessionScope));
       const interruptedSteps: Array<{ readonly step?: unknown; readonly durationMs?: unknown }> =

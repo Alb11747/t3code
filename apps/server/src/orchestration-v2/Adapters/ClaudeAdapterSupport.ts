@@ -15,6 +15,7 @@ import {
   type ClaudeSettings,
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderSession,
+  type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
 import type * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -177,10 +178,12 @@ export type ClaudeAgentSdkQueryOptions = Omit<
 
 export interface ClaudeAgentSdkQueryOpenInput {
   readonly resume?: true;
+  readonly onAcquire?: (session: ClaudeAgentSdkQuerySession) => void;
   /** A helper process beside the thread's agent: Force stop and OOM reports keep the agent's. */
   readonly untracked?: true;
   readonly options: ClaudeAgentSdkQueryOptions;
   readonly threadId: ThreadId;
+  readonly runId?: RunId;
   readonly providerSessionId: OrchestrationV2ProviderSession["id"];
   /** Reports the step the CLI is on before the turn can start, such as `mcp`; `undefined` ends it. */
   readonly onStartupPhase?: (phase: string | undefined) => Effect.Effect<void>;
@@ -191,6 +194,12 @@ export interface ClaudeAgentSdkQuerySession {
   readonly offer: (
     message: SDKUserMessage,
     onQueued?: () => void,
+    handoff?: {
+      readonly isCurrent: () => boolean;
+      readonly onPulled: () => void;
+      readonly onConsumed: () => void;
+      readonly onDiscarded: () => void;
+    },
   ) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   readonly setModel: (model: string) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   readonly applyFlagSettings: (

@@ -1,5 +1,4 @@
 import { assert, describe, it } from "@effect/vitest";
-import type * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -7,7 +6,7 @@ import * as Layer from "effect/Layer";
 
 import * as ServerSettings from "../../serverSettings.ts";
 
-import type { OpenCodexHarness } from "./CodexAdapter.test.ts";
+import type { CodexAdapterTestLayer, OpenCodexHarness } from "./CodexAdapter.test.ts";
 import { CODEX_COMPACTION_LOOP_CODE } from "./CodexCompactionLoop.fork.ts";
 import type { FakeCodexClientController } from "./CodexFakeClient.ts";
 
@@ -60,7 +59,7 @@ const emitLoop = (
 /** rules.md#compaction-loop: the Codex side of a compaction-loop stop and its recovery check. */
 export function runCodexCompactionLoopForkSuite(
   openCodexHarness: OpenCodexHarness,
-  layerAdapterTest: ReturnType<typeof AdapterHarness.testLayer>,
+  layerAdapterTest: CodexAdapterTestLayer,
 ) {
   describe("CodexAdapterV2 compaction loop", () => {
     it.effect("stops a looping turn only after its running command ends", () =>

@@ -39,9 +39,9 @@ import { FetchHttpClient } from "effect/http";
 import { TestClock } from "effect/testing";
 
 import * as HubModelAliases from "../../provider/HubModelAliases.fork.ts";
-import type * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
-import type { OpenCodexHarness } from "./CodexAdapter.test.ts";
+import type { CodexAdapterTestLayer, OpenCodexHarness } from "./CodexAdapter.test.ts";
 import * as CodexAdapterV2 from "./CodexAdapter.ts";
+import * as CodexAdapterSupport from "./CodexAdapterSupport.ts";
 import type { withCodexReplayChildMetadata } from "./CodexAdapter.testkit.ts";
 
 type ReplayEntry = CodexReplay.CodexAppServerReplayEntry;
@@ -60,7 +60,7 @@ export interface CodexAdapterForkSuiteInput {
     onEvent?: (event: ProviderAdapter.ProviderAdapterEvent) => Effect.Effect<unknown>,
     onRequest?: (method: string, params: unknown) => Effect.Effect<void>,
     readChildMetadata?: Parameters<typeof withCodexReplayChildMetadata>[2],
-    adapterOptions?: Partial<Pick<CodexAdapterV2.CodexAdapterV2Options, "settings">>,
+    adapterOptions?: Partial<Pick<CodexAdapterV2.CodexAdapterOptions, "settings">>,
     decorateClient?: (
       client: CodexClient.CodexAppServerClient["Service"],
     ) => CodexClient.CodexAppServerClient["Service"],
@@ -90,6 +90,7 @@ export interface CodexAdapterForkSuiteInput {
     | McpProviderSessions.McpProviderSessions
     | Path.Path
     | Scope.Scope
+    | ServerSettings.ServerSettingsService
   >;
   readonly makeCodexReplayTranscript: (input: {
     readonly scenario: string;
@@ -203,6 +204,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            ServerSettings.layerTest(),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -329,6 +331,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
       Effect.provide(
         Layer.mergeAll(
           IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+          ServerSettings.layerTest(),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -435,6 +438,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
       Effect.provide(
         Layer.mergeAll(
           IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+          ServerSettings.layerTest(),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -524,6 +528,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
       Effect.provide(
         Layer.mergeAll(
           IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+          ServerSettings.layerTest(),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -614,6 +619,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
       Effect.provide(
         Layer.mergeAll(
           IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+          ServerSettings.layerTest(),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -685,13 +691,14 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
       Effect.provide(
         Layer.mergeAll(
           IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+          ServerSettings.layerTest(),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
           // The test turn asks for gpt-5.4 on the default instance.
           Layer.succeed(HubModelAliases.HubModelAliases, {
             current: Effect.succeed(
-              new Map([[CodexAdapterV2.CODEX_DEFAULT_INSTANCE_ID, { "gpt-5.4": "gpt-6.1-sol" }]]),
+              new Map([[CodexAdapterSupport.CODEX_DEFAULT_INSTANCE_ID, { "gpt-5.4": "gpt-6.1-sol" }]]),
             ),
             changes: Stream.empty,
             set: () => Effect.void,
@@ -768,7 +775,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
     const providerTurnId = (nativeTurnId: string) =>
       IdAllocator.IdAllocatorV2.pipe(
         Effect.map((ids) =>
-          ids.derive.providerTurn({ driver: CodexAdapterV2.CODEX_DRIVER_KIND, nativeTurnId }),
+          ids.derive.providerTurn({ driver: CodexAdapterSupport.CODEX_DRIVER_KIND, nativeTurnId }),
         ),
       );
     const retryTurn = (
@@ -965,6 +972,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
           Effect.provide(
             Layer.mergeAll(
               IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+              ServerSettings.layerTest(),
               McpProviderSessions.layer,
               NodeServices.layer,
               NodeCrypto.layer,
@@ -1117,6 +1125,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            ServerSettings.layerTest(),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -1239,6 +1248,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
           Effect.provide(
             Layer.mergeAll(
               IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+              ServerSettings.layerTest(),
               McpProviderSessions.layer,
               NodeServices.layer,
               NodeCrypto.layer,
@@ -1303,6 +1313,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            ServerSettings.layerTest(),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -1358,6 +1369,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            ServerSettings.layerTest(),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -1439,6 +1451,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
           Effect.provide(
             Layer.mergeAll(
               IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+              ServerSettings.layerTest(),
               McpProviderSessions.layer,
               NodeServices.layer,
               NodeCrypto.layer,
@@ -1541,6 +1554,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
           Effect.provide(
             Layer.mergeAll(
               IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+              ServerSettings.layerTest(),
               McpProviderSessions.layer,
               NodeServices.layer,
               NodeCrypto.layer,
@@ -1613,6 +1627,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            ServerSettings.layerTest(),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -1675,6 +1690,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            ServerSettings.layerTest(),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -1729,6 +1745,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            ServerSettings.layerTest(),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -1852,6 +1869,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            ServerSettings.layerTest(),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -1933,6 +1951,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            ServerSettings.layerTest(),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -2084,6 +2103,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            ServerSettings.layerTest(),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -2168,6 +2188,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
       Effect.provide(
         Layer.mergeAll(
           IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+          ServerSettings.layerTest(),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -2259,6 +2280,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
       Effect.provide(
         Layer.mergeAll(
           IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+          ServerSettings.layerTest(),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -2349,6 +2371,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            ServerSettings.layerTest(),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -2429,6 +2452,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            ServerSettings.layerTest(),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -2697,6 +2721,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
           Effect.provide(
             Layer.mergeAll(
               IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+              ServerSettings.layerTest(),
               McpProviderSessions.layer,
               NodeServices.layer,
               NodeCrypto.layer,
@@ -2854,6 +2879,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
           Effect.provide(
             Layer.mergeAll(
               IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+              ServerSettings.layerTest(),
               McpProviderSessions.layer,
               NodeServices.layer,
               NodeCrypto.layer,
@@ -2892,6 +2918,7 @@ export function runCodexStartForkSuite<E>({
     | Path.Path
     | Scope.Scope
     | SecureRandom.SecureRandom
+    | ServerSettings.ServerSettingsService
   >;
   turnPreamble: readonly ReplayEntry[];
   requestWritten: ReplayEntry;
@@ -2942,7 +2969,7 @@ export function runCodexStartForkSuite<E>({
               Effect.andThen(
                 Effect.fail(
                   new ProviderAdapter.ProviderAdapterProtocolError({
-                    driver: CodexAdapterV2.CODEX_DRIVER_KIND,
+                    driver: CodexAdapterSupport.CODEX_DRIVER_KIND,
                     detail: "held",
                     reason: "codex_submission_held",
                   }),
@@ -2959,6 +2986,7 @@ export function runCodexStartForkSuite<E>({
       Effect.provide(
         Layer.mergeAll(
           IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+          ServerSettings.layerTest(),
           McpProviderSessions.layer,
           NodeServices.layer,
           NodeCrypto.layer,
@@ -3007,7 +3035,7 @@ export function runCodexStartForkSuite<E>({
               creditGates++;
               if ((yield* settings.getSettings.pipe(Effect.orDie)).codexPaused) {
                 return yield* new ProviderAdapter.ProviderAdapterProtocolError({
-                  driver: CodexAdapterV2.CODEX_DRIVER_KIND,
+                  driver: CodexAdapterSupport.CODEX_DRIVER_KIND,
                   detail: "Codex is paused.",
                 });
               }
@@ -3703,7 +3731,7 @@ export function runCodexGoalsForkSuite({
           .interruptTurn({
             providerThread: harness.providerThread,
             providerTurnId: (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
-              driver: CodexAdapterV2.CODEX_DRIVER_KIND,
+              driver: CodexAdapterSupport.CODEX_DRIVER_KIND,
               nativeTurnId,
             }),
             ...(requestRuntimeRestart ? { requestRuntimeRestart } : {}),
@@ -3729,6 +3757,7 @@ export function runCodexGoalsForkSuite({
         Effect.provide(
           Layer.mergeAll(
             IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layerSecureRandom)),
+            ServerSettings.layerTest(),
             McpProviderSessions.layer,
             NodeServices.layer,
             NodeCrypto.layer,
@@ -3896,7 +3925,7 @@ export function runCodexGoalsForkSuite({
 
 export function runCodexCancellationForkSuite(
   openCodexHarness: OpenCodexHarness,
-  layerAdapterTest: ReturnType<typeof AdapterHarness.testLayer>,
+  layerAdapterTest: CodexAdapterTestLayer,
 ) {
   describe("CodexAdapterV2 fork cancellation and retries", () => {
     it.effect("interrupts the accepted native turn when Stop abandons its start", () =>
