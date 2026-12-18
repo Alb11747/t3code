@@ -343,7 +343,8 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
       }
     }).pipe(Effect.provide(layerTest)),
   );
-  runAssetAccessForkSuite({ layerTest });
+  // The fork suite runs on the global `it`, so it gets its own orchestrator for thread lookups.
+  runAssetAccessForkSuite({ layerTest: Layer.merge(layerTest, layerOrchestrator) });
 
   it.effect("downloads any linked file with the same exact-file identity checks as media", () =>
     Effect.gen(function* () {

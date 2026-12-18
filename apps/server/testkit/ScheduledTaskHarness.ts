@@ -46,6 +46,7 @@ import * as RepositoryIdentityResolver from "../src/project/RepositoryIdentityRe
 import * as T3ProjectFileLoader from "../src/project/T3ProjectFileLoader.ts";
 import * as WorktreeSetupTracker from "../src/project/WorktreeSetupTracker.ts";
 import * as ProviderRegistry from "../src/provider/ProviderRegistry.ts";
+import * as TaskScripts from "../src/scheduledTasks/ScheduledTaskScript.fork.ts";
 import * as ScheduledTaskService from "../src/scheduledTasks/ScheduledTaskService.ts";
 import * as Scheduler from "../src/scheduling/Scheduler.ts";
 import * as SecretRequests from "../src/secrets/SecretRequests.ts";
@@ -90,6 +91,10 @@ export interface ScheduledTaskDepsOptions {
   readonly decorateManagedFolders?: (
     real: ManagedProjectFolders.ManagedProjectFolders["Service"],
   ) => ManagedProjectFolders.ManagedProjectFolders["Service"];
+  /** Fork: the providers the service resolves task models against; empty by default. */
+  readonly providers?: ProviderRegistry.ProviderRegistry["Service"];
+  /** Fork: task script evaluation; defaults to the reference's "scripts unavailable". */
+  readonly scripts?: TaskScripts.ScheduledTaskScripts["Service"];
 }
 
 /**
@@ -385,6 +390,12 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
   const base = Layer.mergeAll(
     layerDatabase,
     layerScheduler,
+    options.providers === undefined
+      ? ProviderRegistry.layerEmpty
+      : Layer.succeed(ProviderRegistry.ProviderRegistry, options.providers),
+    ...(options.scripts === undefined
+      ? []
+      : [Layer.succeed(TaskScripts.ScheduledTaskScripts, options.scripts)]),
     layerThreadLaunch,
     layerThreadManagement,
     layerManagedFolders,
