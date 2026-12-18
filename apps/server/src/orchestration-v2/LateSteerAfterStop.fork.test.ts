@@ -272,7 +272,7 @@ describe("Fork: a late steer after Stop", () => {
       Story.when(Thread.send(t1, "back")),
       Story.turnStarts(t1, "redirect"),
       positions(["back", "later", "background done"]),
-      // Story indexes queued runs in queue-position order (upstream #56178): back, later, notice.
+      // Story indexes queued runs in queue-position order: back, later, notice.
       Story.when(Thread.reorderQueued(t1, 1, 0)),
       positions(["later", "back", "background done"]),
       Story.emit(Provider.turnCompleted(t1)),
