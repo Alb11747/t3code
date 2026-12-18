@@ -1,4 +1,4 @@
-import { m } from "~/i18n/messages";
+import { mSource as m } from "gt-react";
 import { msg } from "gt-react";
 import { AuthFilesystemReadScope, type ScopedThreadRef } from "@t3tools/contracts";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";

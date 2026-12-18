@@ -3,8 +3,8 @@ import * as Effect from "effect/Effect";
 
 import type { ThreadId } from "@t3tools/contracts";
 
-import { Provider, Story, Thread } from "./story/Story.ts";
-import type { CommandBuilder } from "./story/ThreadCommands.ts";
+import { Provider, Story, Thread } from "../../testkit/story/Story.ts";
+import type { CommandBuilder } from "../../testkit/story/ThreadCommands.ts";
 
 // rules.md#steer-delivery: Stop holds a late steer with the queue; it is never dropped, never
 // restarts the thread, and reaches the provider once the user releases the hold.

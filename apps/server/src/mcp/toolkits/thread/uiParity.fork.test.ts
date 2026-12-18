@@ -19,14 +19,14 @@ import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer } from "effect/ai";
 
-import { CodexProviderCapabilitiesV2 } from "../../../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilitiesV2 } from "../../../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as CommandReceiptStore from "../../../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../../../orchestration-v2/EventSink.ts";
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
-import * as ProviderReplayHarness from "../../../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../../../testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
@@ -58,7 +58,7 @@ const layerOrchestration = ThreadManagement.layer.pipe(
             getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
             planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
             openSession: () => Effect.die("No provider process needed for these commands"),
-          } as ProviderAdapter.ProviderAdapterV2["Service"],
+          } as ProviderAdapter.ProviderAdapter["Service"],
         ]),
         { databaseLayer: layerDatabase, runEffectWorker: false },
       ),

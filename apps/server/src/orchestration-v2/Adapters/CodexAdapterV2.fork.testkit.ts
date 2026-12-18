@@ -40,16 +40,16 @@ import { TestClock } from "effect/testing";
 
 import * as HubModelAliases from "../../provider/HubModelAliases.fork.ts";
 import type * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
-import type { OpenCodexHarness } from "./CodexAdapterV2.test.ts";
-import * as CodexAdapterV2 from "./CodexAdapterV2.ts";
-import type { withCodexReplayChildMetadata } from "./CodexAdapterV2.testkit.ts";
+import type { OpenCodexHarness } from "./CodexAdapter.test.ts";
+import * as CodexAdapterV2 from "./CodexAdapter.ts";
+import type { withCodexReplayChildMetadata } from "./CodexAdapter.testkit.ts";
 
 type ReplayEntry = CodexReplay.CodexAppServerReplayEntry;
 const decodeCodexSettings = Schema.decodeSync(CodexSettings);
 
 export interface CodexAdapterForkSuiteInput {
-  readonly CODEX_TEST_RUNTIME_POLICY: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
-  readonly CODEX_TEST_MODEL_SELECTION: ProviderAdapter.ProviderAdapterV2TurnInput["modelSelection"];
+  readonly CODEX_TEST_RUNTIME_POLICY: ProviderAdapter.ProviderAdapterRuntimePolicy;
+  readonly CODEX_TEST_MODEL_SELECTION: ProviderAdapter.ProviderAdapterTurnInput["modelSelection"];
   readonly CODEX_TEST_THREAD_TITLE: string;
   readonly codexReplayThreadResult: (input: {
     nativeThreadId: string;
@@ -57,7 +57,7 @@ export interface CodexAdapterForkSuiteInput {
   }) => Record<string, unknown>;
   readonly makeCodexReplayHarness: (
     transcript: CodexReplay.CodexAppServerReplayTranscript & { readonly exactRequests?: true },
-    onEvent?: (event: ProviderAdapter.ProviderAdapterV2Event) => Effect.Effect<unknown>,
+    onEvent?: (event: ProviderAdapter.ProviderAdapterEvent) => Effect.Effect<unknown>,
     onRequest?: (method: string, params: unknown) => Effect.Effect<void>,
     readChildMetadata?: Parameters<typeof withCodexReplayChildMetadata>[2],
     adapterOptions?: Partial<Pick<CodexAdapterV2.CodexAdapterV2Options, "settings">>,
@@ -69,20 +69,20 @@ export interface CodexAdapterForkSuiteInput {
     labsPromptSuggestions?: Effect.Effect<boolean>,
   ) => Effect.Effect<
     {
-      readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
+      readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
       readonly providerThread: OrchestrationV2ProviderThread;
       readonly threadId: ThreadId;
-      readonly events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>;
+      readonly events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>;
       readonly continuationRequests: ReadonlyArray<unknown>;
       readonly terminalEvents: () => ReadonlyArray<
-        Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }>
+        Extract<ProviderAdapter.ProviderAdapterEvent, { type: "turn.terminal" }>
       >;
       readonly hasPendingBackgroundWork: Effect.Effect<boolean>;
       readonly awaitTerminal: (count: number) => Effect.Effect<void>;
       readonly firstTerminal: Effect.Effect<void>;
       readonly until: (predicate: () => boolean) => Effect.Effect<void>;
     },
-    ProviderAdapter.ProviderAdapterV2Error,
+    ProviderAdapter.ProviderAdapterError,
     | Digest.Digest
     | SecureRandom.SecureRandom
     | FileSystem.FileSystem
@@ -118,7 +118,7 @@ export interface CodexAdapterForkSuiteInput {
     readonly now: DateTime.Utc;
     readonly attemptId: RunAttemptId;
     readonly text: string;
-  }) => ProviderAdapter.ProviderAdapterV2TurnInput;
+  }) => ProviderAdapter.ProviderAdapterTurnInput;
   readonly withReplayRequestId: (entry: ReplayEntry, id: number) => ReplayEntry;
 }
 
@@ -736,7 +736,7 @@ export function runCodexAdapterForkSuite(input: CodexAdapterForkSuiteInput) {
           },
         },
       }) satisfies CodexReplay.CodexAppServerReplayEntry;
-    const retryRows = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
+    const retryRows = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>) =>
       events.flatMap((event) =>
         event.type === "turn_item.updated" &&
         event.turnItem.type === "error" &&
@@ -2881,8 +2881,8 @@ export function runCodexStartForkSuite<E>({
     {
       ensureThread: (
         id: string,
-      ) => ReturnType<ProviderAdapter.ProviderAdapterV2SessionRuntime["ensureThread"]>;
-      runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
+      ) => ReturnType<ProviderAdapter.ProviderAdapterSessionRuntime["ensureThread"]>;
+      runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
     },
     E,
     | Digest.Digest

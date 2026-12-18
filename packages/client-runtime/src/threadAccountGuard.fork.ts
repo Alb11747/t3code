@@ -6,7 +6,7 @@ import type {
   ThreadAccountRequestKind,
 } from "@t3tools/contracts";
 import { accountShortLabel } from "@t3tools/shared/hubAccountLabel";
-import { mFallback, msg, type M } from "gt-i18n";
+import { mSource, msg, type M } from "gt-i18n";
 
 /**
  * Fork: the check before a send that the CLI Proxy account the composer showed is still where
@@ -75,7 +75,7 @@ export function accountChangeMessage(
     readonly to: RouterAccountAlias;
     readonly kind: ThreadAccountRequestKind;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   const name = (alias: RouterAccountAlias) => {
     const account = input.accounts.find((candidate) => candidate.routerAlias === alias);

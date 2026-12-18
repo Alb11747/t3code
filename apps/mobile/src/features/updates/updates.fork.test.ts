@@ -1,4 +1,4 @@
-import { mFallback, type Msg } from "gt-react-native";
+import { mSource, type Msg } from "gt-react-native";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 interface Snapshot {
@@ -87,7 +87,7 @@ describe("Android fork update lifecycle", () => {
     const completed = until((state) => state.ready && !state.busy);
     const dispose = service.installForkUpdateChecks();
     try {
-      expect(mFallback((await completed).status)).toContain("Ready: fork-2");
+      expect(mSource((await completed).status)).toContain("Ready: fork-2");
       expect(mocks.install).not.toHaveBeenCalled();
     } finally {
       dispose();
@@ -100,13 +100,13 @@ describe("Android fork update lifecycle", () => {
     mocks.install.mockResolvedValueOnce("permission").mockResolvedValueOnce("denied");
     using fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => releases());
     const permission = until(
-      (state) => !state.busy && mFallback(state.status).startsWith("Allow updates"),
+      (state) => !state.busy && mSource(state.status).startsWith("Allow updates"),
     );
     const dispose = service.installForkUpdateChecks();
     try {
       await permission;
       const denied = until(
-        (state) => !state.busy && mFallback(state.status).includes("permission was not granted"),
+        (state) => !state.busy && mSource(state.status).includes("permission was not granted"),
       );
       mocks.appState?.("active");
       expect((await denied).ready).toBe(true);
@@ -126,7 +126,7 @@ describe("Android fork update lifecycle", () => {
     const completed = until((state) => state.lastCheck !== null && !state.busy);
     const dispose = service.installForkUpdateChecks();
     try {
-      expect(mFallback((await completed).status)).toContain("Ready: fork-2");
+      expect(mSource((await completed).status)).toContain("Ready: fork-2");
       expect(mocks.install).not.toHaveBeenCalled();
     } finally {
       dispose();

@@ -33,7 +33,7 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
-import * as ClaudeAdapterV2 from "./Adapters/ClaudeAdapterV2.ts";
+import * as ClaudeAdapterV2 from "./Adapters/ClaudeAdapter.ts";
 import { batchItemText } from "./AgentMessageBatch.fork.ts";
 import { selectBoundaryFyis } from "./FyiToolBoundary.fork.ts";
 import * as EffectWorker from "./EffectWorker.ts";
@@ -41,7 +41,7 @@ import * as FyiFlush from "./FyiFlush.fork.ts";
 import { isTimedInboxRun } from "./FyiInbox.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 

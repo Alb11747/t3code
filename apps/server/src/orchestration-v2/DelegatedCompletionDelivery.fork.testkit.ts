@@ -39,7 +39,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapter.ts";
 import * as RemoteReport from "../peer/RemoteReportToDelivery.fork.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ReportToNotices from "./ReportToNotices.fork.ts";
@@ -93,7 +93,7 @@ const orchestrationAdapter = {
   idleCompactionRouting: () => Effect.succeed("direct" as const),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
   openSession: () => Effect.die("sessions are not used by delegated completion tests"),
-} as ProviderAdapter.ProviderAdapterV2["Service"];
+} as ProviderAdapter.ProviderAdapter["Service"];
 const providerInstance = {
   instanceId: modelSelection.instanceId,
   driverKind: driver,

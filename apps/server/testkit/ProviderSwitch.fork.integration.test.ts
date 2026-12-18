@@ -21,13 +21,13 @@ import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
-import { accountMoveCompactionMessageId } from "../../provider/ThreadAccountRouting.fork.ts";
-import { ClaudeProviderCapabilitiesV2 } from "../Adapters/ClaudeAdapterV2.ts";
-import { CodexProviderCapabilitiesV2 } from "../Adapters/CodexAdapterV2.ts";
-import * as EventSink from "../EventSink.ts";
-import * as Orchestrator from "../Orchestrator.ts";
-import * as EffectWorker from "../EffectWorker.ts";
-import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
+import { accountMoveCompactionMessageId } from "../src/provider/ThreadAccountRouting.fork.ts";
+import { ClaudeProviderCapabilitiesV2 } from "../Adapters/ClaudeAdapter.ts";
+import { CodexProviderCapabilitiesV2 } from "../Adapters/CodexAdapter.ts";
+import * as EventSink from "../src/orchestration-v2/EventSink.ts";
+import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
+import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
+import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
 import { CLAUDE_MODEL_SELECTION, CODEX_MODEL_SELECTION } from "./fixtures/shared.ts";
 import * as ProviderReplayHarness from "./ProviderReplayHarness.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
@@ -53,7 +53,7 @@ function makeTestAdapter(input: {
   readonly failSecondStart?: boolean;
   readonly expiresAt?: DateTime.Utc;
   readonly holdFirstTurn?: Deferred.Deferred<void>;
-}): ProviderAdapter.ProviderAdapterV2["Service"] {
+}): ProviderAdapter.ProviderAdapter["Service"] {
   const {
     driver,
     capabilities,
@@ -67,9 +67,9 @@ function makeTestAdapter(input: {
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: ({ providerSessionId, runtimePolicy }) =>
       Effect.gen(function* () {
-        const events = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        const events = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         const now = yield* DateTime.now;
-        const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
+        const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
           instanceId,
           driver,
           providerSessionId,

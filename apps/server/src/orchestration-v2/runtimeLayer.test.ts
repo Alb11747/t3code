@@ -2446,7 +2446,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       const sessionSpy = vi.spyOn(sessions, "get").mockReturnValue(
         Effect.succeedSome({
           providerSession,
-        } as ProviderAdapter.ProviderAdapterV2SessionRuntime),
+        } as ProviderAdapter.ProviderAdapterSessionRuntime),
       );
       yield* Effect.addFinalizer(() => Effect.sync(() => sessionSpy.mockRestore()));
       const afterSequence = yield* orchestrator.getThreadEventSequence(threadId);

@@ -47,7 +47,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { attachmentRelativePath } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
 import { type ClaudeModelCatalog } from "../../provider/ClaudeModelCatalog.ts";
-import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
+import * as ClaudeAdapterV2 from "./ClaudeAdapter.ts";
 import { formatCompactionReminder } from "./compactionReminder.fork.ts";
 import * as Clock from "effect/Clock";
 import { ServerSettingsService } from "../../serverSettings.ts";
@@ -69,15 +69,15 @@ type HarnessServices =
   | Scope.Scope
   | SecureRandom.SecureRandom;
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
-type Terminal = Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }>;
+type Terminal = Extract<ProviderAdapter.ProviderAdapterEvent, { type: "turn.terminal" }>;
 
 interface WakeHarness {
   readonly runtimeRequestReceipts: Queue.Queue<
-    Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "runtime_request.updated" }>
+    Extract<ProviderAdapter.ProviderAdapterEvent, { type: "runtime_request.updated" }>
   >;
-  readonly adapter: Pick<ProviderAdapter.ProviderAdapterV2["Service"], "openSession">;
+  readonly adapter: Pick<ProviderAdapter.ProviderAdapter["Service"], "openSession">;
   readonly attachmentsDir: string;
-  readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
+  readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly threadId: ThreadId;
   readonly sdkMessages: Queue.Queue<SDKMessage>;
@@ -86,10 +86,10 @@ interface WakeHarness {
   readonly offeredMessages: ReadonlyArray<SDKUserMessage>;
   readonly promptUuid: (index: number) => NonNullable<SDKUserMessage["uuid"]>;
   readonly continuationRequests: ReadonlyArray<ProviderContinuationRequests.ProviderContinuationRequest>;
-  readonly events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>;
+  readonly events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>;
   readonly terminalReceipts: Queue.Queue<Terminal>;
   readonly systemNoticeReceipts: Queue.Queue<
-    Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn_item.updated" }>
+    Extract<ProviderAdapter.ProviderAdapterEvent, { type: "turn_item.updated" }>
   >;
   readonly getOpenedOptions: () => ClaudeAdapterV2.ClaudeAgentSdkQueryOptions | undefined;
   readonly terminalEvents: () => ReadonlyArray<Terminal>;
@@ -115,7 +115,7 @@ export interface ClaudeAdapterForkSuiteInput<HarnessError, CaptureError> {
       multiSelect: boolean;
     }[];
   };
-  readonly CLAUDE_TEST_RUNTIME_POLICY: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+  readonly CLAUDE_TEST_RUNTIME_POLICY: ProviderAdapter.ProviderAdapterRuntimePolicy;
   readonly offerApiRetry: (harness: WakeHarness, uuid: string) => Effect.Effect<void>;
   readonly makeSubagentNotificationFrame: (input: {
     taskId: string;
@@ -152,15 +152,15 @@ export interface ClaudeAdapterForkSuiteInput<HarnessError, CaptureError> {
     readonly now: DateTime.Utc;
     readonly attemptId: RunAttemptId;
     readonly text: string;
-    readonly attachments: ProviderAdapter.ProviderAdapterV2TurnInput["message"]["attachments"];
+    readonly attachments: ProviderAdapter.ProviderAdapterTurnInput["message"]["attachments"];
     readonly providerTurnOrdinal?: number;
     readonly nativeThreadHasTurns?: boolean;
     readonly promptCacheExpiresAt?: DateTime.Utc;
-    readonly messageCreatedBy?: ProviderAdapter.ProviderAdapterV2TurnInput["message"]["createdBy"];
-    readonly messageCreationSource?: ProviderAdapter.ProviderAdapterV2TurnInput["message"]["creationSource"];
+    readonly messageCreatedBy?: ProviderAdapter.ProviderAdapterTurnInput["message"]["createdBy"];
+    readonly messageCreationSource?: ProviderAdapter.ProviderAdapterTurnInput["message"]["creationSource"];
     readonly modelSelection?: ModelSelection;
-    readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
-  }) => ProviderAdapter.ProviderAdapterV2TurnInput;
+    readonly runtimePolicy?: ProviderAdapter.ProviderAdapterRuntimePolicy;
+  }) => ProviderAdapter.ProviderAdapterTurnInput;
   readonly captureSdkExecutablePaths: (
     binaryPath: string,
     environment?: ResolvedProviderInstanceEnvironment,
@@ -687,9 +687,9 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
 
   const sendNow = (
     harness: WakeHarness,
-    input: ProviderAdapter.ProviderAdapterV2TurnInput,
+    input: ProviderAdapter.ProviderAdapterTurnInput,
     id: string,
-    attachments: ProviderAdapter.ProviderAdapterV2TurnInput["message"]["attachments"] = [],
+    attachments: ProviderAdapter.ProviderAdapterTurnInput["message"]["attachments"] = [],
   ) =>
     IdAllocator.IdAllocatorV2.pipe(
       Effect.flatMap((idAllocator) =>
@@ -2202,7 +2202,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
           attachments: [],
         });
       const runTurn = (
-        runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+        runtime: ProviderAdapter.ProviderAdapterSessionRuntime,
         providerThread: OrchestrationV2ProviderThread,
         ordinal: number,
       ) =>
@@ -2834,7 +2834,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
       const turn = (
         ordinal: number,
         marks: Pick<
-          ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+          ProviderAdapter.ProviderAdapterRuntimePolicy,
           | "routerDelegate"
           | "routerWorker"
           | "routerCoordinator"
@@ -3145,7 +3145,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
   });
 
   describe("exhausted API retries", () => {
-    const retryItems = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
+    const retryItems = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>) =>
       events.flatMap((event) =>
         event.type === "turn_item.updated" &&
         event.turnItem.type === "error" &&
@@ -6418,7 +6418,7 @@ export function runClaudeAdapterForkSuite<HarnessError, CaptureError>(
 // of the upstream fixtures it uses.
 export const DEFAULT_CLAUDE_SETTINGS = Schema.decodeSync(ClaudeSettings)({});
 
-export const CLAUDE_TEST_RUNTIME_POLICY = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+export const CLAUDE_TEST_RUNTIME_POLICY = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
   runtimeMode: "full-access",
   interactionMode: "default",
   cwd: "/workspace",
@@ -6477,16 +6477,16 @@ export function makeClaudeTestTurnInput(input: {
   readonly now: DateTime.Utc;
   readonly attemptId: RunAttemptId;
   readonly text: string;
-  readonly attachments: ProviderAdapter.ProviderAdapterV2TurnInput["message"]["attachments"];
+  readonly attachments: ProviderAdapter.ProviderAdapterTurnInput["message"]["attachments"];
   readonly providerTurnOrdinal?: number;
   readonly nativeThreadHasTurns?: boolean;
   readonly promptCacheExpiresAt?: DateTime.Utc;
   readonly title?: string;
-  readonly messageCreatedBy?: ProviderAdapter.ProviderAdapterV2TurnInput["message"]["createdBy"];
-  readonly messageCreationSource?: ProviderAdapter.ProviderAdapterV2TurnInput["message"]["creationSource"];
+  readonly messageCreatedBy?: ProviderAdapter.ProviderAdapterTurnInput["message"]["createdBy"];
+  readonly messageCreationSource?: ProviderAdapter.ProviderAdapterTurnInput["message"]["creationSource"];
   readonly modelSelection?: ModelSelection;
-  readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
-}): ProviderAdapter.ProviderAdapterV2TurnInput {
+  readonly runtimePolicy?: ProviderAdapter.ProviderAdapterRuntimePolicy;
+}): ProviderAdapter.ProviderAdapterTurnInput {
   return {
     appThread: makeClaudeTestAppThread(input),
     threadId: input.threadId,
@@ -6892,27 +6892,27 @@ export const makeWakeHarnessWithOptions = (options?: {
       yield* Queue.unbounded<ProviderContinuationRequests.ProviderContinuationRequest>();
     const terminalReceipts =
       yield* Queue.unbounded<
-        Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }>
+        Extract<ProviderAdapter.ProviderAdapterEvent, { type: "turn.terminal" }>
       >();
     const subagentReceipts =
       yield* Queue.unbounded<
-        Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "subagent.updated" }>
+        Extract<ProviderAdapter.ProviderAdapterEvent, { type: "subagent.updated" }>
       >();
     const systemNoticeReceipts =
       yield* Queue.unbounded<
-        Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn_item.updated" }>
+        Extract<ProviderAdapter.ProviderAdapterEvent, { type: "turn_item.updated" }>
       >();
     const runtimeRequestReceipts =
       yield* Queue.unbounded<
-        Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "runtime_request.updated" }>
+        Extract<ProviderAdapter.ProviderAdapterEvent, { type: "runtime_request.updated" }>
       >();
     const planReceipts =
       yield* Queue.unbounded<
-        Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "plan.updated" }>
+        Extract<ProviderAdapter.ProviderAdapterEvent, { type: "plan.updated" }>
       >();
     const providerThreadReceipts =
       yield* Queue.unbounded<
-        Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "provider_thread.updated" }>
+        Extract<ProviderAdapter.ProviderAdapterEvent, { type: "provider_thread.updated" }>
       >();
     let openedOptions: ClaudeAdapterV2.ClaudeAgentSdkQueryOptions | undefined;
     const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
@@ -7070,7 +7070,7 @@ export const makeWakeHarnessWithOptions = (options?: {
       modelSelection: CLAUDE_TEST_MODEL_SELECTION,
       runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
     });
-    const events: Array<ProviderAdapter.ProviderAdapterV2Event> = [];
+    const events: Array<ProviderAdapter.ProviderAdapterEvent> = [];
     yield* runtime.events.pipe(
       Stream.runForEach((event) =>
         Effect.gen(function* () {
@@ -7106,7 +7106,7 @@ export const makeWakeHarnessWithOptions = (options?: {
       events.filter(
         (
           event,
-        ): event is Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }> =>
+        ): event is Extract<ProviderAdapter.ProviderAdapterEvent, { type: "turn.terminal" }> =>
           event.type === "turn.terminal",
       );
     return {
@@ -7194,7 +7194,7 @@ export const zeroUsage = {
 
 export const offerApiRetry = (
   harness: Pick<Effect.Success<typeof makeWakeHarness>, "sdkMessages" | "until"> & {
-    readonly events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>;
+    readonly events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>;
   },
   uuid: string,
 ) =>
@@ -7224,13 +7224,13 @@ export const offerApiRetry = (
   });
 
 export const providerThreadRosterEvents = (
-  events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+  events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>,
 ) =>
   events.filter(
     (
       event,
     ): event is Extract<
-      ProviderAdapter.ProviderAdapterV2Event,
+      ProviderAdapter.ProviderAdapterEvent,
       { type: "provider_thread.updated" }
     > => event.type === "provider_thread.updated",
   );

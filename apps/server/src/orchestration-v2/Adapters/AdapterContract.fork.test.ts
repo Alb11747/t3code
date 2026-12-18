@@ -10,7 +10,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
-import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
+import * as ClaudeAdapterV2 from "./ClaudeAdapter.ts";
 import { claudeRunnerError, makeFakeClaudeQueryRunner } from "./ClaudeQueryFake.ts";
 
 // Fork (rules: restart-delivery): ClaudeFailurePolicy.fork.ts retries a mid-turn transport crash in

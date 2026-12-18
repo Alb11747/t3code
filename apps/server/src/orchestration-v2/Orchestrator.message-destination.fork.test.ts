@@ -26,14 +26,14 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapter.ts";
+import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapter.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import { queuedAgentReportBatch } from "./QueuedRunOrder.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
 const driver = ProviderDriverKind.make("claudeAgent");
@@ -78,7 +78,7 @@ function layerTest(
   const capabilities =
     providerDriver === "codex" ? CodexProviderCapabilitiesV2 : ClaudeProviderCapabilitiesV2;
   const adapters = [firstInstanceId, targetInstanceId].map(
-    (instanceId): ProviderAdapter.ProviderAdapterV2["Service"] => ({
+    (instanceId): ProviderAdapter.ProviderAdapter["Service"] => ({
       instanceId,
       driver: providerDriver,
       getCapabilities: () => Effect.succeed(capabilities),

@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import * as CodexAdapterV2 from "./CodexAdapterV2.ts";
+import * as CodexAdapterV2 from "./CodexAdapter.ts";
 describe("CodexAdapterV2 thread config", () => {
   it("uses the native context limit without speculative compaction", () => {
     const { config } = CodexAdapterV2.codexThreadRuntimeParams({

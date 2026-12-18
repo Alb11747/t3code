@@ -40,8 +40,8 @@ import { PeerLinks } from "../peer/PeerLinks.ts";
 import { PeerMcpClient } from "../peer/PeerMcpClient.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapterV2.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapter.ts";
+import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapter.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
@@ -53,7 +53,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import { queuedAgentReportBatch } from "./QueuedRunOrder.ts";
 import * as ReportToNotices from "./ReportToNotices.fork.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const MINUTE_MS = 60_000;
 const decodeDelays = Schema.decodeUnknownSync(FyiFlushDelays);
@@ -66,7 +66,7 @@ const codexAdapter = {
   getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: () => Effect.die("FYI flush tests must not open a provider process"),
-} as ProviderAdapter.ProviderAdapterV2["Service"];
+} as ProviderAdapter.ProviderAdapter["Service"];
 const peerEnvironmentId = EnvironmentId.make("owner-environment");
 // The real delivery service writes its outbox rows; it is never started, so nothing is sent.
 const layerRemoteOutbox = RemoteReport.layer.pipe(
@@ -773,7 +773,7 @@ const claudeAdapter = {
   instanceId: claudeInstanceId,
   driver: ProviderDriverKind.make("claudeAgent"),
   getCapabilities: () => Effect.succeed(ClaudeProviderCapabilitiesV2),
-} as ProviderAdapter.ProviderAdapterV2["Service"];
+} as ProviderAdapter.ProviderAdapter["Service"];
 it.effect.each(["cold", "warm"] as const)(
   "compacts a cold large Claude owner before its timed FYI turn ($0)",
   (scenario) =>

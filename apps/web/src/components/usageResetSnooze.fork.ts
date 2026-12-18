@@ -1,4 +1,4 @@
-import { m } from "~/i18n/messages";
+import { mSource as m } from "gt-react";
 import { msg } from "gt-react";
 import type { ScopedThreadRef, UsageResetSnooze } from "@t3tools/contracts";
 import {

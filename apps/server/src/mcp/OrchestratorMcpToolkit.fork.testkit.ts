@@ -234,15 +234,15 @@ export function makeDeterministicAdapter(input: {
   readonly driver: ProviderDriverKind;
   readonly capabilities: OrchestrationV2ProviderCapabilities;
   readonly capturedTurns: Ref.Ref<ReadonlyArray<CapturedTurn>>;
-  readonly shouldComplete: (turn: ProviderAdapter.ProviderAdapterV2TurnInput) => boolean;
+  readonly shouldComplete: (turn: ProviderAdapter.ProviderAdapterTurnInput) => boolean;
   readonly terminalGate?: (
-    turn: ProviderAdapter.ProviderAdapterV2TurnInput,
+    turn: ProviderAdapter.ProviderAdapterTurnInput,
   ) => Deferred.Deferred<void> | undefined;
-  readonly response: (turn: ProviderAdapter.ProviderAdapterV2TurnInput) => string;
+  readonly response: (turn: ProviderAdapter.ProviderAdapterTurnInput) => string;
   readonly steerReceived?: (
-    steer: ProviderAdapter.ProviderAdapterV2SteerInput,
+    steer: ProviderAdapter.ProviderAdapterSteerInput,
   ) => Deferred.Deferred<void> | undefined;
-}): ProviderAdapter.ProviderAdapterV2["Service"] {
+}): ProviderAdapter.ProviderAdapter["Service"] {
   return {
     instanceId: input.instanceId,
     driver: input.driver,
@@ -250,7 +250,7 @@ export function makeDeterministicAdapter(input: {
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (sessionInput) =>
       Effect.gen(function* () {
-        const events = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        const events = yield* PubSub.unbounded<ProviderAdapter.ProviderAdapterEvent>();
         const now = yield* DateTime.now;
         const providerSession: OrchestrationV2ProviderSession = {
           id: sessionInput.providerSessionId,
@@ -265,12 +265,12 @@ export function makeDeterministicAdapter(input: {
           lastError: null,
         };
 
-        const publish = (providerEvents: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
+        const publish = (providerEvents: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>) =>
           Effect.forEach(providerEvents, (event) => PubSub.publish(events, event), {
             discard: true,
           });
         const runOrdinals = new Map<ProviderTurnId, number>();
-        const turnInputs = new Map<ProviderTurnId, ProviderAdapter.ProviderAdapterV2TurnInput>();
+        const turnInputs = new Map<ProviderTurnId, ProviderAdapter.ProviderAdapterTurnInput>();
 
         return {
           instanceId: input.instanceId,

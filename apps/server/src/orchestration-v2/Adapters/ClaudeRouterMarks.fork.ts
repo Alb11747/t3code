@@ -6,7 +6,7 @@ import type { OrchestrationV2ProviderThread } from "@t3tools/contracts";
 import { customClaudeApiEndpointHost } from "../../provider/Drivers/ClaudeSkills.ts";
 import type * as ServerSettings from "../../serverSettings.ts";
 import { isConfiguredRouterHub } from "../../usage/ConfiguredRouterHub.fork.ts";
-import type { ClaudeAgentSdkQueryOptions } from "./ClaudeAdapterV2.ts";
+import type { ClaudeAgentSdkQueryOptions } from "./ClaudeAdapter.ts";
 
 // T3 owns the work marks and handles wait-when-out through control/pin.
 export const T3_ROUTER_HEADER =
@@ -70,7 +70,7 @@ export const makeClaudeRouterWorkMarks = <E>(input: {
   // so a mark without one must not change the query key and replace a live process for nothing.
   const effectiveRouterWorkMarks = Effect.fnUntraced(function* (
     policy: Pick<
-      ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+      ProviderAdapter.ProviderAdapterRuntimePolicy,
       "cwd" | "routerDelegate" | "routerWorker" | "routerCoordinator"
     >,
   ) {

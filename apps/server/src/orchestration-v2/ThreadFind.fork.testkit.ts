@@ -13,7 +13,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { encodeThreadHistoryCursor } from "./threadHistoryPaging.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapter.ts";
 export function runThreadFindForkSuite({
   setup,
   commit,

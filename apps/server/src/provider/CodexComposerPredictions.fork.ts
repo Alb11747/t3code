@@ -1,5 +1,5 @@
 import { codexInstancePromptPrediction, type ProviderInstanceConfig } from "@t3tools/contracts";
-import type { ProviderAdapterV2TurnMessage } from "@t3tools/provider-core/server/ProviderAdapter";
+import type { ProviderAdapterTurnMessage } from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as CodexClient from "effect-codex-app-server/client";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -289,7 +289,7 @@ export const makeCodexComposerPredictions = Effect.gen(function* () {
 });
 
 /** Only the user's own typed prompts predict; agents, wakes and scheduled tasks never do. */
-export const isDirectUserPrompt = (message: ProviderAdapterV2TurnMessage): boolean =>
+export const isDirectUserPrompt = (message: ProviderAdapterTurnMessage): boolean =>
   message.createdBy === "user" &&
   (message.creationSource === "web" || message.creationSource === "mobile") &&
   message.scheduledTaskId === undefined;

@@ -58,7 +58,7 @@ export function runProviderSessionManagerForkSuite<
     readonly unloadedNativeThreadIds: ReadonlyArray<string>;
     readonly eventQueues: ReadonlyMap<
       string,
-      Queue.Queue<ProviderAdapter.ProviderAdapterV2Event, Cause.Done>
+      Queue.Queue<ProviderAdapter.ProviderAdapterEvent, Cause.Done>
     >;
   },
   E,
@@ -77,7 +77,7 @@ export function runProviderSessionManagerForkSuite<
   CODEX_DRIVER: ProviderDriverKind;
   emptyState: State;
   modelSelection: ModelSelection;
-  runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
+  runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
   CodexCapabilities: OrchestrationV2ProviderCapabilities;
   ExclusiveCapabilities: OrchestrationV2ProviderCapabilities;
   layerTest: (input: {
@@ -91,7 +91,7 @@ export function runProviderSessionManagerForkSuite<
     canResumeAfterRestart?: boolean;
     runtimeIdleTimeoutMs?: number;
     startTurn?: (
-      input: Pick<ProviderAdapter.ProviderAdapterV2TurnInput, "preparePrompt">,
+      input: Pick<ProviderAdapter.ProviderAdapterTurnInput, "preparePrompt">,
     ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>;
     interruptTurn?: Effect.Effect<void>;
     mcpConfigs?: Ref.Ref<ReadonlyArray<McpProviderSession.McpProviderSessionConfig | undefined>>;

@@ -144,7 +144,7 @@ it("routes boundary reservations and receipts only to the owning root turn", () 
     providerTurnId: firstTurnId,
   });
   for (const step of ["reserve", "receipt"] as const) {
-    const boundary: ProviderAdapter.ProviderAdapterV2Event = {
+    const boundary: ProviderAdapter.ProviderAdapterEvent = {
       type: "boundary_messages.updated",
       driver,
       threadId: first.threadId,

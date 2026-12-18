@@ -3,7 +3,7 @@ import type {
   UsageResetSnoozeWindow,
   UsageResetWindowKind,
 } from "@t3tools/contracts";
-import { mFallback, msg, type M } from "gt-i18n";
+import { mSource, msg, type M } from "gt-i18n";
 
 /** Fork: the snooze menu entries that wake a thread when its account's usage resets. */
 const USAGE_RESET_SNOOZE_ACTION = "snooze:usage-reset";
@@ -29,7 +29,7 @@ function windowSnoozeLabel(reading: UsageResetSnoozeWindow, resolve: M): string 
  */
 export function usageResetSnoozeOptions(
   answer: UsageResetSnooze | undefined,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): ReadonlyArray<UsageResetSnoozeOption> {
   const windows = answer?.windows ?? [];
   if (windows.length > 0) {

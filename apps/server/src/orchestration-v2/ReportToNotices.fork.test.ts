@@ -35,7 +35,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapter.ts";
 import * as Context from "effect/Context";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ServerSettings from "../serverSettings.ts";
@@ -65,7 +65,7 @@ import { PeerReportersTool, PeerReportToTool } from "../peer/reportToProtocol.fo
 import { PeerLinks } from "../peer/PeerLinks.ts";
 import { PeerMcpClient, transportFailure } from "../peer/PeerMcpClient.ts";
 import * as ReportToNotices from "./ReportToNotices.fork.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
 const layerRecovery = ProviderRuntimeRecovery.layer.pipe(
@@ -100,7 +100,7 @@ const layerTest = ReportToNotices.layer.pipe(
             getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
             planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
             openSession: () => Effect.die("reportTo tests must not open a provider process"),
-          } as ProviderAdapter.ProviderAdapterV2["Service"],
+          } as ProviderAdapter.ProviderAdapter["Service"],
         ]),
         { databaseLayer: layerDatabase, runEffectWorker: false },
       ),

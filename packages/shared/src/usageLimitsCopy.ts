@@ -23,7 +23,7 @@ import {
 } from "./usageLimits.ts";
 
 /** @public */
-export function codexDefaultFundingLabel(planOnly: boolean, resolve: M = mFallback) {
+export function codexDefaultFundingLabel(planOnly: boolean, resolve: M = mSource) {
   return resolve(
     planOnly
       ? msg("Use T3 default (subscription quota only)")
@@ -35,7 +35,7 @@ export function codexDefaultFundingLabel(planOnly: boolean, resolve: M = mFallba
 export function formatCodexExpectedReset(
   reset: CodexCreditPolicy["expected_resets"][number],
   locale: string,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   const calendarDate = reset.date === undefined ? NaN : Date.parse(reset.date);
   const isCalendarDate = Number.isFinite(calendarDate);
@@ -56,7 +56,7 @@ export function formatCodexExpectedReset(
 export function formatCodexPrimedReset(
   reset: CodexPrimedReset,
   locale: string,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ) {
   const date = new Intl.DateTimeFormat(locale, {
     timeZone: "America/New_York",
@@ -75,7 +75,7 @@ export function formatCodexPrimedReset(
 }
 
 /** @public */
-export function poolCapacityNote(window: LimitPoolWindow, resolve: M = mFallback) {
+export function poolCapacityNote(window: LimitPoolWindow, resolve: M = mSource) {
   return [
     window.hasUnknownCapacity && resolve(msg("Unknown plan size counts as 1×.")),
     window.hasEstimatedCapacity &&
@@ -144,7 +144,7 @@ export function limitsNotice(
 
 export function formatUsageCredits(
   credits: ServerProviderUsageCredits,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   if (credits.unlimited) return resolve(msg({ context: "usage credit balance" })`Unlimited`);
   if (credits.balance !== undefined) {

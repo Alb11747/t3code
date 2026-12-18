@@ -1,7 +1,7 @@
 // Fork: when a CLI Proxy hub answers a retired model ID with another model, say which one ran.
 import type { OrchestrationV2ThreadProjection, RunId } from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
-import { mFallback, msg, type M } from "gt-i18n";
+import { mSource, msg, type M } from "gt-i18n";
 
 // Claude Code's 1M-context suffix selects an option of the same model, not another model.
 const baseModel = (slug: string) => slug.replace(/\[1m\]$/i, "");
@@ -39,6 +39,6 @@ export function runServedModelNotes(
 }
 
 /** The picker note for a retired ID the hub answers with `servedBy`. */
-export function servedByNote(servedBy: string, resolve: M = mFallback): string {
+export function servedByNote(servedBy: string, resolve: M = mSource): string {
   return resolve(msg`Answered by ${{ model: formatModelSlugName(servedBy) }}`);
 }

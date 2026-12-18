@@ -1,4 +1,5 @@
-import { m, type MessageResolver } from "~/i18n/messages";
+import { mSource as m } from "gt-react";
+import { type MessageResolver } from "~/i18n/messages";
 import { msg, useMessages } from "gt-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {

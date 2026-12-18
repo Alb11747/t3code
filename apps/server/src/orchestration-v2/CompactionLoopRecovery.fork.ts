@@ -137,7 +137,7 @@ const admitCompactionLoopSample = Effect.fn("CompactionLoopRecovery.admitSample"
     readonly threadId: ThreadId;
     readonly modelSelection: OrchestrationV2Run["modelSelection"];
     readonly nativeSession: string | undefined;
-    readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
+    readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
   },
 ) {
   const settings = yield* deps.serverSettings.getSettings;
@@ -188,7 +188,7 @@ const admitCompactionLoopSample = Effect.fn("CompactionLoopRecovery.admitSample"
       return "The Codex session does not use the route its usage check admitted.";
     }
   }
-  const policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy = {
+  const policy: ProviderAdapter.ProviderAdapterRuntimePolicy = {
     ...resolved,
     planUsageOnly,
     allowCodexCredits,
@@ -223,9 +223,9 @@ export type CompactionLoopRecoveryPlan =
   | {
       readonly kind: "check";
       readonly run: OrchestrationV2Run;
-      readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
+      readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
       readonly input: Parameters<
-        NonNullable<ProviderAdapter.ProviderAdapterV2SessionRuntime["checkCompactionLoopRecovery"]>
+        NonNullable<ProviderAdapter.ProviderAdapterSessionRuntime["checkCompactionLoopRecovery"]>
       >[0];
     };
 

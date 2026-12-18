@@ -2,10 +2,10 @@ import { describe, it } from "@effect/vitest";
 import { MessageId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 
-import { CODEX_COMPACTION_LOOP_CODE } from "../../Adapters/CodexCompactionLoop.fork.ts";
-import { compactionLoopContinuationId } from "../../CompactionLoopRecovery.fork.ts";
-import { Provider, Story, Thread } from "../Story.ts";
-import type { CommandBuilder } from "../ThreadCommands.ts";
+import { CODEX_COMPACTION_LOOP_CODE } from "../src/orchestration-v2/Adapters/CodexCompactionLoop.fork.ts";
+import { compactionLoopContinuationId } from "../src/orchestration-v2/CompactionLoopRecovery.fork.ts";
+import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+import type { CommandBuilder } from "../testkit/story/ThreadCommands.ts";
 
 const loopFailure = Provider.turnFailed;
 

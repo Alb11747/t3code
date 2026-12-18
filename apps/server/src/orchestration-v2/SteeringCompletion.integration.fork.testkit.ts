@@ -23,13 +23,13 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapter.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
@@ -91,9 +91,9 @@ export const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(fu
     runContinuationWorker?: boolean;
     settingsLayer?: Layer.Layer<ServerSettings.ServerSettingsService>;
     onSteer?: (
-      turn: ProviderAdapter.ProviderAdapterV2SteerInput,
-    ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error>;
-    extraAdapters?: ReadonlyArray<ProviderAdapter.ProviderAdapterV2["Service"]>;
+      turn: ProviderAdapter.ProviderAdapterSteerInput,
+    ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterError>;
+    extraAdapters?: ReadonlyArray<ProviderAdapter.ProviderAdapter["Service"]>;
     /** Runs while the first run is still starting, before its provider turn opens. */
     beforeFirstTurnStarts?: (
       threadId: ThreadId,
@@ -103,29 +103,29 @@ export const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(fu
       Orchestrator.OrchestratorV2 | ServerSettings.ServerSettingsService
     >;
     beforePrompt?: (
-      turn: ProviderAdapter.ProviderAdapterV2TurnInput,
-    ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterV2Error>;
-    rejectPrompt?: (turn: ProviderAdapter.ProviderAdapterV2TurnInput) => boolean;
+      turn: ProviderAdapter.ProviderAdapterTurnInput,
+    ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterError>;
+    rejectPrompt?: (turn: ProviderAdapter.ProviderAdapterTurnInput) => boolean;
     rejectionConfirmed?: boolean;
     rejectWithCodexBusy?: boolean;
-    interruptBeforeAcceptance?: (turn: ProviderAdapter.ProviderAdapterV2TurnInput) => boolean;
+    interruptBeforeAcceptance?: (turn: ProviderAdapter.ProviderAdapterTurnInput) => boolean;
     replacementNativeThreadId?: string;
-    sessionOverrides?: () => Pick<ProviderAdapter.ProviderAdapterV2SessionRuntime, "codexRoute"> &
-      Partial<Pick<ProviderAdapter.ProviderAdapterV2SessionRuntime, "resumeThread">>;
-    needsOwnTurn?: ProviderAdapter.ProviderAdapterV2["Service"]["needsOwnTurn"];
+    sessionOverrides?: () => Pick<ProviderAdapter.ProviderAdapterSessionRuntime, "codexRoute"> &
+      Partial<Pick<ProviderAdapter.ProviderAdapterSessionRuntime, "resumeThread">>;
+    needsOwnTurn?: ProviderAdapter.ProviderAdapter["Service"]["needsOwnTurn"];
   } = {},
 ) {
   const driver =
     providerDriver ?? ProviderDriverKind.make(nativeGoals === undefined ? "codex" : "opencode");
   const cwd = yield* checkpointWorkspace(name);
-  const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
-  const started: ProviderAdapter.ProviderAdapterV2TurnInput[] = [];
+  const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
+  const started: ProviderAdapter.ProviderAdapterTurnInput[] = [];
   const steered: string[] = [];
   const steeredSelections: Array<ModelSelection | undefined> = [];
   const interrupted: ProviderTurnId[] = [];
   const backgrounded: Array<
     Parameters<
-      NonNullable<ProviderAdapter.ProviderAdapterV2SessionRuntime["backgroundSubagents"]>
+      NonNullable<ProviderAdapter.ProviderAdapterSessionRuntime["backgroundSubagents"]>
     >[0]
   > = [];
   const capabilities = {
@@ -140,7 +140,7 @@ export const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(fu
       ...(nativeGoals === undefined ? {} : { supportsNativeGoals: nativeGoals }),
     },
   };
-  const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+  const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
     instanceId,
     driver,
     getCapabilities: () => Effect.succeed(capabilities),
@@ -150,7 +150,7 @@ export const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(fu
       Effect.gen(function* () {
         const now = yield* DateTime.now;
         const turnUpdated = (
-          turn: ProviderAdapter.ProviderAdapterV2TurnInput,
+          turn: ProviderAdapter.ProviderAdapterTurnInput,
           status: "running" | "interrupted",
           unaccepted = false,
         ) =>
@@ -176,7 +176,7 @@ export const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(fu
               ...(unaccepted ? { promptDropped: true } : {}),
             },
           });
-        const startTurn = (turn: ProviderAdapter.ProviderAdapterV2TurnInput) =>
+        const startTurn = (turn: ProviderAdapter.ProviderAdapterTurnInput) =>
           Effect.gen(function* () {
             yield* beforePrompt(turn);
             const prepared = yield* turn.preparePrompt?.() ?? Effect.undefined;
@@ -480,7 +480,7 @@ export const startCompletionWake = Effect.fn("startCompletionWake")(function* (
       Stream.runDrain,
       Effect.forkScoped,
     );
-  const finishTurn = (turn: ProviderAdapter.ProviderAdapterV2TurnInput) =>
+  const finishTurn = (turn: ProviderAdapter.ProviderAdapterTurnInput) =>
     Effect.gen(function* () {
       const providerTurn = (yield* orchestrator.getThreadProjection(threadId)).providerTurns.find(
         (candidate) => candidate.runAttemptId === turn.attemptId,
@@ -747,7 +747,7 @@ export const goalHarness = Effect.fn("goalHarness")(function* (
   }: {
     activeSteeringInterruptsTools?: boolean;
     nativeGoals?: boolean | undefined;
-    needsOwnTurn?: ProviderAdapter.ProviderAdapterV2["Service"]["needsOwnTurn"];
+    needsOwnTurn?: ProviderAdapter.ProviderAdapter["Service"]["needsOwnTurn"];
   } = {},
 ) {
   const harness = yield* nextTurnSelectionHarness(name, {
@@ -814,7 +814,7 @@ export const goalHarness = Effect.fn("goalHarness")(function* (
 
 export const seedClaimedMailbox = Effect.fnUntraced(function* (
   threadId: ThreadId,
-  first: ProviderAdapter.ProviderAdapterV2TurnInput,
+  first: ProviderAdapter.ProviderAdapterTurnInput,
   messageId: MessageId,
   taskId: NodeId,
   settledOnly: boolean,

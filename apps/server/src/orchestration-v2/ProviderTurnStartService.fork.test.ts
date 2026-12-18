@@ -1145,7 +1145,7 @@ effectIt.effect.each([
 ] as const)("starts idle compaction with the scheduler's latest cache evidence (%s)", (scenario) =>
   Effect.gen(function* () {
     const driver = ProviderDriverKind.make(scenario === "codex" ? "codex" : "claudeAgent");
-    const calls: ProviderAdapter.ProviderAdapterV2TurnInput[] = [];
+    const calls: ProviderAdapter.ProviderAdapterTurnInput[] = [];
     const { start, projection, sink, threadId, save } = yield* prepareStart({
       text: "/compact",
       ...(scenario === "accountMove"

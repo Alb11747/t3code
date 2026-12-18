@@ -40,7 +40,7 @@ import { CursorProviderCapabilitiesV2 } from "@t3tools/provider-cursor/testing";
 it.effect("takes a hub's reset for an unreset usage_limit, then refreshes the snapshot", () =>
   Effect.gen(function* () {
     const refreshed = yield* Deferred.make<void>();
-    const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+    const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
       instanceId: ProviderInstanceId.make("cursor-work"),
       driver: ProviderDriverKind.make("cursor"),
       getCapabilities: () => Effect.succeed(CursorProviderCapabilitiesV2),

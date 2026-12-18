@@ -1152,7 +1152,7 @@ it.effect.each([true, false])(
     Effect.scoped(
       Effect.gen(function* () {
         let rejectLead = true;
-        const endsBeforeAcceptance = (turn: ProviderAdapter.ProviderAdapterV2TurnInput) => {
+        const endsBeforeAcceptance = (turn: ProviderAdapter.ProviderAdapterTurnInput) => {
           if (!rejectLead || turn.message.messageId !== "message:alpha") return false;
           rejectLead = false;
           return true;
@@ -1488,7 +1488,7 @@ it.effect("keeps a held commentary draft before the steer when turn end flushes 
               text,
               streaming,
             },
-          }) satisfies ProviderAdapter.ProviderAdapterV2Event;
+          }) satisfies ProviderAdapter.ProviderAdapterEvent;
         const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
           orchestrator.streamDomainEvents.pipe(
             Stream.filter(predicate),
@@ -2457,7 +2457,7 @@ it.effect.each([
       const recovering = path === "recovered ACP session";
       const accepted = path === "accepted" || recovering;
       const textDriver = ProviderDriverKind.make(recovering ? "acpRegistry" : "opencode");
-      const attempts: ProviderAdapter.ProviderAdapterV2TurnInput[] = [];
+      const attempts: ProviderAdapter.ProviderAdapterTurnInput[] = [];
       const { events, started, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
         "text-only-message-batch",
         {
@@ -2466,7 +2466,7 @@ it.effect.each([
           ...(recovering
             ? {
                 replacementNativeThreadId: "recovered-native-thread",
-                beforePrompt: (turn: ProviderAdapter.ProviderAdapterV2TurnInput) =>
+                beforePrompt: (turn: ProviderAdapter.ProviderAdapterTurnInput) =>
                   Effect.gen(function* () {
                     if (turn.runOrdinal !== 2) return;
                     attempts.push(turn);

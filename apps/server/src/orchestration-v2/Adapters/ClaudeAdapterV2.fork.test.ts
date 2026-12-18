@@ -35,7 +35,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
-import * as ClaudeAdapterV2 from "./ClaudeAdapterV2.ts";
+import * as ClaudeAdapterV2 from "./ClaudeAdapter.ts";
 import {
   captureSdkExecutablePaths,
   CLAUDE_TEST_MODEL_SELECTION,
@@ -690,7 +690,7 @@ describe("ClaudeAdapterV2 fork assertions (AdapterHarness)", () => {
   const openFakeClaude = Effect.fn("ClaudeAdapterV2.fork.test.openFakeClaude")(function* (
     options: {
       readonly query?: FakeClaudeQueryOptions;
-      readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterV2RuntimePolicy>;
+      readonly runtimePolicy?: Partial<ProviderAdapter.ProviderAdapterRuntimePolicy>;
       readonly onSessionInit?: ClaudeAdapterV2.ClaudeAdapterV2Options["onSessionInit"];
       readonly installationGate?: ProviderInstallationGate.ProviderInstallationGate["Service"];
       // The real SDK runner hands the query over before `open` returns; the fake does not.

@@ -24,12 +24,12 @@ import * as Stream from "effect/Stream";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapter.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 
 const parentThreadId = ThreadId.make("thread:question-parent");
 const childThreadId = ThreadId.make("thread:question-child");
@@ -95,8 +95,8 @@ it.effect.each([
       const cwd = yield* checkpointWorkspace(
         `delegated-question-${interruptsTools}-${stop}-${boundary}`,
       );
-      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
-      const started: Array<ProviderAdapter.ProviderAdapterV2TurnInput> = [];
+      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
+      const started: Array<ProviderAdapter.ProviderAdapterTurnInput> = [];
       const steered: Array<string> = [];
       const capabilities = {
         ...CodexProviderCapabilitiesV2,
@@ -106,7 +106,7 @@ it.effect.each([
           activeSteeringInterruptsTools: interruptsTools,
         },
       };
-      const adapter: ProviderAdapter.ProviderAdapterV2["Service"] = {
+      const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
         instanceId,
         driver,
         getCapabilities: () => Effect.succeed(capabilities),

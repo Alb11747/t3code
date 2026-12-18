@@ -1,5 +1,5 @@
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
-import type { ServerEnvironmentIdPersistenceError } from "../../environment/ServerEnvironment.ts";
+import type { ServerEnvironmentIdPersistenceError } from "../src/environment/ServerEnvironment.ts";
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";

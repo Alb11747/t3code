@@ -14,7 +14,7 @@ import {
   THREAD_ACCOUNT_MOVE_COMPACTION_MIN_TOKENS,
   type UsageLimitSourceAccount,
 } from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import type { EnvironmentThreadShell, ThreadStructureTurnItem } from "./models.ts";
@@ -177,7 +177,7 @@ export function relatedThreadWait(
 /** A held subagent row's status: its own kind, or Subagent waiting; unknown stays generic. */
 export function subagentWaitStatusLabel(
   wait: SubagentWait | undefined,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   if (wait === undefined) return resolve(msg("Stalled or held"));
   return wait.viaSubagent
@@ -186,7 +186,7 @@ export function subagentWaitStatusLabel(
 }
 
 /** A held subagent row's hover: the router's kind and reason, or which kind it waits on. */
-export function subagentWaitDetail(wait: SubagentWait | undefined, resolve: M = mFallback): string {
+export function subagentWaitDetail(wait: SubagentWait | undefined, resolve: M = mSource): string {
   if (wait === undefined) return resolve(msg("Stalled or held"));
   return wait.viaSubagent
     ? resolve(msg`Waiting on a subagent · ${{ wait: waitLabel(wait.wait, resolve) }}`)
@@ -199,7 +199,7 @@ export function subagentWaitDetail(wait: SubagentWait | undefined, resolve: M = 
  */
 export function stalledRollupLabel(
   waits: ReadonlyArray<SubagentWait | undefined>,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   let stalled = 0;
   let held = 0;
@@ -246,11 +246,11 @@ export function threadWait(
   return thread.keepWarmHold == null ? UNEXPLAINED_STALL : claudeWaitOf(thread.keepWarmHold);
 }
 
-export const waitKindLabel = (kind: ClaudeWaitKind, resolve: M = mFallback): string =>
+export const waitKindLabel = (kind: ClaudeWaitKind, resolve: M = mSource): string =>
   kind === "held" ? resolve(msg("Held")) : resolve(msg("Stalled"));
 
 /** A router reason in words; a reason this client doesn't know shows as the router wrote it. */
-export function routerReasonLabel(reason: string, resolve: M = mFallback): string {
+export function routerReasonLabel(reason: string, resolve: M = mSource): string {
   switch (reason) {
     case "protected_reserve":
       return resolve(msg("usage reserve"));
@@ -278,7 +278,7 @@ export function routerReasonLabel(reason: string, resolve: M = mFallback): strin
 /** "Held · usage reserve": the router's kind and, when it gave one, its reason. */
 export function waitLabel(
   wait: Pick<ClaudeWaitState, "kind" | "reason">,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   const kind = waitKindLabel(wait.kind, resolve);
   return wait.reason === null
@@ -402,7 +402,7 @@ export function keepWarmHoldActions(input: {
 export function keepWarmHoldCopy(
   hold: ClaudeKeepWarmHold,
   formatTime: (iso: string) => string,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): { readonly title: string; readonly description: string } {
   const resetAt = formatTime(hold.resetAt);
   const releaseAt = formatTime(hold.releaseAt);

@@ -28,7 +28,7 @@ export const makeCodexWorkspaceFunding = (input: {
 }) => {
   const { client, settings } = input;
   const verifiedFunding = Effect.fnUntraced(function* (
-    policy: ProviderAdapter.ProviderAdapterV2RuntimePolicy | undefined,
+    policy: ProviderAdapter.ProviderAdapterRuntimePolicy | undefined,
     config: unknown,
   ) {
     const marked = policy?.routerDelegate || policy?.routerWorker;
@@ -46,7 +46,7 @@ export const makeCodexWorkspaceFunding = (input: {
   // An admitted turn launches from the config admission read, never its own read.
   const workspaceConfig = Effect.fn("CodexAdapterV2.workspaceConfig")(function* (
     cwd: string | null | undefined,
-    admitted: ProviderAdapter.ProviderAdapterV2RuntimePolicy["codexAdmission"],
+    admitted: ProviderAdapter.ProviderAdapterRuntimePolicy["codexAdmission"],
   ) {
     if (admitted === undefined) {
       const response = yield* client.request("config/read", {

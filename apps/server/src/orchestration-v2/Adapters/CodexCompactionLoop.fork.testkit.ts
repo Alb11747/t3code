@@ -7,7 +7,7 @@ import * as Layer from "effect/Layer";
 
 import * as ServerSettings from "../../serverSettings.ts";
 
-import type { OpenCodexHarness } from "./CodexAdapterV2.test.ts";
+import type { OpenCodexHarness } from "./CodexAdapter.test.ts";
 import { CODEX_COMPACTION_LOOP_CODE } from "./CodexCompactionLoop.fork.ts";
 import type { FakeCodexClientController } from "./CodexFakeClient.ts";
 

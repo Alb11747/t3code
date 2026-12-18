@@ -1,4 +1,5 @@
-import { m, type MessageResolver } from "~/i18n/messages";
+import { mSource as m } from "gt-react";
+import { type MessageResolver } from "~/i18n/messages";
 import { msg, useGT, T } from "gt-react";
 import { useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";

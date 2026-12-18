@@ -33,7 +33,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import * as ProjectionReplay from "./testkit/ProjectionReplay.ts";
+import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
 import * as EventStore from "./EventStore.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 type ControlLayer<E> = Layer.Layer<
@@ -57,12 +57,12 @@ export function runOrchestratorControlReadsForkSuite<E, S>({
 }: {
   modelSelection: { instanceId: ProviderInstanceId; model: string };
   instanceId: ProviderInstanceId;
-  adapter: ProviderAdapter.ProviderAdapterV2["Service"];
+  adapter: ProviderAdapter.ProviderAdapter["Service"];
   layerTest: ControlLayer<E>;
   layerDatabase: typeof SqlitePersistence.layerMemory;
   makeTestLayer: (
     wrap: undefined,
-    adapter: ProviderAdapter.ProviderAdapterV2["Service"],
+    adapter: ProviderAdapter.ProviderAdapter["Service"],
   ) => ControlLayer<E>;
   completeAndSnoozeThread: (
     name: string,

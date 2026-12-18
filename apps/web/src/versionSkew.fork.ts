@@ -2,7 +2,8 @@ import type { ServerConfig, ServerSelfUpdateCapability } from "@t3tools/contract
 import { leavesFork } from "@t3tools/shared/cliRelease";
 import { msg } from "gt-react";
 
-import { m, type MessageResolver } from "./i18n/messages";
+import { mSource as m } from "gt-react";
+import { type MessageResolver } from "./i18n/messages";
 
 import { resolveServerSelfUpdateCapability, serverUpdateTargetVersion } from "./versionSkew";
 

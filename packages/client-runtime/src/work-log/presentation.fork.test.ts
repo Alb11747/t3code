@@ -1,5 +1,5 @@
 import { expect, it } from "vite-plus/test";
-import { mFallback } from "gt-i18n";
+import { mSource } from "gt-i18n";
 import { ThreadId } from "@t3tools/contracts";
 import {
   contextCompactionLabel,
@@ -29,13 +29,13 @@ it("words a router account switch from its accounts, not the server's text", () 
 });
 
 it("localizes the compaction warning and retains the router's reason", () => {
-  const labels: Parameters<typeof mFallback>[0][] = [];
+  const labels: Parameters<typeof mSource>[0][] = [];
   expect(
     systemNoticeLabel(
       { message: "Automatic compaction was skipped. The warm cache expired." },
       (label) => {
         labels.push(label);
-        return mFallback(label);
+        return mSource(label);
       },
     ),
   ).toBe("Automatic compaction was skipped. The warm cache expired.");

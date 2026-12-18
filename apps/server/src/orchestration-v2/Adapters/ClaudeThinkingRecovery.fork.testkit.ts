@@ -17,20 +17,20 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import { vi } from "vite-plus/test";
 
-import type { ClaudeAgentSdkQueryOptions } from "./ClaudeAdapterV2.ts";
+import type { ClaudeAgentSdkQueryOptions } from "./ClaudeAdapter.ts";
 
-type Terminal = Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn.terminal" }>;
+type Terminal = Extract<ProviderAdapter.ProviderAdapterEvent, { type: "turn.terminal" }>;
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
 interface RecoveryHarness {
-  readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
+  readonly runtime: ProviderAdapter.ProviderAdapterSessionRuntime;
   readonly providerThread: OrchestrationV2ProviderThread;
   readonly threadId: ThreadId;
   readonly offeredMessages: ReadonlyArray<SDKUserMessage>;
   readonly processQueues: ReadonlyArray<Queue.Queue<SDKMessage>>;
   readonly terminalReceipts: Queue.Queue<Terminal>;
-  readonly events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>;
+  readonly events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>;
   readonly getOpenedOptions: () => ClaudeAgentSdkQueryOptions | undefined;
   readonly offerAndWait: (message: SDKMessage) => Effect.Effect<void>;
   readonly until: (predicate: () => boolean) => Effect.Effect<void>;
@@ -48,10 +48,10 @@ export function runClaudeThinkingRecoverySuite<E>(input: {
     readonly now: DateTime.Utc;
     readonly attemptId: RunAttemptId;
     readonly text: string;
-    readonly attachments: ProviderAdapter.ProviderAdapterV2TurnInput["message"]["attachments"];
+    readonly attachments: ProviderAdapter.ProviderAdapterTurnInput["message"]["attachments"];
     readonly providerTurnOrdinal: number;
     readonly nativeThreadHasTurns: boolean;
-  }) => ProviderAdapter.ProviderAdapterV2TurnInput;
+  }) => ProviderAdapter.ProviderAdapterTurnInput;
   readonly makeResult: (input: {
     readonly uuid: string;
     readonly result: string;

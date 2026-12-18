@@ -16,9 +16,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapterV2.ts";
+import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as ProjectService from "./ProjectService.ts";
@@ -199,7 +199,7 @@ export function runProjectServiceDeletionForkSuite({
                   planSelectionTransition: () =>
                     Effect.succeed({ type: "apply_on_next_turn" as const }),
                   openSession: () => Effect.die("The test runs without an effect worker."),
-                } as ProviderAdapter.ProviderAdapterV2["Service"],
+                } as ProviderAdapter.ProviderAdapter["Service"],
               ]),
               {
                 databaseLayer: layerDatabase,

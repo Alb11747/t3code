@@ -126,7 +126,7 @@ const harness = (
         const changed = yield* input.beforeSample ?? Effect.undefined;
         return changed === undefined ? check : { ok: false as const, reason: changed };
       }),
-  } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+  } as unknown as ProviderAdapter.ProviderAdapterSessionRuntime;
   const deps = {
     projectionStore: {
       getThreadRecords: () => Effect.succeed({ ...records, turnItems: [...turnItems] }),
