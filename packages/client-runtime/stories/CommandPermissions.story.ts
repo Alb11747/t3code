@@ -76,6 +76,9 @@ describe("Spec: Command Permissions and Scope Enforcement", () => {
         // Per-environment isolation and referential memoization of permissionAtom.
         Commands.expectAllowed(target, WS_METHODS.scheduledTasksDelete, { memoized: true }),
         Commands.expectDenied(other, WS_METHODS.scheduledTasksDelete),
+        // Fork: Claude keep-warm actions are guarded by the target's grant too.
+        Commands.expectAllowed(target, WS_METHODS.claudeKeepWarmAction, { memoized: true }),
+        Commands.expectDenied(other, WS_METHODS.claudeKeepWarmAction),
 
         // Representative static single-scope commands.
         ...staticCases.flatMap(({ method, scope }) => [

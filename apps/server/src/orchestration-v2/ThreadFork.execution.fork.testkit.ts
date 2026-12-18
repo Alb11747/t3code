@@ -19,7 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
-import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapter.ts";
+import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapterSupport.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -45,7 +45,7 @@ export const runForkWithFailingNativeSource = (
   const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
     instanceId,
     driver,
-    getCapabilities: () => Effect.succeed(ClaudeProviderCapabilitiesV2),
+    getCapabilities: () => Effect.succeed(ClaudeProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
     openSession: (input) =>
       Effect.gen(function* () {
@@ -61,7 +61,7 @@ export const runForkWithFailingNativeSource = (
             status: "ready",
             cwd: "/tmp/fork-missing-native-source",
             model: modelSelection.model,
-            capabilities: ClaudeProviderCapabilitiesV2,
+            capabilities: ClaudeProviderCapabilities,
             createdAt: now,
             updatedAt: now,
             lastError: null,

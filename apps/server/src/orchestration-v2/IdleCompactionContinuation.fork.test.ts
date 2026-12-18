@@ -21,6 +21,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import * as IdleCompactionService from "./IdleCompactionService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -186,11 +187,13 @@ it.effect.each([
       const data = projection(test.limit);
       const dispatched: Array<string> = [];
       const dependencies = Layer.mergeAll(
+        BackgroundCompactionService.layer,
         Layer.mock(ScheduledTaskService)({
           list: () => Effect.succeed({ tasks: [] }),
           subscribeList: () => Stream.empty,
         }),
         Layer.mock(Orchestrator.OrchestratorV2)({
+          hasUnsettledCheckpointCapture: () => Effect.succeed(false),
           streamDomainEvents: Stream.empty,
           dispatch: (command) =>
             Effect.sync(() => {
@@ -273,11 +276,13 @@ it.effect("a resumed delegated child awaiting a background command compacts befo
       };
       const dispatched: Array<string> = [];
       const dependencies = Layer.mergeAll(
+        BackgroundCompactionService.layer,
         Layer.mock(ScheduledTaskService)({
           list: () => Effect.succeed({ tasks: [] }),
           subscribeList: () => Stream.empty,
         }),
         Layer.mock(Orchestrator.OrchestratorV2)({
+          hasUnsettledCheckpointCapture: () => Effect.succeed(false),
           streamDomainEvents: Stream.empty,
           dispatch: (command) =>
             Effect.sync(() => {

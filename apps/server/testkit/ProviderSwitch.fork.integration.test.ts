@@ -22,8 +22,8 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
 import { accountMoveCompactionMessageId } from "../src/provider/ThreadAccountRouting.fork.ts";
-import { ClaudeProviderCapabilitiesV2 } from "../Adapters/ClaudeAdapter.ts";
-import { CodexProviderCapabilitiesV2 } from "../Adapters/CodexAdapter.ts";
+import { ClaudeProviderCapabilities } from "../src/orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
+import { CodexProviderCapabilities } from "../src/orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as EventSink from "../src/orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
 import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
@@ -263,7 +263,7 @@ describe("orchestration v2 provider switching", () => {
           {
             ...makeTestAdapter({
               driver: CLAUDE_DRIVER,
-              capabilities: ClaudeProviderCapabilitiesV2,
+              capabilities: ClaudeProviderCapabilities,
               modelSelection: CLAUDE_MODEL_SELECTION,
               capturedTurns,
               expiresAt,
@@ -370,16 +370,16 @@ describe("orchestration v2 provider switching", () => {
       const rejectedThreadId = ThreadId.make("thread:queued-handoff-rejection");
       const rejectedMessageId = MessageId.make("message:queued-handoff-rejection:claude");
       const unsupportedClaudeCapabilities = {
-        ...ClaudeProviderCapabilitiesV2,
+        ...ClaudeProviderCapabilities,
         context: {
-          ...ClaudeProviderCapabilitiesV2.context,
+          ...ClaudeProviderCapabilities.context,
           canConsumeHandoffSummaries: false,
         },
       };
       const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
         makeTestAdapter({
           driver: CODEX_DRIVER,
-          capabilities: CodexProviderCapabilitiesV2,
+          capabilities: CodexProviderCapabilities,
           modelSelection: CODEX_MODEL_SELECTION,
           capturedTurns,
           holdFirstTurn: started,
@@ -629,7 +629,7 @@ describe("orchestration v2 provider switching", () => {
         const registry = ProviderAdapterRegistry.layerFromAdapters([
           makeTestAdapter({
             driver: CLAUDE_DRIVER,
-            capabilities: ClaudeProviderCapabilitiesV2,
+            capabilities: ClaudeProviderCapabilities,
             modelSelection: CLAUDE_MODEL_SELECTION,
             capturedTurns,
             failSecondStart: true,

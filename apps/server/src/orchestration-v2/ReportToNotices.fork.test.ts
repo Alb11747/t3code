@@ -35,7 +35,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as Context from "effect/Context";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ServerSettings from "../serverSettings.ts";
@@ -97,7 +97,7 @@ const layerTest = ReportToNotices.layer.pipe(
           {
             instanceId,
             driver: ProviderDriverKind.make("codex"),
-            getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+            getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
             planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
             openSession: () => Effect.die("reportTo tests must not open a provider process"),
           } as ProviderAdapter.ProviderAdapter["Service"],

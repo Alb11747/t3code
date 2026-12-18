@@ -368,6 +368,7 @@ it.effect("controls and replies read only their exact durable targets", () =>
         forgetLoadedProviderThread: () => Effect.void,
         holdForTurnStart: (_input, effect) => effect,
         subscribePromptSuggestion: () => Stream.empty,
+        providerStartDegraded: Effect.succeed(false),
       }),
     );
     // Each pull is announced, so a second pull proves Stop evaluated the first event and kept waiting.

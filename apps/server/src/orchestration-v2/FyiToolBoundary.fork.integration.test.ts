@@ -168,7 +168,7 @@ const withRunningTurn = <A, E>(
         Effect.gen(function* () {
           const continuationRequests =
             yield* ProviderContinuationRequests.ProviderContinuationRequests;
-          const adapter = yield* ClaudeAdapterV2.makeClaudeAdapterV2({
+          const adapter = yield* ClaudeAdapterV2.makeClaudeAdapter({
             instanceId: modelSelection.instanceId,
             settings,
             environment: {},

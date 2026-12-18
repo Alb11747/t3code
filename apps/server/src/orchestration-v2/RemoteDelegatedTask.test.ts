@@ -273,7 +273,7 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const parent = yield* seedLiveParent("stop-generation");
+      const parent = yield* seedLiveThread("stop-generation");
       yield* orchestrator.dispatch({
         type: "delegated_task.remote.request",
         commandId: CommandId.make("command:remote-delegate:stop-generation"),
@@ -340,7 +340,7 @@ it.layer(layerTest)("a delegated task in a linked environment", (it) => {
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const parent = yield* seedLiveParent("stop-after-result");
+      const parent = yield* seedLiveThread("stop-after-result");
       yield* orchestrator.dispatch({
         type: "delegated_task.remote.request",
         commandId: CommandId.make("command:remote-delegate:stop-after-result"),
@@ -539,4 +539,10 @@ it.effect("keeps a remotely delegated worker open until its restart continuation
   }).pipe(Effect.provide(layerTest)),
 );
 
-runRemoteDelegatedTaskForkSuite({ layerTest, seedLiveParent, driver, modelSelection, remoteChild });
+runRemoteDelegatedTaskForkSuite({
+  layerTest,
+  seedLiveParent: seedLiveThread,
+  driver,
+  modelSelection,
+  remoteChild,
+});

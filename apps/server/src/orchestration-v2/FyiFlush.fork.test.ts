@@ -40,8 +40,8 @@ import { PeerLinks } from "../peer/PeerLinks.ts";
 import { PeerMcpClient } from "../peer/PeerMcpClient.ts";
 import { ServerEnvironmentIdentity } from "../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapter.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapter.ts";
+import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapterSupport.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
@@ -63,7 +63,7 @@ const layerDatabase = SqlitePersistence.layerMemory;
 const codexAdapter = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
-  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: () => Effect.die("FYI flush tests must not open a provider process"),
 } as ProviderAdapter.ProviderAdapter["Service"];
@@ -772,7 +772,7 @@ const claudeAdapter = {
   ...codexAdapter,
   instanceId: claudeInstanceId,
   driver: ProviderDriverKind.make("claudeAgent"),
-  getCapabilities: () => Effect.succeed(ClaudeProviderCapabilitiesV2),
+  getCapabilities: () => Effect.succeed(ClaudeProviderCapabilities),
 } as ProviderAdapter.ProviderAdapter["Service"];
 it.effect.each(["cold", "warm"] as const)(
   "compacts a cold large Claude owner before its timed FYI turn ($0)",

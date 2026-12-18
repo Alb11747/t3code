@@ -558,7 +558,7 @@ function computeModelOptions(
         slug,
         label: model?.name ?? fallbackModelSelection.model,
         ...(shortName ? { shortName } : {}),
-        subtitle: model?.servedBy ? servedByNote(model.servedBy, m) : (model?.subProvider ?? ""),
+        subtitle: model?.servedBy ? servedByNote(model.servedBy) : (model?.subProvider ?? ""),
         providerKey: fallbackModelSelection.instanceId,
         providerLabel,
         providerDriver,

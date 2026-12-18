@@ -1,4 +1,4 @@
-import { msg } from "gt-react-native";
+import { mSource as m, msg } from "gt-react-native";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   accountChangeMessage,
@@ -15,7 +15,6 @@ import type {
 import { AsyncResult } from "effect/reactivity";
 
 import * as Dialog from "../components/ui/Dialog";
-import { m } from "../i18n/messages";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { appAtomRegistry } from "./atom-registry";
 import { serverEnvironment } from "./server";

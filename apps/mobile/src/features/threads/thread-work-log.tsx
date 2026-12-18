@@ -135,6 +135,7 @@ import { useAssetUrl } from "../../state/assets";
 import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 import { useOpenLinkedThread, useOpenLinkedThreadRead } from "./useOpenLinkedThread";
 import { environmentThreadShells } from "../../state/threads";
+import { useQuietThreadShell } from "../../state/entities";
 import { environmentPresentations } from "../../state/presentation";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentQuery } from "../../state/query";
@@ -1090,7 +1091,8 @@ function ThreadInboxNoticeCard(props: {
       ? (source.environmentId ?? props.environmentId)
       : props.environmentId;
   const threadRef = threadId === undefined ? null : scopeThreadRef(environmentId, threadId);
-  const sender = useThreadShell(threadRef);
+  // Quiet shell: the card reads only the title and provider, so streaming ticks need not re-render it.
+  const sender = useQuietThreadShell(threadRef);
   const provider = useAtomValue(serverEnvironment.providersValueAtom(environmentId), (entries) =>
     entries?.find((entry) => entry.instanceId === sender?.providerInstanceId),
   );

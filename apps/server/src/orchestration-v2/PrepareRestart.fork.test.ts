@@ -43,6 +43,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
+import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import * as IdleCompactionService from "./IdleCompactionService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as PrepareRestartHttp from "./PrepareRestartHttp.fork.ts";
@@ -372,6 +373,7 @@ describe("PrepareRestart", () => {
         const dispatchedOrder: Array<ThreadId> = [];
 
         const dependencies = Layer.mergeAll(
+          BackgroundCompactionService.layer,
           noScheduledTasks,
           makeSettingsLayer(),
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
@@ -382,6 +384,7 @@ describe("PrepareRestart", () => {
             hasIdleCompactionWait: () => Effect.succeed(false),
           }),
           Layer.mock(Orchestrator.OrchestratorV2)({
+            hasUnsettledCheckpointCapture: () => Effect.succeed(false),
             streamStoredEventsFrom: log.streamStoredEventsFrom,
             streamDomainEvents: log.streamDomainEvents,
             dispatch: (command) =>
@@ -470,6 +473,7 @@ describe("PrepareRestart", () => {
         let dispatches = 0;
 
         const dependencies = Layer.mergeAll(
+          BackgroundCompactionService.layer,
           noScheduledTasks,
           makeSettingsLayer({ idleCompaction: mode }),
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
@@ -480,6 +484,7 @@ describe("PrepareRestart", () => {
             hasIdleCompactionWait: () => Effect.succeed(false),
           }),
           Layer.mock(Orchestrator.OrchestratorV2)({
+            hasUnsettledCheckpointCapture: () => Effect.succeed(false),
             streamStoredEventsFrom: () => Stream.empty,
             streamDomainEvents: Stream.empty,
             dispatch: () =>
@@ -524,6 +529,7 @@ describe("PrepareRestart", () => {
         const dispatched = yield* Queue.unbounded<ThreadId>();
 
         const dependencies = Layer.mergeAll(
+          BackgroundCompactionService.layer,
           noScheduledTasks,
           makeSettingsLayer(),
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
@@ -534,6 +540,7 @@ describe("PrepareRestart", () => {
             hasIdleCompactionWait: () => Effect.succeed(false),
           }),
           Layer.mock(Orchestrator.OrchestratorV2)({
+            hasUnsettledCheckpointCapture: () => Effect.succeed(false),
             streamStoredEventsFrom: log.streamStoredEventsFrom,
             streamDomainEvents: log.streamDomainEvents,
             dispatch: (command) =>
@@ -614,6 +621,7 @@ describe("PrepareRestart", () => {
         let observedAfterSequence: number | undefined;
 
         const dependencies = Layer.mergeAll(
+          BackgroundCompactionService.layer,
           noScheduledTasks,
           makeSettingsLayer(),
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
@@ -624,6 +632,7 @@ describe("PrepareRestart", () => {
             hasIdleCompactionWait: () => Effect.succeed(false),
           }),
           Layer.mock(Orchestrator.OrchestratorV2)({
+            hasUnsettledCheckpointCapture: () => Effect.succeed(false),
             streamDomainEvents: log.streamDomainEvents,
             streamStoredEventsFrom: (input) => {
               observedAfterSequence = input?.afterSequence;
@@ -686,6 +695,7 @@ describe("PrepareRestart", () => {
       let dispatched = false;
 
       const dependencies = Layer.mergeAll(
+        BackgroundCompactionService.layer,
         noScheduledTasks,
         makeSettingsLayer(),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
@@ -700,6 +710,7 @@ describe("PrepareRestart", () => {
           hasIdleCompactionWait: () => Effect.succeed(false),
         }),
         Layer.mock(Orchestrator.OrchestratorV2)({
+          hasUnsettledCheckpointCapture: () => Effect.succeed(false),
           streamDomainEvents: Stream.empty,
           streamStoredEventsFrom: () =>
             Stream.fail(
@@ -765,6 +776,7 @@ describe("PrepareRestart", () => {
           let dispatches = 0;
 
           const dependencies = Layer.mergeAll(
+            BackgroundCompactionService.layer,
             noScheduledTasks,
             makeSettingsLayer(),
             Layer.mock(ProjectionStore.ProjectionStoreV2)({
@@ -778,6 +790,7 @@ describe("PrepareRestart", () => {
               hasIdleCompactionWait: () => Effect.succeed(false),
             }),
             Layer.mock(Orchestrator.OrchestratorV2)({
+              hasUnsettledCheckpointCapture: () => Effect.succeed(false),
               streamStoredEventsFrom: log.streamStoredEventsFrom,
               streamDomainEvents: log.streamDomainEvents,
               dispatch: (command) =>
@@ -845,6 +858,7 @@ describe("PrepareRestart", () => {
         const dispatched = yield* Queue.unbounded<ThreadId>();
 
         const dependencies = Layer.mergeAll(
+          BackgroundCompactionService.layer,
           noScheduledTasks,
           makeSettingsLayer(),
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
@@ -855,6 +869,7 @@ describe("PrepareRestart", () => {
             hasIdleCompactionWait: () => Effect.succeed(false),
           }),
           Layer.mock(Orchestrator.OrchestratorV2)({
+            hasUnsettledCheckpointCapture: () => Effect.succeed(false),
             streamStoredEventsFrom: log.streamStoredEventsFrom,
             streamDomainEvents: log.streamDomainEvents,
             dispatch: (command) =>

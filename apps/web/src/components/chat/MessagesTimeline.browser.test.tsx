@@ -60,6 +60,7 @@ import { TimelineRowCtx } from "./timelineRowContext";
 import { collectThreadFindRanges } from "./threadFindHighlights";
 import { rememberTimelinePosition } from "./timelineScrollAnchoring";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import { __setClientSettingsForTests } from "../../hooks/useSettings";
 
 const environmentQuery = vi.hoisted(() => ({
   error: "Pull request not found" as string | null,

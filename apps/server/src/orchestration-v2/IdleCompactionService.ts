@@ -182,7 +182,7 @@ export const make = Effect.gen(function* () {
   ) {
     const skip = (
       reason: Exclude<PrepareRestartSkipReason, "budget_exhausted">,
-    ): ClaudeIdleEvaluation => ({ kind: "skip", reason });
+    ): Extract<ClaudeIdleEvaluation, { readonly kind: "skip" }> => ({ kind: "skip", reason });
 
     let runId = initialRunId;
     while (true) {

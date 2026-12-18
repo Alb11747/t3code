@@ -900,11 +900,13 @@ type ThreadStatusInput = Pick<
   | "connectionPhase"
   | "remoteWorking"
 > & {
-  source?: Pick<SidebarThreadSummary["source"], "codexUsageHold"> | undefined;
   lastVisitedAt?: string | null | undefined;
   pendingBackgroundTasks?: SidebarThreadSummary["pendingBackgroundTasks"] | undefined;
   source?:
-    | Pick<SidebarThreadSummary["source"], "pendingRuntimeRequest" | "latestRunQuiet">
+    | Pick<
+        SidebarThreadSummary["source"],
+        "codexUsageHold" | "pendingRuntimeRequest" | "latestRunQuiet"
+      >
     | undefined;
   blockedOnThreadWait?: boolean | undefined;
 };
