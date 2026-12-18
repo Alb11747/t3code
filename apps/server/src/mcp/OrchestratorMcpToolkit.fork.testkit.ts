@@ -42,6 +42,27 @@ import { McpSchema } from "effect/ai";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as McpHttpServer from "./McpHttpServer.ts";
+import * as HandoffImport from "../peer/handoff/HandoffImport.ts";
+import * as ThreadHandoff from "../peer/handoff/ThreadHandoff.ts";
+import { PeerForwarding } from "../peer/PeerForwarding.ts";
+import { PeerLinkRequests } from "../peer/PeerLinkRequests.ts";
+import { PeerLinks } from "../peer/PeerLinks.ts";
+import { RemoteDelegation } from "../peer/RemoteDelegation.ts";
+
+// Upstream deleted ThreadHandoff.testkit.ts; its handoff services are stubbed here, as there.
+export const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
+  Layer.provide(Layer.mock(ThreadHandoff.ThreadHandoff)({})),
+  Layer.provide(Layer.mock(HandoffImport.HandoffImport)({})),
+  Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
+  Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
+  Layer.provide(Layer.mock(PeerForwarding)({})),
+  Layer.provide(Layer.mock(PeerLinkRequests)({})),
+  Layer.provide(Layer.mock(PeerLinks)({ get: () => Effect.succeedNone })),
+  Layer.provide(Layer.mock(RemoteDelegation)({})),
+);
 
 export const parentThreadId = ThreadId.make("thread:mcp-orchestrator-parent");
 export const projectId = ProjectId.make("project:mcp-orchestrator");
@@ -140,6 +161,7 @@ export function scheduledTaskFromUpsert(input: ScheduledTaskUpsertInput): Schedu
     modelSelection: input.modelSelection,
     runtimeMode: input.runtimeMode,
     interactionMode: input.interactionMode,
+    sendMode: input.sendMode ?? "queue",
     createdBy: input.createdBy ?? "user",
     creationSource: input.creationSource ?? "web",
     createdAt: timestamp,

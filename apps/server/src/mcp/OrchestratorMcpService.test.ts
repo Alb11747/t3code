@@ -3963,7 +3963,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         status: "running",
       });
       // The served toolkit builds its own service, so it runs over the fork support graph.
-      const toolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
+      const toolkit = OrchestratorToolkitTestkit.layerOrchestratorToolkit.pipe(
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
         Layer.provide(
           Layer.mergeAll(

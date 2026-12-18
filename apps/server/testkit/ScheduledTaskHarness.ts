@@ -94,7 +94,7 @@ export interface ScheduledTaskDepsOptions {
   /** Fork: the providers the service resolves task models against; empty by default. */
   readonly providers?: ProviderRegistry.ProviderRegistry["Service"];
   /** Fork: task script evaluation; defaults to the reference's "scripts unavailable". */
-  readonly scripts?: TaskScripts.ScheduledTaskScripts["Service"];
+  readonly scripts?: ReturnType<typeof TaskScripts.ScheduledTaskScripts.defaultValue>;
 }
 
 /**
