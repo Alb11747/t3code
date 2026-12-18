@@ -145,7 +145,6 @@ it.layer(NodeServices.layer)("fork service recovery", (it) => {
               fromVersion: forkVersion,
               targetVersion: target,
               status: "committed",
-              dbPath: path.join(root, "userdata", "statev2.sqlite"),
             },
           }),
         );

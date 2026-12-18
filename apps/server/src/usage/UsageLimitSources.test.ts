@@ -36,6 +36,7 @@ import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
+import * as UsageLimitSourcesForkTestkit from "./UsageLimitSources.fork.testkit.ts";
 
 const encodeConfigEvent = Schema.encodeSync(ServerConfigStreamEvent);
 
@@ -513,6 +514,7 @@ it.effect("the reset fallback refreshes its hub, and a stalled hub cannot hold t
             Layer.succeed(
               UsageLimitSources.UsageLimitSources,
               UsageLimitSources.UsageLimitSources.of({
+                ...UsageLimitSourcesForkTestkit.noHubForkMethods,
                 current: Effect.sync(() => current),
                 refresh: Effect.suspend(() => refresh),
                 streamChanges: Stream.empty,
