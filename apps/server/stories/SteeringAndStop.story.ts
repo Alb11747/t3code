@@ -667,10 +667,12 @@ describe("Regressions: Steering & Stop Safety", () => {
       Story.succeed(Provider.steerTurn),
       Story.runs(target, ["running", "queued", "queued"]),
 
-      Story.emit(Provider.turnCompleted(target)),
-      Story.turnStarts(target, /next task/),
+      // Fork (rules.md#steer-delivery): the late auto send no longer steers the old turn, but it
+      // stays a pending steer, which starts the next turn ahead of explicitly queued work.
       Story.emit(Provider.turnCompleted(target)),
       Story.turnStarts(target, /late ping/),
+      Story.emit(Provider.turnCompleted(target)),
+      Story.turnStarts(target, /next task/),
     );
   });
 
