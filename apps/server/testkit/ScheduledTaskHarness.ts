@@ -393,9 +393,9 @@ function makeScheduledTaskDepsLayer(options: ScheduledTaskDepsOptions = {}) {
     options.providers === undefined
       ? ProviderRegistry.layerEmpty
       : Layer.succeed(ProviderRegistry.ProviderRegistry, options.providers),
-    ...(options.scripts === undefined
-      ? []
-      : [Layer.succeed(TaskScripts.ScheduledTaskScripts, options.scripts)]),
+    options.scripts === undefined
+      ? Layer.empty
+      : Layer.succeed(TaskScripts.ScheduledTaskScripts, options.scripts),
     layerThreadLaunch,
     layerThreadManagement,
     layerManagedFolders,
