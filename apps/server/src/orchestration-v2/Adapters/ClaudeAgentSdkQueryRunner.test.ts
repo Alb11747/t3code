@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- the fake CLI and its leftover child are real processes.
-import * as ClaudeSdk from "@anthropic-ai/claude-agent-sdk";
+import type * as ClaudeSdk from "@anthropic-ai/claude-agent-sdk";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -8,6 +8,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderSessionId, ThreadId } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Deferred from "effect/Deferred";
@@ -186,6 +187,11 @@ it.effect("finds a subagent's launch call under the instance's own CLAUDE_CONFIG
 
 const realQueryRunner = makeTestQueryRunner();
 
+// ESM namespaces cannot be spied on, so these cases hand the runner a fake SDK `query` and keep
+// the runner alive for the test's scope.
+const buildQueryRunner = <E, R>(layer: Layer.Layer<ClaudeAgentSdkQueryRunner, E, R>) =>
+  Layer.build(layer).pipe(Effect.map((context) => Context.get(context, ClaudeAgentSdkQueryRunner)));
+
 const resumedMcpQueryInput = {
   threadId: ThreadId.make("thread-restart-registration"),
   providerSessionId: ProviderSessionId.make("session-restart-registration"),
@@ -245,7 +251,7 @@ it.effect("keeps Windows Claude ownership until a drain receipt, even after a wo
           },
         };
       });
-    const querySpy = vi.spyOn(ClaudeSdk, "query").mockImplementation(({ options }) => {
+    const querySpy = vi.fn<typeof ClaudeSdk.query>(({ options }) => {
       const launch = options?.spawnClaudeCodeProcess;
       assert.isDefined(launch);
       launch({ command: "claude.exe", args: ["--resume", FORK_SESSION_ID], env: {}, signal });
@@ -255,11 +261,19 @@ it.effect("keeps Windows Claude ownership until a drain receipt, even after a wo
       Effect.sync(() => {
         spawnSpy.mockRestore();
         jobSpy.mockRestore();
-        querySpy.mockRestore();
         for (const child of processes) child.stderr.destroy();
       }),
     );
-    const runner = yield* ClaudeAgentSdkQueryRunner;
+    const runner = yield* buildQueryRunner(
+      makeTestQueryRunner({ query: querySpy }).pipe(
+        Layer.provide(Layer.succeed(HostProcess.Platform, "win32")),
+        Layer.provide(
+          Layer.succeed(ResourceMonitorBinary, {
+            resolve: Effect.succeed("t3-resource-monitor.exe"),
+          }),
+        ),
+      ),
+    );
     const { mcpServers: _mcpServers, ...options } = resumedMcpQueryInput.options;
     const input = { ...resumedMcpQueryInput, options };
     const session = yield* runner.open(input);
@@ -286,18 +300,7 @@ it.effect("keeps Windows Claude ownership until a drain receipt, even after a wo
     processes[1]!.emit("exit");
     receipts[1]!.resolve();
     yield* replacement.close;
-  }).pipe(
-    Effect.provide(
-      realQueryRunner.pipe(
-        Layer.provide(Layer.succeed(HostProcess.Platform, "win32")),
-        Layer.provide(
-          Layer.succeed(ResourceMonitorBinary, {
-            resolve: Effect.succeed("t3-resource-monitor.exe"),
-          }),
-        ),
-      ),
-    ),
-  ),
+  }),
 );
 
 it.effect("resumes a session whose history exceeds the status-probe output limit", () =>
@@ -489,7 +492,7 @@ it.effect.each([
     Effect.gen(function* () {
       const interrupt = vi.fn(async (_options?: { readonly cancelQueued: true }) => undefined);
       const frames = [{ type: "system", subtype: "init", capabilities }];
-      const querySpy = vi.spyOn(ClaudeSdk, "query").mockImplementation(
+      const querySpy = vi.fn<typeof ClaudeSdk.query>(
         () =>
           ({
             close: vi.fn(),
@@ -500,8 +503,7 @@ it.effect.each([
                 : { done: true, value: undefined },
           }) as unknown as ClaudeSdk.Query,
       );
-      yield* Effect.addFinalizer(() => Effect.sync(() => querySpy.mockRestore()));
-      const runner = yield* ClaudeAgentSdkQueryRunner;
+      const runner = yield* buildQueryRunner(makeTestQueryRunner({ query: querySpy }));
       const { mcpServers: _mcpServers, ...options } = resumedMcpQueryInput.options;
       const session = yield* runner.open({ ...resumedMcpQueryInput, options });
       yield* Effect.addFinalizer(() => session.close.pipe(Effect.orDie));
@@ -510,7 +512,7 @@ it.effect.each([
       assert.deepEqual(interrupt.mock.calls, [
         capabilities === undefined ? [] : [{ cancelQueued: true }],
       ]);
-    }).pipe(Effect.provide(realQueryRunner)),
+    }),
   ),
 );
 
@@ -522,11 +524,10 @@ it.effect("Stop fences the input producer before cancelling a partly written bat
         still_queued: [],
         cancelled: ["00000000-0000-4000-8000-first"],
       }));
-      const querySpy = vi
-        .spyOn(ClaudeSdk, "query")
-        .mockImplementation(() => ({ close: vi.fn(), interrupt }) as unknown as ClaudeSdk.Query);
-      yield* Effect.addFinalizer(() => Effect.sync(() => querySpy.mockRestore()));
-      const runner = yield* ClaudeAgentSdkQueryRunner;
+      const querySpy = vi.fn<typeof ClaudeSdk.query>(
+        () => ({ close: vi.fn(), interrupt }) as unknown as ClaudeSdk.Query,
+      );
+      const runner = yield* buildQueryRunner(makeTestQueryRunner({ query: querySpy }));
       const { mcpServers: _mcpServers, ...options } = resumedMcpQueryInput.options;
       const session = yield* runner.open({ ...resumedMcpQueryInput, options });
       yield* Effect.addFinalizer(() => session.close.pipe(Effect.orDie));
@@ -582,7 +583,7 @@ it.effect("Stop fences the input producer before cancelling a partly written bat
       yield* session.close;
       assert.isTrue((yield* Fiber.join(nextInput)).done);
       assert.deepEqual(pulled, ["first", "second"]);
-    }).pipe(Effect.provide(realQueryRunner)),
+    }),
   ),
 );
 

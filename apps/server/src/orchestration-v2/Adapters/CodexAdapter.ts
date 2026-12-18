@@ -1871,6 +1871,18 @@ const CODEX_LATE_BACKGROUND_COMPACTION_CONFIG = {
   "features.async_compaction": { enabled: true, model_async_compact_threshold_percent: 85 },
 } as const;
 
+// Fork: CODEX_THREAD_CONFIG always sends the feature (as false), so its presence says nothing.
+const codexConfigEnablesAsyncCompaction = (config: Readonly<Record<string, Schema.Json>>) => {
+  const feature = config["features.async_compaction"];
+  return (
+    feature === true ||
+    (typeof feature === "object" &&
+      feature !== null &&
+      "enabled" in feature &&
+      feature.enabled === true)
+  );
+};
+
 // request_secret can wait an hour; keep Codex's MCP timeout above that.
 const CODEX_T3_MCP_TOOL_TIMEOUT_SEC = 65 * 60;
 const CODEX_T3_MCP_SERVER = "t3-code";
@@ -10047,7 +10059,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 recordLoad(
                   threadId,
                   mcpServerNames,
-                  Object.hasOwn(params.config, "features.async_compaction"),
+                  codexConfigEnablesAsyncCompaction(params.config),
                   Object.hasOwn(params.config, `mcp_servers.${CODEX_T3_MCP_SERVER}`),
                 );
                 loadedFunding.set(threadId, funding);

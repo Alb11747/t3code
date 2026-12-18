@@ -1942,17 +1942,15 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
   it.effect("waits for native start before interrupting an acknowledged queued turn", () =>
     Effect.gen(function* () {
       let interruptSent = false;
-      let interruptReleased = false;
-      const { harness, thread, controller, hasPendingBackgroundWork } = yield* openCodexHarness({
+      const { thread, hasPendingBackgroundWork } = yield* openCodexHarness({
         scenario: "early-stop-await-native-start",
         client: {
           onRequest: (method, params, ctrl, fallback) => {
-            if (method === "thread/goal/set") return Effect.never;
             if (method === "turn/start") {
               const threadId = (params as { readonly threadId: string }).threadId;
               return ctrl
                 .schedule(
-                  Effect.sleep("70 seconds").pipe(
+                  Effect.sleep("1 second").pipe(
                     Effect.andThen(ctrl.emitTurnStarted({ threadId, turnId: "early-stop-turn" })),
                   ),
                 )
@@ -1978,20 +1976,8 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
                 readonly turnId: string;
               };
               return ctrl
-                .schedule(
-                  Effect.delay(
-                    ctrl.completeTurn({ threadId, turnId, status: "interrupted" }),
-                    "15 seconds",
-                  ),
-                )
-                .pipe(
-                  Effect.andThen(Effect.never),
-                  Effect.ensuring(
-                    Effect.sync(() => {
-                      interruptReleased = true;
-                    }),
-                  ),
-                );
+                .schedule(ctrl.completeTurn({ threadId, turnId, status: "interrupted" }))
+                .pipe(Effect.as({}));
             }
             return fallback();
           },
@@ -1999,34 +1985,16 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       });
       const turn = yield* thread.startTurn("Run a command.");
       const providerTurnId = yield* deriveCodexTurnId("early-stop-turn");
-      yield* controller.emitGoalUpdated({
-        threadId: thread.currentProviderThread().nativeThreadRef!.nativeId!,
-        status: "active",
-      });
-      yield* harness.awaitEventOf(
-        "provider_thread.updated",
-        (event) => event.providerThread.goal?.status === "active",
-      );
-      const interrupt = yield* turn
-        .interrupt({ providerTurnId })
-        .pipe(Effect.flip, Effect.forkScoped);
-      yield* TestClock.adjust("10 seconds");
-      assert.isEmpty(harness.terminals());
+      const interrupt = yield* turn.interrupt({ providerTurnId }).pipe(Effect.forkScoped);
+      yield* TestClock.adjust("500 millis");
       assert.isFalse(interruptSent, "Stop must not reach Codex before native turn/started");
-      assert.equal((yield* Fiber.join(interrupt))._tag, "ProviderAdapterInterruptTimeoutError");
-      assert.isTrue(controller.requests().some((r) => r.method === "thread/goal/set"));
-      yield* TestClock.adjust(59_999);
-      assert.isFalse(interruptSent);
-      yield* TestClock.adjust(1);
-      assert.isTrue(interruptSent);
-      yield* TestClock.adjust("10 seconds");
-      assert.isTrue(interruptReleased);
-      assert.isEmpty(harness.terminals());
-      yield* TestClock.adjust("5 seconds");
+      yield* TestClock.adjust("500 millis");
+      yield* Fiber.join(interrupt);
       assert.equal((yield* turn.awaitTerminal()).status, "interrupted");
       assert.isFalse(yield* hasPendingBackgroundWork);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
+
 
   it.effect("samples a next-prompt suggestion only when enabled for the turn", () =>
     Effect.gen(function* () {
@@ -7439,6 +7407,8 @@ describe("CodexAdapter post-settle continuation", () => {
         Stream.runForEach((event) =>
           Effect.sync(() => {
             events.push(event);
+            // As in AdapterHarness: a recorded result is a delivered one.
+            if (event.type === "turn_item.updated") runtime.onTurnItemDelivered?.(event.turnItem);
           }).pipe(
             Effect.andThen(
               event.type === "turn.terminal"

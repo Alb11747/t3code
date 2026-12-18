@@ -483,6 +483,10 @@ export const open = Effect.fn("AdapterHarness.open")(function* (
         break;
       case "runtime_request.updated":
         latestRequestsById.set(event.runtimeRequest.id, event.runtimeRequest);
+        // Fork: callbacks publish their turn item with the request, as the ingestor records it.
+        if (event.artifacts !== undefined) {
+          latestTurnItemsById.set(event.artifacts.turnItem.id, event.artifacts.turnItem);
+        }
         break;
       case "subagent.updated":
         latestSubagentsById.set(event.subagent.id, event.subagent);
