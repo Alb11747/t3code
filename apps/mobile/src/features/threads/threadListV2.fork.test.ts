@@ -2,10 +2,10 @@ import { presentThreadShell } from "@t3tools/client-runtime/state/models";
 import { EnvironmentId, EventId, RunId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { makeRawThreadShell } from "../../test-fixtures";
-import { resolveThreadListV2Status } from "./threadListV2";
+import { resolveThreadListStatus } from "./threadList";
 const environmentId = EnvironmentId.make("environment-1");
 
-describe("resolveThreadListV2Status", () => {
+describe("resolveThreadListStatus", () => {
   it("presents quota-held Codex runs as Waiting instead of Working", () => {
     const runId = RunId.make("held-codex-run");
     const raw = makeRawThreadShell({
@@ -19,7 +19,7 @@ describe("resolveThreadListV2Status", () => {
       ...raw,
       codexUsageHold: { token: EventId.make("quota-hold"), reason: "usage-limit", resetAt: null },
     });
-    expect(resolveThreadListV2Status(unheld)).toBe("working");
-    expect(resolveThreadListV2Status(held)).toBe("waiting");
+    expect(resolveThreadListStatus(unheld)).toBe("working");
+    expect(resolveThreadListStatus(held)).toBe("waiting");
   });
 });

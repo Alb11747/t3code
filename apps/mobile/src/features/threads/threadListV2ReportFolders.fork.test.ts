@@ -4,10 +4,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { makeThreadShellFixture } from "../../test-fixtures";
 import {
-  buildThreadListV2Items,
-  buildThreadListV2ListItems,
-  visibleThreadListV2Threads,
-} from "./threadListV2";
+  buildThreadListItems,
+  buildThreadListRowItems,
+  visibleThreadListThreads,
+} from "./threadList";
 import { resolveThreadListV2ReportRollup } from "./threadListV2ReportFolders.fork";
 
 const environmentId = EnvironmentId.make("environment-1");
@@ -32,7 +32,7 @@ function layout(
   threads: ReadonlyArray<EnvironmentThreadShell>,
   options: { readonly expanded?: ReadonlyArray<string>; readonly folders?: boolean } = {},
 ) {
-  return buildThreadListV2Items({
+  return buildThreadListItems({
     threads,
     environmentId: null,
     searchQuery: "",
@@ -57,8 +57,8 @@ describe("thread list reporting-thread folders", () => {
       expanded: false,
       rollup: null,
     });
-    const listItems = buildThreadListV2ListItems({ items: result.items, pendingTasks: [] });
-    expect(listItems.map((item) => item.type)).toEqual(["v2-thread", "v2-report-folder"]);
+    const listItems = buildThreadListRowItems({ items: result.items, pendingTasks: [] });
+    expect(listItems.map((item) => item.type)).toEqual(["list-thread", "list-report-folder"]);
   });
 
   it("lists an open folder's threads right after the owner, not movable", () => {
@@ -72,12 +72,12 @@ describe("thread list reporting-thread folders", () => {
       thread: { id: "child" },
     });
     expect(result.items.filter((item) => item.thread.id === "child")).toHaveLength(1);
-    const listItems = buildThreadListV2ListItems({
+    const listItems = buildThreadListRowItems({
       items: result.items,
       pendingTasks: [],
       moveAvailability: new Map([[key("child"), { canMoveUp: true, canMoveDown: true }]]),
     });
-    const child = listItems.find((item) => item.key === `v2-report-child:${key("child")}`);
+    const child = listItems.find((item) => item.key === `list-report-child:${key("child")}`);
     expect(child).toMatchObject({ canMoveUp: false, canMoveDown: false });
   });
 
@@ -96,12 +96,12 @@ describe("thread list reporting-thread folders", () => {
       [thread("owner"), thread("child", { reportsTo: "owner", hasPendingApprovals: true })],
       { expanded: ["owner"] },
     );
-    const keys = buildThreadListV2ListItems({ items: result.items, pendingTasks: [] }).map(
+    const keys = buildThreadListRowItems({ items: result.items, pendingTasks: [] }).map(
       (item) => item.key,
     );
     expect(new Set(keys).size).toBe(keys.length);
-    expect(keys).toContain(`v2-report-child:${key("child")}`);
-    expect(keys).toContain(`v2-thread:${key("child")}`);
+    expect(keys).toContain(`list-report-child:${key("child")}`);
+    expect(keys).toContain(`list-thread:${key("child")}`);
     expect(result.items.find((item) => item.reportFolder)?.reportFolder?.rollup).toBeNull();
   });
 
@@ -115,7 +115,7 @@ describe("thread list reporting-thread folders", () => {
       hasPendingApprovals: true,
     });
     const other = thread("other", { projectId: otherProject });
-    const result = buildThreadListV2Items({
+    const result = buildThreadListItems({
       threads: [owner, child, other],
       environmentId: null,
       searchQuery: "",
@@ -130,24 +130,24 @@ describe("thread list reporting-thread folders", () => {
       },
       reportFolders: { expandedOwnerKeys: new Set([key("owner")]) },
     });
-    const rows = buildThreadListV2ListItems({
+    const rows = buildThreadListRowItems({
       items: result.items,
       projectFolders: result.projectFolders ?? null,
       pendingTasks: [],
     });
     const rowKeys = rows.map((row) => row.key);
-    const ownerIndex = rowKeys.indexOf(`v2-thread:${key("owner")}`);
+    const ownerIndex = rowKeys.indexOf(`list-thread:${key("owner")}`);
     expect(rowKeys.slice(ownerIndex, ownerIndex + 3)).toEqual([
-      `v2-thread:${key("owner")}`,
-      `v2-report-folder:${key("owner")}`,
-      `v2-report-child:${key("child")}`,
+      `list-thread:${key("owner")}`,
+      `list-report-folder:${key("owner")}`,
+      `list-report-child:${key("child")}`,
     ]);
     expect(rowKeys.slice(-2)).toEqual([
-      `v2-project-folder:${otherProject}`,
-      `v2-thread:${key("other")}`,
+      `list-project-folder:${otherProject}`,
+      `list-thread:${key("other")}`,
     ]);
     expect(
-      visibleThreadListV2Threads(rows)
+      visibleThreadListThreads(rows)
         .map(({ id }) => id)
         .sort(),
     ).toEqual(["child", "other", "owner"]);

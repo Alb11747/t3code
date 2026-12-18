@@ -1,3 +1,4 @@
+import { mSource } from "gt-react";
 import { TurnItemId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { deriveTimelineEntriesFromVisibleTurnItems } from "../../session-logic";
@@ -40,7 +41,7 @@ describe("deriveMessagesTimelineRows", () => {
       optimisticMessages: [],
     });
     if (notice?.kind !== "work") throw new Error("Expected a notice work entry");
-    expect(workEntryIconName(notice.entry)).toBe("zap");
+    expect(workEntryIconName(notice.entry, mSource)).toBe("zap");
     expect(workEntryDisplayLabel(notice.entry, undefined)).toBe(
       "Switched from work@example.com to spare@example.com (Pro): work@example.com ran out of usage.",
     );

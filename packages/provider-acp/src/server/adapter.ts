@@ -2791,7 +2791,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
     threadId === null || options.clientTerminals === undefined
       ? Effect.undefined
       : mcpSessions
-          .read(threadId)
+          .read(threadId, options.instanceId)
           .pipe(
             Effect.map((session) =>
               session === undefined
