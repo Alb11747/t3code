@@ -257,11 +257,7 @@ export function runIdleCompactionForkSuite({
   });
   describe("IdleCompactionService", () => {
     // Fork: the eligibility table covers the fork tiers, overrides and compact-once marks.
-    const noScheduledTasks = Layer.mock(ScheduledTaskService)({
-      list: () => Effect.succeed({ tasks: [] }),
-      subscribeList: () => Stream.empty,
-      findSettled: () => Effect.succeed(null),
-    });
+    // Its test bodies use `noScheduledTasks`, declared below in this block.
     it.effect.each([
       { mode: "onReturn", reads: 0 },
       { mode: "beforeCacheExpires", reads: 1 },
