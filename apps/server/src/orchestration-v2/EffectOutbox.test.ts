@@ -700,7 +700,7 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
       const layerWorker = makeWorkerLayer("hung-delegated-stop-worker", outbox, (effect) =>
         effect.request.type === "delegated-tasks.stop"
           ? Deferred.succeed(stopStarted, undefined).pipe(Effect.andThen(Effect.never))
-          : Deferred.succeed(turnStarted, undefined),
+          : Deferred.succeed(turnStarted, undefined).pipe(Effect.asVoid),
       );
 
       yield* Effect.gen(function* () {
@@ -775,7 +775,7 @@ it.layer(layerTest)("EffectOutboxV2 and EffectWorkerV2", (it) => {
 
         const layerWorker = makeWorkerLayer("hung-starts-worker", outbox, (effect) =>
           effect.threadId === otherThreadId
-            ? Deferred.succeed(otherStarted, undefined)
+            ? Deferred.succeed(otherStarted, undefined).pipe(Effect.asVoid)
             : Ref.updateAndGet(wedgedCount, (count) => count + 1).pipe(
                 Effect.flatMap((count) =>
                   count === wedgedThreadIds.length

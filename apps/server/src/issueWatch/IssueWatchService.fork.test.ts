@@ -16,7 +16,7 @@ import * as Path from "effect/Path";
 import { ServerConfig } from "../config.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import { v2PullRequestThread } from "../orchestration-v2/testkit/pullRequestFixtures.ts";
+import { v2PullRequestThread } from "../../testkit/PullRequestFixtures.ts";
 import { ServerActivation } from "../serverActivation.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as IssueWatchService from "./IssueWatchService.fork.ts";

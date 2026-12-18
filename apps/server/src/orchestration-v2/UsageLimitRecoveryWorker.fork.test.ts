@@ -25,8 +25,12 @@ const nowMs = Date.parse("2026-10-19T12:00:00.000Z");
 
 const failedThread = (failedAgoMs: number, resetAgoMs: number) => {
   const failedAt = DateTime.makeUnsafe(nowMs - failedAgoMs);
-  const candidate: ProjectionStore.ProjectionLimitRecoveryCandidate = {
+  const candidate: ProjectionStore.ProjectionLimitRecoveryCandidate & {
+    readonly latestRunModel: string;
+  } = {
     id: ThreadId.make("thread:limited"),
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    latestRunModel: "gpt-5",
     status: "failed",
     lastErrorClass: "usage_limit",
     usageLimitResetAt: DateTime.formatIso(DateTime.makeUnsafe(nowMs - resetAgoMs)),

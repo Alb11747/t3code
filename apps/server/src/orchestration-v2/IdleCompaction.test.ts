@@ -1,7 +1,6 @@
 import { runIdleCompactionForkSuite } from "./IdleCompaction.fork.testkit.ts";
 import { describe, expect, it } from "@effect/vitest";
 import {
-  DEFAULT_SERVER_SETTINGS,
   IDLE_COMPACTION_TEXT,
   CheckpointScopeId,
   CommandId,
@@ -18,7 +17,6 @@ import {
   ScheduledTaskId,
   ThreadId,
   type OrchestrationV2DomainEvent,
-  type OrchestrationV2ThreadProjection,
   type ScheduledTask,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -51,11 +49,6 @@ const runId = RunId.make("run-1");
 const instanceId = ProviderInstanceId.make("claudeAgent");
 const providerThreadId = ProviderThreadId.make("provider-thread");
 const modelSelection = { instanceId, model: "claude-opus-5-5" };
-const noScheduledTasks = Layer.mock(ScheduledTaskService.ScheduledTaskService)({
-  list: () => Effect.succeed({ tasks: [] }),
-  subscribeList: () => Stream.empty,
-  findSettled: () => Effect.succeed(null),
-});
 
 function scheduledTaskLookupLayer(tasks: ReadonlyMap<ScheduledTaskId, ScheduledTask>) {
   const unsupported = () => Effect.die("Unexpected ScheduledTaskService call in IdleCompaction");
@@ -64,6 +57,7 @@ function scheduledTaskLookupLayer(tasks: ReadonlyMap<ScheduledTaskId, ScheduledT
     ScheduledTaskService.ScheduledTaskService.of({
       // Fork: idle compaction reads scheduled wakes from the task list.
       list: () => Effect.succeed({ tasks: [...tasks.values()] }),
+      findByCreateCommand: unsupported,
       find: (id) => Effect.succeed(tasks.get(id) ?? null),
       findSettled: (id) => Effect.succeed(tasks.get(id) ?? null),
       subscribeList: () => Stream.empty,
@@ -76,6 +70,7 @@ function scheduledTaskLookupLayer(tasks: ReadonlyMap<ScheduledTaskId, ScheduledT
       rotateWebhookToken: unsupported,
       listWebhookDeliveries: unsupported,
       getWebhookDelivery: unsupported,
+      testScript: unsupported,
       triggerWebhook: unsupported,
     }),
   );
@@ -398,253 +393,108 @@ describe("IdleCompactionService", () => {
     { mode: "beforeCacheExpires", reads: 1 },
     { mode: "beforeCacheExpires", override: "off", reads: 0 },
     { mode: "beforeCacheExpires", projectDisabled: true, reads: 0 },
-    { mode: "beforeCacheExpires", enabled: false, reads: 0 },
-    {
-      mode: "beforeCacheExpires",
-      driver: "codex",
-      instance: "codex",
-      legacyCodexIdleOverride: true,
-      reads: 0,
-    },
-    { mode: "beforeCacheExpires", driver: "codex", instance: "custom-codex", reads: 0 },
-    { mode: "beforeCacheExpires", driver: "claudeAgent", instance: "custom-claude", reads: 1 },
+    { mode: "beforeCacheExpires", driver: "codex", instance: "codex", reads: 0 },
     { mode: "beforeCacheExpires", unconfigured: true, reads: 1 },
-    // Reuse tiers: open threads compact from 150K, waiting from 60K, settled from 300K (as set here).
-    { mode: "beforeCacheExpires", open: false, reads: 1, dispatches: 0 },
-    { mode: "beforeCacheExpires", open: false, projectedWait: true, reads: 1, waitReads: 1 },
-    { mode: "beforeCacheExpires", usedTokens: 126_067, reads: 1, dispatches: 0, waitReads: 1 },
-    { mode: "beforeCacheExpires", usedTokens: 50_000, reads: 1, dispatches: 0, waitReads: 0 },
-    {
-      mode: "beforeCacheExpires",
-      model: "claude-opus-5-5",
-      usedTokens: 143_500,
-      reads: 1,
-      waitReads: 0,
-    },
-    {
-      mode: "beforeCacheExpires",
-      model: "claude-fable-5-2",
-      usedTokens: 143_500,
-      reads: 1,
-      dispatches: 0,
-      waitReads: 1,
-    },
-    {
-      mode: "beforeCacheExpires",
-      projectedWait: true,
-      usedTokens: 126_067,
-      reads: 1,
-      waitReads: 1,
-    },
-    {
-      mode: "beforeCacheExpires",
-      projectedWait: true,
-      waiting: false,
-      reads: 1,
-      dispatches: 0,
-      waitReads: 1,
-    },
-    { mode: "beforeCacheExpires", openMinTokens: 300_000, reads: 1, dispatches: 0 },
-    { mode: "beforeCacheExpires", settled: true, reads: 1, dispatches: 0 },
-    { mode: "beforeCacheExpires", settled: true, usedTokens: 300_000, reads: 1, waitReads: 0 },
-    { mode: "beforeCacheExpires", settled: true, projectedWait: true, reads: 1, waitReads: 1 },
-    {
-      mode: "beforeCacheExpires",
-      settled: true,
-      settledTier: false,
-      usedTokens: 300_000,
-      reads: 1,
-      dispatches: 0,
-    },
-    { mode: "beforeCacheExpires", waiting: false, open: false, settledTier: false, reads: 0 },
-    {
-      mode: "beforeCacheExpires",
-      waiting: false,
-      open: false,
-      settledTier: false,
-      threadOverride: true,
-      reads: 1,
-    },
-    {
-      mode: "beforeCacheExpires",
-      threadOverride: true,
-      usedTokens: 50_000,
-      reads: 1,
-      dispatches: 0,
-    },
-    { mode: "beforeCacheExpires", open: false, threadOverride: true, reads: 1, waitReads: 0 },
-    { mode: "onReturn", threadOverride: true, reads: 1 },
-    { mode: "beforeCacheExpires", threadOverride: false, reads: 0 },
-    { mode: "off", threadOverride: true, reads: 0 },
-    { mode: "beforeCacheExpires", open: false, compactOnce: "set", reads: 1 },
-    { mode: "onReturn", compactOnce: "set", reads: 1 },
-    { mode: "beforeCacheExpires", open: false, compactOnce: "stale", reads: 1, dispatches: 0 },
-    { mode: "beforeCacheExpires", threadOverride: false, compactOnce: "set", reads: 0 },
-    { mode: "off", compactOnce: "set", reads: 0 },
   ] as const)(
-    "loads history only for eligible idle compaction: $mode/$override/$enabled/$projectDisabled/$instance/$unconfigured/$threadOverride/$compactOnce/$usedTokens/$settled/$waiting/$open/$settledTier/$openMinTokens/$model",
+    "loads history only for eligible idle compaction: $mode/$override/$projectDisabled/$instance/$unconfigured",
     (scenario) => {
       const test = {
         override: "default",
-        enabled: true,
         projectDisabled: false,
-        threadOverride: null,
-        settled: false,
-        waiting: true,
-        open: true,
-        settledTier: true,
         ...scenario,
       } as const;
-      return Effect.scoped(
-        Effect.gen(function* () {
-          yield* TestClock.setTime(NOW_MS);
-          const selectedInstance = ProviderInstanceId.make(
-            "instance" in test ? test.instance : "claudeAgent",
-          );
-          const driver = ProviderDriverKind.make("driver" in test ? test.driver : "claudeAgent");
-          const base = records({
-            cacheExpiresInMs: 2 * MINUTE_MS,
-            ...("usedTokens" in test ? { usedTokens: test.usedTokens } : {}),
-          });
-          const data: OrchestrationV2ThreadProjection = {
-            ...base,
-            thread: {
-              ...base.thread,
-              providerInstanceId: selectedInstance,
-              modelSelection: {
-                ...base.thread.modelSelection,
-                instanceId: selectedInstance,
-                ...("model" in test ? { model: test.model } : {}),
-              },
-              compactBeforeCacheExpires: test.threadOverride,
-              ...("legacyCodexIdleOverride" in test ? { compactAfterIdle: true as const } : {}),
-              ...(test.settled ? { settledOverride: "settled" as const, settledAt: at() } : {}),
-              // The run started a minute ago; a stale mark predates it.
-              ...("compactOnce" in test
-                ? {
-                    compactOnceRequestedAt: DateTime.formatIso(
-                      at(test.compactOnce === "set" ? -MINUTE_MS / 2 : -2 * MINUTE_MS),
-                    ),
-                  }
-                : {}),
-            },
-            runs: base.runs.map((run) => ({
-              ...run,
-              providerInstanceId: selectedInstance,
-              modelSelection: { ...run.modelSelection, instanceId: selectedInstance },
-            })),
-            providerThreads: base.providerThreads.map((thread) => ({
-              ...thread,
-              driver,
-              providerInstanceId: selectedInstance,
-            })),
-            attempts: [],
-            nodes: [],
-            subagents: [],
-            providerSessions: [],
-            plans: [],
-            checkpointScopes: [],
-            checkpoints: [],
-            contextHandoffs: [],
-            visibleTurnItems: [],
-            updatedAt: at(),
-          };
-          let historyReads = 0;
-          let waitReads = 0;
-          let dispatches = 0;
-          const done = yield* Deferred.make<void>();
-          const tracer = Tracer.make({
-            span(options) {
-              const span = new Tracer.NativeSpan(options);
-              const end = span.end.bind(span);
-              span.end = (...args) => {
-                end(...args);
-                if (span.name === "IdleCompactionService.compactWhenDue")
-                  Deferred.doneUnsafe(done, Effect.void);
-              };
-              return span;
-            },
-          });
-          const dependencies = Layer.mergeAll(
-            noScheduledTasks,
-            BackgroundCompactionService.layer,
-            Layer.mock(Orchestrator.OrchestratorV2)({
-              hasUnsettledCheckpointCapture: () => Effect.succeed(false),
-              streamDomainEvents: Stream.make({
+      return Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const selectedInstance = ProviderInstanceId.make(
+          "instance" in test ? test.instance : "claudeAgent",
+        );
+        const driver = ProviderDriverKind.make("driver" in test ? test.driver : "claudeAgent");
+        const base = records({ cacheExpiresInMs: 2 * MINUTE_MS });
+        const data: IdleCompactionRecords = {
+          ...base,
+          thread: {
+            ...base.thread,
+            providerInstanceId: selectedInstance,
+            modelSelection: { ...base.thread.modelSelection, instanceId: selectedInstance },
+          },
+          runs: base.runs.map((run) => ({
+            ...run,
+            providerInstanceId: selectedInstance,
+            modelSelection: { ...run.modelSelection, instanceId: selectedInstance },
+          })),
+          providerThreads: base.providerThreads.map((thread) => ({
+            ...thread,
+            driver,
+            providerInstanceId: selectedInstance,
+          })),
+        };
+        let historyReads = 0;
+        let dispatches = 0;
+        const done = yield* Deferred.make<void>();
+        const tracer = Tracer.make({
+          span(options) {
+            const span = new Tracer.NativeSpan(options);
+            const end = span.end.bind(span);
+            span.end = (...args) => {
+              end(...args);
+              if (span.name === "IdleCompactionService.compactWhenDue") {
+                Deferred.doneUnsafe(done, Effect.void);
+              }
+            };
+            return span;
+          },
+        });
+        const runtimeLayer = makeIdleCompactionRuntime({
+          settings: {
+            idleCompaction: test.mode,
+            providerInstances:
+              "unconfigured" in test
+                ? {}
+                : {
+                    [selectedInstance]: {
+                      driver,
+                      enabled: true,
+                      config: { idleCompaction: test.override },
+                    },
+                  },
+            projectSettingsOverrides: test.projectDisabled
+              ? {
+                  [data.thread.projectId]: {
+                    providerInstances: { [selectedInstance]: { enabled: false } },
+                  },
+                }
+              : {},
+          },
+          onHistoryRead: () => {
+            historyReads++;
+          },
+          onDispatch: () => {
+            dispatches++;
+          },
+        });
+        yield* Effect.gen(function* () {
+          const sink = yield* EventSink.EventSinkV2;
+          yield* sink.write({ events: seedEventsFromRecords(data, "eligible") });
+          const service = yield* IdleCompactionService.make;
+          yield* service.start();
+          yield* Effect.yieldNow;
+          yield* sink.write({
+            events: [
+              {
                 id: EventId.make("idle-completed"),
                 type: "run.updated",
                 threadId,
                 runId,
                 occurredAt: at(),
                 payload: data.runs[0]!,
-              }),
-              dispatch: () =>
-                Effect.sync(() => {
-                  dispatches++;
-                  return { sequence: 1, storedEvents: [] };
-                }),
-            }),
-            Layer.mock(ProjectionStore.ProjectionStoreV2)({
-              getRecoveryThreadIds: () => Effect.succeed([]),
-              getThread: () => Effect.succeed(data.thread),
-              getLastCompactionTokens: () => Effect.succeed(null),
-              hasIdleCompactionWait: () =>
-                Effect.sync(() => {
-                  waitReads++;
-                  return "projectedWait" in test;
-                }),
-              getThreadRecords: () =>
-                Effect.sync(() => {
-                  historyReads++;
-                  return data;
-                }),
-            }),
-            Layer.mock(ServerSettings.ServerSettingsService)({
-              streamChanges: Stream.never,
-              getSettings: Effect.succeed({
-                ...DEFAULT_SERVER_SETTINGS,
-                idleCompaction: test.mode,
-                idleCompactionWaiting: { enabled: test.waiting, minTokens: 60_000 },
-                idleCompactionOpen: {
-                  enabled: test.open,
-                  ...("model" in test
-                    ? {}
-                    : { minTokens: "openMinTokens" in test ? test.openMinTokens : 150_000 }),
-                },
-                idleCompactionSettled: { enabled: test.settledTier, minTokens: 300_000 },
-                providerInstances:
-                  "unconfigured" in test
-                    ? {}
-                    : {
-                        [selectedInstance]: {
-                          driver,
-                          enabled: test.enabled,
-                          config:
-                            "legacyCodexIdleOverride" in test
-                              ? { idleCompactionEnabled: true }
-                              : { idleCompaction: test.override },
-                        },
-                      },
-                projectSettingsOverrides: test.projectDisabled
-                  ? {
-                      [data.thread.projectId]: {
-                        providerInstances: { [selectedInstance]: { enabled: false } },
-                      },
-                    }
-                  : {},
-              }),
-            }),
-          );
-          yield* Effect.gen(function* () {
-            const service = yield* IdleCompactionService.make;
-            yield* service.start();
-            yield* Deferred.await(done);
-          }).pipe(Effect.provide(dependencies), Effect.withTracer(tracer));
-          expect(historyReads).toBe(test.reads);
-          expect(dispatches).toBe("dispatches" in test ? test.dispatches : test.reads);
-          if ("waitReads" in test) expect(waitReads).toBe(test.waitReads);
-        }),
-      );
+              },
+            ],
+          });
+          yield* Deferred.await(done);
+        }).pipe(Effect.provide(runtimeLayer), Effect.withTracer(tracer));
+        expect(historyReads).toBe(test.reads);
+        expect(dispatches).toBe(test.reads);
+      });
     },
   );
 

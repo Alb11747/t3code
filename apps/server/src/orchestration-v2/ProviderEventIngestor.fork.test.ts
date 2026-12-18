@@ -36,14 +36,14 @@ import {
   threadCreatedEvent,
   checkAnswer,
 } from "./ProviderEventIngestor.fork.testkit.ts";
-import { CursorProviderCapabilitiesV2 } from "@t3tools/provider-cursor/testing";
+import { CursorProviderCapabilities } from "@t3tools/provider-cursor/testing";
 it.effect("takes a hub's reset for an unreset usage_limit, then refreshes the snapshot", () =>
   Effect.gen(function* () {
     const refreshed = yield* Deferred.make<void>();
     const adapter: ProviderAdapter.ProviderAdapter["Service"] = {
       instanceId: ProviderInstanceId.make("cursor-work"),
       driver: ProviderDriverKind.make("cursor"),
-      getCapabilities: () => Effect.succeed(CursorProviderCapabilitiesV2),
+      getCapabilities: () => Effect.succeed(CursorProviderCapabilities),
       planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
       openSession: () => Effect.die("Snapshot refresh must not start a provider session"),
     };

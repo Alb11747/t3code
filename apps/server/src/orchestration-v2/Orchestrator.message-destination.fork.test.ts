@@ -26,8 +26,8 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { ClaudeProviderCapabilitiesV2 } from "./Adapters/ClaudeAdapter.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapter.ts";
+import { ClaudeProviderCapabilities } from "./Adapters/ClaudeAdapterSupport.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -76,7 +76,7 @@ function layerTest(
   settings: { readonly idleCompaction?: "off" } = {},
 ) {
   const capabilities =
-    providerDriver === "codex" ? CodexProviderCapabilitiesV2 : ClaudeProviderCapabilitiesV2;
+    providerDriver === "codex" ? CodexProviderCapabilities : ClaudeProviderCapabilities;
   const adapters = [firstInstanceId, targetInstanceId].map(
     (instanceId): ProviderAdapter.ProviderAdapter["Service"] => ({
       instanceId,
@@ -263,7 +263,7 @@ it.effect.each(scenarios)("resumes $providerDriver $scenario", ({ scenario, prov
                   status: "ready" as const,
                   cwd: "/workspace",
                   model: modelSelection.model,
-                  capabilities: ClaudeProviderCapabilitiesV2,
+                  capabilities: ClaudeProviderCapabilities,
                   createdAt: epoch,
                   updatedAt: epoch,
                   lastError: null,

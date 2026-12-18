@@ -26,6 +26,7 @@ import { ScheduledTaskService } from "../scheduledTasks/ScheduledTaskService.ts"
 import * as ServerSettings from "../serverSettings.ts";
 import { DOMAIN_EVENT_RESUBSCRIBE_DELAY } from "./DomainEventWatch.fork.ts";
 import { FyiFlush } from "./FyiFlush.fork.ts";
+import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
 import * as IdleCompactionService from "./IdleCompactionService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -180,11 +181,13 @@ it.effect.each([
       const data = projection(test.fyi ? [completedRun, holdNotice] : [completedRun]);
       const actions: Array<string> = [];
       const dependencies = Layer.mergeAll(
+        BackgroundCompactionService.layer,
         Layer.mock(ScheduledTaskService)({
           list: () => Effect.succeed({ tasks: [] }),
           subscribeList: () => Stream.empty,
         }),
         Layer.mock(Orchestrator.OrchestratorV2)({
+          hasUnsettledCheckpointCapture: () => Effect.succeed(false),
           streamDomainEvents: Stream.empty,
           dispatch: (command) =>
             Effect.sync(() => {
@@ -250,11 +253,13 @@ it.effect("sends waiting FYIs once a move pending at the window start is cleared
       let moving = true;
       const events = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
       const dependencies = Layer.mergeAll(
+        BackgroundCompactionService.layer,
         Layer.mock(ScheduledTaskService)({
           list: () => Effect.succeed({ tasks: [] }),
           subscribeList: () => Stream.empty,
         }),
         Layer.mock(Orchestrator.OrchestratorV2)({
+          hasUnsettledCheckpointCapture: () => Effect.succeed(false),
           streamDomainEvents: Stream.fromQueue(events),
           dispatch: (command) =>
             Effect.sync(() => {
@@ -324,11 +329,13 @@ it.effect("resubscribes after the event stream fails and rechecks the threads it
       // The run completes while the watch is down, so only the catch-up scan finds it.
       let recoveries = 0;
       const dependencies = Layer.mergeAll(
+        BackgroundCompactionService.layer,
         Layer.mock(ScheduledTaskService)({
           list: () => Effect.succeed({ tasks: [] }),
           subscribeList: () => Stream.empty,
         }),
         Layer.mock(Orchestrator.OrchestratorV2)({
+          hasUnsettledCheckpointCapture: () => Effect.succeed(false),
           streamDomainEvents: Stream.die(new Error("event stream lost")),
           domainEventsFromNow: Effect.succeed(Stream.never),
           dispatch: (command) =>

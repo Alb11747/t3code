@@ -46,6 +46,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import { groupAgentReportOffers } from "./AgentMessageBatch.fork.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -5093,7 +5094,11 @@ it.effect.each(["steer", "queue", "stale-steer", "starting"] as const)(
           if (mode === "starting") {
             yield* Deferred.await(steerObserved).pipe(
               Effect.raceFirst(
-                Effect.forever(worker.awaitWork.pipe(Effect.andThen(worker.drain()))),
+                Effect.forever(
+                  Effect.raceAll(
+                    EffectOutbox.EFFECT_LANES.map((lane) => worker.awaitWork(lane)),
+                  ).pipe(Effect.andThen(worker.drain())),
+                ),
               ),
             );
             assert.deepEqual(
