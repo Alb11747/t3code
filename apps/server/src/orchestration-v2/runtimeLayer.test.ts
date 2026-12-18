@@ -1853,9 +1853,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
 
       yield* endRun(busyRun);
       yield* endRun(idleRun);
+      // Fork: the merged queued start does more async reads, so advancing the clock at once raced
+      // it against the lock release. Waiting first still fails (by timing out) if the start
+      // needs the busy lock, which is released only once the clock moves.
+      yield* Fiber.join(queuedRunStarted);
       yield* TestClock.adjust("1 minute");
       yield* Fiber.join(busyLock);
-      yield* Fiber.join(queuedRunStarted);
 
       assert.deepEqual(order, ["idle thread's queued run started", "busy thread's lock released"]);
     }),

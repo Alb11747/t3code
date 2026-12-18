@@ -3050,7 +3050,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       SELECT run_id FROM orchestration_v2_projection_runs
       WHERE thread_id = ${threadId}
         AND CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.startedAt') END IS NOT NULL
-      ORDER BY CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.startedAt') END DESC
+      -- Equal start times fall back to the newer run.
+      ORDER BY CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.startedAt') END DESC,
+        ordinal DESC
       LIMIT 1
     )`;
     const digests = yield* Digest.Digest;
@@ -7341,10 +7343,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               THEN (julianday(snoozed_until) - 2440587.5) * 86400000 END) AS snooze_ms
           FROM (
             SELECT
-              CASE WHEN json_valid(payload_json) THEN COALESCE(
-                json_extract(payload_json, '$.limitRecovery.nextCheckAt'),
-                json_extract(payload_json, '$.limitRecovery.resetAt')
-              ) END AS reset_at,
+              -- Fork: the fork's nextCheckAt comes first. resetAt keeps the exact expression of
+              -- migration 140's wake index, so SQLite reads it from the index.
+              COALESCE(
+                CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.limitRecovery.nextCheckAt') END,
+                CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.limitRecovery.resetAt') END
+              ) AS reset_at,
               CASE WHEN json_valid(payload_json) THEN json_extract(payload_json, '$.snoozedUntil') END AS snoozed_until
             FROM orchestration_v2_projection_threads
             WHERE deleted_at IS NULL

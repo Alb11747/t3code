@@ -28,6 +28,8 @@ import * as Deferred from "effect/Deferred";
 import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Stream from "effect/Stream";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
@@ -558,7 +560,21 @@ it.effect.each(["live", "recovery"] as const)(
       yield* send(childId, "passive-fyi", true);
       const [first, second, pendingFyi] = yield* childRuns;
       expect(pendingFyi).toMatchObject({ status: "queued", inboxOnly: true });
+      // The raw cancel below bypasses the thread lock, so let the engine's queued start for
+      // `second` land first; otherwise that start can overwrite the cancellation.
+      const secondLeftQueue = yield* (yield* Orchestrator.OrchestratorV2).streamDomainEvents.pipe(
+        Stream.filter(
+          (event) =>
+            event.type === "run.updated" &&
+            event.payload.id === second!.id &&
+            event.payload.status !== "queued",
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkChild({ startImmediately: true }),
+      );
       yield* notices.handle(yield* endRun(first!, "completed"));
+      yield* Fiber.join(secondLeftQueue);
       expect(yield* ownerNotices).toHaveLength(0);
       const now = yield* DateTime.now;
       const cancelled = {
