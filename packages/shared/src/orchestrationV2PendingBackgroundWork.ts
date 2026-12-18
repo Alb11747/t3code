@@ -9,7 +9,7 @@ import type {
   ThreadId,
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
-import { isOrchestrationV2WorkActive } from "@t3tools/contracts";
+import { isOrchestrationV2WorkActive, RunId } from "@t3tools/contracts";
 import * as Predicate from "effect/Predicate";
 
 import { resolveT3McpToolId } from "./t3McpToolPresentation.ts";
@@ -196,9 +196,17 @@ type PendingBackgroundWorkTurnItem = {
   readonly monitor?: boolean | undefined;
   readonly prompt?: string | undefined;
   readonly childThreadId?: ThreadId | null;
+  readonly remoteChild?: { readonly environmentId: string; readonly threadId: string } | undefined;
   readonly origin?: string;
   readonly subagentId?: string;
 };
+
+/** Follow-ups sent to one child thread, here or on a linked environment, are one agent. */
+function subagentChildKey(item: PendingBackgroundWorkTurnItem): string | null {
+  if (item.childThreadId != null) return item.childThreadId;
+  const remote = item.remoteChild;
+  return remote === undefined ? null : `${remote.environmentId}:${remote.threadId}`;
+}
 
 function isLatestRunSettledForBackgroundWait(
   latestRun: PendingBackgroundWorkRun | null | undefined,
@@ -244,6 +252,7 @@ function pendingTaskFromTurnItem(
   const description = descriptionFromTurnItem(item);
   const named = {
     taskId,
+    ...(item.runId == null ? {} : { runId: RunId.make(item.runId) }),
     ...(description === undefined ? {} : { description }),
     // Clients find the turn item by this key when the task id is not the item's.
     ...(taskId === (item.nativeItemRef?.nativeId || String(item.id))
@@ -352,6 +361,7 @@ export function derivePendingBackgroundWork(input: {
     }
   }
 
+  const remoteChildKeyByTaskId = new Map<string, string>();
   for (const item of pendingBackgroundTurnItems(input)) {
     const taskId = nativeTaskIdFromTurnItem(item);
     if (byTaskId.has(taskId)) {
@@ -359,6 +369,10 @@ export function derivePendingBackgroundWork(input: {
     }
 
     byTaskId.set(taskId, pendingTaskFromTurnItem(taskId, item));
+    const childKey = item.type === "subagent" ? subagentChildKey(item) : null;
+    if (childKey !== null && item.childThreadId == null) {
+      remoteChildKeyByTaskId.set(taskId, childKey);
+    }
   }
 
   for (const task of [
@@ -368,11 +382,13 @@ export function derivePendingBackgroundWork(input: {
     byTaskId.set(task.taskId, task);
 
   // Follow-up tasks can share a child thread; the pending list counts agents, not messages.
-  const childThreadIds = new Set<ThreadId>();
+  const childKeys = new Set<string>();
   return Array.from(byTaskId.values()).filter((task) => {
-    if (task.kind !== "subagent" || task.childThreadId == null) return true;
-    if (childThreadIds.has(task.childThreadId)) return false;
-    childThreadIds.add(task.childThreadId);
+    if (task.kind !== "subagent") return true;
+    const childKey = task.childThreadId ?? remoteChildKeyByTaskId.get(task.taskId);
+    if (childKey === undefined) return true;
+    if (childKeys.has(childKey)) return false;
+    childKeys.add(childKey);
     return true;
   });
 }
@@ -403,7 +419,7 @@ export function deriveRunningSubagentCount(input: {
     return 0;
   }
 
-  const byTaskId = new Map<string, ThreadId | null>();
+  const byTaskId = new Map<string, string | null>();
   const providerThreads =
     input.activeProviderThreadId === undefined || input.activeProviderThreadId === null
       ? input.providerThreads
@@ -429,23 +445,28 @@ export function deriveRunningSubagentCount(input: {
     }
     const taskId = nativeTaskIdFromTurnItem(item);
     const existing = byTaskId.get(taskId);
-    if (existing === undefined) {
-      byTaskId.set(taskId, item.childThreadId ?? null);
-    } else if (existing === null && item.childThreadId != null) {
-      byTaskId.set(taskId, item.childThreadId);
+    const childKey = subagentChildKey(item);
+    if (existing === undefined || (existing === null && childKey !== null)) {
+      byTaskId.set(taskId, childKey);
     }
   }
 
-  const childThreadIds = new Set<ThreadId>();
+  const childKeys = new Set<string>();
   let count = 0;
-  for (const childThreadId of byTaskId.values()) {
-    if (childThreadId !== null) {
-      if (childThreadIds.has(childThreadId)) continue;
-      childThreadIds.add(childThreadId);
+  for (const childKey of byTaskId.values()) {
+    if (childKey !== null) {
+      if (childKeys.has(childKey)) continue;
+      childKeys.add(childKey);
     }
     count += 1;
   }
   return count;
+}
+
+export function pullRequestWatchTaskId(
+  link: Pick<ThreadPullRequestLink, "host" | "repository" | "number">,
+) {
+  return `${PULL_REQUEST_WATCH_TASK_ID}${link.host.toLowerCase()}/${link.repository.toLowerCase()}#${link.number}`;
 }
 
 function pullRequestWatchTasks(
@@ -458,7 +479,7 @@ function pullRequestWatchTasks(
           {
             // Links store their normalized identity, and this id only has to be unique within the
             // thread, so it reads those fields instead of parsing the URL.
-            taskId: `${PULL_REQUEST_WATCH_TASK_ID}${link.host.toLowerCase()}/${link.repository.toLowerCase()}#${link.number}`,
+            taskId: pullRequestWatchTaskId(link),
             description: `Watching pull request #${link.number}`,
             kind: "monitor" as const,
             // Once every check finished, a person moves the PR next: the watch stays on but holds

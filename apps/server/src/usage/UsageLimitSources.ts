@@ -14,7 +14,7 @@ import {
   UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
-import { hubRoutes } from "@t3tools/shared/usageLimits";
+import { hubRoutes, windowLimitsModel } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -25,6 +25,7 @@ import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -38,7 +39,6 @@ import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretReso
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
 import * as Settings from "../serverSettings.ts";
-import { windowLimitsModel } from "../provider/claudeUsageLimits.ts";
 import {
   type CliproxyApi,
   type CliproxyHub,
@@ -253,6 +253,9 @@ function missingManagementKey(config: UsageLimitSourceConfig): string {
     ? "No management key configured."
     : "Could not read the management key from its secret provider.";
 }
+
+// Each hub read makes management calls for every account, so minute-long health checks read it less often.
+const HUB_AUTOMATIC_READ_INTERVAL_MS = 5 * 60_000;
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -471,25 +474,38 @@ export const make = Effect.gen(function* () {
   let refreshedAt = yield* Clock.currentTimeMillis;
   // Fork: consecutive failed reads per source; a failing source shortens the idle wait.
   let failedReads: ReadonlyMap<string, number> = new Map();
-  const refresh = Effect.gen(function* () {
-    const settings = yield* settingsService.getSettings.pipe(
-      Effect.orElseSucceed((): ServerSettings | null => null),
+  const refreshSources = (automatic: boolean) =>
+    Effect.gen(function* () {
+      const settings = yield* settingsService.getSettings.pipe(
+        Effect.orElseSucceed((): ServerSettings | null => null),
+      );
+      const allSources = settings?.usageLimitSources ?? {};
+      const entries = Object.entries(allSources).filter(([, config]) => config.enabled);
+      const previous = yield* Ref.get(stateRef);
+      const now = DateTime.toEpochMillis(yield* DateTime.now);
+      const snapshots = yield* Effect.forEach(
+        entries,
+        ([id, config]) => {
+          const last =
+            automatic && config.kind === "cliproxy"
+              ? previous.find((source) => source.id === id)
+              : undefined;
+          return last && now - Date.parse(last.checkedAt) < HUB_AUTOMATIC_READ_INTERVAL_MS
+            ? Effect.succeed(last)
+            : readSource(id as UsageLimitSourceId, config, allSources);
+        },
+        { concurrency: "unbounded" },
+      );
+      yield* publish(keepLastGoodReadings(yield* Ref.get(stateRef), snapshots));
+      refreshedAt = yield* Clock.currentTimeMillis;
+      failedReads = nextFailedReads(failedReads, snapshots);
+    }).pipe(
+      Effect.timeout(REFRESH_TIMEOUT),
+      refreshLock.withPermits(1),
+      Effect.ignoreCause({ log: "Warn", message: "Could not refresh usage limit sources." }),
     );
-    const allSources = settings?.usageLimitSources ?? {};
-    const entries = Object.entries(allSources).filter(([, config]) => config.enabled);
-    const snapshots = yield* Effect.forEach(
-      entries,
-      ([id, config]) => readSource(id as UsageLimitSourceId, config, allSources),
-      { concurrency: "unbounded" },
-    );
-    yield* publish(keepLastGoodReadings(yield* Ref.get(stateRef), snapshots));
-    refreshedAt = yield* Clock.currentTimeMillis;
-    failedReads = nextFailedReads(failedReads, snapshots);
-  }).pipe(
-    Effect.timeout(REFRESH_TIMEOUT),
-    refreshLock.withPermits(1),
-    Effect.ignoreCause({ log: "Warn", message: "Could not refresh usage limit sources." }),
-  );
+  const refresh = refreshSources(false);
+  const automaticRefresh = refreshSources(true);
 
   const refreshHttpQuota = Effect.fn("UsageLimitSources.refreshHttpQuota")(function* ({
     sourceId,
@@ -749,7 +765,23 @@ export const make = Effect.gen(function* () {
   const emptyWatchedSettings = {
     usageLimitSources: {} as ServerSettings["usageLimitSources"],
   };
-  const settingsChanges = yield* settingsService.subscribeChanges;
+  const intervalOf = (settings: ServerSettings) =>
+    Duration.toMillis(
+      resolveServerBackgroundActivitySettings(settings).providerHealthRefreshInterval,
+    );
+  const intervalChanges = yield* Queue.sliding<void>(1);
+  const lastInterval = yield* Ref.make<number | undefined>(undefined);
+  const settingsChanges = (yield* settingsService.subscribeChanges).pipe(
+    Stream.tap((settings) =>
+      Ref.getAndSet(lastInterval, intervalOf(settings)).pipe(
+        Effect.flatMap((previous) =>
+          previous === intervalOf(settings)
+            ? Effect.void
+            : Queue.offer(intervalChanges, undefined).pipe(Effect.asVoid),
+        ),
+      ),
+    ),
+  );
   yield* Stream.concat(
     Stream.fromEffect(
       settingsService.getSettings.pipe(
@@ -773,14 +805,21 @@ export const make = Effect.gen(function* () {
   );
   yield* Effect.forever(
     interval.pipe(
-      Effect.flatMap((wait) => Effect.sleep(Duration.isPositive(wait) ? wait : "60 seconds")),
-      Effect.andThen(interval),
+      Effect.tap((wait) => Ref.set(lastInterval, Duration.toMillis(wait))),
+      Effect.flatMap((wait) =>
+        // oxlint-disable-next-line effecttsgo/race-first-with-sleep-to-timeout -- races the interval against a settings-change signal, not a timeout
+        Effect.raceFirst(
+          Effect.sleep(Duration.isPositive(wait) ? wait : "60 seconds").pipe(Effect.as(true)),
+          Queue.take(intervalChanges).pipe(Effect.as(false)),
+        ),
+      ),
+      Effect.flatMap((elapsed) => (elapsed ? interval : Effect.succeed(Duration.zero))),
       Effect.flatMap((current) =>
         Duration.isPositive(current)
           ? backgroundPolicy.shouldRunScopeWork({ type: "provider-status" })
           : Effect.succeed(false),
       ),
-      Effect.flatMap((shouldRun) => (shouldRun ? refresh : Effect.void)),
+      Effect.flatMap((shouldRun) => (shouldRun ? automaticRefresh : Effect.void)),
       Effect.ignoreCause({ log: true }),
     ),
   ).pipe(Effect.forkScoped);

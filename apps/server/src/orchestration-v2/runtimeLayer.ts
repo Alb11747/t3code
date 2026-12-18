@@ -33,6 +33,7 @@ import * as CommandPolicy from "./CommandPolicy.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as DelegateLaunches from "./DelegateLaunches.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
@@ -158,6 +159,7 @@ const layerProviderSessionManagerProvided = ProviderSessionManager.layer.pipe(
       layerProviderEventIngestorProvided,
       ProviderInstallationGate.layer,
       ThreadCommandExecutor.layer,
+      ThreadViewers.layer,
     ),
   ),
 );
@@ -169,6 +171,7 @@ const layerProviderAuthServiceProvided = ProviderAuthService.layer.pipe(
 const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      DelegateLaunches.layer,
       McpAppModelContext.layer,
       ServerEnvironment.layerIdentity,
       PreviewAgentActivity.layer,
@@ -187,10 +190,12 @@ const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
 export const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      DelegateLaunches.layer,
       BackgroundCompactionService.layer,
       layerContextHandoffServiceProvided,
       layerEventSink,
       IdAllocator.layer,
+      ProjectStore.layer,
       layerProviderSessionManagerProvided,
       layerProviderAuthServiceProvided,
       layerRunExecutionServiceProvided,
@@ -407,6 +412,7 @@ const layerProviderRuntimeRecoveryProvided = Layer.effect(
 ).pipe(
   Layer.provide(
     Layer.mergeAll(
+      DelegateLaunches.layer,
       layerEffectWorkerProvided,
       layerStores,
       layerEventSink,
@@ -446,6 +452,7 @@ const layerMcpSignInProvided = McpSignIn.layer.pipe(
  * Production provides them with `layerLeaves`; tests provide their own, so both run this graph.
  */
 export const layerCore = Layer.mergeAll(
+  DelegateLaunches.layer,
   BackgroundCompactionService.layer,
   layerOrchestratorProvided,
   layerMcpAppRequestsProvided,

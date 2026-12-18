@@ -26,12 +26,12 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as ThreadUsage from "../usage/ThreadUsageCheck.fork.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 
 const encodeShellSnapshot = Schema.encodeEffect(OrchestrationV2ShellSnapshotJson);
 const oldRecovery = Schema.Struct({
@@ -62,11 +62,10 @@ const providerStarts = () => starts;
 const adapter = {
   instanceId,
   driver: ProviderDriverKind.make("codex"),
-  getCapabilities: () =>
-    (capabilityGate ?? Effect.void).pipe(Effect.as(CodexProviderCapabilitiesV2)),
+  getCapabilities: () => (capabilityGate ?? Effect.void).pipe(Effect.as(CodexProviderCapabilities)),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: (
-    input: Parameters<ProviderAdapter.ProviderAdapterV2["Service"]["openSession"]>[0],
+    input: Parameters<ProviderAdapter.ProviderAdapter["Service"]["openSession"]>[0],
   ) =>
     Effect.gen(function* () {
       const now = yield* DateTime.now;
@@ -82,13 +81,13 @@ const adapter = {
           status: "ready",
           cwd: input.runtimePolicy.cwd ?? process.cwd(),
           model: modelSelection.model,
-          capabilities: CodexProviderCapabilitiesV2,
+          capabilities: CodexProviderCapabilities,
           createdAt: now,
           updatedAt: now,
           lastError: null,
         },
         events: Stream.never,
-        ensureThread: (request: ProviderAdapter.ProviderAdapterV2EnsureThreadInput) =>
+        ensureThread: (request: ProviderAdapter.ProviderAdapterEnsureThreadInput) =>
           Effect.succeed({
             id:
               request.existingProviderThread?.id ??
@@ -111,7 +110,7 @@ const adapter = {
         resumeThread: (request: {
           readonly providerThread: import("@t3tools/contracts").OrchestrationV2ProviderThread;
         }) => Effect.succeed(request.providerThread),
-        startTurn: (turn: ProviderAdapter.ProviderAdapterV2TurnInput) =>
+        startTurn: (turn: ProviderAdapter.ProviderAdapterTurnInput) =>
           Effect.suspend(() => turn.beforeCodexSubmission?.() ?? Effect.void).pipe(
             Effect.tap(() =>
               Effect.sync(() => {
@@ -125,9 +124,9 @@ const adapter = {
         readThreadSnapshot: () => Effect.die("Unexpected snapshot read in receipt race"),
         rollbackThread: () => Effect.die("Unexpected rollback in receipt race"),
         forkThread: () => Effect.die("Unexpected fork in receipt race"),
-      } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
+      } satisfies ProviderAdapter.ProviderAdapterSessionRuntime;
     }),
-} satisfies ProviderAdapter.ProviderAdapterV2["Service"];
+} satisfies ProviderAdapter.ProviderAdapter["Service"];
 const layerDatabase = SqlitePersistence.layerMemory;
 const layerTest = Layer.mergeAll(
   layerDatabase,

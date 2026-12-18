@@ -133,6 +133,15 @@ export function queuedRunsInDeliveryOrder(
   projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">,
   agentNowArriving = false,
 ): ReadonlyArray<OrchestrationV2Run> {
+  const queued = projection.runs.filter(
+    (run) => run.status === "queued" && !isPassiveInboxRun(run),
+  );
+  if (queued.length < 2) return queued;
+  queued.sort(
+    (left, right) =>
+      (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
+      left.ordinal - right.ordinal,
+  );
   const goalMessageIds = new Set(
     projection.messages
       .filter((message) => parseGoalCommand(message) !== null)
@@ -142,13 +151,6 @@ export function queuedRunsInDeliveryOrder(
     projection.messages.map((message) => [message.id, queueLane(message)]),
   );
   const steeringRunIds = queuedSteeringRunIds(projection.runs);
-  const queued = projection.runs
-    .filter((run) => run.status === "queued" && !isPassiveInboxRun(run))
-    .toSorted(
-      (left, right) =>
-        (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
-        left.ordinal - right.ordinal,
-    );
   const hasNewNow = agentNowArriving || queued.some((run) => run.nowDelivery === true);
   const tiers = hasNewNow ? queuedRunPriorities(projection) : undefined;
   const priority = (run: OrchestrationV2Run) =>

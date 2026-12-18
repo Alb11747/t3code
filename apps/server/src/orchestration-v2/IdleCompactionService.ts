@@ -29,6 +29,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
@@ -48,6 +49,7 @@ import {
   lastStartedOrPendingRun,
   type IdleCompactionRecords,
 } from "./IdleCompaction.ts";
+import { BackgroundCompactions } from "./BackgroundCompactionService.ts";
 import { exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
 import { isThreadAlias, threadForBinding } from "./ThreadAlias.fork.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -93,6 +95,7 @@ export const make = Effect.gen(function* () {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const settings = yield* ServerSettingsService.ServerSettingsService;
   const scheduledTasks = yield* ScheduledTaskService;
+  const backgroundCompactions = yield* BackgroundCompactions;
   const fyiFlush = yield* Effect.serviceOption(FyiFlush);
   const idleWaitingThreads = yield* Effect.serviceOption(IdleWaitingThreads);
   // Fork: the latest list from the subscription in start(), so retention checks skip a table read.
@@ -300,13 +303,16 @@ export const make = Effect.gen(function* () {
       const decidedMs = DateTime.toEpochMillis(yield* DateTime.now);
       if (decidedMs >= window.endMs) return skip("outside_window");
 
-      if (decidedMs >= window.startMs) {
-        return { kind: "dispatch" as const, runId, endMs: window.endMs };
-      }
+      const dispatch = {
+        kind: "dispatch" as const,
+        runId,
+        endMs: window.endMs,
+        checkpointId: latestRun.checkpointId ?? null,
+        activeProviderThreadId: records.thread.activeProviderThreadId,
+      };
+      if (decidedMs >= window.startMs) return dispatch;
       if (options?.horizonMs !== undefined) {
-        return window.endMs <= options.horizonMs
-          ? { kind: "dispatch" as const, runId, endMs: window.endMs }
-          : skip("outside_window");
+        return window.endMs <= options.horizonMs ? dispatch : skip("outside_window");
       }
       return { kind: "sleep" as const, runId, sleepMs: window.startMs - decidedMs };
     }
@@ -399,6 +405,23 @@ export const make = Effect.gen(function* () {
           runId = decision.runId;
           yield* Effect.sleep(Duration.millis(decision.sleepMs));
           continue;
+        }
+        // Dispatch treats the run as busy until its turn-end capture commits, and that commit
+        // reports the run again, with its checkpoint, before the capture effect settles.
+        if (
+          decision.checkpointId === null &&
+          (yield* orchestrator.hasUnsettledCheckpointCapture(threadId))
+        )
+          return;
+        // A copy still being prepared answers this /compact once ready; a second compaction now
+        // would discard it. If it is dropped instead, the next pass sends a plain /compact.
+        // Past the cache expiry the window closes, so a copy that never settles sends nothing.
+        if (decision.activeProviderThreadId !== null) {
+          const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+          const waited = yield* backgroundCompactions
+            .settled(decision.activeProviderThreadId)
+            .pipe(Effect.timeoutOption(Duration.millis(Math.max(0, decision.endMs - nowMs))));
+          if (Option.isNone(waited) || waited.value) continue;
         }
         yield* dispatchClaude(threadId, decision.runId);
         return;

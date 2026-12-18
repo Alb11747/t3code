@@ -1,4 +1,6 @@
 import { isUnfinishedIdleCompactionRun, threadAccountChoiceFor } from "@t3tools/contracts";
+import { graphemeSegmenter } from "./graphemes.ts";
+
 import type {
   EventId,
   MessageId,
@@ -24,10 +26,9 @@ import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { isNewerOfFamily } from "@t3tools/shared/latestModel";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Struct from "effect/Struct";
 import { derive } from "./IdAllocator.ts";
 import { isOrchestrationV2WorkActive, latestProviderTurnForAttempt } from "@t3tools/contracts";
-
-const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 function trimmed(value: string | null | undefined): string | undefined {
   const result = value?.trim();
@@ -46,7 +47,7 @@ export function subagentThreadTitle(input: {
   }
   if (detail.length <= 72) return detail;
   let prefix = "";
-  for (const { segment } of titleGraphemes.segment(detail)) {
+  for (const { segment } of graphemeSegmenter().segment(detail)) {
     if (prefix.length + segment.length > 69) break;
     prefix += segment;
   }
@@ -77,12 +78,13 @@ export function makeSubagentChildThread(input: {
 }): OrchestrationV2AppThread {
   // Task completion routes to the immediate parent. Reporting relationships belong to the parent thread.
   // The remote parent delegated the parent thread, not its subagents.
-  // Nor does a subagent take part in its parent's move.
+  // Nor does a subagent take part in its parent's move, or join its group.
   const {
     delegatedFrom: _delegatedFrom,
     reportTo: _reportTo,
     reportToClearedAt: _reportToClearedAt,
     handoff: _handoff,
+    group: _group,
     ...inherited
   } = input.parentThread;
   return {
@@ -96,6 +98,7 @@ export function makeSubagentChildThread(input: {
     linkedPullRequest: null,
     pullRequests: [],
     issueWatches: [],
+    issues: [],
     historyOrigin: undefined,
     providerInstanceId: input.providerInstanceId,
     modelSelection: input.modelSelection,
@@ -588,6 +591,18 @@ export const endOrphanedNativeSubagent = Effect.fn("subagentProjection.endOrphan
       occurredAt: now,
     };
     const events: Array<OrchestrationV2DomainEvent> = [];
+    // An idle worker is already settled. Only the live session could still attest it was waiting.
+    if (subagent.parked === true && subagent.status === "idle") {
+      if (writtenIds(input.emitted, "subagent.updated").has(subagentId)) return events;
+      events.push({
+        ...scope,
+        id: yield* input.allocateEventId(),
+        type: "subagent.updated",
+        driver: subagent.driver,
+        payload: { ...Struct.omit(subagent, ["parked"]), updatedAt: now },
+      });
+      return events;
+    }
     if (
       isOrchestrationV2WorkActive(subagent.status) &&
       !writtenIds(input.emitted, "subagent.updated").has(subagentId)

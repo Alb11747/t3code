@@ -1,10 +1,12 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
 import {
+  AuthSessionId,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
+  RpcClientId,
   SecretProviderId,
   SecretProviderKind,
   ServerConfigStreamEvent,
@@ -31,10 +33,36 @@ import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
 
 const encodeConfigEvent = Schema.encodeSync(ServerConfigStreamEvent);
+
+const layerEmptySecretResolver = Layer.succeed(
+  SecretResolver.SecretResolver,
+  SecretResolver.SecretResolver.of({
+    label: (provider) => Effect.succeed(provider),
+    read: (references) => Effect.succeed(references.map(() => undefined)),
+    invalidate: () => Effect.void,
+  }),
+);
+
+const layerBackgroundPolicy = BackgroundPolicy.layer.pipe(
+  Layer.provide(Layer.effect(HostPowerMonitor.HostPowerMonitor, HostPowerMonitor.make())),
+);
+
+const layerUsageTestEnv = (
+  overrides: Parameters<typeof ServerSettings.layerTest>[0],
+  httpClient: HttpClient.HttpClient,
+  secretResolver: Layer.Layer<SecretResolver.SecretResolver> = layerEmptySecretResolver,
+) =>
+  Layer.mergeAll(
+    layerBackgroundPolicy,
+    secretResolver,
+    Layer.succeed(HttpClient.HttpClient, httpClient),
+    NodeCrypto.layer,
+  ).pipe(Layer.provideMerge(ServerSettings.layerTest(overrides)));
 
 it.effect("keeps malformed source URLs encodable for config subscribers", () =>
   Effect.gen(function* () {
@@ -169,6 +197,111 @@ it.effect("names an anonymous HTTP quota source by its exact path", () =>
       NodeCrypto.layer,
     ]),
   ),
+);
+
+const countHttpQuotaReadsAfterProfileSwitch = (
+  from: "performance" | "battery-saver",
+  to: "performance" | "battery-saver",
+) => {
+  let requests = 0;
+  const client = HttpClient.make((request) =>
+    Effect.sync(() => {
+      requests += 1;
+      return HttpClientResponse.fromWeb(
+        request,
+        Response.json({
+          version: 1,
+          accounts: [
+            {
+              id: "account",
+              label: "External plan",
+              windows: [{ id: "monthly", kind: "monthly", label: "Monthly", usedPercent: 35 }],
+            },
+          ],
+        }),
+      );
+    }),
+  );
+  return Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
+    yield* backgroundPolicy.reportClientActivity(
+      AuthSessionId.make("session-1"),
+      RpcClientId.make(1),
+      {
+        clientId: "test-client",
+        clientKind: "web",
+        visible: true,
+        focused: true,
+        recentlyInteracted: true,
+        scopes: [{ type: "provider-status" }],
+        ttlMs: 120_000,
+        observedAt: yield* DateTime.now,
+      },
+    );
+    const updates = yield* Queue.unbounded<ServerSettingsValue>();
+    const seen = yield* Queue.unbounded<void>();
+    const select = (profile: "performance" | "battery-saver") =>
+      settings.updateSettings({ backgroundActivity: { profile, schemaVersion: 1, overrides: {} } });
+    yield* select(from);
+    const sources = yield* UsageLimitSources.make.pipe(
+      Effect.provideService(
+        ServerSettings.ServerSettingsService,
+        ServerSettings.ServerSettingsService.of({
+          ...settings,
+          subscribeChanges: Effect.succeed(
+            Stream.fromQueue(updates).pipe(Stream.tap(() => Queue.offer(seen, undefined))),
+          ),
+        }),
+      ),
+    );
+    yield* sources.streamChanges.pipe(
+      Stream.filter((rows) => rows.length > 0),
+      Stream.runHead,
+    );
+    yield* TestClock.adjust("10 seconds");
+    yield* Queue.offer(updates, yield* select(to));
+    yield* Queue.take(seen);
+    yield* TestClock.adjust("65 seconds");
+    return requests;
+  }).pipe(
+    Effect.provide(
+      layerUsageTestEnv(
+        {
+          usageLimitSources: {
+            [UsageLimitSourceId.make("quota")]: {
+              kind: "http",
+              url: "https://quota.test/v1",
+              managementKey: "test-token",
+              enabled: true,
+            },
+          },
+        },
+        client,
+      ),
+    ),
+  );
+};
+
+it.effect.each([
+  {
+    name: "moves to the shorter interval when the profile speeds up",
+    // Battery Saver (15 min) to Performance (1 min) at 10s: the next read lands by 75s.
+    from: "battery-saver" as const,
+    to: "performance" as const,
+    expected: 2,
+  },
+  {
+    name: "drops the old shorter timer when the profile slows down",
+    // Performance to Battery Saver at 10s: the old one-minute timer must not read at 60s.
+    from: "performance" as const,
+    to: "battery-saver" as const,
+    expected: 1,
+  },
+])("an HTTP quota refresh $name", ({ from, to, expected }) =>
+  Effect.gen(function* () {
+    expect(yield* countHttpQuotaReadsAfterProfileSwitch(from, to)).toBe(expected);
+  }),
 );
 
 it.effect("reads a management key from its secret provider", () => {

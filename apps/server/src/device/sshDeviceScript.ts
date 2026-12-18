@@ -70,11 +70,18 @@ const versions = () => {
   };
   return result.hub && result.agent ? result : undefined;
 };
-const stopHub = hub => {
+const running = pid => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };
+// Callers delete the hub's record next, so a hub still running after stop could never be found again.
+// One that ignores or outlasts SIGTERM is killed.
+const stopHub = async hub => {
   if (!hub || hub.owner !== owner) return;
   const command = run('ps', ['-p', String(hub.pid), '-o', 'command=']).stdout || '';
-  if (command.includes(hub.entryPath) && command.includes(String(hub.port))) {
-    try { process.kill(hub.pid, 'SIGTERM'); } catch {}
+  if (!command.includes(hub.entryPath) || !command.includes(String(hub.port))) return;
+  for (const signal of ['SIGTERM', 'SIGKILL']) {
+    try { process.kill(hub.pid, signal); } catch {}
+    const deadline = Date.now() + 2000;
+    while (running(hub.pid) && Date.now() < deadline) await sleep(50);
+    if (!running(hub.pid)) return;
   }
 };
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -180,7 +187,7 @@ async function install(name, version, entry) {
   if (mode === 'stop' || mode === 'stop-agent') {
     const hub = read(hubFile);
     if (mode === 'stop' && hub && hub.owner === owner) {
-      stopHub(hub);
+      await stopHub(hub);
       fs.rmSync(hubFile, { force: true });
     }
     stopAgent();
@@ -237,7 +244,7 @@ async function install(name, version, entry) {
     }
   }
   if (!reusable || (scopeArgs && !hub.scoped)) {
-    stopHub(hub);
+    await stopHub(hub);
     const enteredScope = '[t3] Entered the systemd user scope.';
     for (let attempt = 0; attempt < 5; attempt++) {
       const hubPort = await port();
@@ -271,7 +278,7 @@ async function install(name, version, entry) {
       let timedOut = false;
       while (child.exitCode === null && child.signalCode === null) {
         if (await healthy(hub.port, '/readyz') && (hub.token = announcedToken())) { write(hubFile, hub); listening = true; break; }
-        if (Date.now() > deadline) { stopHub(hub); timedOut = true; break; }
+        if (Date.now() > deadline) { await stopHub(hub); timedOut = true; break; }
         await sleep(200);
       }
       if (listening) break;

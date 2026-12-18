@@ -11,9 +11,10 @@ import {
   withOrchestrationProtocolHeader,
 } from "./environmentHttpAuth.ts";
 
-// Fork: slow hosts and relay links can take well past 6 seconds per page, and a timeout
-// here fails the load with no retry. Keep 30 seconds across upstream syncs.
-const DEFAULT_THREAD_HISTORY_TIMEOUT_MS = 30_000;
+// The deadline covers the body download, and a page of a long thread over a slow
+// Tailscale or relay link can take far longer than the server needs to build it.
+// Fork: a timeout fails the load with no retry; never go below 30 seconds across syncs.
+const DEFAULT_THREAD_HISTORY_TIMEOUT_MS = 60_000;
 
 export const fetchEnvironmentThreadHistoryPage = Effect.fn(
   "clientRuntime.state.fetchEnvironmentThreadHistoryPage",
@@ -22,6 +23,7 @@ export const fetchEnvironmentThreadHistoryPage = Effect.fn(
   readonly threadId: ThreadId;
   readonly cursor: string;
   readonly throughEntryId?: string | undefined;
+  readonly throughStart?: boolean | undefined;
   readonly view?: "work" | undefined;
   readonly detach?: boolean | undefined;
   readonly deferTurns?: boolean | undefined;
@@ -42,6 +44,7 @@ export const fetchEnvironmentThreadHistoryPage = Effect.fn(
       ...(input.detach === true ? { detach: "1" } : {}),
       ...(input.view === undefined ? {} : { view: input.view }),
       ...(input.throughEntryId === undefined ? {} : { throughEntryId: input.throughEntryId }),
+      ...(input.throughStart === true ? { throughStart: "1" as const } : {}),
     },
   };
   return yield* executeAuthenticatedEnvironmentHttpRequest({

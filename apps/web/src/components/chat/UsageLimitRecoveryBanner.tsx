@@ -1,6 +1,6 @@
-import { T, msg, useGT } from "gt-react";
+import { mSource, useMessages, T, msg, useGT } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import {
   type OrchestrationV2LimitRecovery,
   type OrchestrationV2LimitRecoveryUpdate,
@@ -141,8 +141,10 @@ function limitRecoveryScheduleState(
 
 export function useUsageLimitRecoveryBannerItem(
   props: RecoveryProps | null,
-  resolve: MessageResolver = m,
+  providedResolve?: MessageResolver,
 ): ComposerBannerStackItem | null {
+  const currentMessages = useMessages();
+  const resolve = providedResolve ?? currentMessages;
   const schedule = props === null ? null : limitRecoveryScheduleState(props);
   const resetPassed = useDeadlinePassed(parseEpochMs(schedule?.nextCheckAt ?? null));
   const displayPassed = useDeadlinePassed(parseEpochMs(schedule?.displayAt ?? null));
@@ -152,7 +154,7 @@ export function useUsageLimitRecoveryBannerItem(
 
 function usageLimitRecoveryBannerItem(
   props: RecoveryProps,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ComposerBannerStackItem {
   const { runId, errorCode, resetAt, timestampFormat } = props;
   const { canSchedule, resumes, displayAt, nextCheckAt, recovery } =
@@ -237,8 +239,10 @@ function RecoveryActions({
   onChange,
   returnError,
 }: RecoveryProps) {
+  const m = useMessages();
   const gt = useGT();
-  const [pending, setPending] = useState(false);
+  const [pendingAction, setPendingAction] = useState<"resume" | "snooze" | null>(null);
+  const pending = pendingAction !== null;
 
   const scheduled = recovery?.autoResume === true;
   // The server leaves snoozedUntil in place after the timer wakes the thread,
@@ -260,7 +264,7 @@ function RecoveryActions({
       deadlineStore(nextCheckMs).refresh();
       return;
     }
-    setPending(true);
+    setPendingAction(action);
     try {
       await onChange({
         runId,
@@ -277,14 +281,14 @@ function RecoveryActions({
         description: thrownErrorMessage(cause, m) ?? m(msg("An error occurred.")),
       });
     }
-    setPending(false);
+    setPendingAction(null);
   }
   // Inline errors would widen the actions column and crush the title.
   return (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1 px-1">
       {returnError ? null : (
         <InlineButton touchTarget="padded" disabled={pending} onClick={() => void toggle("resume")}>
-          {pending
+          {pendingAction === "resume"
             ? gt`Saving...`
             : scheduled
               ? gt`Cancel auto-resume`
@@ -298,7 +302,11 @@ function RecoveryActions({
         disabled={pending || (!snoozed && resetPassed)}
         onClick={() => void toggle("snooze")}
       >
-        {pending ? gt`Saving...` : snoozed ? gt`Wake now` : gt`Snooze until reset`}
+        {pendingAction === "snooze"
+          ? gt`Saving...`
+          : snoozed
+            ? gt`Wake now`
+            : gt`Snooze until reset`}
       </InlineButton>
     </span>
   );

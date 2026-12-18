@@ -9,9 +9,11 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-export const ORCHESTRATION_CACHE_SCHEMA_VERSION = 3 as const;
+// 3 can hold rows whose thread `group` an older decoder dropped; replay never resends it.
+export const ORCHESTRATION_CACHE_SCHEMA_VERSION = 4 as const;
 // Older versions lack bounded history, compaction fork evidence, or deferred-turn folds.
-export const ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION = 9 as const;
+// Upstream's 7 and the fork's 9 diverged; 10 drops caches written by either before this merge.
+export const ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION = 10 as const;
 
 /**
  * The server snapshot the cached rows descend from. Written only for rows that have one, so a

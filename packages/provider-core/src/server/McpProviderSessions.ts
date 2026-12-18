@@ -290,6 +290,26 @@ const updateToolResultScope = (
 };
 
 /**
+ * Drops the oldest results until one provider session fits the count and byte limits (the fork
+ * then applies the byte limit across the thread). Every result kept for
+ * the same call input goes with it, so an input-only lookup can never hand the dropped call's
+ * sibling output to another call.
+ */
+const withinLimits = (kept: ReadonlyArray<KeptToolResult>): ReadonlyArray<KeptToolResult> => {
+  let rest = kept;
+  let bytes = rest.reduce((total, entry) => total + entry.outputJson.length, 0);
+  while (rest.length > MAX_KEPT_TOOL_RESULTS || bytes > MAX_KEPT_TOOL_RESULT_BYTES) {
+    const oldest = rest[0]!;
+    const dropped = rest.filter(
+      (entry) => entry.toolName === oldest.toolName && entry.inputHash === oldest.inputHash,
+    );
+    rest = rest.filter((entry) => !dropped.includes(entry));
+    bytes -= dropped.reduce((total, entry) => total + entry.outputJson.length, 0);
+  }
+  return rest;
+};
+
+/**
  * Evict oldest call inputs across the thread. Identical inputs in one session must go together
  * so a later input-only lookup cannot return an evicted call's sibling output.
  */
@@ -381,6 +401,7 @@ const make = Effect.gen(function* () {
       function* (threadId, instanceId, name, status) {
         if (status === null && (yield* SubscriptionRef.get(failures)).length === 0) return;
         const session = (yield* Ref.get(store)).sessions.get(threadId)?.get(instanceId);
+        if (session?.subagent) return;
         const supplied = session?.tools?.servers.some((server) => server.name === name);
         const definedBy = !supplied
           ? "agent"
@@ -616,7 +637,7 @@ const make = Effect.gen(function* () {
           const scopes = new Map(state.get(threadId));
           scopes.set(providerSessionId, {
             epoch: scope?.epoch ?? nextToolResultEpoch++,
-            entries: [...(scope?.entries ?? []), entry].slice(-MAX_KEPT_TOOL_RESULTS),
+            entries: withinLimits([...(scope?.entries ?? []), entry]),
           });
           return {
             ...current,
