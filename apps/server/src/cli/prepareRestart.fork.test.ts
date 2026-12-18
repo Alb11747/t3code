@@ -16,10 +16,9 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
-import { Command } from "effect/cli";
 import { FetchHttpClient } from "effect/http";
 
-import { cli } from "../binCli.ts";
+import { runCliWith } from "../binCli.ts";
 import {
   makePersistedServerRuntimeState,
   persistServerRuntimeState,
@@ -38,7 +37,7 @@ const layerCliRuntime = Layer.mergeAll(
 );
 
 const runCli = (args: ReadonlyArray<string>) =>
-  Command.runWith(cli, { version: "0.0.0" })(args).pipe(Effect.provide(layerCliRuntime));
+  runCliWith(args, { version: "0.0.0" }).pipe(Effect.provide(layerCliRuntime));
 
 const seedRunningServer = Effect.fn("test.prepareRestart.seedRunningServer")(function* () {
   const fs = yield* FileSystem.FileSystem;

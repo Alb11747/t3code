@@ -40,8 +40,8 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { McpSchema, McpServer } from "effect/ai";
 
-import { ClaudeProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/ClaudeAdapter.ts";
-import { CodexProviderCapabilitiesV2 } from "../orchestration-v2/Adapters/CodexAdapter.ts";
+import { ClaudeProviderCapabilities } from "../orchestration-v2/Adapters/ClaudeAdapterSupport.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
@@ -124,8 +124,8 @@ describe("orchestrator MCP toolkit", () => {
               instanceId: codexInstanceId,
               driver: ProviderDriverKind.make("codex"),
               capabilities: {
-                ...CodexProviderCapabilitiesV2,
-                turns: { ...CodexProviderCapabilitiesV2.turns, supportsActiveSteering: false },
+                ...CodexProviderCapabilities,
+                turns: { ...CodexProviderCapabilities.turns, supportsActiveSteering: false },
               },
               capturedTurns,
               shouldComplete: (turn) =>
@@ -142,7 +142,7 @@ describe("orchestrator MCP toolkit", () => {
             makeDeterministicAdapter({
               instanceId: claudeInstanceId,
               driver: ProviderDriverKind.make("claudeAgent"),
-              capabilities: ClaudeProviderCapabilitiesV2,
+              capabilities: ClaudeProviderCapabilities,
               capturedTurns,
               shouldComplete: (turn) =>
                 turn.message.text !== withMessageSenderNote(turn.message, cancellationPrompt),
@@ -161,9 +161,9 @@ describe("orchestrator MCP toolkit", () => {
               instanceId: safeSteeringInstanceId,
               driver: ProviderDriverKind.make("codex"),
               capabilities: {
-                ...CodexProviderCapabilitiesV2,
+                ...CodexProviderCapabilities,
                 turns: {
-                  ...CodexProviderCapabilitiesV2.turns,
+                  ...CodexProviderCapabilities.turns,
                   supportsActiveSteering: true,
                   activeSteeringInterruptsTools: false,
                 },

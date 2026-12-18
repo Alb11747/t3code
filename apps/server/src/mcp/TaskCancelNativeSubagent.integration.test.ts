@@ -8,6 +8,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderTurnId,
   RuntimeRequestId,
   ThreadId,
   TurnItemId,

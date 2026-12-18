@@ -5,6 +5,8 @@ import {
   ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
+import { vi } from "vite-plus/test";
+import * as ClaudeSdk from "@anthropic-ai/claude-agent-sdk";
 import { assert, it } from "@effect/vitest";
 import * as TestClock from "effect/testing/TestClock";
 import * as Effect from "effect/Effect";
@@ -18,6 +20,9 @@ import {
   probeClaudeCapabilities,
   probeClaudeWorkspaceSnapshot,
 } from "./ClaudeProvider.ts";
+
+// Fork: spy mode passes through to the real SDK unless a case stubs `query`.
+vi.mock("@anthropic-ai/claude-agent-sdk", { spy: true });
 
 const hostPath = process.env.PATH;
 

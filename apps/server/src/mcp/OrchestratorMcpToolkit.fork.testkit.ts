@@ -42,24 +42,6 @@ import { McpSchema } from "effect/ai";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
-import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
-import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
-import * as McpHttpServer from "./McpHttpServer.ts";
-import { PeerForwarding } from "../peer/PeerForwarding.ts";
-import { PeerLinkRequests } from "../peer/PeerLinkRequests.ts";
-import { PeerLinks } from "../peer/PeerLinks.ts";
-import { RemoteDelegation } from "../peer/RemoteDelegation.ts";
-import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.testkit.ts";
-
-export const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
-  Layer.provide(HandoffTestkit.layerUnused),
-  Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
-  Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
-  Layer.provide(Layer.mock(PeerForwarding)({})),
-  Layer.provide(Layer.mock(PeerLinkRequests)({})),
-  Layer.provide(Layer.mock(PeerLinks)({ get: () => Effect.succeedNone })),
-  Layer.provide(Layer.mock(RemoteDelegation)({})),
-);
 
 export const parentThreadId = ThreadId.make("thread:mcp-orchestrator-parent");
 export const projectId = ProjectId.make("project:mcp-orchestrator");
