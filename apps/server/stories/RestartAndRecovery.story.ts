@@ -118,30 +118,54 @@ describe("Spec: Server Restart Continuation & Recovery", () => {
     );
   });
 
-  it.effect(
-    "stops auto-continuing after 3 consecutive process losses even across 22+ minutes",
-    () => {
-      const t1 = Thread.ref("restart-process-loss-cap");
-      return autoContinueStory(
-        Story.runningTurn(t1, "long running job"),
+  // Fork (rules.md#restart-delivery): only startup losses within five minutes of each other
+  // count together, so upstream's 8-minute gaps would keep continuing. The cap is proven with
+  // gaps under five minutes; the next case covers spaced losses.
+  it.effect("stops auto-continuing after 3 consecutive process losses even across 12+ minutes", () => {
+    const t1 = Thread.ref("restart-process-loss-cap");
+    return autoContinueStory(
+      Story.runningTurn(t1, "long running job"),
 
-        Story.advance("8 minutes"),
-        Story.reconcile("startup"),
-        Story.turnStarts(t1),
-        Story.advance("8 minutes"),
-        Story.reconcile("startup"),
-        Story.turnStarts(t1),
-        Story.advance("8 minutes"),
-        Story.reconcile("startup"),
-        Story.turnStarts(t1),
+      Story.advance("4 minutes"),
+      Story.reconcile("startup"),
+      Story.turnStarts(t1),
+      Story.advance("4 minutes"),
+      Story.reconcile("startup"),
+      Story.turnStarts(t1),
+      Story.advance("4 minutes"),
+      Story.reconcile("startup"),
+      Story.turnStarts(t1),
 
-        // The 4th process loss exceeds the continuation cap even outside the 5m loop window.
-        Story.advance("8 minutes"),
-        Story.reconcile("startup"),
-        Story.runs(t1, ["cancelled", "cancelled", "cancelled", "cancelled"]),
-      );
-    },
-  );
+      // The 4th process loss exceeds the continuation cap.
+      Story.advance("4 minutes"),
+      Story.reconcile("startup"),
+      Story.runs(t1, ["cancelled", "cancelled", "cancelled", "cancelled"]),
+    );
+  });
+
+  // Fork (rules.md#restart-delivery): losses more than five minutes apart are separate crashes,
+  // so none of them spends the allowance of the next.
+  it.effect("Fork: keeps auto-continuing when process losses are over 5 minutes apart", () => {
+    const t1 = Thread.ref("restart-process-loss-spaced");
+    return autoContinueStory(
+      Story.runningTurn(t1, "long running job"),
+
+      Story.advance("8 minutes"),
+      Story.reconcile("startup"),
+      Story.turnStarts(t1),
+      Story.advance("8 minutes"),
+      Story.reconcile("startup"),
+      Story.turnStarts(t1),
+      Story.advance("8 minutes"),
+      Story.reconcile("startup"),
+      Story.turnStarts(t1),
+      Story.advance("8 minutes"),
+      Story.reconcile("startup"),
+      Story.turnStarts(t1),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.runs(t1, ["cancelled", "cancelled", "cancelled", "cancelled", "completed"]),
+    );
+  });
 });
 
 describe("Spec: Provider Runtime Recovery", () => {
