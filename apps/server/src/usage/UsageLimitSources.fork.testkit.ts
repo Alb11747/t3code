@@ -1,6 +1,8 @@
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 
-import type * as UsageLimitSources from "./UsageLimitSources.ts";
+import * as UsageLimitSources from "./UsageLimitSources.ts";
 
 type ForkMethods = Omit<
   UsageLimitSources.UsageLimitSources["Service"],
@@ -29,3 +31,15 @@ export const noHubForkMethods: ForkMethods = {
   subscriptionEnd: () => Effect.die("no quota hub in this test"),
   accountSwitches: () => Effect.die("no quota hub in this test"),
 };
+
+/** A server with no usage limit sources configured. */
+export const layerNoSources = Layer.succeed(
+  UsageLimitSources.UsageLimitSources,
+  UsageLimitSources.UsageLimitSources.of({
+    ...noHubForkMethods,
+    current: Effect.succeed([]),
+    streamChanges: Stream.make([]),
+    refresh: Effect.void,
+    consumeResetCredit: () => Effect.die("no usage limit source in this test"),
+  }),
+);

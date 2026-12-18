@@ -232,6 +232,14 @@ const T3_MCP_TOOL_DEFINITIONS = {
     "capabilities",
   ),
   delegate_task: tool(["Delegate", "Delegating", "Delegated", "a child task"], "delegate"),
+  // Fork: peer-link calls between environments for reportTo; agents do not call these.
+  t3_peer_report_to: tool(["Deliver", "Delivering", "Delivered", "a linked report"], "thread-send"),
+  t3_peer_reporters: tool(["List", "Listing", "Listed", "linked reporters"], "thread-list"),
+  // Fork: delegate_task on behalf of another thread.
+  t3_thread_delegate: tool(
+    ["Delegate", "Delegating", "Delegated", "a child task for a thread"],
+    "delegate",
+  ),
   task_status: tool(["Get", "Getting", "Got", "delegated task status"], "task-status"),
   task_cancel: tool(
     ["Cancel", "Canceling", "Requested cancellation of", "a delegated task"],

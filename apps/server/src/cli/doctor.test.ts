@@ -371,13 +371,8 @@ it.effect(
       ).pipe(
         Effect.provide(
           Layer.mergeAll(
-            Layer.mock(BootService.BootService)({
-              withStopped: (operation) =>
-                Effect.sync(() => output.push("<pause>")).pipe(
-                  Effect.andThen(operation),
-                  Effect.ensuring(Effect.sync(() => output.push("<resume>"))),
-                ),
-            }),
+            // The real service records its stop and restart in the printed output, in order.
+            makeBootServiceLayer(stateDir, output),
             Layer.succeed(DatabaseMaintenance, {
               inspect: () =>
                 Effect.succeed({
@@ -413,8 +408,8 @@ it.effect(
         }),
       );
 
-      const paused = output.indexOf("<pause>");
-      const resumed = output.indexOf("<resume>");
+      const paused = output.indexOf("pause");
+      const resumed = output.indexOf("resume");
       assert.isAbove(paused, -1, "the repair must run with the service paused");
       const beforePause = output.slice(0, paused).join("\n");
       const description = beforePause.slice(beforePause.indexOf("Reclaim database space"));
