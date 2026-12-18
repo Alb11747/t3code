@@ -396,7 +396,12 @@ export function runIdleCompactionForkSuite({
               runs: base.runs.map((run) => ({
                 ...run,
                 providerInstanceId: selectedInstance,
-                modelSelection: { ...run.modelSelection, instanceId: selectedInstance },
+                // The run used the thread's model: a model switch alone has no warm cache.
+                modelSelection: {
+                  ...run.modelSelection,
+                  instanceId: selectedInstance,
+                  ...("model" in test ? { model: test.model } : {}),
+                },
               })),
               providerThreads: base.providerThreads.map((thread) => ({
                 ...thread,
